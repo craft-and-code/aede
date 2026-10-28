@@ -108,12 +108,31 @@ pub(super) fn play_selection(
         order.sync(&clock, catalog, paths)?;
         let path = &paths[index];
         let started = clock::now_seconds();
-        let mut player = aede_audio::dop::output::Player::open_at_admitted(
-            path,
-            device,
-            Duration::from_millis(seek_ms),
-            || Ok(()),
-        )?;
+        let mut player = match prepare(
+            &mut clock,
+            &mut seek_ms,
+            &mut paused,
+            |position, held| {
+                aede_audio::dop::output::Player::open_at_admitted_with_controls(
+                    path,
+                    device,
+                    Duration::from_millis(position),
+                    held,
+                    false,
+                    || Ok(()),
+                )
+            },
+            || controls.map_or(Ok(None), Controls::poll),
+            || std::thread::sleep(Duration::from_millis(10)),
+        )? {
+            Prepared::Ready(player) => player,
+            Prepared::Control(end) => {
+                if !advance_selection(order, &clock, catalog, paths, end, 0)? {
+                    break;
+                }
+                continue;
+            }
+        };
         first = false;
         order.activated();
         order.describe_transition(&labels);
@@ -132,7 +151,7 @@ pub(super) fn play_selection(
             || controls.map_or(Ok(None), Controls::poll),
             || std::thread::sleep(Duration::from_millis(10)),
         );
-        paused = player.snapshot().paused;
+        paused = visit.paused;
         history.send(PlaybackRecord::History(HistoryItem {
             path: path.clone(),
             started,
@@ -148,6 +167,71 @@ pub(super) fn play_selection(
         }
     }
     Ok(())
+}
+
+enum Prepared<T> {
+    Ready(T),
+    Control(PlaybackEnd),
+}
+
+fn prepare<T: Transport>(
+    clock: &mut PlaybackClock,
+    seek_ms: &mut u64,
+    paused: &mut bool,
+    open: impl FnOnce(u64, bool) -> Result<T, String>,
+    poll: impl FnMut() -> std::io::Result<Option<Action>>,
+    wait: impl FnMut(),
+) -> Result<Prepared<T>, String> {
+    // Native preparation can block while controls keep arriving. Admit only
+    // framed silence until those controls have been applied to the held route.
+    let mut player = open(*seek_ms, true)?;
+    let end = match admit_held(&mut player, clock, seek_ms, paused, poll, wait) {
+        Ok(None) => return Ok(Prepared::Ready(player)),
+        Ok(Some(end)) => Ok(end),
+        Err(error) => Err(error),
+    };
+    match (end, player.close()) {
+        (Ok(end), Ok(())) => Ok(Prepared::Control(end)),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(cleanup)) => Err(format!("{error}; {cleanup}")),
+    }
+}
+
+/// Recheck controls after every blocking native open/seek, preserving user
+/// pause independently of the temporary hold on the replacement route.
+fn admit_held(
+    player: &mut impl Transport,
+    clock: &mut PlaybackClock,
+    seek_ms: &mut u64,
+    paused: &mut bool,
+    mut poll: impl FnMut() -> std::io::Result<Option<Action>>,
+    mut wait: impl FnMut(),
+) -> Result<Option<PlaybackEnd>, String> {
+    loop {
+        let progress = player.snapshot();
+        if let Some(error) = progress.error {
+            return Err(error);
+        }
+        match poll().map_err(|error| error.to_string())? {
+            Some(Action::Stop) => return Ok(Some(PlaybackEnd::Stop)),
+            Some(Action::Next) => return Ok(Some(PlaybackEnd::Next)),
+            Some(Action::Previous) => return Ok(Some(PlaybackEnd::Previous)),
+            Some(Action::Pause) => *paused = !*paused,
+            Some(Action::CycleRepeat) => clock.cycle_repeat(),
+            Some(Action::CycleShuffle) => clock.cycle_shuffle(),
+            Some(Action::SeekRelative(delta)) => {
+                let position = milliseconds(u128::from(progress.position), progress.rate);
+                let target = position.saturating_add_signed(delta);
+                player.seek(frame_at_ms(target, &progress))?;
+                *seek_ms = target;
+            }
+            None if !*paused => {
+                player.resume();
+                return Ok(None);
+            }
+            None => wait(),
+        }
+    }
 }
 
 fn advance_selection(
@@ -193,9 +277,14 @@ struct Visit {
     played_ms: u64,
     position_ms: u64,
     completed: bool,
+    paused: bool,
 }
 fn milliseconds(samples: u128, rate: u32) -> u64 {
     (samples.saturating_mul(1000) / u128::from(rate)).min(u128::from(u64::MAX)) as u64
+}
+fn frame_at_ms(ms: u64, source: &Progress) -> u64 {
+    (u128::from(ms) * u128::from(source.rate) / 16_000).min(u128::from(source.length.div_ceil(16)))
+        as u64
 }
 
 /// Account only callback-consumed original bits. A seek's old native route is
@@ -208,11 +297,11 @@ fn drive(
     mut wait: impl FnMut(),
 ) -> (Visit, Result<PlaybackEnd, Box<dyn Error>>) {
     let initial = player.snapshot();
+    let mut paused = initial.paused;
     let mut had_seek = initial_ms != 0;
-    let offset = ((u128::from(initial_ms) * u128::from(initial.rate) / 16_000)
-        .min(u128::from(initial.length.div_ceil(16)))
-        * 16)
-        .min(u128::from(initial.length)) as u64;
+    let offset = frame_at_ms(initial_ms, &initial)
+        .saturating_mul(16)
+        .min(initial.length);
     let mut counter = Counter {
         previous: offset,
         played: 0,
@@ -229,6 +318,7 @@ fn drive(
                 Some(Action::Next) => return Ok(PlaybackEnd::Next),
                 Some(Action::Previous) => return Ok(PlaybackEnd::Previous),
                 Some(Action::Pause) => {
+                    paused = !progress.paused;
                     if progress.paused {
                         player.resume();
                     } else {
@@ -239,16 +329,29 @@ fn drive(
                 Some(Action::CycleShuffle) => clock.cycle_shuffle(),
                 Some(Action::SeekRelative(delta)) => {
                     let position_ms = milliseconds(u128::from(progress.position), progress.rate);
-                    let target_ms = position_ms.saturating_add_signed(delta);
-                    let frame = (u128::from(target_ms) * u128::from(progress.rate) / 16_000)
-                        .min(u128::from(progress.length.div_ceil(16)))
-                        as u64;
+                    let mut target_ms = position_ms.saturating_add_signed(delta);
+                    let frame = frame_at_ms(target_ms, &progress);
+                    player.pause();
                     let old = player.seek(frame)?;
                     counter.observe(&old);
                     // End this segment before moving the baseline to the new
                     // source position. No part of the skipped interval is played.
                     counter.previous = frame.saturating_mul(16).min(progress.length);
                     had_seek = true;
+                    let admission = admit_held(
+                        player,
+                        clock,
+                        &mut target_ms,
+                        &mut paused,
+                        &mut poll,
+                        &mut wait,
+                    );
+                    counter.previous = frame_at_ms(target_ms, &progress)
+                        .saturating_mul(16)
+                        .min(progress.length);
+                    if let Some(end) = admission? {
+                        return Ok(end);
+                    }
                     continue;
                 }
                 None => {}
@@ -277,6 +380,7 @@ fn drive(
             && final_progress.completed
             && final_progress.error.is_none()
             && !had_seek,
+        paused,
     };
     (visit, result)
 }

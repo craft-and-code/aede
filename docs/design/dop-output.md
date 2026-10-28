@@ -54,6 +54,8 @@ The CLI retains its selection, repeat, shuffle, Next/Previous and Stop rules. Se
 
 Before starting the first track or a track change, the CLI applies already queued terminal controls. Stop and manual skips do not open or record the unplayed selection. A paused selection waits without opening the DAC, and manual skips retain that pause. Pending seek, repeat and shuffle choices apply before admission; a closed keyboard releases the initial pause, matching ordinary CLI playback.
 
+Native opening and seek replacement also start held on framed silence. Before releasing programme, the CLI drains controls received during that preparation, applies pending seeks while held and preserves a newly requested pause. Stop/manual skips close the silent route without activating or recording an unplayed selection. The temporary native hold never becomes the user's retained pause. Paused preparation keeps polling native faults, and failures retain any restoration error.
+
 Queue advancement must explicitly return a successor before another native visit starts. A stopped queue retains its last cursor for presentation; that cursor does not authorize reopening the track. Natural exhaustion, repeat-one/all and real following occurrences retain their ordinary behavior.
 
 Replacement activation must succeed before adopting its source position. If final caller admission or the prepared route fails, the retired old visit retains its final consumed position and the error. The skipped destination cannot enter listening history as delivered audio.

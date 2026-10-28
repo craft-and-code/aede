@@ -188,6 +188,292 @@ fn mock(position: u64, seconds: u64) -> Mock {
 }
 
 #[test]
+fn controls_arriving_during_native_open_retire_before_any_programme_or_visit() {
+    for (action, end) in [
+        (Action::Stop, PlaybackEnd::Stop),
+        (Action::Next, PlaybackEnd::Next),
+        (Action::Previous, PlaybackEnd::Previous),
+    ] {
+        let player = mock(0, 1);
+        let state = player.0.clone();
+        let keys = Rc::new(RefCell::new(VecDeque::new()));
+        let during_open = keys.clone();
+        let result = prepare(
+            &mut PlaybackClock::new(),
+            &mut 0,
+            &mut false,
+            |_, held| {
+                if held {
+                    player.pause();
+                }
+                during_open.borrow_mut().push_back(action);
+                player.0.borrow_mut().advance(u64::from(RATE) / 10);
+                Ok(player)
+            },
+            || Ok(keys.borrow_mut().pop_front()),
+            || panic!("pending control should retire immediately"),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert!(matches!(result, Prepared::Control(value) if value == end));
+        assert_eq!(state.borrow().delivered, 0);
+        assert_eq!(state.borrow().closed, 1);
+    }
+}
+
+#[test]
+fn pause_arriving_during_open_holds_programme_until_the_next_toggle() {
+    let player = mock(0, 1);
+    let state = player.0.clone();
+    let mut keys = VecDeque::from([Some(Action::Pause), None, Some(Action::Pause), None]);
+    let mut waits = 0;
+    let mut paused = false;
+    let prepared = prepare(
+        &mut PlaybackClock::new(),
+        &mut 0,
+        &mut paused,
+        |_, held| {
+            assert!(held);
+            player.pause();
+            Ok(player)
+        },
+        || Ok(keys.pop_front().flatten()),
+        || {
+            waits += 1;
+            state.borrow_mut().advance(u64::from(RATE));
+        },
+    )
+    .unwrap();
+    let Prepared::Ready(mut player) = prepared else {
+        panic!("unexpected retirement")
+    };
+    assert_eq!(waits, 1);
+    assert!(!paused);
+    assert_eq!(state.borrow().delivered, 0);
+    assert!(!state.borrow().paused);
+    player.close().unwrap();
+}
+
+#[test]
+fn held_preparation_rechecks_controls_after_seek_and_clamps_each_relative_target() {
+    let player = mock(0, 10);
+    let state = player.0.clone();
+    let mut keys = VecDeque::from([
+        Some(Action::SeekRelative(20_000)),
+        Some(Action::SeekRelative(-1000)),
+        None,
+    ]);
+    let mut seek_ms = 0;
+    let prepared = prepare(
+        &mut PlaybackClock::new(),
+        &mut seek_ms,
+        &mut false,
+        |_, held| {
+            assert!(held);
+            player.pause();
+            Ok(player)
+        },
+        || Ok(keys.pop_front().flatten()),
+        || panic!("ready route should not wait"),
+    )
+    .unwrap();
+    let Prepared::Ready(mut player) = prepared else {
+        panic!("unexpected retirement")
+    };
+    assert_eq!(seek_ms, 9000, "backward seek starts from the clamped end");
+    assert_eq!(state.borrow().position, 9 * u64::from(RATE));
+    assert_eq!(state.borrow().delivered, 0);
+    // The held seek prefix is not counted as listening when drive starts.
+    let (visit, end) = drive(
+        &mut player,
+        &mut PlaybackClock::new(),
+        seek_ms,
+        || Ok(Some(Action::Stop)),
+        || panic!("stopped"),
+    );
+    assert_eq!(end.unwrap(), PlaybackEnd::Stop);
+    assert_eq!(visit.played_ms, 0);
+    assert!(!visit.completed);
+}
+
+#[test]
+fn paused_preparation_observes_route_faults_and_keeps_cleanup_failures() {
+    let player = mock(0, 1);
+    let state = player.0.clone();
+    let mut first = true;
+    let result = prepare(
+        &mut PlaybackClock::new(),
+        &mut 0,
+        &mut false,
+        |_, _| {
+            player.pause();
+            Ok(player)
+        },
+        || {
+            let action = first.then_some(Action::Pause);
+            first = false;
+            Ok(action)
+        },
+        || {
+            let mut state = state.borrow_mut();
+            state.error = Some("route disappeared".into());
+            state.cleanup_error = true;
+        },
+    );
+    assert_eq!(
+        result.err().unwrap(),
+        "route disappeared; DAC restoration failed"
+    );
+    assert_eq!(state.borrow().delivered, 0);
+    assert_eq!(state.borrow().closed, 1);
+}
+
+#[test]
+fn input_failure_during_open_retires_the_held_route_and_reports_restoration() {
+    let player = mock(0, 1);
+    let state = player.0.clone();
+    state.borrow_mut().cleanup_error = true;
+    let result = prepare(
+        &mut PlaybackClock::new(),
+        &mut 0,
+        &mut false,
+        |_, _| {
+            player.pause();
+            Ok(player)
+        },
+        || Err(std::io::Error::other("keyboard failed")),
+        || panic!("input failed"),
+    );
+    assert_eq!(
+        result.err().unwrap(),
+        "keyboard failed; DAC restoration failed"
+    );
+    assert_eq!(state.borrow().delivered, 0);
+    assert_eq!(state.borrow().closed, 1);
+}
+
+struct DuringSeek {
+    player: Mock,
+    keys: Rc<RefCell<VecDeque<Action>>>,
+    action: Option<Action>,
+}
+impl Transport for DuringSeek {
+    fn snapshot(&self) -> Progress {
+        self.player.snapshot()
+    }
+    fn pause(&self) {
+        self.player.pause();
+    }
+    fn resume(&self) {
+        self.player.resume();
+    }
+    fn close(&mut self) -> Result<(), String> {
+        self.player.close()
+    }
+    fn seek(&mut self, frame: u64) -> Result<Progress, String> {
+        let old = self.player.seek(frame)?;
+        if let Some(action) = self.action.take() {
+            self.keys.borrow_mut().push_back(action);
+        }
+        // A callback runs on the replacement before native seek returns.
+        self.player.0.borrow_mut().advance(u64::from(RATE) / 10);
+        Ok(old)
+    }
+}
+
+#[test]
+fn controls_arriving_during_runtime_seek_retire_a_silent_replacement() {
+    for (action, end) in [
+        (Action::Stop, PlaybackEnd::Stop),
+        (Action::Next, PlaybackEnd::Next),
+        (Action::Previous, PlaybackEnd::Previous),
+    ] {
+        let player = mock(0, 10);
+        let state = player.0.clone();
+        let keys = Rc::new(RefCell::new(VecDeque::from([Action::SeekRelative(1000)])));
+        let mut player = DuringSeek {
+            player,
+            keys: keys.clone(),
+            action: Some(action),
+        };
+        let (visit, result) = drive(
+            &mut player,
+            &mut PlaybackClock::new(),
+            0,
+            || Ok(keys.borrow_mut().pop_front()),
+            || panic!("pending control should retire immediately"),
+        );
+        assert_eq!(result.unwrap(), end);
+        assert!(
+            state.borrow().delivered <= 16,
+            "replacement emitted programme during native seek"
+        );
+        assert_eq!(visit.played_ms, 0);
+        assert!(!visit.completed);
+        assert!(
+            !visit.paused,
+            "the temporary hold must not pause the next selection"
+        );
+        assert_eq!(state.borrow().closed, 1);
+    }
+}
+
+#[test]
+fn pause_received_during_seek_is_preserved_when_skipping_the_held_replacement() {
+    let player = mock(0, 10);
+    let state = player.0.clone();
+    let keys = Rc::new(RefCell::new(VecDeque::from([Action::SeekRelative(1000)])));
+    let mut player = DuringSeek {
+        player,
+        keys: keys.clone(),
+        action: Some(Action::Pause),
+    };
+    let (visit, result) = drive(
+        &mut player,
+        &mut PlaybackClock::new(),
+        0,
+        || Ok(keys.borrow_mut().pop_front()),
+        || {
+            assert!(state.borrow().paused);
+            state.borrow_mut().advance(u64::from(RATE));
+            keys.borrow_mut().push_back(Action::Next);
+        },
+    );
+    assert_eq!(result.unwrap(), PlaybackEnd::Next);
+    assert!(visit.paused);
+    assert_eq!(state.borrow().delivered, 0);
+    assert_eq!(visit.played_ms, 0);
+}
+
+#[test]
+fn another_seek_received_during_preparation_does_not_enter_listening_history() {
+    let player = mock(0, 10);
+    let state = player.0.clone();
+    let keys = Rc::new(RefCell::new(VecDeque::from([Action::SeekRelative(1000)])));
+    let mut player = DuringSeek {
+        player,
+        keys: keys.clone(),
+        action: Some(Action::SeekRelative(2000)),
+    };
+    let (visit, result) = drive(
+        &mut player,
+        &mut PlaybackClock::new(),
+        0,
+        || Ok(keys.borrow_mut().pop_front()),
+        || {
+            assert_eq!(state.borrow().position, 3 * u64::from(RATE));
+            assert_eq!(state.borrow().delivered, 0);
+            state.borrow_mut().advance(u64::from(RATE));
+            keys.borrow_mut().push_back(Action::Stop);
+        },
+    );
+    assert_eq!(result.unwrap(), PlaybackEnd::Stop);
+    assert_eq!(visit.played_ms, 1000);
+    assert_eq!(visit.position_ms, 4000);
+    assert!(!visit.completed);
+    assert!(!visit.paused);
+}
+
+#[test]
 fn natural_dop_history_uses_consumed_original_bits_and_confirmed_close() {
     let mut player = mock(0, 1);
     let state = player.0.clone();
