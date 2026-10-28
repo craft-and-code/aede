@@ -1,0 +1,74 @@
+use super::*;
+
+#[test]
+fn an_explicit_pcm_start_ramps_once_and_leaves_the_following_join_unchanged() {
+    for rate in [8000, 44100, 48000, 96000, 192000] {
+        let mut transport = Transport::new(rate, Arc::default());
+        transport.fade_in();
+        let length = (rate / 200).max(1);
+        for frame in 0..=length {
+            let expected = 1. - (length - frame) as f32 / length as f32;
+            assert_eq!(
+                transport.sample(Some([0.75, -0.5]), false),
+                [0.75 * expected, -0.5 * expected]
+            );
+        }
+        // Neither a different waveform nor a track boundary arms a new ramp.
+        for sample in [[-0.125, 0.6], [0.42, -0.75], [0., -0.], [-0.9, 0.2]] {
+            assert_eq!(
+                transport.sample(Some(sample), false).map(f32::to_bits),
+                sample.map(f32::to_bits)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_explicit_pause_keeps_the_last_value_then_reaches_exact_silence() {
+    let mut transport = Transport::new(48000, Arc::default());
+    let last = [0.75, -0.5];
+    assert_eq!(transport.sample(Some(last), false), last);
+    let mut previous = last;
+    for frame in 0..=240 {
+        let value = transport.sample(None, true);
+        if frame == 0 {
+            assert_eq!(value, last);
+        }
+        assert!(value[0] <= previous[0] && value[1] >= previous[1]);
+        assert!((value[0] - previous[0]).abs() < 0.004);
+        previous = value;
+    }
+    assert_eq!(previous, [0., -0.]);
+    assert_eq!(transport.sample(None, true), [0., 0.]);
+}
+
+#[test]
+fn a_continuous_pcm_album_is_bitwise_identical_across_arbitrary_track_cuts() {
+    let mut whole = Transport::new(44100, Arc::default());
+    let mut split = Transport::new(44100, Arc::default());
+    let source: Vec<_> = (0..10007)
+        .map(|i| {
+            let x = ((i as f32 * 0.17).sin() * 0.8, (i as f32 * 0.31).cos() * 0.7);
+            [x.0, x.1]
+        })
+        .collect();
+    let reference: Vec<_> = source
+        .iter()
+        .map(|&s| whole.sample(Some(s), false).map(f32::to_bits))
+        .collect();
+    let mut actual = Vec::new();
+    for part in [&source[..173], &source[173..4099], &source[4099..]] {
+        actual.extend(
+            part.iter()
+                .map(|&s| split.sample(Some(s), false).map(f32::to_bits)),
+        );
+    }
+    assert_eq!(actual, reference);
+    assert_eq!(
+        actual,
+        source
+            .iter()
+            .map(|s| s.map(f32::to_bits))
+            .collect::<Vec<_>>()
+    );
+}

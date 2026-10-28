@@ -23,6 +23,12 @@ pub struct Transport {
     rebuffering: bool,
 }
 impl Transport {
+    /// Arm a five-millisecond fade for a newly opened PCM segment. Call only
+    /// after an explicit transport action; natural track joins retain unity.
+    pub fn fade_in(&mut self) {
+        // N intervals include both the exact zero and unity endpoints.
+        self.rising = self.length + 1;
+    }
     pub fn new(rate: u32, reset: Arc<Reset>) -> Self {
         Self {
             reset,
@@ -71,7 +77,7 @@ impl Transport {
             return self.last;
         }
         if !self.quiet {
-            self.remaining = if paused { self.length } else { 0 };
+            self.remaining = if paused { self.length + 1 } else { 0 };
             self.quiet = true;
         }
         if self.remaining > 0 {
@@ -101,3 +107,7 @@ impl Transport {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "transport_tests.rs"]
+mod tests;

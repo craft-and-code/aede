@@ -70,6 +70,8 @@ Aède core uses the shared ordinary progressive decoder and PCM formats; its CLI
 
 Phémios retains authenticated stream ownership, preloading, per-occurrence accounting, device/UI metering and its continuous output callback. Its transition/reserve policy and ring now come from `aede-audio`; crossfade sample mathematics comes from `aede-dsp::mix`. It continues receiving Aède-processed PCM, without applying normalization a second time. Local CD transport remains independent of an Aède login.
 
+The shared PCM transport exposes an explicit five-millisecond `fade_in` for newly opened control segments. Natural joins do not arm it: compatible continuous PCM remains bitwise unchanged across arbitrary track cuts. Phémios uses it on explicit stream opening, while its control thread waits for callback silence and the host's estimated playback deadline before suspending a paused stream. This amplitude transition does not process original-bit DoP or change the strict-output policy. Source files and analyses are unchanged.
+
 FlacCompagnon's progressive preview decoder is a compatibility adapter to `aede-audio::decode`. Its Tauri player is a command/event adapter to `MinimalPlayer`; no Aède server or account is required. Its analysis decoder and original-integer measurements remain separate and are not normalized or resampled by preview playback. The existing whole-file conversion helper remains available for explicit analysis/conversion workflows, never for the minimal player.
 
 ## Source and release integration
