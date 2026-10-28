@@ -19,7 +19,7 @@ Copy `track` from a catalog response's stable reference. Unknown fields, duplica
 | Field | Accepted values and default |
 | --- | --- |
 | `normalize` | `off`, `track` or `album`; default `track`. |
-| `sample_rate` | Integer 8000–192000 Hz. Omit it to use the first decoded rate, capped at 192000 Hz. The chosen rate stays fixed for the entire queue. |
+| `sample_rate` | Integer 8000–384000 Hz. Omit it to use the first decoded rate, capped at 384000 Hz. The chosen rate stays fixed for the entire queue. |
 | `bass`, `treble` | Finite numbers from −12 to +12 dB; omitted values are zero, with flat bypass. |
 
 The server opens the regular file represented by the current catalog and checks its size and precise modification time around decoding and before history publication. Changed sources and older catalogs lacking precise timestamps require a fresh scan. Catalogued source paths must be absolute and contain no parent-directory traversal (`..`); malformed paths are refused rather than resolved against the server's working directory. It refuses source links and unknown multichannel layouts. Audio files and tags are never rewritten.

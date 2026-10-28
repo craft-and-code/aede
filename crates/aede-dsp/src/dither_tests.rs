@@ -50,3 +50,15 @@ fn dither_sequence_is_continuous_across_blocks() {
     }
     assert_eq!(all, chunks);
 }
+
+#[test]
+fn wide_integer_endpoints_and_sub_lsb_values_remain_bounded_and_unbiased() {
+    let mut q = TpdfQuantizer::new();
+    assert_eq!(q.i64(-1.), i64::MIN);
+    assert_eq!(q.i64(1.), i64::MAX);
+    assert_eq!(q.u64(-1.), 0);
+    assert_eq!(q.u64(1.), u64::MAX);
+    let input = (0.25_f64 / 2_f64.powi(63)) as f32;
+    let mean = (0..100000).map(|_| q.i64(input) as f64).sum::<f64>() / 100000.;
+    assert!((mean - 0.25).abs() < 0.01, "{mean}");
+}

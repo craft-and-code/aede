@@ -627,7 +627,7 @@ fn playback_start_refuses_unknown_duplicate_and_unusable_settings() {
         r#"{"type":"start","track":"release:x"}"#,
         r#"{"type":"start","track":"track:"}"#,
         r#"{"type":"start","track":"track:x","sample_rate":7999}"#,
-        r#"{"type":"start","track":"track:x","sample_rate":192001}"#,
+        r#"{"type":"start","track":"track:x","sample_rate":384001}"#,
         r#"{"type":"start","track":"track:x","sample_rate":8000.5}"#,
         r#"{"type":"start","track":"track:x","bass":12.1}"#,
         r#"{"type":"start","track":"track:x","treble":-12.1}"#,
@@ -647,7 +647,7 @@ fn playback_start_refuses_unknown_duplicate_and_unusable_settings() {
         };
         assert_eq!(failure.code, "invalid_start", "{input}");
     }
-    for rate in [8_000, 192_000] {
+    for rate in [8_000, 192_000, 352_800, 384_000] {
         let parsed = Start::parse(
             &serde_json::json!({
                 "type": "start", "track": "track:x", "sample_rate": rate,
@@ -1128,6 +1128,48 @@ fn dsd_source_clock_is_not_confused_with_authenticated_pcm_transport_rate() {
                     ),
                 }
             }
+            server.abort();
+        }
+    });
+}
+
+#[test]
+fn omitted_output_clock_preserves_admitted_high_rate_sources_without_resampling() {
+    test_runtime().block_on(async {
+        for rate in [352_800, 384_000] {
+            let fixture = Fixture::new();
+            let installed =
+                crate::playback_test_support::install_wav_at_rate(&fixture, 400, 1, rate).await;
+            let (address, server) = start_server(fixture.0.clone()).await;
+            let token = login(address, "alice");
+            let mut socket = upgraded_socket(address, &token);
+            start(&mut socket, &installed.reference);
+            let ServerFrame::Text(format) = socket.next() else {
+                panic!("format")
+            };
+            assert_eq!(format["sample_rate"], rate);
+            let mut decoded = Vec::new();
+            loop {
+                match socket.next() {
+                    ServerFrame::Binary(bytes) => decoded.extend(bytes),
+                    ServerFrame::Text(value) if value["type"] == "eof" => {
+                        assert_eq!(value["frames"], 400);
+                        break;
+                    }
+                    ServerFrame::Text(value) if value["type"] == "track_end" => {}
+                    other => panic!("unexpected frame: {}", matches!(other, ServerFrame::Close)),
+                }
+            }
+            assert_eq!(decoded.len(), 400 * 4);
+            for (index, sample) in decoded.as_chunks::<4>().0.iter().enumerate() {
+                let expected = if index.is_multiple_of(2) {
+                    8000.
+                } else {
+                    -8000.
+                };
+                assert_eq!(f32::from_le_bytes(*sample), expected / 32768.);
+            }
+            socket.send_text(&serde_json::json!({"type":"stop","frames":0}).to_string());
             server.abort();
         }
     });

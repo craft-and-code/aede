@@ -12,6 +12,7 @@ use std::fmt;
 
 mod channels;
 pub mod mix;
+pub mod session;
 pub use channels::{ChannelLayout, StereoDownmixer};
 mod dither;
 pub use dither::TpdfQuantizer;

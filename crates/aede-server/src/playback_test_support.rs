@@ -27,8 +27,20 @@ pub(super) async fn install_stereo_wav(fixture: &Fixture, frames: u32) -> Instal
 }
 
 async fn install_wav_channels(fixture: &Fixture, frames: u32, channels: u16) -> InstalledTrack {
+    install_wav_at_rate(fixture, frames, channels, 8_000).await
+}
+
+pub(super) async fn install_wav_at_rate(
+    fixture: &Fixture,
+    frames: u32,
+    channels: u16,
+    rate: u32,
+) -> InstalledTrack {
     let path = fixture.0.data_dir.join("remote-playback.wav");
-    std::fs::write(&path, wav_bytes_channels(frames, channels)).expect("write WAV fixture");
+    let mut bytes = wav_bytes_channels(frames, channels);
+    bytes[24..28].copy_from_slice(&rate.to_le_bytes());
+    bytes[28..32].copy_from_slice(&(rate * u32::from(channels) * 2).to_le_bytes());
+    std::fs::write(&path, bytes).expect("write WAV fixture");
     let metadata = std::fs::metadata(&path).expect("WAV metadata");
     let path_text = path.to_string_lossy().into_owned();
     let mut guard = fixture.0.catalog.write().await;
@@ -40,11 +52,11 @@ async fn install_wav_channels(fixture: &Fixture, frames: u32, channels: u16) -> 
     file.properties = AudioProperties {
         codec: "pcm".into(),
         container: "wav".into(),
-        sample_rate: Some(8_000),
+        sample_rate: Some(rate),
         bit_depth: Some(16),
         channels: Some(channels),
-        duration_ms: Some(u64::from(frames) * 1_000 / 8_000),
-        bitrate_kbps: Some(128 * u32::from(channels)),
+        duration_ms: Some(u64::from(frames) * 1_000 / u64::from(rate)),
+        bitrate_kbps: Some(rate * u32::from(channels) * 16 / 1000),
         lossless: true,
     };
     catalog
