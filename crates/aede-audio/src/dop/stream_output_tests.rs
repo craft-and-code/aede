@@ -72,6 +72,8 @@ struct Trace {
     opened: AtomicUsize,
     closed: AtomicUsize,
     restore_fail: std::sync::atomic::AtomicBool,
+    hold_close: std::sync::atomic::AtomicBool,
+    closing: std::sync::atomic::AtomicBool,
     words: Mutex<Vec<[u16; 2]>>,
 }
 struct Fake {
@@ -104,6 +106,10 @@ impl Driver for Fake {
         Duration::ZERO
     }
     fn close(&mut self) -> Result<(), String> {
+        self.trace.closing.store(true, Ordering::Release);
+        while self.trace.hold_close.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         self.trace.closed.fetch_add(1, Ordering::AcqRel);
         if self.trace.restore_fail.load(Ordering::Acquire) {
             Err("DAC restoration failed".into())
@@ -262,4 +268,38 @@ fn full_prefill_backpressures_without_discarding_original_frames() {
     output.close().unwrap();
     assert_eq!(trace.closed.load(Ordering::Acquire), 1);
     assert!(!output.snapshot().completed);
+}
+
+#[test]
+fn natural_device_cleanup_remains_pending_until_the_original_stream_is_completed() {
+    let (mut output, trace) = native(2_822_400, 2, 149);
+    trace.hold_close.store(true, Ordering::Release);
+    let guard = trace.clone();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    // A failed assertion or the old blocking-error path must still release the fake device.
+    let cleanup = std::thread::spawn(move || {
+        let _ = released.recv_timeout(Duration::from_secs(3));
+        guard.hold_close.store(false, Ordering::Release);
+    });
+    output.pause();
+    output.write(&[Payload(0x1234); 20]).unwrap();
+    output.finish().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !output.is_admitted() {
+        output.poll_admitted(|| Ok(())).unwrap();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    output.resume();
+    while !trace.closing.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let pending = output.poll_admitted(|| Ok(()));
+    let _ = release.send(());
+    cleanup.join().unwrap();
+    assert!(!pending.unwrap().completed);
+    assert!(complete(&mut output).completed);
+    output.close().unwrap();
+    assert_eq!(trace.closed.load(Ordering::Acquire), 1);
 }

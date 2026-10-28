@@ -28,6 +28,8 @@ Pause/output replacement retires the transport while retaining its exact deliver
 
 The client withholds the last original-DSD frame ACK until native drain and device restoration succeed. A Stop or failed retirement may still report the truthful full consumed count; the server retains that listening duration while leaving a stopped or abandoned DoP visit incomplete. PCM completion rules are unchanged.
 
+Network output polling treats the driver's internal rendering retirement as pending while native restoration is still running. It observes the terminal completion or fault after restoration; an internal cancellation flag during successful EOF cleanup cannot by itself turn that EOF into a source failure. Caller retirement and actual device/cleanup faults still fail the visit.
+
 ## CoreAudio admission
 
 The user must select a DAC known to support DoP; listing a UID or exposing a high sample rate does not establish that capability. The backend uses Apple's public CoreAudio/CoreFoundation system APIs through an approved isolated FFI module, without a new package dependency. It bypasses CPAL/AudioUnit conversion and the shared mixer.

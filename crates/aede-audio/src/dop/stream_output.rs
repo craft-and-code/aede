@@ -157,7 +157,20 @@ impl StreamOutput {
         if snapshot.completed && snapshot.error.is_none() {
             return Ok(snapshot);
         }
-        self.current()?;
+        let live = self.current();
+        if live.is_err() && self.driver.is_some() {
+            // The driver retires rendering before restoring the device. Its
+            // final completion/fault is published only after restoration.
+            let stopped = self.signals.stopped.load(Ordering::Acquire);
+            let latest = self.snapshot();
+            if let Some(error) = &latest.error {
+                return Err(error.clone());
+            }
+            if latest.completed || (!stopped && self.signals.cancel.load(Ordering::Acquire)) {
+                return Ok(latest);
+            }
+        }
+        live?;
         if self.signals.expected == 0 && self.finished {
             self.signals.completed.store(true, Ordering::Release);
             self.signals.stopped.store(true, Ordering::Release);
