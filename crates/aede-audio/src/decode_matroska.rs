@@ -39,6 +39,8 @@ pub(super) struct Layout {
     pub title: Option<String>,
     pub delays: BTreeMap<u32, u64>,
     pub blocks: BTreeMap<u32, Vec<Block>>,
+    pub content_encodings: BTreeSet<u32>,
+    pub codec_states: BTreeSet<u32>,
 }
 #[derive(Clone)]
 pub(super) struct Block {
@@ -130,6 +132,7 @@ fn walk(
         let in_cluster = cluster || id == 0x1f43b675;
         if id == 0xae {
             let (mut track, mut delay) = (None, 0);
+            let mut content_encoding = false;
             let mut child = body;
             while child < finish {
                 file.seek(SeekFrom::Start(child)).map_err(|_| error())?;
@@ -140,6 +143,7 @@ fn walk(
                     .checked_add(size)
                     .filter(|end| *end <= finish)
                     .ok_or_else(error)?;
+                content_encoding |= kind == 0x6d80;
                 if matches!(kind, 0xd7 | 0x56aa) {
                     if size == 0 || size > 8 {
                         return Err(error());
@@ -155,10 +159,15 @@ fn walk(
                     }
                 }
             }
-            budget.layout.delays.insert(track.ok_or_else(error)?, delay);
+            let track = track.ok_or_else(error)?;
+            budget.layout.delays.insert(track, delay);
+            if content_encoding {
+                budget.layout.content_encodings.insert(track);
+            }
         }
         if id == 0xa3 || id == 0xa0 {
             let (mut offset, mut length, mut padding) = (body, finish - body, 0i64);
+            let mut codec_state = false;
             if id == 0xa0 {
                 let mut child = body;
                 let mut found = false;
@@ -171,6 +180,7 @@ fn walk(
                         .checked_add(size)
                         .filter(|end| *end <= finish)
                         .ok_or_else(error)?;
+                    codec_state |= kind == 0xa4;
                     if kind == 0xa1 {
                         if found {
                             return Err(error());
@@ -201,6 +211,9 @@ fn walk(
             file.seek(SeekFrom::Start(offset)).map_err(|_| error())?;
             let track =
                 u32::try_from(vint(file, false)?.ok_or_else(error)?).map_err(|_| error())?;
+            if codec_state {
+                budget.layout.codec_states.insert(track);
+            }
             budget.layout.blocks.entry(track).or_default().push(Block {
                 offset,
                 length: length as usize,

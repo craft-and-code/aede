@@ -80,7 +80,7 @@ Keep existing original fixtures and generators; extend them rather than adding r
 | APE | Historical 3.80–3.98 and modern PCM16 references; six-channel PCM24/32/float and stereo big-endian wrapper | Pre-3.80, unrepresented source layouts, broader historical compression/precision corpus and native platforms |
 | WavPack/Musepack | Integer/float/hybrid, non-default float exponent, six-channel channel groups and explicit correction pair; independent SV7/SV8 | Automatic companion selection with complete cache identities, WavPack DSD, large-file Musepack backend and platforms |
 | DSD | DSD64/128 original references and DSD256/512 exact bits/counts/DSF-DFF agreement/filter/DoP framing | Other layouts/clock families; independent ultrasonic measurements and physical throughput/DAC/platform acceptance |
-| Matroska/WebM | Real FLAC/ALAC/AAC/PCM/Vorbis/Opus, delay/padding, lacing and structural truncation | Other codecs, broader muxer/multitrack corpus and platforms |
+| Matroska/WebM | Real FLAC/ALAC/AAC/PCM/Vorbis/Opus, delay/padding, lacing, structural truncation and track-specific admission | Other codecs, content encoding/CodecState support, broader muxer/multitrack corpus and platforms |
 
 For every replacement, test ordinary and mislabeled inputs, truncation, huge/inconsistent metadata, exact EOF/duration, channel ordering, cancellation after read/before publication, pause/Stop/seek, source replacement, account/logout retirement and changes of rate/layout between tracks. Keep source-stamped caches and atomic spectral publication. The original file must remain unchanged. A failed or cancelled decoder must not publish a completed analysis/image or start another source.
 

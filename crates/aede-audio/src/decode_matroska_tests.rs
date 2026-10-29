@@ -1,6 +1,76 @@
 use super::*;
 use crate::{decode::PcmStreamDecoder, test_support::Wave};
 
+#[path = "decode_matroska_test_fixtures.rs"]
+mod fixtures;
+
+#[test]
+fn selected_track_content_transforms_are_refused_before_pcm() {
+    let original = include_bytes!("../tests/fixtures/format-parity/stereo-pcm8.mka");
+    let bytes = fixtures::rewritten(original, &mut |kind, mut body| {
+        if kind == 0xae {
+            body.extend(fixtures::header_stripping());
+        }
+        (kind, body)
+    });
+    let source = Wave::new(&[], 1);
+    std::fs::write(&source.0, &bytes).unwrap();
+    assert!(PcmStreamDecoder::open(&source.0).is_err());
+    assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+}
+
+#[test]
+fn selected_track_codec_state_changes_are_refused_before_pcm() {
+    let original = include_bytes!("../tests/fixtures/format-parity/stereo-opus.webm");
+    let head = original.windows(8).position(|b| b == b"OpusHead").unwrap();
+    let mut state = original[head..head + 19].to_vec();
+    state[16..18].copy_from_slice(&256_i16.to_le_bytes()); // New +1 dB output gain.
+    let mut changed = false;
+    let bytes = fixtures::rewritten(original, &mut |kind, body| {
+        if kind == 0xa3 && !changed {
+            changed = true;
+            let mut group = fixtures::element(0xa1, &body);
+            group.extend(fixtures::element(0xa4, &state));
+            (0xa0, group)
+        } else {
+            (kind, body)
+        }
+    });
+    assert!(changed);
+    let source = Wave::new(&[], 1);
+    std::fs::write(&source.0, &bytes).unwrap();
+    assert!(PcmStreamDecoder::open(&source.0).is_err());
+    assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+}
+
+#[test]
+fn unselected_video_transforms_and_codec_state_do_not_reject_audio() {
+    let original = include_bytes!("../tests/fixtures/format-parity/stereo-pcm8.mka");
+    let bytes = fixtures::rewritten(original, &mut |kind, mut body| {
+        if kind == 0x1654ae6b {
+            body.extend(fixtures::extra_video_track());
+        } else if kind == 0x1f43b675 {
+            let mut group = fixtures::element(0xa1, &[0x82, 0, 0, 0, 0]);
+            group.extend(fixtures::element(0xa4, &[0]));
+            body.extend(fixtures::element(0xa0, &group));
+        }
+        (kind, body)
+    });
+    let source = Wave::new(&[], 1);
+    std::fs::write(&source.0, &bytes).unwrap();
+    let mut decoder = PcmStreamDecoder::open(&source.0).unwrap();
+    let mut actual = Vec::new();
+    while let Some(chunk) = decoder.next_chunk().unwrap() {
+        actual.extend(chunk);
+    }
+    let reference = include_bytes!("../tests/fixtures/format-parity/stereo-pcm8.mka.f32");
+    assert_eq!(actual.len() * 4, reference.len());
+    for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+        assert_eq!(*a, f32::from_le_bytes(*b));
+    }
+    assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+}
+
 #[test]
 fn opus_leading_block_padding_is_additional_to_codec_pre_skip() {
     let root =

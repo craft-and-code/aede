@@ -59,6 +59,8 @@ Ogg duration lookup follows complete page boundaries. Its end window uses the ex
 
 The progressive player has native FLAC through 32 bits including correlated stereo, integer/float PCM WAV and AIFF/AIFC, LAME MP3 and native Vorbis. The shared source candidate also covers the additional qualified profiles in the [format follow-up](design/audio-format-parity.md). AAC and ALAC try the shared native reader first. The unpublished candidate includes Opus families zero/one and Matroska/WebM audio; Opus and AAC/ALAC profiles outside native admission retain optional FFmpeg decoding. Other catalogued formats are not thereby promised a supported player path. The [global format matrix](design/audio-format-matrix.md) distinguishes the local candidates, native profiles and remaining compatibility decoders across the three applications. The [play command](cli/play.md) documents current supported selections and errors.
 
+The shared Matroska reader refuses content compression/encryption and mid-track codec-state changes on the selected audio track. These declarations cannot be ignored safely. RIFF/WAVE extents, padding and complete PCM frames are checked before decoding. Exact PCM sample counts are checked through EOF; truncated WAV audio is an error, even when the container reader reports an ordinary end of input.
+
 CPAL provides native output when the build/platform/device supports it; ffplay is the fallback. Linux musl release archives use ffplay, while GNU Linux source builds can use ALSA output. FFmpeg is also an external tool for `copy --compress` and applicable spectrogram/decoder paths. Fingerprinting needs `fpcalc` or an FFmpeg build containing Chromaprint; ordinary FFmpeg installation does not promise that feature.
 
 ### Why preserve decoder details?

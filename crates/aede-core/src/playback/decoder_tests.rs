@@ -2,6 +2,66 @@ use std::path::PathBuf;
 
 use super::{Error, FileDecoder};
 
+#[test]
+fn analysis_visitor_keeps_matroska_pcm_length_and_samples() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/format-parity");
+    for name in ["surround-pcm.mka", "stereo-pcm8.mka", "stereo-pcm8-be.mka"] {
+        let path = root.join(name);
+        let original = std::fs::read(&path).unwrap();
+        let reference = std::fs::read(root.join(format!("{name}.f32"))).unwrap();
+        let mut actual = Vec::new();
+        let (info, frames) = flaccompagnon_core::decode::visit_pcm(
+            &path,
+            &mut |samples| {
+                actual.extend_from_slice(samples);
+                Ok(())
+            },
+            &|| false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(frames, 10001);
+        assert_eq!(info.sample_rate, 48000);
+        assert_eq!(actual.len(), frames as usize * info.channels);
+        assert_eq!(actual.len() * 4, reference.len());
+        for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+            assert!((a - f32::from_le_bytes(*b)).abs() < 0.00000012);
+        }
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+}
+
+#[test]
+fn analysis_visitor_refuses_truncated_pcm_waves_before_samples() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/format-parity");
+    for name in ["pcm16.wav", "float32.wav", "float64.wav"] {
+        let original = std::fs::read(root.join(name)).unwrap();
+        let bytes = &original[..original.len() - 1];
+        let source = residual_fixtures::TemporarySource::new(bytes);
+        let path = source.path().with_extension("wav");
+        std::fs::write(&path, bytes).unwrap();
+        let mut samples = 0;
+        assert!(
+            flaccompagnon_core::decode::visit_pcm(
+                &path,
+                &mut |chunk| {
+                    samples += chunk.len();
+                    Ok(())
+                },
+                &|| false,
+            )
+            .is_err(),
+            "{name}"
+        );
+        assert_eq!(
+            samples, 0,
+            "{name} published PCM before refusing its extent"
+        );
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+}
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join(if name.starts_with("playback") {

@@ -181,3 +181,7 @@ impl Decoder for ReferenceDecoder {
         self.output.as_audio_buffer_ref()
     }
 }
+
+#[cfg(test)]
+#[path = "decode_flac_native_tests.rs"]
+mod tests;

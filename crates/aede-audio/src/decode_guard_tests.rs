@@ -1,6 +1,51 @@
 use super::*;
 use symphonia::core::formats::Packet;
 
+#[test]
+fn pcm_factory_checks_completion_overrun_and_reset_in_the_sample_clock() {
+    use symphonia::core::{
+        audio::Channels,
+        codecs::{CODEC_TYPE_PCM_F32LE, CodecParameters},
+        units::TimeBase,
+    };
+    let mut params = CodecParameters::new();
+    params
+        .for_codec(CODEC_TYPE_PCM_F32LE)
+        .with_sample_rate(48000)
+        .with_channels(Channels::FRONT_LEFT)
+        .with_time_base(TimeBase::new(1, 48000))
+        .with_n_frames(2)
+        .with_max_frames_per_packet(4);
+    let one = Packet::new_from_slice(0, 0, 1, &0.25_f32.to_le_bytes());
+    let three = Packet::new_from_slice(0, 0, 3, &[0; 12]);
+    let mut complete = make_decoder(&params, &DecoderOptions::default()).unwrap();
+    complete.decode(&one).unwrap();
+    complete.decode(&one).unwrap();
+    assert_eq!(complete.finalize().verify_ok, Some(true));
+    for reset in [false, true] {
+        let mut short = make_decoder(&params, &DecoderOptions::default()).unwrap();
+        short.decode(&one).unwrap();
+        if reset {
+            short.reset();
+            short.decode(&one).unwrap();
+        }
+        assert_eq!(short.finalize().verify_ok, Some(false));
+        short.reset();
+        assert!(short.decode(&one).is_err());
+        assert_eq!(short.last_decoded().frames(), 0);
+    }
+    let mut overrun = make_decoder(&params, &DecoderOptions::default()).unwrap();
+    assert!(overrun.decode(&three).is_err());
+    assert_eq!(overrun.last_decoded().frames(), 0);
+    assert_eq!(overrun.finalize().verify_ok, Some(false));
+
+    // Matroska ticks are a duration hint, not an exact count of PCM samples.
+    params.time_base = Some(TimeBase::new(1, 1000));
+    let mut coarse = make_decoder(&params, &DecoderOptions::default()).unwrap();
+    assert_eq!(coarse.decode(&three).unwrap().frames(), 3);
+    assert_eq!(coarse.finalize().verify_ok, None);
+}
+
 struct RefusingCodec(Box<dyn Decoder>, bool);
 impl Decoder for RefusingCodec {
     fn try_new(

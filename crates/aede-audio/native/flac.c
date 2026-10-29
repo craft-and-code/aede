@@ -59,6 +59,14 @@ static FLAC__StreamDecoderWriteStatus write_frame(
     return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
 }
 
+static FLAC__StreamDecoderTellStatus tell_frame(
+    const FLAC__StreamDecoder *decoder, FLAC__uint64 *position, void *user)
+{
+    (void)decoder;
+    *position = ((FrameInput *)user)->position;
+    return FLAC__STREAM_DECODER_TELL_STATUS_OK;
+}
+
 static void frame_error(const FLAC__StreamDecoder *decoder,
     FLAC__StreamDecoderErrorStatus status, void *user)
 {
@@ -72,6 +80,7 @@ int aede_flac_frame(const uint8_t *streaminfo, const uint8_t *packet, size_t byt
     FLAC__StreamDecoder *decoder;
     FrameInput input;
     unsigned steps;
+    FLAC__uint64 decoded_position = 0;
     int result = -1;
     if (!streaminfo || !packet || !output || !bytes || bytes > 16 * 1024 * 1024 ||
         channels < 1 || channels > 8 || bits < 4 || bits > 32 || !rate ||
@@ -86,12 +95,17 @@ int aede_flac_frame(const uint8_t *streaminfo, const uint8_t *packet, size_t byt
     /* Stream-wide original-integer MD5 is owned by the shared Rust adapter.
        A fresh packet decoder also supports independent container seeks. */
     FLAC__stream_decoder_set_md5_checking(decoder, false);
-    if (FLAC__stream_decoder_init_stream(decoder, read_frame, NULL, NULL, NULL, NULL,
+    if (FLAC__stream_decoder_init_stream(decoder, read_frame, NULL, tell_frame, NULL, NULL,
             write_frame, NULL, frame_error, &input) == FLAC__STREAM_DECODER_INIT_STATUS_OK) {
         if (FLAC__stream_decoder_process_until_end_of_metadata(decoder)) {
             for (steps = 0; steps < 4 && !input.frames && !input.failed; ++steps)
                 if (!FLAC__stream_decoder_process_single(decoder)) break;
-            if (input.frames && !input.failed) result = (int)input.frames;
+            /* Packets own exactly one frame. The read callback may have read
+               ahead, so only libFLAC's FIFO-adjusted position proves consumption. */
+            if (input.frames && !input.failed &&
+                FLAC__stream_decoder_get_decode_position(decoder, &decoded_position) &&
+                decoded_position == sizeof(input.header) + input.bytes)
+                result = (int)input.frames;
         }
         FLAC__stream_decoder_finish(decoder);
     }

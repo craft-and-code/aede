@@ -6,7 +6,7 @@ This unpublished source follow-up expands the shared `aede-audio` reader used by
 
 | Format | Current source behavior | Evidence / boundary |
 | --- | --- | --- |
-| FLAC | Static approved libFLAC 1.5.0; integer precision through 32 bits, including stereo correlation with a 33-bit side channel; original-integer MD5 remains before f32 conversion | Real explicitly signalled FLAC32 plus independent original PCM; existing CRC, MD5, seeking, multichannel and original-sample regressions. The pinned frame reader now recognizes the standard 32-bit header code. |
+| FLAC | Static approved libFLAC 1.5.0; integer precision through 32 bits, including stereo correlation with a 33-bit side channel; original-integer MD5 remains before f32 conversion | Real explicitly signalled FLAC32 plus independent original PCM; existing CRC, MD5, seeking, multichannel and original-sample regressions. The pinned frame reader recognizes the standard 32-bit header code. Packet decoding requires exactly one complete frame, without ignored trailing bytes. |
 | WAV / AIFF / AIFC PCM | Integer and floating representations use the shared native reader | Six distinct channels at 48 kHz: 16/24/32-bit WAV/AIFF, little-endian AIFC, float32/64 WAV/AIFC. Unsupported compression and unspecified layouts are not reinterpreted as PCM. |
 | ALAC in M4A | Mono/stereo and explicitly declared Apple layouts through eight channels; unspecified multichannel roles and contradictory hints are refused | Existing 3–8-channel original PCM16 plus new six-channel PCM24. Apple specifies no speaker designation above stereo when the cookie omits `chan`; the owned PCM24 reference now declares its known layout explicitly. Cookie version, precision, packet budgets and MP4 timing remain checked. |
 | AAC | Approved scalar `rusty_aac` 1.1.0 replaces the LC-only codec; the shared edit adapter preserves priming and padding | Independent LC six-channel and Apple AudioToolbox HE-AAC v1/v2 stereo, with exact output counts and bounded float error; existing long/short/high-rate LC seek and edit regressions remain. Unknown PCE/height layouts, implicit format changes and ambiguous/complex edits remain explicit compatibility cases. 960-frame configuration is admitted, but is not claimed as independently encoded audio qualification. |
@@ -14,7 +14,7 @@ This unpublished source follow-up expands the shared `aede-audio` reader used by
 | WavPack | Integer/float/hybrid PCM, 1–8 channels with a source-established speaker mask; validated multiblock channel groups; explicitly selected correction pair | Six-channel PCM24 is exact both lossless and hybrid with `.wvc`. A selected invalid correction is an error. Ordinary single-source opening keeps the hybrid base; automatic companion lookup is deliberately absent because catalogue/cache identity currently names one original file. `PcmStreamDecoder::open_with_wavpack_correction` requires both selections and caller-owned identities. WavPack DSD is outside this PCM adapter. |
 | Musepack | Native SV7/SV8, known playable count and synthesis delay | Newly generated mppenc 1.16 SV7 plus existing mpcenc r475 SV8 independently checked against aligned FFmpeg PCM. The reference API still requires files below 2 GiB; allocation/count bounds are retained. |
 | DSF / uncompressed DFF | DSD64/128/256/512 at 2.8224/5.6448/11.2896/22.5792 MHz, mono/stereo | Original DSF LSB/MSB and DFF bits, exact duration, separated channel tones and listening filtering; raw DoP words at high clocks are verified in software. Listening is 88.2-kHz PCM; measurement is source clock / 8. Other layouts/clock families and actual DAC carrier-rate acceptance remain separate. |
-| Matroska / WebM audio | Catalogue by EBML signature; real audio codec/tags; shared FLAC, ALAC, AAC, PCM, Vorbis, Opus and MPEG readers | Real FLAC/ALAC/AAC/PCM/Vorbis MKA and Opus WebM PCM references. Opus TOC counts, all lacing types, codec delay and signed block padding are handled; leading block padding adds to codec pre-skip. AAC delay/padding and bounded per-packet Vorbis end padding are applied. Other nonzero codec delays/crops and leading Vorbis crops are explicit refusals. The selected audio track does not depend on the filename suffix. Unsupported audio codecs remain explicit errors. |
+| Matroska / WebM audio | Catalogue by EBML signature; real audio codec/tags; shared FLAC, ALAC, AAC, PCM, Vorbis, Opus and MPEG readers | Real FLAC/ALAC/AAC/PCM/Vorbis MKA and Opus WebM PCM references. Opus TOC counts, all lacing types, codec delay and signed block padding are handled; leading block padding adds to codec pre-skip. AAC delay/padding and bounded per-packet Vorbis end padding are applied. Other nonzero codec delays/crops and leading Vorbis crops are explicit refusals. Selected-track content encodings and CodecState changes are also refused; they are not implemented by the pinned reader. The selected audio track does not depend on the filename suffix. Unsupported audio codecs remain explicit errors. |
 | Speex | Removed from catalogue admission, native decoding, static sources and distribution notices | One original encoded input remains as a refusal fixture, including misleading suffixes. Existing source files are untouched. |
 
 ## Comparison and source boundaries
@@ -118,3 +118,42 @@ Each correction has a regression that failed before its implementation. The
 expanded corpus keeps original/independent PCM and checked hashes; no new
 product dependency or source-file modification is introduced. Other reviewed
 families retain their existing qualification and platform/hardware boundaries.
+
+## Container and completion review
+
+Additional regressions cover four previously silent omissions:
+
+- Matroska `ContentEncodings` on the selected audio track are refused before
+  PCM. Compression/header restoration and encryption require an actual inverse
+  transformation, as specified by [RFC 9559, section 5.1.4.1.31](https://www.rfc-editor.org/rfc/rfc9559.html#section-5.1.4.1.31).
+  The pinned reader otherwise skips the declaration and passes transformed
+  bytes directly to the codec.
+- A selected track's `CodecState` change is likewise refused before PCM; the
+  [codec mapping](https://www.matroska.org/technical/codec_specs.html#initialization)
+  requires the new initialization to take effect. An owned Opus reference with
+  a declared gain change demonstrates the former silent acceptance. A separate
+  audio/video control retains exact audio PCM when only the unselected video
+  declares these features.
+- The FLAC bridge verifies complete packet consumption using libFLAC's decoded
+  byte position, accounting for internal read-ahead. A packet with extra bytes
+  or two frames is refused and retires the codec. Valid consecutive packets
+  remain independently decodable. [RFC 9639, section 10.2](https://www.rfc-editor.org/rfc/rfc9639.html#section-10.2)
+  assigns one FLAC frame to each Matroska frame.
+- PCM with an exact sample-clock count must cover that count at EOF. Truncated
+  integer/float WAV references no longer complete successfully. A bounded RIFF
+  extent check also rejects missing chunks/padding and partial PCM frames
+  before analysis or playback receives samples, including when a shortened
+  outer form hides an incomplete data chunk. PCM/float block alignment must
+  match its channel/storage dimensions, following Microsoft's [RIFF layout](https://learn.microsoft.com/en-us/windows/win32/xaudio2/resource-interchange-file-format--riff-)
+  and [WAVEFORMATEX rules](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/ns-mmeapi-waveformatex).
+  The common codec guard checks overflow,
+  completion and reset; the progressive reader honors failed finalization for
+  every codec. Coarse container duration hints remain outside this exact-count
+  check. Independent PCM also qualifies the linked analysis visitor's Matroska
+  integer paths, preserving their actual counted length.
+
+Nine additional cases exercise these rules; seven failed before the relevant
+corrections. The audio/video and analysis controls protect valid Matroska PCM.
+The local PCM admission revision advances so caches created under the old
+acceptance rules cannot hide these errors. Original audio, vendor versions and
+independent PCM reference bytes are unchanged.

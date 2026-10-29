@@ -200,6 +200,18 @@ pub(super) fn configure(
     selected: u32,
     mut params: CodecParameters,
 ) -> Result<(Box<dyn FormatReader>, CodecParameters)> {
+    // The pinned reader skips these elements. Passing their packet bytes to a
+    // codec would silently omit decompression/decryption or a new CodecPrivate.
+    if layout.content_encodings.contains(&selected) {
+        return Err(Error::Unsupported(
+            "Matroska content encodings are not supported",
+        ));
+    }
+    if layout.codec_states.contains(&selected) {
+        return Err(Error::Unsupported(
+            "Matroska codec state changes are not supported",
+        ));
+    }
     if params.codec == CODEC_TYPE_ALAC {
         params.n_frames = None;
     }

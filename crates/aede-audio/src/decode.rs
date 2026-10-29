@@ -49,6 +49,8 @@ mod matroska_packets;
 mod opus;
 #[path = "decode_probe.rs"]
 mod probe_file_impl;
+#[path = "decode_riff.rs"]
+mod riff;
 pub use probe_file_impl::{ProbedFile, probe_file};
 
 /// Resolve codec-defined FLAC, ALAC, AAC and Vorbis properties.
@@ -97,8 +99,9 @@ pub fn codec_parameters(
 /// Construct a shared native codec, including Opus families zero and one (1–8 channels).
 /// Containers retain packet ownership; this applies no application DSP or volume.
 /// Opus callers use gapless demuxing and require `finalize().verify_ok == Some(true)`.
-/// ALAC callers reject `Some(false)` at EOF: known media ticks must all be covered,
-/// independently of PCM-clock rounding. This is completion, not a source checksum.
+/// Callers reject `finalize().verify_ok == Some(false)` at EOF. ALAC covers known
+/// media ticks independently of PCM-clock rounding; PCM checks known exact sample
+/// counts. These are completion checks, not source checksums.
 /// AAC callers obtain container packets from [`probe_file`] in gapless mode;
 /// the codec applies those packets' trim fields while retaining decoder pre-roll.
 /// Random seeks require reopening and progressively decoding source pre-roll.
@@ -399,15 +402,12 @@ impl SymphoniaDecoder {
                 Ok(packet) => packet,
                 Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                     current()?;
-                    if self.strict_codec == Some("Opus")
-                        && self.decoder.finalize().verify_ok != Some(true)
-                    {
+                    let verification = self.decoder.finalize().verify_ok;
+                    if self.strict_codec == Some("Opus") && verification != Some(true) {
                         self.failed = true;
                         return Err(DecodeError("incomplete Opus stream".into()));
                     }
-                    if matches!(self.strict_codec, Some("ALAC" | "AAC"))
-                        && self.decoder.finalize().verify_ok == Some(false)
-                    {
+                    if verification == Some(false) {
                         self.failed = true;
                         return Err(DecodeError("incomplete native audio stream".into()));
                     }

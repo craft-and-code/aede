@@ -603,3 +603,71 @@ fn matroska_flac_unknown_sample_count_does_not_turn_container_ticks_into_pcm_fra
     assert_eq!(count, 10001 * 2);
     assert_eq!(fs::read(source.path()).unwrap(), bytes);
 }
+
+#[test]
+fn truncated_pcm_waves_cannot_complete_as_shortened_tracks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity");
+    for name in ["pcm16.wav", "float32.wav", "float64.wav"] {
+        let original = fs::read(root.join(name)).unwrap();
+        for missing in [1, 48] {
+            let bytes = &original[..original.len() - missing];
+            let source = Source::new(bytes);
+            if let Ok(mut decoder) = PcmStreamDecoder::open(source.path()) {
+                loop {
+                    match decoder.next_chunk() {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            panic!("{name} with {missing} missing bytes completed successfully")
+                        }
+                        Err(_) => break,
+                    }
+                }
+                assert!(decoder.next_chunk().is_err());
+            }
+            assert_eq!(fs::read(source.path()).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn riff_chunk_extents_and_odd_padding_are_checked_before_pcm() {
+    let original = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity/float32.wav"),
+    )
+    .unwrap();
+    // Shrinking the outer form does not repair its truncated data chunk.
+    let mut short = original[..original.len() - 1].to_vec();
+    let size = (short.len() - 8) as u32;
+    short[4..8].copy_from_slice(&size.to_le_bytes());
+    let source = Source::new(&short);
+    assert!(PcmStreamDecoder::open(source.path()).is_err());
+    assert_eq!(fs::read(source.path()).unwrap(), short);
+
+    let mut padded = original;
+    padded.extend(b"JUNK\x01\0\0\0\x7f\0");
+    let size = (padded.len() - 8) as u32;
+    padded[4..8].copy_from_slice(&size.to_le_bytes());
+    let source = Source::new(&padded);
+    let mut decoder = PcmStreamDecoder::open(source.path()).unwrap();
+    let mut frames = 0;
+    while let Some(samples) = decoder.next_chunk().unwrap() {
+        frames += samples.len() / decoder.channels;
+    }
+    assert_eq!(frames, 10001);
+    assert_eq!(fs::read(source.path()).unwrap(), padded);
+    padded.pop();
+    let size = (padded.len() - 8) as u32;
+    padded[4..8].copy_from_slice(&size.to_le_bytes());
+    let source = Source::new(&padded);
+    assert!(PcmStreamDecoder::open(source.path()).is_err());
+    assert_eq!(fs::read(source.path()).unwrap(), padded);
+
+    // A complete outer form and word pad do not make partial PCM frames valid.
+    let wave = crate::test_support::Wave::new(&[0.25; 64], 2);
+    let mut partial = fs::read(&wave.0).unwrap();
+    partial[40..44].copy_from_slice(&255_u32.to_le_bytes());
+    *partial.last_mut().unwrap() = 0; // RIFF padding, outside the 255-byte payload.
+    let source = Source::new(&partial);
+    assert!(PcmStreamDecoder::open(source.path()).is_err());
+    assert_eq!(fs::read(source.path()).unwrap(), partial);
+}
