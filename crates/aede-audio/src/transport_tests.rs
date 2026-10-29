@@ -72,3 +72,41 @@ fn a_continuous_pcm_album_is_bitwise_identical_across_arbitrary_track_cuts() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn configurable_pcm_ramps_keep_exact_endpoints_channels_and_natural_joins() {
+    for rate in [8000, 44100, 48000, 192000] {
+        for ms in [0, 1, 5, 10, 100] {
+            let mut transport = Transport::with_ramp_ms(rate, Arc::default(), ms).unwrap();
+            transport.fade_in();
+            let length = rate * ms / 1000;
+            for frame in 0..=length {
+                let gain = if length == 0 {
+                    1.
+                } else {
+                    1. - (length - frame) as f32 / length as f32
+                };
+                assert_eq!(
+                    transport.sample(Some([0.5, -0.25]), false),
+                    [0.5 * gain, -0.25 * gain]
+                );
+            }
+            assert_eq!(
+                transport.sample(Some([-0.75, 0.625]), false),
+                [-0.75, 0.625]
+            );
+            for _ in 0..=length {
+                let out = transport.sample(None, true);
+                assert!(out.iter().all(|s| s.is_finite()));
+            }
+            assert_eq!(transport.sample(None, true), [0., 0.]);
+        }
+    }
+}
+#[test]
+fn invalid_pcm_ramp_configuration_is_refused_before_rendering() {
+    assert!(Transport::with_ramp_ms(0, Arc::default(), 5).is_err());
+    for ms in [101, u32::MAX] {
+        assert!(Transport::with_ramp_ms(48000, Arc::default(), ms).is_err());
+    }
+}

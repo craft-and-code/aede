@@ -23,16 +23,35 @@ pub struct Transport {
     rebuffering: bool,
 }
 impl Transport {
-    /// Arm a five-millisecond fade for a newly opened PCM segment. Call only
+    /// Arm the configured fade for a newly opened PCM segment. Call only
     /// after an explicit transport action; natural track joins retain unity.
     pub fn fade_in(&mut self) {
         // N intervals include both the exact zero and unity endpoints.
-        self.rising = self.length + 1;
+        self.rising = if self.length == 0 { 0 } else { self.length + 1 };
     }
     pub fn new(rate: u32, reset: Arc<Reset>) -> Self {
+        Self::configured(rate, reset, 5)
+    }
+    /// Capture a 0–100 ms PCM interruption ramp; zero disables gain smoothing.
+    /// This changes explicit segment/pause edges, never natural track joins.
+    pub fn with_ramp_ms(
+        rate: u32,
+        reset: Arc<Reset>,
+        milliseconds: u32,
+    ) -> Result<Self, &'static str> {
+        if rate == 0 || milliseconds > 100 {
+            return Err("PCM ramp requires a positive rate and 0–100 milliseconds");
+        }
+        Ok(Self::configured(rate, reset, milliseconds))
+    }
+    fn configured(rate: u32, reset: Arc<Reset>, milliseconds: u32) -> Self {
         Self {
             reset,
-            length: (rate / 200).max(1),
+            length: if milliseconds == 0 {
+                0
+            } else {
+                (u64::from(rate) * u64::from(milliseconds) / 1000).max(1) as u32
+            },
             remaining: 0,
             rising: 0,
             last: [0.; 2],
@@ -77,7 +96,11 @@ impl Transport {
             return self.last;
         }
         if !self.quiet {
-            self.remaining = if paused { self.length + 1 } else { 0 };
+            self.remaining = if paused && self.length > 0 {
+                self.length + 1
+            } else {
+                0
+            };
             self.quiet = true;
         }
         if self.remaining > 0 {
