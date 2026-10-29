@@ -48,3 +48,13 @@ the complete 20-ms Opus packet. Independent FFmpeg PCM retains exactly 9,288
 frames and matches the original reference prefix. The native decoder must
 consume that valid packet and reach clean EOF, while a separate control still
 rejects additional audible packets after the declared playable end.
+
+`generate_adts.py` remuxes the owned `surround-aac.m4a` LC access units into
+`surround-lc.aac`. Its independent FFmpeg float reference retains all 11 coded
+units (11,264 frames at 48 kHz, six channels), including encoder delay/tail;
+it is not the MP4 edit window or the original 10,001-frame input. The same
+access units with the MPEG-2 ID produce `surround-lc-mpeg2.aac`; independent
+FFmpeg PCM is verified byte-identical to the MPEG-4 reference before removing
+the temporary duplicate oracle. Tests also wrap owned copies in ID3v2/v1,
+check stable transport properties and refuse missing final payload bytes.
+The main generator runs this helper before writing the hash manifest.

@@ -36,6 +36,9 @@ pub fn probe_file(
     if !file.metadata().map_err(error)?.is_file() {
         return Err(error("audio source is not a regular file"));
     }
+    if let Some(layout) = super::adts::inspect(&mut file)? {
+        return super::adts::open(file, layout);
+    }
     super::riff::validate(&mut file)?;
     let aiff_layout = super::aiff_layout::inspect(&mut file)?;
     let matroska = super::matroska::validate(&mut file)?;

@@ -61,6 +61,12 @@ The progressive player has native FLAC through 32 bits including correlated ster
 
 The shared Matroska reader refuses content compression/encryption and mid-track codec-state changes on the selected audio track. These declarations cannot be ignored safely. RIFF/WAVE extents, padding and complete PCM frames are checked before decoding. Exact PCM sample counts are checked through EOF; truncated WAV audio is an error, even when the container reader reports an ordinary end of input.
 
+Qualified raw AAC/ADTS uses complete access-unit counts for catalogue duration,
+analysis and playback. LC MPEG-2/4 with one unprotected raw block per packet
+retains every coded sample, including encoder delay/padding; no original-length
+edit is guessed. Leading ID3v2 and trailing ID3v1 retain their metadata. Protected
+CRC, multiple raw blocks and interleaved ID3 remain outside native qualification.
+
 CPAL provides native output when the build/platform/device supports it; ffplay is the fallback. Linux musl release archives use ffplay, while GNU Linux source builds can use ALSA output. FFmpeg is also an external tool for `copy --compress` and applicable spectrogram/decoder paths. Fingerprinting needs `fpcalc` or an FFmpeg build containing Chromaprint; ordinary FFmpeg installation does not promise that feature.
 
 ### Why preserve decoder details?

@@ -10,6 +10,7 @@
 //! and the Opus pre-skip to be extracted, none of which a general-purpose
 //! library exposes. Anything else falls through to [`foreign`].
 
+mod adts;
 pub(crate) mod bytes;
 pub mod dsd;
 pub mod flac;
@@ -231,6 +232,14 @@ fn read_opened(
 ) -> Result<RawTags, TagError> {
     let size = file.metadata()?.len();
     let magic = read_magic(file)?;
+
+    // Exact coded ADTS timing and properties come from the shared header walk.
+    // Unqualified profiles retain the metadata fallback independently of playback.
+    if let Some(properties) = aede_audio::decode::read_adts_properties(file)
+        .map_err(|_| TagError::Malformed("invalid ADTS structure"))?
+    {
+        return adts::read(file, size, &properties);
+    }
 
     let native = match detect(&magic) {
         Some(Container::Dsd) => dsd::read(file),

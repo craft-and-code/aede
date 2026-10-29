@@ -27,7 +27,7 @@ class NativeCodecTests(unittest.TestCase):
         self.assertEqual(retained, recorded)
 
     def test_format_reader_patches_preserve_the_remaining_upstream_files(self):
-        for name, changed in [("symphonia-bundle-flac-0.5.5", {"src/frame.rs"}), ("symphonia-format-mkv-0.5.5", {"src/codecs.rs"}), ("symphonia-codec-vorbis-0.5.5", {"src/lib.rs", "src/residue.rs", "src/aede_tests.rs"})]:
+        for name, changed in [("symphonia-bundle-flac-0.5.5", {"src/frame.rs", "src/parser.rs"}), ("symphonia-format-mkv-0.5.5", {"src/codecs.rs"}), ("symphonia-codec-vorbis-0.5.5", {"src/lib.rs", "src/residue.rs", "src/aede_tests.rs"})]:
             root = ROOT / "vendor" / name
             original = json.loads((root / "UPSTREAM-SHA256.json").read_text())
             patched = json.loads((root / "PATCHED-SHA256.json").read_text())

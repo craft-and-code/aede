@@ -6,7 +6,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use symphonia_core::checksum::Crc16Ansi;
-use symphonia_core::errors::Result;
+use symphonia_core::errors::{decode_error, Error, Result};
 use symphonia_core::formats::Packet;
 use symphonia_core::io::{BufReader, Monitor, ReadBytes, SeekBuffered};
 use symphonia_core::util::bits;
@@ -182,7 +182,7 @@ impl PacketBuilder {
         self.last_header.as_ref()
     }
 
-    fn push_fragment(&mut self, frag: Fragment) {
+    fn push_fragment(&mut self, frag: Fragment) -> Result<()> {
         // Prune the fragment queue to guard against unbounded growth.
         if let Some(first) = self.frags.first() {
             // Pruning heuristics:
@@ -220,17 +220,21 @@ impl PacketBuilder {
             };
 
             if prune {
-                self.frags.remove(0);
+                return decode_error("flac: incomplete or corrupt frame exceeds fragment budget");
             }
         }
 
         // debug!("saving fragment {}: len={}", self.frags.len(), frag.state.total_len);
 
         self.frags.push(frag);
+        Ok(())
     }
 
-    fn try_build(&mut self, stream_info: &StreamInfo, frag: Fragment) -> Option<ParsedPacket> {
+    fn try_build(&mut self, stream_info: &StreamInfo, frag: Fragment) -> Result<Option<ParsedPacket>> {
         let (header, data) = if frag.crc_match {
+            if !self.frags.is_empty() {
+                return decode_error("flac: refusing to discard a corrupt preceding frame");
+            }
             // The fragment has a CRC that matches the expected CRC.
             (frag.parse_header(), frag.data)
         }
@@ -245,6 +249,9 @@ impl PacketBuilder {
             let start = self.frags.iter_mut().position(|f| f.update(&frag));
 
             if let Some(i) = start {
+                if i != 0 {
+                    return decode_error("flac: refusing to discard corrupt frame fragments");
+                }
                 // A range of fragments has been found that forms a packet.
                 let total_len = self.frags[i].state.total_len;
 
@@ -263,9 +270,9 @@ impl PacketBuilder {
             }
             else {
                 // A range of fragments has not been found that forms a packet.
-                self.push_fragment(frag);
+                self.push_fragment(frag)?;
 
-                return None;
+                return Ok(None);
             }
         };
 
@@ -276,7 +283,7 @@ impl PacketBuilder {
 
         self.last_header = Some(header);
 
-        Some(ParsedPacket { buf: data, sync })
+        Ok(Some(ParsedPacket { buf: data, sync }))
     }
 
     fn reset(&mut self) {
@@ -393,7 +400,8 @@ impl PacketParser {
             // Read the new chunk.
             end += match reader.read_buf(&mut buf[end..next_read_end]) {
                 Ok(read) => read,
-                Err(_) => break 'found end,
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break 'found end,
+                Err(error) => return Err(error.into()),
             }
         };
 
@@ -411,19 +419,14 @@ impl PacketParser {
         Ok(Some(Fragment::new(buf.into_boxed_slice())))
     }
 
-    /// Reads a fragment using the reader and performs resynchronization when necessary.
+    /// Reads a fragment without silently dropping audio to resynchronize.
     fn read_fragment<B>(&mut self, reader: &mut B, avg_frame_size: usize) -> Result<Fragment>
     where
         B: ReadBytes + SeekBuffered,
     {
-        loop {
-            if let Some(fragment) = self.try_read_fragment(reader, avg_frame_size)? {
-                return Ok(fragment);
-            }
-
-            // If a fragment could not be read, synchronization was lost. Try to resync.
-            warn!("synchronization lost");
-            let _ = self.resync(reader)?;
+        match self.try_read_fragment(reader, avg_frame_size)? {
+            Some(fragment) => Ok(fragment),
+            None => decode_error("flac: synchronization lost within audio"),
         }
     }
 
@@ -439,9 +442,14 @@ impl PacketParser {
 
         // Build a packet.
         let parsed = loop {
-            let fragment = self.read_fragment(reader, avg_frame_size)?;
+            let fragment = match self.read_fragment(reader, avg_frame_size) {
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof && !self.builder.frags.is_empty() => {
+                    return decode_error("flac: incomplete or corrupt final frame");
+                }
+                result => result?,
+            };
 
-            if let Some(packet) = self.builder.try_build(&self.info, fragment) {
+            if let Some(packet) = self.builder.try_build(&self.info, fragment)? {
                 break packet;
             }
         };

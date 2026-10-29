@@ -24,9 +24,12 @@ mod alac;
 pub use alac::{AlacConfiguration, declared_pcm_frames, read_alac_configuration};
 #[path = "decode_aac_config.rs"]
 mod aac_config;
+#[path = "decode_adts.rs"]
+mod adts;
 pub use aac_config::{
     AacConfiguration, AacLcConfiguration, read_aac_configuration, read_aac_lc_configuration,
 };
+pub use adts::{AdtsProperties, read_adts_properties};
 #[path = "decode_aac_mp4.rs"]
 mod aac_mp4;
 #[path = "decode_aac_native.rs"]

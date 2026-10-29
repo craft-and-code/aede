@@ -9,7 +9,7 @@ This unpublished source follow-up expands the shared `aede-audio` reader used by
 | FLAC | Static approved libFLAC 1.5.0; integer precision through 32 bits, including stereo correlation with a 33-bit side channel; original-integer MD5 remains before f32 conversion | Real explicitly signalled FLAC32 plus independent original PCM; existing CRC, MD5, seeking, multichannel and original-sample regressions. The pinned frame reader recognizes the standard 32-bit header code. Packet decoding requires exactly one complete frame, without ignored trailing bytes. |
 | WAV / AIFF / AIFC PCM | Integer and floating representations use the shared native reader | Six distinct channels at 48 kHz: 16/24/32-bit WAV/AIFF, little-endian AIFC, float32/64 WAV/AIFC. Unsupported compression and unspecified layouts are not reinterpreted as PCM. |
 | ALAC in M4A | Mono/stereo and explicitly declared Apple layouts through eight channels; unspecified multichannel roles and contradictory hints are refused | Existing 3–8-channel original PCM16 plus new six-channel PCM24. Apple specifies no speaker designation above stereo when the cookie omits `chan`; the owned PCM24 reference now declares its known layout explicitly. Cookie version, precision, packet budgets and MP4 timing remain checked. |
-| AAC | Approved scalar `rusty_aac` 1.1.0 replaces the LC-only codec; the shared edit adapter preserves priming and padding | Independent LC six-channel and Apple AudioToolbox HE-AAC v1/v2 stereo, with exact output counts and bounded float error; existing long/short/high-rate LC seek and edit regressions remain. Unknown PCE/height layouts, implicit format changes and ambiguous/complex edits remain explicit compatibility cases. 960-frame configuration is admitted, but is not claimed as independently encoded audio qualification. |
+| AAC | Approved scalar `rusty_aac` 1.1.0 replaces the LC-only codec; the shared edit adapter preserves priming and padding; raw ADTS uses an exact access-unit inventory | Independent LC six-channel and Apple AudioToolbox HE-AAC v1/v2 stereo, with exact output counts and bounded float error; existing long/short/high-rate LC seek and edit regressions remain. Raw LC MPEG-2/4 ADTS includes all coded samples, with leading ID3v2/trailing ID3v1 support. Protected ADTS CRC/multiple raw blocks, unknown PCE/height layouts, implicit format changes and ambiguous/complex edits remain explicit compatibility cases. 960-frame configuration is admitted, but is not claimed as independently encoded audio qualification. |
 | Monkey’s Audio | Existing current integer backend plus approved SDK for historical, multichannel, floating `MACF` and big-endian wrapper sources | Six-channel PCM24/32 and float32 match original independent PCM exactly; stereo AIFF/big-endian source and historical references remain. Above stereo the original WAV speaker mask is required. Complete codec frames pass CRC before bounded 4,096-frame output visits. |
 | WavPack | Integer/float/hybrid PCM, 1–8 channels with a source-established speaker mask; validated multiblock channel groups; explicitly selected correction pair | Six-channel PCM24 is exact both lossless and hybrid with `.wvc`. A selected invalid correction is an error. Ordinary single-source opening keeps the hybrid base; automatic companion lookup is deliberately absent because catalogue/cache identity currently names one original file. `PcmStreamDecoder::open_with_wavpack_correction` requires both selections and caller-owned identities. WavPack DSD is outside this PCM adapter. |
 | Musepack | Native SV7/SV8, known playable count and synthesis delay | Newly generated mppenc 1.16 SV7 plus existing mpcenc r475 SV8 independently checked against aligned FFmpeg PCM. The reference API still requires files below 2 GiB; allocation/count bounds are retained. |
@@ -157,3 +157,38 @@ corrections. The audio/video and analysis controls protect valid Matroska PCM.
 The local PCM admission revision advances so caches created under the old
 acceptance rules cannot hide these errors. Original audio, vendor versions and
 independent PCM reference bytes are unchanged.
+
+## ADTS timing and FLAC completion
+
+Real raw AAC references exposed an incorrect exact-count check over the pinned
+reader's bitrate estimate. The shared ADTS reader now inventories complete
+access units with constant memory, then decodes progressively from the retained
+descriptor. It validates frame extents and a stable profile, clock, channel
+configuration and MPEG version. Partial final packets and later source read
+failures are errors. No priming or gapless edit is invented: LC exposes every
+coded 1,024-frame unit. The [FFmpeg ADTS header reader](https://github.com/FFmpeg/FFmpeg/blob/master/libavcodec/adts_header.c)
+cross-checks header fields and coded-frame semantics; independent FFmpeg PCM
+qualifies both owned MPEG-4 and MPEG-2 LC transports.
+
+A large leading ID3v2 tag previously made the upstream duration estimator
+underflow. Shared bounded ID3 traversal now precedes ADTS admission. Leading
+ID3v2 and trailing ID3v1 are excluded from the audio byte count; catalogue tags,
+duration and bitrate use the same inventory as analysis/playback. Codec-state
+changes, protected ADTS CRC, multiple raw blocks per packet and interleaved ID3
+remain outside native qualification. Unsupported profiles retain the separate
+metadata fallback; header inspection does not certify decodability.
+
+Native FLAC's packet builder previously discarded invalid CRC fragments while
+resynchronizing, including an incomplete final frame. A missing optional
+STREAMINFO sample count/MD5 could then hide a shortened decode. The reviewed
+reader now refuses those discards and preserves non-EOF I/O errors; ordinary
+clean EOF and explicit seek resynchronization remain. CRC framing follows
+[RFC 9639, section 9.3](https://www.rfc-editor.org/rfc/rfc9639.html#section-9.3),
+independently of whether a stream-wide count or digest is provided.
+
+Six new regressions failed before their corresponding corrections: raw AAC
+count, ADTS extent/header admission, ID3/MPEG transport compatibility, catalogue
+timing, unknown-length FLAC truncation and CRC failure before later valid audio.
+The catalogue/analysis case also checks independent PCM, retained ID3 titles
+and metadata-independent bitrate. The local PCM admission revision advances;
+vendor patch manifests and encoded/reference hashes remain verified.

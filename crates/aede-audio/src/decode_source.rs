@@ -280,6 +280,17 @@ pub(super) fn prepare(mut file: File) -> Result<Box<dyn MediaSource>, DecodeErro
 }
 
 fn leading_id3_flac_start(file: &mut File, file_length: u64) -> Result<Option<u64>, DecodeError> {
+    let start = leading_id3_end(file, file_length)?;
+    let mut marker = [0; 4];
+    file.seek(SeekFrom::Start(start)).map_err(decode_error)?;
+    match file.read_exact(&mut marker) {
+        Ok(()) => Ok((start != 0 && &marker == b"fLaC").then_some(start)),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(decode_error(error)),
+    }
+}
+
+pub(super) fn leading_id3_end(file: &mut File, file_length: u64) -> Result<u64, DecodeError> {
     let mut start = 0_u64;
     let mut blocks = 0;
     loop {
@@ -287,14 +298,11 @@ fn leading_id3_flac_start(file: &mut File, file_length: u64) -> Result<Option<u6
         let mut marker = [0; 4];
         match file.read_exact(&mut marker) {
             Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(start),
             Err(error) => return Err(decode_error(error)),
         }
-        if &marker == b"fLaC" {
-            return Ok((blocks != 0).then_some(start));
-        }
         if &marker[..3] != b"ID3" {
-            return Ok(None);
+            return Ok(start);
         }
         if blocks == MAX_LEADING_ID3_BLOCKS {
             return Err(decode_error(
@@ -306,7 +314,7 @@ fn leading_id3_flac_start(file: &mut File, file_length: u64) -> Result<Option<u6
         header[..4].copy_from_slice(&marker);
         match file.read_exact(&mut header[4..]) {
             Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(start),
             Err(error) => return Err(decode_error(error)),
         }
         start = start

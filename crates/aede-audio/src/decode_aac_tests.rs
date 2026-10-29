@@ -179,3 +179,94 @@ fn aac_encoder_preroll_can_span_several_packets_without_changing_channels() {
         assert_eq!(std::fs::read(&temporary.0).unwrap(), bytes);
     }
 }
+#[test]
+fn raw_adts_aac_keeps_every_coded_frame_without_a_bitrate_duration_guess() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity");
+    let path = root.join("surround-lc.aac");
+    let original = std::fs::read(&path).unwrap();
+    let reference = std::fs::read(root.join("surround-lc.aac.f32")).unwrap();
+    let mut decoder = crate::decode::PcmStreamDecoder::open(&path).unwrap();
+    let mut actual = Vec::new();
+    while let Some(chunk) = decoder.next_chunk().unwrap() {
+        actual.extend(chunk);
+    }
+    assert_eq!(decoder.sample_rate, 48000);
+    assert_eq!(decoder.channels, 6);
+    assert_eq!(actual.len() * 4, reference.len());
+    for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+        assert!((a - f32::from_le_bytes(*b)).abs() < 0.000002);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn adts_transport_headers_and_final_packet_are_checked_before_pcm() {
+    let original = include_bytes!("../tests/fixtures/format-parity/surround-lc.aac");
+    let second = ((usize::from(original[3]) & 3) << 11)
+        | (usize::from(original[4]) << 3)
+        | (usize::from(original[5]) >> 5);
+    let mut clock = original.to_vec();
+    clock[second + 2] = (clock[second + 2] & 0xc3) | (4 << 2);
+    let mut channels = original.to_vec();
+    channels[second + 2] &= !1;
+    channels[second + 3] = (channels[second + 3] & 0x3f) | (2 << 6);
+    let mut profile = original.to_vec();
+    profile[second + 2] &= 0x3f;
+    for bytes in [
+        original[..original.len() - 1].to_vec(),
+        clock,
+        channels,
+        profile,
+    ] {
+        let source = crate::test_support::Wave::new(&[], 1);
+        std::fs::write(&source.0, &bytes).unwrap();
+        assert!(crate::decode::PcmStreamDecoder::open(&source.0).is_err());
+        assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+    }
+    let source = crate::test_support::Wave::new(&[], 1);
+    std::fs::write(&source.0, original).unwrap();
+    let mut decoder = crate::decode::PcmStreamDecoder::open(&source.0).unwrap();
+    // A later read failure must not be returned as ordinary source EOF.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&source.0)
+        .unwrap()
+        .set_len((original.len() - 1) as u64)
+        .unwrap();
+    loop {
+        match decoder.next_chunk() {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("ADTS completed after source truncation"),
+            Err(_) => break,
+        }
+    }
+    assert!(decoder.next_chunk().is_err());
+}
+
+#[test]
+fn adts_id3_metadata_and_mpeg2_keep_the_independent_lc_pcm() {
+    let original = include_bytes!("../tests/fixtures/format-parity/surround-lc.aac");
+    let mut tagged = b"ID3\x04\0\0\0\x01\0\0".to_vec();
+    tagged.resize(10 + 16384, 0);
+    tagged.extend(original);
+    let mut trailing = original.to_vec();
+    trailing.extend(b"TAG");
+    trailing.resize(original.len() + 128, 0);
+    let mpeg2 = include_bytes!("../tests/fixtures/format-parity/surround-lc-mpeg2.aac");
+    let reference = include_bytes!("../tests/fixtures/format-parity/surround-lc.aac.f32");
+    for bytes in [tagged.as_slice(), mpeg2, trailing.as_slice()] {
+        let source = crate::test_support::Wave::new(&[], 1);
+        std::fs::write(&source.0, bytes).unwrap();
+        let mut decoder = crate::decode::PcmStreamDecoder::open(&source.0).unwrap();
+        let mut actual = Vec::new();
+        while let Some(chunk) = decoder.next_chunk().unwrap() {
+            actual.extend(chunk);
+        }
+        assert_eq!(actual.len() * 4, reference.len());
+        for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+            assert!((a - f32::from_le_bytes(*b)).abs() < 0.000002);
+        }
+        assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+    }
+}
