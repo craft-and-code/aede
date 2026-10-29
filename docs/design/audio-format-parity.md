@@ -21,6 +21,49 @@ This unpublished source follow-up expands the shared `aede-audio` reader used by
 
 The Tune comparison used its public source snapshot [`3394e47b4e218c1d140396bd9ff3930ef4040314`](https://github.com/renesenses/tune-server-rust/tree/3394e47b4e218c1d140396bd9ff3930ef4040314), especially `tune-core/src/audio/support.rs`, `formats.rs` and `wavpack.rs`. A marketing extension list is not a complete decoder contract. In that snapshot Tune also explicitly refuses WavPack DSD/multichannel in its native adapter; Musepack is not a catalogued native format. This work therefore does not equate every retained safety or device limit with a missing Tune feature.
 
+### Format comparison — 2026-10-29
+
+Tune's public HEAD was checked again and still resolves to the snapshot above.
+The table compares local-file capabilities against its [library admission contract](https://github.com/renesenses/tune-server-rust/blob/3394e47b4e218c1d140396bd9ff3930ef4040314/tune-core/src/audio/support.rs),
+[decoder routing](https://github.com/renesenses/tune-server-rust/blob/3394e47b4e218c1d140396bd9ff3930ef4040314/tune-core/src/audio/decode.rs)
+and [published feature inventory](https://mozaiklabs.fr/fonctionnalites).
+The shared Aède column describes the locally tested source candidate. Committing
+client UI changes does not update their shared-audio pins, rebuild Apps or
+publish this engine. Tune was inspected, not executed as a conformance suite.
+
+| Local file/profile | Shared Aède source candidate | Tune public source / delivery boundary |
+| --- | --- | --- |
+| FLAC | Native through PCM32, including correlated stereo | Native; exact PCM32 equivalence not independently tested here |
+| Ogg FLAC | Reader admission exists; catalogue parity remains unqualified | Native decoder and Ogg catalogue route |
+| WAV PCM integer/float | Native; explicit multichannel positions required | Native |
+| AIFF/AIFC PCM integer/float | Native; qualified CHAN roles above stereo | Native |
+| ALAC in M4A | Native mono/stereo and explicit Apple 3–8-channel layouts | Native |
+| AAC-LC in M4A | Native, qualified edit windows | Native |
+| HE-AAC v1/v2 in M4A | Native, independent stereo references | HE decoder is explicitly added for HLS radio; local-file parity not established |
+| Raw AAC/ADTS | Native and catalogued, exact qualified coded counts | Native decoder; absent from the library admission list |
+| MP3, Ogg Vorbis, Opus | Native, within the documented profiles | Native |
+| Monkey's Audio integer | Native historical/current profiles | Native, including a patched historical entropy path |
+| Monkey's Audio floating MACF | Native, original PCM references | Explicitly refused by the active APE decoder route |
+| WavPack integer/float mono/stereo | Native | Native |
+| WavPack multichannel PCM | Native, named layouts through eight channels | Explicitly refused by the incremental adapter |
+| WavPack hybrid / correction | Native; correction pair must be explicitly selected | Hybrid explicitly refused |
+| Musepack SV7/SV8 | Native mono/stereo, current reader below 2 GiB | Recognized but unsupported |
+| DSF / uncompressed DFF, DSD64/128 | Native, mono/stereo, 44.1-kHz family | Native |
+| DSF / uncompressed DFF, DSD256/512 | Native, same source layout/clock boundary | Native source-rate paths include these tiers |
+| Matroska / WebM audio | Native for the listed codecs, with qualified timing | Native for the selected supported audio codecs |
+| WavPack DSD | Unsupported | Explicitly refused |
+| DST inside DFF | Unsupported, deferred | Native with the shipped `dst` build feature |
+| SACD ISO | Unsupported, deferred | Native raw DSD; DST ISO still uses an external extraction fallback |
+| WMA/ASF | Unsupported | Advertised on the [professional page](https://mozaiklabs.fr/pro), but explicitly refused by the current source admission contract |
+| Speex | Removed | No admitted native profile |
+
+WavPack limits follow its [active adapter](https://github.com/renesenses/tune-server-rust/blob/3394e47b4e218c1d140396bd9ff3930ef4040314/tune-core/src/audio/wavpack.rs).
+DFF DST and SACD ISO are separate paths: the [DFF reader](https://github.com/renesenses/tune-server-rust/blob/3394e47b4e218c1d140396bd9ff3930ef4040314/tune-core/src/audio/dff.rs)
+documents the shipped optional decoder, while the [ISO reader](https://github.com/renesenses/tune-server-rust/blob/3394e47b4e218c1d140396bd9ff3930ef4040314/tune-core/src/audio/sacd.rs)
+still refuses DST zones for direct reading. A file's source DSD tier does not
+prove native-DSD/DoP output on a physical DAC. Browser, network-renderer and
+conversion/export capabilities are separate from this local decoder table.
+
 Source-invalid, unbounded or ambiguous files are still refused. No codec name promises every possible container arrangement or hardware route. DST, SACD ISO and other new formats are deferred as requested. CD/CUE's separate stereo PCM16/44.1-kHz contract is unchanged.
 
 ## Qualification and provenance
