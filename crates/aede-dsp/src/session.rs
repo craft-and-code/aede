@@ -87,7 +87,7 @@ pub struct TrackSpan {
 
 /// Processed samples and their exact track attribution.
 pub struct SessionBlock<'a> {
-    /// Finite, guarded, interleaved output PCM.
+    /// Finite interleaved output PCM; guarded unless explicitly constructed with `unclipped`.
     pub samples: &'a [f32],
     /// The same samples encoded as little-endian `f32`.
     pub f32le: &'a [u8],
@@ -121,6 +121,7 @@ pub struct PcmSession {
     output: PcmFormat,
     tone: ToneControls,
     dsp: Dsp,
+    guard: bool,
     converter: Option<RateConverter>,
     tracks: VecDeque<PendingTrack>,
     active: bool,
@@ -153,6 +154,7 @@ impl PcmSession {
             output,
             tone,
             dsp,
+            guard: true,
             converter,
             tracks: VecDeque::new(),
             active: false,
@@ -165,12 +167,24 @@ impl PcmSession {
         })
     }
 
+    /// Leave finite float headroom for an explicitly configured downstream protector.
+    /// The caller must apply a final guard/limiter before any device conversion.
+    pub fn unclipped(
+        input: PcmFormat,
+        output_rate: u32,
+        tone: ToneControls,
+    ) -> Result<Self, SessionError> {
+        let mut session = Self::new(input, output_rate, tone)?;
+        session.guard = false;
+        Ok(session)
+    }
+
     /// Source PCM format after any downmix and before rate conversion.
     pub fn input_format(&self) -> PcmFormat {
         self.input
     }
 
-    /// Guarded PCM format accepted by the output sink.
+    /// PCM format accepted by the output sink.
     pub fn output_format(&self) -> PcmFormat {
         self.output
     }
@@ -348,9 +362,12 @@ impl PcmSession {
             let gain_db = track.gain_db;
             let sealed = track.end_frame.is_some();
             self.dsp.set_gain_db(gain_db, 0)?;
-            let stats = self
-                .dsp
-                .process_for_output(&mut self.samples[offset..end])?;
+            let stats = if self.guard {
+                self.dsp
+                    .process_for_output(&mut self.samples[offset..end])?
+            } else {
+                self.dsp.process(&mut self.samples[offset..end])?
+            };
             self.output_frames = self
                 .output_frames
                 .checked_add(accepted as u64)

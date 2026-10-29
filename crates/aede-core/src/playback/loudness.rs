@@ -104,31 +104,14 @@ pub fn identity(path: &Path) -> Result<ProgrammeFile, std::io::Error> {
 /// The attributed report itself is never changed by this conservative bound.
 pub fn from_flaccompagnon(analyses: &[FileAnalysis], file: &ProgrammeFile) -> Option<Measurement> {
     analyses.iter().rev().find_map(|analysis| {
-        if analysis.path != file.path
-            || analysis.source != "flaccompagnon"
-            || analysis.error.is_some()
-            || !analysis.still_applies(file.size, file.mtime)
-            || !analysis.decoder_is_current()
-        {
+        if !super::preventive::current_report(analysis, &file.path, file.size, file.mtime) {
             return None;
         }
         let loudness = analysis.integrated_lufs?;
         if !loudness.is_finite() || !(-100.0..=20.0).contains(&loudness) {
             return None;
         }
-        let linear_peak = |db: f64| {
-            if !db.is_finite() {
-                return None;
-            }
-            let peak = 10f64.powf(db / 20.0) as f32;
-            peak.is_finite().then_some(peak)
-        };
-        let peak = analysis.true_peak_dbtp.and_then(linear_peak).map(|peak| {
-            analysis
-                .peak_dbfs
-                .and_then(linear_peak)
-                .map_or(peak, |sample_peak| peak.max(sample_peak))
-        });
+        let peak = super::preventive::report_peak(analysis);
         Some(Measurement {
             integrated_lufs: loudness as f32,
             true_peak: peak,

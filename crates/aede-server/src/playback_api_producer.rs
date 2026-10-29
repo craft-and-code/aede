@@ -30,6 +30,8 @@ struct Output<'a> {
     sent: u64,
     interactive: bool,
     first_position_ms: u64,
+    client_dsp: bool,
+    pcm_peak: Option<f32>,
 }
 
 impl Output<'_> {
@@ -50,6 +52,8 @@ impl Output<'_> {
             self.sender,
             self.cancelled,
             ProducerEvent::Format(FormatFrame {
+                client_dsp: self.client_dsp.then_some(true),
+                pcm_peak: self.pcm_peak,
                 kind: "format",
                 track: source.reference.to_token(),
                 encoding: "f32le",
@@ -228,6 +232,17 @@ fn produce(
         sent: 0,
         interactive: settings.interactive,
         first_position_ms: 0,
+        client_dsp: settings.client_dsp,
+        pcm_peak: None,
+    };
+    let peak_cache = if settings.client_dsp {
+        aede_core::conclusions::load(&aede_core::conclusions::conclusions_path(
+            &settings.data_dir,
+        ))
+        .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
+        .unwrap_or_default()
+    } else {
+        aede_core::conclusions::Conclusions::default()
     };
     let mut session: Option<PcmSession> = None;
     let mut fixed_rate = settings.output_rate;
@@ -287,8 +302,12 @@ fn produce(
         }
         if session.is_none() {
             session = Some(
-                PcmSession::new(track.format(), rate, settings.tone)
-                    .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?,
+                (if settings.client_dsp {
+                    PcmSession::unclipped
+                } else {
+                    PcmSession::new
+                })(track.format(), rate, settings.tone)
+                .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?,
             );
         }
         let session = session
@@ -296,6 +315,18 @@ fn produce(
             .ok_or(ProducerStop::Failed(StreamFailure::STREAM_FAILED))?;
         let format = session.output_format();
         if output_format != Some(format) {
+            output.pcm_peak = if settings.client_dsp {
+                aede_core::playback::preventive::source_peak(
+                    &settings.normalization_catalog,
+                    &peak_cache,
+                    &source.file,
+                    settings.normalize == Mode::Album,
+                )
+                .map(|peak| peak * 10_f32.powf(gain / 20.))
+                .filter(|p| p.is_finite())
+            } else {
+                None
+            };
             output.format(format, index, settings.queue)?;
             output_format = Some(format);
         }

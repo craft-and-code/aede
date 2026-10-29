@@ -734,6 +734,10 @@ pub(super) async fn run(
                     }
                 }
                 Control::Edit { revision, items } => {
+                    if start.client_dsp {
+                        failure = Some(StreamFailure::INVALID_CONTROL);
+                        break;
+                    }
                     if let Err(error) =
                         edit(&state, &mut snapshot, revision, items, &mut next_id).await
                     {

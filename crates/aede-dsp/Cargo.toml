@@ -19,3 +19,6 @@ required-features = ["loudness"]
 biquad = "=0.6.0"
 ebur128 = { version = "=0.1.10", optional = true }
 rubato = "=5.0.0"
+
+# Already present through the shared resampler; also used by partitioned FIR.
+rustfft = "=6.4.1"

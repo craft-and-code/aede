@@ -1,0 +1,79 @@
+//! Streaming 8x polyphase reconstruction; the detector never modifies programme PCM.
+use super::Error;
+const PHASES: usize = 8;
+pub(super) const HISTORY: usize = 64;
+/// Oversampled stereo peak estimate, including stored sample peaks and finite tails.
+pub struct TruePeak {
+    taps: [[f64; HISTORY]; PHASES],
+    delay: [[f64; HISTORY]; 2],
+    peak: f64,
+}
+impl Default for TruePeak {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl TruePeak {
+    pub fn new() -> Self {
+        let mut taps = [[0.; HISTORY]; PHASES];
+        let length = PHASES * HISTORY;
+        for (p, phase) in taps.iter_mut().enumerate() {
+            for (k, tap) in phase.iter_mut().enumerate() {
+                let n = k * PHASES + p;
+                let x = (n as f64 - (length - 1) as f64 * 0.5) / PHASES as f64;
+                let sinc = if x.abs() < 1e-12 {
+                    1.
+                } else {
+                    (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
+                };
+                let angle = std::f64::consts::TAU * n as f64 / (length - 1) as f64;
+                *tap = sinc * (0.42 - 0.5 * angle.cos() + 0.08 * (2. * angle).cos());
+            }
+            let sum: f64 = phase.iter().sum();
+            for tap in phase {
+                *tap /= sum;
+            }
+        }
+        Self {
+            taps,
+            delay: [[0.; HISTORY]; 2],
+            peak: 0.,
+        }
+    }
+    /// One frame returns the largest estimate resolved at this input instant.
+    pub fn push(&mut self, frame: [f32; 2]) -> Result<f64, Error> {
+        super::validate(&[frame])?;
+        let mut peak = 0_f64;
+        for (ch, &value) in frame.iter().enumerate() {
+            self.delay[ch].copy_within(0..HISTORY - 1, 1);
+            self.delay[ch][0] = f64::from(value);
+            peak = peak.max(f64::from(value).abs());
+            for taps in &self.taps {
+                let value: f64 = taps.iter().zip(&self.delay[ch]).map(|(a, b)| a * b).sum();
+                peak = peak.max(value.abs());
+            }
+        }
+        self.peak = self.peak.max(peak);
+        Ok(peak)
+    }
+    /// Account for pending interpolation after a finite programme, not at natural joins.
+    pub fn finish(&mut self) -> Result<f64, Error> {
+        for _ in 0..HISTORY {
+            self.push([0.; 2])?;
+        }
+        Ok(self.peak)
+    }
+    pub fn peak(&self) -> f64 {
+        self.peak
+    }
+    pub fn dbtp(&self) -> f32 {
+        if self.peak == 0. {
+            f32::NEG_INFINITY
+        } else {
+            (20. * self.peak.log10()) as f32
+        }
+    }
+}
+#[cfg(test)]
+#[path = "peak_tests.rs"]
+mod tests;

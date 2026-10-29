@@ -321,3 +321,6 @@ impl Dsp {
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+/// Optional post-mix PCM processing and preventive peak policy.
+pub mod effects;

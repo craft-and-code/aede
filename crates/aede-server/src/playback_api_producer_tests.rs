@@ -17,6 +17,7 @@ async fn producer_events(
         .collect();
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
+        client_dsp: false,
         queue: true,
         dsd_output: DsdOutput::Pcm,
         output_rate: Some(8_000),

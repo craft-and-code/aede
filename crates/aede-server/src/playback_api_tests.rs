@@ -689,6 +689,24 @@ fn finite_queue_start_preserves_duplicates_and_bounds_occurrences() {
 }
 
 #[test]
+fn client_dsp_headroom_requires_one_native_clock_pcm_source_without_saved_profile() {
+    let base = serde_json::json!({"type":"start","track":"track:x","client_dsp":true});
+    assert!(Start::parse(&base.to_string()).unwrap().client_dsp);
+    for (key, value) in [
+        ("sample_rate", serde_json::json!(48000)),
+        ("bass", serde_json::json!(1)),
+        ("dsd_output", serde_json::json!("dop")),
+        ("profile", serde_json::json!("saved")),
+        ("client_dsp", serde_json::Value::Null),
+    ] {
+        let mut input = base.clone();
+        input[key] = value;
+        assert!(Start::parse(&input.to_string()).is_err(), "{key}");
+    }
+    assert!(Start::parse(r#"{"type":"start","tracks":["track:x"],"client_dsp":true}"#).is_err());
+}
+
+#[test]
 fn playback_source_snapshots_preserve_identity_without_large_raw_tags() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
@@ -1172,5 +1190,75 @@ fn omitted_output_clock_preserves_admitted_high_rate_sources_without_resampling(
             socket.send_text(&serde_json::json!({"type":"stop","frames":0}).to_string());
             server.abort();
         }
+    });
+}
+
+#[test]
+fn explicit_client_dsp_retains_float_headroom_and_attributed_clipping_only_peak() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 400).await;
+        let mut bytes = wav_bytes(400);
+        bytes.truncate(44);
+        bytes[20..22].copy_from_slice(&3_u16.to_le_bytes());
+        bytes[28..32].copy_from_slice(&32000_u32.to_le_bytes());
+        bytes[32..34].copy_from_slice(&4_u16.to_le_bytes());
+        bytes[34..36].copy_from_slice(&32_u16.to_le_bytes());
+        bytes[40..44].copy_from_slice(&1600_u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&1636_u32.to_le_bytes());
+        for _ in 0..400 {
+            bytes.extend_from_slice(&1.25_f32.to_le_bytes());
+        }
+        std::fs::write(&installed.path, bytes).unwrap();
+        let metadata = std::fs::metadata(&installed.path).unwrap();
+        {
+            let mut catalog = fixture.0.catalog.write().await;
+            let catalog = catalog.as_mut().unwrap();
+            let file = &mut catalog.files[0];
+            file.size = metadata.len();
+            file.mtime = clock::mtime_seconds(&metadata);
+            file.properties.bit_depth = Some(32);
+            let mut source = aede_core::json::Json::obj();
+            source.set("format", "WAV".into());
+            let analysis = aede_core::analysis::FileAnalysis {
+                path: file.path.clone(),
+                source: "flaccompagnon".into(),
+                size_bytes: file.size,
+                modified_unix: file.mtime,
+                source_data: Some(source),
+                true_peak_dbtp: Some(2.),
+                ..Default::default()
+            };
+            catalog.file_mtime_subseconds.insert(file.path.clone(), clock::mtime_subseconds(&metadata));
+            catalog.analyses.push(analysis);
+            store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        }
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        for client_dsp in [false, true] {
+            let mut socket = upgraded_socket(address, &token);
+            socket.send_text(&serde_json::json!({"type":"start","track":installed.reference,"normalize":"off","interactive":true,"client_dsp":client_dsp}).to_string());
+            let format = loop {
+                if let ServerFrame::Text(value) = socket.next() && value["type"] == "format" {
+                    break value;
+                }
+            };
+            if client_dsp {
+                assert_eq!(format["client_dsp"], true);
+                assert!((format["pcm_peak"].as_f64().unwrap() - 10_f64.powf(2. / 20.)).abs() < 1e-6);
+            } else {
+                assert!(format.get("client_dsp").is_none());
+                assert!(format.get("pcm_peak").is_none());
+            }
+            loop {
+                if let ServerFrame::Binary(bytes) = socket.next() {
+                    let first = f32::from_le_bytes(bytes[..4].try_into().unwrap());
+                    assert_eq!(first, if client_dsp { 1.25 } else { 1. });
+                    break;
+                }
+            }
+            socket.send_text(&serde_json::json!({"type":"stop","epoch":0,"frames":0}).to_string());
+        }
+        server.abort();
     });
 }

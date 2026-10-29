@@ -104,6 +104,8 @@ enum InitialFrame {
         treble: Option<f32>,
         #[serde(default)]
         interactive: bool,
+        #[serde(default)]
+        client_dsp: bool,
         profile: Option<String>,
     },
     Resume {
@@ -154,6 +156,7 @@ enum ClientFrame {
 }
 
 struct Start {
+    client_dsp: bool,
     references: Vec<EntityRef>,
     queue: bool,
     normalize: Mode,
@@ -177,6 +180,7 @@ impl Start {
             bass,
             treble,
             interactive,
+            client_dsp,
             profile,
         } = initial
         else {
@@ -184,6 +188,7 @@ impl Start {
                 return Err(StreamFailure::INVALID_START);
             };
             return Ok(Self {
+                client_dsp: false,
                 references: Vec::new(),
                 queue: true,
                 normalize: Mode::Track,
@@ -195,7 +200,7 @@ impl Start {
                 resume: true,
             });
         };
-        if profile.is_some() && !interactive {
+        if (profile.is_some() && !interactive) || (client_dsp && profile.is_some()) {
             return Err(StreamFailure::INVALID_START);
         }
         let (tracks, queue) = match (track, tracks) {
@@ -215,12 +220,18 @@ impl Start {
                     .ok_or(StreamFailure::INVALID_START)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if client_dsp && (queue || dsd_output == DsdOutput::Dop) {
+            return Err(StreamFailure::INVALID_START);
+        }
         if sample_rate.is_some_and(|rate| !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate)) {
             return Err(StreamFailure::INVALID_START);
         }
         let bass = bass.unwrap_or(0.0);
         let treble = treble.unwrap_or(0.0);
         let tone = ToneControls::new(bass, treble).map_err(|_| StreamFailure::INVALID_START)?;
+        if client_dsp && (sample_rate.is_some() || !tone.is_flat()) {
+            return Err(StreamFailure::INVALID_START);
+        }
         if dsd_output == DsdOutput::Dop
             && (!matches!(normalize, Normalize::Off)
                 || sample_rate.is_some()
@@ -231,6 +242,7 @@ impl Start {
             return Err(StreamFailure::INVALID_START);
         }
         Ok(Self {
+            client_dsp,
             references,
             queue,
             normalize: normalize.mode(),
@@ -429,6 +441,7 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
 }
 
 struct ProducerSettings {
+    client_dsp: bool,
     queue: bool,
     dsd_output: DsdOutput,
     interactive: bool,
@@ -443,6 +456,7 @@ struct ProducerSettings {
 
 fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) -> ProducerSettings {
     ProducerSettings {
+        client_dsp: start.client_dsp,
         queue: start.queue,
         dsd_output: start.dsd_output,
         interactive: start.interactive,
@@ -581,6 +595,10 @@ struct DsdFacts {
 
 #[derive(Serialize)]
 struct FormatFrame {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_dsp: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pcm_peak: Option<f32>,
     #[serde(rename = "type")]
     kind: &'static str,
     track: String,

@@ -1,0 +1,102 @@
+use super::*;
+#[test]
+fn linked_limiter_keeps_frame_count_and_ceiling_across_block_boundaries() {
+    for rate in [8000, 44100, 48000, 96000, 192000, 352800, 384000] {
+        let input: Vec<_> = (0..3000)
+            .map(|n| {
+                let amplitude = if (700..900).contains(&n) { 3. } else { 0.2 };
+                let v = amplitude
+                    * (std::f32::consts::FRAC_PI_2 * (n % 4) as f32 + std::f32::consts::FRAC_PI_4)
+                        .sin();
+                [v, v * 0.25]
+            })
+            .collect();
+        let render = |size| {
+            let mut l = Limiter::new(rate, -1.).unwrap();
+            let mut out = Vec::new();
+            for p in input.chunks(size) {
+                out.extend_from_slice(l.push(p).unwrap());
+            }
+            out.extend_from_slice(l.finish().unwrap());
+            assert!(l.finish().unwrap().is_empty());
+            assert!(l.stats().maximum_reduction_db > 6.);
+            out
+        };
+        let out = render(197);
+        assert_eq!(out.len(), input.len());
+        assert_eq!(out, render(1000));
+        let mut peak = TruePeak::new();
+        for frame in &out {
+            peak.push(*frame).unwrap();
+            assert!((frame[0] * 0.25 - frame[1]).abs() < 1e-7);
+        }
+        assert!(peak.finish().unwrap() <= 10_f64.powf(-1. / 20.) + 1e-6);
+    }
+}
+#[test]
+fn quiet_audio_is_only_delayed_internally_and_invalid_input_does_not_advance() {
+    let mut l = Limiter::new(48000, -1.).unwrap();
+    assert!(l.push(&[[f32::NAN, 0.]]).is_err());
+    let input = vec![[0.125, -0.25]; 1000];
+    let mut out = l.push(&input).unwrap().to_vec();
+    out.extend_from_slice(l.finish().unwrap());
+    assert_eq!(out, input);
+    assert_eq!(l.stats().maximum_reduction_db, 0.);
+}
+
+#[test]
+fn deterministic_transient_and_phase_stress_never_exposes_an_over_ceiling_block() {
+    for rate in [44100, 48000, 96000] {
+        for kind in 0..8 {
+            let input: Vec<_> = (0..6000)
+                .map(|n| {
+                    let amp = if n % 997 < 400 { 2.5 } else { 0.25 };
+                    let a = match kind {
+                        0 => {
+                            if n % 2 == 0 {
+                                amp
+                            } else {
+                                -amp
+                            }
+                        }
+                        1 => {
+                            if n % 1000 < 20 {
+                                amp
+                            } else {
+                                0.
+                            }
+                        }
+                        2 => amp,
+                        _ => {
+                            amp * (std::f64::consts::TAU * (0.05 * kind as f64 + 0.07) * n as f64
+                                + 0.73)
+                                .sin()
+                        }
+                    } as f32;
+                    [a, if kind % 2 == 0 { a } else { -0.7 * a }]
+                })
+                .collect();
+            let mut limiter = Limiter::new(rate, -1.).unwrap();
+            let mut output = Vec::new();
+            for block in input.chunks(257) {
+                output.extend_from_slice(limiter.push(block).unwrap());
+            }
+            output.extend_from_slice(limiter.finish().unwrap());
+            assert_eq!(output.len(), input.len());
+            #[cfg(feature = "loudness")]
+            {
+                let mut meter = ebur128::EbuR128::new(2, rate, ebur128::Mode::TRUE_PEAK).unwrap();
+                let mut samples: Vec<_> = output.iter().flatten().copied().collect();
+                samples.extend([0.; 128]);
+                meter.add_frames_f32(&samples).unwrap();
+                for ch in 0..2 {
+                    let peak = meter.true_peak(ch).unwrap();
+                    assert!(
+                        20. * peak.log10() <= -1. + 1e-5,
+                        "rate {rate} kind {kind}: {peak}"
+                    );
+                }
+            }
+        }
+    }
+}

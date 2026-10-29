@@ -86,6 +86,7 @@ dependencies = [
  "biquad",
  "ebur128",
  "rubato",
+ "rustfft",
 ]
 
 [[package]]

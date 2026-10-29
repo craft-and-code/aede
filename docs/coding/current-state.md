@@ -6,6 +6,10 @@ Aède 0.7.5 is the local-first music engine and CLI, with a separate Tauri serve
 
 The catalogue is graph-based and common to installation accounts. Personal annotations, ratings, favourites, tags, collections, histories, preferences, checkpoints and achievements remain owner-private. Accounts use stable identity, role/session checks and independent protected storage. Parental policies retain exclusive supervisor locks, civil-time windows and bounded listening leases. Guest use remains unrestricted by design. See [accounts](../design/accounts.md), [isolation](account-isolation.md) and [parental controls](../server/parental.md).
 
+## Optional shared playback effects
+
+Native Phémios music output now has an opt-in shared profile with preventive gain from current FlacCompagnon true-peak reports, linked true-peak protection, local WAV FIR convolution and moderate headphone crossfeed. Default/without-effects/DoP behavior remains separate. The explicit client headroom transport keeps over-full-scale PCM available until post-mix protection; old engines are refused for that profile. See [algorithms, limits and qualification](../design/playback-effects.md). No App/embedded-engine rebuild or physical-output acceptance is implied.
+
 ## Delivered interfaces
 
 - Spectrograms use the shared FlacCompagnon Rust PNG renderer: green, 1200×627 standard plot, 1800×940 large plot, application signature and actual decoded audio properties. PCM generation needs no external tool; The admitted DSD64/128 candidate also decodes natively; other profiles retain explicit compatibility limits. The server PNG contract is unchanged, so Phémios needs its next embedded-engine rebuild rather than a spectrum protocol change. See [spectrograms](../spectrograms.md).

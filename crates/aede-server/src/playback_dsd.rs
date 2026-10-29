@@ -88,6 +88,8 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::Format(FormatFrame {
+                client_dsp: None,
+                pcm_peak: None,
                 kind: "format",
                 track: source.reference.to_token(),
                 encoding: "dsd16le",

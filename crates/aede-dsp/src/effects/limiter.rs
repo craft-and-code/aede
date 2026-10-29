@@ -1,0 +1,159 @@
+//! Stereo-linked lookahead with precomputed attack patches and continuous release.
+//! An independent output detector verifies the requested measured ceiling.
+use super::peak::HISTORY;
+use super::{Error, TruePeak, validate};
+use std::collections::VecDeque;
+/// Additional detection/verification reserve below the requested ceiling.
+pub const RESERVE_DB: f32 = 0.5;
+/// Per-stream observed output diagnostics, before integer quantization.
+#[derive(Clone, Copy, Debug)]
+pub struct LimiterStats {
+    pub reduction_db: f32,
+    pub maximum_reduction_db: f32,
+    pub input_peak_dbtp: f32,
+    pub output_peak_dbtp: f32,
+}
+impl Default for LimiterStats {
+    fn default() -> Self {
+        Self {
+            reduction_db: 0.,
+            maximum_reduction_db: 0.,
+            input_peak_dbtp: f32::NEG_INFINITY,
+            output_peak_dbtp: f32::NEG_INFINITY,
+        }
+    }
+}
+/// Bounded lookahead; no programme-length storage or allocations per frame.
+pub struct Limiter {
+    detector: TruePeak,
+    verification: TruePeak,
+    delay: VecDeque<([f32; 2], f64)>,
+    lookahead: usize,
+    latency: usize,
+    ceiling: f64,
+    working: f64,
+    release: f64,
+    gain: f64,
+    previous_target: f64,
+    output: Vec<[f32; 2]>,
+    finished: bool,
+    stats: LimiterStats,
+}
+impl Limiter {
+    /// Five milliseconds of attack preview, 100 ms release and 0.5 dB internal verification reserve.
+    pub fn new(rate: u32, ceiling_db: f32) -> Result<Self, Error> {
+        if !(8000..=384000).contains(&rate)
+            || !ceiling_db.is_finite()
+            || !(-24. ..=-0.1).contains(&ceiling_db)
+        {
+            return Err(Error::InvalidProfile);
+        }
+        let lookahead = (rate as usize / 200).max(1);
+        let latency = lookahead + HISTORY;
+        Ok(Self {
+            detector: TruePeak::new(),
+            verification: TruePeak::new(),
+            delay: VecDeque::with_capacity(latency + 1),
+            lookahead,
+            latency,
+            ceiling: 10_f64.powf(f64::from(ceiling_db) / 20.),
+            working: 10_f64.powf(f64::from(ceiling_db - RESERVE_DB) / 20.),
+            release: (-1. / (0.1 * f64::from(rate))).exp(),
+            gain: 1.,
+            previous_target: 1.,
+            output: Vec::new(),
+            finished: false,
+            stats: LimiterStats::default(),
+        })
+    }
+    pub fn latency_frames(&self) -> usize {
+        self.latency
+    }
+    pub fn stats(&self) -> LimiterStats {
+        self.stats
+    }
+    pub fn push(&mut self, samples: &[[f32; 2]]) -> Result<&[[f32; 2]], Error> {
+        if self.finished {
+            return Err(Error::Finished);
+        }
+        validate(samples)?;
+        self.output.clear();
+        for frame in samples {
+            self.frame(*frame)?;
+        }
+        self.update_stats();
+        Ok(&self.output)
+    }
+    pub fn finish(&mut self) -> Result<&[[f32; 2]], Error> {
+        self.output.clear();
+        if self.finished {
+            return Ok(&self.output);
+        }
+        self.finished = true;
+        for _ in 0..self.latency {
+            self.frame([0.; 2])?;
+        }
+        self.delay.clear();
+        self.verification.finish()?;
+        self.check()?;
+        self.update_stats();
+        Ok(&self.output)
+    }
+    fn frame(&mut self, frame: [f32; 2]) -> Result<(), Error> {
+        let peak = self.detector.push(frame)?;
+        let target = if peak > self.working {
+            self.working / peak
+        } else {
+            1.
+        };
+        self.gain = (1. - (1. - self.gain) * self.release).min(target);
+        self.delay.push_back((frame, self.gain));
+        // A resolved interpolant spans HISTORY source frames. Hold its gain
+        // over that support, and ramp older yet-unemitted frames toward it.
+        if target < 1. {
+            let length = self.delay.len();
+            for age in 0..HISTORY.min(length) {
+                let at = length - 1 - age;
+                self.delay[at].1 = self.delay[at].1.min(target);
+            }
+            if target < self.previous_target {
+                for age in HISTORY..(HISTORY + self.lookahead).min(length) {
+                    let phase = (age - HISTORY) as f64 / self.lookahead as f64;
+                    let gain = target + (1. - target) * phase;
+                    let at = length - 1 - age;
+                    self.delay[at].1 = self.delay[at].1.min(gain);
+                }
+            }
+        }
+        self.previous_target = target;
+        if self.delay.len() > self.latency {
+            let (frame, gain) = self.delay.pop_front().ok_or(Error::InvalidPcm)?;
+            let processed = frame.map(|v| (f64::from(v) * gain) as f32);
+            self.verification.push(processed)?;
+            self.check()?;
+            let reduction = if gain > 0. {
+                (-20. * gain.log10()) as f32
+            } else {
+                f32::INFINITY
+            };
+            self.stats.reduction_db = reduction;
+            self.stats.maximum_reduction_db = self.stats.maximum_reduction_db.max(reduction);
+            self.output.push(processed);
+        }
+        Ok(())
+    }
+    fn check(&self) -> Result<(), Error> {
+        if self.verification.peak() > self.ceiling * (1. + 1e-6) {
+            Err(Error::CeilingExceeded)
+        } else {
+            Ok(())
+        }
+    }
+    fn update_stats(&mut self) {
+        self.stats.input_peak_dbtp = self.detector.dbtp();
+        self.stats.output_peak_dbtp = self.verification.dbtp();
+    }
+}
+#[cfg(test)]
+#[path = "limiter_tests.rs"]
+mod tests;

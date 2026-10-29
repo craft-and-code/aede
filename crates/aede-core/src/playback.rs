@@ -14,6 +14,7 @@ pub mod gain_plan;
 pub mod loudness;
 pub mod normalization;
 pub mod output;
+pub mod preventive;
 pub mod session;
 pub mod shuffle;
 pub mod stream;
