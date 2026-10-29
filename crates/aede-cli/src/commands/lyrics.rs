@@ -82,6 +82,8 @@ struct Target {
 /// shortening the list.
 #[derive(Default)]
 struct Skipped {
+    /// A selected image track needs a distinct sidecar destination.
+    shared_source: usize,
     /// The words are in the file's own tags.
     tagged: usize,
     /// A `.lrc` is already beside it.
@@ -355,6 +357,10 @@ fn survey(
         if !super::fetch::reaches(wanted, &[track.title.as_str(), artist.as_str(), album]) {
             continue;
         }
+        if track.sacd.is_some() {
+            skipped.shared_source += 1;
+            continue;
+        }
         // In the file's own tags: the words are there, and this pass has
         // nothing to add.
         if file
@@ -414,6 +420,10 @@ fn report(skipped: &Skipped) {
     // this pass. A phrase that reads correctly at one and at many is the fix,
     // not a second branch per line.
     for (count, why) in [
+        (
+            skipped.shared_source,
+            "inside an SACD image without an individual lyrics destination",
+        ),
         (skipped.tagged, "already carrying the words in the tags"),
         (skipped.sidecar, "already with a lyrics file alongside"),
         (

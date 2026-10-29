@@ -146,6 +146,7 @@ const VALUED_WORD: &[&str] = &[
     "playback",
     "output-device",
     "dsd-output",
+    "ramp-ms",
     "bass",
     "treble",
     "seek",
@@ -331,6 +332,39 @@ impl Args {
         }
     }
 
+    /// PCM interruption smoothing; explicit configuration requires native output.
+    pub(crate) fn ramp_ms(&self) -> Result<Option<u32>, String> {
+        let Some(value) = self.playback_value("ramp-ms")? else {
+            return Ok(None);
+        };
+        let value = value
+            .parse::<u32>()
+            .ok()
+            .filter(|ms| *ms <= 100)
+            .ok_or("--ramp-ms requires an integer from 0 to 100")?;
+        if self.value("dsd-output") == Some("dop") || self.value("playback") == Some("bit-perfect")
+        {
+            return Err("--ramp-ms is unavailable with DoP or strict bit-perfect output".into());
+        }
+        Ok(Some(value))
+    }
+    /// Opt into native Apple ALAC order only for missing multichannel layouts.
+    pub(crate) fn assume_alac_layout(&self) -> Result<bool, String> {
+        if self.has("assume-alac-layout") && self.value("assume-alac-layout").is_some() {
+            return Err("--assume-alac-layout does not accept a value".into());
+        }
+        let enabled = self.has("assume-alac-layout");
+        if enabled
+            && (self.value("dsd-output") == Some("dop")
+                || self.value("playback") == Some("bit-perfect"))
+        {
+            return Err(
+                "--assume-alac-layout applies to PCM listening, not DoP or strict integer output"
+                    .into(),
+            );
+        }
+        Ok(enabled)
+    }
     /// Resolve the policy once; explicit effects retain the previous CLI intent.
     pub(crate) fn playback_policy(&self) -> Result<PlaybackPolicy, String> {
         let requested = match self.playback_value("playback")? {
@@ -448,6 +482,8 @@ impl Args {
             "playback",
             "output-device",
             "dsd-output",
+            "assume-alac-layout",
+            "ramp-ms",
             "normalize",
             "bass",
             "treble",

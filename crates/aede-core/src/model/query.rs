@@ -898,7 +898,11 @@ impl Catalog {
     /// `lyrics:` field of the grammar, `search --lyrics` — and three answers
     /// that could disagree about precedence is two too many.
     pub fn lyrics_of_track(&self, track_id: Id) -> Option<crate::lyrics::Lyrics> {
-        let file = self.file(self.track(track_id)?.file_id)?;
+        let track = self.track(track_id)?;
+        if track.sacd.is_some() {
+            return None;
+        }
+        let file = self.file(track.file_id)?;
         file.first_tag("lyrics")
             .and_then(|text| crate::lyrics::from_tag(&file.path, text))
             .or_else(|| crate::lyrics::read(std::path::Path::new(file.lyrics_path.as_ref()?)))

@@ -36,7 +36,14 @@ impl LoudnessUpdate {
             .or_else(|| self.programme.as_ref().map(|item| item.files.as_slice()))
             .unwrap_or_default();
         for file in files {
-            if loudness::identity(Path::new(&file.path))? != *file {
+            if loudness::identity_decoding(
+                Path::new(&file.path),
+                file.selection,
+                aede_audio::decode::DecodeOptions {
+                    assume_alac_layout: file.assume_alac_layout,
+                },
+            )? != *file
+            {
                 return Err("audio file changed before its loudness could be cached".into());
             }
         }
@@ -44,9 +51,7 @@ impl LoudnessUpdate {
         let mut current = conclusions::load(&path)?
             .unwrap_or_else(|| self.legacy_seed.as_deref().cloned().unwrap_or_default());
         if let Some((file, track)) = &self.track {
-            current
-                .loudness_tracks
-                .insert(file.path.clone(), track.clone());
+            current.loudness_tracks.insert(file.key(), track.clone());
         }
         if let Some(programme) = &self.programme {
             replace_programme(&mut current, programme.clone());
@@ -61,8 +66,8 @@ fn replace_programme(cache: &mut Conclusions, item: CachedProgramme) {
         cached
             .files
             .iter()
-            .map(|file| &file.path)
-            .ne(item.files.iter().map(|file| &file.path))
+            .map(ProgrammeFile::key)
+            .ne(item.files.iter().map(ProgrammeFile::key))
     });
     cache.loudness_programmes.push(item);
 }
@@ -82,6 +87,8 @@ struct Capture {
 /// An album decision is frozen for the session, never changed midway through it.
 pub struct ReadyNormalization<'a> {
     paths: &'a [PathBuf],
+    decoding: aede_audio::decode::DecodeOptions,
+    selections: Vec<Option<crate::sacd::Selection>>,
     catalog: Option<&'a Catalog>,
     mode: NormalizationMode,
     cache: Conclusions,
@@ -115,6 +122,8 @@ impl<'a> ReadyNormalization<'a> {
         };
         let cache = loaded.unwrap_or_else(|| legacy_seed.as_deref().cloned().unwrap_or_default());
         Ok(Self {
+            decoding: aede_audio::decode::DecodeOptions::default(),
+            selections: vec![None; paths.len()],
             paths,
             catalog,
             mode,
@@ -131,6 +140,41 @@ impl<'a> ReadyNormalization<'a> {
             capture: None,
             capture_enabled: true,
         })
+    }
+
+    /// Attach exact sources before preparing any gain or measurement.
+    pub fn with_selections(
+        mut self,
+        selections: &[Option<crate::sacd::Selection>],
+    ) -> Result<Self, Box<dyn Error>> {
+        if selections.len() != self.paths.len()
+            || self.prepared.iter().any(|v| *v)
+            || self.capture.is_some()
+        {
+            return Err("invalid playback source selections".into());
+        }
+        self.selections = selections.to_vec();
+        Ok(self)
+    }
+
+    /// Capture the source decoding policy before preparing a gain.
+    pub fn with_decode_options(
+        mut self,
+        options: aede_audio::decode::DecodeOptions,
+    ) -> Result<Self, Box<dyn Error>> {
+        if self.prepared.iter().any(|v| *v) || self.capture.is_some() {
+            return Err("decoding policy must be selected before preparation".into());
+        }
+        self.decoding = options;
+        Ok(self)
+    }
+    /// The immutable native decoder policy for this session.
+    pub fn decode_options(&self) -> aede_audio::decode::DecodeOptions {
+        self.decoding
+    }
+    /// Return the native source coordinates for a queue occurrence.
+    pub fn source_selection(&self, index: usize) -> Option<crate::sacd::Selection> {
+        self.selections.get(index).copied().flatten()
     }
 
     /// Reuse known gains without measuring or publishing new source loudness.
@@ -176,7 +220,13 @@ impl<'a> ReadyNormalization<'a> {
                     .clone();
                 let files = indices
                     .iter()
-                    .map(|&index| loudness::identity(&self.paths[index]))
+                    .map(|&index| {
+                        loudness::identity_decoding(
+                            &self.paths[index],
+                            self.source_selection(index),
+                            self.decoding,
+                        )
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 // Restart learning only from the album's beginning; its gain
                 // decision remains frozen even after a complete measurement.
@@ -189,7 +239,7 @@ impl<'a> ReadyNormalization<'a> {
             }
             return Ok(self.plans[index]);
         }
-        let file = loudness::identity(path)?;
+        let file = loudness::identity_decoding(path, self.source_selection(index), self.decoding)?;
         let raw = tags::read(path)?;
         let metadata =
             normalization::select_raw(&raw, self.mode, normalization::DEFAULT_TARGET_LUFS)?;
@@ -208,7 +258,7 @@ impl<'a> ReadyNormalization<'a> {
         if let Some(cached) = self
             .cache
             .loudness_tracks
-            .get(&file.path)
+            .get(&file.key())
             .filter(|cached| cached.matches(&file))
         {
             self.capture = None;
@@ -237,7 +287,13 @@ impl<'a> ReadyNormalization<'a> {
             .clone();
         let files = indices
             .iter()
-            .map(|&index| loudness::identity(&self.paths[index]))
+            .map(|&index| {
+                loudness::identity_decoding(
+                    &self.paths[index],
+                    self.source_selection(index),
+                    self.decoding,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let metadata = indices
             .iter()
@@ -329,7 +385,14 @@ impl<'a> ReadyNormalization<'a> {
             return Ok(None);
         }
         let file = &capture.files[capture.next];
-        if loudness::identity(Path::new(&file.path))? != *file {
+        if loudness::identity_decoding(
+            Path::new(&file.path),
+            file.selection,
+            aede_audio::decode::DecodeOptions {
+                assume_alac_layout: file.assume_alac_layout,
+            },
+        )? != *file
+        {
             return Err("audio file changed while its loudness was measured".into());
         }
         capture.next += 1;
@@ -358,7 +421,7 @@ impl<'a> ReadyNormalization<'a> {
             };
             self.cache
                 .loudness_tracks
-                .insert(file.path.clone(), cached.clone());
+                .insert(file.key(), cached.clone());
             update.track = Some((file, cached));
         } else {
             if let Some(&first) = capture.indices.first() {

@@ -93,6 +93,25 @@ impl RawSource {
         let image = super::sacd::Image::from_file(&mut file)?;
         Self::sacd(file, image, area, Some(track))
     }
+    /// Open cached coordinates only when the retained image still declares
+    /// precisely the same original track boundaries.
+    pub fn from_sacd_selection(
+        mut file: File,
+        selection: super::sacd::Selection,
+    ) -> Result<Self, DsdError> {
+        let image = super::sacd::Image::from_file(&mut file)?;
+        let track = image
+            .areas
+            .get(selection.area)
+            .and_then(|a| a.tracks.get(selection.track))
+            .ok_or_else(|| DsdError("SACD selection is no longer present".into()))?;
+        if track.start_frame != selection.first_frame || track.frames != selection.frames {
+            return Err(DsdError(
+                "SACD track boundaries changed; scan the image again".into(),
+            ));
+        }
+        Self::sacd(file, image, selection.area, Some(selection.track))
+    }
     fn sacd(
         file: File,
         image: super::sacd::Image,

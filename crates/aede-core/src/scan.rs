@@ -223,6 +223,7 @@ pub fn scan(
         match (cache.get(path_str.as_str()), fraction) {
             (Some(old), Some(fraction))
                 if !options.force_read
+                    && (old.properties.container != "sacd" || old.sacd.is_some())
                     && old.size == size
                     && old.mtime == mtime
                     && previous
@@ -231,6 +232,7 @@ pub fn scan(
             {
                 fractions.insert(path_str.clone(), fraction);
                 let mut tags = RawTags {
+                    sacd: old.sacd.clone(),
                     fields: old.tags.clone(),
                     properties: old.properties.clone(),
                     has_embedded_art: old.has_embedded_art,
@@ -510,6 +512,7 @@ fn cached_file(file: &model::AudioFile, folder_cover: Option<String>) -> Scanned
         size: file.size,
         mtime: file.mtime,
         tags: RawTags {
+            sacd: file.sacd.clone(),
             fields: file.tags.clone(),
             properties: file.properties.clone(),
             has_embedded_art: file.has_embedded_art,

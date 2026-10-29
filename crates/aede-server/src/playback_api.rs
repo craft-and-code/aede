@@ -106,6 +106,8 @@ enum InitialFrame {
         interactive: bool,
         #[serde(default)]
         client_dsp: bool,
+        #[serde(default)]
+        assume_alac_layout: bool,
         profile: Option<String>,
     },
     Resume {
@@ -156,6 +158,7 @@ enum ClientFrame {
 }
 
 struct Start {
+    assume_alac_layout: bool,
     client_dsp: bool,
     references: Vec<EntityRef>,
     queue: bool,
@@ -181,6 +184,7 @@ impl Start {
             treble,
             interactive,
             client_dsp,
+            assume_alac_layout,
             profile,
         } = initial
         else {
@@ -188,6 +192,7 @@ impl Start {
                 return Err(StreamFailure::INVALID_START);
             };
             return Ok(Self {
+                assume_alac_layout: false,
                 client_dsp: false,
                 references: Vec::new(),
                 queue: true,
@@ -220,7 +225,9 @@ impl Start {
                     .ok_or(StreamFailure::INVALID_START)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if client_dsp && (queue || dsd_output == DsdOutput::Dop) {
+        if (assume_alac_layout && dsd_output == DsdOutput::Dop)
+            || (client_dsp && (queue || dsd_output == DsdOutput::Dop))
+        {
             return Err(StreamFailure::INVALID_START);
         }
         if sample_rate.is_some_and(|rate| !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate)) {
@@ -242,6 +249,7 @@ impl Start {
             return Err(StreamFailure::INVALID_START);
         }
         Ok(Self {
+            assume_alac_layout,
             client_dsp,
             references,
             queue,
@@ -258,6 +266,7 @@ impl Start {
 
 #[derive(Clone)]
 pub(super) struct TrackSource {
+    pub(super) sacd: Option<aede_core::sacd::Selection>,
     pub(super) reference: EntityRef,
     pub(super) path: PathBuf,
     pub(super) file: AudioFile,
@@ -290,6 +299,7 @@ pub(super) fn source_from_catalog(
     let reference = EntityRef::of(catalog, EntityKind::Track, track_id)
         .ok_or(StreamFailure::TRACK_NOT_FOUND)?;
     Ok(TrackSource {
+        sacd: track.sacd,
         reference,
         path: PathBuf::from(&file.path),
         // Raw lyrics/tags can be large. Repeated queue references need only
@@ -299,7 +309,13 @@ pub(super) fn source_from_catalog(
             path: file.path.clone(),
             size: file.size,
             mtime: file.mtime,
-            properties: file.properties.clone(),
+            properties: {
+                let mut properties = file.properties.clone();
+                if let Some(selection) = track.sacd {
+                    properties.duration_ms = Some(selection.duration_ms());
+                }
+                properties
+            },
             ..AudioFile::default()
         },
         mtime_subseconds,
@@ -441,6 +457,7 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
 }
 
 struct ProducerSettings {
+    assume_alac_layout: bool,
     client_dsp: bool,
     queue: bool,
     dsd_output: DsdOutput,
@@ -456,6 +473,7 @@ struct ProducerSettings {
 
 fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) -> ProducerSettings {
     ProducerSettings {
+        assume_alac_layout: start.assume_alac_layout,
         client_dsp: start.client_dsp,
         queue: start.queue,
         dsd_output: start.dsd_output,
@@ -597,6 +615,8 @@ struct DsdFacts {
 struct FormatFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
     client_dsp: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assume_alac_layout: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pcm_peak: Option<f32>,
     #[serde(rename = "type")]
@@ -1724,6 +1744,7 @@ impl ListenRecord {
             let valid = source_from_catalog(&catalog, &original.reference).is_ok_and(|current| {
                 current.reference == original.reference
                     && current.path == original.path
+                    && current.sacd == original.sacd
                     && current.file.size == original.file.size
                     && current.file.mtime == original.file.mtime
                     && current.mtime_subseconds == original.mtime_subseconds

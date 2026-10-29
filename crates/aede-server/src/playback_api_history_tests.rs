@@ -3,6 +3,7 @@ use super::*;
 fn sources(count: usize) -> Vec<TrackSource> {
     vec![
         TrackSource {
+            sacd: None,
             reference: EntityRef::new(EntityKind::Track, "sample"),
             path: PathBuf::from("sample.wav"),
             file: AudioFile::default(),

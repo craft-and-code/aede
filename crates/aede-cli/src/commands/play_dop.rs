@@ -71,6 +71,7 @@ impl Transport for aede_audio::dop::output::Player {
 ))]
 pub(super) fn play_selection(
     paths: &[PathBuf],
+    selections: &[Option<aede_core::sacd::Selection>],
     catalog: Option<&Catalog>,
     controls: Option<&Controls>,
     history: &mpsc::SyncSender<PlaybackRecord>,
@@ -78,7 +79,7 @@ pub(super) fn play_selection(
     options: PlaybackOptions,
     device: &str,
 ) -> Res {
-    let labels = playing_labels(paths, catalog);
+    let labels = playing_labels_selected(paths, selections, catalog);
     let mut clock = PlaybackClock::new();
     clock.repeat = options.repeat;
     clock.shuffle = options.shuffle;
@@ -113,14 +114,26 @@ pub(super) fn play_selection(
             &mut seek_ms,
             &mut paused,
             |position, held| {
-                aede_audio::dop::output::Player::open_at_admitted_with_controls(
-                    path,
-                    device,
-                    Duration::from_millis(position),
-                    held,
-                    false,
-                    || Ok(()),
-                )
+                if let Some(selection) = selections[index] {
+                    aede_audio::dop::output::Player::open_sacd_selection_at_admitted_with_controls(
+                        path,
+                        device,
+                        Duration::from_millis(position),
+                        held,
+                        false,
+                        selection.native(),
+                        || Ok(()),
+                    )
+                } else {
+                    aede_audio::dop::output::Player::open_at_admitted_with_controls(
+                        path,
+                        device,
+                        Duration::from_millis(position),
+                        held,
+                        false,
+                        || Ok(()),
+                    )
+                }
             },
             || controls.map_or(Ok(None), Controls::poll),
             || std::thread::sleep(Duration::from_millis(10)),
@@ -154,6 +167,7 @@ pub(super) fn play_selection(
         paused = visit.paused;
         history.send(PlaybackRecord::History(HistoryItem {
             path: path.clone(),
+            selection: selections[index],
             started,
             played_ms: visit.played_ms,
             completed: visit.completed,

@@ -66,7 +66,16 @@ impl Envelope {
 /// Decode an explicitly selected local source with bounded memory and a wall-clock budget.
 /// The caller must validate source identity before and after this read.
 pub fn decode(path: &Path, budget: Duration) -> Result<Waveform, String> {
-    let mut track = PcmTrack::open(path).map_err(|error| error.to_string())?;
+    decode_selected(path, budget, None)
+}
+
+/// Decode only the chosen native source, including source-relative duration.
+pub fn decode_selected(
+    path: &Path,
+    budget: Duration,
+    selection: Option<crate::sacd::Selection>,
+) -> Result<Waveform, String> {
+    let mut track = PcmTrack::open_selected(path, selection).map_err(|error| error.to_string())?;
     let format = track.format();
     let start = Instant::now();
     let mut envelope = Envelope::new();

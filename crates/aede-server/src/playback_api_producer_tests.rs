@@ -17,6 +17,7 @@ async fn producer_events(
         .collect();
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
+        assume_alac_layout: false,
         client_dsp: false,
         queue: true,
         dsd_output: DsdOutput::Pcm,
@@ -206,4 +207,54 @@ fn peak_limited_normalization_keeps_the_tone_headroom_reserve() {
         );
     }
     assert_eq!(output_gain(None, tone).ok(), Some(-6.0));
+}
+
+#[test]
+fn native_alac_missing_layout_is_opt_in_and_confirmed_in_the_stream() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../aede-audio/tests/fixtures/native-alac/surround16.m4a");
+        let (path, references) = crate::playback_test_support::install_native_fixture(&fixture, source, "alac.m4a").await;
+        let reference = EntityRef::parse_token(&references[0]).unwrap();
+        for enabled in [false, true] {
+            let start = Start::parse(&serde_json::json!({
+                "type":"start", "track": references[0], "normalize":"off", "assume_alac_layout":enabled,
+            }).to_string()).unwrap();
+            let (sources, catalog) = current_sources(&fixture.0, std::slice::from_ref(&reference)).await.unwrap();
+            let (mut receiver, worker) = spawn_producer(sources, settings(catalog, fixture.0.data_dir.clone(), &start), std::sync::Arc::new(AtomicBool::new(false)));
+            let mut audio = Vec::new();
+            let mut format_seen = false;
+            let mut ended = false;
+            let mut refused = false;
+            while let Some(event) = receiver.recv().await {
+                match event {
+                    ProducerEvent::Format(format) => {
+                        assert!(enabled);
+                        assert_eq!(format.assume_alac_layout, Some(true));
+                        format_seen = true;
+                    }
+                    ProducerEvent::Audio { bytes, .. } => audio.extend_from_slice(&bytes),
+                    ProducerEvent::Eof { .. } => ended = true,
+                    ProducerEvent::Error(_) => refused = true,
+                    _ => {}
+                }
+            }
+            worker.await.unwrap();
+            assert_eq!(refused, !enabled);
+            assert_eq!(ended, enabled);
+            assert_eq!(format_seen, enabled);
+            if enabled {
+                let mut expected = Vec::new();
+                let mut track = PcmTrack::open_selected_stereo_with_options(&path, None, aede_audio::decode::DecodeOptions { assume_alac_layout: true }).unwrap();
+                while let Some(block) = track.read_block(|_| Ok::<(), Infallible>(())).unwrap() {
+                    expected.extend_from_slice(block.f32le);
+                }
+                assert!(!expected.is_empty());
+                assert_eq!(audio, expected);
+            } else {
+                assert!(audio.is_empty());
+            }
+        }
+    });
 }

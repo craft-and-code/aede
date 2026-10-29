@@ -98,11 +98,32 @@ pub(super) fn same_file(left: &Metadata, right: &Metadata) -> bool {
 
 struct Opened {
     file: File,
+    generated: Option<aede_audio::dsd::sacd_export::Reader>,
     source: TrackSource,
     _permit: Arc<OwnedSemaphorePermit>,
 }
 
 fn open_source(source: TrackSource, permit: OwnedSemaphorePermit) -> Result<Opened, ProtocolError> {
+    open_export_source(source, permit, false)
+}
+fn payload_length(source: &TrackSource) -> Result<u64, ProtocolError> {
+    match source.sacd {
+        Some(selection) => aede_core::copy::sacd_size(selection, source.file.properties.channels)
+            .map_err(|_| unavailable()),
+        None => Ok(source.file.size),
+    }
+}
+fn open_export_source(
+    source: TrackSource,
+    permit: OwnedSemaphorePermit,
+    selected_export: bool,
+) -> Result<Opened, ProtocolError> {
+    if source.sacd.is_some() && !selected_export {
+        return Err(ProtocolError::new(
+            70,
+            "Individual SACD tracks require native PCM or DoP playback",
+        ));
+    }
     validate_source(&source).map_err(|_| unavailable())?;
     let before = fs::symlink_metadata(&source.path).map_err(|_| unavailable())?;
     let file = File::open(&source.path).map_err(|_| unavailable())?;
@@ -111,8 +132,26 @@ fn open_source(source: TrackSource, permit: OwnedSemaphorePermit) -> Result<Open
         return Err(unavailable());
     }
     validate_source(&source).map_err(|_| unavailable())?;
+    let generated = source
+        .sacd
+        .map(|selection| {
+            let reader = aede_audio::dsd::sacd_export::Reader::new(
+                file.try_clone().map_err(|_| unavailable())?,
+                selection.native(),
+            )
+            .map_err(|_| unavailable())?;
+            if reader.len() != payload_length(&source)?
+                || Some(reader.info().sample_rate) != source.file.properties.sample_rate
+                || Some(reader.info().channels as u16) != source.file.properties.channels
+            {
+                return Err(unavailable());
+            }
+            Ok(reader)
+        })
+        .transpose()?;
     Ok(Opened {
         file,
+        generated,
         source,
         _permit: Arc::new(permit),
     })
@@ -139,10 +178,17 @@ pub(super) async fn response(
 }
 
 pub(crate) fn source_stamp(source: &TrackSource) -> String {
-    format!(
+    let physical = format!(
         "{}:{}:{:?}",
         source.file.size, source.file.mtime, source.mtime_subseconds
-    )
+    );
+    match source.sacd {
+        Some(s) => format!(
+            "{physical}:sacd-dff-v1:{}:{}:{}:{}",
+            s.area, s.track, s.first_frame, s.frames
+        ),
+        None => physical,
+    }
 }
 
 pub(crate) async fn response_for(
@@ -175,7 +221,12 @@ pub(crate) async fn response_for(
     {
         return Err(unavailable());
     }
-    let range = requested_range(&headers, source.file.size)?;
+    let selected_export = download && matches!(&identity, MediaIdentity::Session(_));
+    if source.sacd.is_some() && !selected_export {
+        return Err(unavailable());
+    }
+    let size = payload_length(&source)?;
+    let range = requested_range(&headers, size)?;
     let permit = state
         .playback_slots
         .clone()
@@ -183,7 +234,13 @@ pub(crate) async fn response_for(
         .map_err(|_| ProtocolError::new(0, "Too many active audio transfers; retry later"))?;
     let opening = tokio::time::timeout(
         OPEN_TIMEOUT,
-        tokio::task::spawn_blocking(move || open_source(source, permit)),
+        tokio::task::spawn_blocking(move || {
+            if selected_export {
+                open_export_source(source, permit, true)
+            } else {
+                open_source(source, permit)
+            }
+        }),
     );
     let opened = tokio::select! {
         biased;
@@ -202,16 +259,17 @@ pub(crate) async fn response_for(
         .header(header::ACCEPT_RANGES, "bytes")
         .header(
             header::CONTENT_TYPE,
-            content_type(&opened.source.file.properties),
+            if opened.generated.is_some() {
+                "audio/x-dff"
+            } else {
+                content_type(&opened.source.file.properties)
+            },
         )
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     let Some(range) = range else {
         return response
             .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(
-                header::CONTENT_RANGE,
-                format!("bytes */{}", opened.source.file.size),
-            )
+            .header(header::CONTENT_RANGE, format!("bytes */{size}"))
             .header(header::CONTENT_LENGTH, "0")
             .body(Body::empty())
             .map_err(|_| ProtocolError::new(0, "Media response could not be prepared"));
@@ -223,7 +281,7 @@ pub(crate) async fn response_for(
                 "bytes {}-{}/{}",
                 range.start,
                 range.start + range.length - 1,
-                opened.source.file.size
+                size
             ),
         );
     }
@@ -232,7 +290,11 @@ pub(crate) async fn response_for(
             header::CONTENT_DISPOSITION,
             format!(
                 "attachment; filename=\"audio.{}\"",
-                suffix(&opened.source.file.properties)
+                if opened.generated.is_some() {
+                    "dff"
+                } else {
+                    suffix(&opened.source.file.properties)
+                }
             ),
         );
     }
@@ -251,7 +313,10 @@ fn read_original(
 ) -> io::Result<()> {
     // The permit belongs to the real filesystem worker, not the HTTP waiter.
     // Dropping a timed-out response therefore cannot admit unbounded reads.
-    opened.file.seek(SeekFrom::Start(range.start))?;
+    match &mut opened.generated {
+        Some(reader) => reader.seek(SeekFrom::Start(range.start))?,
+        None => opened.file.seek(SeekFrom::Start(range.start))?,
+    };
     let mut remaining = range.length;
     while remaining > 0 {
         if cancelled.load(Ordering::Acquire) {
@@ -260,7 +325,10 @@ fn read_original(
         let count = usize::try_from(remaining.min(CHUNK_BYTES as u64))
             .map_err(|_| io::Error::other("invalid media chunk size"))?;
         let mut bytes = vec![0; count];
-        opened.file.read_exact(&mut bytes)?;
+        match &mut opened.generated {
+            Some(reader) => reader.read_exact(&mut bytes)?,
+            None => opened.file.read_exact(&mut bytes)?,
+        };
         remaining -= count as u64;
         if remaining == 0 {
             let metadata = opened.file.metadata()?;

@@ -408,3 +408,126 @@ fn invalidating_one_queued_source_before_publication_preserves_other_valid_liste
         server.abort();
     });
 }
+
+async fn install_iso(fixture: &Fixture) -> Vec<String> {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+    crate::playback_test_support::install_native_fixture(fixture, source, "album.iso")
+        .await
+        .1
+}
+
+#[test]
+fn sacd_queue_reads_selected_tracks_in_requested_order_with_distinct_history() {
+    test_runtime().block_on(async {
+        let fixture=Fixture::new();let references=install_iso(&fixture).await;
+        let (address,server)=start_server(fixture.0.clone()).await;let token=login(address,"alice");let mut socket=upgraded_socket(address,&token);
+        let selected=[1usize,0,1];let requested=selected.map(|i|references[i].as_str());
+        socket.send_text(&serde_json::json!({"type":"start","tracks":requested,"normalize":"off","sample_rate":88200}).to_string());
+        let mut bytes=Vec::new();let mut frames=0u64;let mut starts=Vec::new();let mut ends=Vec::new();let mut recorded=Vec::new();
+        loop {match socket.next() {
+            ServerFrame::Binary(block)=>{assert_guarded_pcm(&block);frames+=block.len() as u64/8;bytes.extend(block);acknowledge(&mut socket,frames);},
+            ServerFrame::Text(frame)=>match frame["type"].as_str().unwrap() {
+                "format"=>{assert_eq!(frame["sample_rate"],88200);assert_eq!(frame["channels"],2);},
+                "track"=>starts.push(frame),"track_end"=>ends.push(frame),"recorded"=>recorded.push(frame),"eof"=>assert_eq!(frame["frames"],frames),_=>panic!("unexpected {frame}"),
+            },ServerFrame::Close=>break,
+        }}
+        assert_eq!(frames,11760);assert_eq!(starts.len(),3);assert_eq!(ends.len(),3);assert_eq!(recorded.len(),3);
+        for (index,reference) in requested.iter().enumerate() { assert_eq!(starts[index]["track"],*reference);assert_eq!(recorded[index]["track"],*reference);assert_eq!(recorded[index]["completed"],true);assert_eq!(recorded[index]["ms_played"],if selected[index]==0 {26}else{53}); }
+        let history=history_with_plays(&fixture,3).await;assert_eq!(history.counts.len(),2);assert_eq!(history.plays[0].track.to_token(),references[1]);assert_eq!(history.plays[1].track.to_token(),references[0]);
+        let catalog=fixture.0.catalog.read().await;let catalog=catalog.as_ref().unwrap();let path=PathBuf::from(&catalog.files[0].path);
+        let mut session=PcmSession::new(PcmFormat::new(88200,2).unwrap(),88200,ToneControls::FLAT).unwrap();let mut expected=Vec::new();
+        for (token,index) in selected.into_iter().enumerate() { session.begin_track(token,0.).unwrap();let mut decoder=aede_core::playback::decoder::FileDecoder::open_selected(&path,catalog.tracks[index].sacd).unwrap();let mut block=vec![0.;4096*2];loop {let count=decoder.read_frames(&mut block).unwrap();if count==0{break}expected.extend_from_slice(session.push_source(&block[..count*2]).unwrap().f32le);}expected.extend_from_slice(session.end_track().unwrap().f32le); }
+        expected.extend_from_slice(session.finish().unwrap().f32le);assert_eq!(bytes,expected);server.abort();
+    });
+}
+#[test]
+fn sacd_presentation_lists_native_tracks_and_does_not_advertise_whole_image_derivatives() {
+    use crate::accounts_test_support::http;
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let references = install_iso(&fixture).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let (status, page, _) = http(
+            address,
+            "GET",
+            "/api/v1/presentation/tracks",
+            Some(&token),
+            "",
+        );
+        assert_eq!(status, 200);
+        assert_eq!(page["total"], 2);
+        let items = page["items"].as_array().unwrap();
+        assert_ne!(items[0]["reference"], items[1]["reference"]);
+        for (index, row) in items.iter().enumerate() {
+            assert_eq!(row["title"], format!("Generated track {}", index + 1));
+            assert_eq!(row["track_no"], index + 1);
+            assert_eq!(row["duration_ms"], if index == 0 { 26 } else { 53 });
+            assert_eq!(row["analysis_available"], false);
+            assert_eq!(row["lyrics_available"], false);
+            assert_eq!(row["spectrum_available"], false);
+        }
+        let request =
+            serde_json::json!({"references":[references[1]],"format":"original"}).to_string();
+        let (status, _, _) = http(
+            address,
+            "POST",
+            "/api/me/v1/exports/plan",
+            Some(&token),
+            &request,
+        );
+        assert_eq!(
+            status, 200,
+            "an individual track must have its own generated DFF export"
+        );
+        server.abort();
+    });
+}
+
+#[test]
+fn sacd_whole_image_analysis_is_not_counted_as_two_analysed_tracks() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        install_iso(&fixture).await;
+        let mut held = fixture.0.catalog.write().await;
+        let catalog = held.as_mut().unwrap();
+        let file = &catalog.files[0];
+        let image = aede_core::spectrum::picture_for(std::path::Path::new(&file.path));
+        std::fs::create_dir_all(image.parent().unwrap()).unwrap();
+        std::fs::write(image, b"physical programme spectrum").unwrap();
+        catalog.analyses.push(aede_core::analysis::FileAnalysis {
+            path: file.path.clone(),
+            size_bytes: file.size,
+            modified_unix: file.mtime,
+            source: "flaccompagnon".into(),
+            ..Default::default()
+        });
+        drop(held);
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        for sort in ["missing", "spectra"] {
+            let (status, page, _) = crate::accounts_test_support::http(
+                address,
+                "GET",
+                &format!("/api/v1/presentation/analysis?sort={sort}"),
+                Some(&token),
+                "",
+            );
+            assert_eq!(status, 200);
+            assert_eq!(page["summary"]["files"], 1);
+            assert_eq!(
+                page["summary"]["current"], 1,
+                "the physical report is still retained"
+            );
+            assert_eq!(page["items"][0]["tracks"], 2);
+            assert_eq!(
+                page["items"][0]["current"], 0,
+                "a whole-image report is not a measurement of either track"
+            );
+            assert_eq!(page["items"][0]["missing"], 2);
+            assert_eq!(page["items"][0]["spectra"], 0);
+        }
+        server.abort();
+    });
+}

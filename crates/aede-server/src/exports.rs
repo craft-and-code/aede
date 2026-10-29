@@ -59,6 +59,7 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
         for token in &selection.references {
             let reference = track_reference(token)?;
             let id = reference.resolve(catalog).ok_or_else(unavailable)?;
+            if target.is_some_and(|target| !matches!(target, copy::transcode::Target::Flac | copy::transcode::Target::Wav)) && catalog.track(id).is_some_and(|track| track.sacd.is_some()) { return Err(invalid_query("SACD tracks export as DFF or explicit PCM24 FLAC/WAV")); }
             if !seen.insert(id) { return Err(invalid_query("duplicate track reference")); }
             tracks.push(id);
         }
@@ -71,14 +72,14 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
         for token in selection.references {
             let reference = track_reference(&token)?;
             let source = playback_api::source_from_catalog(catalog, &reference).map_err(|_| unavailable())?;
-            let item = plan.items.iter().find(|item| item.source == source.path).ok_or_else(unavailable)?;
+            let item = plan.items.iter().find(|item| item.source == source.path && item.sacd == source.sacd).ok_or_else(unavailable)?;
             copy::validate_source(&source.path).map_err(|_| unavailable())?;
             let components: Vec<_> = item.relative.components().map(|part| part.as_os_str().to_str().map(str::to_owned).ok_or_else(unavailable)).collect::<Result<_, _>>()?;
             let key: Vec<_> = components.iter().map(|part| copy::names::portable_key(part)).collect();
             let output = copy::staged_output_path(&source.file, &components.join("/"), target);
             let output_components: Vec<_> = output.components().map(|part| part.as_os_str().to_str().map(str::to_owned).ok_or_else(unavailable)).collect::<Result<_, _>>()?;
             let output_key: Vec<_> = output_components.iter().map(|part| copy::names::portable_key(part)).collect();
-            rows.push(json!({"reference":token,"components":components,"key":key,"output_components":output_components,"output_key":output_key,"bytes":source.file.size,"stamp":crate::subsonic::media::source_stamp(&source)}));
+            rows.push(json!({"reference":token,"components":components,"key":key,"output_components":output_components,"output_key":output_key,"bytes":item.size,"stamp":crate::subsonic::media::source_stamp(&source)}));
         }
         admit(&to_read, &principal)?;
         Ok(json!({"version":1,"scanned_at":catalog.scanned_at,"items":rows,"roots":catalog.roots}))

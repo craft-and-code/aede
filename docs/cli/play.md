@@ -13,7 +13,7 @@ AEDE_AUDIO_BACKEND chooses local output: unset tries native then ffplay; native 
 ## Syntax and arguments
 
 ```text
-aede play <file|folder|m3u|collection|artist|album|track> [--playback without-effects|bit-perfect|dsp] [--output-device ID] [--dsd-output pcm|dop] [--seek TIME] [--repeat off|one|all] [--shuffle off|random|smart] [--seed U64] [--lyrics] [--normalize off|track|album] [--bass DB] [--treble DB]
+aede play <file|folder|m3u|collection|artist|album|track> [--playback without-effects|bit-perfect|dsp] [--output-device ID] [--dsd-output pcm|dop] [--assume-alac-layout] [--ramp-ms N] [--seek TIME] [--repeat off|one|all] [--shuffle off|random|smart] [--seed U64] [--lyrics] [--normalize off|track|album] [--bass DB] [--treble DB]
 aede play --list-devices
 ```
 
@@ -26,6 +26,8 @@ One selection; quote names/paths containing spaces. Prefix a saved collection wi
 | `--playback without-effects\|bit-perfect\|dsp` | Choose the local playback policy. Default without-effects unless non-neutral effects explicitly request DSP. Strict bit-perfect requires an eligible `--output-device`. |
 | `--output-device ID` | Choose the exact host-qualified native device ID reported by `--list-devices`. A missing or unsupported device is an error; no default substitution or ffplay fallback. |
 | `--dsd-output pcm\|dop` | Default PCM. `dop` transports original DSF/DFF DSD64/128 bits to an explicitly selected DoP-compatible CoreAudio, WASAPI or ALSA hardware DAC, without PCM conversion or fallback. Requires without-effects; effects and lyrics are refused. |
+| `--ramp-ms N` | Set native PCM interruption ramps from 0 to 100 ms; default 5 ms. Zero disables smoothing. Explicit use requires native output and refuses ffplay fallback, DoP and strict bit-perfect mode. Applies to explicit start/resume/pause/stop, not natural joins. |
+| `--assume-alac-layout` | Assume the conventional Apple speaker order for ALAC with missing multichannel chan layout (3–8 channels). Default off; playback only. Conflicting or malformed explicit layouts remain errors. Refused with bit-perfect, DoP and --list-devices. |
 | `--list-devices` | List local native device names and IDs without playing audio. Use on its own, without a selection or playback options. |
 | `--seek TIME` | Start the first played occurrence at seconds, `mm:ss` or `hh:mm:ss`, with up to three decimal places. Default zero. |
 | `--repeat off\|one\|all` | Stop at selection end, repeat the current track, or repeat the selection. Default off. |

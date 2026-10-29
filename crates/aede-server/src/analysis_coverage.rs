@@ -151,13 +151,15 @@ pub(super) fn sorted_page(
             let mut spectra = 0;
             for id in &r.track_ids {
                 let track = c.track(*id).ok_or_else(unavailable)?;
-                counts.add(
+                counts.add(if track.sacd.is_some() {
+                    "missing"
+                } else {
                     states
                         .get(&track.file_id)
                         .copied()
-                        .ok_or_else(unavailable)?,
-                );
-                if sort == SortColumn::Spectra {
+                        .ok_or_else(unavailable)?
+                });
+                if sort == SortColumn::Spectra && track.sacd.is_none() {
                     let file = c.file(track.file_id).ok_or_else(unavailable)?;
                     spectra += usize::from(
                         aede_core::spectrum::picture_for(Path::new(&file.path)).is_file(),
@@ -209,7 +211,7 @@ pub(super) fn sorted_page(
             for id in &r.track_ids {
                 let track = c.track(*id).ok_or_else(unavailable)?;
                 let file = c.file(track.file_id).ok_or_else(unavailable)?;
-                count += usize::from(aede_core::spectrum::picture_for(Path::new(&file.path)).is_file());
+                count += usize::from(track.sacd.is_none() && aede_core::spectrum::picture_for(Path::new(&file.path)).is_file());
             }
             count
         };

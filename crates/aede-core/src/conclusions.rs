@@ -200,6 +200,12 @@ pub fn to_json(conclusions: &Conclusions) -> Json {
                                 .map(|file| {
                                     let mut value = Json::obj();
                                     value.set("path", file.path.clone().into());
+                                    if file.assume_alac_layout {
+                                        value.set("assume_alac_layout", true.into());
+                                    }
+                                    if let Some(selection) = file.selection {
+                                        value.set("sacd", selection.json());
+                                    }
                                     value.set("size", file.size.into());
                                     value.set("mtime", file.mtime.into());
                                     if let Some(fraction) = file.mtime_subseconds {
@@ -370,6 +376,22 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
                     .iter()
                     .map(|file| {
                         Ok(ProgrammeFile {
+                            assume_alac_layout: match file.get("assume_alac_layout") {
+                                None => false,
+                                Some(Json::Bool(v)) => *v,
+                                _ => {
+                                    return Err(StoreError::ConclusionsInvalid(
+                                        "invalid ALAC layout policy",
+                                    ));
+                                }
+                            },
+                            selection: file
+                                .get("sacd")
+                                .map(crate::sacd::Selection::parse)
+                                .transpose()
+                                .map_err(|_| {
+                                    StoreError::ConclusionsInvalid("invalid SACD selection")
+                                })?,
                             path: file
                                 .field_str("path")
                                 .ok_or(StoreError::ConclusionsInvalid(

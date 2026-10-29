@@ -270,3 +270,92 @@ fn packet_pcm_duration_keeps_only_the_uncertainty_of_its_media_clock() {
     let packet = Packet::new_from_boxed_slice(0, 0, u64::MAX, Box::default());
     assert!(timeline.check_pcm_duration(&packet, u64::MAX).is_err());
 }
+
+#[test]
+fn explicit_assumption_admits_only_missing_layouts_and_never_changes_source_parameters() {
+    for count in 3..=8 {
+        let mut input = source();
+        input.extra_data.as_mut().unwrap()[9] = count;
+        let before = input.extra_data.clone();
+        let admitted = parameters_with_policy(&input, true).unwrap();
+        assert_eq!(input.extra_data, before);
+        assert_eq!(admitted.extra_data.as_ref().unwrap().len(), 48);
+        assert!(parameters(&admitted).is_ok());
+        assert_eq!(admitted.channels.unwrap().count(), usize::from(count));
+        let mut conflicting = admitted.clone();
+        conflicting.extra_data.as_mut().unwrap()[39] ^= 1;
+        assert!(parameters_with_policy(&conflicting, true).is_err());
+        for offset in [4usize, 5, 9] {
+            let mut malformed = input.clone();
+            malformed.extra_data.as_mut().unwrap()[offset] = 255;
+            assert!(parameters_with_policy(&malformed, true).is_err());
+        }
+        let mut huge = input.clone();
+        huge.extra_data.as_mut().unwrap()[..4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(parameters_with_policy(&huge, true).is_err());
+    }
+}
+#[test]
+fn missing_alac_layout_opt_in_decodes_real_three_to_eight_channel_files_without_global_state() {
+    use crate::decode::{DecodeOptions, PcmStreamDecoder};
+    use std::io::Write;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-alac");
+    for n in 3..=8 {
+        let filename = if n == 6 {
+            "surround16-layout.m4a".to_string()
+        } else {
+            format!("layout{n}-16.m4a")
+        };
+        let path = root.join(filename);
+        let bytes = std::fs::read(&path).unwrap();
+        let positions: Vec<_> = bytes
+            .windows(8)
+            .enumerate()
+            .filter(|(_, b)| &b[..4] == 24u32.to_be_bytes().as_slice() && &b[4..] == b"chan")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(positions.len(), 1);
+        let mut missing = bytes.clone();
+        let at = positions[0] + 4;
+        let config = positions[0] - 36;
+        assert_eq!(&missing[config + 4..config + 8], b"alac");
+        missing[config..config + 4].copy_from_slice(&36u32.to_be_bytes());
+        missing[at..at + 4].copy_from_slice(b"free");
+        let temp = std::env::temp_dir().join(format!(
+            "aede-alac-layout-opt-{}-{n}.m4a",
+            std::process::id()
+        ));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .unwrap();
+        file.write_all(&missing).unwrap();
+        drop(file);
+        assert!(PcmStreamDecoder::open_for_playback(&temp).is_err());
+        let mut assumed = PcmStreamDecoder::open_for_playback_with_options(
+            &temp,
+            DecodeOptions {
+                assume_alac_layout: true,
+            },
+        )
+        .unwrap();
+        let mut declared = PcmStreamDecoder::open_for_playback(&path).unwrap();
+        assert_eq!(assumed.channel_mask, declared.channel_mask);
+        assert_eq!(assumed.channels, n);
+        loop {
+            let a = assumed.next_chunk().unwrap();
+            let b = declared.next_chunk().unwrap();
+            assert_eq!(a, b);
+            if a.is_none() {
+                break;
+            }
+        }
+        assert!(
+            PcmStreamDecoder::open_for_playback(&temp).is_err(),
+            "an opt-in must not change another opening's default"
+        );
+        assert_eq!(std::fs::read(&temp).unwrap(), missing);
+        std::fs::remove_file(temp).unwrap();
+    }
+}

@@ -151,6 +151,8 @@ fn loudness_accepts_real_pcm16_silence_at_18_hz_and_conventional_rates() {
 #[test]
 fn imported_loudness_requires_current_bytes_and_attributed_success() {
     let file = ProgrammeFile {
+        assume_alac_layout: false,
+        selection: None,
         path: "/music/a.flac".into(),
         size: 42,
         mtime: 7,
@@ -190,6 +192,8 @@ fn imported_loudness_requires_current_bytes_and_attributed_success() {
 #[test]
 fn imported_legacy_wavpack_float_loudness_does_not_supply_fresh_gain() {
     let file = ProgrammeFile {
+        assume_alac_layout: false,
+        selection: None,
         path: "/music/float.wv".into(),
         size: 42,
         mtime: 7,
@@ -302,6 +306,8 @@ fn imported_alac_without_known_channels_cannot_bypass_decoder_provenance() {
 #[test]
 fn imported_true_peak_cannot_justify_gain_above_a_known_sample_peak() {
     let file = ProgrammeFile {
+        assume_alac_layout: false,
+        selection: None,
         path: "/music/last-frame.flac".into(),
         size: 42,
         mtime: 7,

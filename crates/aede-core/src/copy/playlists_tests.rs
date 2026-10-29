@@ -10,6 +10,7 @@ fn oversized_companion_playlists_are_refused_without_preparing_a_partial_plan() 
     drop(file);
     let mut plan = Plan {
         items: vec![Item {
+            sacd: None,
             source: path.clone(),
             relative: PathBuf::from("large.m3u8"),
             size,

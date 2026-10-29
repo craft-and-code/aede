@@ -121,7 +121,7 @@ fn failed_replacement_activation_retains_the_old_final_progress_instead_of_skipp
             35_000,
             true,
             false,
-            Some((player.source, player.stamp)),
+            Some((player.source, player.stamp, player.selection)),
             &|| Ok(()),
         )
         .unwrap();
@@ -420,4 +420,38 @@ fn initial_pause_and_mute_reach_native_callbacks_before_any_programme_bits() {
         player.close().unwrap();
         assert_eq!(std::fs::read(&source.0).unwrap(), original);
     }
+}
+
+#[test]
+fn selected_sacd_player_preserves_track_identity_and_relative_eof_across_native_seek() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sacd/dst-stereo.iso");
+    let image = crate::dsd::sacd::Image::open(&path).unwrap();
+    let track = &image.areas[0].tracks[1];
+    let selection = crate::dsd::sacd::Selection {
+        area: 0,
+        track: 1,
+        first_frame: track.start_frame,
+        frames: track.frames,
+    };
+    let trace = Arc::new(Trace::default());
+    let mut player = Player::open_with_factory_selected(
+        &path,
+        factory(trace.clone()),
+        Duration::ZERO,
+        true,
+        false,
+        Some(selection),
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(player.info().samples, 37632 * 4);
+    assert_eq!(player.selection, Some(selection));
+    player
+        .seek_frame_admitted(player.info().samples / 16, || Ok(()))
+        .unwrap();
+    assert_eq!(player.selection, Some(selection));
+    assert_eq!(player.snapshot().position_samples, 37632 * 4);
+    assert!(player.snapshot().completed);
+    assert!(trace.programme.lock().unwrap().is_empty());
+    player.close().unwrap();
 }

@@ -743,6 +743,7 @@ fn invalid_future_edits_leave_queue_identity_and_next_occurrence_counter_unchang
 #[test]
 fn short_acknowledged_segments_accumulate_before_one_duration_rounding() {
     let source = TrackSource {
+        sacd: None,
         reference: EntityRef::new(EntityKind::Track, "sample.wav"),
         path: PathBuf::from("sample.wav"),
         file: AudioFile::default(),
@@ -807,4 +808,29 @@ fn short_acknowledged_segments_accumulate_before_one_duration_rounding() {
     }
     assert_eq!(visits.len(), 1);
     assert!(!visits[&1].listen.completed);
+}
+
+#[test]
+fn saved_and_resumed_queues_retain_the_explicit_alac_layout_policy() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 8).await;
+        let accounts = fixture.accounts();
+        let (captured, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let start = Start::parse(
+            &serde_json::json!({
+                "type":"start", "track":installed.reference, "interactive":true,
+                "profile":"alac-policy", "normalize":"off", "assume_alac_layout":true,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let snapshot = initial_state(&fixture.0, &captured, &start).await.unwrap();
+        assert!(snapshot.settings.assume_alac_layout);
+        let resume = Start::parse(r#"{"type":"resume","profile":"alac-policy"}"#).unwrap();
+        let restored = initial_state(&fixture.0, &captured, &resume).await.unwrap();
+        assert!(restored.settings.assume_alac_layout);
+        assert_eq!(restored.entries, snapshot.entries);
+    });
 }

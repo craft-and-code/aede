@@ -504,6 +504,7 @@ Complete guides to Aède's features and architecture:
 - [Playback & Gapless Audio](docs/design/playback.md) — Precise sample-accurate playback
 - [Shared Audio Foundation](docs/design/shared-audio.md) — Common PCM primitives and the minimal FlacCompagnon player
 - [Optional Playback Effects](docs/design/playback-effects.md) — Preventive gain, true-peak protection, FIR convolution and headphone crossfeed
+- [SACD Catalogue Tracks](docs/design/sacd-catalogue.md) — Separate native tracks, source selections, cache identities and catalogue migration
 - [Native DSD Input](docs/design/native-dsd.md) — Candidate DSF/DFF decoding, measurement/listening profiles and coordinated publication limits
 - [Native DoP Output](docs/design/dop-output.md) — Original DSD transport, exclusive native admission and separate DAC acceptance
 - [Additional Native Codecs](docs/design/native-additional-codecs.md) — WavPack, Musepack and APE profiles, bounds, provenance and regression coverage

@@ -314,3 +314,30 @@ pub(super) fn assert_guarded_pcm(bytes: &[u8]) {
         assert!((-1.0..=1.0).contains(&value));
     }
 }
+
+/// Install a real owned native-format fixture and rebuild its complete catalogue.
+pub(super) async fn install_native_fixture(
+    fixture: &Fixture,
+    source: PathBuf,
+    name: &str,
+) -> (PathBuf, Vec<String>) {
+    let root = fixture.0.data_dir.join("native-fixture");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join(name);
+    std::fs::copy(source, &path).unwrap();
+    let (catalog, report) =
+        aede_core::scan::scan(&[root], None, &Default::default(), |_| {}).unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    let references = catalog
+        .tracks
+        .iter()
+        .map(|track| {
+            EntityRef::of(&catalog, EntityKind::Track, track.id)
+                .unwrap()
+                .to_token()
+        })
+        .collect();
+    store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+    *fixture.0.catalog.write().await = Some(catalog);
+    (path, references)
+}

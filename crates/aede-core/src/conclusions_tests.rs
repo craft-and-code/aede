@@ -26,6 +26,8 @@ fn legacy_decoder_loudness_is_expired_without_erasing_attributed_reports() {
     );
     stored.loudness_programmes.push(CachedProgramme {
         files: vec![ProgrammeFile {
+            assume_alac_layout: false,
+            selection: None,
             path: "/music/float.wv".into(),
             size: 42,
             mtime: 7,
@@ -350,6 +352,8 @@ fn playback_loudness_roundtrips_and_survives_catalog_updates() {
     };
     stored.analyses.push(imported.clone());
     let file = ProgrammeFile {
+        assume_alac_layout: false,
+        selection: None,
         path: "/music/one.wav".into(),
         size: 100,
         mtime: 4,
@@ -419,6 +423,8 @@ fn playback_loudness_refuses_malformed_optional_precision_without_discarding_leg
     );
     stored.loudness_programmes.push(CachedProgramme {
         files: vec![ProgrammeFile {
+            assume_alac_layout: false,
+            selection: None,
             path: "/music/one.wav".into(),
             size: 100,
             mtime: 4,
@@ -431,6 +437,7 @@ fn playback_loudness_refuses_malformed_optional_precision_without_discarding_leg
     assert_eq!(legacy.loudness_tracks, stored.loudness_tracks);
     assert_eq!(legacy.loudness_programmes, stored.loudness_programmes);
     let current = ProgrammeFile {
+        assume_alac_layout: false,
         mtime_subseconds: Some(123),
         ..stored.loudness_programmes[0].files[0].clone()
     };

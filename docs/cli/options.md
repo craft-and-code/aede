@@ -66,6 +66,8 @@ This inventory follows the current dispatcher and handlers. It lists accepted co
 | Option | Commands / scope |
 | --- | --- |
 | `--data` | Shared (see above) |
+| `--ramp-ms N` | [play](play.md) |
+| `--assume-alac-layout` | [play](play.md) |
 | `--port N` | [serve](serve.md) |
 | `--replace` | [scan](scan.md), [copy](copy.md) |
 | `--remove` | [roots](roots.md), [relation](relation.md), [missing](missing.md), [collection](collection.md), [love](love.md), [rate](rate.md), [note](note.md), [tag](tag.md), [played](played.md), [history](history.md) |

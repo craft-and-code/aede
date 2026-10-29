@@ -44,7 +44,7 @@ fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError
         .get(&file.path)
         .copied()
         .ok_or_else(|| read_failure(ReadError::SourceChanged))?;
-    let tag = file.first_tag("lyrics");
+    let tag = file.first_tag("lyrics").filter(|_| track.sacd.is_none());
     if tag.is_some_and(|text| text.len() > MAX_INPUT_BYTES) {
         return Err(too_large());
     }
@@ -55,10 +55,14 @@ fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError
         mtime: file.mtime,
         mtime_subseconds,
         tag: tag.map(str::to_owned),
-        sidecar: file.lyrics_path.as_ref().map(PathBuf::from).or_else(|| {
-            let candidate = lyrics::sidecar_of(Path::new(&file.path));
-            candidate.is_file().then_some(candidate)
-        }),
+        sidecar: if track.sacd.is_some() {
+            None
+        } else {
+            file.lyrics_path.as_ref().map(PathBuf::from).or_else(|| {
+                let candidate = lyrics::sidecar_of(Path::new(&file.path));
+                candidate.is_file().then_some(candidate)
+            })
+        },
     })
 }
 

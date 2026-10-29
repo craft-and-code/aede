@@ -41,6 +41,7 @@ pub struct Snapshot {
 /// joining a possibly in-flight source read; OS filesystem I/O is not forced.
 pub struct Player {
     retained: File,
+    selection: Option<crate::dsd::sacd::Selection>,
     source: Info,
     stamp: Stamp,
     wire: Format,
@@ -103,9 +104,44 @@ impl Player {
         muted: bool,
         current: impl Fn() -> Result<(), String>,
     ) -> Result<Self, String> {
+        Self::open_with_factory_selected(path, factory, position, paused, muted, None, current)
+    }
+
+    /// Open one checked SACD track with source-relative controls and original bits.
+    pub fn open_sacd_selection_at_admitted_with_controls(
+        path: &Path,
+        device: &str,
+        position: Duration,
+        paused: bool,
+        muted: bool,
+        selection: crate::dsd::sacd::Selection,
+        current: impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        current()?;
+        let factory = super::platform::factory(device)?;
+        Self::open_with_factory_selected(
+            path,
+            factory,
+            position,
+            paused,
+            muted,
+            Some(selection),
+            current,
+        )
+    }
+
+    fn open_with_factory_selected(
+        path: &Path,
+        factory: Factory,
+        position: Duration,
+        paused: bool,
+        muted: bool,
+        selection: Option<crate::dsd::sacd::Selection>,
+        current: impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
         current()?;
         let file = File::open(path).map_err(|e| e.to_string())?;
-        let reader = Reader::from_file(file.try_clone().map_err(|e| e.to_string())?)
+        let reader = selected_reader(file.try_clone().map_err(|e| e.to_string())?, selection)
             .map_err(|e| e.to_string())?;
         let source = reader.info();
         let offset = frame_at_time(position, source);
@@ -115,7 +151,7 @@ impl Player {
             offset,
             paused,
             muted,
-            Some((source, reader.stamp)),
+            Some((source, reader.stamp, selection)),
             &current,
         )
     }
@@ -126,7 +162,7 @@ impl Player {
         offset: u64,
         paused: bool,
         muted: bool,
-        expected: Option<(Info, Stamp)>,
+        expected: Option<(Info, Stamp, Option<crate::dsd::sacd::Selection>)>,
         current: &impl Fn() -> Result<(), String>,
     ) -> Result<Self, String> {
         let mut player =
@@ -141,16 +177,18 @@ impl Player {
         offset: u64,
         paused: bool,
         muted: bool,
-        expected: Option<(Info, Stamp)>,
+        expected: Option<(Info, Stamp, Option<crate::dsd::sacd::Selection>)>,
         current: &impl Fn() -> Result<(), String>,
     ) -> Result<Self, String> {
         current()?;
-        let mut reader = Reader::from_file(retained.try_clone().map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        let selection = expected.and_then(|v| v.2);
+        let mut reader =
+            selected_reader(retained.try_clone().map_err(|e| e.to_string())?, selection)
+                .map_err(|e| e.to_string())?;
         reader.seek(offset).map_err(|e| e.to_string())?;
         let source = reader.info();
         let stamp = reader.stamp;
-        if expected.is_some_and(|expected| expected != (source, stamp)) {
+        if expected.is_some_and(|expected| (expected.0, expected.1) != (source, stamp)) {
             return Err("the retained DSD source changed before seek preparation".into());
         }
         // Mono is duplicated bit for bit to the verified stereo DAC association.
@@ -158,6 +196,7 @@ impl Player {
         let signals = Arc::new(Signals::new(reader.frames() - offset, paused, muted));
         let mut player = Self {
             retained,
+            selection,
             source,
             stamp,
             wire,
@@ -307,7 +346,7 @@ impl Player {
                 frame,
                 paused,
                 muted,
-                Some((self.source, self.stamp)),
+                Some((self.source, self.stamp, self.selection)),
                 &current,
             )?;
             // install owns final admission and returns any rollback failure;
@@ -367,6 +406,16 @@ impl Player {
         } else {
             Err(errors.join("; "))
         }
+    }
+}
+
+fn selected_reader(
+    file: File,
+    selection: Option<crate::dsd::sacd::Selection>,
+) -> Result<Reader, crate::dsd::DsdError> {
+    match selection {
+        Some(selection) => Reader::from_sacd_selection(file, selection),
+        None => Reader::from_file(file),
     }
 }
 

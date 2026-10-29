@@ -13,6 +13,7 @@ mod container;
 mod dst;
 mod filter;
 pub mod sacd;
+pub mod sacd_export;
 mod source;
 use filter::{BitFilter, ListeningFilter};
 pub use source::{RawBlock, RawSource};

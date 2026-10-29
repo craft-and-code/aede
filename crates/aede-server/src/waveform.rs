@@ -71,6 +71,7 @@ async fn read(
             source.file.size,
             source.file.mtime,
             source.mtime_subseconds,
+            source.sacd,
         )
             .hash(&mut hash);
         let path = state.data_dir.join("waveforms").join(format!(
@@ -92,8 +93,8 @@ async fn read(
             confirm_access(&state, &identity)?;
             return Ok(Json(view));
         }
-        let decoded =
-            waveform::decode(&source.path, Duration::from_secs(60)).map_err(|message| {
+        let decoded = waveform::decode_selected(&source.path, Duration::from_secs(60), source.sacd)
+            .map_err(|message| {
                 eprintln!("waveform decode failed: {message}");
                 failure("audio could not be decoded within waveform budget")
             })?;

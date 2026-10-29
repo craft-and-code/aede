@@ -260,6 +260,11 @@ async fn play(
             })
             .collect::<Result<Vec<_>, _>>()?
     };
+    if sources.iter().any(|s| s.sacd.is_some()) {
+        return Err(super::invalid_query(
+            "individual SACD tracks require native PCM or DoP playback",
+        ));
+    }
     // Source validation performs filesystem IO off the async executor.
     let sources = tokio::task::spawn_blocking(move || {
         sources

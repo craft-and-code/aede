@@ -390,6 +390,30 @@ fn fresh_flaccompagnon_loudness_is_reused_without_source_capture() {
 }
 
 #[test]
+fn assumed_alac_layout_does_not_reuse_strict_imported_loudness() {
+    let directory = root();
+    let path = fixture(&directory, "first.flac");
+    let paths = vec![path.clone()];
+    save_analysis(&directory, fresh_analysis(&path));
+    let mut strict =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Track).unwrap();
+    assert_eq!(
+        strict.prepare(0).unwrap().unwrap().label,
+        "FlacCompagnon track"
+    );
+    let mut assumed =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Track)
+            .unwrap()
+            .with_decode_options(aede_audio::decode::DecodeOptions {
+                assume_alac_layout: true,
+            })
+            .unwrap();
+    assert!(assumed.prepare(0).unwrap().is_none());
+    assert!(assumed.is_measuring());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn stale_failed_or_unusable_imports_start_source_capture() {
     let directory = root();
     let path = fixture(&directory, "first.flac");

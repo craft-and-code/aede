@@ -708,3 +708,63 @@ fn tone_options_accept_separate_negative_values() {
     assert_eq!(args.value("treble"), Some("3"));
     assert_eq!(args.positionals, ["song.flac"]);
 }
+
+#[test]
+fn alac_order_assumption_is_an_explicit_valueless_pcm_playback_option() {
+    assert!(!parse(&["play", "album"]).assume_alac_layout().unwrap());
+    assert!(
+        parse(&["play", "album", "--assume-alac-layout"])
+            .assume_alac_layout()
+            .unwrap()
+    );
+    for words in [
+        vec!["play", "album", "--assume-alac-layout=true"],
+        vec!["play", "album", "--assume-alac-layout", "--dsd-output=dop"],
+        vec![
+            "play",
+            "album",
+            "--assume-alac-layout",
+            "--playback=bit-perfect",
+        ],
+    ] {
+        assert!(parse(&words).assume_alac_layout().is_err());
+    }
+    assert!(
+        parse(&["play", "--list-devices", "--assume-alac-layout"])
+            .lists_playback_devices()
+            .is_err()
+    );
+}
+
+#[test]
+fn pcm_ramp_cli_defaults_to_five_and_accepts_only_bounded_explicit_pcm_values() {
+    assert_eq!(parse(&["play", "album"]).ramp_ms().unwrap(), None);
+    for (value, expected) in [("0", 0), ("5", 5), ("100", 100)] {
+        assert_eq!(
+            parse(&["play", "album", "--ramp-ms", value])
+                .ramp_ms()
+                .unwrap(),
+            Some(expected)
+        );
+    }
+    for value in ["101", "-1", "1.5", "nan", ""] {
+        assert!(
+            parse(&["play", "album", "--ramp-ms", value])
+                .ramp_ms()
+                .is_err()
+        );
+    }
+    assert!(parse(&["play", "album", "--ramp-ms"]).ramp_ms().is_err());
+    for extra in [["--dsd-output", "dop"], ["--playback", "bit-perfect"]] {
+        assert!(
+            parse(&["play", "album", "--ramp-ms", "5", extra[0], extra[1]])
+                .ramp_ms()
+                .is_err()
+        );
+    }
+    assert!(
+        parse(&["play", "--list-devices", "--ramp-ms", "5"])
+            .lists_playback_devices()
+            .is_err()
+    );
+}

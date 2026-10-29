@@ -230,12 +230,14 @@ impl ReferenceIndex {
             if kind == EntityKind::Recording {
                 for recording in &catalog.recordings {
                     for track in &recording.track_ids {
-                        if let Some(file) = catalog
-                            .track(*track)
-                            .and_then(|track| catalog.file(track.file_id))
+                        if let Some(track) = catalog.track(*track)
+                            && let Some(file) = catalog.file(track.file_id)
                         {
                             current
-                                .entry(EntityRef::new(kind, format!("local:{}", file.path)))
+                                .entry(EntityRef::new(
+                                    kind,
+                                    format!("local:{}", track.source_key(&file.path)),
+                                ))
                                 .or_insert((recording.id, 1));
                         }
                     }
@@ -341,7 +343,7 @@ pub fn reconcile(data: &mut UserData, catalog: &Catalog) -> Attachment {
                 let mut matches = files_by_name
                     .get(text::file_name(&target.key))?
                     .iter()
-                    .filter(|file| identity.matches(file));
+                    .filter(|file| file.sacd.is_none() && identity.matches(file));
                 let candidate = matches.next()?;
                 matches
                     .next()

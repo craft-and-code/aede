@@ -31,6 +31,7 @@ fn state(owner: &str, profile: &str) -> PlaybackState {
         current_occurrence: Some(2),
         position_ms: 1234,
         settings: PlaybackSettings {
+            assume_alac_layout: false,
             normalize: Mode::Album,
             sample_rate: Some(48_000),
             bass_db: 1.5,
@@ -391,5 +392,34 @@ fn personal_store_saves_checkpoints_atomically_and_backup_restores_the_nested_st
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
             0
         );
+    }
+}
+
+#[test]
+fn checkpoint_alac_layout_policy_is_not_lost_when_the_store_is_read_again() {
+    let mut data = UserData::default();
+    data.set_playback_state(state("owner-one", "desktop"))
+        .unwrap();
+    let encoded = crate::user::to_json(&data).to_string_pretty();
+    let explicit = encoded.replace(
+        "\"normalize\": \"album\"",
+        "\"normalize\": \"album\", \"assume_alac_layout\": true",
+    );
+    assert_ne!(explicit, encoded);
+    let loaded = crate::user::from_json(&crate::json::parse(&explicit).unwrap()).unwrap();
+    assert!(loaded.playback_states[0].settings.assume_alac_layout);
+    let saved = crate::user::to_json(&loaded).to_string_pretty();
+    assert!(
+        saved.contains("\"assume_alac_layout\": true"),
+        "a deliberate resume must retain its decoder policy"
+    );
+    let legacy = crate::user::from_json(&crate::json::parse(&encoded).unwrap()).unwrap();
+    assert!(!legacy.playback_states[0].settings.assume_alac_layout);
+    for malformed in ["null", "1", "\"true\"", "[]", "{}"] {
+        let malformed = explicit.replace(
+            "\"assume_alac_layout\": true",
+            &format!("\"assume_alac_layout\": {malformed}"),
+        );
+        assert!(crate::user::from_json(&crate::json::parse(&malformed).unwrap()).is_err());
     }
 }

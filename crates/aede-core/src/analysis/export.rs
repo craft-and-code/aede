@@ -55,6 +55,9 @@ pub fn report(catalog: &Catalog, kind: EntityKind, id: Id) -> Result<String, Exp
         let file = catalog
             .file(track.file_id)
             .ok_or(ExportError::InvalidSelection)?;
+        if track.sacd.is_some() {
+            return Err(ExportError::MissingAnalysis);
+        }
         if !seen.insert(&file.path) {
             continue;
         }

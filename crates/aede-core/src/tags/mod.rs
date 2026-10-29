@@ -93,6 +93,8 @@ impl AudioProperties {
 /// Raw metadata read from a file, before any entity matching.
 #[derive(Debug, Clone, Default)]
 pub struct RawTags {
+    /// Native per-track metadata for a physical SACD image.
+    pub sacd: Option<crate::sacd::Metadata>,
     /// Normalised fields; a key may carry several values
     /// (several artists, several genres…).
     pub fields: BTreeMap<String, Vec<String>>,

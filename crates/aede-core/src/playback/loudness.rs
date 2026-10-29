@@ -32,6 +32,10 @@ pub struct CachedTrack {
 /// A file's identity within an ordered album programme.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProgrammeFile {
+    /// Explicit ALAC layout policy used by this measurement.
+    pub assume_alac_layout: bool,
+    /// Explicit native source; the path remains a physical file path.
+    pub selection: Option<crate::sacd::Selection>,
     /// Audio file path retained as supplied by the playback selection.
     pub path: String,
     /// File size at measurement time.
@@ -40,6 +44,20 @@ pub struct ProgrammeFile {
     pub mtime: u64,
     /// Nanosecond fraction, absent only in older serialized cache entries.
     pub mtime_subseconds: Option<u32>,
+}
+
+impl ProgrammeFile {
+    /// Cache key, distinct from the physical filesystem path.
+    pub fn key(&self) -> String {
+        let key = self
+            .selection
+            .map_or_else(|| self.path.clone(), |s| s.key(&self.path));
+        if self.assume_alac_layout {
+            format!("alac-apple:{key}")
+        } else {
+            key
+        }
+    }
 }
 
 impl CachedTrack {
@@ -67,6 +85,27 @@ pub struct CachedProgramme {
 /// represented exactly as UTF-8 are refused before accessing the filesystem,
 /// because a lossy persisted spelling could identify another audio file.
 pub fn identity(path: &Path) -> Result<ProgrammeFile, std::io::Error> {
+    identity_selected(path, None)
+}
+
+/// Identify a selected source without confusing it with its enclosing image.
+pub fn identity_selected(
+    path: &Path,
+    selection: Option<crate::sacd::Selection>,
+) -> Result<ProgrammeFile, std::io::Error> {
+    identity_decoding(
+        path,
+        selection,
+        aede_audio::decode::DecodeOptions::default(),
+    )
+}
+
+/// Identify original bytes and the explicit decoding policy independently.
+pub fn identity_decoding(
+    path: &Path,
+    selection: Option<crate::sacd::Selection>,
+    options: aede_audio::decode::DecodeOptions,
+) -> Result<ProgrammeFile, std::io::Error> {
     let stored_path = path.to_str().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -90,6 +129,8 @@ pub fn identity(path: &Path) -> Result<ProgrammeFile, std::io::Error> {
             )
         })?;
     Ok(ProgrammeFile {
+        assume_alac_layout: options.assume_alac_layout,
+        selection,
         path: stored_path.to_owned(),
         size: metadata.len(),
         mtime: modified.as_secs(),
@@ -103,6 +144,9 @@ pub fn identity(path: &Path) -> Result<ProgrammeFile, std::io::Error> {
 /// interpolation tails must not justify gain above a known source sample.
 /// The attributed report itself is never changed by this conservative bound.
 pub fn from_flaccompagnon(analyses: &[FileAnalysis], file: &ProgrammeFile) -> Option<Measurement> {
+    if file.selection.is_some() || file.assume_alac_layout {
+        return None;
+    }
     analyses.iter().rev().find_map(|analysis| {
         if !super::preventive::current_report(analysis, &file.path, file.size, file.mtime) {
             return None;

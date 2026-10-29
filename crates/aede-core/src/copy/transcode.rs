@@ -384,6 +384,15 @@ fn encode(
     target: Target,
     quality: Option<Quality>,
 ) -> Result<(), String> {
+    if matches!(target, Target::Flac | Target::Wav)
+        && crate::tags::read(source)
+            .map_err(|e| e.to_string())?
+            .properties
+            .codec
+            == "dsd"
+    {
+        return super::dsd_pcm::encode(source, None, destination, target, Some(ffmpeg));
+    }
     let high_precision_flac = if target == Target::Flac {
         let properties = crate::tags::read(source)
             .map_err(|error| format!("cannot determine source PCM representation: {error}"))?
@@ -568,7 +577,10 @@ pub fn verify(destination: &Path, expected_ms: Option<u64>) -> Result<(), String
         return Err("what was written has no readable duration".into());
     };
     if written == 0 {
-        return Err("what was written holds no audio".into());
+        if !matches!(tags.properties.codec.as_str(), "pcm" | "flac") {
+            return Err("what was written holds no audio".into());
+        }
+        verify_submillisecond_pcm(destination)?;
     }
     let Some(expected) = expected_ms.filter(|ms| *ms > 0) else {
         return Ok(());
@@ -579,6 +591,25 @@ pub fn verify(destination: &Path, expected_ms: Option<u64>) -> Result<(), String
             crate::text::format_duration(written),
             crate::text::format_duration(expected)
         ));
+    }
+    Ok(())
+}
+
+// Millisecond metadata rounds valid short PCM down to zero. Decode that bounded
+// duration to distinguish real frames from an empty or inconsistent header.
+fn verify_submillisecond_pcm(destination: &Path) -> Result<(), String> {
+    let mut decoder = aede_audio::decode::PcmStreamDecoder::open(destination)
+        .map_err(|e| format!("what was written cannot be decoded: {e}"))?;
+    let limit = u64::from(decoder.sample_rate).div_ceil(1000);
+    let mut frames = 0u64;
+    while let Some(block) = decoder.next_chunk().map_err(|e| e.to_string())? {
+        frames += (block.len() / decoder.channels) as u64;
+        if frames >= limit {
+            return Err("written PCM disagrees with its submillisecond duration".into());
+        }
+    }
+    if frames == 0 {
+        return Err("what was written holds no audio".into());
     }
     Ok(())
 }

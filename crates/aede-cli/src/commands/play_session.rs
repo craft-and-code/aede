@@ -101,6 +101,7 @@ enum PreparedOutput {
 struct PendingTrack {
     index: usize,
     path: PathBuf,
+    selection: Option<aede_core::sacd::Selection>,
     started: u64,
     active_started_ms: u64,
     format: PcmFormat,
@@ -132,6 +133,7 @@ impl PendingTrack {
 struct ResumeListen {
     index: usize,
     path: PathBuf,
+    selection: Option<aede_core::sacd::Selection>,
     started: u64,
     played: Duration,
 }
@@ -198,6 +200,7 @@ impl<'a> PlaybackRecords<'a> {
             PendingTrack {
                 index,
                 path: path.to_path_buf(),
+                selection: None,
                 started: resumed
                     .as_ref()
                     .map_or_else(clock::now_seconds, |listen| listen.started),
@@ -324,6 +327,7 @@ impl<'a> PlaybackRecords<'a> {
             self.sender
                 .send(PlaybackRecord::History(HistoryItem {
                     path: record.path,
+                    selection: record.selection,
                     started: record.started,
                     played_ms,
                     completed,
@@ -380,6 +384,7 @@ impl<'a> PlaybackRecords<'a> {
             self.resume = Some(ResumeListen {
                 index,
                 path: record.path,
+                selection: record.selection,
                 started: record.started,
                 played,
             });
@@ -450,6 +455,7 @@ impl<'a> PlaybackRecords<'a> {
             self.sender
                 .send(PlaybackRecord::History(HistoryItem {
                     path: listen.path,
+                    selection: listen.selection,
                     started: listen.started,
                     played_ms: milliseconds(listen.played),
                     completed: false,
@@ -726,7 +732,13 @@ fn play_selection_with<O: SessionOutput>(
     let mut durations = std::collections::HashMap::new();
     // Labels are stable within this invocation; one scan avoids catalog-sized
     // searches during every repeat and speculative source preparation.
-    let labels = playing_labels(paths, catalog);
+    let labels = playing_labels_selected(
+        paths,
+        &(0..paths.len())
+            .map(|index| normalization.source_selection(index))
+            .collect::<Vec<_>>(),
+        catalog,
+    );
     // Index catalog evidence once, restricted to this selection. Repeated
     // occurrences must not rescan the whole catalog to read their lyrics.
     let lyric_files = if options.lyrics {
@@ -806,7 +818,12 @@ fn play_selection_with<O: SessionOutput>(
                     } else {
                         normalization.prepare(index)?
                     };
-                    let track = SourceTrack::open(path, exact)?;
+                    let track = SourceTrack::open_selected(
+                        path,
+                        exact,
+                        normalization.source_selection(index),
+                        normalization.decode_options(),
+                    )?;
                     Ok((gain, track))
                 })();
                 let (selected_gain, mut track) = match prepared {
@@ -982,21 +999,29 @@ fn play_selection_with<O: SessionOutput>(
                 records.next_offset_ms = seek_ms;
                 records.next_had_seek = skipped_source;
                 records.begin(token, index, path, format, &playback_clock)?;
+                if let Some(record) = records.pending.get_mut(&token) {
+                    record.selection = normalization.source_selection(index);
+                }
                 if let Some(timeline) = &mut playback_clock.timeline {
-                    let duration_ms =
-                        *durations
-                            .entry(index)
-                            .or_insert_with(|| match tags::read(path) {
-                                Ok(tags) => tags.properties.duration_ms,
-                                Err(error) => {
-                                    eprintln!("Playback duration unavailable: {error}");
-                                    None
-                                }
-                            });
+                    let duration_ms = normalization
+                        .source_selection(index)
+                        .map(|s| s.duration_ms())
+                        .or_else(|| {
+                            *durations
+                                .entry(index)
+                                .or_insert_with(|| match tags::read(path) {
+                                    Ok(tags) => tags.properties.duration_ms,
+                                    Err(error) => {
+                                        eprintln!("Playback duration unavailable: {error}");
+                                        None
+                                    }
+                                })
+                        });
                     timeline.begin(token, format, seek_ms, duration_ms, &labels[index])?;
                 }
                 if let Some(lyrics) = &mut playback_clock.lyrics {
                     let current = catalog
+                        .filter(|_| normalization.source_selection(index).is_none())
                         .zip(lyric_files.as_ref())
                         .and_then(|(catalog, files)| {
                             files.get(path.as_path()).and_then(|file| {

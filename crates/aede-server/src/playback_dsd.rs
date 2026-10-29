@@ -25,8 +25,11 @@ fn open(source: &TrackSource, cancelled: &AtomicBool) -> Result<Reader, Producer
     if !identity.matches_metadata(&metadata) {
         return Err(ProducerStop::Failed(StreamFailure::SOURCE_CHANGED));
     }
-    let reader = Reader::from_file(file)
-        .map_err(|_| ProducerStop::Failed(StreamFailure::DSD_UNSUPPORTED))?;
+    let reader = match source.sacd {
+        Some(selection) => Reader::from_sacd_selection(file, selection.native()),
+        None => Reader::from_file(file),
+    }
+    .map_err(|_| ProducerStop::Failed(StreamFailure::DSD_UNSUPPORTED))?;
     current(source, cancelled)?;
     Ok(reader)
 }
@@ -88,6 +91,7 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::Format(FormatFrame {
+                assume_alac_layout: None,
                 client_dsp: None,
                 pcm_peak: None,
                 kind: "format",

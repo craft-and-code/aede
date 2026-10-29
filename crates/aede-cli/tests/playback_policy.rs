@@ -326,3 +326,24 @@ fn bad_flac_md5_remains_terminal_with_effects_off_or_dsp_enabled() {
         }
     }
 }
+
+#[test]
+fn explicit_pcm_ramp_is_refused_before_original_dsd_admission() {
+    let library = Library::new();
+    let output = library.run(
+        &library.source,
+        &[
+            "--dsd-output",
+            "dop",
+            "--output-device",
+            "coreaudio:fictional-dac",
+            "--ramp-ms",
+            "5",
+        ],
+        "native",
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--ramp-ms"), "{stderr}");
+    assert!(!library.ffplay.with_extension("started").exists());
+}

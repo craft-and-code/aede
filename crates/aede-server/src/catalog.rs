@@ -71,6 +71,10 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "account_preferences",
         "track_waveform",
         "dsd_original_playback",
+        "sacd_catalogue_tracks",
+        "sacd_track_exports",
+        "sacd_pcm_export_plans",
+        "alac_layout_assumption",
         "mood_rules",
         "mood_audio_features",
         "collection_rename",
@@ -462,6 +466,7 @@ pub(super) fn entity_detail(
             let file = catalog.file(track.file_id).ok_or_else(unavailable)?;
             let analyses = catalog
                 .analyses_of(file)
+                .filter(|_| track.sacd.is_none())
                 .map(|record| {
                     let mut analysis = aede_core::store::analysis_to_json(record);
                     analysis.set(
@@ -496,12 +501,12 @@ pub(super) fn entity_detail(
                 path: file.path.clone(),
                 size: file.size,
                 analyses,
-                lyrics_available: aede_core::lyrics::has_source(
+                lyrics_available: track.sacd.is_none() && aede_core::lyrics::has_source(
                     Path::new(&file.path),
                     file.first_tag("lyrics"),
                     file.lyrics_path.as_deref().map(Path::new),
                 ),
-                spectrum_available: aede_core::spectrum::picture_for(Path::new(&file.path))
+                spectrum_available: track.sacd.is_none() && aede_core::spectrum::picture_for(Path::new(&file.path))
                     .is_file(),
             }
         }

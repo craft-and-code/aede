@@ -121,12 +121,16 @@ pub fn copy(args: &Args) -> Res {
     // Looked for once, before the first file rather than on each of nine
     // hundred — and before the first byte is written, so a missing encoder is
     // an error at the start rather than half a copy.
-    let needs_encoder = plan.items.iter().any(|item| {
-        item.convert.is_some()
-            && (args.has("replace")
-                || args.has("verify-existing")
-                || !encoded_output_is_present(&destination.join(&item.relative)))
-    });
+    let needs_encoder =
+        plan.items
+            .iter()
+            .try_fold(false, |needed, item| -> Result<bool, String> {
+                let pending = item.convert.is_some()
+                    && (args.has("replace")
+                        || args.has("verify-existing")
+                        || !encoded_output_is_present(&destination.join(&item.relative)));
+                Ok(needed || (pending && !native_wave(item)?))
+            })?;
     let ffmpeg = match needs_encoder {
         false => None,
         true => Some(transcode::find_ffmpeg().ok_or_else(transcode::missing_ffmpeg)?),
@@ -448,9 +452,9 @@ fn room_for_available(
     .into())
 }
 
-/// Space for outputs still to write, plus concurrent comparison encodes.
+/// Space for outputs still to write, plus concurrent generated comparisons.
 /// Existing plain files need no temporary output when they are skipped or
-/// refused; verifying converted files does need temporary space, released
+/// refused; verifying converted or selected DFF files needs temporary space, released
 /// after each comparison rather than accumulated for the whole selection.
 fn pending_bytes(
     plan: &Plan,
@@ -469,7 +473,7 @@ fn pending_bytes(
                 ));
             }
             Ok(_) if !args.has("replace") => {
-                if item.convert.is_some() && args.has("verify-existing") {
+                if (item.convert.is_some() || item.sacd.is_some()) && args.has("verify-existing") {
                     comparisons.push(item.size);
                 }
             }
@@ -713,6 +717,47 @@ fn write_one(
         publish(temporary, replace)?;
         return Ok(copy::Wrote::Copied);
     }
+    if let Some(selection) = item.sacd {
+        let existing = std::fs::symlink_metadata(&target).ok();
+        if !replace
+            && !verify_existing
+            && let Some(metadata) = &existing
+        {
+            return if metadata.is_file()
+                && !metadata.file_type().is_symlink()
+                && if item.convert.is_some() {
+                    metadata.len() > 0
+                } else {
+                    metadata.len() == item.size
+                } {
+                Ok(copy::Wrote::Skipped)
+            } else {
+                Err("existing SACD export differs; use --replace or --verify-existing".into())
+            };
+        }
+        let temporary = copy::TemporaryOutput::new(&target)?;
+        match item.convert {
+            None => {
+                copy::export_sacd(&item.source, selection, temporary.path())?;
+            }
+            Some(target) => {
+                copy::export_sacd_pcm(&item.source, selection, temporary.path(), target, ffmpeg)?
+            }
+        }
+        if verify || verify_existing {
+            transcode::verify(temporary.path(), Some(selection.duration_ms()))?;
+        }
+        copy::validate_destination(destination, &item.relative)?;
+        if verify_existing && !replace && existing.is_some() {
+            return if copy::files_match(temporary.path(), &target)? {
+                Ok(copy::Wrote::Skipped)
+            } else {
+                Err("existing SACD export differs from the selected source".into())
+            };
+        }
+        publish(temporary, replace)?;
+        return Ok(copy::Wrote::Copied);
+    }
     let Some(format) = item.convert else {
         return copy::copy_one_checked(
             &item.source,
@@ -737,8 +782,10 @@ fn write_one(
             target.display()
         ));
     }
-    let Some(ffmpeg) = ffmpeg else {
-        return Err("no encoder".into());
+    let ffmpeg = if native_wave(item)? {
+        ffmpeg.unwrap_or("")
+    } else {
+        ffmpeg.ok_or("no encoder")?
     };
     let temporary = copy::TemporaryOutput::new(&target)?;
     transcode::convert(
@@ -763,6 +810,22 @@ fn write_one(
     }
     publish(temporary, replace)?;
     Ok(copy::Wrote::Copied)
+}
+
+/// The native DSD-to-WAV profile has no external encoder requirement.
+fn native_wave(item: &Item) -> Result<bool, String> {
+    if item.convert != Some(Target::Wav) {
+        return Ok(false);
+    }
+    if item.sacd.is_some() {
+        return Ok(true);
+    }
+    copy::validate_source(&item.source)?;
+    Ok(aede_core::tags::read(&item.source)
+        .map_err(|e| e.to_string())?
+        .properties
+        .codec
+        == "dsd")
 }
 
 /// The nonempty ordinary-file resume heuristic, shared by preflight and workers.

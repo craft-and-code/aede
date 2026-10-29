@@ -115,6 +115,8 @@ impl EntityKind {
 /// rereading the files, which is what makes incremental scanning possible.
 #[derive(Debug, Clone, Default)]
 pub struct AudioFile {
+    /// Cached preferred-area TOC; the path still names the physical ISO.
+    pub sacd: Option<crate::sacd::Metadata>,
     /// Position in [`Catalog::files`]; this is what a track points back to.
     pub id: Id,
     /// Absolute path in the scanner's native spelling, including Windows
@@ -290,6 +292,8 @@ pub struct ReleaseGroup {
 /// A local placement of a recording: one file at one position within a release.
 #[derive(Debug, Clone, Default)]
 pub struct Track {
+    /// Exact native source selection; absent for whole-file tracks.
+    pub sacd: Option<crate::sacd::Selection>,
     /// Position in [`Catalog::tracks`].
     pub id: Id,
     /// File this track was read from; there is exactly one per track.
@@ -562,3 +566,14 @@ pub struct Catalog {
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 pub(crate) mod tests;
+
+impl Track {
+    pub(crate) fn matches_source_key(&self, path: &str, key: &str) -> bool {
+        self.sacd
+            .map_or_else(|| path == key, |selection| selection.key(path) == key)
+    }
+    /// Stable owner/queue identity; never use this key as a filesystem path.
+    pub fn source_key(&self, path: &str) -> String {
+        self.sacd.map_or_else(|| path.to_owned(), |s| s.key(path))
+    }
+}

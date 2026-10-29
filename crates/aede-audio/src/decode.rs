@@ -40,6 +40,8 @@ mod aac_packets;
 mod aac_trim;
 #[path = "decode_aiff_layout.rs"]
 mod aiff_layout;
+#[path = "decode_flac_layout.rs"]
+mod flac_layout;
 #[path = "decode_flac_native.rs"]
 mod flac_native;
 #[path = "decode_guard.rs"]
@@ -56,6 +58,13 @@ mod probe_file_impl;
 mod riff;
 pub use probe_file_impl::{ProbedFile, probe_file};
 
+/// Explicit per-opening decoder policy; analysis defaults remain strict.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DecodeOptions {
+    /// Infer Apple's standard ALAC roles only when a multichannel cookie omits them.
+    pub assume_alac_layout: bool,
+}
+
 /// Resolve codec-defined FLAC, ALAC, AAC, Vorbis and PCM properties.
 /// Container hints may omit or misstate channels and clocks. FLAC uses its
 /// STREAMINFO sample count/timebase; other codecs retain container timing.
@@ -65,8 +74,20 @@ pub use probe_file_impl::{ProbedFile, probe_file};
 pub fn codec_parameters(
     parameters: &symphonia::core::codecs::CodecParameters,
 ) -> Result<symphonia::core::codecs::CodecParameters, SymError> {
+    codec_parameters_with_options(parameters, DecodeOptions::default())
+}
+
+/// Admit source parameters under an explicit caller-selected layout policy.
+pub fn codec_parameters_with_options(
+    parameters: &symphonia::core::codecs::CodecParameters,
+    options: DecodeOptions,
+) -> Result<symphonia::core::codecs::CodecParameters, SymError> {
     let parameters = flac_native::parameters(parameters)?;
-    let parameters = alac::parameters(&parameters)?;
+    let parameters = if options.assume_alac_layout {
+        alac::parameters_with_policy(&parameters, true)?
+    } else {
+        alac::parameters(&parameters)?
+    };
     let mut parameters = aac_config::parameters(&parameters)?;
     {
         use symphonia::core::{codecs::*, sample::SampleFormat as F};
@@ -186,20 +207,37 @@ enum StreamSource {
 impl PcmStreamDecoder {
     /// Open a regular source, preserving the wideband DSD measurement profile.
     pub fn open(path: &Path) -> Result<Self, DecodeError> {
-        Self::open_profile(path, crate::dsd::Profile::Measurement, None)
+        Self::open_profile(
+            path,
+            crate::dsd::Profile::Measurement,
+            None,
+            DecodeOptions::default(),
+        )
     }
     /// Open with the DSD listening low-pass. PCM sources remain unchanged.
     pub fn open_for_playback(path: &Path) -> Result<Self, DecodeError> {
-        Self::open_profile(path, crate::dsd::Profile::Listening, None)
+        Self::open_for_playback_with_options(path, DecodeOptions::default())
     }
     /// Decode a deliberately selected WavPack base/correction pair. Callers
     /// retain both source identities in their caches; ordinary single-source
+    /// Open native listening PCM with an explicit decoder policy.
+    pub fn open_for_playback_with_options(
+        path: &Path,
+        options: DecodeOptions,
+    ) -> Result<Self, DecodeError> {
+        Self::open_profile(path, crate::dsd::Profile::Listening, None, options)
+    }
     /// opening never discovers an undeclared neighboring dependency.
     pub fn open_with_wavpack_correction(
         path: &Path,
         correction: &Path,
     ) -> Result<Self, DecodeError> {
-        Self::open_profile(path, crate::dsd::Profile::Measurement, Some(correction))
+        Self::open_profile(
+            path,
+            crate::dsd::Profile::Measurement,
+            Some(correction),
+            DecodeOptions::default(),
+        )
     }
     /// Read an explicitly selected SACD track, with zero-based area/track indexes.
     pub fn open_sacd_track(
@@ -226,10 +264,35 @@ impl PcmStreamDecoder {
             source: StreamSource::Dsd(Box::new(dsd)),
         })
     }
+    /// Decode a cached SACD track after validating its exact source boundaries.
+    pub fn open_sacd_selection(
+        path: &Path,
+        selection: crate::dsd::sacd::Selection,
+        profile: crate::dsd::Profile,
+    ) -> Result<Self, DecodeError> {
+        if !fs::metadata(path)
+            .map_err(|e| DecodeError(e.to_string()))?
+            .is_file()
+        {
+            return Err(DecodeError("SACD source is not a regular file".into()));
+        }
+        let file = File::open(path).map_err(|e| DecodeError(e.to_string()))?;
+        let source = crate::dsd::RawSource::from_sacd_selection(file, selection)
+            .map_err(|e| DecodeError(e.to_string()))?;
+        let dsd = crate::dsd::Decoder::from_source(source, profile)
+            .map_err(|e| DecodeError(e.to_string()))?;
+        Ok(Self {
+            sample_rate: dsd.sample_rate(),
+            channels: dsd.info().channels,
+            channel_mask: Some(dsd.info().channel_mask),
+            source: StreamSource::Dsd(Box::new(dsd)),
+        })
+    }
     fn open_profile(
         path: &Path,
         profile: crate::dsd::Profile,
         selected_correction: Option<&Path>,
+        options: DecodeOptions,
     ) -> Result<Self, DecodeError> {
         use std::io::{Read, Seek, SeekFrom};
         if !fs::metadata(path)
@@ -308,7 +371,7 @@ impl PcmStreamDecoder {
             }
             crate::native::Probe::Other(file) => file,
         };
-        let pcm = SymphoniaDecoder::from_file(path, file)?;
+        let pcm = SymphoniaDecoder::from_file_with_options(path, file, options)?;
         Ok(Self {
             sample_rate: pcm.sample_rate,
             channels: pcm.channels,
@@ -361,7 +424,15 @@ struct SymphoniaDecoder {
 }
 impl SymphoniaDecoder {
     /// Open a local regular file and probe its default audio track with gapless trimming.
+    #[cfg(any(test, feature = "dsp"))]
     fn from_file(path: &Path, file: File) -> Result<Self, DecodeError> {
+        Self::from_file_with_options(path, file, DecodeOptions::default())
+    }
+    fn from_file_with_options(
+        path: &Path,
+        file: File,
+        options: DecodeOptions,
+    ) -> Result<Self, DecodeError> {
         let mut hint = Hint::new();
         if let Some(extension) = path.extension().and_then(|s| s.to_str()) {
             hint.with_extension(extension);
@@ -371,13 +442,14 @@ impl SymphoniaDecoder {
             track_id,
             params: parameters,
             ..
-        } = probe_file(
+        } = probe_file_impl::probe_file_with_options(
             file,
             &hint,
             &FormatOptions {
                 enable_gapless: true,
                 ..Default::default()
             },
+            options,
         )?;
         let sample_rate = parameters
             .sample_rate

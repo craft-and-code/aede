@@ -13,7 +13,7 @@ AEDE_AUDIO_BACKEND choisit la sortie locale : absent, essayer native puis ffplay
 ## Syntaxe et arguments
 
 ```text
-aede play <file|folder|m3u|collection|artist|album|track> [--playback without-effects|bit-perfect|dsp] [--output-device ID] [--dsd-output pcm|dop] [--seek TIME] [--repeat off|one|all] [--shuffle off|random|smart] [--seed U64] [--lyrics] [--normalize off|track|album] [--bass DB] [--treble DB]
+aede play <file|folder|m3u|collection|artist|album|track> [--playback without-effects|bit-perfect|dsp] [--output-device ID] [--dsd-output pcm|dop] [--assume-alac-layout] [--ramp-ms N] [--seek TIME] [--repeat off|one|all] [--shuffle off|random|smart] [--seed U64] [--lyrics] [--normalize off|track|album] [--bass DB] [--treble DB]
 aede play --list-devices
 ```
 
@@ -26,6 +26,8 @@ Une sélection ; entourer de guillemets noms/chemins avec espaces. Préfixer une
 | `--playback without-effects\|bit-perfect\|dsp` | Choisir le mode de lecture local. Sans effets par défaut, sauf si des effets non neutres demandent explicitement DSP. Le mode bit-perfect strict exige un `--output-device` admissible. |
 | `--output-device ID` | Choisir l’identifiant natif exact, préfixé par son backend, affiché par `--list-devices`. Un appareil absent ou incompatible produit une erreur ; aucun remplacement par défaut ni repli ffplay. |
 | `--dsd-output pcm\|dop` | PCM par défaut. `dop` transporte les bits DSF/DFF DSD64/128 originaux vers un DAC DoP explicitement choisi par son identifiant CoreAudio, WASAPI ou ALSA matériel, sans conversion PCM ni repli. Demande without-effects ; effets et paroles refusés. |
+| `--ramp-ms N` | Régler les rampes des commandes PCM natives de 0 à 100 ms ; 5 ms par défaut. Zéro désactive le lissage. L’option explicite exige une sortie native et refuse le repli ffplay, DoP et le mode strict bit-perfect. Concerne démarrage/reprise/pause/arrêt, sans modifier les enchaînements naturels. |
+| `--assume-alac-layout` | Supposer l’ordre Apple habituel pour un ALAC multicanal sans disposition chan (3–8 canaux). Désactivé par défaut, lecture seulement. Les dispositions déclarées invalides ou contradictoires restent refusées. Incompatible avec bit-perfect, DoP et --list-devices. |
 | `--list-devices` | Afficher les noms et identifiants des sorties natives locales sans jouer d’audio. Utiliser seul, sans sélection ni options de lecture. |
 | `--seek TIME` | Commencer la première occurrence lue à une position en secondes, `mm:ss` ou `hh:mm:ss`, avec jusqu’à trois décimales. Zéro par défaut. |
 | `--repeat off\|one\|all` | Arrêter en fin de sélection, répéter le morceau ou répéter toute la sélection. off par défaut. |

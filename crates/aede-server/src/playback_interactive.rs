@@ -289,6 +289,7 @@ async fn initial_state(
             current_occurrence: Some(1),
             position_ms: 0,
             settings: PlaybackSettings {
+                assume_alac_layout: start.assume_alac_layout,
                 normalize: start.normalize,
                 sample_rate: start.output_rate,
                 bass_db: start.tone.bass_db(),
@@ -599,6 +600,7 @@ pub(super) async fn run(
             failure = Some(StreamFailure::SOURCE_CHANGED);
             break;
         }
+        start.assume_alac_layout = snapshot.settings.assume_alac_layout;
         start.normalize = snapshot.settings.normalize;
         start.output_rate = if start.dsd_output == DsdOutput::Dop {
             None

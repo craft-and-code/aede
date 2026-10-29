@@ -532,6 +532,8 @@ const OPTIONS: &[&str] = &[
     "playback",
     "output-device",
     "dsd-output",
+    "assume-alac-layout",
+    "ramp-ms",
     "list-devices",
     "bass",
     "treble",
@@ -616,6 +618,16 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
         "output-device",
         &["play"],
         "select a host-qualified local audio device ID",
+    ),
+    (
+        "ramp-ms",
+        &["play"],
+        "set native PCM interruption smoothing in milliseconds",
+    ),
+    (
+        "assume-alac-layout",
+        &["play"],
+        "assume Apple roles when native ALAC lacks a multichannel layout",
     ),
     (
         "dsd-output",

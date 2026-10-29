@@ -11,6 +11,7 @@ use crate::args::{PlaybackOptions, PlaybackShuffle};
 
 pub(super) struct PlaybackOrder {
     queue: Queue,
+    selections: Vec<Option<aede_core::sacd::Selection>>,
     mode: PlaybackShuffle,
     revision: u64,
     seed: u64,
@@ -20,11 +21,24 @@ pub(super) struct PlaybackOrder {
 }
 
 impl PlaybackOrder {
+    #[cfg(test)]
     pub(super) fn new(
         paths: &[PathBuf],
         catalog: Option<&Catalog>,
         options: &PlaybackOptions,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::new_selected(paths, &vec![None; paths.len()], catalog, options)
+    }
+
+    pub(super) fn new_selected(
+        paths: &[PathBuf],
+        selections: &[Option<aede_core::sacd::Selection>],
+        catalog: Option<&Catalog>,
+        options: &PlaybackOptions,
+    ) -> Result<Self, Box<dyn Error>> {
+        if paths.len() != selections.len() {
+            return Err("invalid playback source selections".into());
+        }
         // These IDs identify occurrences in this path selection, rather than
         // looking up catalog IDs: direct files need no catalog and M3U repeats
         // must remain distinct. Smart metadata uses separate real catalog IDs.
@@ -33,6 +47,7 @@ impl PlaybackOrder {
             .collect::<Result<Vec<_>, _>>()?;
         let mut order = Self {
             queue: Queue::new(entries, None),
+            selections: selections.to_vec(),
             mode: PlaybackShuffle::Off,
             revision: 0,
             seed: options.seed.unwrap_or_else(fresh_seed),
@@ -146,12 +161,19 @@ impl PlaybackOrder {
                         .tracks
                         .iter()
                         .filter_map(|track| {
-                            Some((catalog.file(track.file_id)?.path.as_str(), track.id))
+                            Some((
+                                (catalog.file(track.file_id)?.path.as_str(), track.sacd),
+                                track.id,
+                            ))
                         })
                         .collect::<BTreeMap<_, _>>();
                     let selected = paths
                         .iter()
-                        .map(|path| ids.get(path.to_string_lossy().as_ref()).copied())
+                        .enumerate()
+                        .map(|(index, path)| {
+                            ids.get(&(path.to_string_lossy().as_ref(), self.selections[index]))
+                                .copied()
+                        })
                         .collect::<Vec<_>>();
                     self.smart = Some(SmartShuffle::from_catalog(catalog, &selected));
                 }

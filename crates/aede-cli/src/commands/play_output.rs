@@ -90,6 +90,14 @@ mod queue;
     target_os = "windows",
     all(target_os = "linux", target_env = "gnu")
 ))]
+#[path = "play_ramp.rs"]
+mod ramp;
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", target_env = "gnu")
+))]
 #[path = "play_device_status.rs"]
 mod status;
 
@@ -334,6 +342,7 @@ mod native {
         device_id: cpal::DeviceId,
         closed: bool,
         reported: bool,
+        ramp: Option<Arc<super::ramp::Control>>,
         quantized_samples: Arc<AtomicU64>,
     }
 
@@ -341,6 +350,7 @@ mod native {
         pub(super) fn open(
             format: PcmStreamFormat,
             request: NativeRequest,
+            ramp_ms: u32,
         ) -> Result<Self, String> {
             let (device, supported, format, device_id) = matching_output(format, &request)?;
             let sample_format = supported.sample_format();
@@ -354,13 +364,33 @@ mod native {
             let status_callback = Arc::clone(&status);
             let quantized_samples = Arc::new(AtomicU64::new(0));
             let without_effects = request.without_effects;
+            let ramp = Arc::new(super::ramp::Control::default());
+            let mut callback_ramp = super::ramp::Ramp::new(
+                format.sample_rate(),
+                usize::from(format.channels()),
+                ramp_ms,
+                ramp.clone(),
+            )?;
             macro_rules! build_stream {
                 ($sample:ty, $silence:expr, $convert:expr) => {{
                     let mut convert = $convert;
                     device.build_output_stream(
                         config,
-                        move |output: &mut [$sample], _| {
-                            pending.render_mapped(output, $silence, &mut convert);
+                        move |output: &mut [$sample], info: &cpal::OutputCallbackInfo| {
+                            let stamp = info.timestamp();
+                            let latency = stamp
+                                .playback
+                                .checked_duration_since(stamp.callback)
+                                .unwrap_or(Duration::from_millis(100));
+                            let at = callback_ramp.elapsed();
+                            callback_ramp.render(
+                                &mut pending,
+                                output,
+                                $silence,
+                                &mut convert,
+                                at,
+                                latency,
+                            );
                         },
                         move |error| {
                             status_callback.record(error.kind());
@@ -433,6 +463,7 @@ mod native {
                 closed: false,
                 reported: false,
                 quantized_samples,
+                ramp: Some(ramp),
             })
         }
 
@@ -505,6 +536,7 @@ mod native {
                 closed: false,
                 reported: false,
                 quantized_samples: Arc::new(AtomicU64::new(0)),
+                ramp: None,
             })
         }
 
@@ -604,6 +636,20 @@ mod native {
 
         pub(super) fn pause(&self) -> Result<(), String> {
             self.check()?;
+            if self.start.started.get()
+                && !self.start.paused.get()
+                && let Some(ramp) = &self.ramp
+            {
+                ramp.request();
+                let deadline = std::time::Instant::now() + Duration::from_secs(1);
+                while !ramp.ready(ramp.elapsed()) {
+                    self.check()?;
+                    if std::time::Instant::now() >= deadline {
+                        return Err("audio output did not confirm its PCM pause ramp".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
             self.start
                 .pause(|| self.stream.pause().map_err(io::Error::other))
                 .map_err(|error| {
@@ -614,6 +660,10 @@ mod native {
 
         pub(super) fn resume(&self) -> Result<(), String> {
             self.check()?;
+            if let Some(ramp) = &self.ramp {
+                ramp.paused
+                    .store(false, std::sync::atomic::Ordering::Release);
+            }
             self.start
                 .resume(|| self.stream.play().map_err(io::Error::other))
                 .map_err(|error| {
@@ -646,7 +696,12 @@ mod native {
             report_queue(&self.producer, &self.status, &self.quantized_samples);
         }
 
-        pub(super) fn abort(self) {
+        pub(super) fn abort(self) -> Result<(), String> {
+            let result = if self.ramp.is_some() {
+                self.pause()
+            } else {
+                Ok(())
+            };
             let Self {
                 stream,
                 producer,
@@ -662,6 +717,7 @@ mod native {
             if start.started.get() && !reported {
                 report_queue(&producer, &status, &quantized_samples);
             }
+            result
         }
 
         fn start_if_needed(&mut self, nonempty: bool) -> io::Result<()> {
@@ -818,6 +874,7 @@ pub(super) enum BackendChoice {
 #[derive(Clone, Debug, Default)]
 pub(super) struct NativeSelection {
     pub(super) device: Option<String>,
+    pub(super) ramp_ms: Option<u32>,
     pub(super) strict: bool,
     pub(super) without_effects: bool,
 }
@@ -1145,9 +1202,18 @@ impl LocalOutput {
                     format!("AEDE_AUDIO_BACKEND must be native or ffplay, got {value:?}").into(),
                 );
             }
-            Err(std::env::VarError::NotPresent) => BackendChoice::Auto,
+            Err(std::env::VarError::NotPresent) => {
+                if selection.ramp_ms.is_some() {
+                    BackendChoice::Native
+                } else {
+                    BackendChoice::Auto
+                }
+            }
             Err(error) => return Err(error.into()),
         };
+        if selection.ramp_ms.is_some() && matches!(choice, BackendChoice::Ffplay) {
+            return Err("--ramp-ms requires native PCM output; ffplay cannot honor it".into());
+        }
         Self::with_selection(choice, selection)
     }
 
@@ -1214,7 +1280,11 @@ impl LocalOutput {
                 target_os = "windows",
                 all(target_os = "linux", target_env = "gnu")
             ))]
-            match native::NativeOutput::open(format, selection.request()?) {
+            match native::NativeOutput::open(
+                format,
+                selection.request()?,
+                selection.ramp_ms.unwrap_or(5),
+            ) {
                 Ok(output) => {
                     let selected = output.format();
                     *self = Self::Native {
@@ -1387,7 +1457,7 @@ impl LocalOutput {
                 output,
                 selection,
             } => {
-                output.abort();
+                let result = output.abort();
                 *self = Self::Unopened {
                     choice: if required {
                         BackendChoice::Native
@@ -1396,6 +1466,7 @@ impl LocalOutput {
                     },
                     selection,
                 };
+                result?;
             }
         }
         Ok(())

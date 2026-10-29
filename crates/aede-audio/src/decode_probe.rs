@@ -31,9 +31,18 @@ pub struct ProbedFile {
 /// AAC metadata inspection uses a duplicate descriptor and restores its shared
 /// OS cursor before the buffered container resumes. Audio bytes remain untouched.
 pub fn probe_file(
+    file: File,
+    hint: &Hint,
+    options: &FormatOptions,
+) -> Result<ProbedFile, DecodeError> {
+    probe_file_with_options(file, hint, options, super::DecodeOptions::default())
+}
+
+pub(super) fn probe_file_with_options(
     mut file: File,
     hint: &Hint,
     options: &FormatOptions,
+    decoding: super::DecodeOptions,
 ) -> Result<ProbedFile, DecodeError> {
     if !file.metadata().map_err(error)?.is_file() {
         return Err(error("audio source is not a regular file"));
@@ -47,6 +56,14 @@ pub fn probe_file(
     {
         return super::adts::open(file, layout);
     }
+    file.seek(SeekFrom::Start(start)).map_err(error)?;
+    let mut signature = [0; 4];
+    let speaker_metadata = match file.read_exact(&mut signature) {
+        Ok(()) => matches!(&signature, b"fLaC" | b"OggS"),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => false,
+        Err(e) => return Err(error(e)),
+    };
+    file.seek(SeekFrom::Start(0)).map_err(error)?;
     super::riff::validate(&mut file, start)?;
     let aiff_layout = super::aiff_layout::inspect(&mut file, start)?;
     let matroska = super::matroska::validate(&mut file, start)?;
@@ -71,7 +88,7 @@ pub fn probe_file(
     let track_id = track.id;
     let original = track.codec_params.clone();
     let mut params = if options.enable_gapless {
-        super::codec_parameters(&original).map_err(error)?
+        super::codec_parameters_with_options(&original, decoding).map_err(error)?
     } else {
         original.clone()
     };
@@ -87,7 +104,7 @@ pub fn probe_file(
             &mut keeper,
             layout,
             track_id,
-            super::codec_parameters(&original).map_err(error)?,
+            super::codec_parameters_with_options(&original, decoding).map_err(error)?,
         );
         keeper.seek(SeekFrom::Start(saved)).map_err(error)?;
         (format, params) = configured.map_err(error)?;
@@ -129,6 +146,9 @@ pub fn probe_file(
                     .map_err(error)?,
             );
         }
+    }
+    if speaker_metadata && params.codec == symphonia::core::codecs::CODEC_TYPE_FLAC {
+        super::flac_layout::apply_metadata(&mut *format, &mut params)?;
     }
     Ok(ProbedFile {
         format,

@@ -89,6 +89,7 @@ pub fn render(catalog: &Catalog, tracks: &[Id], base: Option<&Path>, style: Styl
     render_with_paths(catalog, tracks, style, |id| {
         catalog
             .track(id)
+            .filter(|track| track.sacd.is_none())
             .and_then(|track| catalog.file(track.file_id))
             .map(|file| relative_to(&file.path, base))
     })
@@ -105,8 +106,14 @@ pub fn try_render(
     style: Style,
 ) -> Result<String, String> {
     for &id in tracks {
+        if catalog.track(id).is_some_and(|t| t.sacd.is_some()) {
+            return Err(
+                "M3U cannot represent an individual SACD track; use a catalogue collection".into(),
+            );
+        }
         if let Some(file) = catalog
             .track(id)
+            .filter(|track| track.sacd.is_none())
             .and_then(|track| catalog.file(track.file_id))
             && relative_to(&file.path, base).contains(['\r', '\n'])
         {

@@ -619,3 +619,22 @@ fn lyrics_album_names_select_tracks_without_bypassing_folder_or_existing_words()
     assert_eq!(std::fs::read_to_string(sidecar).unwrap(), words);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn isolated_sacd_tracks_cannot_publish_lyrics_to_one_shared_file_sidecar() {
+    let dir = scratch("sacd_tracks");
+    let source = track(&dir, "Track", &[]);
+    let mut catalog = shelf(&dir, vec![source]);
+    catalog.tracks[0].sacd = Some(aede_core::sacd::Selection {
+        area: 0,
+        track: 0,
+        first_frame: 150,
+        frames: 22200,
+    });
+    let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING);
+    assert!(
+        targets.is_empty(),
+        "per-track lyrics need their own destination before any provider request"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

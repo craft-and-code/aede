@@ -124,3 +124,11 @@ The additive `label_logos` capability exposes `logo` presence on `/api/v1/labels
 ## Original DSD playback capability
 
 The additive `dsd_original_playback` status capability advertises the authenticated original-word extension of the existing playback WebSocket. It is independent of the client's DoP device capability and leaves ordinary PCM requests unchanged. Native clients must check this capability before requesting original-bit transport from an engine that may predate it. See [the wire contract and exact source cursor](playback.md#original-dsd-words-for-native-dop-output).
+
+## SACD catalogue tracks
+
+The `sacd_catalogue_tracks` capability identifies separate preferred-area tracks over one read-only physical ISO. Each reference selects one exact TOC track, including its own title, number, duration, waveform and native PCM/DoP queue/history identity. An ordinary rescan refreshes legacy whole-image catalogue rows. Existing whole-image personal references stay historical instead of becoming the first track. See [storage migration and source boundaries](../design/sacd-catalogue.md).
+
+Whole-image analysis reports, spectrograms, lyrics and acoustic descriptors are not presented as child-track results. The `sacd_track_exports` capability announces individual original-bit DFF downloads and copy plans, with exact generated sizes, distinct names, ranges and ordinary authorization/revocation supervision. DST is decompressed without PCM conversion. Destination playlists reference the exported DFFs. Path-only library M3U, Subsonic and network-renderer transports still refuse individual selections. This does not rebuild or repin a client App.
+
+The `sacd_pcm_export_plans` capability permits FLAC/WAV recipes for selected SACD tracks. Plans retain the checked original DFF payload and announce PCM destination names; the updated Aède conversion engine performs native filtered PCM24/88.2 kHz conversion on the client transfer path. The original-download endpoint remains DFF.

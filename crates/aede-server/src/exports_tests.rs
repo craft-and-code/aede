@@ -320,3 +320,167 @@ async fn export_preview_names_follow_conversion_policy_without_changing_original
     .unwrap();
     server.abort();
 }
+
+#[tokio::test]
+async fn selected_sacd_exports_are_original_bit_dff_with_distinct_names_exact_ranges_and_revocation()
+ {
+    use std::io::{Read, Seek};
+    let fixture = Fixture::new();
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+    let (path, references) =
+        crate::playback_test_support::install_native_fixture(&fixture, source, "album.iso").await;
+    let original_bytes = std::fs::read(&path).unwrap();
+    let accounts = fixture.accounts();
+    let (principal, _) =
+        auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+    let mut request = HttpRequest::builder()
+        .uri("/api/me/v1/exports/plan")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            json!({"references":references}).to_string(),
+        ))
+        .unwrap();
+    request.extensions_mut().insert(principal.clone());
+    let Json(plan) = plan(State(fixture.0.clone()), request).await.unwrap();
+    assert_eq!(plan["items"].as_array().unwrap().len(), 2);
+    assert_ne!(
+        plan["items"][0]["components"],
+        plan["items"][1]["components"]
+    );
+    assert_ne!(plan["items"][0]["stamp"], plan["items"][1]["stamp"]);
+    let catalog = fixture.0.catalog.read().await.clone().unwrap();
+    for (index, reference) in references.iter().enumerate() {
+        let row = &plan["items"][index];
+        assert!(
+            row["components"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .ends_with(".dff")
+        );
+        let stamp = row["stamp"].as_str().unwrap();
+        let uri = format!(
+            "/api/me/v1/exports/original?ref={}&stamp={}",
+            crate::test_support::encoded(reference),
+            crate::test_support::encoded(stamp)
+        );
+        let request = |range: Option<&str>| {
+            let mut builder = HttpRequest::builder().uri(&uri);
+            if let Some(range) = range {
+                builder = builder.header("range", range);
+            }
+            let mut request = builder.body(axum::body::Body::empty()).unwrap();
+            request.extensions_mut().insert(principal.clone());
+            request
+        };
+        let response = original(State(fixture.0.clone()), request(None))
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["content-type"], "audio/x-dff");
+        assert_eq!(
+            response.headers()["content-length"]
+                .to_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap(),
+            row["bytes"].as_u64().unwrap()
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 1_000_000)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..4], b"FRM8");
+        let selected = catalog.tracks[index].sacd.unwrap();
+        let mut expected = aede_audio::dsd::sacd_export::Reader::new(
+            std::fs::File::open(&path).unwrap(),
+            selected.native(),
+        )
+        .unwrap();
+        let mut data = Vec::new();
+        expected.read_to_end(&mut data).unwrap();
+        assert_eq!(bytes.as_ref(), data);
+        let response = original(State(fixture.0.clone()), request(Some("bytes=1-127")))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 1_000_000)
+                .await
+                .unwrap()
+                .as_ref(),
+            &data[1..128]
+        );
+        expected.seek(std::io::SeekFrom::Start(0)).unwrap();
+        if index == 1 {
+            let response = original(State(fixture.0.clone()), request(None))
+                .await
+                .unwrap();
+            auth::end_session(&fixture.0, &principal).unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            assert!(
+                axum::body::to_bytes(response.into_body(), 1_000_000)
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    assert_eq!(std::fs::read(path).unwrap(), original_bytes);
+    assert!(!aede_core::user::user_path(&fixture.0.data_dir).exists());
+}
+
+#[tokio::test]
+async fn selected_sacd_flac_and_wav_plans_retain_dff_staging_and_distinct_pcm_output_names() {
+    let fixture = Fixture::new();
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+    let (_, references) =
+        crate::playback_test_support::install_native_fixture(&fixture, source, "album.iso").await;
+    let accounts = fixture.accounts();
+    let (principal, _) =
+        auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+    for format in ["flac", "wav", "mp3"] {
+        let mut request = HttpRequest::builder()
+            .uri("/api/me/v1/exports/plan")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                json!({"references":references,"format":format}).to_string(),
+            ))
+            .unwrap();
+        request.extensions_mut().insert(principal.clone());
+        let result = plan(State(fixture.0.clone()), request).await;
+        if format == "mp3" {
+            assert!(result.is_err());
+            continue;
+        }
+        let Json(plan) = result.unwrap();
+        let items = plan["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_ne!(items[0]["output_key"], items[1]["output_key"]);
+        for item in items {
+            assert!(
+                item["components"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .ends_with(".dff")
+            );
+            assert!(
+                item["output_components"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&format!(".{format}"))
+            );
+            assert!(item["bytes"].as_u64().unwrap() > 0);
+        }
+    }
+}

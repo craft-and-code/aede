@@ -96,6 +96,7 @@ fn a_complete_copy_can_resume_when_only_a_little_space_remains() {
     std::fs::write(directory.join("track.flac"), [42; 1024]).unwrap();
     let plan = Plan {
         items: vec![Item {
+            sacd: None,
             source: PathBuf::from("source.flac"),
             relative: PathBuf::from("track.flac"),
             size: 1024,
@@ -127,6 +128,7 @@ fn existing_encoded_comparisons_budget_concurrent_temporary_outputs() {
         let relative = PathBuf::from(format!("{size}.mp3"));
         std::fs::write(directory.join(&relative), b"existing encoded file").unwrap();
         plan.items.push(Item {
+            sacd: None,
             source: PathBuf::from("source.flac"),
             relative,
             size,
@@ -143,6 +145,39 @@ fn existing_encoded_comparisons_budget_concurrent_temporary_outputs() {
 }
 
 #[test]
+fn existing_sacd_exports_budget_temporary_comparison_space() {
+    let directory =
+        std::env::temp_dir().join(format!("aede_copy_sacd_space_{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("track.dff"), [0; 1024]).unwrap();
+    let plan = Plan {
+        items: vec![Item {
+            sacd: Some(aede_core::sacd::Selection {
+                area: 0,
+                track: 0,
+                first_frame: 150,
+                frames: 2,
+            }),
+            source: PathBuf::from("source.iso"),
+            relative: PathBuf::from("track.dff"),
+            size: 1024,
+            kind: ItemKind::Audio,
+            convert: None,
+            contents: None,
+        }],
+        ..Default::default()
+    };
+    assert!(room_for_available(&plan, &directory, &args(&["copy", "/out"]), 1, Some(100)).is_ok());
+    let verified = args(&["copy", "/out", "--verify-existing"]);
+    assert_eq!(
+        pending_bytes(&plan, &directory, &verified, 1).unwrap(),
+        1024
+    );
+    assert!(room_for_available(&plan, &directory, &verified, 1, Some(100)).is_err());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn generated_playlists_can_be_verified_published_and_resumed_without_an_encoder() {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -155,6 +190,7 @@ fn generated_playlists_can_be_verified_published_and_resumed_without_an_encoder(
     std::fs::create_dir(&directory).unwrap();
     let directory = directory.canonicalize().unwrap();
     let mut item = Item {
+        sacd: None,
         source: PathBuf::from("selected tracks"),
         relative: PathBuf::from("Album").join("selection.m3u8"),
         size: 0,
@@ -199,6 +235,7 @@ fn complete_encoded_outputs_resume_without_an_available_encoder() {
     ));
     std::fs::create_dir(&directory).unwrap();
     let item = Item {
+        sacd: None,
         source: PathBuf::from("source.flac"),
         relative: PathBuf::from("track.mp3"),
         size: 1000,
@@ -222,5 +259,103 @@ fn complete_encoded_outputs_resume_without_an_available_encoder() {
         copy::Wrote::Skipped
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"existing encoded file");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn native_sacd_tracks_can_be_written_verified_resumed_and_compared_without_an_encoder() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+    let directory = std::env::temp_dir().join(format!("aede-copy-sacd-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let (catalog, report) = aede_core::scan::scan(
+        &[source.parent().unwrap().to_path_buf()],
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert!(report.failures.is_empty());
+    let tracks = catalog
+        .tracks
+        .iter()
+        .filter(|t| catalog.file(t.file_id).unwrap().path == source.to_str().unwrap())
+        .map(|t| t.id)
+        .collect::<Vec<_>>();
+    let plan = copy::plan(&catalog, &tracks, &recipe(None));
+    assert_eq!(plan.items.len(), 2);
+    for item in &plan.items {
+        assert_eq!(
+            write_one(item, &directory, true, false, false, &recipe(None), None).unwrap(),
+            copy::Wrote::Copied
+        );
+        assert_eq!(
+            write_one(item, &directory, true, false, true, &recipe(None), None).unwrap(),
+            copy::Wrote::Skipped
+        );
+        let path = directory.join(&item.relative);
+        let original = std::fs::read(&path).unwrap();
+        let mut altered = original.clone();
+        *altered.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, &altered).unwrap();
+        assert!(write_one(item, &directory, true, false, true, &recipe(None), None).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), altered);
+        assert_eq!(
+            write_one(item, &directory, true, true, false, &recipe(None), None).unwrap(),
+            copy::Wrote::Copied
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn staged_dff_exports_convert_to_pcm_wav_without_an_encoder() {
+    let directory =
+        std::env::temp_dir().join(format!("aede-staged-dff-pcm-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+    let staged = directory.join("source.dff");
+    let _ = std::fs::remove_file(&staged);
+    copy::export_sacd(
+        &source,
+        aede_core::sacd::Selection {
+            area: 0,
+            track: 0,
+            first_frame: 150,
+            frames: 2,
+        },
+        &staged,
+    )
+    .unwrap();
+    let item = Item {
+        sacd: None,
+        source: staged,
+        relative: PathBuf::from("output.wav"),
+        size: 20000,
+        kind: ItemKind::Audio,
+        convert: Some(Target::Wav),
+        contents: None,
+    };
+    let _ = std::fs::remove_file(directory.join(&item.relative));
+    assert_eq!(
+        write_one(
+            &item,
+            &directory,
+            true,
+            false,
+            false,
+            &recipe(Some(Target::Wav)),
+            None
+        )
+        .unwrap(),
+        copy::Wrote::Copied
+    );
+    let properties = aede_core::tags::read(&directory.join(&item.relative))
+        .unwrap()
+        .properties;
+    assert_eq!(properties.sample_rate, Some(88200));
+    assert_eq!(properties.bit_depth, Some(24));
     std::fs::remove_dir_all(directory).unwrap();
 }

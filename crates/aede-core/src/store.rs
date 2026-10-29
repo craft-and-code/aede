@@ -24,7 +24,7 @@ use crate::model::{
 use crate::tags::AudioProperties;
 
 /// On-disk format version. Every incompatible change increments it.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Name of the catalog file inside the data folder.
 pub const CATALOG_FILE: &str = "catalog.json";
@@ -364,6 +364,9 @@ fn opt_num<T: Into<Json> + Copy>(value: &Option<T>) -> Json {
 
 fn file_to_json(file: &AudioFile) -> Json {
     let mut o = Json::obj();
+    if let Some(sacd) = &file.sacd {
+        o.set("sacd", sacd.json());
+    }
     o.set("id", file.id.into());
     o.set("path", file.path.clone().into());
     o.set("size", file.size.into());
@@ -700,6 +703,9 @@ fn release_group_to_json(group: &ReleaseGroup) -> Json {
 
 fn track_to_json(t: &Track) -> Json {
     let mut o = Json::obj();
+    if let Some(sacd) = t.sacd {
+        o.set("sacd", sacd.json());
+    }
     o.set("id", t.id.into());
     o.set("file_id", t.file_id.into());
     o.set("release_id", opt_num(&t.release_id));
@@ -828,7 +834,7 @@ fn genre_link_to_json(g: &GenreLink) -> Json {
 /// malformed values cannot be rewritten as empty/default file metadata.
 pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
     let version = value.field_u32("format_version").unwrap_or(0);
-    if version != FORMAT_VERSION {
+    if version != 1 && version != FORMAT_VERSION {
         return Err(StoreError::Version {
             found: version,
             expected: FORMAT_VERSION,
@@ -943,6 +949,11 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
     }
     for item in rows(value, "track") {
         catalog.tracks.push(Track {
+            sacd: item
+                .get("sacd")
+                .map(crate::sacd::Selection::parse)
+                .transpose()
+                .map_err(StoreError::Invalid)?,
             id: item
                 .field_u32("id")
                 .ok_or(StoreError::Invalid("track without identifier"))?,
@@ -1097,6 +1108,44 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
         catalog.analyses.push(analysis_from_json(item)?);
     }
 
+    let mut selected = std::collections::BTreeSet::new();
+    let mut source_counts = BTreeMap::<Id, usize>::new();
+    for track in &catalog.tracks {
+        let file = catalog
+            .file(track.file_id)
+            .ok_or(StoreError::Invalid("track without physical file"))?;
+        match (track.sacd, &file.sacd) {
+            (Some(selection), Some(metadata))
+                if version >= 2
+                    && file.properties.container == "sacd"
+                    && metadata
+                        .tracks
+                        .get(usize::from(selection.track))
+                        .is_some_and(|entry| {
+                            entry.selection == selection && track.track_no == Some(entry.number)
+                        })
+                    && track.duration_ms == Some(selection.duration_ms()) =>
+            {
+                if !selected.insert((file.id, selection.area, selection.track)) {
+                    return Err(StoreError::Invalid("duplicate SACD source selection"));
+                }
+                *source_counts.entry(file.id).or_default() += 1;
+            }
+            (None, None) => (),
+            _ => {
+                return Err(StoreError::Invalid(
+                    "SACD track selection does not match its physical source",
+                ));
+            }
+        }
+    }
+    for file in &catalog.files {
+        if let Some(metadata) = &file.sacd
+            && source_counts.get(&file.id).copied() != Some(metadata.tracks.len())
+        {
+            return Err(StoreError::Invalid("incomplete SACD catalogue tracks"));
+        }
+    }
     verify_integrity(&catalog)?;
     if stale_relations {
         model::rebuild_relations(&mut catalog);
@@ -1424,6 +1473,11 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
         }
     }
     Ok(AudioFile {
+        sacd: item
+            .get("sacd")
+            .map(crate::sacd::Metadata::parse)
+            .transpose()
+            .map_err(StoreError::Invalid)?,
         lyrics_path: item.field_str("lyrics_path"),
         id: item
             .field_u32("id")

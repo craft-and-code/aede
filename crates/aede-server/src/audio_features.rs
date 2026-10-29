@@ -97,6 +97,7 @@ fn sources(state: &ApiState) -> Result<(u64, Vec<SelectedSource>), String> {
                         )
                     })?;
                 Ok(playback_api::TrackSource {
+                    sacd: None,
                     reference: EntityRef::new(EntityKind::Track, file.path.clone()),
                     path: PathBuf::from(&file.path),
                     file: file.clone(),
@@ -235,6 +236,9 @@ pub(super) fn current<'a>(
     file_id: Id,
 ) -> Option<&'a aede_moods::Features> {
     let file = catalog.file(file_id)?;
+    if file.sacd.is_some() {
+        return None;
+    }
     let record = facts.rows.get(&file.path)?;
     (record.input.size == file.size
         && record.input.modified == file.mtime

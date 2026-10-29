@@ -219,3 +219,84 @@ fn auxiliary_toc_payload_is_not_reinterpreted_as_another_track_list() {
         "two-sector auxiliary metadata must fit its TOC"
     );
 }
+
+#[test]
+fn checked_track_selection_revalidates_toc_and_preserves_original_dop_bits() {
+    for name in ["raw-stereo.iso", "dst-stereo.iso", "dual-area.iso"] {
+        let path = fixture(name);
+        let image = Image::open(&path).unwrap();
+        let area = image.default_area();
+        let track = &image.areas[area].tracks[1];
+        let selection = Selection {
+            area,
+            track: 1,
+            first_frame: track.start_frame,
+            frames: track.frames,
+        };
+        let expected =
+            drain(&mut RawSource::from_sacd_track(File::open(&path).unwrap(), area, 1).unwrap());
+        let actual = drain(
+            &mut RawSource::from_sacd_selection(File::open(&path).unwrap(), selection).unwrap(),
+        );
+        assert_eq!(actual, expected);
+        let mut reader =
+            crate::dop::Reader::from_sacd_selection(File::open(&path).unwrap(), selection).unwrap();
+        let mut payload = Vec::new();
+        while let Some(block) = reader.next_chunk(|| Ok(())).unwrap() {
+            payload.extend(block.payload.into_iter().map(|word| word.0));
+        }
+        let expected_words: Vec<_> = expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|b| {
+                [
+                    u16::from_be_bytes([b[0].reverse_bits(), b[2].reverse_bits()]),
+                    u16::from_be_bytes([b[1].reverse_bits(), b[3].reverse_bits()]),
+                ]
+            })
+            .collect();
+        assert_eq!(payload, expected_words);
+        assert_eq!(reader.info().samples, 37632 * u64::from(selection.frames));
+        reader.seek(reader.frames() - 17).unwrap();
+        let tail = reader.next_chunk(|| Ok(())).unwrap().unwrap();
+        assert_eq!(tail.payload.len(), 17 * 2);
+        assert_eq!(
+            tail.payload.iter().map(|v| v.0).collect::<Vec<_>>(),
+            expected_words[expected_words.len() - 34..]
+        );
+        assert!(reader.next_chunk(|| Ok(())).unwrap().is_none());
+        for invalid in [
+            Selection {
+                first_frame: selection.first_frame + 1,
+                ..selection
+            },
+            Selection {
+                frames: selection.frames + 1,
+                ..selection
+            },
+            Selection {
+                area: 9,
+                ..selection
+            },
+            Selection {
+                track: 99,
+                ..selection
+            },
+        ] {
+            assert!(RawSource::from_sacd_selection(File::open(&path).unwrap(), invalid).is_err());
+            assert!(
+                crate::decode::PcmStreamDecoder::open_sacd_selection(
+                    &path,
+                    invalid,
+                    Profile::Listening
+                )
+                .is_err()
+            );
+            assert!(
+                crate::dop::Reader::from_sacd_selection(File::open(&path).unwrap(), invalid)
+                    .is_err()
+            );
+        }
+    }
+}

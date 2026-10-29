@@ -244,3 +244,43 @@ fn human_track_analysis_distinguishes_audio_md5_from_file_hashes() {
         "{page}"
     );
 }
+
+#[test]
+fn selected_sacd_track_json_does_not_claim_its_whole_image_analysis() {
+    let mut catalog = Catalog {
+        files: vec![aede_core::model::AudioFile {
+            id: 0,
+            path: "/music/album.iso".into(),
+            ..Default::default()
+        }],
+        tracks: vec![Track {
+            id: 0,
+            file_id: 0,
+            sacd: Some(aede_core::sacd::Selection {
+                area: 0,
+                track: 0,
+                first_frame: 150,
+                frames: 22200,
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    catalog.analyses.push(aede_core::analysis::FileAnalysis {
+        path: "/music/album.iso".into(),
+        source: "flaccompagnon".into(),
+        ..Default::default()
+    });
+    let selected = as_json(&catalog, &catalog.tracks[0], &[], &[], &[]);
+    assert!(
+        selected
+            .get("analyses")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .is_empty()
+    );
+    catalog.tracks[0].sacd = None;
+    let whole = as_json(&catalog, &catalog.tracks[0], &[], &[], &[]);
+    assert_eq!(whole.get("analyses").unwrap().as_arr().unwrap().len(), 1);
+}

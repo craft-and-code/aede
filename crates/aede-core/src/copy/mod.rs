@@ -18,14 +18,19 @@
 //! alternative — inventing a layout from the tags — is a different feature
 //! (organising), and one this project has not decided it wants.
 
+mod dsd_pcm;
 pub mod names;
 mod output;
 mod playlists;
+mod sacd;
+pub use dsd_pcm::{export_sacd_pcm, sacd_pcm_size};
+pub use sacd::{export_sacd, sacd_size};
 pub mod transcode;
 pub use output::{
     TemporaryOutput, files_match, validate_destination, validate_filesystem_names,
     validate_new_publication, validate_source,
 };
+use transcode::Target;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -89,6 +94,8 @@ pub enum ItemKind {
 /// One file to write, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
+    /// Explicit native track source; the pathname continues to name the physical ISO.
+    pub sacd: Option<crate::sacd::Selection>,
     /// Where it is read from.
     pub source: PathBuf,
     /// Where it goes, relative to the destination folder.
@@ -253,6 +260,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
     // routes — and a folder's extras are gathered once however many of its
     // tracks were picked.
     let mut sources: BTreeSet<&str> = BTreeSet::new();
+    let mut selected = BTreeMap::new();
     let mut folders: BTreeSet<&str> = BTreeSet::new();
     let mut releases: BTreeSet<Id> = BTreeSet::new();
 
@@ -263,6 +271,16 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
         let Some(file) = catalog.file(track.file_id) else {
             continue;
         };
+        if let Some(selection) = track.sacd {
+            selected
+                .entry((file.path.as_str(), selection))
+                .or_insert((file, track));
+            folders.insert(text::folder(&file.path));
+            if let Some(id) = track.release_id {
+                releases.insert(id);
+            }
+            continue;
+        }
         if sources.insert(file.path.as_str()) {
             folders.insert(text::folder(&file.path));
         }
@@ -356,6 +374,27 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             });
         }
         let size = match convert {
+            Some(target)
+                if file.is_some_and(|f| f.properties.codec == "dsd")
+                    && matches!(target, Target::Wav | Target::Flac) =>
+            {
+                let duration = file
+                    .and_then(|f| f.properties.duration_ms)
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                let channels = u64::from(file.and_then(|f| f.properties.channels).unwrap_or(6));
+                let pcm = duration
+                    .saturating_mul(88200)
+                    .div_ceil(1000)
+                    .saturating_mul(channels)
+                    .saturating_mul(3)
+                    .saturating_add(69);
+                if target == Target::Flac {
+                    pcm.saturating_mul(11) / 10 + 16_384
+                } else {
+                    pcm
+                }
+            }
             Some(target) => transcode::estimated_size(
                 target,
                 recipe.quality,
@@ -367,6 +406,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                 .unwrap_or_else(|| std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0)),
         };
         out.items.push(Item {
+            sacd: None,
             size,
             source: PathBuf::from(path),
             relative: placed,
@@ -374,6 +414,62 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             convert,
             contents: None,
         });
+    }
+    for ((path, selection), (file, track)) in selected {
+        let Some(relative) = under_a_root(catalog, path) else {
+            out.rootless.push(PathBuf::from(path));
+            continue;
+        };
+        if recipe
+            .convert
+            .is_some_and(|target| !matches!(target, Target::Flac | Target::Wav))
+        {
+            out.rejected.push(Failed {
+                source: PathBuf::from(path),
+                reason: "SACD track exports support original DFF or explicit PCM24 FLAC/WAV only"
+                    .into(),
+            });
+            continue;
+        }
+        let result = (|| -> Result<Item, String> {
+            let mut relative = PathBuf::from(relative);
+            let stem = relative
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or("invalid SACD output name")?;
+            let original_name = format!(
+                "{stem} - {:02} - {}.{}",
+                track.track_no.unwrap_or(u32::from(selection.track) + 1),
+                track.title,
+                recipe.convert.map_or("dff", Target::extension)
+            );
+            let name = names::adapt(&original_name).unwrap_or(original_name);
+            relative.set_file_name(name);
+            let placed = placement.place(&relative.to_string_lossy(), path, restrict_names);
+            Ok(Item {
+                sacd: Some(selection),
+                source: PathBuf::from(path),
+                relative: placed,
+                size: match recipe.convert {
+                    None => sacd_size(selection, file.properties.channels)?,
+                    Some(Target::Flac) => {
+                        sacd_pcm_size(selection, file.properties.channels)?.saturating_mul(11) / 10
+                            + 16_384
+                    }
+                    Some(_) => sacd_pcm_size(selection, file.properties.channels)?,
+                },
+                kind: ItemKind::Audio,
+                convert: recipe.convert,
+                contents: None,
+            })
+        })();
+        match result {
+            Ok(item) => out.items.push(item),
+            Err(reason) => out.rejected.push(Failed {
+                source: PathBuf::from(path),
+                reason,
+            }),
+        }
     }
     out
 }

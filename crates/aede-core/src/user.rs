@@ -122,8 +122,7 @@ impl EntityRef {
             // rescan that leaves the file where it is.
             EntityKind::Track => catalog
                 .track(id)
-                .and_then(|t| catalog.file(t.file_id))
-                .map(|f| f.path.clone())?,
+                .and_then(|t| catalog.file(t.file_id).map(|f| t.source_key(&f.path)))?,
             // The same three parts the release is built on, so a release
             // recognised as itself by a scan is recognised here too.
             EntityKind::Release => {
@@ -147,8 +146,11 @@ impl EntityRef {
                         .track_ids
                         .first()
                         .and_then(|track| catalog.track(*track))
-                        .and_then(|track| catalog.file(track.file_id))
-                        .map(|file| format!("local:{}", file.path))
+                        .and_then(|track| {
+                            catalog
+                                .file(track.file_id)
+                                .map(|file| format!("local:{}", track.source_key(&file.path)))
+                        })
                 })?
             }
             EntityKind::Work => catalog.work(id).map(|w| w.mbid.clone())?,
@@ -165,7 +167,11 @@ impl EntityRef {
             EntityKind::Track => catalog
                 .tracks
                 .iter()
-                .find(|t| catalog.file(t.file_id).is_some_and(|f| f.path == self.key))
+                .find(|t| {
+                    catalog
+                        .file(t.file_id)
+                        .is_some_and(|f| t.matches_source_key(&f.path, &self.key))
+                })
                 .map(|t| t.id),
             EntityKind::Release => identity::resolve_release(self, catalog),
             EntityKind::Artist => catalog
@@ -189,10 +195,11 @@ impl EntityRef {
                     recording.mbid.as_deref() == Some(&self.key)
                         || self.key.strip_prefix("local:").is_some_and(|path| {
                             recording.track_ids.iter().any(|track| {
-                                catalog
-                                    .track(*track)
-                                    .and_then(|track| catalog.file(track.file_id))
-                                    .is_some_and(|file| file.path == path)
+                                catalog.track(*track).is_some_and(|track| {
+                                    catalog.file(track.file_id).is_some_and(|file| {
+                                        track.matches_source_key(&file.path, path)
+                                    })
+                                })
                             })
                         })
                 })

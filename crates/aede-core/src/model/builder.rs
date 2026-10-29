@@ -136,12 +136,21 @@ impl Builder {
     /// and links its tags imply.
     fn add_file(&mut self, item: &ScannedFile) {
         let entities = self.add_entities(item);
-        let track_id = self.add_track(item, &entities);
-        let recording_id = self.catalog.tracks[track_id as usize].recording_id;
-        self.add_works(item, recording_id);
-        self.add_credits(item, &entities, track_id);
+        let entries = item
+            .tags
+            .sacd
+            .as_ref()
+            .map(|metadata| metadata.tracks.as_slice());
+        let selections: Vec<_> =
+            entries.map_or_else(|| vec![None], |entries| entries.iter().map(Some).collect());
+        for entry in selections {
+            let track_id = self.add_track(item, &entities, entry);
+            let recording_id = self.catalog.tracks[track_id as usize].recording_id;
+            self.add_works(item, recording_id);
+            self.add_credits(item, &entities, track_id);
+            self.add_genres(item, &entities, track_id);
+        }
         self.add_labels(item, &entities);
-        self.add_genres(item, &entities, track_id);
     }
 
     /// Records the physical file and resolves the artists and the release.
@@ -153,6 +162,7 @@ impl Builder {
             path: item.path.clone(),
             size: item.size,
             mtime: item.mtime,
+            sacd: tags.sacd.clone(),
             properties: tags.properties.clone(),
             has_embedded_art: tags.has_embedded_art,
             tags: tags.fields.clone(),
@@ -246,7 +256,15 @@ impl Builder {
         is_compilation: bool,
     ) -> Option<Id> {
         let tags = &item.tags;
-        let title = tags.first("album").map(|s| s.trim().to_string())?;
+        let title = tags
+            .first("album")
+            .map(|s| s.trim().to_string())
+            .or_else(|| {
+                item.tags
+                    .sacd
+                    .as_ref()
+                    .map(|_| title_from_filename(&item.path))
+            })?;
 
         let album_artist = if is_compilation {
             // A compilation has no album artist: that is what distinguishes it
@@ -357,11 +375,21 @@ impl Builder {
     }
 
     /// Creates the track and attaches it to its release.
-    fn add_track(&mut self, item: &ScannedFile, entities: &FileEntities) -> Id {
+    fn add_track(
+        &mut self,
+        item: &ScannedFile,
+        entities: &FileEntities,
+        entry: Option<&crate::sacd::Entry>,
+    ) -> Id {
         let tags = &item.tags;
-        let title = tags
-            .first("title")
-            .map(|s| s.trim().to_string())
+        let title = entry
+            .map(|entry| {
+                entry
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| format!("Track {}", entry.number))
+            })
+            .or_else(|| tags.first("title").map(|s| s.trim().to_string()))
             .unwrap_or_else(|| title_from_filename(&item.path));
 
         let (track_no, _) = tags
@@ -379,17 +407,23 @@ impl Builder {
         // made the file said.
         let disc_no = disc_no.or(entities.disc_from_folder);
 
-        let recording_id = self.recording_for(item, &title);
+        let recording_id = self.recording_for(item, &title, entry.map(|entry| entry.selection));
         let track_id = self.catalog.tracks.len() as Id;
         self.catalog.tracks.push(Track {
+            sacd: entry.map(|e| e.selection),
             id: track_id,
             file_id: entities.file_id,
             release_id: entities.release_id,
             recording_id,
             title,
             disc_no,
-            track_no: track_no.or_else(|| track_from_filename(&item.path)),
-            duration_ms: tags.properties.duration_ms,
+            track_no: entry
+                .map(|e| e.number)
+                .or(track_no)
+                .or_else(|| track_from_filename(&item.path)),
+            duration_ms: entry
+                .map(|e| e.selection.duration_ms())
+                .or(tags.properties.duration_ms),
             isrc: tags.first("isrc").map(String::from),
             mbid: tags.first("musicbrainz_recordingid").map(String::from),
         });
@@ -408,14 +442,22 @@ impl Builder {
     /// Finds the recorded performance this placement carries, or gives an
     /// un-identified placement a recording of its own. A shared title is not
     /// enough to merge music: only an explicit MusicBrainz recording ID is.
-    fn recording_for(&mut self, item: &ScannedFile, title: &str) -> Id {
+    fn recording_for(
+        &mut self,
+        item: &ScannedFile,
+        title: &str,
+        selection: Option<crate::sacd::Selection>,
+    ) -> Id {
         let mbid = item
             .tags
             .first("musicbrainz_recordingid")
             .map(str::to_owned);
         let key = match &mbid {
             Some(id) => format!("mbid:{id}"),
-            None => format!("local:{}", item.path),
+            None => format!(
+                "local:{}",
+                selection.map_or_else(|| item.path.clone(), |s| s.key(&item.path))
+            ),
         };
         if let Some(&id) = self.recordings.get(&key) {
             return id;

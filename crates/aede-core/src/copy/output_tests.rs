@@ -157,6 +157,7 @@ fn duplicate_planned_paths_are_refused_without_touching_existing_outputs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("same.flac"), b"keep me").unwrap();
     let item = super::super::Item {
+        sacd: None,
         source: PathBuf::from("source"),
         relative: PathBuf::from("same.flac"),
         size: 7,
@@ -186,6 +187,7 @@ fn filesystem_preflight_refuses_unicode_aliases_outside_the_portable_vocabulary(
     let aliases = dir.join(decomposed).exists();
     std::fs::remove_dir(dir.join(composed)).unwrap();
     let item = |folder: &str| super::super::Item {
+        sacd: None,
         source: PathBuf::from("source"),
         relative: Path::new(folder).join("01.flac"),
         size: 7,

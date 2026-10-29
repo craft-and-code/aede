@@ -89,13 +89,18 @@ impl Decoder for ReferenceDecoder {
         let count = ((packed >> 41) & 7) as u32 + 1;
         let bits = ((packed >> 36) & 31) as u32 + 1;
         let maximum = u16::from_be_bytes([streaminfo[2], streaminfo[3]]) as usize;
-        let mask = [1, 3, 7, 0x33, 0x37, 0x3f, 0x70f, 0x63f][count as usize - 1];
-        let channels =
-            Channels::from_bits(mask).ok_or(Error::DecodeError("invalid FLAC channel layout"))?;
+        let mut params = parameters(input)?;
+        // The shared probe qualifies explicit RFC channel masks after normalizing
+        // container hints. Packet decoding retains that admitted speaker order.
+        if let Some(channels) = input.channels.filter(|m| m.count() == count as usize) {
+            params.channels = Some(channels);
+        }
+        let channels = params
+            .channels
+            .ok_or(Error::DecodeError("invalid FLAC channel layout"))?;
         if rate == 0 || bits < 4 || maximum == 0 || maximum * count as usize > 1_048_576 {
             return Err(Error::DecodeError("invalid FLAC source properties"));
         }
-        let params = parameters(input)?;
         let digest: [u8; 16] = streaminfo[18..34]
             .try_into()
             .map_err(|_| Error::DecodeError("invalid FLAC MD5"))?;

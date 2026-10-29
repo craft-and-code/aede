@@ -31,6 +31,7 @@ struct Output<'a> {
     interactive: bool,
     first_position_ms: u64,
     client_dsp: bool,
+    assume_alac_layout: bool,
     pcm_peak: Option<f32>,
 }
 
@@ -53,6 +54,7 @@ impl Output<'_> {
             self.cancelled,
             ProducerEvent::Format(FormatFrame {
                 client_dsp: self.client_dsp.then_some(true),
+                assume_alac_layout: self.assume_alac_layout.then_some(true),
                 pcm_peak: self.pcm_peak,
                 kind: "format",
                 track: source.reference.to_token(),
@@ -169,8 +171,14 @@ fn prepare_track(
     normalization: &mut ReadyNormalization,
 ) -> Result<(PcmTrack, f32), ProducerStop> {
     validate_source(source).map_err(ProducerStop::Failed)?;
-    let track = PcmTrack::open_stereo(&source.path)
-        .map_err(|_| ProducerStop::Failed(StreamFailure::DECODE_FAILED))?;
+    let track = PcmTrack::open_selected_stereo_with_options(
+        &source.path,
+        source.sacd,
+        aede_audio::decode::DecodeOptions {
+            assume_alac_layout: settings.assume_alac_layout,
+        },
+    )
+    .map_err(|_| ProducerStop::Failed(StreamFailure::DECODE_FAILED))?;
     validate_source(source).map_err(ProducerStop::Failed)?;
     if settings.normalize == Mode::Album && index == 0 {
         // Album gain preparation can inspect every member of the exact queue
@@ -223,6 +231,12 @@ fn produce(
         settings.normalize,
     )
     .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
+    .with_selections(&sources.iter().map(|s| s.sacd).collect::<Vec<_>>())
+    .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
+    .with_decode_options(aede_audio::decode::DecodeOptions {
+        assume_alac_layout: settings.assume_alac_layout,
+    })
+    .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
     .without_capture();
     let mut output = Output {
         sender: &sender,
@@ -233,6 +247,7 @@ fn produce(
         interactive: settings.interactive,
         first_position_ms: 0,
         client_dsp: settings.client_dsp,
+        assume_alac_layout: settings.assume_alac_layout,
         pcm_peak: None,
     };
     let peak_cache = if settings.client_dsp {
@@ -315,18 +330,19 @@ fn produce(
             .ok_or(ProducerStop::Failed(StreamFailure::STREAM_FAILED))?;
         let format = session.output_format();
         if output_format != Some(format) {
-            output.pcm_peak = if settings.client_dsp {
-                aede_core::playback::preventive::source_peak(
-                    &settings.normalization_catalog,
-                    &peak_cache,
-                    &source.file,
-                    settings.normalize == Mode::Album,
-                )
-                .map(|peak| peak * 10_f32.powf(gain / 20.))
-                .filter(|p| p.is_finite())
-            } else {
-                None
-            };
+            output.pcm_peak =
+                if settings.client_dsp && source.sacd.is_none() && !settings.assume_alac_layout {
+                    aede_core::playback::preventive::source_peak(
+                        &settings.normalization_catalog,
+                        &peak_cache,
+                        &source.file,
+                        settings.normalize == Mode::Album,
+                    )
+                    .map(|peak| peak * 10_f32.powf(gain / 20.))
+                    .filter(|p| p.is_finite())
+                } else {
+                    None
+                };
             output.format(format, index, settings.queue)?;
             output_format = Some(format);
         }

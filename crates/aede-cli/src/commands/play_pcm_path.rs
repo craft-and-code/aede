@@ -39,8 +39,33 @@ impl SourceBlock<'_> {
 }
 
 impl SourceTrack {
+    #[cfg(test)]
     pub(super) fn open(path: &Path, exact: bool) -> Result<Self, Box<dyn Error>> {
+        Self::open_selected(
+            path,
+            exact,
+            None,
+            aede_audio::decode::DecodeOptions::default(),
+        )
+    }
+
+    pub(super) fn open_selected(
+        path: &Path,
+        exact: bool,
+        selection: Option<aede_core::sacd::Selection>,
+        decoding: aede_audio::decode::DecodeOptions,
+    ) -> Result<Self, Box<dyn Error>> {
         if exact {
+            if decoding.assume_alac_layout {
+                return Err(
+                    "ALAC layout assumption is unavailable in strict integer playback".into(),
+                );
+            }
+            if selection.is_some() {
+                return Err(
+                    "strict integer PCM playback cannot carry original DSD; select DoP".into(),
+                );
+            }
             let decoder = IntegerFileDecoder::open(path)?;
             let capacity = BLOCK_FRAMES * usize::from(decoder.format().channels());
             Ok(Self::Exact {
@@ -52,7 +77,9 @@ impl SourceTrack {
                 samples: vec![0; capacity],
             })
         } else {
-            Ok(Self::Processed(Box::new(PcmTrack::open_stereo(path)?)))
+            Ok(Self::Processed(Box::new(
+                PcmTrack::open_selected_stereo_with_options(path, selection, decoding)?,
+            )))
         }
     }
 

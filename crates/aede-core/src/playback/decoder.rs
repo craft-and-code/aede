@@ -136,15 +136,19 @@ pub struct SeekResult {
 impl FileDecoder {
     /// Open a local file and read its format without decoding the whole track.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        Self::open_with_fallback(path, true)
+        Self::open_with_fallback(path, true, aede_audio::decode::DecodeOptions::default())
     }
 
     /// Background analysis never launches an external decoder with uncontrolled producer work.
     pub fn open_native(path: &Path) -> Result<Self, Error> {
-        Self::open_with_fallback(path, false)
+        Self::open_with_fallback(path, false, aede_audio::decode::DecodeOptions::default())
     }
 
-    fn open_with_fallback(path: &Path, fallback: bool) -> Result<Self, Error> {
+    fn open_with_fallback(
+        path: &Path,
+        fallback: bool,
+        options: aede_audio::decode::DecodeOptions,
+    ) -> Result<Self, Error> {
         // Refuse special files before the first reader can block while opening them.
         crate::copy::validate_source(path)
             .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?;
@@ -158,7 +162,7 @@ impl FileDecoder {
             let channels = native.channels;
             (Source::Flac(native), sample_rate, channels)
         } else {
-            match PcmStreamDecoder::open_for_playback(path) {
+            match PcmStreamDecoder::open_for_playback_with_options(path, options) {
                 Ok(native) => {
                     let channels =
                         u16::try_from(native.channels).map_err(|_| Error::InvalidFormat)?;
@@ -181,6 +185,9 @@ impl FileDecoder {
                         }
                         _ => return Err(Error::Decode(native_error)),
                     };
+                    if options.assume_alac_layout && tags.properties.codec == "alac" {
+                        return Err(Error::Decode(native_error));
+                    }
                     let sample_rate = tags.properties.sample_rate.ok_or(Error::InvalidFormat)?;
                     let channels = tags.properties.channels.ok_or(Error::InvalidFormat)?;
                     let external = FfmpegStream::open(path, sample_rate, channels)?;
@@ -188,6 +195,40 @@ impl FileDecoder {
                 }
             }
         };
+        Self::from_parts(inner, sample_rate, channels)
+    }
+    /// Open one catalogue source, enforcing cached SACD track boundaries.
+    pub fn open_selected(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+    ) -> Result<Self, Error> {
+        Self::open_selected_with_options(
+            path,
+            selection,
+            aede_audio::decode::DecodeOptions::default(),
+        )
+    }
+    /// Open one source using an explicit native decoding policy.
+    pub fn open_selected_with_options(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+        options: aede_audio::decode::DecodeOptions,
+    ) -> Result<Self, Error> {
+        let Some(selection) = selection else {
+            return Self::open_with_fallback(path, true, options);
+        };
+        crate::copy::validate_source(path).map_err(|e| Error::Decode(AnalysisError::Decode(e)))?;
+        let native = PcmStreamDecoder::open_sacd_selection(
+            path,
+            selection.native(),
+            aede_audio::dsd::Profile::Listening,
+        )
+        .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?;
+        let rate = native.sample_rate;
+        let channels = u16::try_from(native.channels).map_err(|_| Error::InvalidFormat)?;
+        Self::from_parts(Source::Native(native), rate, channels)
+    }
+    fn from_parts(inner: Source, sample_rate: u32, channels: u16) -> Result<Self, Error> {
         if sample_rate == 0 || channels == 0 {
             return Err(Error::InvalidFormat);
         }

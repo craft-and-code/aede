@@ -707,6 +707,26 @@ fn client_dsp_headroom_requires_one_native_clock_pcm_source_without_saved_profil
 }
 
 #[test]
+fn alac_layout_assumption_requires_an_explicit_boolean_and_pcm() {
+    let mut input = serde_json::json!({"type":"start","track":"track:x"});
+    assert!(!Start::parse(&input.to_string()).unwrap().assume_alac_layout);
+    input["assume_alac_layout"] = serde_json::json!(true);
+    assert!(Start::parse(&input.to_string()).unwrap().assume_alac_layout);
+    input["dsd_output"] = serde_json::json!("dop");
+    assert!(Start::parse(&input.to_string()).is_err());
+    input["dsd_output"] = serde_json::json!("pcm");
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!(1),
+        serde_json::json!("true"),
+        serde_json::json!([]),
+    ] {
+        input["assume_alac_layout"] = invalid;
+        assert!(Start::parse(&input.to_string()).is_err());
+    }
+}
+
+#[test]
 fn playback_source_snapshots_preserve_identity_without_large_raw_tags() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
@@ -758,6 +778,7 @@ fn remote_sources_refuse_relative_paths_and_parent_traversal_before_opening() {
         let path = PathBuf::from("Cargo.toml");
         let metadata = std::fs::metadata(&path).unwrap();
         let relative = TrackSource {
+            sacd: None,
             reference: EntityRef::new(EntityKind::Track, "Cargo.toml"),
             path,
             file: AudioFile {

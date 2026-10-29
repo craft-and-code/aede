@@ -582,6 +582,7 @@ CREATE TABLE user_playback_state (
     current_occurrence INTEGER,
     position_ms INTEGER NOT NULL,
     normalize TEXT NOT NULL CHECK (normalize IN ('off', 'track', 'album')),
+    assume_alac_layout INTEGER NOT NULL DEFAULT 0 CHECK (assume_alac_layout IN (0, 1)),
     sample_rate INTEGER,
     bass_db REAL NOT NULL,
     treble_db REAL NOT NULL,
@@ -633,3 +634,23 @@ CREATE TABLE collection (
     updated_at INTEGER NOT NULL
 );
 -- The JSON reader also enforces one normalized name per owner.
+
+-- Catalogue format 2: cached preferred-area TOC belongs to the physical file;
+-- selected source boundaries belong to a track, never to an invented pathname.
+CREATE TABLE sacd_track_source (
+    track_id INTEGER PRIMARY KEY REFERENCES track(id),
+    area INTEGER NOT NULL CHECK(area BETWEEN 0 AND 1),
+    source_track INTEGER NOT NULL CHECK(source_track BETWEEN 0 AND 254),
+    first_frame INTEGER NOT NULL CHECK(first_frame >= 0),
+    frames INTEGER NOT NULL CHECK(frames > 0)
+);
+CREATE TABLE sacd_cached_track (
+    file_id INTEGER NOT NULL REFERENCES file(id),
+    area INTEGER NOT NULL,
+    source_track INTEGER NOT NULL,
+    first_frame INTEGER NOT NULL,
+    frames INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT,
+    PRIMARY KEY(file_id, area, source_track)
+);

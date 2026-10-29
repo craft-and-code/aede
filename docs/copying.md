@@ -41,7 +41,7 @@ Audio sources and requested companions must be ordinary local files; stale catal
 
 `--verify` rereads **newly written** plain files and compares their bytes with the source using bounded buffers, after the applicable flush. Skipped existing files are not reread with that flag. `--verify-existing` compares existing plain outputs with their source before skipping them. A mismatch preserves the existing destination and reports an error; `--replace --verify` explicitly refreshes it.
 
-For converted outputs, `--verify-existing` produces a fresh temporary encode using the current recipe and compares its bytes with the existing output. A different encoder version or nondeterministic metadata can produce different bytes despite equivalent audio; a mismatch requires an explicit replacement. This mode needs FFmpeg and temporary space.
+For converted outputs, `--verify-existing` produces a fresh temporary encode using the current recipe and compares its bytes with the existing output. A different encoder version or nondeterministic metadata can produce different bytes despite equivalent audio; a mismatch requires an explicit replacement. This mode needs temporary space and the applicable encoder; native DSD-to-WAV comparison needs no FFmpeg.
 
 The operating system may serve the read-back from cache; it is not proof of durable media contents or a substitute for a later independent read. Copy verification is distinct from [container-integrity checking](integrity.md).
 
@@ -69,17 +69,17 @@ Only sources identified as lossless are encoded. Already-lossy files are copied 
 
 Floating-point PCM can be preserved in WAV. Conversion to FLAC is refused for floating-point sources, including during preview: FLAC stores integer samples and would quantize them.
 
-A conversion to a lossless target requires known source PCM precision; an unknown depth is refused before encoding rather than silently quantized. Explicit conversion to a lossy target remains available. Integer sources above 24 bits require FFmpeg's 32-bit FLAC encoding support; an incapable encoder is refused. Newly encoded lossless files are checked for preserved precision, sample rate and channel count before publication, even without `--verify`.
+Except for the explicit filtered DSD profile below, conversion to a lossless target requires known source PCM precision; an unknown depth is refused before encoding rather than silently quantized. Explicit conversion to a lossy target remains available. Integer sources above 24 bits require FFmpeg's 32-bit FLAC encoding support; an incapable encoder is refused. Newly encoded lossless files are checked for preserved precision, sample rate and channel count before publication, even without `--verify`.
 
 Floating-point WavPack sources have no advertised integer PCM precision, so their FLAC/WAV conversion is refused. The same refusal applies when the first audio block's representation cannot be established within 64 WavPack block headers. Copying the source unchanged or choosing an explicit lossy target remains available.
 
-FFmpeg must be installed for actual conversions. A resume that only skips existing nonempty converted outputs does not need the encoder; `--replace`, `--verify-existing` or a missing converted output does. Conversion workers use an automatic parallel count by default, while a plain copy defaults to one worker; `--threads N` can override it. A conversion dry-run plans the work without encoding.
+FFmpeg must be installed for actual conversions except native DSD-to-WAV export. A resume that only skips existing nonempty converted outputs does not need the encoder; `--replace`, `--verify-existing` or a missing converted output does. Conversion workers use an automatic parallel count by default, while a plain copy defaults to one worker; `--threads N` can override it. A conversion dry-run plans the work without encoding.
 
 Encoder diagnostics are drained completely while only a bounded tail is retained, so repeated errors from a corrupt source do not accumulate in memory. Failed encodes leave any previous destination file intact.
 
-Metadata is carried where the destination container and FFmpeg support it, from both container-level and first-audio-stream tags (including Ogg-FLAC comments). Container-level values take precedence when both supply the same key. Embedded cover handling is supported by the selected MP3/AAC/FLAC paths, while WAV/Vorbis/Opus conversion has image limitations. WAV's metadata mapping is limited; do not assume every original credit/custom tag is preserved. Sidecar artwork remains selectable independently.
+For ordinary PCM conversions, metadata is carried where the destination container and FFmpeg support it, from both container-level and first-audio-stream tags (including Ogg-FLAC comments). Container-level values take precedence when both supply the same key. Embedded cover handling is supported by the selected MP3/AAC/FLAC paths, while WAV/Vorbis/Opus conversion has image limitations. WAV's metadata mapping is limited; do not assume every original credit/custom tag is preserved. Sidecar artwork remains selectable independently.
 
-Before conversion, sizes are estimates. With `--verify`, Aède's own parsers check the newly encoded result's readable nonzero duration and compare it with source duration when available, using the implementation's tolerance. This catches incomplete output; it is not a full decoded sample comparison or proof of audible transparency.
+Before conversion, sizes are estimates. With `--verify`, Aède's own parsers check the newly encoded result's readable duration and compare it with source duration when available, using the implementation's tolerance. PCM/WAV and FLAC shorter than one millisecond receive bounded native decoding to distinguish real samples from empty audio when the duration rounds down to zero. This catches incomplete output; it is not a full decoded sample comparison or proof of audible transparency.
 
 ### A Final Note on Data Philosophy
 
@@ -109,3 +109,7 @@ Phémios can retrieve selected originals from a local or remote Aède before usi
 Bearer export confirmations share bounded account/policy read admission. Cancelling a response or timing out its confirmation does not free that admission until the queued filesystem worker actually exits; excess confirmations are refused instead of accumulating unbounded work.
 
 The destination remains on the Phémios machine; an export request cannot ask Aède to write a client-supplied path. Updating only Phémios does not add this capability to an older running server: update/restart Aède too.
+
+## Selected SACD and standalone DSD exports
+
+Selected SACD catalogue tracks export individually as original-bit DFF, including native DST decompression. Explicit FLAC/WAV recipes convert each selection, or a standalone DSD source, to filtered signed PCM24 at 88.2 kHz with its named channels. WAV uses a native extensible RIFF writer with a 4 GiB ceiling; FLAC streams the same PCM to FFmpeg. This is DSD-to-PCM conversion, without playback gain, normalization or transport ramps; original DFF preserves DSD instead. Numbered filenames retain the selected title, without generated embedded tags. Destination playlists reference the actual output files. See [selection, publication and format contracts](design/sacd-catalogue.md).

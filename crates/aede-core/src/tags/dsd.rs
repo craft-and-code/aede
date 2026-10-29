@@ -28,6 +28,24 @@ pub fn read(file: &mut File) -> Result<RawTags, TagError> {
     if info.container == "SACD" {
         let image = aede_audio::dsd::sacd::Image::from_file(file)
             .map_err(|_| TagError::Malformed("invalid SACD source metadata"))?;
+        let area = image.default_area();
+        tags.sacd = Some(crate::sacd::Metadata {
+            tracks: image.areas[area]
+                .tracks
+                .iter()
+                .enumerate()
+                .map(|(index, track)| crate::sacd::Entry {
+                    selection: crate::sacd::Selection {
+                        area: area as u8,
+                        track: index as u8,
+                        first_frame: track.start_frame,
+                        frames: track.frames,
+                    },
+                    number: u32::from(track.number),
+                    title: track.title.clone(),
+                })
+                .collect(),
+        });
         if let Some(title) = image.title {
             tags.insert("album", &title);
             tags.insert("title", title);

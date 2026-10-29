@@ -13,6 +13,18 @@ pub(super) const SECTOR: u64 = 2048;
 pub(super) const RATE: u32 = 2_822_400;
 pub(super) const FRAME_SAMPLES: u64 = 37_632;
 
+/// An exact cached selection that must still match the opened image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    /// Zero-based area.
+    pub area: usize,
+    /// Zero-based track.
+    pub track: usize,
+    /// Expected first original 1/75-second frame.
+    pub first_frame: u32,
+    /// Expected number of original frames.
+    pub frames: u32,
+}
 /// A track refers to sectors of the original image; no extraction is performed.
 #[derive(Clone, Debug)]
 pub struct Track {

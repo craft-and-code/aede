@@ -113,6 +113,8 @@ pub struct PlaybackEntry {
 /// Processing settings restored explicitly with a native-player profile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackSettings {
+    /// Explicit assumption for missing ALAC multichannel roles, default false.
+    pub assume_alac_layout: bool,
     /// Loudness scope; these settings never modify encoded source files.
     pub normalize: Mode,
     /// Requested PCM output rate, or the source-selected default.
@@ -126,6 +128,7 @@ pub struct PlaybackSettings {
 impl Default for PlaybackSettings {
     fn default() -> Self {
         Self {
+            assume_alac_layout: false,
             normalize: Mode::Track,
             sample_rate: None,
             bass_db: 0.0,
@@ -304,6 +307,9 @@ fn to_json(state: &PlaybackState) -> Json {
         row.set("current_occurrence", occurrence.into());
     }
     let mut settings = Json::obj();
+    if state.settings.assume_alac_layout {
+        settings.set("assume_alac_layout", true.into());
+    }
     settings.set(
         "normalize",
         match state.settings.normalize {
@@ -428,6 +434,12 @@ pub(super) fn read_states(root: &Json) -> Result<Vec<PlaybackState>, StoreError>
             current_occurrence: optional_number(row, "current_occurrence")?,
             position_ms: required_number(row, "position_ms")?,
             settings: PlaybackSettings {
+                assume_alac_layout: match settings.get("assume_alac_layout") {
+                    None => false,
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or(StoreError::Invalid("malformed ALAC layout policy"))?,
+                },
                 normalize,
                 sample_rate: optional_u32(settings, "sample_rate")?,
                 bass_db: tone("bass_db")?,

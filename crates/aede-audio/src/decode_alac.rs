@@ -162,6 +162,13 @@ impl PacketTimeline {
 }
 
 pub(super) fn parameters(input: &CodecParameters) -> Result<CodecParameters> {
+    parameters_with_policy(input, false)
+}
+
+pub(super) fn parameters_with_policy(
+    input: &CodecParameters,
+    assume_layout: bool,
+) -> Result<CodecParameters> {
     let mut output = input.clone();
     if input.codec != CODEC_TYPE_ALAC {
         return Ok(output);
@@ -192,8 +199,8 @@ pub(super) fn parameters(input: &CodecParameters) -> Result<CodecParameters> {
     }
     // Apple's cookie specification gives unnamed roles above stereo when chan
     // is absent. The reference encoder's count/layout table is not a default
-    // for arbitrary containers. Require explicit roles before publishing PCM.
-    if channels > 2 && cookie.len() != 48 {
+    // for arbitrary containers. Require explicit roles unless playback opts in.
+    if channels > 2 && cookie.len() != 48 && !assume_layout {
         return Err(Error::Unsupported(
             "ALAC requires an explicit speaker layout",
         ));
@@ -235,7 +242,18 @@ pub(super) fn parameters(input: &CodecParameters) -> Result<CodecParameters> {
         return Err(Error::Unsupported("conflicting ALAC speaker layout"));
     }
     // MP4 v0 sample entries can carry a 48 kHz placeholder for high-rate ALAC.
-    // The codec cookie, retained unchanged, declares the actual PCM properties.
+    // The source cookie declares the actual PCM properties. An inferred chan is
+    // attached only to this local decoder copy; source bytes remain untouched.
+    if assume_layout && channels > 2 && cookie.len() == 24 {
+        let mut declared = cookie.to_vec();
+        declared.extend(24u32.to_be_bytes());
+        declared.extend(b"chan");
+        declared.extend(0u32.to_be_bytes());
+        declared.extend(((tag << 16) | u32::from(channels)).to_be_bytes());
+        declared.extend(0u32.to_be_bytes());
+        declared.extend(0u32.to_be_bytes());
+        output.extra_data = Some(declared.into_boxed_slice());
+    }
     output.sample_rate = Some(rate);
     output.channels = Some(layout);
     output.bits_per_sample = Some(u32::from(bits));

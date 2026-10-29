@@ -405,10 +405,13 @@ fn print_track(catalog: &Catalog, track: &Track) {
 
     if let Some(file) = file {
         println!();
-        print!(
-            "{}",
-            properties_table(&file.properties, file.has_embedded_art, file.size).render()
-        );
+        print!("{}", {
+            let mut properties = file.properties.clone();
+            if let Some(selection) = track.sacd {
+                properties.duration_ms = Some(selection.duration_ms());
+            }
+            properties_table(&properties, file.has_embedded_art, file.size).render()
+        });
     }
 
     let credit_rows: Vec<_> = catalog
@@ -468,7 +471,9 @@ fn print_track(catalog: &Catalog, track: &Track) {
     }
 
     if let Some(file) = file {
-        print_analyses(catalog, file);
+        if track.sacd.is_none() {
+            print_analyses(catalog, file);
+        }
         println!("{}", ui::section("Tags"));
         if file.tags.is_empty() {
             println!("  {}", ui::yellow("no tag in this file"));
@@ -792,6 +797,7 @@ fn as_json(
             Json::Arr(
                 catalog
                     .analyses_of(file)
+                    .filter(|_| track.sacd.is_none())
                     .map(|record| analysis_json(record, file))
                     .collect(),
             ),

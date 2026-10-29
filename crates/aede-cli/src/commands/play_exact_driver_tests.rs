@@ -701,3 +701,89 @@ fn all_three_driver_paths_verify_original_flac_md5_before_accepting_source_compl
     assert!(strict.samples.len() > expected.len());
     assert!(strict.samples.len() <= expected.len() * 2);
 }
+
+#[test]
+fn catalogue_sacd_selection_keeps_track_coordinates_through_cli_decode_and_history() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso")
+        .canonicalize()
+        .unwrap();
+    let metadata = std::fs::metadata(&path).unwrap();
+    let catalog = aede_core::model::build(
+        vec![aede_core::model::ScannedFile {
+            path: path.to_str().unwrap().into(),
+            size: metadata.len(),
+            mtime: aede_core::clock::mtime_seconds(&metadata),
+            tags: aede_core::tags::read(&path).unwrap(),
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![],
+        0,
+        &[],
+    );
+    let album = resolve("Generated SACD fixture", Some(&catalog), None).unwrap();
+    assert_eq!(album.paths, vec![path.clone(), path.clone()]);
+    assert_ne!(album.selections[0], album.selections[1]);
+    let selected = resolve("Generated track 2", Some(&catalog), None).unwrap();
+    assert_eq!(selected.paths, vec![path.clone()]);
+    assert_eq!(selected.selections, vec![catalog.tracks[1].sacd]);
+    let labels = playing_labels_selected(&selected.paths, &selected.selections, Some(&catalog));
+    assert_eq!(labels, vec!["Generated SACD fixture — Generated track 2"]);
+    let paths = &selected.paths;
+    for seek_ms in [0, 10] {
+        let options = crate::args::PlaybackOptions {
+            seek_ms,
+            ..Default::default()
+        };
+        let mut normalization = ReadyNormalization::new(
+            paths,
+            false,
+            Some(&catalog),
+            Path::new("unused-sacd-cache"),
+            NormalizationMode::Off,
+        )
+        .unwrap()
+        .with_selections(&selected.selections)
+        .unwrap();
+        let mut order =
+            PlaybackOrder::new_selected(paths, &selected.selections, Some(&catalog), &options)
+                .unwrap();
+        let (sender, receiver) = mpsc::sync_channel(64);
+        let mut sink = ProcessedSink::default();
+        play_selection_with(
+            paths,
+            Some(&catalog),
+            &mut normalization,
+            None,
+            &mut sink,
+            &sender,
+            SelectionSettings {
+                normalization_mode: NormalizationMode::Off,
+                tone: ToneControls::FLAT,
+                order: &mut order,
+                options,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            sink.bytes.len(),
+            (4704 - seek_ms as usize * 88200 / 1000) * 2 * 4
+        );
+        drop(sender);
+        let records = receiver.into_iter().collect::<Vec<_>>();
+        assert_eq!(records.len(), 1);
+        let PlaybackRecord::History(history) = &records[0] else {
+            panic!("history")
+        };
+        assert_eq!(history.selection, catalog.tracks[1].sacd);
+        assert_eq!(history.path, path);
+        assert_eq!(
+            history.completed,
+            seek_ms == 0,
+            "seeking does not count as a complete track listen"
+        );
+    }
+}

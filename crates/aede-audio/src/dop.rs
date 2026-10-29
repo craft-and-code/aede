@@ -189,7 +189,22 @@ impl Reader {
     pub fn from_file(file: File) -> Result<Self, DsdError> {
         let stamp = Stamp::read(&file)?;
         let check = file.try_clone()?;
-        let source = RawSource::from_file(file)?;
+        Self::from_raw_source(RawSource::from_file(file)?, check, stamp)
+    }
+    /// Retain a selected SACD track, validating cached source boundaries.
+    pub fn from_sacd_selection(
+        file: File,
+        selection: crate::dsd::sacd::Selection,
+    ) -> Result<Self, DsdError> {
+        let stamp = Stamp::read(&file)?;
+        let check = file.try_clone()?;
+        Self::from_raw_source(
+            RawSource::from_sacd_selection(file, selection)?,
+            check,
+            stamp,
+        )
+    }
+    fn from_raw_source(source: RawSource, check: File, stamp: Stamp) -> Result<Self, DsdError> {
         let info = source.info();
         let reader = Self {
             format: Format::new(info.sample_rate, info.channels)?,

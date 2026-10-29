@@ -1,6 +1,6 @@
 //! A metadata-free view of native FLAC for the playback demuxer.
 //!
-//! Playback needs STREAMINFO and audio, not artwork or textual metadata. The
+//! Playback needs STREAMINFO, declared speakers and audio, not artwork or ordinary text. The
 //! pinned demuxer's metadata readers can allocate from nested lengths before
 //! checking the containing block. Skip those bodies on the original descriptor
 //! and expose only a fixed-size synthetic header followed by untouched audio.
@@ -15,6 +15,12 @@ use symphonia::core::probe::{Instantiate, Probe, QueryDescriptor};
 use symphonia_bundle_flac::FlacReader;
 
 use super::DecodeError;
+use super::flac_layout;
+use symphonia::core::{
+    audio::Channels,
+    formats::{Cue, Packet, SeekMode, SeekTo, SeekedTo, Track},
+    meta::Metadata,
+};
 
 const PREFIX_BYTES: usize = 42;
 // Bound even zero-length blocks so hostile metadata cannot monopolize a
@@ -62,13 +68,28 @@ impl FlacAudioSource {
                     if !native_container && &marker != b"OggS" {
                         return Ok(None);
                     }
-                    let format = match instantiate(source, &FormatOptions::default()) {
+                    let mut format = match instantiate(source, &FormatOptions::default()) {
                         Ok(format) => format,
                         // A selected native marker must never fall through to an
                         // ordinary decoder after its protected source was refused.
                         Err(error) if native_container => return Err(decode_error(error)),
                         Err(_) => return Ok(None),
                     };
+                    if format.tracks().len() == 1
+                        && format.tracks()[0].codec_params.codec
+                            == symphonia::core::codecs::CODEC_TYPE_FLAC
+                    {
+                        let mut params =
+                            super::flac_native::parameters(&format.tracks()[0].codec_params)
+                                .map_err(decode_error)?;
+                        flac_layout::apply_metadata(&mut *format, &mut params)?;
+                        let mut tracks = format.tracks().to_vec();
+                        tracks[0].codec_params = params;
+                        format = Box::new(MappedFlac {
+                            inner: format,
+                            tracks,
+                        });
+                    }
                     return Ok(Some(FlacProbe {
                         format,
                         native_container,
@@ -101,13 +122,13 @@ impl FlacAudioSource {
     }
 }
 
-/// A seekable STREAMINFO-only native FLAC view followed by original audio bytes.
+/// A seekable native FLAC view retaining STREAMINFO and qualified speaker roles.
 ///
-/// Optional metadata is skipped without parsing or allocating its bodies. The
+/// Optional metadata is skipped without allocating its bodies; only a bounded technical speaker mask is retained. The
 /// opened source is never modified, and reads retain its captured length.
 pub struct FlacAudioSource {
     source: Box<dyn MediaSource>,
-    prefix: [u8; PREFIX_BYTES],
+    prefix: Vec<u8>,
     audio_offset: u64,
     length: u64,
     position: u64,
@@ -118,8 +139,8 @@ impl FlacAudioSource {
     ///
     /// A leading ID3v2 block, including its optional footer, is skipped from its
     /// fixed-size header. `None` means its following bytes are not native FLAC.
-    /// The resulting virtual file consists of `fLaC`, one final STREAMINFO
-    /// block and original audio; it never changes the actual file or metadata.
+    /// The virtual file retains `fLaC`, STREAMINFO, an optional bounded technical
+    /// speaker-mask comment and original audio; the actual file stays unchanged.
     pub fn new(mut file: File) -> Result<Option<Self>, DecodeError> {
         let metadata = file.metadata().map_err(decode_error)?;
         if !metadata.is_file() {
@@ -152,7 +173,8 @@ impl FlacAudioSource {
             return Ok(None);
         }
 
-        let mut prefix = [0; PREFIX_BYTES];
+        let mut prefix = vec![0; PREFIX_BYTES];
+        let mut channel_mask = None;
         prefix[..8].copy_from_slice(b"fLaC\x80\0\0\x22");
         let mut offset = start
             .checked_add(4)
@@ -189,6 +211,20 @@ impl FlacAudioSource {
             } else if kind == 0 {
                 return Err(decode_error("FLAC has duplicate STREAMINFO metadata"));
             }
+            if kind == 4 {
+                let parsed = match flac_layout::comment(&mut *source, block_end) {
+                    Ok(mask) => mask,
+                    // Preserve metadata-free playback of opaque, unused textual bodies.
+                    Err(flac_layout::CommentError::Opaque) => None,
+                    Err(e) => return Err(decode_error(e)),
+                };
+                if let Some(mask) = parsed {
+                    if channel_mask.is_some_and(|m| m != mask) {
+                        return Err(decode_error("conflicting FLAC channel masks"));
+                    }
+                    channel_mask = Some(mask);
+                }
+            }
             if kind == 127 {
                 return Err(decode_error("FLAC has forbidden metadata type 127"));
             }
@@ -198,7 +234,16 @@ impl FlacAudioSource {
             }
         }
         source.seek(SeekFrom::Start(offset)).map_err(decode_error)?;
-        let length = (PREFIX_BYTES as u64)
+        if let Some(mask) = channel_mask {
+            let count = ((prefix[20] >> 1) & 7) as usize + 1;
+            if Channels::from_bits(mask).is_none_or(|m| m.count() != count || mask == 0) {
+                return Err(decode_error(
+                    "FLAC speaker mask does not identify every source channel",
+                ));
+            }
+            flac_layout::append(&mut prefix, mask);
+        }
+        let length = (prefix.len() as u64)
             .checked_add(file_length - offset)
             .ok_or_else(|| decode_error("FLAC virtual source length is unrepresentable"))?;
         Ok(Some(Self {
@@ -216,9 +261,9 @@ impl Read for FlacAudioSource {
         if buffer.is_empty() || self.position >= self.length {
             return Ok(0);
         }
-        if self.position < PREFIX_BYTES as u64 {
+        if self.position < self.prefix.len() as u64 {
             let start = self.position as usize;
-            let count = buffer.len().min(PREFIX_BYTES - start);
+            let count = buffer.len().min(self.prefix.len() - start);
             buffer[..count].copy_from_slice(&self.prefix[start..start + count]);
             self.position += count as u64;
             return Ok(count);
@@ -241,7 +286,7 @@ impl Seek for FlacAudioSource {
         let requested = u64::try_from(requested).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidInput, "invalid FLAC virtual seek")
         })?;
-        let audio_position = requested.saturating_sub(PREFIX_BYTES as u64);
+        let audio_position = requested.saturating_sub(self.prefix.len() as u64);
         let original = self
             .audio_offset
             .checked_add(audio_position)
@@ -427,4 +472,32 @@ fn flac_reader(
 
 fn decode_error(error: impl std::fmt::Display) -> DecodeError {
     DecodeError(error.to_string())
+}
+
+struct MappedFlac {
+    inner: Box<dyn FormatReader>,
+    tracks: Vec<Track>,
+}
+impl FormatReader for MappedFlac {
+    fn try_new(_: MediaSourceStream, _: &FormatOptions) -> Result<Self, SymError> {
+        Err(SymError::Unsupported("use the protected FLAC probe"))
+    }
+    fn cues(&self) -> &[Cue] {
+        self.inner.cues()
+    }
+    fn metadata(&mut self) -> Metadata<'_> {
+        self.inner.metadata()
+    }
+    fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+    fn seek(&mut self, mode: SeekMode, to: SeekTo) -> Result<SeekedTo, SymError> {
+        self.inner.seek(mode, to)
+    }
+    fn into_inner(self: Box<Self>) -> MediaSourceStream {
+        self.inner.into_inner()
+    }
+    fn next_packet(&mut self) -> Result<Packet, SymError> {
+        self.inner.next_packet()
+    }
 }

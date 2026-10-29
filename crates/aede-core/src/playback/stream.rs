@@ -83,7 +83,15 @@ pub struct PcmTrack {
 impl PcmTrack {
     /// Open a local audio file without decoding it in full.
     pub fn open(path: &Path) -> Result<Self, decoder::Error> {
-        Self::from_decoder(FileDecoder::open(path)?)
+        Self::open_selected(path, None)
+    }
+
+    /// Open a checked source selection within an image.
+    pub fn open_selected(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+    ) -> Result<Self, decoder::Error> {
+        Self::from_decoder(FileDecoder::open_selected(path, selection)?)
     }
 
     /// Native-only progressive decode for cooperative background extraction, without a child process.
@@ -114,7 +122,28 @@ impl PcmTrack {
     /// Prepare stereo output for known multichannel material. Mono and
     /// stereo keep their original samples and channel positions.
     pub fn open_stereo(path: &Path) -> Result<Self, Box<dyn Error>> {
-        let mut track = Self::open(path)?;
+        Self::open_selected_stereo(path, None)
+    }
+    /// Prepare one catalogue track, keeping source boundaries before downmix.
+    pub fn open_selected_stereo(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::open_selected_stereo_with_options(
+            path,
+            selection,
+            aede_audio::decode::DecodeOptions::default(),
+        )
+    }
+    /// Prepare stereo listening PCM with an explicit native layout policy.
+    pub fn open_selected_stereo_with_options(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+        options: aede_audio::decode::DecodeOptions,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut track = Self::from_decoder(FileDecoder::open_selected_with_options(
+            path, selection, options,
+        )?)?;
         if track.format.channels() > 2 {
             let downmix = StereoDownmixer::new(track.format.layout())?;
             track.format = PcmStreamFormat::new(track.format.sample_rate(), 2)?;

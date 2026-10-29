@@ -61,6 +61,10 @@ pub fn play(args: &Args) -> Res {
         return output::list_devices();
     }
     let policy = args.playback_policy()?;
+    let ramp_ms = args.ramp_ms()?;
+    let decoding = aede_audio::decode::DecodeOptions {
+        assume_alac_layout: args.assume_alac_layout()?,
+    };
     let options = args.playback_options()?;
     let dsd_output = args.dsd_output()?;
     if dsd_output == DsdOutput::Dop {
@@ -99,6 +103,7 @@ pub fn play(args: &Args) -> Res {
     } else {
         Some(LocalOutput::new(output::NativeSelection {
             device: args.playback_device()?.map(str::to_owned),
+            ramp_ms,
             strict: policy == PlaybackPolicy::BitPerfect,
             without_effects: policy == PlaybackPolicy::WithoutEffects,
         })?)
@@ -114,14 +119,17 @@ pub fn play(args: &Args) -> Res {
     let selection = resolve(&raw, catalog.as_ref(), Some(args))?;
     let normalization_mode = selection.normalization_mode(requested_normalization);
     let paths = selection.paths;
-    let mut order = PlaybackOrder::new(&paths, catalog.as_ref(), &options)?;
+    let mut order =
+        PlaybackOrder::new_selected(&paths, &selection.selections, catalog.as_ref(), &options)?;
     let mut normalization = ReadyNormalization::new(
         &paths,
         selection.is_album,
         catalog.as_ref(),
         &data_dir(args),
         normalization_mode,
-    )?;
+    )?
+    .with_selections(&selection.selections)?
+    .with_decode_options(decoding)?;
     let controls = Controls::start()?;
     if controls.is_some() {
         println!(
@@ -136,9 +144,10 @@ pub fn play(args: &Args) -> Res {
     let history_worker = std::thread::spawn(move || -> Result<(), String> {
         for item in history_receive {
             match item {
-                PlaybackRecord::History(item) => record_play(
+                PlaybackRecord::History(item) => record_play_selected(
                     &history_args,
                     &item.path,
+                    item.selection,
                     item.started,
                     item.played_ms,
                     item.completed,
@@ -177,6 +186,7 @@ pub fn play(args: &Args) -> Res {
         {
             dop::play_selection(
                 &paths,
+                &selection.selections,
                 catalog.as_ref(),
                 controls.as_ref(),
                 &history_send,
@@ -226,22 +236,62 @@ fn tone_controls(args: &Args) -> Result<ToneControls, Box<dyn Error>> {
     Ok(args.playback_tone()?)
 }
 
+#[derive(Debug, Default)]
+struct CatalogPaths {
+    paths: Vec<PathBuf>,
+    selections: Vec<Option<aede_core::sacd::Selection>>,
+}
+impl From<Vec<PathBuf>> for CatalogPaths {
+    fn from(paths: Vec<PathBuf>) -> Self {
+        Self {
+            selections: vec![None; paths.len()],
+            paths,
+        }
+    }
+}
+impl std::ops::Deref for CatalogPaths {
+    type Target = [PathBuf];
+    fn deref(&self) -> &[PathBuf] {
+        &self.paths
+    }
+}
+impl PartialEq<Vec<PathBuf>> for CatalogPaths {
+    fn eq(&self, other: &Vec<PathBuf>) -> bool {
+        self.paths == *other
+    }
+}
+impl CatalogPaths {
+    fn push(&mut self, catalog: &Catalog, track: &aede_core::model::Track) -> Res {
+        let file = catalog
+            .file(track.file_id)
+            .ok_or("selected track has no audio file")?;
+        self.paths.push(PathBuf::from(&file.path));
+        self.selections.push(track.sacd);
+        Ok(())
+    }
+}
+
 struct PlaybackSelection {
     paths: Vec<PathBuf>,
+    selections: Vec<Option<aede_core::sacd::Selection>>,
     is_album: bool,
 }
 
 impl PlaybackSelection {
-    fn mixed(paths: Vec<PathBuf>) -> Self {
+    fn mixed(paths: impl Into<CatalogPaths>) -> Self {
+        let sources = paths.into();
         Self {
-            paths,
+            paths: sources.paths,
+            selections: sources.selections,
             is_album: false,
         }
     }
 
-    fn album(paths: Vec<PathBuf>) -> Self {
+    fn album(paths: impl Into<CatalogPaths>) -> Self {
+        let sources = paths.into();
         Self {
-            paths,
+            paths: sources.paths,
+            selections: sources.selections,
             is_album: true,
         }
     }
@@ -257,6 +307,7 @@ impl PlaybackSelection {
 
 struct HistoryItem {
     path: PathBuf,
+    selection: Option<aede_core::sacd::Selection>,
     started: u64,
     played_ms: u64,
     completed: bool,
@@ -558,7 +609,11 @@ pub(super) fn selected_paths(args: &Args) -> Result<Vec<PathBuf>, Box<dyn Error>
         );
     }
     let catalog = store::load(&store::catalog_path(&data_dir(args)))?;
-    Ok(resolve(&raw, catalog.as_ref(), Some(args))?.paths)
+    let selection = resolve(&raw, catalog.as_ref(), Some(args))?;
+    if selection.selections.iter().any(Option::is_some) {
+        return Err("network original transport cannot serve individual SACD tracks; use native PCM or DoP playback".into());
+    }
+    Ok(selection.paths)
 }
 
 fn resolve_selection(
@@ -672,7 +727,7 @@ fn collection_paths(
     args: &Args,
     catalog: &Catalog,
     name: &str,
-) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+) -> Result<CatalogPaths, Box<dyn Error>> {
     let data = super::user_data(args, catalog)?;
     let saved = data
         .collection(LOCAL_USER, name)
@@ -682,17 +737,10 @@ fn collection_paths(
     let context = query::Context::new(catalog, &data, LOCAL_USER).with_sources(&held);
     super::ensure_query_values(&parsed, &context)?;
     let ids = query::run(&parsed, &context);
-    let mut paths = Vec::with_capacity(ids.len());
+    let mut paths = CatalogPaths::default();
     for id in ids {
-        let Some(file) = catalog
-            .track(id)
-            .and_then(|track| catalog.file(track.file_id))
-        else {
-            return Err(
-                format!("collection \"{name}\" contains a track without an audio file").into(),
-            );
-        };
-        paths.push(PathBuf::from(&file.path));
+        let track = catalog.track(id).ok_or("collection track is missing")?;
+        paths.push(catalog, track)?;
     }
     if paths.is_empty() {
         return Err(format!("collection \"{name}\" has no tracks to play").into());
@@ -721,6 +769,39 @@ fn playing_labels(paths: &[PathBuf], catalog: Option<&Catalog>) -> Vec<String> {
         .collect()
 }
 
+fn playing_labels_selected(
+    paths: &[PathBuf],
+    selections: &[Option<aede_core::sacd::Selection>],
+    catalog: Option<&Catalog>,
+) -> Vec<String> {
+    let mut labels = playing_labels(paths, catalog);
+    if let Some(catalog) = catalog {
+        let tracks = catalog
+            .tracks
+            .iter()
+            .filter_map(|track| {
+                Some((
+                    (catalog.file(track.file_id)?.path.as_str(), track.sacd?),
+                    track,
+                ))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        for (index, path) in paths.iter().enumerate() {
+            if let Some(selection) = selections.get(index).copied().flatten()
+                && let Some(track) = path.to_str().and_then(|p| tracks.get(&(p, selection)))
+            {
+                let album = track
+                    .release_id
+                    .and_then(|id| catalog.release(id))
+                    .map_or("Unknown album", |r| r.title.as_str());
+                labels[index] = crate::ui::literal(&format!("{album} — {}", track.title))
+                    .replace(['\n', '\t'], " ");
+            }
+        }
+    }
+    labels
+}
+
 fn playing_label(path: &Path, album: Option<&str>) -> String {
     let album = album
         .filter(|title| !title.is_empty())
@@ -738,7 +819,7 @@ fn paths_for_artists(
     catalog: &Catalog,
     artists: &[&aede_core::model::Artist],
     raw: &str,
-) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+) -> Result<CatalogPaths, Box<dyn Error>> {
     if artists.len() > 1 {
         return Err(format!("\"{raw}\" matches several artists; use a fuller name").into());
     }
@@ -752,16 +833,18 @@ fn paths_for_artists(
 fn paths_for_tracks(
     catalog: &Catalog,
     tracks: &[&aede_core::model::Track],
-) -> Result<Vec<PathBuf>, Box<dyn Error>> {
-    let mut paths = tracks
-        .iter()
-        .filter_map(|track| {
-            catalog
-                .file(track.file_id)
-                .map(|file| PathBuf::from(&file.path))
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
+) -> Result<CatalogPaths, Box<dyn Error>> {
+    let mut entries = tracks.to_vec();
+    entries.sort_by_key(|track| {
+        (
+            catalog.file(track.file_id).map(|f| f.path.as_str()),
+            track.sacd.map(|s| (s.area, s.track)),
+        )
+    });
+    let mut paths = CatalogPaths::default();
+    for track in entries {
+        paths.push(catalog, track)?;
+    }
     if paths.is_empty() {
         return Err("matching tracks have no audio files".into());
     }
@@ -772,19 +855,14 @@ fn paths_for_releases(
     catalog: &Catalog,
     ids: Vec<Id>,
     name: &str,
-) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+) -> Result<CatalogPaths, Box<dyn Error>> {
     let ids = catalog.playback_release_order(ids);
-    let mut paths = Vec::new();
+    let mut paths = CatalogPaths::default();
     for id in ids {
         if let Some(release) = catalog.release(id) {
             for track_id in &release.track_ids {
-                if let Some(path) = catalog
-                    .track(*track_id)
-                    .and_then(|track| catalog.file(track.file_id))
-                    .map(|file| PathBuf::from(&file.path))
-                {
-                    paths.push(path);
-                }
+                let track = catalog.track(*track_id).ok_or("release track is missing")?;
+                paths.push(catalog, track)?;
             }
         }
     }
@@ -809,7 +887,19 @@ fn collect_audio(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Box<dyn 
     Ok(())
 }
 
+#[cfg(test)]
 fn record_play(args: &Args, path: &Path, started: u64, played_ms: u64, completed: bool) -> Res {
+    record_play_selected(args, path, None, started, played_ms, completed)
+}
+
+fn record_play_selected(
+    args: &Args,
+    path: &Path,
+    selection: Option<aede_core::sacd::Selection>,
+    started: u64,
+    played_ms: u64,
+    completed: bool,
+) -> Res {
     let key = path
         .to_str()
         .ok_or("audio history requires a UTF-8 source path")?;
@@ -819,7 +909,10 @@ fn record_play(args: &Args, path: &Path, started: u64, played_ms: u64, completed
     let mut data = user::load(&user_path)?.unwrap_or_default();
     data.record_play(Play {
         owner: LOCAL_USER.to_string(),
-        track: EntityRef::new(EntityKind::Track, key.to_owned()),
+        track: EntityRef::new(
+            EntityKind::Track,
+            selection.map_or_else(|| key.to_owned(), |s| s.key(key)),
+        ),
         at: started,
         ms_played: played_ms,
         completed,

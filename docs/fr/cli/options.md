@@ -68,6 +68,8 @@ Cette liste suit répartition et traitements actuels. Elle décrit la portée ac
 | Option | Commandes / portée |
 | --- | --- |
 | `--data` | Partagée (voir ci-dessus) |
+| `--ramp-ms N` | [play](play.md) |
+| `--assume-alac-layout` | [play](play.md) |
 | `--port N` | [serve](serve.md) |
 | `--replace` | [scan](scan.md), [copy](copy.md) |
 | `--remove` | [roots](roots.md), [relation](relation.md), [missing](missing.md), [collection](collection.md), [love](love.md), [rate](rate.md), [note](note.md), [tag](tag.md), [played](played.md), [history](history.md) |

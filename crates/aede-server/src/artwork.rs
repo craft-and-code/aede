@@ -150,6 +150,7 @@ fn select(catalog: &Catalog, data_dir: &Path, parameters: &Parameters) -> Result
         }
         (EntityKind::Track, "spectrum") => catalog
             .track(id)
+            .filter(|track| track.sacd.is_none())
             .and_then(|track| catalog.file(track.file_id))
             .and_then(|file| {
                 let audio = PathBuf::from(&file.path);

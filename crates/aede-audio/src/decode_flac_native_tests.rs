@@ -104,3 +104,66 @@ fn reference_flac_packets_must_contain_exactly_one_complete_frame() {
     }
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
+
+fn with_channel_fields(fields: &[&str]) -> Vec<u8> {
+    let bytes = include_bytes!("../tests/fixtures/format-parity/stereo32.flac");
+    let mut out = bytes.to_vec();
+    let mut at = 4;
+    loop {
+        let length = u32::from_be_bytes([0, out[at + 1], out[at + 2], out[at + 3]]) as usize;
+        let last = out[at] & 0x80 != 0;
+        out[at] &= 0x7f;
+        at += 4 + length;
+        if last {
+            break;
+        }
+    }
+    let mut body = Vec::new();
+    body.extend(0u32.to_le_bytes());
+    body.extend((fields.len() as u32).to_le_bytes());
+    for field in fields {
+        body.extend((field.len() as u32).to_le_bytes());
+        body.extend(field.as_bytes());
+    }
+    let mut block = vec![0x84];
+    block.extend(&(body.len() as u32).to_be_bytes()[1..]);
+    block.extend(body);
+    out.splice(at..at, block);
+    out
+}
+#[test]
+fn flac_declared_speakers_survive_protected_probing_prefixes_and_codec_initialization() {
+    for prefix in [
+        vec![],
+        b"unrelated prefix".to_vec(),
+        b"ID3\x04\0\0\0\0\0\0".to_vec(),
+    ] {
+        let mut bytes = prefix;
+        bytes.extend(with_channel_fields(&[
+            "waveformatextensible_channel_mask=0X000C",
+        ]));
+        let file = crate::test_support::Wave::new(&[], 1);
+        std::fs::write(&file.0, &bytes).unwrap();
+        let mut decoder = crate::decode::PcmStreamDecoder::open(&file.0).unwrap();
+        assert_eq!(decoder.channel_mask, Some(0xc));
+        let mut count = 0;
+        while let Some(chunk) = decoder.next_chunk().unwrap() {
+            count += chunk.len();
+        }
+        assert_eq!(count, 1031 * 2);
+        assert_eq!(std::fs::read(&file.0).unwrap(), bytes);
+    }
+    for fields in [
+        vec!["WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x0"],
+        vec!["WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x1"],
+        vec![
+            "WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0xc",
+            "WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x3",
+        ],
+        vec!["WAVEFORMATEXTENSIBLE_CHANNEL_MASK=€1"],
+    ] {
+        let file = crate::test_support::Wave::new(&[], 1);
+        std::fs::write(&file.0, with_channel_fields(&fields)).unwrap();
+        assert!(crate::decode::PcmStreamDecoder::open(&file.0).is_err());
+    }
+}
