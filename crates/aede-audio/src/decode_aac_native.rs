@@ -14,6 +14,7 @@ pub(super) struct NativeDecoder {
     decoder: AacDecoder,
     output: AudioBuffer<f32>,
     failed: bool,
+    front_wide: bool,
 }
 fn construct(params: &CodecParameters) -> Result<AacDecoder> {
     if let Some(bytes) = params.extra_data.as_deref() {
@@ -51,11 +52,20 @@ impl Decoder for NativeDecoder {
             .sample_rate
             .ok_or(Error::DecodeError("missing AAC rate"))?;
         let decoder = construct(&params)?;
+        let front_wide = if let Some(data) = params.extra_data.as_deref() {
+            rusty_aac::config::parse(data)
+                .map_err(|_| Error::DecodeError("invalid AAC channel configuration"))?
+                .channel_config
+                == 7
+        } else {
+            channels.bits() == 0xff // Preserve a headerless caller's explicitly selected roles.
+        };
         Ok(Self {
             params,
             decoder,
             output: AudioBuffer::new(1, SignalSpec::new(rate, channels)),
             failed: false,
+            front_wide,
         })
     }
     fn supported_codecs() -> &'static [CodecDescriptor] {
@@ -106,8 +116,15 @@ impl Decoder for NativeDecoder {
         }
         self.output.render_reserved(Some(frames));
         for (index, frame) in decoded.samples.chunks_exact(channels).enumerate() {
-            for (channel, value) in frame.iter().enumerate() {
-                self.output.chan_mut(channel)[index] = *value;
+            for channel in 0..channels {
+                // rusty_aac follows FFmpeg's non-strict 7.1 compatibility order.
+                // Indexed configuration 7 instead names the front-wide pair.
+                let source = if self.front_wide {
+                    [6, 7, 2, 3, 4, 5, 0, 1][channel]
+                } else {
+                    channel
+                };
+                self.output.chan_mut(channel)[index] = frame[source];
             }
         }
         Ok(self.output.as_audio_buffer_ref())

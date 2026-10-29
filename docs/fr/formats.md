@@ -19,6 +19,7 @@ Les lecteurs principaux prennent en charge :
 | Ogg | Vorbis, Opus | Vorbis Comment | Position des granules |
 | WAV | PCM | `LIST/INFO`, bloc `id3 ` | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, bloc `ID3 ` | `COMM` |
+| Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio | Titre du segment, tags Matroska | Horloge source / durée du conteneur |
 
 Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`.
 
@@ -33,7 +34,7 @@ Les autres formats reconnus passent par `lofty` lorsqu’aucun lecteur principal
 
 Extensions : `.aac`, `.ape`, `.wv`, `.mpc`, `.mp+`, `.mpp`.
 
-Le caractère sans perte d’un WavPack suit les propriétés déclarées du flux sélectionné, y compris les flux hybrides avec perte. Ces derniers n’affichent pas de profondeur PCM sans perte ; cela n’ajoute pas la gestion des fichiers de correction `.wvc`. Pour les formats secondaires, le tag principal (par exemple APEv2 dans WavPack) précède les variantes historiques comme ID3v1, dont les valeurs distinctes restent disponibles. Relire les métadonnées avec `scan --full` applique ces règles aux entrées déjà en cache.
+Le caractère sans perte d’un WavPack suit les propriétés déclarées du flux sélectionné, y compris les flux hybrides avec perte. Ces derniers n’affichent pas de profondeur PCM sans perte ; le lecteur partagé accepte aussi une paire `.wv`/`.wvc` sélectionnée explicitement. L’ouverture d’une source unique dans le catalogue ne découvre pas automatiquement les fichiers de correction. Pour les formats secondaires, le tag principal (par exemple APEv2 dans WavPack) précède les variantes historiques comme ID3v1, dont les valeurs distinctes restent disponibles. Relire les métadonnées avec `scan --full` applique ces règles aux entrées déjà en cache.
 
 Un WavPack flottant conserve son codec connu et son caractère sans perte, mais sa précision PCM reste inconnue car les propriétés partagées ne décrivent pas cette représentation. Le contrôle de représentation PCM examine au plus 64 en-têtes de blocs WavPack pour identifier le premier bloc audio ; une représentation non résolue laisse aussi la précision inconnue. La conversion en FLAC/WAV est alors refusée avant encodage. La copie à l’identique et une conversion explicite avec perte restent possibles ; cela n’ajoute pas la conversion des WavPack flottants.
 
@@ -66,6 +67,14 @@ La recherche de durée Ogg suit les limites des pages complètes. Dans la fenêt
 `lofty` lit les formats secondaires. La bibliothèque Rust FlacCompagnon fournit l’analyse en processus. L’utilisateur n’installe pas l’exécutable FlacCompagnon séparé pour `aede analyze`.
 
 Le lecteur progressif possède des chemins natifs testés pour FLAC, WAV PCM, MP3 LAME et Vorbis natif. AAC et ALAC essaient d’abord le lecteur natif partagé. La source candidate non publiée ajoute Opus mono/stéréo natif ; les profils Opus et AAC/ALAC hors de ses capacités conservent un décodage FFmpeg facultatif. Cela ne promet pas un chemin de lecture pour tous les autres formats catalogués. La [matrice globale des formats](../design/audio-format-matrix.md), en anglais, distingue les sources candidates locales, les profils natifs et les décodeurs de compatibilité des trois applications. [play](cli/play.md) détaille sélections et erreurs.
+
+La lecture WAV native exige des positions de haut-parleurs explicites au-delà
+de la stéréo et refuse les masques incohérents ou réservés. Le B-format
+ambisonique exige un décodage spatial et est refusé par ce chemin de lecture.
+L’identité flottante AIFF-C doit correspondre à la précision déclarée. Les
+configurations AAC indexées 7, 11, 12 et 14 sont couvertes, avec l’ordre avant
+large normalisé pour la configuration 7. Le PCM Matroska conserve sa véritable
+représentation non signée, signée ou flottante.
 
 CPAL fournit une sortie native si compilation/système/périphérique le permettent ; sinon ffplay. Les archives Linux musl utilisent ffplay ; une compilation GNU Linux peut utiliser ALSA. FFmpeg intervient aussi dans `copy --compress` et certains chemins de spectrogramme/décodage. Les empreintes exigent `fpcalc` ou un FFmpeg contenant Chromaprint, non garanti dans une installation ordinaire.
 

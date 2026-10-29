@@ -270,3 +270,55 @@ fn adts_id3_metadata_and_mpeg2_keep_the_independent_lc_pcm() {
         assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
     }
 }
+#[test]
+fn indexed_surround_aac_preserves_normative_speaker_roles_and_pcm() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity");
+    for (name, channels, mask) in [
+        ("wide-aac.mka", 8, 0xff),
+        ("back61-aac.m4a", 7, 0x13f),
+        ("surround71-aac.m4a", 8, 0x63f),
+        ("height-aac.m4a", 8, 0x503f),
+    ] {
+        let path = root.join(name);
+        let original = std::fs::read(&path).unwrap();
+        let reference = std::fs::read(root.join(format!("{name}.f32"))).unwrap();
+        let mut decoder = PcmStreamDecoder::open(&path).unwrap();
+        assert_eq!(decoder.channel_mask, Some(mask), "{name}");
+        assert_eq!((decoder.channels, decoder.sample_rate), (channels, 48000));
+        let mut actual = Vec::new();
+        while let Some(chunk) = decoder.next_chunk().unwrap() {
+            actual.extend(chunk);
+        }
+        assert_eq!(actual.len() * 4, reference.len());
+        let expected: Vec<_> = reference
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        for channel in 0..channels {
+            let maximum = actual
+                .chunks_exact(channels)
+                .zip(expected.chunks_exact(channels))
+                .map(|(a, b)| (a[channel] - b[channel]).abs())
+                .fold(0.0_f32, f32::max);
+            let closest = (0..channels)
+                .min_by(|&a, &b| {
+                    let error = |other| {
+                        actual
+                            .chunks_exact(channels)
+                            .zip(expected.chunks_exact(channels))
+                            .map(|(a, b)| f64::from(a[channel] - b[other]).powi(2))
+                            .sum::<f64>()
+                    };
+                    error(a).total_cmp(&error(b))
+                })
+                .unwrap();
+            assert!(
+                maximum < 0.000002,
+                "{name}, channel {channel}: maximum {maximum}, closest reference channel {closest}"
+            );
+        }
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+}

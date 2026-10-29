@@ -75,7 +75,7 @@ Keep existing original fixtures and generators; extend them rather than adding r
 | --- | --- | --- |
 | FLAC/WAV/Vorbis/MPEG | Original-integer CRC/MD5 and playback tests plus correlated FLAC32 and six-channel PCM integer/float references | Additional compressed WAV/AIFC codecs and native-platform/hardware acceptance |
 | ALAC | Original mono/stereo and Apple 3–8-channel PCM16; six-channel PCM24 with explicit Apple layout | Additional depths/rates/CAF/legacy cookies; explicit contradictions remain refused |
-| AAC | Original LC MP4 edit/seek/cancellation coverage plus six-channel LC and independent HE-AAC v1/v2 stereo | PCE/height layouts, implicit format changes, independently encoded 960-frame streams, other timing conventions and platforms |
+| AAC | Original LC MP4 edit/seek/cancellation coverage, six-channel LC, indexed 7/11/12/14 surround (including front-wide and height), independent HE-AAC v1/v2 stereo | PCE/other height layouts, implicit format changes, independently encoded 960-frame streams, other timing conventions and platforms |
 | Opus | Complete original 1–8-channel families zero/one and WebM timing references | Chained/unknown-length streams, other mappings and physical/device acceptance |
 | APE | Historical 3.80–3.98 and modern PCM16 references; six-channel PCM24/32/float and stereo big-endian wrapper | Pre-3.80, unrepresented source layouts, broader historical compression/precision corpus and native platforms |
 | WavPack/Musepack | Integer/float/hybrid, non-default float exponent, six-channel channel groups and explicit correction pair; independent SV7/SV8 | Automatic companion selection with complete cache identities, WavPack DSD, large-file Musepack backend and platforms |

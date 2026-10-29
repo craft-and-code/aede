@@ -62,7 +62,11 @@ pub fn read_aac_configuration(data: &[u8]) -> Option<AacConfiguration> {
         (4, 4) => 0x107,
         (5, 5) => 0x37,
         (6, 6) => 0x3f,
-        (7, 8) => 0x63f,
+        // Configuration 7 names front-wide speakers, not side surrounds.
+        (7, 8) => 0xff,
+        (11, 7) => 0x13f,
+        (12, 8) => 0x63f,
+        (14, 8) => 0x503f,
         _ => return None,
     };
     let frames = (config.frame_length as u64)

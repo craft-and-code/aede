@@ -71,6 +71,14 @@ fn pcm_stride(file: &mut File, size: u64) -> Result<Option<u64>, DecodeError> {
         1 | 3 => true,
         0xfffe if size >= 40 => {
             file.read_exact(&mut fmt[16..]).map_err(|_| invalid())?;
+            if matches!(&fmt[24..28], [1, 0, 0, 0] | [3, 0, 0, 0])
+                && fmt[28..40] == [0x21, 7, 0xd3, 0x11, 0x86, 0x44, 0xc8, 0xc1, 0xca, 0, 0, 0]
+            {
+                // B-format coefficients need a spatial decoder, not speaker masks.
+                return Err(DecodeError(
+                    "Ambisonic WAVE requires spatial decoding".into(),
+                ));
+            }
             matches!(&fmt[24..28], [1, 0, 0, 0] | [3, 0, 0, 0])
                 && fmt[28..40] == [0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71]
         }
@@ -80,6 +88,17 @@ fn pcm_stride(file: &mut File, size: u64) -> Result<Option<u64>, DecodeError> {
         return Ok(None);
     }
     let channels = u64::from(u16::from_le_bytes([fmt[2], fmt[3]]));
+    let mask = u32::from_le_bytes([fmt[20], fmt[21], fmt[22], fmt[23]]);
+    if channels > 2 && mask == 0 {
+        return Err(DecodeError(
+            "multichannel WAVE PCM requires explicit speaker positions".into(),
+        ));
+    }
+    if mask != 0 && (u64::from(mask.count_ones()) != channels || mask & !0x3ffff != 0) {
+        return Err(DecodeError(
+            "WAVE speaker mask disagrees with its channel count or named positions".into(),
+        ));
+    }
     let bits = u64::from(u16::from_le_bytes([fmt[14], fmt[15]]));
     let stride = channels * bits.div_ceil(8);
     if stride == 0 || stride != u64::from(u16::from_le_bytes([fmt[12], fmt[13]])) {

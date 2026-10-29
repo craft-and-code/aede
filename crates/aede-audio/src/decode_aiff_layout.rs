@@ -70,6 +70,11 @@ fn inspect_inner(file: &mut File) -> Result<Option<Channels>, DecodeError> {
                     }
                     file.read_exact(&mut codec).map_err(|_| invalid())?;
                 }
+                if (codec == *b"fl32" && bits != 32) || (codec == *b"fl64" && bits != 64) {
+                    return Err(DecodeError(
+                        "AIFC float identity disagrees with sample precision".into(),
+                    ));
+                }
                 let width = match &codec {
                     b"NONE" | b"none" | b"sowt" | b"SOWT" | b"twos" | b"TWOS" => {
                         Some(bits.div_ceil(8))

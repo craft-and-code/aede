@@ -56,7 +56,7 @@ mod probe_file_impl;
 mod riff;
 pub use probe_file_impl::{ProbedFile, probe_file};
 
-/// Resolve codec-defined FLAC, ALAC, AAC and Vorbis properties.
+/// Resolve codec-defined FLAC, ALAC, AAC, Vorbis and PCM properties.
 /// Container hints may omit or misstate channels and clocks. FLAC uses its
 /// STREAMINFO sample count/timebase; other codecs retain container timing.
 /// Source bytes and codec configuration remain unchanged.
@@ -68,6 +68,23 @@ pub fn codec_parameters(
     let parameters = flac_native::parameters(parameters)?;
     let parameters = alac::parameters(&parameters)?;
     let mut parameters = aac_config::parameters(&parameters)?;
+    {
+        use symphonia::core::{codecs::*, sample::SampleFormat as F};
+        // Container bit depth alone cannot distinguish unsigned PCM or floats.
+        parameters.sample_format = match parameters.codec {
+            CODEC_TYPE_PCM_U8 => Some(F::U8),
+            CODEC_TYPE_PCM_U16LE | CODEC_TYPE_PCM_U16BE => Some(F::U16),
+            CODEC_TYPE_PCM_U24LE | CODEC_TYPE_PCM_U24BE => Some(F::U24),
+            CODEC_TYPE_PCM_U32LE | CODEC_TYPE_PCM_U32BE => Some(F::U32),
+            CODEC_TYPE_PCM_S8 => Some(F::S8),
+            CODEC_TYPE_PCM_S16LE | CODEC_TYPE_PCM_S16BE => Some(F::S16),
+            CODEC_TYPE_PCM_S24LE | CODEC_TYPE_PCM_S24BE => Some(F::S24),
+            CODEC_TYPE_PCM_S32LE | CODEC_TYPE_PCM_S32BE => Some(F::S32),
+            CODEC_TYPE_PCM_F32LE | CODEC_TYPE_PCM_F32BE => Some(F::F32),
+            CODEC_TYPE_PCM_F64LE | CODEC_TYPE_PCM_F64BE => Some(F::F64),
+            _ => parameters.sample_format,
+        };
+    }
     if parameters.codec == symphonia::core::codecs::CODEC_TYPE_VORBIS {
         // Xiph's mapping-zero roles come from the identification header. A
         // Matroska channel count alone can otherwise mislabel centre as LFE.

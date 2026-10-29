@@ -671,3 +671,120 @@ fn riff_chunk_extents_and_odd_padding_are_checked_before_pcm() {
     assert!(PcmStreamDecoder::open(source.path()).is_err());
     assert_eq!(fs::read(source.path()).unwrap(), partial);
 }
+#[test]
+fn wave_pcm_speaker_masks_are_not_repaired_or_invented_from_channel_count() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity/float32.wav");
+    let original = fs::read(path).unwrap();
+    let fmt = original.windows(4).position(|b| b == b"fmt ").unwrap() + 8;
+    assert_eq!(&original[fmt..fmt + 2], &[0xfe, 0xff]);
+    for mask in [0u32, 7, 0x7f, 0x8000001f] {
+        let mut bytes = original.clone();
+        bytes[fmt + 20..fmt + 24].copy_from_slice(&mask.to_le_bytes());
+        let source = Source::new(&bytes);
+        assert!(PcmStreamDecoder::open(source.path()).is_err(), "{mask:x}");
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+    }
+    for tag in [1_u16, 3] {
+        let mut bytes = original.clone();
+        bytes[fmt..fmt + 2].copy_from_slice(&tag.to_le_bytes());
+        let source = Source::new(&bytes);
+        assert!(PcmStreamDecoder::open(source.path()).is_err());
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+    }
+    let mut bytes = original;
+    bytes[fmt + 20..fmt + 24].copy_from_slice(&0x60f_u32.to_le_bytes());
+    let source = Source::new(&bytes);
+    let mut decoder = PcmStreamDecoder::open(source.path()).unwrap();
+    assert_eq!(decoder.channel_mask, Some(0x60f));
+    let mut samples = 0;
+    while let Some(chunk) = decoder.next_chunk().unwrap() {
+        samples += chunk.len();
+    }
+    assert_eq!(samples, 10001 * 6);
+    assert_eq!(fs::read(source.path()).unwrap(), bytes);
+}
+
+#[test]
+fn aifc_float_identity_and_declared_precision_cannot_select_different_widths() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity");
+    for (name, precision) in [("float32.aifc", 64_u16), ("float64.aifc", 32_u16)] {
+        let mut bytes = fs::read(root.join(name)).unwrap();
+        let comm = bytes.windows(4).position(|b| b == b"COMM").unwrap() + 8;
+        bytes[comm + 6..comm + 8].copy_from_slice(&precision.to_be_bytes());
+        let source = Source::new(&bytes);
+        assert!(PcmStreamDecoder::open(source.path()).is_err(), "{name}");
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn matroska_raw_pcm_parameters_keep_the_encoded_numeric_representation() {
+    use symphonia::core::sample::SampleFormat;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity");
+    for (name, expected) in [
+        ("stereo-pcm8.mka", SampleFormat::U8),
+        ("stereo-float32.mka", SampleFormat::F32),
+        ("stereo-float64.mka", SampleFormat::F64),
+    ] {
+        let path = root.join(name);
+        let probed = probe_file(
+            File::open(&path).unwrap(),
+            &Hint::new(),
+            &FormatOptions {
+                enable_gapless: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            probed
+                .params
+                .sample_format
+                .as_ref()
+                .map(std::mem::discriminant),
+            Some(std::mem::discriminant(&expected)),
+            "{name}"
+        );
+        let reference = fs::read(root.join(format!("{name}.f32"))).unwrap();
+        let mut decoder = PcmStreamDecoder::open(&path).unwrap();
+        let mut actual = Vec::new();
+        while let Some(chunk) = decoder.next_chunk().unwrap() {
+            actual.extend(chunk);
+        }
+        assert_eq!(actual.len() * 4, reference.len());
+        for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+            assert!((a - f32::from_le_bytes(*b)).abs() < 0.00000012, "{name}");
+        }
+    }
+}
+#[test]
+fn ambisonic_wave_coefficients_cannot_be_published_as_named_speaker_pcm() {
+    let original = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity/float32.wav"),
+    )
+    .unwrap();
+    let fmt = original.windows(4).position(|b| b == b"fmt ").unwrap() + 8;
+    let data = original.windows(4).position(|b| b == b"data").unwrap() + 8;
+    let mut bytes = original[..data].to_vec();
+    bytes[fmt + 2..fmt + 4].copy_from_slice(&4_u16.to_le_bytes());
+    bytes[fmt + 8..fmt + 12].copy_from_slice(&(48000_u32 * 16).to_le_bytes());
+    bytes[fmt + 12..fmt + 14].copy_from_slice(&16_u16.to_le_bytes());
+    bytes[fmt + 20..fmt + 24].fill(0);
+    bytes[fmt + 24..fmt + 40].copy_from_slice(&[
+        3, 0, 0, 0, 0x21, 7, 0xd3, 0x11, 0x86, 0x44, 0xc8, 0xc1, 0xca, 0, 0, 0,
+    ]);
+    for frame in original[data..].as_chunks::<24>().0 {
+        bytes.extend(&frame[..16]);
+    }
+    let size = (bytes.len() - data) as u32;
+    bytes[data - 4..data].copy_from_slice(&size.to_le_bytes());
+    let size = (bytes.len() - 8) as u32;
+    bytes[4..8].copy_from_slice(&size.to_le_bytes());
+    for subtype in [1_u32, 3] {
+        bytes[fmt + 24..fmt + 28].copy_from_slice(&subtype.to_le_bytes());
+        let source = Source::new(&bytes);
+        assert!(PcmStreamDecoder::open(source.path()).is_err());
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+    }
+}

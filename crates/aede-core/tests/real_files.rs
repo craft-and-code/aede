@@ -248,3 +248,60 @@ fn a_truncated_foreign_file_does_not_panic() {
         let _ = std::fs::remove_file(temp);
     }
 }
+#[test]
+fn surround_aac_and_float_matroska_agree_across_catalogue_playback_and_analysis() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/format-parity");
+    for (name, channels, bits) in [
+        ("wide-aac.mka", 8, None),
+        ("back61-aac.m4a", 7, None),
+        ("surround71-aac.m4a", 8, None),
+        ("height-aac.m4a", 8, None),
+        ("stereo-float32.mka", 2, Some(32)),
+        ("stereo-float64.mka", 2, Some(64)),
+    ] {
+        let path = root.join(name);
+        let original = std::fs::read(&path).unwrap();
+        let reference = std::fs::read(root.join(format!("{name}.f32"))).unwrap();
+        let expected: Vec<_> = reference
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        let tags = tags::read(&path).unwrap();
+        assert_eq!(tags.properties.channels, Some(channels as u16), "{name}");
+        assert_eq!(tags.properties.sample_rate, Some(48000));
+        assert_eq!(tags.properties.bit_depth, bits);
+        assert!(tags.properties.duration_ms.unwrap().abs_diff(208) <= 1);
+        let mut decoder = aede_core::playback::decoder::FileDecoder::open_native(&path).unwrap();
+        let mut buffer = vec![0.0; 1024 * channels];
+        let mut playback = Vec::new();
+        loop {
+            let frames = decoder.read_frames(&mut buffer).unwrap();
+            if frames == 0 {
+                break;
+            }
+            playback.extend_from_slice(&buffer[..frames * channels]);
+        }
+        let mut analysis = Vec::new();
+        let (info, frames) = flaccompagnon_core::decode::visit_pcm(
+            &path,
+            &mut |chunk| {
+                analysis.extend_from_slice(chunk);
+                Ok(())
+            },
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(frames, 10001);
+        assert_eq!(info.channels, channels);
+        for actual in [playback, analysis] {
+            assert_eq!(actual.len(), expected.len(), "{name}");
+            for (a, b) in actual.iter().zip(&expected) {
+                assert!((a - b).abs() < 0.000002, "{name}");
+            }
+        }
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+}

@@ -61,6 +61,13 @@ The progressive player has native FLAC through 32 bits including correlated ster
 
 The shared Matroska reader refuses content compression/encryption and mid-track codec-state changes on the selected audio track. These declarations cannot be ignored safely. RIFF/WAVE extents, padding and complete PCM frames are checked before decoding. Exact PCM sample counts are checked through EOF; truncated WAV audio is an error, even when the container reader reports an ordinary end of input.
 
+Native WAVE playback requires explicit speaker positions above stereo and refuses
+inconsistent or reserved masks. Ambisonic B-format needs spatial decoding and
+is refused by this speaker path. AIFC float identity must agree with its declared
+precision. Qualified AAC includes indexed configurations 7, 11, 12 and 14, with
+normative front-wide order for configuration 7. Matroska PCM retains its actual
+unsigned, signed or floating representation.
+
 Qualified raw AAC/ADTS uses complete access-unit counts for catalogue duration,
 analysis and playback. LC MPEG-2/4 with one unprotected raw block per packet
 retains every coded sample, including encoder delay/padding; no original-length

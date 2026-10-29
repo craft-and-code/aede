@@ -121,6 +121,7 @@ with tempfile.TemporaryDirectory(prefix='aede-format-references-') as directory:
     assert (temp/'flac32-reference.s32le').read_bytes()==(out/'stereo32.s32le').read_bytes()
 run('python3', out/'generate_matroska.py', '--vorbis-encoder', args.vorbis_encoder)
 run('python3', out/'generate_adts.py')
+run('python3', out/'generate_channel_edges.py')
 manifest = {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(out.iterdir())
             if p.suffix not in ['.py','.md','.json'] and p.is_file()}
 (out/'sha256.json').write_text(json.dumps(manifest,indent=2,sort_keys=True)+'\n')

@@ -7,9 +7,9 @@ This unpublished source follow-up expands the shared `aede-audio` reader used by
 | Format | Current source behavior | Evidence / boundary |
 | --- | --- | --- |
 | FLAC | Static approved libFLAC 1.5.0; integer precision through 32 bits, including stereo correlation with a 33-bit side channel; original-integer MD5 remains before f32 conversion | Real explicitly signalled FLAC32 plus independent original PCM; existing CRC, MD5, seeking, multichannel and original-sample regressions. The pinned frame reader recognizes the standard 32-bit header code. Packet decoding requires exactly one complete frame, without ignored trailing bytes. |
-| WAV / AIFF / AIFC PCM | Integer and floating representations use the shared native reader | Six distinct channels at 48 kHz: 16/24/32-bit WAV/AIFF, little-endian AIFC, float32/64 WAV/AIFC. Unsupported compression and unspecified layouts are not reinterpreted as PCM. |
+| WAV / AIFF / AIFC PCM | Integer and floating representations use the shared native reader | Six distinct channels at 48 kHz: 16/24/32-bit WAV/AIFF, little-endian AIFC, float32/64 WAV/AIFC. WAVE masks must name exactly the declared channels; missing multichannel positions and Ambisonic coefficients are refused. AIFC float identity must agree with its declared precision. Unsupported compression and unspecified layouts are not reinterpreted as PCM. |
 | ALAC in M4A | Mono/stereo and explicitly declared Apple layouts through eight channels; unspecified multichannel roles and contradictory hints are refused | Existing 3–8-channel original PCM16 plus new six-channel PCM24. Apple specifies no speaker designation above stereo when the cookie omits `chan`; the owned PCM24 reference now declares its known layout explicitly. Cookie version, precision, packet budgets and MP4 timing remain checked. |
-| AAC | Approved scalar `rusty_aac` 1.1.0 replaces the LC-only codec; the shared edit adapter preserves priming and padding; raw ADTS uses an exact access-unit inventory | Independent LC six-channel and Apple AudioToolbox HE-AAC v1/v2 stereo, with exact output counts and bounded float error; existing long/short/high-rate LC seek and edit regressions remain. Raw LC MPEG-2/4 ADTS includes all coded samples, with leading ID3v2/trailing ID3v1 support. Protected ADTS CRC/multiple raw blocks, unknown PCE/height layouts, implicit format changes and ambiguous/complex edits remain explicit compatibility cases. 960-frame configuration is admitted, but is not claimed as independently encoded audio qualification. |
+| AAC | Approved scalar `rusty_aac` 1.1.0 replaces the LC-only codec; the shared edit adapter preserves priming and padding; raw ADTS uses an exact access-unit inventory | Independent LC six-channel, indexed configurations 7/11/12/14 and Apple AudioToolbox HE-AAC v1/v2 stereo, with exact output counts and bounded float error; existing long/short/high-rate LC seek and edit regressions remain. Configuration 7 preserves its normative front-wide order. Raw LC MPEG-2/4 ADTS includes all coded samples, with leading ID3v2/trailing ID3v1 support. Protected ADTS CRC/multiple raw blocks, unknown PCE/other height layouts, implicit format changes and ambiguous/complex edits remain explicit compatibility cases. 960-frame configuration is admitted, but is not claimed as independently encoded audio qualification. |
 | Monkey’s Audio | Existing current integer backend plus approved SDK for historical, multichannel, floating `MACF` and big-endian wrapper sources | Six-channel PCM24/32 and float32 match original independent PCM exactly; stereo AIFF/big-endian source and historical references remain. Above stereo the original WAV speaker mask is required. Complete codec frames pass CRC before bounded 4,096-frame output visits. |
 | WavPack | Integer/float/hybrid PCM, 1–8 channels with a source-established speaker mask; validated multiblock channel groups; explicitly selected correction pair | Six-channel PCM24 is exact both lossless and hybrid with `.wvc`. A selected invalid correction is an error. Ordinary single-source opening keeps the hybrid base; automatic companion lookup is deliberately absent because catalogue/cache identity currently names one original file. `PcmStreamDecoder::open_with_wavpack_correction` requires both selections and caller-owned identities. WavPack DSD is outside this PCM adapter. |
 | Musepack | Native SV7/SV8, known playable count and synthesis delay | Newly generated mppenc 1.16 SV7 plus existing mpcenc r475 SV8 independently checked against aligned FFmpeg PCM. The reference API still requires files below 2 GiB; allocation/count bounds are retained. |
@@ -192,3 +192,41 @@ timing, unknown-length FLAC truncation and CRC failure before later valid audio.
 The catalogue/analysis case also checks independent PCM, retained ID3 titles
 and metadata-independent bitrate. The local PCM admission revision advances;
 vendor patch manifests and encoded/reference hashes remain verified.
+
+### Channel and representation review — 2026-10-29
+
+Five initially failing regressions cover cases absent from the earlier corpus:
+
+- Indexed AAC configuration 7 was labelled ordinary 7.1 and its front/front-wide
+  pairs were interchanged by the backend's compatibility convention. The shared
+  inspector now exposes `0xff` and the adapter restores normative speaker order.
+  Real distinct-channel references also qualify configurations 11 (`0x13f`),
+  12 (`0x63f`) and 14 (`0x503f`). The oracle uses FFmpeg's strict decoder;
+  [its configuration-7 compatibility rule](https://github.com/FFmpeg/FFmpeg/blob/n9.0/libavcodec/aac/aacdec.c)
+  explains why the default decoder is unsuitable for this reference. Legacy
+  nonconforming configuration-7 encoders are not independently qualified.
+- WAVE's reader silently repaired a mask whose population differed from the
+  channel count, or invented multichannel speaker positions for a missing mask.
+  Native admission now requires complete named positions above stereo and
+  refuses reserved mask bits. Valid alternative layouts retain their own mask.
+  This uses [WAVEFORMATEXTENSIBLE's speaker assignments](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible);
+  a zero mask can describe unpositioned channels, but it does not establish
+  speaker roles for this native playback profile.
+- Ambisonic WAVE GUIDs previously selected ordinary PCM and inherited guessed
+  speakers. Both integer and floating B-format are now refused before decoding.
+  [The format author's specification, appendix A](https://www.rwdobson.com/Dobson-FileFormats-ICMC2000.pdf)
+  defines coefficients requiring spatial decoding, outside this speaker path.
+- Contradictory AIFC `fl32`/`fl64` and COMM sample precision could select a decoder
+  width different from the width checked against SSND. Native admission now
+  refuses the conflict; the existing independent float32/64 references still pass.
+- Matroska's bit-depth-only hints misreported unsigned eight-bit PCM as signed,
+  float32 as signed integer and float64 as unknown. Shared codec parameters now
+  derive the numeric representation from the actual PCM codec identity. Real
+  unsigned/float32/float64 references verify both properties and every sample.
+
+An additional integration control checks catalogue properties, native playback,
+linked analysis, exact frame counts and independent PCM for all four surround
+AAC cases and both floating Matroska cases. All six new encoded/reference pairs
+have retained hashes and an owned generator. These tests require no external
+decoder at runtime. The local PCM admission revision advances again so affected
+derived caches are recomputed; retained reports and human annotations remain.

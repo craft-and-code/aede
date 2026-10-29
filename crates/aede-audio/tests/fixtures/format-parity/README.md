@@ -58,3 +58,18 @@ FFmpeg PCM is verified byte-identical to the MPEG-4 reference before removing
 the temporary duplicate oracle. Tests also wrap owned copies in ID3v2/v1,
 check stable transport properties and refuse missing final payload bytes.
 The main generator runs this helper before writing the hash manifest.
+
+`generate_channel_edges.py` adds LC AAC indexed configurations 7, 11, 12 and 14
+at 48 kHz with 10,001 playable frames. Each input channel is a distinct sine at
+`521 + 307 * channel` Hz, amplitude 0.2; LFE (channel 3) instead uses 83 Hz so
+the encoder's LFE filter does not erase its identity. The declared layouts are
+7.1(wide), 6.1(back), 7.1 and 5.1.2(back). FFmpeg writes configuration 0/PCE for
+7.1(wide), so `wide-aac.mka` replaces only its initialization with indexed
+configuration 7 (`11 b8`); the front SCE/CPE/CPE, rear CPE and LFE access units
+remain unchanged. This does not qualify arbitrary PCE streams. Every AAC oracle
+uses FFmpeg 9.0.2 `-strict strict` to preserve normative front-wide order instead
+of its legacy configuration-7 compatibility convention. The other three cases
+retain their encoder-produced M4A configuration and edits. The same helper adds
+`stereo-float32.mka` and `stereo-float64.mka` from the existing owned stereo FLAC.
+Independent FFmpeg float decoding supplies all six `.f32` references. The main
+generator runs this helper before writing the hash manifest.
