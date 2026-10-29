@@ -70,11 +70,20 @@ pub struct AdtsProperties {
 }
 
 pub(super) fn inspect(file: &mut File) -> std::result::Result<Option<Layout>, DecodeError> {
-    inspect_reset(file).map_err(|e| DecodeError(e.to_string()))
+    inspect_reset(file, None).map_err(|e| DecodeError(e.to_string()))
+}
+
+pub(super) fn inspect_at(
+    file: &mut File,
+    start: u64,
+) -> std::result::Result<Option<Layout>, DecodeError> {
+    inspect_reset(file, Some(start)).map_err(|e| DecodeError(e.to_string()))
 }
 
 /// Count complete access units without constructing a codec. Unqualified
 /// profiles retain the caller's metadata-only path, without claiming admission.
+/// This catalogue inspector recognizes an ADTS start or contiguous leading ID3;
+/// it does not scan arbitrary byte prefixes like the native playback probe.
 pub fn read_adts_properties(
     file: &mut File,
 ) -> std::result::Result<Option<AdtsProperties>, DecodeError> {
@@ -85,7 +94,7 @@ pub fn read_adts_properties(
     {
         return Err(DecodeError("ADTS source is not a regular file".into()));
     }
-    match inspect_reset(file) {
+    match inspect_reset(file, None) {
         Ok(layout) => Ok(layout.map(|l| AdtsProperties {
             encoded_bytes: l.end - l.start,
             parameters: l.params,
@@ -94,14 +103,17 @@ pub fn read_adts_properties(
         Err(e) => Err(DecodeError(e.to_string())),
     }
 }
-fn inspect_reset(file: &mut File) -> Result<Option<Layout>> {
-    let result = inspect_inner(file);
+fn inspect_reset(file: &mut File, start: Option<u64>) -> Result<Option<Layout>> {
+    let result = inspect_inner(file, start);
     file.seek(SeekFrom::Start(0))?;
     result
 }
-fn inspect_inner(file: &mut File) -> Result<Option<Layout>> {
+fn inspect_inner(file: &mut File, start: Option<u64>) -> Result<Option<Layout>> {
     let length = file.metadata()?.len();
-    let start = super::source::leading_id3_end(file, length).map_err(|_| INVALID)?;
+    let start = match start {
+        Some(start) => start,
+        None => super::source::leading_id3_end(file, length).map_err(|_| INVALID)?,
+    };
     file.seek(SeekFrom::Start(start))?;
     let mut magic = [0; 2];
     match file.read_exact(&mut magic) {

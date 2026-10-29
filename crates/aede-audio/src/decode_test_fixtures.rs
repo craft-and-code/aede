@@ -4,6 +4,11 @@ use std::path::Path;
 
 pub(super) struct Source(Wave);
 
+pub(super) const CONTAINER_PREFIXES: [&[u8]; 2] = [
+    b"leading bytes",
+    b"ID3\x03\0\0\0\0\0\x0fTIT2\0\0\0\x05\0\0\0Test",
+];
+
 impl Source {
     pub(super) fn new(bytes: &[u8]) -> Self {
         let source = Self(Wave::new(&[], 1));

@@ -230,3 +230,30 @@ AAC cases and both floating Matroska cases. All six new encoded/reference pairs
 have retained hashes and an owned generator. These tests require no external
 decoder at runtime. The local PCM admission revision advances again so affected
 derived caches are recomputed; retained reports and human annotations remain.
+
+### Container-origin review — 2026-10-29
+
+The registered format probe can select audio after leading bytes or ID3. Earlier
+WAVE/AIFF/Matroska checks examined only byte zero, so their interpretation could
+disagree with the actual reader. Three initially failing regressions demonstrate
+lost AIFF speaker roles, refused Matroska AAC timing and an ADTS count estimated
+as 10,240 instead of the original 11,264 coded frames after a scanned prefix.
+
+Shared admission now locates the same marker with the same registry, skips ID3
+bodies by checked extents and restores the retained file cursor. WAVE/AIFF form
+extents are relative to that origin. Matroska block offsets and SeekPositions
+retain the actual file/segment bases, following the [element specification](https://www.matroska.org/technical/elements.html).
+Native scanned ADTS reuses the complete access-unit inventory, without guessing
+duration from bitrate. The catalogue's bounded ADTS inspector still recognizes
+only a stream start or contiguous leading ID3; native discovery does not grant
+new catalogue admission for arbitrary file prefixes.
+
+Owned AIFF, WAVE and Matroska references now retain every sample through both
+plain prefixes and valid ID3 metadata. The AIFF control retains its distinct
+side-speaker bitmap; WAVE still refuses missing multichannel positions. A linked
+playback/analysis control compares all samples and exact counts for four file
+families. A separate MP4 control retains refusal of an unqualified leading UUID
+box: the pinned MP4 reader does not admit that arrangement, and this change does
+not introduce a parser or timing fallback for it. Original fixtures, their
+hashes and all source tags remain unchanged. Local PCM cache admission advances
+so older derived artifacts cannot conceal the corrected speaker/timing rules.

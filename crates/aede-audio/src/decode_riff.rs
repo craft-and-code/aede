@@ -9,14 +9,14 @@ fn invalid() -> DecodeError {
     DecodeError("invalid or truncated RIFF/WAVE extent".into())
 }
 
-pub(super) fn validate(file: &mut File) -> Result<(), DecodeError> {
-    let result = inspect(file);
+pub(super) fn validate(file: &mut File, start: u64) -> Result<(), DecodeError> {
+    let result = inspect(file, start);
     file.seek(SeekFrom::Start(0)).map_err(|_| invalid())?;
     result
 }
 
-fn inspect(file: &mut File) -> Result<(), DecodeError> {
-    file.seek(SeekFrom::Start(0)).map_err(|_| invalid())?;
+fn inspect(file: &mut File, start: u64) -> Result<(), DecodeError> {
+    file.seek(SeekFrom::Start(start)).map_err(|_| invalid())?;
     let mut header = [0; 12];
     match file.read_exact(&mut header) {
         Ok(()) => {}
@@ -26,13 +26,14 @@ fn inspect(file: &mut File) -> Result<(), DecodeError> {
     if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
         return Ok(());
     }
-    let end = 8 + u64::from(u32::from_le_bytes([
+    let size = 8 + u64::from(u32::from_le_bytes([
         header[4], header[5], header[6], header[7],
     ]));
-    if end < 12 || end > file.metadata().map_err(|_| invalid())?.len() {
+    let end = start.checked_add(size).ok_or_else(invalid)?;
+    if size < 12 || end > file.metadata().map_err(|_| invalid())?.len() {
         return Err(invalid());
     }
-    let mut at = 12;
+    let mut at = start + 12;
     let mut chunks = 0;
     let mut stride = None;
     while at < end {

@@ -10,28 +10,29 @@ fn invalid() -> DecodeError {
     DecodeError("invalid or unsupported AIFF channel layout".into())
 }
 
-pub(super) fn inspect(file: &mut File) -> Result<Option<Channels>, DecodeError> {
-    let result = inspect_inner(file);
+pub(super) fn inspect(file: &mut File, start: u64) -> Result<Option<Channels>, DecodeError> {
+    let result = inspect_inner(file, start);
     file.seek(SeekFrom::Start(0))
         .map_err(|e| DecodeError(e.to_string()))?;
     result
 }
-fn inspect_inner(file: &mut File) -> Result<Option<Channels>, DecodeError> {
+fn inspect_inner(file: &mut File, start: u64) -> Result<Option<Channels>, DecodeError> {
     let mut header = [0; 12];
-    file.seek(SeekFrom::Start(0)).map_err(|_| invalid())?;
+    file.seek(SeekFrom::Start(start)).map_err(|_| invalid())?;
     if file.read_exact(&mut header).is_err()
         || &header[..4] != b"FORM"
         || !matches!(&header[8..], b"AIFF" | b"AIFC")
     {
         return Ok(None);
     }
-    let length = u64::from(u32::from_be_bytes(
+    let size = u64::from(u32::from_be_bytes(
         header[4..8].try_into().map_err(|_| invalid())?,
     )) + 8;
-    if length < 12 || length > file.metadata().map_err(|_| invalid())?.len() {
+    let length = start.checked_add(size).ok_or_else(invalid)?;
+    if size < 12 || length > file.metadata().map_err(|_| invalid())?.len() {
         return Err(invalid());
     }
-    let mut at = 12;
+    let mut at = start + 12;
     let mut count = None;
     let mut layout = None;
     let mut pcm_bytes = None;

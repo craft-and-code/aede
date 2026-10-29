@@ -26,6 +26,8 @@ pub struct ProbedFile {
 }
 /// Probe an opened regular file. Gapless mode admits explicit AAC MP4 edits;
 /// header-only callers retain unqualified metadata without constructing a codec.
+/// Container checks use the registered probe's selected marker position, even
+/// when discovery skips leading bytes or ID3 metadata.
 /// AAC metadata inspection uses a duplicate descriptor and restores its shared
 /// OS cursor before the buffered container resumes. Audio bytes remain untouched.
 pub fn probe_file(
@@ -39,9 +41,15 @@ pub fn probe_file(
     if let Some(layout) = super::adts::inspect(&mut file)? {
         return super::adts::open(file, layout);
     }
-    super::riff::validate(&mut file)?;
-    let aiff_layout = super::aiff_layout::inspect(&mut file)?;
-    let matroska = super::matroska::validate(&mut file)?;
+    let start = super::source::format_start(&mut file)?;
+    if start != 0
+        && let Some(layout) = super::adts::inspect_at(&mut file, start)?
+    {
+        return super::adts::open(file, layout);
+    }
+    super::riff::validate(&mut file, start)?;
+    let aiff_layout = super::aiff_layout::inspect(&mut file, start)?;
+    let matroska = super::matroska::validate(&mut file, start)?;
     let keeper = file.try_clone();
     let input = super::source::prepare(file)?;
     let probed = catch_unwind(AssertUnwindSafe(|| {

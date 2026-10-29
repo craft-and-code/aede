@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "decode_aac_test_fixtures.rs"]
+mod fixtures;
+
 #[test]
 fn native_aac_lc_uses_the_playable_edit_window_and_codec_format() {
     for (name, rate, channels, frames, reference) in [
@@ -321,4 +324,43 @@ fn indexed_surround_aac_preserves_normative_speaker_roles_and_pcm() {
         }
         assert_eq!(std::fs::read(path).unwrap(), original);
     }
+}
+
+#[test]
+fn scanned_adts_uses_the_same_exact_access_unit_inventory() {
+    let encoded = include_bytes!("../tests/fixtures/format-parity/surround-lc.aac");
+    let reference = include_bytes!("../tests/fixtures/format-parity/surround-lc.aac.f32");
+    let mut bytes = b"leading bytes".to_vec();
+    bytes.extend(encoded);
+    let source = crate::test_support::Wave::new(&[], 1);
+    std::fs::write(&source.0, &bytes).unwrap();
+    let probed = super::probe_file(
+        std::fs::File::open(&source.0).unwrap(),
+        &Hint::new(),
+        &FormatOptions {
+            enable_gapless: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(probed.params.n_frames, Some(11264));
+    let mut decoder = PcmStreamDecoder::open(&source.0).unwrap();
+    let mut actual = Vec::new();
+    while let Some(chunk) = decoder.next_chunk().unwrap() {
+        actual.extend(chunk);
+    }
+    assert_eq!(actual.len() * 4, reference.len());
+    for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+        assert!((a - f32::from_le_bytes(*b)).abs() < 0.000002);
+    }
+    assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+}
+
+#[test]
+fn aac_mp4_after_unqualified_leading_boxes_is_refused() {
+    let bytes = fixtures::after_uuid();
+    let source = crate::test_support::Wave::new(&[], 1);
+    std::fs::write(&source.0, &bytes).unwrap();
+    assert!(PcmStreamDecoder::open(&source.0).is_err());
+    assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
 }

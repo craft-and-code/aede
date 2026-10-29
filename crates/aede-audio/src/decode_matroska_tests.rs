@@ -97,7 +97,7 @@ fn unqualified_matroska_delay_and_leading_crops_are_refused() {
     for name in ["stereo-flac.mka", "stereo-vorbis.mka"] {
         for padding in [None, Some(-1_000_000)] {
             let mut file = File::open(root.join(name)).unwrap();
-            let mut layout = validate(&mut file).unwrap().unwrap();
+            let mut layout = validate(&mut file, 0).unwrap().unwrap();
             let format = crate::decode::source::probe()
                 .format(
                     &Hint::new(),
@@ -171,7 +171,7 @@ fn unknown_sized_sibling_clusters_are_boundaries_without_recursive_nesting() {
     }
     std::fs::write(&file.0, &bytes).unwrap();
     let mut input = File::open(&file.0).unwrap();
-    assert!(validate(&mut input).unwrap().is_some());
+    assert!(validate(&mut input, 0).unwrap().is_some());
     assert_eq!(input.stream_position().unwrap(), 0);
 }
 

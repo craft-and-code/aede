@@ -362,6 +362,47 @@ pub(super) fn probe() -> Probe {
     probe
 }
 
+/// Locate the same marker the registered probe will select, without decoding
+/// audio or allocating tag bodies. Container checks must use this file origin.
+pub(super) fn format_start(file: &mut File) -> Result<u64, DecodeError> {
+    let result = (|| {
+        file.seek(SeekFrom::Start(0)).map_err(decode_error)?;
+        let length = file.metadata().map_err(decode_error)?.len();
+        let mut source = MediaSourceStream::new(
+            Box::new(file.try_clone().map_err(decode_error)?),
+            Default::default(),
+        );
+        let registry = probe();
+        let mut tags = 0;
+        loop {
+            match registry.next(&mut source).map_err(decode_error)? {
+                Instantiate::Format(_) => return Ok(source.pos()),
+                Instantiate::Metadata(_) => {
+                    if tags == MAX_LEADING_ID3_BLOCKS {
+                        return Err(decode_error(
+                            "audio prefix exceeds the metadata-count limit",
+                        ));
+                    }
+                    tags += 1;
+                    let start = source.pos();
+                    let mut header = [0; 10];
+                    ReadBytes::read_buf_exact(&mut source, &mut header).map_err(decode_error)?;
+                    if &header[..3] != b"ID3" {
+                        return Err(decode_error("unsupported audio prefix metadata"));
+                    }
+                    let end = start
+                        .checked_add(id3_block_length(&header))
+                        .filter(|end| *end <= length)
+                        .ok_or_else(|| decode_error("audio prefix exceeds its source extent"))?;
+                    source.seek(SeekFrom::Start(end)).map_err(decode_error)?;
+                }
+            }
+        }
+    })();
+    file.seek(SeekFrom::Start(0)).map_err(decode_error)?;
+    result
+}
+
 fn flac_reader(
     source: MediaSourceStream,
     options: &FormatOptions,

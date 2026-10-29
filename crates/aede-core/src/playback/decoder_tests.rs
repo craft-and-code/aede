@@ -3,6 +3,60 @@ use std::path::PathBuf;
 use super::{Error, FileDecoder};
 
 #[test]
+fn scanned_container_origins_agree_between_native_playback_and_analysis() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/format-parity");
+    for name in [
+        "float32.wav",
+        "pcm16.aiff",
+        "surround-aac.mka",
+        "surround-lc.aac",
+    ] {
+        let original = std::fs::read(root.join(name)).unwrap();
+        let reference = std::fs::read(root.join(format!("{name}.f32"))).unwrap();
+        let mut bytes = b"leading bytes".to_vec();
+        bytes.extend(&original);
+        let source = residual_fixtures::TemporarySource::new(&bytes);
+        let path = source
+            .path()
+            .with_extension(name.rsplit('.').next().unwrap());
+        std::fs::write(&path, &bytes).unwrap();
+        let mut decoder = FileDecoder::open_native(&path).unwrap();
+        assert_eq!((decoder.channels(), decoder.sample_rate()), (6, 48000));
+        assert_eq!(decoder.channel_layout().mask(), Some(0x3f));
+        let mut actual = Vec::new();
+        let mut buffer = vec![0.0; 6 * 1024];
+        loop {
+            let frames = decoder.read_frames(&mut buffer).unwrap();
+            if frames == 0 {
+                break;
+            }
+            actual.extend_from_slice(&buffer[..frames * 6]);
+        }
+        let mut analysis = Vec::new();
+        let (info, frames) = flaccompagnon_core::decode::visit_pcm(
+            &path,
+            &mut |chunk| {
+                analysis.extend_from_slice(chunk);
+                Ok(())
+            },
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!((info.channels, info.sample_rate), (6, 48000));
+        assert_eq!(frames as usize * 6 * 4, reference.len());
+        for samples in [actual, analysis] {
+            assert_eq!(samples.len() * 4, reference.len(), "{name}");
+            for (a, b) in samples.iter().zip(reference.as_chunks::<4>().0) {
+                assert!((a - f32::from_le_bytes(*b)).abs() < 0.000002, "{name}");
+            }
+        }
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), original);
+    }
+}
+
+#[test]
 fn analysis_visitor_keeps_matroska_pcm_length_and_samples() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../aede-audio/tests/fixtures/format-parity");

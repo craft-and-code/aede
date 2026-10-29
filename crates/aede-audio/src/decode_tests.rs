@@ -788,3 +788,79 @@ fn ambisonic_wave_coefficients_cannot_be_published_as_named_speaker_pcm() {
         assert_eq!(fs::read(source.path()).unwrap(), bytes);
     }
 }
+
+#[test]
+fn prefixed_aiff_keeps_its_explicit_speaker_positions() {
+    let original = include_bytes!("../tests/fixtures/format-parity/pcm16.aiff");
+    let position = original.windows(4).position(|b| b == b"CHAN").unwrap();
+    let mut audio = original.to_vec();
+    audio[position + 8..position + 12].copy_from_slice(&0x10000u32.to_be_bytes());
+    audio[position + 12..position + 16].copy_from_slice(&0x60fu32.to_be_bytes());
+    for prefix in fixtures::CONTAINER_PREFIXES {
+        let mut bytes = prefix.to_vec();
+        bytes.extend(&audio);
+        let source = Source::new(&bytes);
+        let mut decoder = PcmStreamDecoder::open(source.path()).unwrap();
+        assert_eq!(decoder.channel_mask, Some(0x60f));
+        let reference = include_bytes!("../tests/fixtures/format-parity/pcm16.aiff.f32");
+        let mut actual = Vec::new();
+        while let Some(chunk) = decoder.next_chunk().unwrap() {
+            actual.extend(chunk);
+        }
+        assert_eq!(actual.len() * 4, reference.len());
+        for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+            assert_eq!(*a, f32::from_le_bytes(*b));
+        }
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn prefixed_matroska_aac_keeps_its_declared_playable_window() {
+    let original = include_bytes!("../tests/fixtures/format-parity/surround-aac.mka");
+    let reference = include_bytes!("../tests/fixtures/format-parity/surround-aac.mka.f32");
+    for prefix in fixtures::CONTAINER_PREFIXES {
+        let mut bytes = prefix.to_vec();
+        bytes.extend(original);
+        let source = Source::new(&bytes);
+        let mut decoder = PcmStreamDecoder::open(source.path()).unwrap();
+        let mut actual = Vec::new();
+        while let Some(chunk) = decoder.next_chunk().unwrap() {
+            actual.extend(chunk);
+        }
+        assert_eq!(actual.len() * 4, reference.len());
+        for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+            assert!((a - f32::from_le_bytes(*b)).abs() < 0.000002);
+        }
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn prefixed_wave_keeps_pcm_and_requires_explicit_speaker_positions() {
+    let original = include_bytes!("../tests/fixtures/format-parity/float32.wav");
+    let reference = include_bytes!("../tests/fixtures/format-parity/float32.wav.f32");
+    let fmt = original.windows(4).position(|b| b == b"fmt ").unwrap() + 8;
+    for prefix in fixtures::CONTAINER_PREFIXES {
+        let mut audio = original.to_vec();
+        audio[fmt + 20..fmt + 24].copy_from_slice(&0x60fu32.to_le_bytes());
+        let mut bytes = prefix.to_vec();
+        bytes.extend(&audio);
+        let source = Source::new(&bytes);
+        let mut decoder = PcmStreamDecoder::open(source.path()).unwrap();
+        assert_eq!(decoder.channel_mask, Some(0x60f));
+        let mut actual = Vec::new();
+        while let Some(chunk) = decoder.next_chunk().unwrap() {
+            actual.extend(chunk);
+        }
+        assert_eq!(actual.len() * 4, reference.len());
+        for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+            assert_eq!(*a, f32::from_le_bytes(*b));
+        }
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+        bytes[prefix.len() + fmt + 20..prefix.len() + fmt + 24].fill(0);
+        let source = Source::new(&bytes);
+        assert!(PcmStreamDecoder::open(source.path()).is_err());
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+    }
+}

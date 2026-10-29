@@ -68,6 +68,12 @@ precision. Qualified AAC includes indexed configurations 7, 11, 12 and 14, with
 normative front-wide order for configuration 7. Matroska PCM retains its actual
 unsigned, signed or floating representation.
 
+When native format discovery skips a prefix, WAVE/AIFF/Matroska checks use the
+selected container's actual position. Speaker layouts and AAC timing therefore
+retain the same interpretation as an unprefixed source. Native ADTS found by
+the probe also uses exact coded counts. This does not extend catalogue sniffing
+to every prefixed container or admit otherwise unsupported MP4 arrangements.
+
 Qualified raw AAC/ADTS uses complete access-unit counts for catalogue duration,
 analysis and playback. LC MPEG-2/4 with one unprotected raw block per packet
 retains every coded sample, including encoder delay/padding; no original-length

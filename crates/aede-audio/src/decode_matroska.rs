@@ -269,10 +269,10 @@ fn walk(
     Ok(at)
 }
 
-pub(super) fn validate(file: &mut File) -> Result<Option<Layout>> {
+pub(super) fn validate(file: &mut File, start: u64) -> Result<Option<Layout>> {
     let length = file.metadata().map_err(|_| error())?.len();
     let mut magic = [0; 4];
-    file.seek(SeekFrom::Start(0)).map_err(|_| error())?;
+    file.seek(SeekFrom::Start(start)).map_err(|_| error())?;
     let count = file.read(&mut magic).map_err(|_| error())?;
     file.seek(SeekFrom::Start(0)).map_err(|_| error())?;
     if count < 4 || magic != [0x1a, 0x45, 0xdf, 0xa3] {
@@ -286,7 +286,7 @@ pub(super) fn validate(file: &mut File) -> Result<Option<Layout>> {
         starts: BTreeSet::new(),
         seeks: Vec::new(),
     };
-    walk(file, 0, length, 0, 0, false, false, &mut budget)?;
+    walk(file, start, length, 0, 0, false, false, &mut budget)?;
     if budget.segment.is_none()
         || budget
             .seeks

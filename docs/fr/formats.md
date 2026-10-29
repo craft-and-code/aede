@@ -76,6 +76,13 @@ configurations AAC indexées 7, 11, 12 et 14 sont couvertes, avec l’ordre avan
 large normalisé pour la configuration 7. Le PCM Matroska conserve sa véritable
 représentation non signée, signée ou flottante.
 
+Quand la détection native ignore un préfixe, les contrôles WAVE/AIFF/Matroska
+utilisent la position réelle du conteneur sélectionné. Les canaux et la
+chronologie AAC gardent ainsi la même interprétation que sans préfixe. L’ADTS
+trouvé par ce lecteur utilise aussi le nombre exact d’échantillons codés. Cela
+n’étend pas la reconnaissance du catalogue à tous les conteneurs préfixés et
+n’admet pas les structures MP4 qui restent hors du profil pris en charge.
+
 CPAL fournit une sortie native si compilation/système/périphérique le permettent ; sinon ffplay. Les archives Linux musl utilisent ffplay ; une compilation GNU Linux peut utiliser ALSA. FFmpeg intervient aussi dans `copy --compress` et certains chemins de spectrogramme/décodage. Les empreintes exigent `fpcalc` ou un FFmpeg contenant Chromaprint, non garanti dans une installation ordinaire.
 
 <div id="why-preserve-decoder-details" data-legacy-anchor></div>
