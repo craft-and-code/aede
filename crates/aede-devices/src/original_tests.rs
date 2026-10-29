@@ -69,6 +69,7 @@ fn media_types_describe_original_containers_instead_of_requesting_transcoding() 
         ("wav", "pcm", "wav", "audio/wav"),
         ("mp4", "alac", "m4a", "audio/mp4"),
         ("ogg", "opus", "ogg", "audio/ogg"),
+        ("matroska", "flac", "mka", "audio/x-matroska"),
         ("", "flac", "flac", "audio/flac"),
         ("unknown", "unknown", "bin", "application/octet-stream"),
     ] {

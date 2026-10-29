@@ -84,9 +84,9 @@ fn aac_timing_requires_positive_clocks_normal_edits_and_bounded_samples() {
         for n in [1u32, count, delta] {
             data.extend(n.to_be_bytes());
         }
-        payload(&data, |r, a| assert!(samples(r, a).is_err()));
+        payload(&data, |r, a| assert!(samples(r, a, 1024).is_err()));
     }
     let mut huge = vec![0; 4];
     huge.extend(4097u32.to_be_bytes());
-    payload(&huge, |r, a| assert!(samples(r, a).is_err()));
+    payload(&huge, |r, a| assert!(samples(r, a, 1024).is_err()));
 }

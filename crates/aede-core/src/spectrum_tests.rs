@@ -67,7 +67,7 @@ fn corrupt_admitted_alac_cannot_publish_a_recovered_shorter_spectrogram() {
 }
 
 #[test]
-fn unadmitted_alac_configuration_retains_explicit_spectral_compatibility() {
+fn unlabelled_alac_surround_requires_explicit_compatibility() {
     let files = SpectralFiles::new();
     let audio = files.0.join("multichannel.m4a");
     std::fs::write(
@@ -83,7 +83,7 @@ fn unadmitted_alac_configuration_retains_explicit_spectral_compatibility() {
     assert!(result.is_err());
     assert!(
         called.get(),
-        "unadmitted configurations keep the optional external route"
+        "unspecified speaker roles require compatibility"
     );
 }
 
@@ -557,14 +557,24 @@ fn spectral_compatibility_is_lazy_and_admitted_aac_stays_native() {
             .text;
         if matches!(
             relative,
-            "tests/fixtures/aac.m4a" | "tests/fixtures/hybrid-lossy.wv"
+            "tests/fixtures/aac.m4a"
+                | "tests/fixtures/hybrid-lossy.wv"
+                | "tests/playback_fixtures/flac/playback32-mid-side.flac"
         ) {
             assert_eq!(
                 calls.get(),
                 0,
                 "admitted native codecs no longer need compatibility"
             );
-            assert!(stamp.contains("\"decoder\":\"native\""));
+            let decoder = if relative.contains("playback32") {
+                "native-flac32"
+            } else {
+                "native"
+            };
+            assert!(
+                stamp.contains(&format!("\"decoder\":\"{decoder}\"")),
+                "{relative}: {stamp}"
+            );
         } else if calls.get() == 1 {
             assert!(stamp.contains("\"decoder\":\"ffmpeg\""));
         } else {
@@ -723,9 +733,6 @@ fn additional_native_codecs_render_without_resolving_ffmpeg() {
         "hybrid-lossy.wv",
         "ramp.ape",
         "tone-sv8.mpc",
-        "speex-nb.spx",
-        "speex-wb.spx",
-        "speex-uwb.spx",
     ] {
         let files = SpectralFiles::new();
         let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -744,7 +751,7 @@ fn additional_native_codecs_render_without_resolving_ffmpeg() {
         assert!(!out_of_date(&audio, &picture));
         let bytes = std::fs::read(&picture).unwrap();
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert!(String::from_utf8_lossy(&bytes).contains("native-extra-v3"));
+        assert!(String::from_utf8_lossy(&bytes).contains("native-extra-v4"));
     }
 }
 
@@ -777,16 +784,11 @@ fn cancelled_additional_codec_render_preserves_the_previous_picture() {
 }
 
 #[test]
-fn admitted_speex_data_failure_never_recovers_through_ffmpeg_or_replaces_an_image() {
+fn removed_speex_never_invokes_external_decoder_or_replaces_an_image() {
     let files = SpectralFiles::new();
-    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../aede-audio/tests/fixtures/native-extra/speex-wb.spx");
-    let mut bytes = std::fs::read(source).unwrap();
-    // First audio page, after both valid identification/comment pages.
-    bytes[200] ^= 0x55;
-    let audio = files.0.join("corrupt.spx");
+    let bytes = include_bytes!("../../aede-audio/tests/fixtures/native-extra/track.spx");
+    let audio = files.0.join("retired.spx");
     std::fs::write(&audio, bytes).unwrap();
-    assert!(aede_audio::decode::PcmStreamDecoder::open(&audio).is_ok());
     let picture = picture_for(&audio);
     std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
     std::fs::write(&picture, b"retained picture").unwrap();
@@ -798,6 +800,7 @@ fn admitted_speex_data_failure_never_recovers_through_ffmpeg_or_replaces_an_imag
     assert!(result.is_err());
     assert_eq!(calls.get(), 0);
     assert_eq!(std::fs::read(picture).unwrap(), b"retained picture");
+    assert_eq!(std::fs::read(audio).unwrap(), bytes);
 }
 
 #[test]
@@ -1123,4 +1126,28 @@ fn historical_ape_spectrograms_never_resolve_an_external_decoder() {
     );
     assert_eq!(std::fs::read(picture).unwrap(), previous);
     assert_eq!(std::fs::read(audio).unwrap(), corrupt);
+}
+
+#[test]
+fn corrupt_flac32_cannot_resolve_compatibility_or_replace_a_retained_image() {
+    let files = SpectralFiles::new();
+    let audio = files.0.join("bad32.flac");
+    let mut bytes =
+        include_bytes!("../../aede-audio/tests/fixtures/format-parity/stereo32.flac").to_vec();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&audio, &bytes).unwrap();
+    let picture = picture_for(&audio);
+    std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+    std::fs::write(&picture, b"retained image").unwrap();
+    let calls = std::cell::Cell::new(0);
+    assert!(
+        render_cancellable(&audio, &picture, Size::Half, &|| false, &|| {
+            calls.set(calls.get() + 1);
+            Err("compatibility unavailable".into())
+        })
+        .is_err()
+    );
+    assert_eq!(calls.get(), 0);
+    assert_eq!(std::fs::read(picture).unwrap(), b"retained image");
+    assert_eq!(std::fs::read(audio).unwrap(), bytes);
 }

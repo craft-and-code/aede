@@ -13,10 +13,6 @@ fn native_extra_sources_decode_complete_finite_frames() {
         ("float32.wv", Kind::WavPack),
         ("hybrid-lossy.wv", Kind::WavPack),
         ("ramp.ape", Kind::Ape),
-        ("track.spx", Kind::Speex),
-        ("speex-nb.spx", Kind::Speex),
-        ("speex-wb.spx", Kind::Speex),
-        ("speex-uwb.spx", Kind::Speex),
     ] {
         let path = fixture(name);
         let before = fs::read(&path).unwrap();
@@ -69,9 +65,6 @@ fn native_extra_decoders_agree_with_independent_reference_pcm() {
         ("hybrid-lossy.wv", "hybrid-lossy.wv.f32", 1e-6),
         ("ramp.ape", "ramp.ape.f32", 1e-6),
         ("tone-sv8.mpc", "tone-sv8.f32", 2.0 / 32768.0),
-        ("speex-nb.spx", "speex-nb.f32", 3.0 / 32768.0),
-        ("speex-wb.spx", "speex-wb.f32", 3.0 / 32768.0),
-        ("speex-uwb.spx", "speex-uwb.f32", 3.0 / 32768.0),
     ] {
         let mut source = Decoder::open(&fixture(name)).unwrap().unwrap();
         let mut pcm = Vec::new();
@@ -131,7 +124,7 @@ fn read_all(decoder: &mut Decoder) -> Result<usize> {
 
 #[test]
 fn cancellation_before_or_after_codec_work_retires_without_publishing_pcm() {
-    for name in ["track.wv", "tone-sv8.mpc", "ramp.ape", "speex-wb.spx"] {
+    for name in ["track.wv", "tone-sv8.mpc", "ramp.ape"] {
         for stop in 1..=3 {
             let mut decoder = Decoder::open(&fixture(name)).unwrap().unwrap();
             let mut calls = 0;
@@ -155,7 +148,7 @@ fn cancellation_before_or_after_codec_work_retires_without_publishing_pcm() {
 #[test]
 fn incomplete_containers_and_oversized_headers_are_refused() {
     let dir = Scratch::new("invalid");
-    for name in ["track.wv", "tone-sv8.mpc", "ramp.ape", "speex-wb.spx"] {
+    for name in ["track.wv", "tone-sv8.mpc", "ramp.ape"] {
         let bytes = fs::read(fixture(name)).unwrap();
         let tail = if name == "track.wv" {
             35701
@@ -185,7 +178,7 @@ fn incomplete_containers_and_oversized_headers_are_refused() {
 #[test]
 fn bad_audio_crc_retires_the_decoder_instead_of_publishing_silence() {
     let dir = Scratch::new("crc");
-    for (name, offset) in [("track.wv", 100), ("ramp.ape", 150), ("speex-wb.spx", 200)] {
+    for (name, offset) in [("track.wv", 100), ("ramp.ape", 150)] {
         let mut bytes = fs::read(fixture(name)).unwrap();
         bytes[offset] ^= 0x55;
         let path = dir.write(name, &bytes);
@@ -206,7 +199,7 @@ fn bad_audio_crc_retires_the_decoder_instead_of_publishing_silence() {
 #[test]
 fn native_decoder_keeps_the_opened_source_when_its_path_is_replaced() {
     let dir = Scratch::new("identity");
-    for name in ["track.wv", "tone-sv8.mpc", "ramp.ape", "speex-wb.spx"] {
+    for name in ["track.wv", "tone-sv8.mpc", "ramp.ape"] {
         let original = fs::read(fixture(name)).unwrap();
         let path = dir.write(name, &original);
         let mut source = Decoder::open(&path).unwrap().unwrap();

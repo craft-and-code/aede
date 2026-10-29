@@ -100,7 +100,7 @@ Check feature isolation as well: `cargo test -p aede-audio --no-default-features
 
 ## Additional native spectral inputs
 
-The candidate shared reader adds WavPack, Musepack, Speex and APE through approved isolated static reference libraries and `ape-decoder`. Aède and FlacCompagnon reuse it for Rust spectrograms; no decoder is copied into either spectral engine. See [profiles, timing, budgets, FFI and release boundaries](native-additional-codecs.md). The optional browser DSP feature and original-integer analysis remain separate.
+The candidate shared reader adds WavPack, Musepack and APE through approved isolated static reference libraries and `ape-decoder`. Aède and FlacCompagnon reuse it for Rust spectrograms; no decoder is copied into either spectral engine. See [profiles, timing, budgets, FFI and release boundaries](native-additional-codecs.md). The optional browser DSP feature and original-integer analysis remain separate.
 
 ## Native surround follow-up
 
@@ -108,7 +108,7 @@ The existing static libopus now also decodes RFC 7845 mapping family one, with o
 
 Native tests qualify all eight layouts using original distinct-speaker tones, exact non-packet-aligned duration, header gain, multi-packet pre-skip, reset, packet-error retirement, truncated tails, cancellation and output-buffer sentinels. Complete known-length gapless demuxing and progressive seek pre-roll remain required. Unspecified/ambisonic mappings, chained streams and unknown length do not gain an invented speaker order or completion guarantee. See [RFC 7845](https://www.rfc-editor.org/rfc/rfc7845.html#section-5.1.1).
 
-This removes the external decoder requirement for the newly qualified Opus and explicit ALAC surround profiles. It does not remove all optional compatibility paths: non-LC AAC needs another qualified codec; FLAC 33-bit side channels, broader DSD profiles, other container edits/mappings and native musl CLI output remain separate work. Native Windows/Linux execution and physical audio acceptance remain distinct from host source verification.
+This removes the external decoder requirement for the newly qualified Opus and explicit ALAC surround profiles. The [expanded-format follow-up](audio-format-parity.md) subsequently adds qualified HE-AAC, reference FLAC32 and DSD256/512. Other container edits/mappings, unknown speaker roles and native musl CLI output retain explicit boundaries. Native Windows/Linux execution and physical audio acceptance remain distinct from host source verification.
 
 ## Decoder reference review (2026-10-28)
 
@@ -121,3 +121,7 @@ This is software evidence for the listed profiles, not universal codec conforman
 ## Optional post-mix effects
 
 The [shared playback-effects profile](playback-effects.md) adds bounded FIR convolution, headphone crossfeed and linked true-peak protection, with fixed preventive gain reused from current FlacCompagnon reports. The native client explicitly requests unclipped source-clock PCM and owns the final post-mix protection. Legacy PCM, original-bit DoP and FlacCompagnon source analyses retain their existing contracts. App rebuild/publication and hardware acceptance are separate.
+
+## Expanded format candidate (2026-10-29)
+
+The current source candidate supersedes the earlier narrow FLAC/AAC/ALAC/additional-codec admission: [implementation, independent fixtures, bounds and delivery limits](audio-format-parity.md). Speex is withdrawn. The dated review above records the evidence at that date.

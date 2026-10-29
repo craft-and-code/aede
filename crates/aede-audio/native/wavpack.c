@@ -22,15 +22,17 @@ static int seekable(void *p) { (void)p; return 1; }
 static WavpackStreamReader64 reader = {
     read_bytes,0,tell,seek_abs,seek_rel,push,length,seekable,0,0
 };
-void *aede_wv_open(AedeReader *r,AedeInfo *info) {
+void *aede_wv_open(AedeReader *r,AedeReader *correction,AedeInfo *info) {
     char error[80] = {0};
     /* Adapt floating-point source exponents to the shared +/-1 PCM domain.
        This is format scaling, without playback gain or loudness processing.
-       No filesystem names, correction-file discovery or codec threads. */
-    WavpackContext *w = WavpackOpenFileInputEx64(&reader,r,0,error,OPEN_NORMALIZE,0);
+       No filesystem names or codec threads cross this boundary. */
+    WavpackContext *w = WavpackOpenFileInputEx64(&reader,r,correction,error,OPEN_NORMALIZE | (correction ? OPEN_WVC : 0),0);
     if (!w) return 0;
+    if (correction && !(WavpackGetMode(w) & MODE_WVC)) { WavpackCloseFile(w); return 0; }
     info->rate=WavpackGetSampleRate(w);
     info->channels=WavpackGetNumChannels(w);
+    info->mask=WavpackGetChannelMask(w);
     info->bits=WavpackGetBitsPerSample(w);
     info->floating=(WavpackGetMode(w)&MODE_FLOAT)!=0;
     info->lossless=(WavpackGetMode(w)&MODE_LOSSLESS)!=0;

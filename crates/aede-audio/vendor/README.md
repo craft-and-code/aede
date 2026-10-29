@@ -1,11 +1,11 @@
 # Native decoder sources
 
-These are upstream C/C++ sources/public headers (with the documented Speex backport and Musepack arithmetic patches below), compiled statically only by `aede-audio`'s `decode` feature. The approved adapter is in `../native`; no codec executable is distributed, downloaded or called. No assembly, native codec threads, filesystem filenames or Musepack ReplayGain is enabled by the adapter. The source archives contain encoders too; only the library source list in `../build.rs` is compiled, never their CLI applications. Speex and WavPack's public library components include encoder internals; Phémios/FlacCompagnon expose only decoding through this adapter.
+These are upstream C/C++ sources/public headers (with the documented Musepack arithmetic patches below), compiled statically only by `aede-audio`'s `decode` feature. The approved adapter is in `../native`; no codec executable is distributed, downloaded or called. No assembly, native codec threads, filesystem filenames or Musepack ReplayGain is enabled by the adapter. The source archives contain encoders too; only the library source list in `../build.rs` is compiled, never their CLI applications. WavPack’s public library components include encoder internals; Phémios/FlacCompagnon expose only decoding through this adapter.
 
 | Component | Source archive | Archive SHA-256 | Licence |
 | --- | --- | --- | --- |
+| libFLAC 1.5.0 | <https://downloads.xiph.org/releases/flac/flac-1.5.0.tar.xz> | `f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920` | BSD-3-Clause, `flac-1.5.0/COPYING.Xiph` |
 | WavPack 5.9.0 | <https://www.wavpack.com/wavpack-5.9.0.tar.xz> | `b5291bc4e6d69ebbd3da3800c5bf4a70f19bb92679b23e09b3b612c1e648d1ff` | BSD-3-Clause, `wavpack-5.9.0/COPYING` |
-| Speex 1.2.1 | <https://downloads.xiph.org/releases/speex/speex-1.2.1.tar.gz> | `4b44d4f2b38a370a2d98a78329fefc56a0cf93d1c1be70029217baae6628feea` | BSD-3-Clause, `speex-1.2.1/COPYING` |
 | Musepack r475 | <https://files.musepack.net/source/musepack_src_r475.tar.gz> | `a4b1742f997f83e1056142d556a8c20845ba764b70365ff9ccf2e3f81c427b2b` | BSD-3-Clause, `musepack_src_r475/libmpcdec/COPYING`; Zlib notice retained in `common/huffman-bcl.c` |
 | Monkey's Audio SDK 13.43 | <https://monkeysaudio.com/files/MAC_1343_SDK.zip> | `3fd1c60f994daba536902f30b1bebc2235099c8b8a039d8b37d9d27d4827e0ca` | BSD-3-Clause, `monkeys-audio-13.43/License.txt` |
 
@@ -13,9 +13,8 @@ The Musepack official archive was unavailable through its host. The identical ar
 
 The Rust APE decoder is the separately locked `ape-decoder` 0.3.2 dependency (MIT OR Apache-2.0), not vendored here. `../THIRD_PARTY_NOTICES.txt` retains these licences for redistribution. Include that file with all binary distributions that enable decoding; clients can also access it through `aede_audio::native::THIRD_PARTY_NOTICES`. This does not replace the dependency inventory of the rest of an application.
 
-## Security backport
+## Dependency qualification
 
-Speex 1.2.1 includes the one-line upstream fix [ab81029d743b7cdca2a36be64d8b77e9265529c3](https://github.com/xiph/speex/commit/ab81029d743b7cdca2a36be64d8b77e9265529c3) for [issue #42](https://github.com/xiph/speex/issues/42), CVE-2026-116741, published 2026-10-27. It corrects non-owned bit-buffer append truncation. `patches/speex-non-owned-buffer.patch` retains the exact change and attribution. The adapter uses owned `speex_bits_init`/`speex_bits_read_from`, not this append/non-owned API; the backport still avoids retaining a known upstream defect. The standalone public-API sentinel regression is `../tests/native-c/speex-bits.c`: compiled with the vendored `bits.c`, it fails on the original file and passes after the patch. This is a dependency regression, not a claimed exploitable defect in the adapter.
 
 Musepack r475 is old and unmaintained: VLC [removed its libmpcdec integration](https://mailman.videolan.org/pipermail/vlc-commits/2026-April/073041.html) citing library quality. This candidate's successful SV8/reference/bounds/cancellation tests do not constitute a complete C security qualification. Before publication, require malformed-packet sanitizer/fuzz evidence and native target qualification, or replace this backend. No unproven adapter vulnerability is inferred from VLC's decision.
 
@@ -23,7 +22,7 @@ Musepack r475 is old and unmaintained: VLC [removed its libmpcdec integration](h
 
 Only the BSD libmpcdec source/public headers and its required CRC/Zlib helper are retained. Unused common encoder sources and LGPL generic math headers from the larger Musepack archive are omitted. The decoder's two `mini` call sites operate on byte/enumeration counts. An original, independently written integer minimum/standard-absolute-value helpers in `../native/mpc/minimax.h` supply that include name; it is not copied from or derived from the upstream generic math header. The admitted reader already caps these counts within its signed-32-bit file profile. This keeps the build from importing the archive's unrelated encoder/math licensing surface. The approved codec implementation remains upstream code under its retained BSD notices.
 
-`python3 tools/native_codec_tests.py` checks retained-source/fixture hashes and, on hosts with a POSIX C compiler, proves the Speex sentinel fails against the original source and passes with the backport. It also verifies the original minimum/absolute-value compatibility helpers. The root gate and CI call this test; Windows runs provenance checks while the standalone POSIX C probes are explicitly skipped. Native Rust fixture tests still compile/use the platform codec libraries.
+`python3 tools/native_codec_tests.py` checks retained-source/fixture hashes and verifies the original minimum/absolute-value compatibility helpers. The root gate and CI call this test; Windows runs provenance checks while the standalone POSIX C probes are explicitly skipped. Native Rust fixture tests still compile/use the platform codec libraries.
 
 ## Musepack word assembly
 
@@ -39,10 +38,28 @@ The Rust preflight also rejects seek exponents that cannot form a positive signe
 
 ## WavPack integer arithmetic
 
-WavPack is compiled as its own static archive, with `-fwrapv` where the C compiler supports it. Corrupt but structurally admitted predictor metadata reproduced signed addition/multiplication overflow under UBSan before CRC rejection. The flag defines that integer arithmetic as modulo operations while leaving shifts, memory accesses and other undefined behavior checked; it is deliberately not applied to Musepack or Speex. The offline public-API regression uses the production WavPack source/flag selection and requires an ordinary CRC failure for the retained mutated cases. Independent integer, floating and hybrid PCM references remain unchanged. Native target/compiler qualification remains required.
+WavPack is compiled as its own static archive, with `-fwrapv` where the C compiler supports it. Corrupt but structurally admitted predictor metadata reproduced signed addition/multiplication overflow under UBSan before CRC rejection. The flag defines that integer arithmetic as modulo operations while leaving shifts, memory accesses and other undefined behavior checked; it is deliberately not applied to Musepack or libFLAC. The offline public-API regression uses the production WavPack source/flag selection and requires an ordinary CRC failure for the retained mutated cases. Independent integer, floating and hybrid PCM references remain unchanged. Native target/compiler qualification remains required.
 
 ## Historical APE SDK
 
 The explicitly approved SDK supplies pre-3.99 decoding that `ape-decoder` 0.3.2 cannot reconstruct correctly (a real 3.97 input fails in its range coder). The retained `Source/MACLib` and `Source/Shared` files are byte-identical to the official 13.43 archive; console/UI sources are omitted. `build.rs` compiles the library, with architecture-specific SIMD flags confined to individual dispatched units and signed-wrap arithmetic for this dependency. No vendor algorithm is copied into the Rust adapter. `native/ape.cpp` is an original read-only public-interface bridge; no file path reaches the SDK. One decoding thread is required, and complete codec frames are staged through CRC checking before publication. The SDK is a native dependency, not a process sandbox.
 
 The archive hash also matches the [Homebrew 13.43 recipe](https://github.com/Homebrew/homebrew-core/blob/ec23cb79f659be7aa35a416349c4c7da0d849ee6/Formula/m/mac.rb). Per-file upstream hashes and the complete licence are retained. A C++11 compiler/runtime is required in addition to C11; musl needs a matching C++ toolchain and statically linked standard library. Normal Cargo decoding never downloads a compiler or SDK. Windows/Linux and architecture release jobs remain separate qualification.
+
+## FLAC and AAC follow-up
+
+The approved libFLAC 1.5.0 source list compiles only its in-memory decoder dependency. `native/flac.c` consumes original encoded frames and bounded synthetic STREAMINFO, without filenames or subprocesses. Rust retains original-integer MD5 verification before f32 conversion. The local Symphonia 0.5.5 frame-reader patch is documented in `../../../vendor/symphonia-bundle-flac-0.5.5/AEDE-PATCH.md`; the separately documented Matroska patch adds only the registered ALAC codec identity.
+
+The approved `rusty_aac` 1.1.0 dependency is pinned, Apache-2.0, with default features and SIMD disabled. It has no runtime dependency. Its configuration, output dimensions, finite PCM and packet budgets remain validated by the Rust adapter. See [format qualification](../../../docs/design/audio-format-parity.md). Speex source, shims and positive tests have been removed; one encoded input remains solely as a refusal fixture.
+
+## Vorbis reference review
+
+The existing Symphonia Vorbis 0.5.5 dependency is retained at the same version
+with a local MPL-2.0 patch in `../../../vendor/symphonia-codec-vorbis-0.5.5`.
+It reverses dependent inverse-coupling steps, bounds residue classifications
+to the active block/channel rather than spare vector capacity, and refuses
+packet crops exceeding produced PCM. The direct optional path dependency
+ensures downstream shared-codec users get the correction without relying on
+a parent workspace patch. Original and patched hashes, source attribution and
+regression evidence are retained alongside the source. The root MPL licence
+also applies to these files; this is no additional codec/backend dependency.

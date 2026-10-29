@@ -3,7 +3,7 @@ use png::text_metadata::{EncodableTextChunk, TEXtChunk};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Read, path::Path, time::UNIX_EPOCH};
 const KEY: &str = "AedeSpectrum";
-const GENERATION: &str = "rust-spectrum-v1-dsd-wideband-v1-opus-v2-alac-config-v5-aac-edit-v2-native-extra-v3-green-standard-v1";
+const GENERATION: &str = "rust-spectrum-v1-dsd-wideband-v2-opus-v2-alac-config-v6-aac-profiles-v1-flac-reference-v1-matroska-v1-native-extra-v4-green-standard-v1";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Input {
     size: u64,

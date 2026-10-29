@@ -8,13 +8,14 @@ pub(super) struct Layout {
     pub blocks: u32,
     pub last: u32,
     pub bits: u32,
+    pub flags: u16,
 }
 pub(super) fn read(file: &mut Source) -> Result<Layout> {
     file.seek(SeekFrom::Start(0))?;
     let mut prefix = [0; 6];
     file.read_exact(&mut prefix)?;
     let version = half(&prefix, 4)?;
-    if &prefix[..4] != b"MAC " || !(3800..=4100).contains(&version) {
+    if !matches!(&prefix[..4], b"MAC " | b"MACF") || !(3800..=4100).contains(&version) {
         return Err(Error(
             "unsupported APE version: native profile is 3.80–4.10".into(),
         ));
@@ -50,16 +51,15 @@ pub(super) fn read(file: &mut Source) -> Result<Layout> {
     file.seek(SeekFrom::Start(d))?;
     let mut header = [0; 24];
     file.read_exact(&mut header)?;
-    if half(&header, 2)? & (512 | 2048 | 4096) != 0 {
-        return Err(Error(
-            "APE requires ordinary little-endian integer PCM".into(),
-        ));
+    let flags = half(&header, 2)?;
+    if flags & 4096 != 0 && half(&header, 16)? != 32 {
+        return Err(Error("invalid floating-point APE precision".into()));
     }
     let count = word(&header, 12)?;
     if seek != u64::from(count) * 4 {
         return Err(Error("invalid APE seek table length".into()));
     }
-    let layout = properties(
+    let mut layout = properties(
         version,
         word(&header, 20)?,
         half(&header, 18)?,
@@ -68,6 +68,22 @@ pub(super) fn read(file: &mut Source) -> Result<Layout> {
         word(&header, 8)?,
         count,
     )?;
+    layout.flags = flags;
+    if flags & 4096 != 0 {
+        layout.info.bits = None;
+    }
+    if layout.info.channels > 2 {
+        file.seek(SeekFrom::Start(d + h + seek))?;
+        let mut bytes = vec![0; wrapper as usize];
+        file.read_exact(&mut bytes)?;
+        layout.info.channel_mask = wave_mask(&bytes, layout.info.channels);
+        if layout.info.channel_mask.is_none() {
+            return Err(Error(
+                "multichannel APE needs its original WAV speaker mask".into(),
+            ));
+        }
+    }
+    layout.info.validate()?;
     positions(file, d + h, count, start, end, None)?;
     file.length = end + ending;
     Ok(layout)
@@ -83,10 +99,10 @@ pub(super) fn properties(
 ) -> Result<Layout> {
     if count == 0
         || count > 1024 * 1024
-        || !(1..=2).contains(&channels)
+        || !(1..=8).contains(&channels)
         || ![8, 16, 24, 32].contains(&bits)
         || blocks == 0
-        || u64::from(blocks) * u64::from(channels) > 1_048_576
+        || u64::from(blocks) * u64::from(channels) > 8_388_608
         || last == 0
         || last > blocks
     {
@@ -97,6 +113,11 @@ pub(super) fn properties(
         kind: Kind::Ape,
         sample_rate: rate,
         channels: usize::from(channels),
+        channel_mask: Some(match channels {
+            1 => 4,
+            2 => 3,
+            n => (1u32 << n) - 1,
+        }),
         bits: Some(bits),
         frames: Some(frames),
     };
@@ -108,6 +129,7 @@ pub(super) fn properties(
         blocks,
         last,
         bits,
+        flags: 0,
     })
 }
 pub(super) fn positions(
@@ -147,4 +169,25 @@ pub(super) fn positions(
         }
     }
     Ok(())
+}
+
+fn wave_mask(bytes: &[u8], channels: usize) -> Option<u32> {
+    if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    let mut at = 12usize;
+    while at + 8 <= bytes.len() {
+        let size = u32::from_le_bytes(bytes.get(at + 4..at + 8)?.try_into().ok()?) as usize;
+        let end = at.checked_add(8)?.checked_add(size)?;
+        let chunk = bytes.get(at + 8..end)?;
+        if &bytes[at..at + 4] == b"fmt " && chunk.len() >= 40 && chunk[..2] == [0xfe, 0xff] {
+            if usize::from(u16::from_le_bytes(chunk[2..4].try_into().ok()?)) != channels {
+                return None;
+            }
+            let mask = u32::from_le_bytes(chunk[20..24].try_into().ok()?);
+            return (mask.count_ones() as usize == channels).then_some(mask);
+        }
+        at = end.checked_add(size % 2)?;
+    }
+    None
 }

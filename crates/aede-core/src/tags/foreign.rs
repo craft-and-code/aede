@@ -6,7 +6,7 @@
 //! charge of those formats.
 //!
 //! What is left over is the long tail: WavPack, Monkey's Audio, Musepack,
-//! Speex, raw AAC. Writing a parser for each would cost weeks and would be
+//! Raw AAC. Writing a parser for each would cost weeks and would be
 //! exercised by a handful of files. This module hands them to `lofty` instead,
 //! and maps what comes back onto [`RawTags`], so the rest of the program never
 //! learns that two different readers exist.
@@ -38,9 +38,27 @@ pub(super) fn read_from_file(file: &mut std::fs::File) -> Result<RawTags, TagErr
 }
 
 fn read_probe<R: std::io::Read + std::io::Seek>(probe: Probe<R>) -> Result<RawTags, TagError> {
-    let probe = probe
+    let mut reader = probe.into_inner();
+    let mut magic = [0; 4];
+    reader.seek(std::io::SeekFrom::Start(0))?;
+    let count = reader.read(&mut magic)?;
+    reader.seek(std::io::SeekFrom::Start(0))?;
+    if count == 4 && &magic == b"MACF" {
+        // Lofty's integer APE metadata parser also understands the MACF
+        // descriptor. Change only the virtual signature, never source bytes.
+        let file = Probe::with_file_type(FloatApeHeader(reader), FileType::Ape)
+            .read()
+            .map_err(|_| TagError::UnrecognizedFormat)?;
+        let mut tags = translate(file);
+        tags.properties.bit_depth = None;
+        return Ok(tags);
+    }
+    let probe = Probe::new(reader)
         .guess_file_type()
         .map_err(|_| TagError::UnrecognizedFormat)?;
+    if probe.file_type() == Some(FileType::Speex) {
+        return Err(TagError::UnrecognizedFormat);
+    }
     if probe.file_type() == Some(FileType::WavPack) {
         let mut reader = probe.into_inner();
         // The first audio block's FLOAT_DATA flag is not exposed by Lofty.
@@ -141,7 +159,6 @@ fn describe_stream(file_type: FileType, tags: &mut RawTags) {
         FileType::Ape => ("ape", "ape", true),
         FileType::Mpc => ("musepack", "musepack", false),
         FileType::WavPack => ("wavpack", "wavpack", true),
-        FileType::Speex => ("speex", "ogg", false),
         FileType::Flac => ("flac", "flac", true),
         FileType::Mpeg => ("mp3", "mp3", false),
         FileType::Mp4 => ("aac", "mp4", false),
@@ -188,3 +205,20 @@ fn field_name(key: ItemKey) -> Option<&'static str> {
 #[cfg(test)]
 #[path = "foreign_tests.rs"]
 mod tests;
+
+struct FloatApeHeader<R>(R);
+impl<R: std::io::Read + std::io::Seek> std::io::Read for FloatApeHeader<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let at = self.0.stream_position()?;
+        let count = self.0.read(bytes)?;
+        if at <= 3 && 3 - at < count as u64 {
+            bytes[(3 - at) as usize] = b' ';
+        }
+        Ok(count)
+    }
+}
+impl<R: std::io::Seek> std::io::Seek for FloatApeHeader<R> {
+    fn seek(&mut self, at: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(at)
+    }
+}

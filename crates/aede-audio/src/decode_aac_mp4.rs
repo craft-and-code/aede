@@ -1,4 +1,4 @@
-//! Explicit single-edit AAC-LC timeline, from ISO-BMFF mvhd/mdhd/elst/stts.
+//! Explicit single-edit AAC timeline, from ISO-BMFF mvhd/mdhd/elst/stts.
 //! Apple documents why priming is decoder pre-roll, not source audio:
 //! <https://developer.apple.com/documentation/quicktime-file-format/background_aac_encoding>
 use std::fs::File;
@@ -8,12 +8,12 @@ use symphonia::core::{
 };
 #[path = "decode_aac_mp4_boxes.rs"]
 mod boxes;
-use super::aac_config::FRAMES;
 use boxes::{Atom, Reader, wide, word};
 const UNSUPPORTED: Error =
     Error::Unsupported("AAC requires one explicit full-track edit and an unambiguous PCM timeline");
 
 pub(super) struct Plan {
+    pub frames: u64,
     pub delay: u64,
     pub packets: u64,
     pub media_end: u64,
@@ -65,6 +65,10 @@ pub(super) fn parameters(
     let media_header = r.one(media, *b"mdhd")?;
     let (media_clock, media_duration) = clock(&mut r, media_header)?;
     let rate = input.sample_rate.ok_or(UNSUPPORTED)?;
+    let frames = input
+        .max_frames_per_packet
+        .filter(|n| (1..=4096).contains(n))
+        .ok_or(UNSUPPORTED)?;
     if media_clock != rate
         || input.start_ts != 0
         || input.n_frames != Some(media_duration)
@@ -80,14 +84,14 @@ pub(super) fn parameters(
     let information = r.one(media, *b"minf")?;
     let table = r.one(information, *b"stbl")?;
     let timing = r.one(table, *b"stts")?;
-    let (packets, duration, last) = samples(&mut r, timing)?;
+    let (packets, duration, last) = samples(&mut r, timing, frames)?;
     if duration != media_duration || delay >= duration {
         return Err(UNSUPPORTED);
     }
-    let raw = packets.checked_mul(FRAMES).ok_or(UNSUPPORTED)?;
+    let raw = packets.checked_mul(frames).ok_or(UNSUPPORTED)?;
     let padding = raw
         .checked_sub(duration)
-        .filter(|n| *n < FRAMES)
+        .filter(|n| *n < frames)
         .ok_or(UNSUPPORTED)?;
     let playable = duration - delay;
     let exact = u128::from(playable) * u128::from(movie_clock);
@@ -99,7 +103,7 @@ pub(super) fn parameters(
     // different edit is a real crop/extension, not quantization. Do not ignore
     // a one-frame edit just because it is within the generic one-tick bound.
     if exact != advertised
-        && (last == FRAMES
+        && (last == frames
             || exact.is_multiple_of(u128::from(rate))
             || exact.abs_diff(advertised) >= u128::from(rate))
     {
@@ -112,6 +116,7 @@ pub(super) fn parameters(
     Ok((
         result,
         Plan {
+            frames,
             delay,
             packets,
             media_end: duration,
@@ -159,7 +164,7 @@ fn single_edit(r: &mut Reader<'_>, atom: Atom) -> Result<(u64, u64)> {
     }
     Ok((duration, media as u64))
 }
-fn samples(r: &mut Reader<'_>, atom: Atom) -> Result<(u64, u64, u64)> {
+fn samples(r: &mut Reader<'_>, atom: Atom, frames: u64) -> Result<(u64, u64, u64)> {
     let prefix = r.payload(atom, 8)?;
     let entries = word(&prefix, 4)? as usize;
     if word(&prefix, 0)? != 0 || entries == 0 || entries > 4096 {
@@ -172,8 +177,8 @@ fn samples(r: &mut Reader<'_>, atom: Atom) -> Result<(u64, u64, u64)> {
         let delta = u64::from(word(&data, 12 + 8 * i)?);
         if count == 0
             || delta == 0
-            || delta > FRAMES
-            || (delta != FRAMES && (i + 1 != entries || count != 1))
+            || delta > frames
+            || (delta != frames && (i + 1 != entries || count != 1))
         {
             return Err(UNSUPPORTED);
         }

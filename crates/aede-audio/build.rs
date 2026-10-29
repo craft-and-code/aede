@@ -5,29 +5,60 @@ fn main() {
     {
         compile_codecs();
         compile_legacy_ape();
+        compile_flac();
     }
+}
+
+#[cfg(feature = "decode")]
+fn compile_flac() {
+    let root = std::path::Path::new("vendor/flac-1.5.0");
+    let mut build = cc::Build::new();
+    build
+        .std("c11")
+        .opt_level(2)
+        .warnings(false)
+        .include(root.join("include"))
+        .include(root.join("src/libFLAC/include"))
+        .define("FLAC__NO_ASM", None)
+        .define("FLAC__NO_DLL", None)
+        .define("FLAC__HAS_OGG", "0")
+        .define("HAVE_STDINT_H", "1")
+        .define("HAVE_INTTYPES_H", "1")
+        .define("HAVE_LROUND", "1")
+        .define("PACKAGE_VERSION", "\"1.5.0\"")
+        .define("_POSIX_C_SOURCE", "200809L");
+    if !std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        build.define("HAVE_FSEEKO", "1");
+    }
+    for name in [
+        "bitmath",
+        "bitreader",
+        "cpu",
+        "crc",
+        "fixed",
+        "float",
+        "format",
+        "lpc",
+        "md5",
+        "memory",
+        "stream_decoder",
+    ] {
+        build.file(root.join("src/libFLAC").join(format!("{name}.c")));
+    }
+    build.file("native/flac.c").compile("aede_reference_flac");
 }
 
 #[cfg(feature = "decode")]
 fn compile_codecs() {
     let root = std::path::Path::new("vendor");
     let wavpack = root.join("wavpack-5.9.0");
-    let speex = root.join("speex-1.2.1");
     let musepack = root.join("musepack_src_r475");
     let mut c = cc::Build::new();
     c.std("c11")
         .warnings(false)
         .include(wavpack.join("include"))
-        .include(speex.join("include"))
         .include(musepack.join("include"))
         .include("native")
-        .define("FLOATING_POINT", "1")
-        .define("EXPORT", "")
-        .define("SPEEX_VERSION", "\"1.2.1\"")
-        .define("SPEEX_MAJOR_VERSION", "1")
-        .define("SPEEX_MINOR_VERSION", "2")
-        .define("SPEEX_MICRO_VERSION", "1")
-        .define("SPEEX_EXTRA_VERSION", "\"\"")
         .define("LONG_SEEK_TABLE", "1")
         .define("_CRT_SECURE_NO_WARNINGS", "1");
     // WavPack's integer predictor arithmetic needs modulo signed add/multiply,
@@ -76,40 +107,6 @@ fn compile_codecs() {
     wavpack_build.file("native/wavpack.c");
     wavpack_build.compile("aede_wavpack");
     for name in [
-        "cb_search",
-        "exc_10_32_table",
-        "exc_8_128_table",
-        "filters",
-        "gain_table",
-        "hexc_table",
-        "high_lsp_tables",
-        "lsp",
-        "ltp",
-        "speex",
-        "stereo",
-        "vbr",
-        "vq",
-        "bits",
-        "exc_10_16_table",
-        "exc_20_32_table",
-        "exc_5_256_table",
-        "exc_5_64_table",
-        "gain_table_lbr",
-        "hexc_10_32_table",
-        "lpc",
-        "lsp_tables_nb",
-        "modes",
-        "modes_wb",
-        "nb_celp",
-        "quant_lsp",
-        "sb_celp",
-        "speex_callbacks",
-        "speex_header",
-        "window",
-    ] {
-        c.file(speex.join("libspeex").join(format!("{name}.c")));
-    }
-    for name in [
         "huffman",
         "mpc_decoder",
         "requant",
@@ -123,7 +120,6 @@ fn compile_codecs() {
     c.file(musepack.join("common/crc32.c"));
     c.file(musepack.join("common/huffman-bcl.c"));
     c.file("native/musepack.c");
-    c.file("native/speex.c");
     // Generic C paths, no optional assembly, codec threads, DSP or downloads.
     c.compile("aede_native_codecs");
     if !std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|s| s == "windows") {

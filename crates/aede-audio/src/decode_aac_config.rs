@@ -1,13 +1,13 @@
-//! Bounded AAC-LC AudioSpecificConfig admission (ISO/IEC 14496-3).
+//! Bounded AAC AudioSpecificConfig admission (ISO/IEC 14496-3).
 use symphonia::core::{
     audio::Channels,
     codecs::{CODEC_TYPE_AAC, CodecParameters},
     errors::{Error, Result},
 };
 
-pub(super) const FRAMES: u64 = 1024;
-const UNSUPPORTED: Error =
-    Error::Unsupported("native AAC requires AAC-LC mono/stereo without SBR/PS");
+const UNSUPPORTED: Error = Error::Unsupported(
+    "native AAC requires an explicit supported configuration and speaker layout",
+);
 
 /// Properties of the admitted AAC-LC AudioSpecificConfig, not container timing.
 #[derive(Debug, Clone, Copy)]
@@ -23,6 +23,62 @@ pub fn read_aac_lc_configuration(data: &[u8]) -> Option<AacLcConfiguration> {
     parse(data).ok()
 }
 
+/// Decoded AAC format from an explicit AudioSpecificConfig, including HE-AAC.
+#[derive(Debug, Clone, Copy)]
+pub struct AacConfiguration {
+    /// Output clock after an explicitly signalled SBR stage.
+    pub sample_rate: u32,
+    /// Output channels, including parametric stereo when signalled.
+    pub channels: u8,
+    /// Decoded PCM frames per access unit.
+    pub frames: u64,
+    /// Standard speaker positions in the decoder's output order.
+    pub channel_mask: u32,
+}
+
+/// Inspect the exact supported configuration without inferring a device format.
+pub fn read_aac_configuration(data: &[u8]) -> Option<AacConfiguration> {
+    if data.len() > 4096 {
+        return None;
+    }
+    let config = rusty_aac::config::parse(data).ok()?;
+    if config.depends_on_core_coder || (config.object_type == 39 && config.sbr) {
+        return None;
+    }
+    let rate = if config.sbr {
+        config.ext_sample_rate
+    } else {
+        config.sample_rate
+    };
+    if rate != config.sample_rate && config.sample_rate.checked_mul(2) != Some(rate) {
+        return None;
+    }
+    let count = if config.ps { 2 } else { config.channels() };
+    let mask = match (config.channel_config, count) {
+        (1, 1) => 1,
+        (2, 2) => 3,
+        (1, 2) if config.ps => 3,
+        (3, 3) => 7,
+        (4, 4) => 0x107,
+        (5, 5) => 0x37,
+        (6, 6) => 0x3f,
+        (7, 8) => 0x63f,
+        _ => return None,
+    };
+    let frames = (config.frame_length as u64)
+        .checked_mul(u64::from(rate))?
+        .checked_div(u64::from(config.sample_rate))?;
+    if rate == 0 || rate > 384000 || frames == 0 || frames > 4096 {
+        return None;
+    }
+    Some(AacConfiguration {
+        sample_rate: rate,
+        channels: count as u8,
+        frames,
+        channel_mask: mask,
+    })
+}
+
 pub(super) fn parameters(input: &CodecParameters) -> Result<CodecParameters> {
     let mut result = input.clone();
     if input.codec != CODEC_TYPE_AAC {
@@ -32,15 +88,11 @@ pub(super) fn parameters(input: &CodecParameters) -> Result<CodecParameters> {
         // ADTS already supplies its encoded stream properties to the decoder.
         return Ok(result);
     };
-    let config = parse(data)?;
+    let config = read_aac_configuration(data).ok_or(UNSUPPORTED)?;
     result.sample_rate = Some(config.sample_rate);
-    result.channels = Some(if config.channels == 1 {
-        Channels::FRONT_LEFT
-    } else {
-        Channels::FRONT_LEFT | Channels::FRONT_RIGHT
-    });
+    result.channels = Channels::from_bits(config.channel_mask);
     result.bits_per_sample = None;
-    result.max_frames_per_packet = Some(FRAMES);
+    result.max_frames_per_packet = Some(config.frames);
     Ok(result)
 }
 

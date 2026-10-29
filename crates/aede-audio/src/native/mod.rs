@@ -6,9 +6,7 @@ mod ape_pcm16;
 mod ffi;
 mod io;
 mod musepack_seek;
-mod ogg;
 mod preflight;
-mod speex;
 mod wavpack_metadata;
 pub use crate::decode::DecodeError as Error;
 #[cfg(feature = "ape-pcm16")]
@@ -30,8 +28,6 @@ pub enum Kind {
     WavPack,
     /// Musepack SV7/SV8.
     Musepack,
-    /// Ogg/Speex.
-    Speex,
     /// Monkey's Audio.
     Ape,
 }
@@ -41,7 +37,6 @@ impl Kind {
         match self {
             Self::WavPack => "WavPack",
             Self::Musepack => "Musepack",
-            Self::Speex => "Speex",
             Self::Ape => "APE",
         }
     }
@@ -53,8 +48,10 @@ pub struct Info {
     pub kind: Kind,
     /// Actual output frames per second.
     pub sample_rate: u32,
-    /// Mono/stereo interleave width.
+    /// Interleave width with a source-established speaker layout.
     pub channels: usize,
+    /// Speaker mask when supplied by the codec or its original PCM wrapper.
+    pub channel_mask: Option<u32>,
     /// Original integer precision when known; lossy/float sources stay unknown.
     pub bits: Option<u32>,
     /// Exact complete-frame count when the container/codec supplies one.
@@ -64,7 +61,10 @@ impl Info {
     fn validate(&self) -> Result<()> {
         if self.sample_rate == 0
             || self.sample_rate > 768000
-            || !(1..=2).contains(&self.channels)
+            || !(1..=8).contains(&self.channels)
+            || self
+                .channel_mask
+                .is_none_or(|mask| mask.count_ones() as usize != self.channels)
             || self.bits.is_some_and(|n| n == 0 || n > 32)
             || self.frames == Some(0)
         {
@@ -76,7 +76,6 @@ impl Info {
 enum Inner {
     C(ffi::Codec),
     Ape(Box<ape::Decoder>),
-    Speex(Box<speex::Decoder>),
 }
 /// Progressive, finite PCM reader for the additional codecs. Failed/cancelled
 /// visits are retired permanently; encoded frames and PCM have bounded budgets.
@@ -104,10 +103,13 @@ impl Decoder {
         }
     }
     pub(crate) fn from_file(file: File) -> Result<Probe> {
-        catch_unwind(AssertUnwindSafe(|| Self::probe(file)))
+        Self::from_file_with_correction(file, None)
+    }
+    pub(crate) fn from_file_with_correction(file: File, correction: Option<File>) -> Result<Probe> {
+        catch_unwind(AssertUnwindSafe(|| Self::probe(file, correction)))
             .map_err(|_| Error("native source probe panicked".into()))?
     }
-    fn probe(mut file: File) -> Result<Probe> {
+    fn probe(mut file: File, mut correction: Option<File>) -> Result<Probe> {
         if !file.metadata()?.is_file() {
             return Err(Error("audio source is not a regular file".into()));
         }
@@ -118,28 +120,30 @@ impl Decoder {
         let inner = match (&magic, count) {
             (b"wvpk", 4) => {
                 preflight::wavpack(&mut file)?;
-                Inner::C(ffi::Codec::open(file, Kind::WavPack)?)
+                if let Some(companion) = &mut correction {
+                    preflight::wavpack(companion)?;
+                }
+                Inner::C(ffi::Codec::open(file, correction, Kind::WavPack)?)
             }
             (b"MPCK", 4) => {
                 preflight::musepack(&mut file)?;
-                Inner::C(ffi::Codec::open(file, Kind::Musepack)?)
+                Inner::C(ffi::Codec::open(file, None, Kind::Musepack)?)
             }
             (m, 4) if &m[..3] == b"MP+" => {
                 preflight::musepack(&mut file)?;
-                Inner::C(ffi::Codec::open(file, Kind::Musepack)?)
+                Inner::C(ffi::Codec::open(file, None, Kind::Musepack)?)
             }
-            (m, 4) if m == b"MAC " || (&m[..3] == b"ID3" && ape::recognize(&mut file)?) => {
+            (m, 4)
+                if (m == b"MAC " || m == b"MACF")
+                    || (&m[..3] == b"ID3" && ape::recognize(&mut file)?) =>
+            {
                 Inner::Ape(Box::new(ape::Decoder::open(file)?))
-            }
-            (b"OggS", 4) if speex::recognize(&mut file)? => {
-                Inner::Speex(Box::new(speex::Decoder::open(file)?))
             }
             _ => return Ok(Probe::Other(file)),
         };
         let info = match &inner {
             Inner::C(c) => c.info,
             Inner::Ape(c) => c.info,
-            Inner::Speex(c) => c.info,
         };
         info.validate()?;
         Ok(Probe::Native(Self {
@@ -175,7 +179,6 @@ impl Decoder {
             let pcm = catch_unwind(AssertUnwindSafe(|| match &mut self.inner {
                 Inner::C(c) => c.next(&mut current),
                 Inner::Ape(c) => c.next(),
-                Inner::Speex(c) => c.next(&mut current),
             }))
             .map_err(|_| Error("native codec panicked".into()))??;
             current()?;

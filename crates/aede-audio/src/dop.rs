@@ -118,10 +118,14 @@ pub struct Format {
     channels: usize,
 }
 impl Format {
-    /// Admit the initial raw DSD64/128 mono/stereo transport profile.
+    /// Admit the initial raw DSD64/128/256/512 mono/stereo transport profile.
     pub fn new(source_rate: u32, channels: usize) -> Result<Self, DsdError> {
-        if !matches!(source_rate, 2_822_400 | 5_644_800) || !matches!(channels, 1 | 2) {
-            return Err(DsdError("DoP requires raw DSD64/128 mono/stereo".into()));
+        if !matches!(source_rate, 2_822_400 | 5_644_800 | 11_289_600 | 22_579_200)
+            || !matches!(channels, 1 | 2)
+        {
+            return Err(DsdError(
+                "DoP requires raw DSD64/128/256/512 mono/stereo".into(),
+            ));
         }
         Ok(Self {
             source_rate,

@@ -98,3 +98,7 @@ These are **unpublished source changes**. Client build preparation follows the l
 Track-detail JSON adds derived `properties.dsd` facts: source label, nullable `native_pcm`, nullable listening/measurement PCM rates, and a stable refusal reason. They come from the shared profile predicate and listening clock, without a second client rate matrix or persisted capability flag. Incomplete source properties mean unknown support. These scanned facts are not a fresh-file integrity, physical-device or optional external-decoder guarantee. Actual opening still validates the retained file.
 
 Phémios displays source facts separately from converted PCM, explicitly explains conversion rather than claiming native DSD/DoP/bit-perfect output, and distinguishes unsupported native conversion from an older engine that supplies no capability object. Existing compatibility playback remains available. Source/API tests and local component previews are separate from rebuilding or running the installed Apps.
+
+## Higher-clock source follow-up
+
+The current source candidate admits DSD256/512 in the same 44.1-kHz clock family and mono/stereo layout. PCM/filter, duration, original bits and raw DoP framing are covered by software regressions; actual DAC carrier clocks (705.6/1,411.2 kHz), native platform output and application rebuild remain separate acceptance. See [format qualification](audio-format-parity.md). The initial-profile evidence above is historical and does not establish physical acceptance for the higher clocks.

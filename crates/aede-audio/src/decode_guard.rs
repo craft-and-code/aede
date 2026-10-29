@@ -66,7 +66,6 @@ impl Decoder for GuardedDecoder {
         }
         let failed = &mut self.failed;
         let timeline = &self.alac_timeline;
-        let alac = self.alac_timeline.is_some();
         let inner = self.inner.as_mut();
         match catch_unwind(AssertUnwindSafe(move || {
             let active = inner;
@@ -81,11 +80,10 @@ impl Decoder for GuardedDecoder {
                 }
                 Ok(decoded)
             }
-            Ok(Err(error)) if alac => {
+            Ok(Err(error)) => {
                 *failed = true;
                 Err(error)
             }
-            Ok(result) => result,
             Err(_) => {
                 *failed = true;
                 Err(Error::ResetRequired)

@@ -65,6 +65,43 @@ fn extension_recognition() {
     assert!(!is_audio_path(Path::new("/music/folder")));
 }
 
+#[test]
+fn removed_speex_is_not_catalogued_even_under_a_different_extension() {
+    let bytes = include_bytes!("../../../aede-audio/tests/fixtures/native-extra/track.spx");
+    assert!(!is_audio_path(Path::new("recording.spx")));
+    for extension in ["spx", "ogg", "wav"] {
+        let source = test_support::BinaryFile::new(extension, bytes);
+        assert!(source.read().is_err(), "{extension} must not admit Speex");
+        assert!(source.read_from_file().is_err());
+        assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn matroska_audio_is_catalogued_by_signature_with_real_codec_and_tags() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures/format-parity");
+    for (name, codec, lossless) in [
+        ("stereo-flac.mka", "flac", true),
+        ("stereo-opus.webm", "opus", false),
+    ] {
+        let bytes = std::fs::read(root.join(name)).unwrap();
+        assert!(is_audio_path(Path::new(name)));
+        let source = test_support::BinaryFile::new("mp3", &bytes);
+        for tags in [source.read().unwrap(), source.read_from_file().unwrap()] {
+            assert_eq!(tags.properties.container, "matroska");
+            assert_eq!(tags.properties.codec, codec);
+            assert_eq!(tags.properties.lossless, lossless);
+            assert_eq!(tags.properties.sample_rate, Some(48000));
+            assert_eq!(tags.properties.channels, Some(2));
+            assert_eq!(tags.properties.duration_ms, Some(208), "{name}");
+            assert_eq!(tags.first("title"), Some("Format reference"));
+            assert_eq!(tags.first("artist"), Some("Aede fixture"));
+        }
+        assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn static_special_audio_paths_are_refused_before_opening() {
@@ -147,5 +184,28 @@ fn opened_metadata_reads_native_and_foreign_sources_after_path_replacement() {
             "{name} format stays on the opened source"
         );
         assert_eq!(found.has_embedded_art, expected.has_embedded_art);
+    }
+}
+
+#[test]
+fn expanded_ape_and_aac_metadata_preserves_codec_channels_and_representation() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures/format-parity");
+    for (name, codec, count, bits) in [
+        ("surround24.ape", "ape", 6, Some(24)),
+        ("surround32.ape", "ape", 6, Some(32)),
+        ("surround-float.ape", "ape", 6, None),
+        ("stereo-he-aac.m4a", "aac", 2, None),
+        ("stereo-he-v2.m4a", "aac", 2, None),
+    ] {
+        let bytes = std::fs::read(root.join(name)).unwrap();
+        let source = test_support::BinaryFile::new("mp3", &bytes);
+        for tags in [source.read().unwrap(), source.read_from_file().unwrap()] {
+            assert_eq!(tags.properties.codec, codec, "{name}");
+            assert_eq!(tags.properties.sample_rate, Some(48000), "{name}");
+            assert_eq!(tags.properties.channels, Some(count), "{name}");
+            assert_eq!(tags.properties.bit_depth, bits, "{name}");
+        }
+        assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
     }
 }

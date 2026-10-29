@@ -68,6 +68,11 @@ if os.environ.get("SOURCE_GATE_FAIL") and name == "cargo" and sys.argv[1] == "te
         self.assertNotIn("All source checks passed", result.stdout)
         self.assertFalse(any(row[:2] == ["cargo", "doc"] for row in self.calls()))
 
+    def test_corrected_vorbis_dependency_tests_are_executed(self):
+        result = self.run_gate("--sources-only")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(["cargo", "test", "-p", "symphonia-codec-vorbis", "--locked", "--offline"], self.calls())
+
     def test_source_mode_rejects_combined_or_unknown_options_before_commands(self):
         for args in [("--sources-only", "--web"), ("--unknown",)]:
             result = self.run_gate(*args)

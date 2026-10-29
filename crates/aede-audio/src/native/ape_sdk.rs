@@ -36,6 +36,7 @@ impl Codec {
     pub fn open(
         file: Source,
         info: Info,
+        bits: u32,
         version: u16,
         blocks: u32,
         last: u32,
@@ -53,7 +54,7 @@ impl Codec {
         codec.reader.checked()?;
         if actual.rate != info.sample_rate
             || actual.channels as usize != info.channels
-            || Some(actual.bits) != info.bits
+            || actual.bits != bits
             || u32::from(version) != actual.version
             || actual.blocks != blocks
             || actual.last != last
@@ -67,7 +68,7 @@ impl Codec {
         Ok(codec)
     }
     pub fn frame(&mut self, start: u64, frames: u32, bytes: usize) -> Result<Vec<u8>> {
-        if bytes > 4 * 1024 * 1024 {
+        if bytes > 32 * 1024 * 1024 {
             return Err(Error("legacy APE PCM exceeds frame budget".into()));
         }
         let mut pcm = vec![0; bytes];

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/aede-moods", "crates/aede-accounts", "crates/aede-core", "crates/aede-devices", "crates/aede-server", "crates/aede-cli", "crates/aede-dsp", "crates/aede-audio"]
-exclude = ["vendor/alsa-0.11.0", "desktop"]
+exclude = ["vendor/alsa-0.11.0", "vendor/symphonia-bundle-flac-0.5.5", "vendor/symphonia-format-mkv-0.5.5", "vendor/symphonia-codec-vorbis-0.5.5", "desktop"]
 
 [workspace.package]
 version = "0.7.5"
@@ -42,6 +42,12 @@ codegen-units = 1
 # Three safe getters expose actual ALSA route evidence for strict output.
 # Preserve the existing CPAL dependency version and its ordinary behavior.
 alsa = { path = "vendor/alsa-0.11.0" }
+# Admit the FLAC 1.4/RFC 9639 32-bit frame header before reference decoding.
+symphonia-bundle-flac = { path = "vendor/symphonia-bundle-flac-0.5.5" }
+
+symphonia-format-mkv = { path = "vendor/symphonia-format-mkv-0.5.5" }
+# Vorbis I requires inverse coupling in reverse declaration order.
+symphonia-codec-vorbis = { path = "vendor/symphonia-codec-vorbis-0.5.5" }
 
 [patch."https://github.com/craft-and-code/aede"]
 # The analysis dependency must use this checkout's shared codecs/DSP rather

@@ -190,18 +190,23 @@ pub(super) fn parameters(input: &CodecParameters) -> Result<CodecParameters> {
     {
         return Err(Error::DecodeError("invalid ALAC configuration"));
     }
-    // Apple's optional layout is mandatory above stereo: a channel count alone
-    // describes discrete channels, not the standard speaker ordering. The
-    // pinned codec emits these named layouts in ascending speaker-mask order.
+    // Apple's cookie specification gives unnamed roles above stereo when chan
+    // is absent. The reference encoder's count/layout table is not a default
+    // for arbitrary containers. Require explicit roles before publishing PCM.
+    if channels > 2 && cookie.len() != 48 {
+        return Err(Error::Unsupported(
+            "ALAC requires an explicit speaker layout",
+        ));
+    }
     let (mask, tag) = match channels {
         1 => (0x004, 100),
         2 => (0x003, 101),
-        3 if cookie.len() == 48 => (0x007, 113),
-        4 if cookie.len() == 48 => (0x107, 116),
-        5 if cookie.len() == 48 => (0x607, 120),
-        6 if cookie.len() == 48 => (0x60f, 124),
-        7 if cookie.len() == 48 => (0x70f, 142),
-        8 if cookie.len() == 48 => (0x6cf, 127),
+        3 => (0x007, 113),
+        4 => (0x107, 116),
+        5 => (0x607, 120),
+        6 => (0x60f, 124),
+        7 => (0x70f, 142),
+        8 => (0x6cf, 127),
         _ => return Err(Error::Unsupported("ALAC requires a known speaker layout")),
     };
     let layout = Channels::from_bits_truncate(mask);

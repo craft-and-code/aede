@@ -652,11 +652,13 @@ fn dsd_track_detail_distinguishes_original_source_and_native_pcm_capabilities() 
         for (rate, channels, native, label, reason) in [
             (Some(2_822_400), Some(2), Some(true), "DSD64", None),
             (Some(5_644_800), Some(1), Some(true), "DSD128", None),
+            (Some(11_289_600), Some(2), Some(true), "DSD256", None),
+            (Some(22_579_200), Some(2), Some(true), "DSD512", None),
             (
-                Some(11_289_600),
+                Some(45_158_400),
                 Some(2),
                 Some(false),
-                "DSD256",
+                "DSD1024",
                 Some("unsupported_clock"),
             ),
             (

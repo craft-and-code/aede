@@ -20,7 +20,7 @@ Les lecteurs principaux prennent en charge :
 | WAV | PCM | `LIST/INFO`, bloc `id3 ` | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, bloc `ID3 ` | `COMM` |
 
-Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`.
+Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`.
 
 Les autres formats reconnus passent par `lofty` lorsqu’aucun lecteur principal ne correspond :
 
@@ -30,9 +30,8 @@ Les autres formats reconnus passent par `lofty` lorsqu’aucun lecteur principal
 | WavPack | WavPack | APEv2, ID3v1 | En-têtes de blocs |
 | Monkey’s Audio | APE | APEv2, ID3v1 | Descripteur |
 | Musepack | Musepack SV7/SV8 | APEv2, ID3v1 | En-tête du flux |
-| Speex | Speex | Vorbis Comment | Position des granules |
 
-Extensions : `.aac`, `.ape`, `.wv`, `.mpc`, `.mp+`, `.mpp`, `.spx`.
+Extensions : `.aac`, `.ape`, `.wv`, `.mpc`, `.mp+`, `.mpp`.
 
 Le caractère sans perte d’un WavPack suit les propriétés déclarées du flux sélectionné, y compris les flux hybrides avec perte. Ces derniers n’affichent pas de profondeur PCM sans perte ; cela n’ajoute pas la gestion des fichiers de correction `.wvc`. Pour les formats secondaires, le tag principal (par exemple APEv2 dans WavPack) précède les variantes historiques comme ID3v1, dont les valeurs distinctes restent disponibles. Relire les métadonnées avec `scan --full` applique ces règles aux entrées déjà en cache.
 
@@ -77,3 +76,5 @@ CPAL fournit une sortie native si compilation/système/périphérique le permett
 Suppression du remplissage et bornes de trames soutiennent la continuité du traitement logiciel. Elles ne prouvent pas la continuité physique sur tous les périphériques. Jointures, vidange et performances NAS restent à valider. Le lecteur actuel ne doit pas être décrit comme universellement bit-perfect ou physiquement gapless.
 
 Voir [installation](manual/install.md), [play](cli/play.md), [copy](cli/copy.md), [fingerprint](cli/fingerprint.md).
+
+Le candidat source ajoute le FLAC 32 bits stéréo corrélé, les PCM entiers/flottants WAV et AIFF/AIFC, l’ALAC multicanal canonique, l’AAC-LC/HE-AAC v1/v2 et l’audio Matroska/WebM. DSF/DFF non compressé couvre DSD64/128/256/512, famille 44,1 kHz, mono/stéréo. Speex a été retiré. Le lecteur partagé accepte une paire WavPack `.wv`/`.wvc` explicitement sélectionnée ; le catalogue ne recherche pas automatiquement le compagnon. Voir les [preuves et limites](../design/audio-format-parity.md). La reconstruction des applications et la validation matérielle restent distinctes.

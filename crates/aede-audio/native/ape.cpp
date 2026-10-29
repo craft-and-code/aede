@@ -68,7 +68,7 @@ extern "C" void *aede_ape_open(AedeReader *reader, AedeApeInfo *info) noexcept {
         info->last = static_cast<uint32_t>(d.GetInfo(I::APE_INFO_FINAL_FRAME_BLOCKS));
         info->count = static_cast<uint32_t>(d.GetInfo(I::APE_INFO_TOTAL_FRAMES));
         info->frames = d.GetInfo(I::APE_INFO_TOTAL_BLOCKS);
-        if (info->channels < 1 || info->channels > 2 ||
+        if (info->channels < 1 || info->channels > 8 ||
             (info->bits != 8 && info->bits != 16 && info->bits != 24 && info->bits != 32) ||
             d.GetInfo(I::APE_INFO_BLOCK_ALIGN) != info->channels * (info->bits / 8)) return nullptr;
         return owner.release();
@@ -81,7 +81,7 @@ extern "C" int32_t aede_ape_frame(void *handle, uint64_t start, uint32_t frames,
             return -1;
         auto &d = *static_cast<AedeApe *>(handle)->decoder;
         int64_t align = d.GetInfo(APE::IAPEInfo::APE_INFO_BLOCK_ALIGN);
-        if (align < 1 || align > 8 || uint64_t(frames) * align != capacity) return -1;
+        if (align < 1 || align > 32 || uint64_t(frames) * align != capacity) return -1;
         int status = d.Seek(static_cast<int64_t>(start));
         if (status != APE_ERROR_SUCCESS ||
             d.GetInfo(APE::IAPEInfo::APE_DECOMPRESS_CURRENT_BLOCK) != static_cast<int64_t>(start)) return -1;

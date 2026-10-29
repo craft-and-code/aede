@@ -23,6 +23,9 @@ pub(super) struct Decoder {
     blocks: u32,
     last: u32,
     bits: u32,
+    floating: bool,
+    pending: Vec<u8>,
+    offset: usize,
 }
 enum Backend {
     Current(Box<ape_decoder::ApeDecoder<BufReader<Source>>>),
@@ -56,6 +59,8 @@ impl Decoder {
         if frame > total {
             return Err(Error("APE seek exceeds source length".into()));
         }
+        self.pending.clear();
+        self.offset = 0;
         self.index = if frame == total {
             self.count
         } else {
@@ -79,31 +84,40 @@ impl Decoder {
             ..
         } = metadata;
         file.seek(SeekFrom::Start(0))?;
-        let inner = if version < 3990 {
-            Backend::Legacy(sdk::Codec::open(file, info, version, blocks, last, count)?)
-        } else {
-            let current = ape_decoder::ApeDecoder::new(BufReader::with_capacity(65536, file))
-                .map_err(|e| Error(e.to_string()))?;
-            if current.info().is_big_endian
-                || current.info().is_floating_point
-                || current.info().is_signed_8bit
-            {
-                return Err(Error(
-                    "APE requires ordinary little-endian integer PCM".into(),
-                ));
-            }
-            if current.info().sample_rate != info.sample_rate
-                || current.info().channels as usize != info.channels
-                || Some(u32::from(current.info().bits_per_sample)) != info.bits
-                || Some(current.info().total_samples) != info.frames
-                || current.total_frames() != count
-            {
-                return Err(Error(
-                    "APE properties disagree with protected header".into(),
-                ));
-            }
-            Backend::Current(Box::new(current))
-        };
+        let inner =
+            if version < 3990 || metadata.flags & (512 | 2048 | 4096) != 0 || info.channels > 2 {
+                Backend::Legacy(sdk::Codec::open(
+                    file,
+                    info,
+                    metadata.bits,
+                    version,
+                    blocks,
+                    last,
+                    count,
+                )?)
+            } else {
+                let current = ape_decoder::ApeDecoder::new(BufReader::with_capacity(65536, file))
+                    .map_err(|e| Error(e.to_string()))?;
+                if current.info().is_big_endian
+                    || current.info().is_floating_point
+                    || current.info().is_signed_8bit
+                {
+                    return Err(Error(
+                        "APE requires ordinary little-endian integer PCM".into(),
+                    ));
+                }
+                if current.info().sample_rate != info.sample_rate
+                    || current.info().channels as usize != info.channels
+                    || Some(u32::from(current.info().bits_per_sample)) != info.bits
+                    || Some(current.info().total_samples) != info.frames
+                    || current.total_frames() != count
+                {
+                    return Err(Error(
+                        "APE properties disagree with protected header".into(),
+                    ));
+                }
+                Backend::Current(Box::new(current))
+            };
         Ok(Self {
             inner,
             info,
@@ -112,6 +126,9 @@ impl Decoder {
             blocks,
             last,
             bits: metadata.bits,
+            floating: metadata.flags & 4096 != 0,
+            pending: Vec::new(),
+            offset: 0,
         })
     }
     pub(super) fn next_bytes(&mut self) -> Result<Vec<u8>> {
@@ -141,11 +158,32 @@ impl Decoder {
         Ok(bytes)
     }
     pub fn next(&mut self) -> Result<Vec<f32>> {
-        let bytes = self.next_bytes()?;
+        if self.offset == self.pending.len() {
+            self.pending = self.next_bytes()?;
+            self.offset = 0;
+        }
         let width = self.bits as usize / 8;
+        let end = self
+            .pending
+            .len()
+            .min(self.offset + 4096 * self.info.channels * width);
+        let bytes = &self.pending[self.offset..end];
+        self.offset = end;
         let scale = 2.0f64.powi(self.bits as i32 - 1);
         let mut pcm = Vec::with_capacity(bytes.len() / width);
         for sample in bytes.chunks_exact(width) {
+            if self.floating {
+                let value = f32::from_le_bytes(
+                    sample
+                        .try_into()
+                        .map_err(|_| Error("invalid APE float width".into()))?,
+                );
+                if !value.is_finite() {
+                    return Err(Error("non-finite APE sample".into()));
+                }
+                pcm.push(value);
+                continue;
+            }
             let integer = match width {
                 1 => i32::from(sample[0]) - 128,
                 2 => i32::from(i16::from_le_bytes([sample[0], sample[1]])),
@@ -197,7 +235,7 @@ pub(super) fn recognize(file: &mut File) -> Result<bool> {
                 let mut rest = [0; 3];
                 return Ok(byte[0] == b'M'
                     && input.read_exact(&mut rest).is_ok()
-                    && &rest == b"AC ");
+                    && matches!(&rest, b"AC " | b"ACF"));
             }
         }
         Ok(false)

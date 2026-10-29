@@ -100,9 +100,9 @@ fn raw_cancellation_and_late_read_failure_retire_the_source_before_publication()
 
 #[test]
 fn raw_clock_inspection_does_not_enable_pcm_filters_or_unknown_channels() {
-    let file = source(&dsf(&[vec![0x69; 8]], 11_289_600, 64, true));
+    let file = source(&dsf(&[vec![0x69; 8]], 45_158_400, 64, true));
     let mut raw = RawSource::open(&file.0).unwrap();
-    assert_eq!(raw.info().sample_rate, 11_289_600);
+    assert_eq!(raw.info().sample_rate, 45_158_400);
     assert_eq!(drain(&mut raw), [0x69; 8]);
     assert!(super::super::Decoder::open(&file.0, super::super::Profile::Listening).is_err());
     let file = source(&dsf(&vec![vec![0x69; 8]; 3], 2_822_400, 64, true));

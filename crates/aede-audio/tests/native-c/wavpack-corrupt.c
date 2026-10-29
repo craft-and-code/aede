@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdint.h>
 
-void *aede_wv_open(AedeReader *, AedeInfo *);
+void *aede_wv_open(AedeReader *, AedeReader *, AedeInfo *);
 int aede_wv_decode(void *, int32_t *, uint32_t);
 void aede_wv_close(void *);
 
@@ -22,7 +22,7 @@ static int check_corruption(FILE *file) {
     if (length < 0 || fseeko(file, 0, SEEK_SET) != 0) return 1;
     AedeReader reader = {file, length, read_bytes, position, seek_to};
     AedeInfo info = {0};
-    void *codec = aede_wv_open(&reader, &info);
+    void *codec = aede_wv_open(&reader, NULL, &info);
     if (!codec) return 1;
     int failed = 1;
     if (info.channels == 2 && info.rate == 44100 && info.bits == 16) {

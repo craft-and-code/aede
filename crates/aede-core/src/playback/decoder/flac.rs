@@ -73,14 +73,13 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
             .as_deref()
             .and_then(|info| info.get(18..34))
             .is_some_and(|digest| digest.iter().any(|&byte| byte != 0));
-        let decoder = symphonia::default::get_codecs()
-            .make(
-                &track.codec_params,
-                &DecoderOptions {
-                    verify: has_signature,
-                },
-            )
-            .map_err(decode_error)?;
+        let decoder = aede_audio::decode::make_decoder(
+            &track.codec_params,
+            &DecoderOptions {
+                verify: has_signature,
+            },
+        )
+        .map_err(decode_error)?;
         let params = decoder.codec_params();
         let sample_rate = params.sample_rate.ok_or(Error::InvalidFormat)?;
         let mask = params.channels.ok_or(Error::InvalidFormat)?;
@@ -183,13 +182,6 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
             || frame_sample_rate(&packet.data, self.sample_rate) != Some(self.sample_rate)
         {
             return Err(Error::InvalidFormat);
-        }
-        // A correlated 32-bit stereo frame needs a 33-bit side channel, which
-        // Symphonia 0.5.5 cannot decode. Independent 32-bit channels remain valid.
-        if frame_bits == 32 && assignment >= 8 {
-            return Err(decode_error(
-                "32-bit correlated FLAC stereo is unsupported by the playback decoder",
-            ));
         }
         let decoded = self.decoder.decode(&packet).map_err(decode_error)?;
         if *decoded.spec() != self.spec {

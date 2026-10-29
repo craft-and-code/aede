@@ -1,6 +1,6 @@
 # check — Verify the checksums stored in audio containers
 
-check reads the checksums already carried by supported containers: FLAC frame CRC and Ogg page CRC for Vorbis/Opus/Speex. It detects damaged frames/pages covered by those checks. MP3, MP4, WAV and AIFF do not provide this check’s supported checksum, so “no checksum” is not “verified healthy”.
+check reads the checksums already carried by supported containers: FLAC frame CRC and Ogg page CRC for Vorbis/Opus. It detects damaged frames/pages covered by those checks. MP3, MP4, WAV and AIFF do not provide this check’s supported checksum, so “no checksum” is not “verified healthy”.
 
 By default unchanged files with stored verdicts are reused. --full rereads everything in scope, useful after a suspected disk problem. If nothing is waiting, the current report is printed. An optional folder narrows catalogued files; scan new music before checking it.
 

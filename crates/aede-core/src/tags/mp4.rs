@@ -285,7 +285,7 @@ fn read_stsd(data: &[u8], tags: &mut RawTags) {
                 break;
             };
             if let Some(lc) = aac_configuration(config)
-                .and_then(aede_audio::decode::read_aac_lc_configuration)
+                .and_then(aede_audio::decode::read_aac_configuration)
                 .filter(|lc| {
                     tags.properties.sample_rate == Some(lc.sample_rate)
                         || lc.sample_rate > u16::MAX as u32

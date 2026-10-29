@@ -8,7 +8,7 @@
 | Conteneur | Contrôle |
 | --- | --- |
 | FLAC | CRC-16 des trames et CRC-8 de leurs en-têtes |
-| Ogg (Vorbis, Opus, Speex) | CRC-32 des pages |
+| Ogg (Vorbis, Opus) | CRC-32 des pages |
 | MP3, MP4, WAV, AIFF et autres contrôles non pris en charge | Pas de somme compatible avec cette commande |
 
 L’absence de contrôle ne dit pas qu’un format ne peut jamais contenir de somme ni que le fichier est prouvé sain. Elle décrit ce qu’Aède vérifie actuellement.

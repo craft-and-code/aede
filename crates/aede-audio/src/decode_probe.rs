@@ -21,19 +21,23 @@ pub struct ProbedFile {
     pub track_id: u32,
     /// Source codec properties, including an admitted AAC MP4 edit window.
     pub params: CodecParameters,
+    /// Optional segment title carried outside Matroska tag revisions.
+    pub container_title: Option<String>,
 }
 /// Probe an opened regular file. Gapless mode admits explicit AAC MP4 edits;
 /// header-only callers retain unqualified metadata without constructing a codec.
 /// AAC metadata inspection uses a duplicate descriptor and restores its shared
 /// OS cursor before the buffered container resumes. Audio bytes remain untouched.
 pub fn probe_file(
-    file: File,
+    mut file: File,
     hint: &Hint,
     options: &FormatOptions,
 ) -> Result<ProbedFile, DecodeError> {
     if !file.metadata().map_err(error)?.is_file() {
         return Err(error("audio source is not a regular file"));
     }
+    let aiff_layout = super::aiff_layout::inspect(&mut file)?;
+    let matroska = super::matroska::validate(&mut file)?;
     let keeper = file.try_clone();
     let input = super::source::prepare(file)?;
     let probed = catch_unwind(AssertUnwindSafe(|| {
@@ -48,7 +52,9 @@ pub fn probe_file(
     .map_err(error)?;
     let mut format = probed.format;
     let track = format
-        .default_track()
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
         .ok_or_else(|| error("no default track"))?;
     let track_id = track.id;
     let original = track.codec_params.clone();
@@ -57,6 +63,29 @@ pub fn probe_file(
     } else {
         original.clone()
     };
+    if let Some(channels) = aiff_layout {
+        params.channels = Some(channels);
+    }
+    if let Some(layout) = matroska {
+        let container_title = layout.title.clone();
+        let mut keeper = keeper.map_err(error)?;
+        let saved = keeper.stream_position().map_err(error)?;
+        let configured = super::matroska_packets::configure(
+            format,
+            &mut keeper,
+            layout,
+            track_id,
+            super::codec_parameters(&original).map_err(error)?,
+        );
+        keeper.seek(SeekFrom::Start(saved)).map_err(error)?;
+        (format, params) = configured.map_err(error)?;
+        return Ok(ProbedFile {
+            format,
+            track_id,
+            params,
+            container_title,
+        });
+    }
     if options.enable_gapless && original.codec == CODEC_TYPE_AAC && original.extra_data.is_some() {
         let mut keeper = keeper.map_err(error)?;
         let saved = keeper.stream_position().map_err(error)?;
@@ -93,6 +122,7 @@ pub fn probe_file(
         format,
         track_id,
         params,
+        container_title: None,
     })
 }
 fn error(error: impl std::fmt::Display) -> DecodeError {

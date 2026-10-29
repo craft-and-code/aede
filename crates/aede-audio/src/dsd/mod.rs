@@ -1,6 +1,6 @@
 //! Progressive native DSF/DFF decoding, without an external process.
 //!
-//! Based on Sony DSF 1.01 and Philips DSDIFF 1.5. Only uncompressed DSD64/128
+//! Based on Sony DSF 1.01 and Philips DSDIFF 1.5. Only uncompressed DSD64/128/256/512
 //! mono/stereo is admitted for PCM. Raw bit transport is kept separate.
 use std::{
     fmt,
@@ -59,7 +59,8 @@ pub enum Profile {
 /// Whether the shared PCM profiles admit this uncompressed DSD rate/channel pair.
 /// This is a capability check, not validation of a source's container or payload.
 pub const fn supports_pcm_profile(sample_rate: u32, channels: usize) -> bool {
-    matches!(sample_rate, 2_822_400 | 5_644_800) && matches!(channels, 1 | 2)
+    matches!(sample_rate, 2_822_400 | 5_644_800 | 11_289_600 | 22_579_200)
+        && matches!(channels, 1 | 2)
 }
 
 fn source_length(file: &File) -> Result<u64, DsdError> {
@@ -139,7 +140,7 @@ impl Decoder {
         let info = source.info();
         if !supports_pcm_profile(info.sample_rate, info.channels) {
             return Err(DsdError(
-                "native DSD supports DSD64/128 mono/stereo only".into(),
+                "native DSD supports DSD64/128/256/512 mono/stereo only".into(),
             ));
         }
         let channels = info.channels;

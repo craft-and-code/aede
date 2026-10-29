@@ -158,10 +158,7 @@ pub fn render_cancellable_with_title(
         // Keep compatibility for configurations the native reader cannot open.
         // Once a native codec is admitted, a later data failure must not publish a
         // recovered prefix from another decoder as a completed measurement.
-        let admitted_native = if matches!(
-            codec,
-            "alac" | "aac" | "ape" | "wavpack" | "musepack" | "speex"
-        ) {
+        let admitted_native = if matches!(codec, "alac" | "aac" | "ape" | "wavpack" | "musepack") {
             admit(cancelled)?;
             let admitted = aede_audio::decode::PcmStreamDecoder::open(audio).is_ok();
             admit(cancelled)?;
@@ -171,18 +168,8 @@ pub fn render_cancellable_with_title(
             false
         };
         let (data, info, decoder) = if codec == "flac" && tags.properties.bit_depth == Some(32) {
-            match native::analyze(audio, &options, cancelled) {
-                Ok((data, info)) => (data, info, "native-flac32"),
-                Err(error) => {
-                    admit(cancelled)?;
-                    identity.unchanged(audio)?;
-                    let program = external().map_err(|missing| {
-                        format!("32-bit FLAC native decoder: {error}; {missing}")
-                    })?;
-                    let (data, info) = legacy::analyze(audio, &options, &program, cancelled)?;
-                    (data, info, "ffmpeg")
-                }
-            }
+            let (data, info) = native::analyze(audio, &options, cancelled)?;
+            (data, info, "native-flac32")
         } else {
             match engine::analyze_file(audio, &options, None, cancelled) {
                 Ok((data, info)) => (data, info, "native"),

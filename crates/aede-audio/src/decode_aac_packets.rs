@@ -1,5 +1,5 @@
 //! Attach the admitted MP4 edit to packets; preserve compressed decoder pre-roll.
-use super::{aac_config::FRAMES, aac_mp4::Plan};
+use super::aac_mp4::Plan;
 use symphonia::core::{
     errors::{Error, Result},
     formats::{Cue, FormatOptions, FormatReader, Packet, SeekMode, SeekTo, SeekedTo, Track},
@@ -43,9 +43,9 @@ impl EditedReader {
     fn selected_packet(&mut self, packet: Packet) -> Result<Packet> {
         let at = self
             .read
-            .checked_mul(FRAMES)
+            .checked_mul(self.plan.frames)
             .ok_or(Error::DecodeError("AAC packet clock overflow"))?;
-        let duration = (self.plan.media_end.saturating_sub(at)).min(FRAMES);
+        let duration = (self.plan.media_end.saturating_sub(at)).min(self.plan.frames);
         if self.read >= self.plan.packets
             || packet.ts() != at
             || packet.dur() != duration
@@ -58,8 +58,8 @@ impl EditedReader {
                 "AAC packets disagree with the admitted MP4 timeline",
             ));
         }
-        let skip = self.plan.delay.saturating_sub(at).min(FRAMES);
-        let end = self.plan.media_end.saturating_sub(at).min(FRAMES);
+        let skip = self.plan.delay.saturating_sub(at).min(self.plan.frames);
+        let end = self.plan.media_end.saturating_sub(at).min(self.plan.frames);
         let valid = end
             .checked_sub(skip)
             .ok_or(Error::DecodeError("invalid AAC edit interval"))?;
@@ -69,7 +69,7 @@ impl EditedReader {
             at.saturating_sub(self.plan.delay),
             valid,
             skip as u32,
-            (FRAMES - end) as u32,
+            (self.plan.frames - end) as u32,
             packet.data,
         ))
     }

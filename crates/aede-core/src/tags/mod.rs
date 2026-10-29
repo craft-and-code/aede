@@ -15,6 +15,7 @@ pub mod dsd;
 pub mod flac;
 pub mod foreign;
 pub mod id3;
+mod matroska;
 pub mod mp3;
 pub mod mp4;
 pub mod ogg;
@@ -182,7 +183,7 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
     // Parsed here.
     "flac", "mp3", "m4a", "m4b", "mp4", "alac", "ogg", "oga", "opus", "wav", "wave", "aif", "aiff",
     "aifc", // Handed to `lofty`.
-    "dsf", "dff", "aac", "ape", "wv", "mpc", "mp+", "mpp", "spx",
+    "dsf", "dff", "aac", "ape", "wv", "mpc", "mp+", "mpp", "mka", "mkv", "webm", "weba",
 ];
 
 /// `true` if the path extension is one of the supported audio formats.
@@ -239,6 +240,7 @@ fn read_opened(
         Some(Container::Riff) => riff::read_wav(file, size),
         Some(Container::Aiff) => riff::read_aiff(file, size),
         Some(Container::Mp3) => mp3::read(file, size),
+        Some(Container::Matroska) => matroska::read(file),
         None => Err(TagError::UnrecognizedFormat),
     };
 
@@ -264,6 +266,7 @@ fn read_opened(
 }
 
 enum Container {
+    Matroska,
     Dsd,
     Flac,
     Ogg,
@@ -274,6 +277,9 @@ enum Container {
 }
 
 fn detect(magic: &[u8; 16]) -> Option<Container> {
+    if magic[..4] == [0x1a, 0x45, 0xdf, 0xa3] {
+        return Some(Container::Matroska);
+    }
     if &magic[..4] == b"DSD " || &magic[..4] == b"FRM8" {
         return Some(Container::Dsd);
     }

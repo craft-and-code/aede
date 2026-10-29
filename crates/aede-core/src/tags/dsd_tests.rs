@@ -38,7 +38,7 @@ fn appended_id3_cannot_read_beyond_the_dsd_metadata_extent() {
 }
 
 #[test]
-fn catalogue_retains_valid_higher_dsd_clocks_without_admitting_pcm() {
+fn catalogue_retains_valid_higher_dsd_clocks_and_admits_native_pcm() {
     for (extension, mut bytes) in [
         (
             "dsf",
@@ -62,7 +62,7 @@ fn catalogue_retains_valid_higher_dsd_clocks_without_admitting_pcm() {
         assert_eq!(tags.properties.quality_label(), "DSD256");
         assert!(
             aede_audio::dsd::Decoder::open(file.path(), aede_audio::dsd::Profile::Listening)
-                .is_err()
+                .is_ok()
         );
     }
 }

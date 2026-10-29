@@ -3,6 +3,55 @@ use std::f64::consts::PI;
 
 use super::test_fixtures::{chunk, dff, dsf, signal, source};
 
+#[test]
+fn high_clock_dsd256_and_512_keep_bits_duration_channels_and_filtered_audio() {
+    for rate in [11_289_600, 22_579_200] {
+        let count = rate as usize / 25;
+        let left = signal(rate, 1000.0, count);
+        let right = signal(rate, 3700.0, count);
+        let data = vec![left, right];
+        let lsb = dsf(&data, rate, count as u64, true);
+        let msb = dsf(&data, rate, count as u64, false);
+        let interleaved = dff(&data, rate);
+        let wide = decode(&lsb, Profile::Measurement);
+        assert_eq!(wide, decode(&msb, Profile::Measurement));
+        assert_eq!(wide, decode(&interleaved, Profile::Measurement));
+        assert_eq!(wide.len(), count.div_ceil(8) * 2);
+        let audible = decode(&lsb, Profile::Listening);
+        assert_eq!(audible, decode(&interleaved, Profile::Listening));
+        assert_eq!(
+            audible.len(),
+            count.div_ceil((rate / LISTENING_SAMPLE_RATE) as usize) * 2
+        );
+        for (channel, frequency) in [1000.0, 3700.0].into_iter().enumerate() {
+            let pcm: Vec<_> = audible
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|frame| frame[channel])
+                .collect();
+            let level = amplitude(&pcm, f64::from(LISTENING_SAMPLE_RATE), frequency);
+            assert!((level - 0.35).abs() < 0.008, "{rate} / {channel}: {level}");
+        }
+        let format = crate::dop::Format::new(rate, 2).unwrap();
+        assert_eq!(format.carrier_rate(), rate / 16);
+        let file = source(&lsb);
+        let before = std::fs::read(&file.0).unwrap();
+        let mut raw = crate::dop::Reader::open(&file.0).unwrap();
+        let first = raw.next_chunk(|| Ok(())).unwrap().unwrap();
+        for (index, word) in first.payload.iter().enumerate() {
+            let frame = index / 2;
+            let channel = index % 2;
+            let expected = u16::from_be_bytes([
+                data[channel][frame * 2].reverse_bits(),
+                data[channel][frame * 2 + 1].reverse_bits(),
+            ]);
+            assert_eq!(word.0, expected);
+        }
+        assert_eq!(std::fs::read(&file.0).unwrap(), before);
+    }
+}
+
 fn decode(bytes: &[u8], profile: Profile) -> Vec<f32> {
     let file = source(bytes);
     let mut decoder = Decoder::open(&file.0, profile).unwrap();
@@ -276,7 +325,7 @@ fn unsupported_rates_channels_and_invalid_layouts_are_explicit_errors() {
         (44, 1),
         (48, 5),
         (52, 8),
-        (56, 11_289_600),
+        (56, 45_158_400),
         (60, 2),
         (72, 1),
     ] {
@@ -296,8 +345,8 @@ fn structural_dsf_inspection_does_not_expand_native_pcm_admission() {
         (2_822_400, 1, 1, true),
         (2_822_400, 2, 2, true),
         (3_072_000, 1, 1, false),
-        (11_289_600, 1, 1, false),
-        (11_289_600, 2, 2, false),
+        (11_289_600, 1, 1, true),
+        (11_289_600, 2, 2, true),
         (11_289_600, 3, 3, false),
         (11_289_600, 4, 4, false),
         (11_289_600, 5, 4, false),

@@ -13,36 +13,21 @@ struct Properties {
     bits: u32,
     floating: u32,
     lossless: u32,
+    mask: u32,
     frames: i64,
 }
 unsafe extern "C" {
-    fn aede_wv_open(reader: *mut Abi, info: *mut Properties) -> *mut c_void;
+    fn aede_wv_open(reader: *mut Abi, correction: *mut Abi, info: *mut Properties) -> *mut c_void;
     fn aede_wv_decode(handle: *mut c_void, out: *mut i32, frames: u32) -> i32;
     fn aede_wv_close(handle: *mut c_void);
     fn aede_mpc_open(reader: *mut Abi, info: *mut Properties) -> *mut c_void;
     fn aede_mpc_decode(handle: *mut c_void, out: *mut f32, capacity: u32) -> i32;
     fn aede_mpc_close(handle: *mut c_void);
-    fn aede_spx_open(
-        mode: i32,
-        channels: i32,
-        size: *mut i32,
-        lookahead: *mut i32,
-        version: *mut i32,
-    ) -> *mut c_void;
-    fn aede_spx_decode(
-        handle: *mut c_void,
-        packet: *const u8,
-        bytes: i32,
-        frames: i32,
-        terminal: i32,
-        out: *mut f32,
-        capacity: i32,
-    ) -> i32;
-    fn aede_spx_close(handle: *mut c_void);
 }
 pub(super) struct Codec {
     handle: NonNull<c_void>,
     reader: Reader,
+    correction: Option<Reader>,
     pub info: Info,
     floating: bool,
     precision: u32,
@@ -52,8 +37,12 @@ pub(super) struct Codec {
 // WavPack contexts have no shared codec state; all Musepack calls take MPC.
 unsafe impl Send for Codec {}
 impl Codec {
-    pub fn open(file: File, kind: Kind) -> Result<Self> {
+    pub fn open(file: File, correction: Option<File>, kind: Kind) -> Result<Self> {
         let mut reader = Reader::new(file)?;
+        let mut correction = correction.map(Reader::new).transpose()?;
+        let correction_pointer = correction
+            .as_mut()
+            .map_or(std::ptr::null_mut(), |r| r.abi.as_mut());
         let mut properties = Properties::default();
         let guard = if kind == Kind::Musepack {
             Some(
@@ -67,7 +56,9 @@ impl Codec {
         // handle lifetime. The API initializes Properties without retaining it.
         let raw = unsafe {
             match kind {
-                Kind::WavPack => aede_wv_open(reader.abi.as_mut(), &mut properties),
+                Kind::WavPack => {
+                    aede_wv_open(reader.abi.as_mut(), correction_pointer, &mut properties)
+                }
                 Kind::Musepack => aede_mpc_open(reader.abi.as_mut(), &mut properties),
                 _ => return Err(Error("wrong native codec factory".into())),
             }
@@ -81,12 +72,22 @@ impl Codec {
             kind,
             sample_rate: properties.rate,
             channels: properties.channels as usize,
+            channel_mask: if properties.mask != 0 {
+                Some(properties.mask)
+            } else {
+                match properties.channels {
+                    1 => Some(4),
+                    2 => Some(3),
+                    _ => None,
+                }
+            },
             bits,
             frames: u64::try_from(properties.frames).ok(),
         };
         let codec = Self {
             handle,
             reader,
+            correction,
             info,
             floating: properties.floating != 0,
             precision: properties.bits,
@@ -118,6 +119,9 @@ impl Codec {
                 };
                 drop(guard);
                 self.reader.checked()?;
+                if let Some(correction) = &self.correction {
+                    correction.checked()?;
+                }
                 current()?;
                 if frames != -2 {
                     break frames;
@@ -128,6 +132,9 @@ impl Codec {
                 }
             };
             self.reader.checked()?;
+            if let Some(correction) = &self.correction {
+                correction.checked()?;
+            }
             let count = usize::try_from(frames)
                 .ok()
                 .and_then(|n| n.checked_mul(self.info.channels))
@@ -140,6 +147,9 @@ impl Codec {
         // SAFETY: requested frames * admitted channel count equals raw.len().
         let frames = unsafe { aede_wv_decode(self.handle.as_ptr(), self.raw.as_mut_ptr(), 4096) };
         self.reader.checked()?;
+        if let Some(correction) = &self.correction {
+            correction.checked()?;
+        }
         let count = usize::try_from(frames)
             .ok()
             .and_then(|n| n.checked_mul(self.info.channels))
@@ -169,79 +179,5 @@ impl Drop for Codec {
             // SAFETY: uniquely owned live handle; reader is still alive.
             unsafe { aede_wv_close(self.handle.as_ptr()) };
         }
-    }
-}
-pub(super) struct Speex {
-    handle: NonNull<c_void>,
-    pub size: usize,
-    pub version: i32,
-    channels: usize,
-}
-// Independent decoder/bits/stereo state, only accessed by its owning worker.
-unsafe impl Send for Speex {}
-impl Speex {
-    pub fn open(mode: i32, channels: usize) -> Result<Self> {
-        let (mut size, mut lookahead, mut version) = (0, 0, 0);
-        // SAFETY: mode/channel admission occurs before the call; all out values
-        // point to live local i32 storage and are not retained.
-        let raw = unsafe {
-            aede_spx_open(
-                mode,
-                channels as i32,
-                &mut size,
-                &mut lookahead,
-                &mut version,
-            )
-        };
-        let handle = NonNull::new(raw).ok_or_else(|| Error("Speex native open failed".into()))?;
-        let codec = Self {
-            handle,
-            size: usize::try_from(size).unwrap_or(0),
-            version,
-            channels,
-        };
-        if codec.size == 0 || codec.size > 640 {
-            return Err(Error("invalid Speex frame size".into()));
-        }
-        Ok(codec)
-    }
-    pub fn decode(&mut self, packet: &[u8], frames: usize, terminal: bool) -> Result<Vec<f32>> {
-        if !(1..=16).contains(&frames) || packet.is_empty() || packet.len() > 65536 {
-            return Err(Error("invalid Speex packet budget".into()));
-        }
-        let mut pcm = vec![0.0; self.size * frames * self.channels];
-        // SAFETY: immutable packet stays live during this synchronous call;
-        // output capacity covers exactly the admitted frames * channels.
-        let count = unsafe {
-            aede_spx_decode(
-                self.handle.as_ptr(),
-                packet.as_ptr(),
-                packet.len() as i32,
-                frames as i32,
-                i32::from(terminal),
-                pcm.as_mut_ptr(),
-                pcm.len() as i32,
-            )
-        };
-        let count = usize::try_from(count)
-            .ok()
-            .filter(|count| {
-                *count > 0
-                    && *count <= self.size * frames
-                    && count.is_multiple_of(self.size)
-                    && (terminal || *count == self.size * frames)
-            })
-            .ok_or_else(|| Error("Speex packet failed".into()))?;
-        pcm.truncate(count * self.channels);
-        for sample in &mut pcm {
-            *sample /= 32768.0;
-        }
-        Ok(pcm)
-    }
-}
-impl Drop for Speex {
-    fn drop(&mut self) {
-        // SAFETY: this is the only owner and no callback retains the handle.
-        unsafe { aede_spx_close(self.handle.as_ptr()) };
     }
 }

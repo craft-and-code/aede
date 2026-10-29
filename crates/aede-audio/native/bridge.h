@@ -11,7 +11,7 @@ typedef struct {
 } AedeReader;
 
 typedef struct {
-    uint32_t rate, channels, bits, floating, lossless;
+    uint32_t rate, channels, bits, floating, lossless, mask;
     int64_t frames;
 } AedeInfo;
 #endif

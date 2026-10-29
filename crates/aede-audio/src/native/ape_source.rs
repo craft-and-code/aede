@@ -84,7 +84,7 @@ fn prefix(file: &mut File) -> Result<u64> {
         input.read_exact(&mut magic)?;
     }
     for offset in start..=1024 * 1024 {
-        if &magic == b"MAC " {
+        if matches!(&magic, b"MAC " | b"MACF") {
             return Ok(offset);
         }
         magic.rotate_left(1);

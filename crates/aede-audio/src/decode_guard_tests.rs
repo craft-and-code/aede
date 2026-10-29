@@ -1,6 +1,108 @@
 use super::*;
 use symphonia::core::formats::Packet;
 
+struct RefusingCodec(Box<dyn Decoder>, bool);
+impl Decoder for RefusingCodec {
+    fn try_new(
+        _: &symphonia::core::codecs::CodecParameters,
+        _: &DecoderOptions,
+    ) -> symphonia::core::errors::Result<Self> {
+        unreachable!()
+    }
+    fn supported_codecs() -> &'static [symphonia::core::codecs::CodecDescriptor] {
+        &[]
+    }
+    fn codec_params(&self) -> &symphonia::core::codecs::CodecParameters {
+        self.0.codec_params()
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn decode(
+        &mut self,
+        _: &Packet,
+    ) -> symphonia::core::errors::Result<symphonia::core::audio::AudioBufferRef<'_>> {
+        if self.1 {
+            Err(SymError::IoError(std::io::ErrorKind::UnexpectedEof.into()))
+        } else {
+            Err(SymError::DecodeError("test codec refusal"))
+        }
+    }
+    fn finalize(&mut self) -> symphonia::core::codecs::FinalizeResult {
+        self.0.finalize()
+    }
+    fn last_decoded(&self) -> symphonia::core::audio::AudioBufferRef<'_> {
+        self.0.last_decoded()
+    }
+}
+
+#[test]
+fn generic_codec_errors_are_reported_and_retire_instead_of_becoming_eof() {
+    let file = crate::test_support::Wave::new(&[0.25; 2048], 1);
+    for truncated in [false, true] {
+        let mut pcm = SymphoniaDecoder::from_file(&file.0, File::open(&file.0).unwrap()).unwrap();
+        pcm.decoder = Box::new(RefusingCodec(pcm.decoder, truncated));
+        assert!(pcm.next_chunk_admitted(|| Ok(())).is_err());
+        assert!(pcm.next_chunk_admitted(|| Ok(())).is_err());
+    }
+}
+
+#[test]
+fn non_finite_pcm_retires_the_reader_before_a_later_eof() {
+    let file = crate::test_support::Wave::new(&[f32::NAN; 32], 1);
+    let mut pcm = SymphoniaDecoder::from_file(&file.0, File::open(&file.0).unwrap()).unwrap();
+    assert!(pcm.next_chunk_admitted(|| Ok(())).is_err());
+    assert!(pcm.next_chunk_admitted(|| Ok(())).is_err());
+}
+
+#[test]
+fn codec_factory_guard_retires_any_codec_failure_and_reset_cannot_reuse_it() {
+    let file = crate::test_support::Wave::new(&[0.25; 32], 1);
+    let pcm = SymphoniaDecoder::from_file(&file.0, File::open(&file.0).unwrap()).unwrap();
+    let mut guarded =
+        guard::GuardedDecoder::new(Box::new(RefusingCodec(pcm.decoder, false))).unwrap();
+    let packet = Packet::new_from_slice(0, 0, 1, &[]);
+    assert!(matches!(
+        guarded.decode(&packet),
+        Err(SymError::DecodeError(_))
+    ));
+    guarded.reset();
+    assert!(matches!(
+        guarded.decode(&packet),
+        Err(SymError::ResetRequired)
+    ));
+    assert_eq!(guarded.finalize().verify_ok, Some(false));
+}
+
+#[test]
+fn vorbis_padding_cannot_silently_exceed_the_last_decoded_packet() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/format-parity/stereo-vorbis.mka");
+    let mut probed = probe_file(
+        File::open(path).unwrap(),
+        &Hint::new(),
+        &FormatOptions {
+            enable_gapless: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut codec = make_decoder(&probed.params, &DecoderOptions::default()).unwrap();
+    let mut packets = Vec::new();
+    while let Ok(packet) = probed.format.next_packet() {
+        packets.push(packet);
+    }
+    let last = packets.len() - 1;
+    for (i, packet) in packets.iter_mut().enumerate() {
+        if i == last {
+            packet.trim_end = 5760;
+            assert!(codec.decode(packet).is_err());
+        } else {
+            codec.decode(packet).unwrap();
+        }
+    }
+}
+
 #[test]
 fn native_codec_panics_become_errors_and_retire_before_another_publication() {
     let path =

@@ -26,10 +26,10 @@ spectral cutoff remains an observation, not a proof of lossy provenance.
 
 ## Dependencies and publication
 
-Native PCM and the admitted uncompressed DSF/DFF DSD64/128 mono/stereo profile
+Native PCM and the admitted uncompressed DSF/DFF DSD64/128/256/512 mono/stereo profile
 need no FFmpeg executable in the integrated candidate. DSD measurement uses the
-352.8/705.6-kHz wideband PCM profile, independently of listening filters.
-WavPack, Musepack, Speex and modern APE use the shared native reader within its
+352.8/705.6/1,411.2/2,822.4-kHz wideband PCM profile, independently of listening filters.
+WavPack, Musepack and modern APE use the shared native reader within its
 [explicit profiles and limits](design/native-additional-codecs.md). Unsupported
 native configurations retain optional compatibility decoding. A missing decoder
 fails the affected track while other selected tracks continue.

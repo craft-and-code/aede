@@ -24,35 +24,74 @@ mod alac;
 pub use alac::{AlacConfiguration, declared_pcm_frames, read_alac_configuration};
 #[path = "decode_aac_config.rs"]
 mod aac_config;
-pub use aac_config::{AacLcConfiguration, read_aac_lc_configuration};
+pub use aac_config::{
+    AacConfiguration, AacLcConfiguration, read_aac_configuration, read_aac_lc_configuration,
+};
 #[path = "decode_aac_mp4.rs"]
 mod aac_mp4;
+#[path = "decode_aac_native.rs"]
+mod aac_native;
 #[path = "decode_aac_packets.rs"]
 mod aac_packets;
 #[path = "decode_aac_trim.rs"]
 mod aac_trim;
+#[path = "decode_aiff_layout.rs"]
+mod aiff_layout;
+#[path = "decode_flac_native.rs"]
+mod flac_native;
 #[path = "decode_guard.rs"]
 mod guard;
+#[path = "decode_matroska.rs"]
+mod matroska;
+#[path = "decode_matroska_packets.rs"]
+mod matroska_packets;
 #[path = "decode_opus.rs"]
 mod opus;
 #[path = "decode_probe.rs"]
 mod probe_file_impl;
 pub use probe_file_impl::{ProbedFile, probe_file};
 
-/// Resolve ALAC or admitted AAC-LC properties when the demuxer omits its layout.
-/// MP4 hints may omit channels or substitute a lower rate. Other codec
-/// parameters, source bytes, frame counts and timeline hints remain unchanged.
+/// Resolve codec-defined FLAC, ALAC, AAC and Vorbis properties.
+/// Container hints may omit or misstate channels and clocks. FLAC uses its
+/// STREAMINFO sample count/timebase; other codecs retain container timing.
+/// Source bytes and codec configuration remain unchanged.
 /// AAC container timing still requires [`probe_file`]; this inspector alone
 /// does not remove encoder delay or validate an MP4 edit.
 pub fn codec_parameters(
     parameters: &symphonia::core::codecs::CodecParameters,
 ) -> Result<symphonia::core::codecs::CodecParameters, SymError> {
-    let parameters = alac::parameters(parameters)?;
-    if parameters.channels.is_none() {
-        aac_config::parameters(&parameters)
-    } else {
-        Ok(parameters)
+    let parameters = flac_native::parameters(parameters)?;
+    let parameters = alac::parameters(&parameters)?;
+    let mut parameters = aac_config::parameters(&parameters)?;
+    if parameters.codec == symphonia::core::codecs::CODEC_TYPE_VORBIS {
+        // Xiph's mapping-zero roles come from the identification header. A
+        // Matroska channel count alone can otherwise mislabel centre as LFE.
+        let header = parameters
+            .extra_data
+            .as_deref()
+            .filter(|h| h.len() >= 30 && &h[..7] == b"\x01vorbis" && h[7..11] == [0; 4])
+            .ok_or(SymError::DecodeError(
+                "invalid Vorbis identification header",
+            ))?;
+        let mask = usize::from(header[11])
+            .checked_sub(1)
+            .and_then(|i| [4, 3, 7, 0x33, 0x37, 0x3f, 0x70f, 0x63f].get(i).copied())
+            .ok_or(SymError::Unsupported(
+                "Vorbis requires known mapping-zero speakers",
+            ))?;
+        let rate = u32::from_le_bytes([header[12], header[13], header[14], header[15]]);
+        if rate == 0 {
+            return Err(SymError::DecodeError("invalid Vorbis clock"));
+        }
+        parameters.channels = symphonia::core::audio::Channels::from_bits(mask);
+        parameters.sample_rate = Some(rate);
     }
+    if parameters.channels.is_none() {
+        parameters.channels = parameters
+            .channel_layout
+            .map(|layout| layout.into_channels());
+    }
+    Ok(parameters)
 }
 
 /// Construct a shared native codec, including Opus families zero and one (1–8 channels).
@@ -73,14 +112,21 @@ pub fn make_decoder(
         || -> Result<Box<dyn Decoder>, SymError> {
             if parameters.codec == symphonia::core::codecs::CODEC_TYPE_OPUS {
                 Ok(Box::new(opus::OpusDecoder::try_new(parameters, options)?) as Box<dyn Decoder>)
+            } else if parameters.codec == symphonia::core::codecs::CODEC_TYPE_FLAC {
+                Ok(
+                    Box::new(flac_native::ReferenceDecoder::try_new(parameters, options)?)
+                        as Box<dyn Decoder>,
+                )
+            } else if parameters.codec == symphonia::core::codecs::CODEC_TYPE_VORBIS {
+                Ok(Box::new(symphonia_codec_vorbis::VorbisDecoder::try_new(
+                    &codec_parameters(parameters)?,
+                    options,
+                )?) as Box<dyn Decoder>)
+            } else if parameters.codec == symphonia::core::codecs::CODEC_TYPE_AAC {
+                let inner = Box::new(aac_native::NativeDecoder::try_new(parameters, options)?);
+                Ok(Box::new(aac_trim::TrimDecoder::new(inner)) as Box<dyn Decoder>)
             } else {
-                let inner = symphonia::default::get_codecs()
-                    .make(&codec_parameters(parameters)?, options)?;
-                if parameters.codec == symphonia::core::codecs::CODEC_TYPE_AAC {
-                    Ok(Box::new(aac_trim::TrimDecoder::new(inner)) as Box<dyn Decoder>)
-                } else {
-                    Ok(inner)
-                }
+                symphonia::default::get_codecs().make(&codec_parameters(parameters)?, options)
             }
         },
     ))
@@ -117,13 +163,26 @@ enum StreamSource {
 impl PcmStreamDecoder {
     /// Open a regular source, preserving the wideband DSD measurement profile.
     pub fn open(path: &Path) -> Result<Self, DecodeError> {
-        Self::open_profile(path, crate::dsd::Profile::Measurement)
+        Self::open_profile(path, crate::dsd::Profile::Measurement, None)
     }
     /// Open with the DSD listening low-pass. PCM sources remain unchanged.
     pub fn open_for_playback(path: &Path) -> Result<Self, DecodeError> {
-        Self::open_profile(path, crate::dsd::Profile::Listening)
+        Self::open_profile(path, crate::dsd::Profile::Listening, None)
     }
-    fn open_profile(path: &Path, profile: crate::dsd::Profile) -> Result<Self, DecodeError> {
+    /// Decode a deliberately selected WavPack base/correction pair. Callers
+    /// retain both source identities in their caches; ordinary single-source
+    /// opening never discovers an undeclared neighboring dependency.
+    pub fn open_with_wavpack_correction(
+        path: &Path,
+        correction: &Path,
+    ) -> Result<Self, DecodeError> {
+        Self::open_profile(path, crate::dsd::Profile::Measurement, Some(correction))
+    }
+    fn open_profile(
+        path: &Path,
+        profile: crate::dsd::Profile,
+        selected_correction: Option<&Path>,
+    ) -> Result<Self, DecodeError> {
         use std::io::{Read, Seek, SeekFrom};
         if !fs::metadata(path)
             .map_err(|e| DecodeError(e.to_string()))?
@@ -145,6 +204,11 @@ impl PcmStreamDecoder {
             Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => false,
             Err(error) => return Err(DecodeError(error.to_string())),
         };
+        if selected_correction.is_some() && (!has_magic || &magic != b"wvpk") {
+            return Err(DecodeError(
+                "a correction file requires a WavPack base".into(),
+            ));
+        }
         if has_magic && (&magic == b"DSD " || &magic == b"FRM8") {
             let dsd = crate::dsd::Decoder::from_file(file, profile)
                 .map_err(|e| DecodeError(e.to_string()))?;
@@ -158,13 +222,37 @@ impl PcmStreamDecoder {
         }
         file.seek(SeekFrom::Start(0))
             .map_err(|e| DecodeError(e.to_string()))?;
-        let file = match crate::native::Decoder::from_file(file)? {
+        let correction = selected_correction
+            .map(|path| {
+                if &magic != b"wvpk"
+                    || !fs::metadata(path)
+                        .map_err(|e| DecodeError(e.to_string()))?
+                        .is_file()
+                {
+                    return Err(DecodeError(
+                        "correction selection requires regular WavPack sources".into(),
+                    ));
+                }
+                let file = File::open(path).map_err(|e| DecodeError(e.to_string()))?;
+                if !file
+                    .metadata()
+                    .map_err(|e| DecodeError(e.to_string()))?
+                    .is_file()
+                {
+                    return Err(DecodeError(
+                        "WavPack correction is not a regular file".into(),
+                    ));
+                }
+                Ok(file)
+            })
+            .transpose()?;
+        let file = match crate::native::Decoder::from_file_with_correction(file, correction)? {
             crate::native::Probe::Native(native) => {
                 let info = native.info();
                 return Ok(Self {
                     sample_rate: info.sample_rate,
                     channels: info.channels,
-                    channel_mask: Some(if info.channels == 1 { 4 } else { 3 }),
+                    channel_mask: info.channel_mask,
                     source: StreamSource::Native(Box::new(native)),
                 });
             }
@@ -232,6 +320,7 @@ impl SymphoniaDecoder {
             format,
             track_id,
             params: parameters,
+            ..
         } = probe_file(
             file,
             &hint,
@@ -252,12 +341,15 @@ impl SymphoniaDecoder {
         let channel_mask = parameters.channels.map(|v| v.bits());
         let strict_codec = match parameters.codec {
             symphonia::core::codecs::CODEC_TYPE_OPUS => Some("Opus"),
+            symphonia::core::codecs::CODEC_TYPE_FLAC => Some("FLAC"),
             symphonia::core::codecs::CODEC_TYPE_ALAC => Some("ALAC"),
             symphonia::core::codecs::CODEC_TYPE_AAC => Some("AAC"),
             _ => None,
         };
         let expected_frames = if strict_codec == Some("ALAC") {
             declared_pcm_frames(&parameters).map_err(|e| DecodeError(e.to_string()))?
+        } else if matches!(strict_codec, Some("FLAC" | "AAC")) {
+            parameters.n_frames
         } else {
             None
         };
@@ -281,7 +373,7 @@ impl SymphoniaDecoder {
             channel_mask,
         })
     }
-    /// Retire packet reads (including skipped corrupt/non-audio packets) between I/O stages.
+    /// Recheck ownership between packet I/O stages; retire failed media/codec state.
     /// An already running regular-file read is not forcibly interrupted.
     pub fn next_chunk_admitted(
         &mut self,
@@ -324,13 +416,19 @@ impl SymphoniaDecoder {
                         .is_some_and(|n| n != self.decoded_frames)
                     {
                         self.failed = true;
-                        return Err(DecodeError("incomplete ALAC stream".into()));
+                        return Err(DecodeError("incomplete native audio stream".into()));
                     }
                     return Ok(None);
                 }
-                Err(e) => return Err(DecodeError(format!("packet error: {e}"))),
+                Err(e) => {
+                    self.failed = true;
+                    return Err(DecodeError(format!("packet error: {e}")));
+                }
             };
-            current()?;
+            if let Err(error) = current() {
+                self.failed = true;
+                return Err(error);
+            }
             if packet.track_id() != self.track_id {
                 continue;
             }
@@ -348,14 +446,19 @@ impl SymphoniaDecoder {
             };
             match decoded {
                 Ok(decoded) => {
-                    current()?;
+                    if let Err(error) = current() {
+                        self.failed = true;
+                        return Err(error);
+                    }
                     if decoded.spec().rate != self.sample_rate
                         || decoded.spec().channels.count() != self.channels
                     {
+                        self.failed = true;
                         return Err(DecodeError("stream changed during decoding".into()));
                     }
                     let capacity = decoded.capacity() as u64;
                     if capacity > 1_048_576 / self.channels as u64 {
+                        self.failed = true;
                         return Err(DecodeError("decoded packet exceeds PCM budget".into()));
                     }
                     if self.scratch.is_none() || capacity > self.capacity {
@@ -371,6 +474,7 @@ impl SymphoniaDecoder {
                     if !samples.len().is_multiple_of(self.channels)
                         || samples.iter().any(|v| !v.is_finite())
                     {
+                        self.failed = true;
                         return Err(DecodeError("incomplete or non-finite PCM sample".into()));
                     }
                     if self.strict_codec.is_some() && samples.is_empty() {
@@ -385,8 +489,9 @@ impl SymphoniaDecoder {
                             .expected_frames
                             .is_some_and(|n| self.decoded_frames > n)
                         {
+                            self.failed = true;
                             return Err(DecodeError(
-                                "ALAC exceeds declared PCM frame count".into(),
+                                "native audio exceeds declared PCM frame count".into(),
                             ));
                         }
                     }
@@ -398,18 +503,13 @@ impl SymphoniaDecoder {
                         "audio codec requires a new decoder after reset or panic".into(),
                     ));
                 }
-                Err(error) if self.strict_codec.is_some() => {
+                Err(error) => {
                     self.failed = true;
                     return Err(DecodeError(format!(
                         "{} packet error: {error}",
-                        self.strict_codec.unwrap_or("native codec")
+                        self.strict_codec.unwrap_or("audio codec")
                     )));
                 }
-                Err(SymError::DecodeError(_)) => continue,
-                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    return Ok(None);
-                }
-                Err(e) => return Err(DecodeError(format!("decode error: {e}"))),
             }
         }
     }

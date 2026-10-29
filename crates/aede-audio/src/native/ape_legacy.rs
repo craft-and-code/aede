@@ -28,6 +28,9 @@ pub(super) fn read(file: &mut Source, version: u16) -> Result<Layout> {
     } else {
         9216
     };
+    if !(1..=2).contains(&half(&header, 10)?) {
+        return Err(Error("legacy APE requires mono/stereo".into()));
+    }
     let count = word(&header, 24)?;
     let layout = layout::properties(
         version,

@@ -18,7 +18,7 @@ class NativeCodecTests(unittest.TestCase):
         vendor = AUDIO / "vendor"
         originals = json.loads((vendor / "sha256.json").read_text())
         patched = json.loads((vendor / "patches/sha256.json").read_text())
-        self.assertEqual(set(patched), {"speex-1.2.1/libspeex/bits.c", "musepack_src_r475/libmpcdec/mpc_bits_reader.h", "musepack_src_r475/libmpcdec/mpc_demux.c"})
+        self.assertEqual(set(patched), {"musepack_src_r475/libmpcdec/mpc_bits_reader.h", "musepack_src_r475/libmpcdec/mpc_demux.c"})
         for name, digest in originals.items():
             with self.subTest(file=name):
                 self.assertEqual(hashlib.sha256((vendor / name).read_bytes()).hexdigest(), patched.get(name, digest))
@@ -26,11 +26,24 @@ class NativeCodecTests(unittest.TestCase):
         retained = {p.relative_to(vendor).as_posix() for p in vendor.rglob("*") if p.suffix in (".c", ".cpp", ".h")}
         self.assertEqual(retained, recorded)
 
+    def test_format_reader_patches_preserve_the_remaining_upstream_files(self):
+        for name, changed in [("symphonia-bundle-flac-0.5.5", {"src/frame.rs"}), ("symphonia-format-mkv-0.5.5", {"src/codecs.rs"}), ("symphonia-codec-vorbis-0.5.5", {"src/lib.rs", "src/residue.rs", "src/aede_tests.rs"})]:
+            root = ROOT / "vendor" / name
+            original = json.loads((root / "UPSTREAM-SHA256.json").read_text())
+            patched = json.loads((root / "PATCHED-SHA256.json").read_text())
+            self.assertEqual(set(patched), changed)
+            for path, digest in patched.items():
+                self.assertEqual(hashlib.sha256((root / path).read_bytes()).hexdigest(), digest)
+            for path, digest in original.items():
+                with self.subTest(crate=name, file=path):
+                    self.assertEqual(hashlib.sha256((root / path).read_bytes()).hexdigest(), patched.get(path, digest))
+
     def test_encoded_and_reference_fixture_bytes_are_unchanged(self):
-        fixtures = AUDIO / "tests/fixtures/native-extra"
-        for name, digest in json.loads((fixtures / "sha256.json").read_text()).items():
-            with self.subTest(file=name):
-                self.assertEqual(hashlib.sha256((fixtures / name).read_bytes()).hexdigest(), digest)
+        for directory in ["native-extra", "format-parity"]:
+            fixtures = AUDIO / "tests/fixtures" / directory
+            for name, digest in json.loads((fixtures / "sha256.json").read_text()).items():
+                with self.subTest(corpus=directory, file=name):
+                    self.assertEqual(hashlib.sha256((fixtures / name).read_bytes()).hexdigest(), digest)
 
     def test_sdk_licence_is_retained_in_cli_and_desktop_distribution_materials(self):
         notices = (AUDIO / "THIRD_PARTY_NOTICES.txt").read_text()
@@ -73,31 +86,6 @@ class NativeCodecTests(unittest.TestCase):
         if not compiler:
             self.skipTest("Standalone C sentinel needs a cc-compatible compiler; Rust codec fixtures remain independent")
         return compiler
-
-    def test_speex_security_backport_preserves_the_non_owned_buffer_sentinel(self):
-        compiler = self.compiler()
-        speex = AUDIO / "vendor/speex-1.2.1"
-        original_hash = json.loads((AUDIO / "vendor/sha256.json").read_text())["speex-1.2.1/libspeex/bits.c"]
-        # Reverse only the upstream one-line fix to prove that this sentinel
-        # actually detects the historical defect, not merely process startup.
-        fixed = (speex / "libspeex/bits.c").read_bytes()
-        start = fixed.index(b"EXPORT void speex_bits_read_whole_bytes")
-        marker = b"nchars=bits->buf_size-(bits->nbBits>>LOG2_BITS_PER_CHAR)-1;"
-        tail = fixed[start:]
-        at = tail.index(b'"Do not own input buffer: truncating oversize input"')
-        original = fixed[:start] + tail[:at] + tail[at:].replace(marker, b"nchars=bits->buf_size;", 1)
-        self.assertEqual(hashlib.sha256(original).hexdigest(), original_hash)
-        with tempfile.TemporaryDirectory(prefix="aede-codec-bits-") as folder:
-            folder = Path(folder)
-            for name, source, expected in [("original", original, 1), ("patched", fixed, 0)]:
-                code = folder / (name + ".c")
-                code.write_bytes(source)
-                binary = folder / name
-                command = [compiler, "-std=c11", "-DFLOATING_POINT=1", "-DEXPORT=", "-I" + str(AUDIO / "native"), "-I" + str(speex / "include"), "-I" + str(speex / "libspeex"), str(AUDIO / "tests/native-c/speex-bits.c"), str(code), "-o", str(binary)]
-                built = subprocess.run(command, cwd=folder, capture_output=True, text=True)
-                self.assertEqual(built.returncode, 0, built.stderr)
-                result = subprocess.run([str(binary)], cwd=folder, capture_output=True, text=True)
-                self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_musepack_word_assembly_uses_defined_unsigned_c_shifts(self):
         compiler = self.compiler()
@@ -156,7 +144,7 @@ class NativeCodecTests(unittest.TestCase):
         # Exercise the production WavPack source group and its compiler flags,
         # so removing its arithmetic contract also breaks this sanitizer case.
         build = (AUDIO / "build.rs").read_text()
-        group = re.search(r'for name in \[(.*?)\] \{\s*wavpack_build.file', build, re.S)
+        group = re.search(r'for name in \[([^\]]*)\] \{\s*wavpack_build.file', build, re.S)
         self.assertIsNotNone(group)
         sources = [wavpack / "src" / (name + ".c") for name in re.findall(r'"([a-zA-Z0-9_]+)"', group[1])]
         flags = re.findall(r'wavpack_build.flag_if_supported\("([^"]+)"\)', build)

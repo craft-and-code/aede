@@ -231,13 +231,11 @@ fn raw_aac_is_not_mistaken_for_mpeg() {
 }
 
 #[test]
-fn speex_falls_through_the_ogg_parser() {
-    // The native Ogg parser only knows Vorbis, Opus and FLAC. Anything else
-    // must be handed over rather than returned empty.
-    let t = read_fixture("track.spx");
-    assert_eq!(t.properties.codec, "speex");
-    assert_eq!(t.properties.container, "ogg");
-    assert!(t.properties.sample_rate.is_some(), "properties are read");
+fn obsolete_speex_is_explicitly_refused() {
+    let path = fixture("track.spx");
+    let original = std::fs::read(&path).unwrap();
+    assert!(aede_core::tags::read(&path).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), original);
 }
 
 #[test]

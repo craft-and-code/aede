@@ -44,11 +44,11 @@ Aède uses a two-tier parsing architecture. The primary containers use native Ru
 | **Ogg**            | Vorbis, Opus              | Vorbis Comment                  | Granule position              | Native (`aede-core`) |
 | **WAV**            | PCM                       | `LIST/INFO` chunk, `id3 ` chunk | `fmt ` + `data` chunk sizes   | Native (`aede-core`) |
 | **AIFF / AIFC**    | PCM                       | `NAME`/`AUTH`, `ID3 ` chunk     | `COMM` chunk                  | Native (`aede-core`) |
+| **Matroska / WebM** | FLAC, ALAC, AAC, PCM, Vorbis, Opus | Segment title, tags | Codec / container clock | Shared native reader |
 | **AAC**            | AAC                       | ID3v2, ID3v1                    | ADTS frame headers            | Fallback (`lofty`)   |
 | **WavPack**        | WavPack                   | APEv2, ID3v1                    | Block headers                 | Fallback (`lofty`)   |
 | **Monkey's Audio** | APE                       | APEv2, ID3v1                    | Descriptor headers            | Fallback (`lofty`)   |
 | **Musepack**       | Musepack SV7/SV8          | APEv2, ID3v1                    | Stream headers                | Fallback (`lofty`)   |
-| **Speex**          | Speex                     | Vorbis Comment                  | Granule position              | Fallback (`lofty`)   |
 
 ---
 
@@ -62,7 +62,7 @@ Version 0.7.5 prepares separate **CLI** and **App** downloads. The [Aède deskto
 
 - **Rust Toolchain:** Rust compiler (1.89+) and `cargo`, including `rustfmt` and `clippy`.
 - **Python 3.9+:** Standard library only, for the published-release build helper.
-- **FFmpeg (Optional, Recommended):** Used for optional on-the-fly transcoding (`aede copy --compress`), fingerprint workflows and explicit compatibility decoding outside the native format profiles. Admitted PCM and DSF/DFF DSD64/128 mono/stereo spectrograms use native decoding and the shared Rust renderer.
+- **FFmpeg (Optional, Recommended):** Used for optional on-the-fly transcoding (`aede copy --compress`), fingerprint workflows and explicit compatibility decoding outside the native format profiles. Admitted PCM and DSF/DFF DSD64/128/256/512 mono/stereo spectrograms use native decoding and the shared Rust renderer.
 
 ### System Dependencies
 
@@ -506,8 +506,9 @@ Complete guides to Aède's features and architecture:
 - [Optional Playback Effects](docs/design/playback-effects.md) — Preventive gain, true-peak protection, FIR convolution and headphone crossfeed
 - [Native DSD Input](docs/design/native-dsd.md) — Candidate DSF/DFF decoding, measurement/listening profiles and coordinated publication limits
 - [Native DoP Output](docs/design/dop-output.md) — Original DSD transport, exclusive native admission and separate DAC acceptance
-- [Additional Native Codecs](docs/design/native-additional-codecs.md) — WavPack, Musepack, Speex and APE profiles, bounds, provenance and regression coverage
+- [Additional Native Codecs](docs/design/native-additional-codecs.md) — WavPack, Musepack and APE profiles, bounds, provenance and regression coverage
 - [Local Native Audio Qualification](docs/design/native-audio-platform-validation.md) — Cross compilation/linking versus native runtime evidence, without rebuilding Apps
+- [Expanded Native Formats](docs/design/audio-format-parity.md) — Approved FLAC/AAC integrations, real profile references, Matroska audio and remaining delivery boundaries
 - [Audio Format Matrix](docs/design/audio-format-matrix.md) — Cross-application decoder coverage, remaining external tools and replacement acceptance
 - [Transparent Playback & Bit-Perfect Contract](docs/design/bit-perfect.md) — Integer source decoding, local playback policies and separate digital-output acceptance
 - [DSP Product Proposal](docs/design/dsp-product-proposal.md) — Free and Premium processing priorities and research sources

@@ -441,3 +441,146 @@ fn admission_panic_remains_visible_without_consuming_the_next_packet() {
     assert!(result.is_err());
     assert_eq!(decoder.next_chunk().unwrap().unwrap(), vec![0.25, -0.25]);
 }
+#[test]
+fn removed_speex_is_not_decoded() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-extra/track.spx");
+    let original = std::fs::read(&path).unwrap();
+    assert!(super::PcmStreamDecoder::open(&path).is_err());
+    assert!(super::PcmStreamDecoder::open_for_playback(&path).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn aiff_multichannel_roles_require_a_source_layout_and_honor_its_bitmap() {
+    let original = include_bytes!("../tests/fixtures/format-parity/pcm16.aiff");
+    let position = original.windows(4).position(|b| b == b"CHAN").unwrap();
+    let source = Source::new(original);
+    let mut data = original.to_vec();
+    data[position + 8..position + 12].copy_from_slice(&0x10000u32.to_be_bytes());
+    data[position + 12..position + 16].copy_from_slice(&0x60fu32.to_be_bytes());
+    fs::write(source.path(), &data).unwrap();
+    let decoder = PcmStreamDecoder::open(source.path()).unwrap();
+    assert_eq!(decoder.channel_mask, Some(0x60f));
+    data.drain(position..position + 20);
+    let size = data.len() as u32 - 8;
+    data[4..8].copy_from_slice(&size.to_be_bytes());
+    fs::write(source.path(), &data).unwrap();
+    assert!(PcmStreamDecoder::open(source.path()).is_err());
+}
+
+#[test]
+fn qualified_pcm_alac_aac_and_matroska_match_independent_pcm() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity");
+    for name in [
+        "pcm16.wav",
+        "pcm24.wav",
+        "pcm32.wav",
+        "float32.wav",
+        "float64.wav",
+        "pcm16.aiff",
+        "pcm24.aiff",
+        "pcm32.aiff",
+        "little16.aifc",
+        "float32.aifc",
+        "float64.aifc",
+        "surround24.m4a",
+        "surround-aac.m4a",
+        "stereo-he-aac.m4a",
+        "stereo-he-v2.m4a",
+        "surround24.wv",
+        "corrected.wv",
+        "corrected384.wv",
+        "surround24.ape",
+        "surround32.ape",
+        "surround-float.ape",
+        "stereo-big-endian.ape",
+        "surround-alac.mka",
+        "surround-aac.mka",
+        "surround-pcm.mka",
+        "stereo-vorbis.mka",
+        "stereo-flac.mka",
+        "stereo-opus.webm",
+        "stereo-sv7.mpc",
+    ] {
+        let path = root.join(name);
+        let before = fs::read(&path).unwrap();
+        let reference = fs::read(root.join(format!("{name}.f32"))).unwrap();
+        let expected: Vec<f32> = reference
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|v| f32::from_le_bytes(*v))
+            .collect();
+        let opened = if name.starts_with("corrected") {
+            PcmStreamDecoder::open_with_wavpack_correction(&path, &path.with_extension("wvc"))
+        } else {
+            PcmStreamDecoder::open(&path)
+        };
+        let mut decoder = opened.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(
+            decoder.sample_rate,
+            if name.contains("384") { 384000 } else { 48000 },
+            "{name}"
+        );
+        assert_eq!(
+            decoder.channels,
+            if name.starts_with("stereo-") { 2 } else { 6 },
+            "{name}"
+        );
+        let mut actual = Vec::new();
+        while let Some(chunk) = decoder
+            .next_chunk()
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+        {
+            actual.extend(chunk);
+        }
+        assert_eq!(actual.len(), expected.len(), "{name}");
+        let tolerance = if name.contains("opus") || name.contains("sv7") || name.contains("vorbis")
+        {
+            0.0002
+        } else if name.contains("aac") || name.contains("he-v2") {
+            0.000002
+        } else {
+            0.00000012
+        };
+        for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+            assert!((a - b).abs() <= tolerance, "{name} sample {i}: {a} != {b}");
+        }
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn corrupt_selected_wavpack_correction_cannot_silently_use_lossy_pcm() {
+    let source = Source::new(include_bytes!(
+        "../tests/fixtures/format-parity/corrected.wv"
+    ));
+    let companion = source.path().with_extension("wvc");
+    fs::write(&companion, b"not a WavPack correction").unwrap();
+    assert!(PcmStreamDecoder::open_with_wavpack_correction(source.path(), &companion).is_err());
+    assert_eq!(fs::read(&companion).unwrap(), b"not a WavPack correction");
+    fs::remove_file(companion).unwrap();
+    let mut decoder = PcmStreamDecoder::open(source.path()).unwrap();
+    let mut count = 0;
+    while let Some(chunk) = decoder.next_chunk().unwrap() {
+        count += chunk.len();
+    }
+    assert_eq!(count, 10001 * 6);
+}
+
+#[test]
+fn matroska_flac_unknown_sample_count_does_not_turn_container_ticks_into_pcm_frames() {
+    let mut bytes = include_bytes!("../tests/fixtures/format-parity/stereo-flac.mka").to_vec();
+    let marker = bytes.windows(4).position(|b| b == b"fLaC").unwrap();
+    bytes[marker + 21] &= 0xf0;
+    bytes[marker + 22..marker + 26].fill(0);
+    let source = Source::new(&bytes);
+    let mut decoder = PcmStreamDecoder::open(source.path()).unwrap();
+    let mut count = 0;
+    while let Some(chunk) = decoder.next_chunk().unwrap() {
+        count += chunk.len();
+    }
+    assert_eq!(count, 10001 * 2);
+    assert_eq!(fs::read(source.path()).unwrap(), bytes);
+}

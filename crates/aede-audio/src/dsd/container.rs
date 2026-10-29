@@ -47,7 +47,9 @@ pub(super) fn inspect(file: &mut (impl Read + Seek), length: u64) -> Result<Layo
 
 fn validate(rate: u32, channels: usize, samples: u64) -> Result<(), DsdError> {
     if !super::supports_pcm_profile(rate, channels) {
-        return Err(error("native DSD supports DSD64/128 mono/stereo only"));
+        return Err(error(
+            "native DSD supports DSD64/128/256/512 mono/stereo only",
+        ));
     }
     if samples == 0 {
         return Err(error("DSD source contains no samples"));

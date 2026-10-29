@@ -26,9 +26,9 @@ Une coupure spectrale ne prouve pas, isolément, une origine avec perte.
 
 ## Dépendances et fichiers
 
-Dans la version candidate intégrée, le PCM natif et le profil DSF/DFF DSD64/128
+Dans la version candidate intégrée, le PCM natif et le profil DSF/DFF DSD64/128/256/512
 mono/stéréo ne demandent plus FFmpeg. La mesure DSD emploie le PCM large bande
-352,8/705,6 kHz, séparément du profil d’écoute. WavPack, Musepack, Speex et l’APE
+352,8/705,6/1 411,2/2 822,4 kHz, séparément du profil d’écoute. WavPack, Musepack et l’APE
 moderne utilisent aussi le lecteur commun dans ses profils admis. Les autres
 configurations conservent le décodage de compatibilité optionnel. Une piste en
 échec ne supprime pas les images terminées des autres pistes.

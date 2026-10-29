@@ -14,8 +14,9 @@ The primary readers handle these containers:
 | Ogg | Vorbis, Opus | Vorbis Comment | Granule position |
 | WAV | PCM | `LIST/INFO`, `id3 ` chunk | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, `ID3 ` chunk | `COMM` |
+| Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio | Segment title, Matroska tags | Source clock / container duration |
 
-Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`.
+Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`.
 
 Other recognized formats are read through the `lofty` fallback when a primary reader does not match:
 
@@ -25,11 +26,10 @@ Other recognized formats are read through the `lofty` fallback when a primary re
 | WavPack | WavPack | APEv2, ID3v1 | Block headers |
 | Monkey's Audio | APE | APEv2, ID3v1 | Descriptor |
 | Musepack | Musepack SV7/SV8 | APEv2, ID3v1 | Stream header |
-| Speex | Speex | Vorbis Comment | Granule position |
 
-Extensions: `.aac`, `.ape`, `.wv`, `.mpc`, `.mp+`, `.mpp`, `.spx`.
+Extensions: `.aac`, `.ape`, `.wv`, `.mpc`, `.mp+`, `.mpp`.
 
-WavPack losslessness follows the selected stream's declared properties, including hybrid lossy streams. Lossy streams have no reported lossless PCM depth; this does not add `.wvc` correction-file handling. For fallback formats, the primary tag (such as APEv2 in WavPack) precedes legacy alternatives such as ID3v1, while unique secondary values remain available. Rereading metadata with `scan --full` applies these rules to already cached entries.
+WavPack losslessness follows the selected stream's declared properties, including hybrid lossy streams. Lossy streams have no reported lossless PCM depth; the shared reader additionally accepts an explicitly selected `.wv`/`.wvc` pair. Single-source catalogue opening does not discover correction files automatically. For fallback formats, the primary tag (such as APEv2 in WavPack) precedes legacy alternatives such as ID3v1, while unique secondary values remain available. Rereading metadata with `scan --full` applies these rules to already cached entries.
 
 Floating-point WavPack retains its known codec and losslessness, but its PCM precision is left unknown because the shared properties cannot describe that representation. The PCM representation check examines at most 64 WavPack block headers to identify the first audio block; an unresolved representation also leaves precision unknown. Conversion to FLAC/WAV then refuses before encoding. Unchanged copying and explicit lossy conversion remain available; floating-point WavPack conversion support is not added.
 
@@ -49,7 +49,7 @@ Path-based metadata, embedded-artwork extraction and native integrity/resolution
 
 MP4 stream properties are read from audio tracks, so a video track cannot replace them. Extensible PCM WAV distinguishes valid sample bits from storage width; unsupported compressed AIFC has no inferred PCM precision or duration.
 
-For AAC in MP4, rates above 65535 Hz use the bounded `esds` decoder configuration because they cannot fit the sample entry's 16.16 field. Ordinary-rate entries retain their existing interpretation; this is not a complete HE-AAC extension validator or decoder. Truncated or unsupported configurations do not replace the entry's rate. Reread existing cached metadata with `scan --full` to apply the corrected high rate.
+For AAC in MP4, the approved scalar Rust decoder covers qualified LC and explicit HE-AAC v1/v2 configurations. Rates above 65535 Hz use the bounded `esds` decoder configuration because they cannot fit the sample entry's 16.16 field. Ordinary-rate entries retain their existing interpretation; the output rate/channel configuration is resolved before decoding. Unsupported or ambiguous configurations remain explicit failures. Truncated or unsupported configurations do not replace the entry's rate. Reread existing cached metadata with `scan --full` to apply the corrected high rate.
 
 Ogg duration lookup follows complete page boundaries. Its end window uses the existing page CRC to recognise a page while resynchronising at an unknown byte boundary; this bounded lookup is not a whole-file integrity check and does not decode the audio.
 
@@ -57,7 +57,7 @@ Ogg duration lookup follows complete page boundaries. Its end window uses the ex
 
 `lofty` handles the secondary tag-reading formats. FlacCompagnon's Rust library provides in-process acoustic analysis. These are library dependencies; the user does not install a standalone FlacCompagnon executable to use `aede analyze`.
 
-The progressive player has native decoding paths for tested FLAC, PCM WAV, LAME MP3 and native Vorbis fixtures. AAC and ALAC try the shared native reader first. The unpublished candidate adds shared native mono/stereo Opus; Opus and AAC/ALAC profiles outside native admission retain optional FFmpeg decoding. Other catalogued formats are not thereby promised a supported player path. The [global format matrix](design/audio-format-matrix.md) distinguishes the local candidates, native profiles and remaining compatibility decoders across the three applications. The [play command](cli/play.md) documents current supported selections and errors.
+The progressive player has native FLAC through 32 bits including correlated stereo, integer/float PCM WAV and AIFF/AIFC, LAME MP3 and native Vorbis. The shared source candidate also covers the additional qualified profiles in the [format follow-up](design/audio-format-parity.md). AAC and ALAC try the shared native reader first. The unpublished candidate includes Opus families zero/one and Matroska/WebM audio; Opus and AAC/ALAC profiles outside native admission retain optional FFmpeg decoding. Other catalogued formats are not thereby promised a supported player path. The [global format matrix](design/audio-format-matrix.md) distinguishes the local candidates, native profiles and remaining compatibility decoders across the three applications. The [play command](cli/play.md) documents current supported selections and errors.
 
 CPAL provides native output when the build/platform/device supports it; ffplay is the fallback. Linux musl release archives use ffplay, while GNU Linux source builds can use ALSA output. FFmpeg is also an external tool for `copy --compress` and applicable spectrogram/decoder paths. Fingerprinting needs `fpcalc` or an FFmpeg build containing Chromaprint; ordinary FFmpeg installation does not promise that feature.
 
@@ -66,3 +66,5 @@ CPAL provides native output when the build/platform/device supports it; ffplay i
 Trimming and frame bounds support continuous software processing and prevent encoder padding from becoming unintended playback frames. They do not alone prove seamless physical playback on every audio device. Hardware join/drain timing and target NAS performance remain validation work. Do not describe the current player as universally bit-perfect or physically gapless.
 
 See [installation](manual/install.md), [play](cli/play.md), [copy](cli/copy.md) and [fingerprint](cli/fingerprint.md) for practical setup and command options.
+
+Speex has been removed from catalogue recognition and native decoding. Existing source files are untouched. DSF/uncompressed DFF now decode DSD64/128/256/512 in the 44.1-kHz clock family, mono/stereo. Native output/DAC acceptance and installed-App delivery remain separate.

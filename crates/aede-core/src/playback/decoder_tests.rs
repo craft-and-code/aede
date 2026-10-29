@@ -908,3 +908,33 @@ fn native_aac_plays_and_seeks_in_trimmed_pcm_frames_without_ffmpeg() {
         assert!(seek.skip_frames(1, || true).is_err());
     }
 }
+#[test]
+fn correlated_flac32_preserves_every_sample_and_original_md5() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/format-parity");
+    let path = root.join("stereo32.flac");
+    let before = std::fs::read(&path).unwrap();
+    let expected = std::fs::read(root.join("stereo32.s32le")).unwrap();
+    let mut decoder = FileDecoder::open_native(&path).unwrap();
+    let mut pcm = Vec::new();
+    let mut buffer = vec![0.0; 8192];
+    loop {
+        let count = decoder.read_frames(&mut buffer).unwrap();
+        if count == 0 {
+            break;
+        }
+        pcm.extend_from_slice(&buffer[..count * 2]);
+    }
+    let expected: Vec<_> = expected
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| i32::from_le_bytes(*b) as f32 / 2147483648.0)
+        .collect();
+    assert_eq!(pcm, expected);
+    assert_eq!(
+        decoder.flac_md5_status(),
+        Some(super::FlacMd5Status::Verified)
+    );
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}

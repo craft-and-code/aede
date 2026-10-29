@@ -182,7 +182,7 @@ fn cancelled_dop_reads_retire_without_publishing_or_reviving_the_source() {
     for (rate, channels) in [
         (0, 2),
         (4_096_000, 2),
-        (11_289_600, 2),
+        (45_158_400, 2),
         (2_822_400, 0),
         (2_822_400, 6),
     ] {

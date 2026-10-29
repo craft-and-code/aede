@@ -21,6 +21,8 @@ pub(super) fn wavpack(file: &mut File) -> Result<()> {
     let mut sample_rate = None;
     let mut stream_clock = None;
     let mut pcm_format = None;
+    let mut group: Option<(u64, u64, u32)> = None;
+    let mut channel_count = None;
     while at < length {
         if blocks >= 65536 {
             return Err(Error("WavPack header budget exceeded".into()));
@@ -66,7 +68,7 @@ pub(super) fn wavpack(file: &mut File) -> Result<()> {
                 .ok_or_else(|| Error("invalid WavPack PCM precision".into()))?;
             // Floating representation, channel stride and integer scale are
             // captured once by the foreign adapter; they must stay consistent.
-            let format = (flags & (4 | 0x80), precision);
+            let format = (flags & 0x80, precision);
             if pcm_format
                 .replace(format)
                 .is_some_and(|previous| previous != format)
@@ -75,20 +77,45 @@ pub(super) fn wavpack(file: &mut File) -> Result<()> {
                     "WavPack PCM representation changes between blocks".into(),
                 ));
             }
-            if flags & 0x1800 != 0x1800 || u64::from(word(&h, 16)?) != frames {
-                return Err(Error(
-                    "WavPack requires contiguous mono/stereo blocks".into(),
-                ));
+            let index = u64::from(word(&h, 16)?);
+            if flags & 0x800 != 0 {
+                if group.is_some() || index != frames {
+                    return Err(Error("invalid WavPack channel-group start".into()));
+                }
+                group = Some((index, count, 0));
             }
-            frames = frames
-                .checked_add(count)
-                .ok_or_else(|| Error("WavPack count overflow".into()))?;
+            let current = group
+                .as_mut()
+                .ok_or_else(|| Error("missing WavPack channel-group start".into()))?;
+            current.2 += if flags & 4 != 0 && flags & 0x40000000 == 0 {
+                1
+            } else {
+                2
+            };
+            if (current.0, current.1) != (index, count) || current.2 > 8 {
+                return Err(Error("inconsistent WavPack channel group".into()));
+            }
+            if flags & 0x1000 != 0 {
+                if channel_count
+                    .replace(current.2)
+                    .is_some_and(|n| n != current.2)
+                {
+                    return Err(Error("WavPack channel count changes between groups".into()));
+                }
+                group = None;
+                frames = frames
+                    .checked_add(count)
+                    .ok_or_else(|| Error("WavPack count overflow".into()))?;
+            }
             let total = word(&h, 12)?;
             if total != 0 && total != u32::MAX && frames > u64::from(total) {
                 return Err(Error("inconsistent WavPack total".into()));
             }
         }
         at = end;
+    }
+    if group.is_some() {
+        return Err(Error("incomplete WavPack channel group".into()));
     }
     file.seek(SeekFrom::Start(0))?;
     Ok(())

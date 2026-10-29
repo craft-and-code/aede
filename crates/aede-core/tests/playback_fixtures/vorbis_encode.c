@@ -15,7 +15,7 @@ int main(int argc, char **argv) {
     long long offset = atoll(argv[4]);
     int serial = atoi(argv[5]);
     FILE *file = fopen(argv[1], "wb");
-    if (!file || (channels != 1 && channels != 2) || frames < 1) return 2;
+    if (!file || (channels < 1 || channels > 8) || frames < 1) return 2;
     vorbis_info info;
     vorbis_comment comment;
     vorbis_dsp_state dsp;

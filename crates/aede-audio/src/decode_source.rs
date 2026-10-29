@@ -12,7 +12,7 @@ use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::{MediaSource, MediaSourceStream, ReadBytes, SeekBuffered};
 use symphonia::core::probe::{Instantiate, Probe, QueryDescriptor};
-use symphonia::default::formats::FlacReader;
+use symphonia_bundle_flac::FlacReader;
 
 use super::DecodeError;
 
@@ -339,13 +339,16 @@ fn id3_block_length(header: &[u8; 10]) -> u64 {
     10 + size + if header[5] & 0x10 != 0 { 10 } else { 0 }
 }
 
-/// Retain Symphonia's enabled registry and replace only native FLAC creation.
+/// Retain the enabled registry with the reviewed native FLAC and Matroska readers.
 pub(super) fn probe() -> Probe {
     let mut probe = Probe::default();
     for descriptor in FlacReader::query() {
         let mut descriptor = *descriptor;
         descriptor.inst = Instantiate::Format(flac_reader);
         probe.register(&descriptor);
+    }
+    for descriptor in symphonia_format_mkv::MkvReader::query() {
+        probe.register(descriptor);
     }
     symphonia::default::register_enabled_formats(&mut probe);
     probe

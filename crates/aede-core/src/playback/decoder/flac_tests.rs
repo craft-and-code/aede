@@ -269,15 +269,14 @@ fn an_unknown_length_with_a_signature_can_still_verify_the_complete_audio() {
 }
 
 #[test]
-fn unsupported_thirty_three_bit_side_channels_are_refused_without_panicking() {
-    let mut decoder = FileDecoder::open(&fixture("playback32-mid-side.flac")).unwrap();
-    let error = read_to_end(&mut decoder).unwrap_err();
-    assert!(
-        error.to_string().contains("32-bit correlated FLAC stereo"),
-        "{error}"
-    );
-    assert!(read_to_end(&mut decoder).is_err());
-    assert_eq!(decoder.flac_md5_status(), Some(FlacMd5Status::Pending));
+fn thirty_three_bit_side_channels_preserve_pcm_and_verify_original_md5() {
+    let mut independent = FileDecoder::open(&fixture("playback32-stereo.flac")).unwrap();
+    let mut correlated = FileDecoder::open(&fixture("playback32-mid-side.flac")).unwrap();
+    let expected = read_to_end(&mut independent).unwrap();
+    assert_eq!(read_to_end(&mut correlated).unwrap(), expected);
+    assert_eq!(expected.len(), 128);
+    assert_eq!(correlated.flac_md5_status(), Some(FlacMd5Status::Verified));
+    assert!(read_to_end(&mut correlated).unwrap().is_empty());
 }
 
 #[test]

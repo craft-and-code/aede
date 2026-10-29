@@ -533,7 +533,7 @@ impl StreamFailure {
     };
     const DSD_UNSUPPORTED: Self = Self {
         code: "unsupported_dsd_output",
-        message: "original DSD transport requires uncompressed DSD64/128 mono/stereo with one source clock per stream",
+        message: "original DSD transport requires uncompressed DSD64/128/256/512 mono/stereo with one source clock per stream",
     };
     const DECODE_FAILED: Self = Self {
         code: "decode_failed",

@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn multichannel_count_without_layout_cannot_invent_speaker_roles() {
+    for channels in 3..=8 {
+        let mut input = source();
+        input.extra_data.as_mut().unwrap()[9] = channels;
+        assert!(
+            parameters(&input).is_err(),
+            "{channels} unspecified speakers"
+        );
+    }
+}
+
 fn source() -> CodecParameters {
     let mut cookie = vec![0; 24];
     cookie[..4].copy_from_slice(&4096u32.to_be_bytes());
@@ -32,7 +44,7 @@ fn malformed_alac_configuration_cannot_allocate_or_guess_a_layout() {
         input.extra_data = Some(vec![0; length].into_boxed_slice());
         assert!(parameters(&input).is_err());
     }
-    for (offset, value) in [(4, 1), (5, 0), (9, 0), (9, 6)] {
+    for (offset, value) in [(4, 1), (5, 0), (9, 0), (9, 9)] {
         let mut input = source();
         input.extra_data.as_mut().unwrap()[offset] = value;
         assert!(parameters(&input).is_err());
@@ -77,7 +89,7 @@ fn prefilled_channels_cannot_bypass_alac_configuration_or_pcm_budget() {
         input.extra_data = invalid_cookie;
         assert!(parameters(&input).is_err());
     }
-    for (offset, value) in [(4, 1), (5, 0), (9, 0), (9, 6)] {
+    for (offset, value) in [(4, 1), (5, 0), (9, 0), (9, 9)] {
         let mut input = source();
         input.channels = Some(Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
         input.extra_data.as_mut().unwrap()[offset] = value;

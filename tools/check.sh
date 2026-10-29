@@ -18,6 +18,7 @@ if [[ $# -ne 0 ]]; then
 fi
 
 echo "-> Build helper tests (offline)"
+python3 tools/check_sources_tests.py
 python3 tools/update_flaccompagnon_tests.py
 python3 tools/project_stats_tests.py
 python3 tools/gapless_tests.py
@@ -48,6 +49,7 @@ else
     echo "   FFmpeg unavailable: optional conversion coverage will be skipped"
 fi
 cargo test --locked --offline
+cargo test -p symphonia-codec-vorbis --locked --offline
 
 echo "-> Masked account entry in real pseudo-terminals"
 stats_target="${CARGO_TARGET_DIR:-target}"

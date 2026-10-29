@@ -5,7 +5,7 @@
 | Container | What is verified |
 | --- | --- |
 | FLAC | CRC-16 of frames and CRC-8 of frame headers |
-| Ogg (Vorbis, Opus, Speex) | CRC-32 of pages |
+| Ogg (Vorbis, Opus) | CRC-32 of pages |
 | MP3, MP4, WAV, AIFF and other unsupported checks | No checksum supported by this command |
 
 An unsupported checksum result does not mean that the format can never contain a checksum, nor that the file has been proved healthy. The distinction is what this Aède implementation checks.

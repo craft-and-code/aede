@@ -23,6 +23,7 @@ if command -v ffmpeg >/dev/null 2>&1; then
     export AEDE_REQUIRE_FFMPEG=1
 fi
 cargo test --locked --offline
+cargo test -p symphonia-codec-vorbis --locked --offline
 cargo test -p aede-audio --all-features --locked --offline
 cargo test -p aede-audio --no-default-features --locked --offline
 cargo test -p aede-audio --no-default-features --features decode --locked --offline

@@ -26,7 +26,7 @@ eight times:
 The stereo right channel reverses the left channel's 64 samples. Both stereo
 files therefore describe exactly the same PCM; only channel coding differs.
 The mid/side file uses a 33-bit side subframe, which Symphonia 0.5.5 cannot
-decode safely. It is a valid-source refusal regression, not a corrupt fixture.
+decode safely. It now qualifies the shared libFLAC path against independent-channel PCM and the original MD5.
 
 The samples exercise signed extremes and low bits that can disappear when
 converted to `f32`. Verification must use the original integer PCM before

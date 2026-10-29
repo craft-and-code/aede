@@ -25,9 +25,17 @@ fn truncated_and_unqualified_aac_profiles_are_not_guessed() {
         &[0x12][..],
         &[0x2a, 0x10][..],
         &[0x12, 0x00][..],
-        &[0x12, 0x0c][..],
         &[0x12, 0x08, 0x56, 0xe5, 0x80][..],
     ] {
         assert!(parameters(&source(bytes)).is_err(), "{bytes:?}");
     }
+}
+
+#[test]
+fn lc_960_frame_configuration_preserves_its_declared_frame_length() {
+    let p = parameters(&source(&[0x12, 0x0c])).unwrap();
+    assert_eq!(p.sample_rate, Some(44100));
+    assert_eq!(p.channels.unwrap().count(), 1);
+    assert_eq!(p.max_frames_per_packet, Some(960));
+    assert!(read_aac_lc_configuration(&[0x12, 0x0c]).is_none());
 }

@@ -1,0 +1,87 @@
+# Expanded native audio formats
+
+This unpublished source follow-up expands the shared `aede-audio` reader used by Aède and native clients. It removes real decoder gaps rather than suppressing validation. Audio and tags remain read-only. Installed Phémios/FlacCompagnon Apps and embedded engines require their normal source publication and rebuild; no physical output or cross-platform execution is inferred from host tests.
+
+## Implemented behavior
+
+| Format | Current source behavior | Evidence / boundary |
+| --- | --- | --- |
+| FLAC | Static approved libFLAC 1.5.0; integer precision through 32 bits, including stereo correlation with a 33-bit side channel; original-integer MD5 remains before f32 conversion | Real explicitly signalled FLAC32 plus independent original PCM; existing CRC, MD5, seeking, multichannel and original-sample regressions. The pinned frame reader now recognizes the standard 32-bit header code. |
+| WAV / AIFF / AIFC PCM | Integer and floating representations use the shared native reader | Six distinct channels at 48 kHz: 16/24/32-bit WAV/AIFF, little-endian AIFC, float32/64 WAV/AIFC. Unsupported compression and unspecified layouts are not reinterpreted as PCM. |
+| ALAC in M4A | Mono/stereo and explicitly declared Apple layouts through eight channels; unspecified multichannel roles and contradictory hints are refused | Existing 3–8-channel original PCM16 plus new six-channel PCM24. Apple specifies no speaker designation above stereo when the cookie omits `chan`; the owned PCM24 reference now declares its known layout explicitly. Cookie version, precision, packet budgets and MP4 timing remain checked. |
+| AAC | Approved scalar `rusty_aac` 1.1.0 replaces the LC-only codec; the shared edit adapter preserves priming and padding | Independent LC six-channel and Apple AudioToolbox HE-AAC v1/v2 stereo, with exact output counts and bounded float error; existing long/short/high-rate LC seek and edit regressions remain. Unknown PCE/height layouts, implicit format changes and ambiguous/complex edits remain explicit compatibility cases. 960-frame configuration is admitted, but is not claimed as independently encoded audio qualification. |
+| Monkey’s Audio | Existing current integer backend plus approved SDK for historical, multichannel, floating `MACF` and big-endian wrapper sources | Six-channel PCM24/32 and float32 match original independent PCM exactly; stereo AIFF/big-endian source and historical references remain. Above stereo the original WAV speaker mask is required. Complete codec frames pass CRC before bounded 4,096-frame output visits. |
+| WavPack | Integer/float/hybrid PCM, 1–8 channels with a source-established speaker mask; validated multiblock channel groups; explicitly selected correction pair | Six-channel PCM24 is exact both lossless and hybrid with `.wvc`. A selected invalid correction is an error. Ordinary single-source opening keeps the hybrid base; automatic companion lookup is deliberately absent because catalogue/cache identity currently names one original file. `PcmStreamDecoder::open_with_wavpack_correction` requires both selections and caller-owned identities. WavPack DSD is outside this PCM adapter. |
+| Musepack | Native SV7/SV8, known playable count and synthesis delay | Newly generated mppenc 1.16 SV7 plus existing mpcenc r475 SV8 independently checked against aligned FFmpeg PCM. The reference API still requires files below 2 GiB; allocation/count bounds are retained. |
+| DSF / uncompressed DFF | DSD64/128/256/512 at 2.8224/5.6448/11.2896/22.5792 MHz, mono/stereo | Original DSF LSB/MSB and DFF bits, exact duration, separated channel tones and listening filtering; raw DoP words at high clocks are verified in software. Listening is 88.2-kHz PCM; measurement is source clock / 8. Other layouts/clock families and actual DAC carrier-rate acceptance remain separate. |
+| Matroska / WebM audio | Catalogue by EBML signature; real audio codec/tags; shared FLAC, ALAC, AAC, PCM, Vorbis, Opus and MPEG readers | Real FLAC/ALAC/AAC/PCM/Vorbis MKA and Opus WebM PCM references. Opus TOC counts, all lacing types, codec delay and signed block padding are handled; leading block padding adds to codec pre-skip. AAC delay/padding and bounded per-packet Vorbis end padding are applied. Other nonzero codec delays/crops and leading Vorbis crops are explicit refusals. The selected audio track does not depend on the filename suffix. Unsupported audio codecs remain explicit errors. |
+| Speex | Removed from catalogue admission, native decoding, static sources and distribution notices | One original encoded input remains as a refusal fixture, including misleading suffixes. Existing source files are untouched. |
+
+## Comparison and source boundaries
+
+The Tune comparison used its public source snapshot [`3394e47b4e218c1d140396bd9ff3930ef4040314`](https://github.com/renesenses/tune-server-rust/tree/3394e47b4e218c1d140396bd9ff3930ef4040314), especially `tune-core/src/audio/support.rs`, `formats.rs` and `wavpack.rs`. A marketing extension list is not a complete decoder contract. In that snapshot Tune also explicitly refuses WavPack DSD/multichannel in its native adapter; Musepack is not a catalogued native format. This work therefore does not equate every retained safety or device limit with a missing Tune feature.
+
+Source-invalid, unbounded or ambiguous files are still refused. No codec name promises every possible container arrangement or hardware route. DST, SACD ISO and other new formats are deferred as requested. CD/CUE's separate stereo PCM16/44.1-kHz contract is unchanged.
+
+## Qualification and provenance
+
+[`format-parity/README.md`](../../crates/aede-audio/tests/fixtures/format-parity/README.md) records original signals, encoders, independent PCM, rounding tolerances and retained byte hashes. The tests consume checked-in bytes without invoking codec executables. The static-library sources, archive hashes, patches and redistribution licenses are recorded in the [vendor notes](../../crates/aede-audio/vendor/README.md). The [format matrix](audio-format-matrix.md) remains the cross-application inventory.
+
+The spectrum generation changes so older images are not reused across decoder admission changes. No application build, dependency publication, native Windows/Linux execution or DAC/listening acceptance is claimed by these source changes.
+
+## Specification and implementation review — 2026-10-29
+
+The review covers the families in [the supported-format inventory](../formats.md),
+including unchanged MPEG/Ogg paths, and the expanded adapters above. Container,
+codec, original integer integrity, derived float PCM and physical output are
+separate checks. Public specifications and reference-library interfaces take
+precedence over forum advice. Checked-in owned media and independent PCM remain
+the executable evidence; reading a specification alone is not conformance proof.
+
+| Family | Primary material checked | Implementation conclusion |
+| --- | --- | --- |
+| FLAC, native/Ogg/MKA | [RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.html), libFLAC 1.5.0 public decoder API/source | 32-bit frame signalling and 33-bit stereo side reconstruction use the reference decoder. CRC remains mandatory, original-integer MD5 is distinct from float conversion, and zero STREAMINFO sample count means unknown. Existing demuxer limits still apply. |
+| RIFF/WAVE PCM | [Microsoft RIFF/WAVE specification](https://mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf), [WAVEFORMATEXTENSIBLE](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee419020(v=vs.85)) | Valid precision, storage width, endian representation and ordered speaker mask remain separate. Six-channel integer/float PCM references exercise actual interleaving; an extension does not admit arbitrary compressed WAVE. |
+| AIFF/AIFC PCM | Apple's [AIFF 1.3](https://mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf) and [AIFF-C](https://mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-C.9.26.91.pdf), archived by McGill | COMM/SSND extents, even padding, source frame count and compression identity remain authoritative. Real big/little-endian and floating references pass. **Corrected:** multichannel roles come from qualified CHAN tags or a matching bitmap, not a channel-count guess; missing/unknown multichannel layouts are explicit refusals. This is PCM qualification, not every historical AIFC compression type. |
+| ALAC / M4A / CAF / MKA | [Apple cookie specification](https://github.com/macosforge/alac/blob/master/ALACMagicCookieDescription.txt), reference ALACAudioTypes/decoder | **Corrected:** an absent chan above stereo gives unspecified roles. Native admission now requires declared Apple layouts, preserving cookie/clock/timeline validation. Owned surround24 files carry explicit known roles. |
+| AAC / ADTS / MP4 / MKA | [Apple AAC priming](https://developer.apple.com/documentation/quicktime-file-format/background_aac_encoding), [rusty_aac source](https://github.com/Remade-With-Rust/remade_ffmpeg_rs), pinned 1.1.0 API/configuration | LC and explicit HE v1/v2 references qualify the advertised extension. MP4 media edits, output clocks and packet dimensions are checked. Other parser-admitted object types/960-frame syntax are not independent audio qualification; PCE, implicit rate changes and complex edits stay outside the claimed corpus. |
+| MPEG layers I–III / MP3 | [LAME VBR tag implementation](https://github.com/lameproject/lame/blob/master/libmp3lame/VbrTag.c), [FFmpeg MP3 demuxer](https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/mp3dec.c), pinned Symphonia source/release notes | Existing LAME delay/padding and layer metadata remain tested. **Corrected:** generic decoder errors and codec-local EOF can no longer become successful source EOF. Layer recognition does not establish every MPEG variant or encoder as qualified playback. |
+| Vorbis / Ogg / MKA | [Xiph Vorbis I](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html), especially sections 4.3.5 and 4.3.9, libvorbis 1.3.7 encoder | **Corrected:** codec-header speaker roles, reverse dependent coupling and current-block residue classification extents. Three/four/eight-channel real references now match independent PCM; excessive per-packet end crops fail instead of being clamped. |
+| Opus / Ogg / WebM | [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716.html), [RFC 7845](https://www.rfc-editor.org/rfc/rfc7845.html), Matroska A_OPUS mapping | Family-zero/one roles, 48-kHz counts and TOC duration are retained. **Corrected:** signed leading block padding adds to pre-skip. Matroska CodecDelay must be present and agree with OpusHead. |
+| WavPack | [Reference user documentation](https://www.wavpack.com/wavpack_doc.html), [library API](https://www.wavpack.com/WavPack5LibraryDoc.pdf), retained 5.9.0 source | Multiblock groups, original mask, float normalization and explicit correction-pair selection remain checked. Both ordinary/custom-rate corrected references match independent source PCM. WavPack-DSD and legacy v3 are not added. |
+| Monkey's Audio | [Official SDK](https://monkeysaudio.com/developers.html), [13.43 version history](https://monkeysaudio.com/versionhistory.html), retained public interface/header constants | Current/historical integer, float MACF and byte-order flags follow SDK source facts. Complete frames pass CRC before bounded PCM visits; multichannel mask comes from the original wrapper. |
+| Musepack | [Official SV7/SV8 tool descriptions](https://www.musepack.net/index.php?pg=lin), retained r475 stream-info/decoder APIs | Independent aligned SV7/SV8 references preserve playable counts and synthesis delay. Signed-32-bit reader and allocation bounds remain explicit. The old C backend still needs broader sanitizer/fuzz and native-platform qualification before publication. |
+| DSF / DFF / DoP | [Sony DSF 1.01](https://dsd-guide.com/sites/default/files/white-papers/DSFFileFormatSpec_E.pdf), [Philips DSDIFF 1.5](https://www.sonicstudio.com/pdf/dsd/DSDIFF_1.5_Spec.pdf), [DoP 1.1](https://dsd-guide.com/dop-open-standard) | Source count, bit order, blocked/interleaved bytes and DSD/16 carrier clocks remain separate. DSD256/512 tests cover software words and filtered PCM; the documents do not certify this FIR design or a physical DAC. |
+| Matroska / WebM | [RFC 9559](https://www.rfc-editor.org/rfc/rfc9559.html), [codec mappings](https://www.matroska.org/technical/codec_specs.html), pinned demuxer | EBML extents, lacing and nanosecond padding are checked before decoding. **Corrected:** nonzero delays/crops outside qualified codec timing are refused explicitly instead of being ignored. Positive Vorbis padding must fit its decoded packet; larger/laced cross-packet trims need separate qualification. |
+| Speex | Catalogue/decode/native source and notice inventory | Removed; the retained encoded input verifies refusal. No legacy decoder is linked. |
+
+Specialist searches included Hydrogenaudio's [WavPack technical notes](https://wiki.hydrogenaudio.org/index.php?title=Wavpack)
+and [hybrid-mode discussion with the reference author's replies](https://hydrogenaudio.org/index.php/topic,129232.0.html).
+They highlighted correction-file handling and reference-decoder choice; those
+conclusions were checked against WavPack's own API/documentation and exact PCM,
+not treated as normative from forum statements. Direct forum access can be
+restricted; indexed results do not establish a complete forum review.
+
+The [Symphonia release history](https://github.com/pdeljanov/Symphonia/releases)
+and [upstream Matroska padding report](https://github.com/pdeljanov/Symphonia/issues/576)
+were also checked. Later upstream releases contain additional MPEG/parser fixes;
+a successful local gate is not proof that all upstream reports are resolved in
+0.5.5. This change keeps versions explicit rather than silently upgrading the
+whole decoder framework. Ordinary errors and caught panics retire the shared
+codec; that containment is not a full third-party security audit.
+
+AIFF CHAN tag/bitmap interpretation also follows Apple’s [Core Audio channel layout specification](https://developer.apple.com/library/archive/documentation/MusicAudio/Reference/CAFSpec/CAF_spec/CAF_spec.html). Only tags whose declared order matches the exposed mask are admitted; other orders require a separately qualified permutation.
+
+### Regression-backed corrections
+
+Before-fix tests demonstrated invented ALAC roles, lost Opus leading padding,
+ignored unsupported Matroska trims, ignored AIFF CHAN roles, wrong Vorbis masks, corrupt multichannel
+Vorbis PCM and silently successful generic codec failures. All use sibling test
+modules. A separate exact vector test fails for forward dependent coupling;
+real encoded references expose the residue reuse defect independently. Source
+bytes remain unchanged. Vendor original/patch manifests and fixture hashes are
+checked by the offline gate; no external decoder executable is needed by tests.
+
+Newly checked source capability is not an installed-App delivery claim. Physical
+listening, DAC/carrier acceptance, native Windows/Linux execution, broad codec
+conformance corpora and target concurrency/throughput remain separate checks.
