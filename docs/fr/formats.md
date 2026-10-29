@@ -16,12 +16,14 @@ Les lecteurs principaux prennent en charge :
 | FLAC | FLAC | Vorbis Comment, ID3v2 initial | STREAMINFO |
 | MP3 | MPEG 1/2/2.5 couches I–III | ID3v2.2/2.3/2.4, ID3v1 | Xing / VBRI / débit constant |
 | MP4 | ALAC, AAC | Atomes iTunes, champs libres `----` | `mvhd` |
-| Ogg | Vorbis, Opus | Vorbis Comment | Position des granules |
+| Ogg | Vorbis, Opus, FLAC | Vorbis Comment, indication de pochette FLAC | STREAMINFO FLAC ou granule final |
+| DSF / DFF | DSD brut, DST dans DFF | ID3 borné | Bits source ou nombre de trames DST |
+| ISO SACD | DSD brut ou DST | Texte déclaré du disque et des pistes | Table des durées |
 | WAV | PCM | `LIST/INFO`, bloc `id3 ` | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, bloc `ID3 ` | `COMM` |
 | Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio | Titre du segment, tags Matroska | Horloge source / durée du conteneur |
 
-Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`.
+Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`.
 
 Les autres formats reconnus passent par `lofty` lorsqu’aucun lecteur principal ne correspond :
 
@@ -93,4 +95,6 @@ Suppression du remplissage et bornes de trames soutiennent la continuité du tra
 
 Voir [installation](manual/install.md), [play](cli/play.md), [copy](cli/copy.md), [fingerprint](cli/fingerprint.md).
 
-Le candidat source ajoute le FLAC 32 bits stéréo corrélé, les PCM entiers/flottants WAV et AIFF/AIFC, l’ALAC multicanal canonique, l’AAC-LC/HE-AAC v1/v2 et l’audio Matroska/WebM. DSF/DFF non compressé couvre DSD64/128/256/512, famille 44,1 kHz, mono/stéréo. Speex a été retiré. Le lecteur partagé accepte une paire WavPack `.wv`/`.wvc` explicitement sélectionnée ; le catalogue ne recherche pas automatiquement le compagnon. Voir les [preuves et limites](../design/audio-format-parity.md). La reconstruction des applications et la validation matérielle restent distinctes.
+Le candidat source ajoute le FLAC 32 bits stéréo corrélé, les PCM entiers/flottants WAV et AIFF/AIFC, l’ALAC multicanal canonique, l’AAC-LC/HE-AAC v1/v2 et l’audio Matroska/WebM. DSF/DFF non compressé couvre DSD64/128/256/512, famille 44,1 kHz, avec un à six canaux nommés. Le DST64/128/256 dans DFF et les ISO SACD à secteurs logiques de 2 048 octets, en DSD brut ou DST, sont lus nativement. Le catalogue représente chaque ISO par son programme complet préféré ; l’API partagée permet aussi de sélectionner sa zone et sa piste sans extraction audio. Speex a été retiré. Le lecteur partagé accepte une paire WavPack `.wv`/`.wvc` explicitement sélectionnée ; le catalogue ne recherche pas automatiquement le compagnon. Voir les [preuves et limites](../design/audio-format-parity.md). La reconstruction des applications et la validation matérielle restent distinctes.
+
+Ogg FLAC conserve désormais les propriétés STREAMINFO, les commentaires et l’indication de pochette. Les références PCM 16/24/32 bits couvrent aussi la stéréo corrélée. Les limites de métadonnées, de publication des applications et de validation des périphériques restent distinctes du décodage natif.

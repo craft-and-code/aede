@@ -181,7 +181,7 @@ impl From<std::io::Error> for TagError {
 
 /// Extensions treated as audio tracks.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    // Parsed here.
+    "iso", // Parsed here.
     "flac", "mp3", "m4a", "m4b", "mp4", "alac", "ogg", "oga", "opus", "wav", "wave", "aif", "aiff",
     "aifc", // Handed to `lofty`.
     "dsf", "dff", "aac", "ape", "wv", "mpc", "mp+", "mpp", "mka", "mkv", "webm", "weba",
@@ -250,6 +250,7 @@ fn read_opened(
         Some(Container::Aiff) => riff::read_aiff(file, size),
         Some(Container::Mp3) => mp3::read(file, size),
         Some(Container::Matroska) => matroska::read(file),
+        None if aede_audio::dsd::sacd::has_signature(file)? => dsd::read(file),
         None => Err(TagError::UnrecognizedFormat),
     };
 
@@ -264,7 +265,7 @@ fn read_opened(
 
     // Bitrate approximated from the total size, for the formats that do not
     // announce it themselves.
-    if tags.properties.bitrate_kbps.is_none() {
+    if tags.properties.bitrate_kbps.is_none() && tags.properties.codec != "dsd" {
         tags.properties.bitrate_kbps = tags
             .properties
             .duration_ms

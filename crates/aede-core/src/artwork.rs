@@ -1,6 +1,6 @@
 //! The picture inside an audio file, pulled out of it.
 //!
-//! # Why this goes through `lofty` for every format
+//! # Why image interpretation goes through `lofty`
 //!
 //! This crate parses FLAC, MP3, MP4 and Ogg itself, and reads the rest through
 //! `lofty`. Those parsers exist because tag reading is the hot path — a scan
@@ -15,7 +15,9 @@
 //! chances to write a corrupt file, to buy speed nobody is waiting for.
 //!
 //! So one path, for every format, through a dependency this crate already
-//! carries. What it hands back is still decoded and validated before anything
+//! carries. Ogg FLAC adds bounded packet reassembly because Lofty does not read
+//! that mapping; its FLAC picture parser still interprets the image block.
+//! What it hands back is still decoded and validated before anything
 //! is written: see [`crate::coverart::write_image`].
 
 use std::path::Path;
@@ -36,7 +38,15 @@ use crate::tags::TagError;
 pub fn pictures(path: &Path) -> Result<Vec<(Kind, Vec<u8>)>, TagError> {
     use lofty::file::TaggedFileExt;
 
-    let file = crate::tags::bytes::open_regular(path)?;
+    let mut file = crate::tags::bytes::open_regular(path)?;
+    if let Some(pictures) = crate::tags::ogg::flac_pictures(&mut file)? {
+        return Ok(pictures
+            .into_iter()
+            .map(|picture| (kind_of(picture.pic_type()), picture.data().to_vec()))
+            .collect());
+    }
+    use std::io::{Seek, SeekFrom};
+    file.seek(SeekFrom::Start(0))?;
     let mut probe = lofty::probe::Probe::new(std::io::BufReader::new(file));
     // Keep read_from_path's extension-based dispatch on the checked descriptor.
     if let Some(file_type) = lofty::file::FileType::from_path(path) {

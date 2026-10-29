@@ -11,12 +11,14 @@ The primary readers handle these containers:
 | FLAC | FLAC | Vorbis Comment, leading ID3v2 | STREAMINFO |
 | MP3 | MPEG 1/2/2.5 layers I–III | ID3v2.2/2.3/2.4, ID3v1 | Xing / VBRI / constant bitrate |
 | MP4 | ALAC, AAC | iTunes atoms, freeform `----` | `mvhd` |
-| Ogg | Vorbis, Opus | Vorbis Comment | Granule position |
+| Ogg | Vorbis, Opus, FLAC | Vorbis Comment, FLAC picture indication | FLAC STREAMINFO or final matching granule |
+| DSF / DFF | Raw DSD, DST in DFF | Bounded ID3 | Source bits or counted DST frames |
+| SACD ISO | Raw DSD or DST | Declared album/track text | Timed track list |
 | WAV | PCM | `LIST/INFO`, `id3 ` chunk | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, `ID3 ` chunk | `COMM` |
 | Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio | Segment title, Matroska tags | Source clock / container duration |
 
-Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`.
+Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`.
 
 Other recognized formats are read through the `lofty` fallback when a primary reader does not match:
 
@@ -88,4 +90,4 @@ Trimming and frame bounds support continuous software processing and prevent enc
 
 See [installation](manual/install.md), [play](cli/play.md), [copy](cli/copy.md) and [fingerprint](cli/fingerprint.md) for practical setup and command options.
 
-Speex has been removed from catalogue recognition and native decoding. Existing source files are untouched. DSF/uncompressed DFF now decode DSD64/128/256/512 in the 44.1-kHz clock family, mono/stereo. Native output/DAC acceptance and installed-App delivery remain separate.
+Speex has been removed from catalogue recognition and native decoding. Existing source files are untouched. DSF/uncompressed DFF now decode DSD64/128/256/512 in the 44.1-kHz clock family with one through six named channels. DFF DST64/128/256 and SACD logical-sector raw/DST reading are native. The catalogue represents each ISO as its preferred complete programme; the shared reader also exposes explicit area/track selection without extracting audio. Native output/DAC acceptance and installed-App delivery remain separate.

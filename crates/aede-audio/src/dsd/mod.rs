@@ -1,7 +1,8 @@
-//! Progressive native DSF/DFF decoding, without an external process.
+//! Progressive native DSF/DFF/SACD decoding, without an external process.
 //!
-//! Based on Sony DSF 1.01 and Philips DSDIFF 1.5. Only uncompressed DSD64/128/256/512
-//! mono/stereo is admitted for PCM. Raw bit transport is kept separate.
+//! Sony DSF 1.01 and Philips DSDIFF 1.5 raw DSD64/128/256/512, plus DST64/128/256
+//! and SACD logical-sector programmes, retain named channels through 5.1.
+//! Original-bit transport is separate from PCM filtering and device admission.
 use std::{
     fmt,
     fs::{self, File},
@@ -9,7 +10,9 @@ use std::{
     path::Path,
 };
 mod container;
+mod dst;
 mod filter;
+pub mod sacd;
 mod source;
 use filter::{BitFilter, ListeningFilter};
 pub use source::{RawBlock, RawSource};
@@ -37,6 +40,10 @@ pub struct Info {
     pub sample_rate: u32,
     /// Source channel count; native PCM admission is checked separately.
     pub channels: usize,
+    /// Named speaker roles in ascending WAVE-mask order; no guessed roles.
+    pub channel_mask: u32,
+    /// Lossless DST compression in the selected source, before original-bit decoding.
+    pub compressed: bool,
     /// Valid one-bit samples per channel, excluding DSF block padding.
     pub samples: u64,
     /// Optional ID3 header offset, bounded by the enclosing container.
@@ -56,11 +63,11 @@ pub enum Profile {
     Listening,
 }
 
-/// Whether the shared PCM profiles admit this uncompressed DSD rate/channel pair.
+/// Whether the shared PCM filters admit this original DSD rate/channel pair.
 /// This is a capability check, not validation of a source's container or payload.
 pub const fn supports_pcm_profile(sample_rate: u32, channels: usize) -> bool {
     matches!(sample_rate, 2_822_400 | 5_644_800 | 11_289_600 | 22_579_200)
-        && matches!(channels, 1 | 2)
+        && matches!(channels, 1..=6)
 }
 
 fn source_length(file: &File) -> Result<u64, DsdError> {
@@ -73,14 +80,23 @@ fn source_length(file: &File) -> Result<u64, DsdError> {
 /// Inspect a source admitted by the native PCM profile on an existing descriptor.
 pub fn inspect(file: &mut File) -> Result<Info, DsdError> {
     let length = source_length(file)?;
+    if sacd::has_signature(file)? {
+        return inspect_source(file);
+    }
     Ok(container::parse(file, length)?.info)
 }
-/// Inspect validated uncompressed DSF/DFF source properties for catalogue use.
+/// Inspect validated DSF/DFF/SACD source properties for catalogue use.
 /// Unlike [`inspect`], higher clocks and structurally admitted DSF multichannel
 /// layouts are retained without enabling PCM decoding. Unsupported compression
 /// and unknown DFF channel orders remain explicit errors.
 pub fn inspect_source(file: &mut File) -> Result<Info, DsdError> {
     let length = source_length(file)?;
+    if sacd::has_signature(file)? {
+        let image = sacd::Image::from_file(file)?;
+        return Ok(
+            sacd::Reader::new(image.areas[image.default_area()].clone(), None, length)?.info(),
+        );
+    }
     Ok(container::inspect(file, length)?.info)
 }
 /// Validate DSF structure and audio/metadata extents without admitting a decoder.
@@ -136,11 +152,15 @@ impl Decoder {
     }
     /// Use a previously opened source; container parsing and audio share that descriptor.
     pub fn from_file(file: File, profile: Profile) -> Result<Self, DsdError> {
-        let source = RawSource::from_file(file)?;
+        Self::from_source(RawSource::from_file(file)?, profile)
+    }
+    /// Decode an explicitly selected retained original-bit source.
+    pub fn from_source(source: RawSource, profile: Profile) -> Result<Self, DsdError> {
         let info = source.info();
         if !supports_pcm_profile(info.sample_rate, info.channels) {
             return Err(DsdError(
-                "native DSD supports DSD64/128/256/512 mono/stereo only".into(),
+                "native DSD supports DSD64/128/256/512 with one through six named channels only"
+                    .into(),
             ));
         }
         let channels = info.channels;
@@ -231,8 +251,8 @@ impl Decoder {
         }
         let channels = self.info().channels;
         let mut output = Vec::with_capacity(2048 * channels);
-        let mut wide = [0.0; 2];
-        let mut audible = [0.0; 2];
+        let mut wide = [0.0; 6];
+        let mut audible = [0.0; 6];
         while output.len() < 2048 * channels && self.emitted < self.target {
             current()?;
             if !self.wide_frame(&mut wide[..channels])? {

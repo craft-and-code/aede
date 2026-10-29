@@ -1,4 +1,4 @@
-//! Ogg container: Vorbis and Opus streams.
+//! Ogg container: Vorbis, Opus and FLAC streams.
 //!
 //! The duration is read from the granule position of the last page, which
 //! requires seeking back to the end of the file — this is the only format here
@@ -10,6 +10,9 @@ use std::fs::File;
 
 use super::bytes::{Cursor, duration_ms, read_at_most};
 use super::{RawTags, TagError};
+
+#[path = "ogg_flac.rs"]
+mod flac_mapping;
 
 /// Head window large enough to hold the identification header and the comment
 /// block, embedded cover art included.
@@ -32,7 +35,7 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         return Err(TagError::UnrecognizedFormat);
     }
     let serial = pages[0].serial;
-    let packets = reassemble_packets(&pages, serial);
+    let packets = reassemble_packets(&pages, serial, 2);
 
     let Some(identification) = packets.first() else {
         return Err(TagError::Malformed(
@@ -40,14 +43,17 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         ));
     };
 
+    let mut known_flac_duration = false;
     let rate_for_granule = if identification.starts_with(b"\x01vorbis") {
         read_vorbis_identification(identification, &mut tags)
     } else if identification.starts_with(b"OpusHead") {
         read_opus_identification(identification, &mut tags)
     } else if identification.starts_with(b"\x7fFLAC") {
-        tags.properties.codec = "flac".into();
-        tags.properties.lossless = true;
-        None
+        let limit = flac_mapping::header_packets(identification)?;
+        let headers = reassemble_packets(&pages, serial, limit);
+        flac_mapping::read(&headers, &mut tags)?;
+        known_flac_duration = tags.properties.duration_ms.is_some();
+        tags.properties.sample_rate
     } else {
         // Speex and the rest of the Ogg family. Claiming the file and
         // returning an empty result would hide it from the fallback, which
@@ -65,7 +71,7 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     }
 
     // Duration: the final granule position converted to seconds.
-    if let Some(rate) = rate_for_granule {
+    if let Some(rate) = rate_for_granule.filter(|_| !known_flac_duration) {
         let tail_start = file_size.saturating_sub(TAIL_WINDOW as u64);
         let tail = read_at_most(file, tail_start, TAIL_WINDOW)?;
         if let Some(granule) = last_granule(&tail, serial) {
@@ -80,6 +86,45 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     tags.fields.retain(|key, _| !key.starts_with("__"));
 
     Ok(tags)
+}
+
+/// Ogg-FLAC picture blocks for on-demand extraction. Other Ogg codecs keep
+/// the existing Lofty path. Image interpretation is still delegated to Lofty.
+pub(crate) fn flac_pictures(
+    file: &mut File,
+) -> Result<Option<Vec<lofty::picture::Picture>>, TagError> {
+    let probe = read_at_most(file, 0, 4096)?;
+    if !probe.starts_with(b"OggS") {
+        return Ok(None);
+    }
+    let pages = parse_pages(&probe);
+    let Some(page) = pages.first() else {
+        return Ok(None);
+    };
+    let serial = page.serial;
+    let identification = reassemble_packets(&pages, serial, 1);
+    let Some(first) = identification
+        .first()
+        .filter(|p| p.starts_with(b"\x7fFLAC"))
+    else {
+        return Ok(None);
+    };
+    let limit = flac_mapping::header_packets(first)?;
+    // Extraction is on demand; unlike scanning it can spend the same 32 MiB
+    // envelope used by the image validator on container metadata.
+    let head = read_at_most(file, 0, 32 * 1024 * 1024)?;
+    let packets = reassemble_packets(&parse_pages(&head), serial, limit);
+    let mut images = Vec::new();
+    for (_, body) in flac_mapping::blocks(&packets).filter(|(kind, _)| *kind == 6) {
+        let (picture, _) = lofty::picture::Picture::from_flac_bytes(
+            body,
+            false,
+            lofty::config::ParsingMode::Strict,
+        )
+        .map_err(|_| TagError::Malformed("invalid Ogg FLAC picture"))?;
+        images.push(picture);
+    }
+    Ok(Some(images))
 }
 
 trait PreSkip {
@@ -200,7 +245,7 @@ fn parse_page_window(data: &[u8], resynchronise: bool) -> Vec<Page<'_>> {
 
 /// Glues the segments back into logical packets. A packet ends on a segment of
 /// fewer than 255 bytes.
-fn reassemble_packets(pages: &[Page<'_>], serial: u32) -> Vec<Vec<u8>> {
+fn reassemble_packets(pages: &[Page<'_>], serial: u32, limit: usize) -> Vec<Vec<u8>> {
     let mut packets = Vec::new();
     let mut current: Vec<u8> = Vec::new();
     let mut pending = false;
@@ -222,8 +267,8 @@ fn reassemble_packets(pages: &[Page<'_>], serial: u32) -> Vec<Vec<u8>> {
                 pending = true;
             }
         }
-        if packets.len() >= 2 {
-            break; // identification + comments are enough
+        if packets.len() >= limit {
+            break;
         }
     }
     if pending && !current.is_empty() {

@@ -27,7 +27,7 @@ class NativeCodecTests(unittest.TestCase):
         self.assertEqual(retained, recorded)
 
     def test_format_reader_patches_preserve_the_remaining_upstream_files(self):
-        for name, changed in [("symphonia-bundle-flac-0.5.5", {"src/frame.rs", "src/parser.rs"}), ("symphonia-format-mkv-0.5.5", {"src/codecs.rs"}), ("symphonia-codec-vorbis-0.5.5", {"src/lib.rs", "src/residue.rs", "src/aede_tests.rs"})]:
+        for name, changed in [("dst-decoder-0.1.2", {"Cargo.toml", "src/decoder.rs", "src/lib.rs"}), ("symphonia-bundle-flac-0.5.5", {"src/frame.rs", "src/parser.rs"}), ("symphonia-format-mkv-0.5.5", {"src/codecs.rs"}), ("symphonia-codec-vorbis-0.5.5", {"src/lib.rs", "src/residue.rs", "src/aede_tests.rs"})]:
             root = ROOT / "vendor" / name
             original = json.loads((root / "UPSTREAM-SHA256.json").read_text())
             patched = json.loads((root / "PATCHED-SHA256.json").read_text())
@@ -39,7 +39,7 @@ class NativeCodecTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256((root / path).read_bytes()).hexdigest(), patched.get(path, digest))
 
     def test_encoded_and_reference_fixture_bytes_are_unchanged(self):
-        for directory in ["native-extra", "format-parity"]:
+        for directory in ["native-extra", "format-parity", "ogg-flac", "dst", "sacd"]:
             fixtures = AUDIO / "tests/fixtures" / directory
             for name, digest in json.loads((fixtures / "sha256.json").read_text()).items():
                 with self.subTest(corpus=directory, file=name):
@@ -49,6 +49,9 @@ class NativeCodecTests(unittest.TestCase):
         notices = (AUDIO / "THIRD_PARTY_NOTICES.txt").read_text()
         sdk = (AUDIO / "vendor/monkeys-audio-13.43/License.txt").read_text()
         self.assertIn(sdk.strip(), notices)
+        dst = ROOT / "vendor/dst-decoder-0.1.2"
+        self.assertIn((dst / "LICENSE").read_text().strip(), notices)
+        self.assertIn("\n".join(line.rstrip() for line in (dst / "README.md").read_text().splitlines()).strip(), notices)
         bundle = json.loads((ROOT / "desktop/src-tauri/tauri.conf.json").read_text())["bundle"]
         resource = "../../crates/aede-audio/THIRD_PARTY_NOTICES.txt"
         self.assertIn(resource, bundle["resources"])

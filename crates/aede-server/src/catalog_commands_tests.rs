@@ -661,9 +661,10 @@ fn dsd_track_detail_distinguishes_original_source_and_native_pcm_capabilities() 
                 "DSD1024",
                 Some("unsupported_clock"),
             ),
+            (Some(2_822_400), Some(6), Some(true), "DSD64", None),
             (
                 Some(2_822_400),
-                Some(6),
+                Some(8),
                 Some(false),
                 "DSD64",
                 Some("unsupported_channels"),

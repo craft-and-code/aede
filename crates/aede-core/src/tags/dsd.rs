@@ -17,7 +17,7 @@ pub fn read(file: &mut File) -> Result<RawTags, TagError> {
                     + (info.samples % u64::from(info.sample_rate)) * 1000
                         / u64::from(info.sample_rate),
             ),
-            bitrate_kbps: Some(
+            bitrate_kbps: (!info.compressed).then_some(
                 u32::try_from(u64::from(info.sample_rate) * info.channels as u64 / 1000)
                     .map_err(|_| TagError::Malformed("DSD bitrate exceeds catalogue range"))?,
             ),
@@ -25,6 +25,17 @@ pub fn read(file: &mut File) -> Result<RawTags, TagError> {
         },
         ..Default::default()
     };
+    if info.container == "SACD" {
+        let image = aede_audio::dsd::sacd::Image::from_file(file)
+            .map_err(|_| TagError::Malformed("invalid SACD source metadata"))?;
+        if let Some(title) = image.title {
+            tags.insert("album", &title);
+            tags.insert("title", title);
+        }
+        if let Some(artist) = image.artist {
+            tags.insert("artist", artist);
+        }
+    }
     if let Some(offset) = info.metadata_offset {
         id3::read_id3v2_at(file, offset, info.metadata_bytes, &mut tags)?;
     }
@@ -60,7 +71,7 @@ pub fn capabilities(properties: &AudioProperties) -> Option<Capabilities> {
         .map(|(rate, channels)| aede_audio::dsd::supports_pcm_profile(rate, usize::from(channels)));
     let reason = match (source, native) {
         (_, Some(true)) => None,
-        (Some((_, channels)), Some(false)) if !matches!(channels, 1 | 2) => {
+        (Some((_, channels)), Some(false)) if !matches!(channels, 1..=6) => {
             Some("unsupported_channels")
         }
         (Some(_), Some(false)) => Some("unsupported_clock"),

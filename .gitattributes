@@ -23,3 +23,10 @@
 *.mpc     binary
 *.spx     binary
 *.f32     binary
+
+# Lossless DSD and Ogg FLAC conformance inputs.
+*.oga     binary
+*.dsf     binary
+*.dff     binary
+*.dsd     binary
+*.iso     binary

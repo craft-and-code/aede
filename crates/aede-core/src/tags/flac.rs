@@ -91,7 +91,7 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
 /// STREAMINFO: 34 bytes including a 64-bit field that packs sample rate
 /// (20 b), channels (3 b), bit depth (5 b) and the total number of samples
 /// (36 b).
-fn read_streaminfo(body: &[u8], tags: &mut RawTags) -> Result<(), TagError> {
+pub(super) fn read_streaminfo(body: &[u8], tags: &mut RawTags) -> Result<(), TagError> {
     let mut c = Cursor::new(body);
     c.skip(2 + 2 + 3 + 3); // blocksize min/max, framesize min/max
     let packed = c

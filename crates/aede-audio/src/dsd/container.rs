@@ -7,12 +7,16 @@ pub(super) struct Layout {
     pub offset: u64,
     pub block: usize,
     pub lsb: bool,
+    pub dst: Option<super::dst::Layout>,
 }
 
 fn error(text: &str) -> DsdError {
     DsdError(text.into())
 }
-fn bytes<const N: usize>(file: &mut (impl Read + Seek), at: u64) -> Result<[u8; N], DsdError> {
+pub(super) fn bytes<const N: usize>(
+    file: &mut (impl Read + Seek),
+    at: u64,
+) -> Result<[u8; N], DsdError> {
     file.seek(SeekFrom::Start(at))?;
     let mut value = [0; N];
     file.read_exact(&mut value)?;
@@ -48,7 +52,7 @@ pub(super) fn inspect(file: &mut (impl Read + Seek), length: u64) -> Result<Layo
 fn validate(rate: u32, channels: usize, samples: u64) -> Result<(), DsdError> {
     if !super::supports_pcm_profile(rate, channels) {
         return Err(error(
-            "native DSD supports DSD64/128/256/512 mono/stereo only",
+            "native DSD supports DSD64/128/256/512 with one through six named channels only",
         ));
     }
     if samples == 0 {
@@ -115,27 +119,39 @@ pub(super) fn dsf(file: &mut (impl Read + Seek), length: u64) -> Result<Layout, 
     }
     Ok(Layout {
         info: Info {
+            channel_mask: match le32(&head, 48) {
+                1 => 4,
+                2 => 3,
+                3 => 7,
+                4 => 0x33,
+                5 => 0xf,
+                6 => 0x37,
+                7 => 0x3f,
+                _ => 0,
+            },
             sample_rate: rate,
             channels,
             samples,
             container: "DSF",
+            compressed: false,
             metadata_offset: (metadata != 0).then_some(metadata),
             metadata_bytes: length - end,
         },
         offset: 92,
         block: 4096,
         lsb: le32(&head, 60) == 1,
+        dst: None,
     })
 }
 
-struct Chunk {
-    id: [u8; 4],
-    body: u64,
-    end: u64,
-    next: u64,
-    size: u64,
+pub(super) struct Chunk {
+    pub id: [u8; 4],
+    pub body: u64,
+    pub end: u64,
+    pub next: u64,
+    pub size: u64,
 }
-fn chunk(file: &mut (impl Read + Seek), at: u64, limit: u64) -> Result<Chunk, DsdError> {
+pub(super) fn chunk(file: &mut (impl Read + Seek), at: u64, limit: u64) -> Result<Chunk, DsdError> {
     let body = at
         .checked_add(12)
         .filter(|v| *v <= limit)
@@ -161,11 +177,12 @@ fn properties(
     file: &mut (impl Read + Seek),
     prop: &Chunk,
     count: &mut usize,
-) -> Result<(u32, usize), DsdError> {
+) -> Result<(u32, usize, bool, u32), DsdError> {
     if prop.size < 4 || &bytes::<4>(file, prop.body)? != b"SND " {
         return Err(error("invalid DFF sound properties"));
     }
-    let (mut rate, mut channels, mut compression) = (None, None, false);
+    let (mut rate, mut channels, mut compression) = (None, None, None);
+    let mut channel_mask = 0;
     let mut at = prop.body + 4;
     while at < prop.end {
         budget(count)?;
@@ -176,40 +193,66 @@ fn properties(
             }
             b"CHNL" if channels.is_none() && item.size >= 6 => {
                 let n = usize::from(u16::from_be_bytes(bytes::<2>(file, item.body)?));
-                if !(1..=2).contains(&n) || item.size != 2 + 4 * n as u64 {
-                    return Err(error("unsupported DFF channel count"));
+                let ids: &[&[u8; 4]] = match n {
+                    1 => &[b"C   "],
+                    2 => &[b"SLFT", b"SRGT"],
+                    3 => &[b"MLFT", b"MRGT", b"C   "],
+                    4 => &[b"MLFT", b"MRGT", b"LS  ", b"RS  "],
+                    5 => &[b"MLFT", b"MRGT", b"C   ", b"LS  ", b"RS  "],
+                    6 => &[b"MLFT", b"MRGT", b"C   ", b"LFE ", b"LS  ", b"RS  "],
+                    _ => return Err(error("unsupported DFF channel count")),
+                };
+                if item.size != 2 + 4 * n as u64 {
+                    return Err(error("invalid DFF channel extent"));
                 }
-                for i in 0..n {
+                let mut mono_left = false;
+                for (i, expected) in ids.iter().enumerate() {
                     let id = bytes::<4>(file, item.body + 2 + 4 * i as u64)?;
-                    if (n == 2 && id != *[b"SLFT", b"SRGT"][i])
-                        || (n == 1 && id != *b"C   " && id != *b"SLFT")
-                    {
+                    mono_left |= n == 1 && id == *b"SLFT";
+                    if id != **expected && !(n == 1 && id == *b"SLFT") {
                         return Err(error("unsupported DFF channel order"));
                     }
                 }
+                channel_mask = match n {
+                    1 => {
+                        if mono_left {
+                            1
+                        } else {
+                            4
+                        }
+                    }
+                    2 => 3,
+                    3 => 7,
+                    4 => 0x603,
+                    5 => 0x607,
+                    6 => 0x60f,
+                    _ => 0,
+                };
                 channels = Some(n);
             }
-            b"CMPR" if !compression && item.size >= 5 => {
+            b"CMPR" if compression.is_none() && item.size >= 5 => {
                 let codec = bytes::<5>(file, item.body)?;
                 if item.size != 5 + u64::from(codec[4]) {
                     return Err(error("invalid DFF compression name"));
                 }
-                if &codec[..4] != b"DSD " {
+                if &codec[..4] != b"DSD " && &codec[..4] != b"DST " {
                     return Err(error("DST/compressed DFF is unsupported"));
                 }
-                compression = true;
+                compression = Some(&codec[..4] == b"DST ");
             }
             b"FS  " | b"CHNL" | b"CMPR" => return Err(error("invalid or duplicate DFF property")),
             _ => {}
         }
         at = item.next;
     }
-    if !compression {
+    if compression.is_none() {
         return Err(error("missing DFF compression"));
     }
     Ok((
         rate.ok_or_else(|| error("missing DFF sample rate"))?,
         channels.ok_or_else(|| error("missing DFF channels"))?,
+        compression.ok_or_else(|| error("missing DFF compression"))?,
+        channel_mask,
     ))
 }
 fn budget(count: &mut usize) -> Result<(), DsdError> {
@@ -226,6 +269,7 @@ fn dff(file: &mut (impl Read + Seek), length: u64) -> Result<Layout, DsdError> {
     }
     let (mut props, mut data) = (None, None);
     let mut id3 = None;
+    let mut dst = None;
     let mut at = 32;
     let mut count = 1; // The required format-version chunk was already read.
     while at < length {
@@ -233,23 +277,38 @@ fn dff(file: &mut (impl Read + Seek), length: u64) -> Result<Layout, DsdError> {
         let item = chunk(file, at, length)?;
         match &item.id {
             b"PROP" if props.is_none() => props = Some(properties(file, &item, &mut count)?),
-            b"DSD " if data.is_none() && props.is_some() => data = Some((item.body, item.size)),
+            b"DSD " if data.is_none() && props.is_some_and(|(_, _, compressed, _)| !compressed) => {
+                data = Some((item.body, item.size));
+            }
+            b"DST " if data.is_none() && props.is_some_and(|(_, _, compressed, _)| compressed) => {
+                dst = Some(super::dst::inspect(file, item.body, item.end)?);
+                data = Some((item.body, item.size));
+            }
             b"ID3 " if id3.is_none() => id3 = Some((item.body, item.size)),
             b"ID3 " => return Err(error("duplicate DFF ID3 metadata")),
-            b"DST " => return Err(error("DST/compressed DFF is unsupported")),
-            b"FVER" | b"PROP" | b"DSD " => return Err(error("duplicate or invalid DFF chunk")),
+
+            b"FVER" | b"PROP" | b"DSD " | b"DST " => {
+                return Err(error("duplicate or invalid DFF DSD/DST chunk"));
+            }
             _ => {}
         }
         at = item.next;
     }
-    let (rate, channels) = props.ok_or_else(|| error("missing DFF properties"))?;
+    let (rate, channels, _, channel_mask) = props.ok_or_else(|| error("missing DFF properties"))?;
     let (offset, size) = data.ok_or_else(|| error("missing DFF audio"))?;
-    if size % channels as u64 != 0 {
+    if dst.is_none() && size % channels as u64 != 0 {
         return Err(error("incomplete DFF channel frame"));
     }
-    let samples = (size / channels as u64)
-        .checked_mul(8)
-        .ok_or_else(|| error("DFF sample count overflow"))?;
+    let samples = if let Some(layout) = &dst {
+        if !matches!(rate, 2_822_400 | 5_644_800 | 11_289_600) {
+            return Err(error("DST supports DSD64/128/256 only"));
+        }
+        (layout.frames.len() as u64) * u64::from(rate / 75)
+    } else {
+        (size / channels as u64)
+            .checked_mul(8)
+            .ok_or_else(|| error("DFF sample count overflow"))?
+    };
     if rate == 0 || samples == 0 {
         return Err(error("DFF source has no sample rate or samples"));
     }
@@ -259,11 +318,14 @@ fn dff(file: &mut (impl Read + Seek), length: u64) -> Result<Layout, DsdError> {
             channels,
             samples,
             container: "DFF",
+            compressed: dst.is_some(),
+            channel_mask,
             metadata_offset: id3.map(|(offset, _)| offset),
             metadata_bytes: id3.map_or(0, |(_, size)| size),
         },
         offset,
         block: 1,
         lsb: false,
+        dst,
     })
 }

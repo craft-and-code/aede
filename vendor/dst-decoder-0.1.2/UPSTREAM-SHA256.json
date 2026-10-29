@@ -1,0 +1,15 @@
+{
+  ".cargo_vcs_info.json": "a250eb66477e490638c7d38c7ad835204a2b17e34c3e3872ce8638d0061e1c18",
+  ".github/dependabot.yaml": "d46ad49772b6b0a5e0c43eb627267168e86d78d50e784a7cd2939b1fa2bf67ec",
+  ".github/workflows/release.yml": "0636e9b0a15cd45a9a1639c4866e3cf05212c819f138ed41a09937b0b19682c2",
+  ".gitignore": "44c92e3a70ad3307b7056871c2bdb096d8bfa9373f5bf06a79bb6324a20ff2fb",
+  "CHANGELOG.md": "2814fb4fd458f034270632a4c44800ed47a0dc3616680bd88d62823281ffbf7c",
+  "Cargo.lock": "d34a4d1f8ce04d2ae5c616d5112bd87e7babaa2c05ca30ae811f3d94b7a0f09e",
+  "Cargo.toml": "a21e1be401ba52d950c56424fae7572f9dbe44446b6b9f37b92bd34f13b0d4da",
+  "Cargo.toml.orig": "e598bd367649f74ac76db54bcc50fc13bcd4e1b52ef7ab7f4dde171036b3a772",
+  "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "README.md": "3f5d622c9a203c2607186e1eef69fec7c3ed5cb8ceead1b0118c825ebf6a1788",
+  "src/consts.rs": "54a7bafe8af90a4e7791fbba5783a1e24fe7fe41dba22293375f121b05cd69a5",
+  "src/decoder.rs": "7af62056a1416b28aab9133603f0b1da280ea819c1b400897fd200b5925ff185",
+  "src/lib.rs": "4e6e86bd5a79709ce3288c3a6fae3728389d3b3182b275f8051c31f5adcdfac8"
+}

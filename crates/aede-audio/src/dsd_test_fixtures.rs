@@ -26,7 +26,15 @@ pub(crate) fn dsf(data: &[Vec<u8>], rate: u32, samples: u64, lsb: bool) -> Vec<u
     for n in [
         1,
         0,
-        data.len() as u32,
+        match data.len() {
+            1 => 1,
+            2 => 2,
+            3 => 3,
+            4 => 4,
+            5 => 6,
+            6 => 7,
+            _ => 0,
+        },
         data.len() as u32,
         rate,
         if lsb { 1 } else { 8 },
@@ -64,7 +72,14 @@ pub(crate) fn dff(data: &[Vec<u8>], rate: u32) -> Vec<u8> {
     if data.len() == 1 {
         channels.extend(b"C   ");
     } else {
-        channels.extend(b"SLFTSRGT");
+        channels.extend(match data.len() {
+            2 => b"SLFTSRGT".as_slice(),
+            3 => b"MLFTMRGTC   ",
+            4 => b"MLFTMRGTLS  RS  ",
+            5 => b"MLFTMRGTC   LS  RS  ",
+            6 => b"MLFTMRGTC   LFE LS  RS  ",
+            _ => b"",
+        });
     }
     properties.extend(chunk(b"CHNL", &channels));
     properties.extend(chunk(b"CMPR", b"DSD \0"));

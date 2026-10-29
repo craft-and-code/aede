@@ -67,7 +67,7 @@ fn catalogue_retains_valid_higher_dsd_clocks_and_admits_native_pcm() {
     }
 }
 #[test]
-fn catalogue_retains_valid_dsf_multichannel_without_claiming_native_playback() {
+fn catalogue_retains_valid_dsf_multichannel_with_native_playback() {
     let original = include_bytes!("../../../aede-audio/tests/fixtures/tone.dsf");
     let mut bytes = original[..92].to_vec();
     for _ in 0..6 {
@@ -82,7 +82,7 @@ fn catalogue_retains_valid_dsf_multichannel_without_claiming_native_playback() {
     let tags = file.read().unwrap();
     assert_eq!(tags.properties.channels, Some(6));
     assert!(
-        aede_audio::dsd::Decoder::open(file.path(), aede_audio::dsd::Profile::Listening).is_err()
+        aede_audio::dsd::Decoder::open(file.path(), aede_audio::dsd::Profile::Listening).is_ok()
     );
 }
 #[test]
@@ -142,4 +142,42 @@ fn advertised_dsd_rates_match_the_actual_shared_decoders() {
             assert_eq!(advertised, Some(decoder.sample_rate()));
         }
     }
+}
+
+#[test]
+fn catalogue_reads_dst_source_properties_without_claiming_a_pcm_or_encoded_bitrate() {
+    for (name, channels, clock) in [
+        ("stereo64.dff", 2, 2_822_400),
+        ("stereo256.dff", 2, 11_289_600),
+        ("surround6-64.dff", 6, 2_822_400),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../aede-audio/tests/fixtures/dst")
+            .join(name);
+        let tags = super::super::read(&path).unwrap();
+        assert_eq!(tags.properties.codec, "dsd");
+        assert_eq!(tags.properties.container, "dff");
+        assert_eq!(tags.properties.bit_depth, Some(1));
+        assert_eq!(tags.properties.channels, Some(channels));
+        assert_eq!(tags.properties.sample_rate, Some(clock));
+        assert_eq!(tags.properties.duration_ms, Some(40));
+        assert_eq!(tags.properties.bitrate_kbps, None);
+        assert_eq!(
+            super::capabilities(&tags.properties).unwrap().native_pcm,
+            Some(true)
+        );
+    }
+}
+#[test]
+fn native_iso_metadata_comes_from_the_same_retained_image_as_its_programme() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+    let mut file = std::fs::File::open(&path).unwrap();
+    let tags = super::super::read_from_file(&mut file).unwrap();
+    assert_eq!(tags.properties.container, "sacd");
+    assert_eq!(tags.properties.duration_ms, Some(80));
+    assert_eq!(tags.properties.bit_depth, Some(1));
+    assert_eq!(tags.first("album"), Some("Generated SACD fixture"));
+    assert_eq!(tags.first("artist"), Some("Generated artist"));
+    assert_eq!(tags.properties.bitrate_kbps, None);
 }

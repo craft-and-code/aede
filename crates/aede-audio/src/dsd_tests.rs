@@ -347,11 +347,11 @@ fn structural_dsf_inspection_does_not_expand_native_pcm_admission() {
         (3_072_000, 1, 1, false),
         (11_289_600, 1, 1, true),
         (11_289_600, 2, 2, true),
-        (11_289_600, 3, 3, false),
-        (11_289_600, 4, 4, false),
-        (11_289_600, 5, 4, false),
-        (11_289_600, 6, 5, false),
-        (11_289_600, 7, 6, false),
+        (11_289_600, 3, 3, true),
+        (11_289_600, 4, 4, true),
+        (11_289_600, 5, 4, true),
+        (11_289_600, 6, 5, true),
+        (11_289_600, 7, 6, true),
     ] {
         let mut bytes = dsf(&vec![vec![0x69; 4096]; channels], rate, 32768, true);
         bytes[48..52].copy_from_slice(&u32::to_le_bytes(channel_type));

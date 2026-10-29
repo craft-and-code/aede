@@ -127,3 +127,8 @@ The [shared playback-effects profile](playback-effects.md) adds bounded FIR conv
 ## Expanded format candidate (2026-10-29)
 
 The current source candidate supersedes the earlier narrow FLAC/AAC/ALAC/additional-codec admission: [implementation, independent fixtures, bounds and delivery limits](audio-format-parity.md). Speex is withdrawn. The dated review above records the evidence at that date.
+
+
+## Native Ogg FLAC, DST and SACD source follow-up
+
+Ogg FLAC catalogue metadata and independent integer PCM references, scalar DST64/128/256 in DFF, and native SACD raw/DST logical-sector programmes share `aede-audio`. `dsd::sacd::Image` enumerates areas/tracks; explicit original-bit and PCM APIs select a zero-based area and track from the retained image descriptor without extraction. Ordinary ISO catalogue/playback represents the preferred complete programme as one physical source. See the [format contract and source evidence](audio-format-parity.md#ogg-flac-dst-and-sacd-follow-up--2026-10-29) and [DSD bounds](native-dsd.md#native-dst-and-sacd-follow-up). Source changes do not repin or rebuild the client Apps.

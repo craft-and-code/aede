@@ -374,3 +374,17 @@ fn embedded_artwork_readers_refuse_static_special_sources() {
     assert_eq!(std::fs::read(&source).unwrap(), original);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn ogg_flac_embedded_picture_is_available_without_rewriting_the_source() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    let before = std::fs::read(&path).unwrap();
+    let images = pictures(&path).unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].0, Kind::Front);
+    assert!(images[0].1.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(&images[0].1[16..24], &[0, 0, 0, 2, 0, 0, 0, 2]);
+    assert_eq!(embedded(&path).unwrap(), Some(images[0].1.clone()));
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}

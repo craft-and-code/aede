@@ -180,7 +180,7 @@ pub struct PcmStreamDecoder {
 }
 enum StreamSource {
     Pcm(SymphoniaDecoder),
-    Dsd(crate::dsd::Decoder),
+    Dsd(Box<crate::dsd::Decoder>),
     Native(Box<crate::native::Decoder>),
 }
 impl PcmStreamDecoder {
@@ -200,6 +200,31 @@ impl PcmStreamDecoder {
         correction: &Path,
     ) -> Result<Self, DecodeError> {
         Self::open_profile(path, crate::dsd::Profile::Measurement, Some(correction))
+    }
+    /// Read an explicitly selected SACD track, with zero-based area/track indexes.
+    pub fn open_sacd_track(
+        path: &Path,
+        area: usize,
+        track: usize,
+        profile: crate::dsd::Profile,
+    ) -> Result<Self, DecodeError> {
+        if !fs::metadata(path)
+            .map_err(|e| DecodeError(e.to_string()))?
+            .is_file()
+        {
+            return Err(DecodeError("SACD source is not a regular file".into()));
+        }
+        let file = File::open(path).map_err(|e| DecodeError(e.to_string()))?;
+        let source = crate::dsd::RawSource::from_sacd_track(file, area, track)
+            .map_err(|e| DecodeError(e.to_string()))?;
+        let dsd = crate::dsd::Decoder::from_source(source, profile)
+            .map_err(|e| DecodeError(e.to_string()))?;
+        Ok(Self {
+            sample_rate: dsd.sample_rate(),
+            channels: dsd.info().channels,
+            channel_mask: Some(dsd.info().channel_mask),
+            source: StreamSource::Dsd(Box::new(dsd)),
+        })
     }
     fn open_profile(
         path: &Path,
@@ -232,15 +257,17 @@ impl PcmStreamDecoder {
                 "a correction file requires a WavPack base".into(),
             ));
         }
-        if has_magic && (&magic == b"DSD " || &magic == b"FRM8") {
+        if (has_magic && (&magic == b"DSD " || &magic == b"FRM8"))
+            || crate::dsd::sacd::has_signature(&mut file).map_err(|e| DecodeError(e.to_string()))?
+        {
             let dsd = crate::dsd::Decoder::from_file(file, profile)
                 .map_err(|e| DecodeError(e.to_string()))?;
             let info = dsd.info();
             return Ok(Self {
                 sample_rate: dsd.sample_rate(),
                 channels: info.channels,
-                channel_mask: Some(if info.channels == 1 { 4 } else { 3 }),
-                source: StreamSource::Dsd(dsd),
+                channel_mask: Some(info.channel_mask),
+                source: StreamSource::Dsd(Box::new(dsd)),
             });
         }
         file.seek(SeekFrom::Start(0))
@@ -550,3 +577,7 @@ mod aac_tests;
 #[cfg(feature = "dsp")]
 #[path = "decode_impulse.rs"]
 pub mod impulse;
+
+#[cfg(test)]
+#[path = "ogg_flac_tests.rs"]
+mod ogg_flac_tests;

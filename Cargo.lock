@@ -27,6 +27,7 @@ dependencies = [
  "audiopus_sys",
  "cc",
  "cpal",
+ "dst-decoder",
  "rtrb",
  "rusty_aac",
  "symphonia",
@@ -147,6 +148,12 @@ dependencies = [
  "libc",
  "pkg-config",
 ]
+
+[[package]]
+name = "anyhow"
+version = "1.0.102"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
 name = "ape-decoder"
@@ -588,6 +595,13 @@ checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags 2.13.2",
  "objc2",
+]
+
+[[package]]
+name = "dst-decoder"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

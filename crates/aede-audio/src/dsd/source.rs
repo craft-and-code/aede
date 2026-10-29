@@ -21,15 +21,17 @@ pub struct RawBlock {
 }
 
 pub(super) struct ByteFrame {
-    pub bytes: [u8; 2],
+    pub bytes: [u8; 6],
     pub valid_bits: u8,
 }
 
-/// Progressive uncompressed DSF/DFF mono/stereo source with no filtering.
+/// Progressive DSF/DFF/SACD source with no filtering or channel mixing.
 /// Container inspection does not establish any device's DSD/DoP capability.
 /// Seeking retains the same opened file even if its pathname is replaced.
 pub struct RawSource {
     file: File,
+    dst: Option<super::dst::Reader>,
+    sacd: Option<super::sacd::Reader>,
     layout: container::Layout,
     buffer: Vec<u8>,
     buffer_start: u64,
@@ -47,14 +49,35 @@ impl RawSource {
     /// Parse and retain this descriptor without reading tags or decoding PCM.
     pub fn from_file(mut file: File) -> Result<Self, DsdError> {
         let length = source_length(&file)?;
-        let layout = container::inspect(&mut file, length)?;
-        if !matches!(layout.info.channels, 1 | 2) {
+        let magic = super::container::bytes::<4>(&mut file, 0)?;
+        if &magic != b"DSD " && &magic != b"FRM8" {
+            if !super::sacd::has_signature(&mut file)? {
+                return Err(DsdError("not a DSF/DFF or SACD DSD source".into()));
+            }
+            let image = super::sacd::Image::from_file(&mut file)?;
+            let area = image.default_area();
+            return Self::sacd(file, image, area, None);
+        }
+        let mut layout = container::inspect(&mut file, length)?;
+        if !matches!(layout.info.channels, 1..=6) {
             return Err(DsdError(
-                "raw DSD requires known mono/stereo channels".into(),
+                "raw DSD requires one through six named channels".into(),
             ));
         }
+        let dst = layout
+            .dst
+            .take()
+            .map(|index| {
+                super::dst::Reader::new(index, layout.info.channels, layout.info.sample_rate)
+            })
+            .transpose()?;
+        let buffer_bytes = dst
+            .as_ref()
+            .map_or(4096 * layout.info.channels, super::dst::Reader::frame_bytes);
         Ok(Self {
-            buffer: vec![0; 4096 * layout.info.channels],
+            sacd: None,
+            dst,
+            buffer: vec![0; buffer_bytes],
             file,
             layout,
             buffer_start: 0,
@@ -64,6 +87,43 @@ impl RawSource {
         })
     }
 
+    /// Select one track in one SACD area (both indexes zero-based).
+    /// The real image descriptor remains the source; no temporary audio is written.
+    pub fn from_sacd_track(mut file: File, area: usize, track: usize) -> Result<Self, DsdError> {
+        let image = super::sacd::Image::from_file(&mut file)?;
+        Self::sacd(file, image, area, Some(track))
+    }
+    fn sacd(
+        file: File,
+        image: super::sacd::Image,
+        area: usize,
+        track: Option<usize>,
+    ) -> Result<Self, DsdError> {
+        let selected = image
+            .areas
+            .get(area)
+            .ok_or_else(|| DsdError("SACD area index outside image".into()))?
+            .clone();
+        let reader = super::sacd::Reader::new(selected, track, source_length(&file)?)?;
+        let layout = container::Layout {
+            info: reader.info(),
+            offset: 0,
+            block: 1,
+            lsb: false,
+            dst: None,
+        };
+        Ok(Self {
+            buffer: vec![0; reader.frame_bytes()],
+            file,
+            layout,
+            sacd: Some(reader),
+            dst: None,
+            buffer_start: 0,
+            buffered_frames: 0,
+            position: 0,
+            failed: false,
+        })
+    }
     /// Source clock and exact original length, without device format hints.
     pub fn info(&self) -> Info {
         self.layout.info
@@ -171,7 +231,7 @@ impl RawSource {
         };
         let mask = ((1u16 << valid_bits) - 1) as u8;
         let mut frame = ByteFrame {
-            bytes: [0; 2],
+            bytes: [0; 6],
             valid_bits,
         };
         for channel in 0..self.info().channels {
@@ -193,6 +253,22 @@ impl RawSource {
 
     fn refill(&mut self, count: u64) -> Result<(), DsdError> {
         let channels = self.info().channels;
+        if let Some(sacd) = self.sacd.as_mut() {
+            let frames = sacd.frame_bytes() / channels;
+            let index = self.position / frames as u64;
+            sacd.read(&mut self.file, index, &mut self.buffer)?;
+            self.buffer_start = index * frames as u64;
+            self.buffered_frames = frames;
+            return Ok(());
+        }
+        if let Some(dst) = self.dst.as_mut() {
+            let frames = dst.frame_bytes() / channels;
+            let index = self.position / frames as u64;
+            dst.read(&mut self.file, index as usize, &mut self.buffer)?;
+            self.buffer_start = index * frames as u64;
+            self.buffered_frames = frames;
+            return Ok(());
+        }
         let (start, frames, bytes) = if self.layout.block == 1 {
             let frames = (count - self.position).min(4096) as usize;
             (self.position, frames, frames * channels)

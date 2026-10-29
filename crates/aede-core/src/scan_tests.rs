@@ -565,3 +565,61 @@ fn unmounted_empty_directory_keeps_tracks_until_volume_returns() {
         "an available empty volume is actually empty"
     );
 }
+
+#[test]
+fn new_native_audio_sources_scan_and_reuse_without_extracting_or_modifying_audio() {
+    let sandbox = Sandbox::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures");
+    for (source, target) in [
+        ("ogg-flac/stereo32.oga", "correlated.oga"),
+        ("dst/stereo256.dff", "compressed.dff"),
+        ("sacd/dst-stereo.iso", "album.iso"),
+    ] {
+        std::fs::copy(root.join(source), sandbox.0.join(target)).unwrap();
+    }
+    let (catalog, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(report.found, 3);
+    assert!(report.failures.is_empty());
+    assert_eq!(catalog.files.len(), 3);
+    for file in &catalog.files {
+        let path = std::path::Path::new(&file.path);
+        let before = std::fs::read(path).unwrap();
+        let mut decoder = crate::playback::decoder::FileDecoder::open_native(path).unwrap();
+        let channels = file.properties.channels.unwrap() as usize;
+        let mut buffer = vec![0.0; 1024 * channels];
+        let mut frames = 0;
+        loop {
+            let count = decoder.read_frames(&mut buffer).unwrap();
+            if count == 0 {
+                break;
+            }
+            frames += count;
+        }
+        assert!(frames > 0);
+        assert_eq!(std::fs::read(path).unwrap(), before);
+        if file.properties.container == "sacd" {
+            assert_eq!(frames, 7056);
+            assert_eq!(file.properties.duration_ms, Some(80));
+        }
+    }
+    let (next, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        Some(&catalog),
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(report.reused, 3);
+    assert_eq!(next.files.len(), 3);
+    assert_eq!(
+        std::fs::read_dir(&sandbox.0).unwrap().count(),
+        3,
+        "reading never extracts music"
+    );
+}

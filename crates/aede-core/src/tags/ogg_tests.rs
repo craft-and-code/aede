@@ -1,5 +1,39 @@
 use super::*;
 
+#[test]
+fn real_ogg_flac_catalogue_retains_precision_tags_artwork_and_source_duration() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/ogg-flac");
+    for (name, channels, rate, bits, frames, picture) in [
+        ("mono16.oga", 1, 44100, 16, 44100_u64, true),
+        ("surround24.oga", 6, 48000, 24, 10001, false),
+        ("stereo32.oga", 2, 96000, 32, 1031, false),
+    ] {
+        let path = root.join(name);
+        let original = std::fs::read(&path).unwrap();
+        let mut file = File::open(&path).unwrap();
+        for tags in [
+            super::super::read(&path).unwrap(),
+            super::super::read_from_file(&mut file).unwrap(),
+        ] {
+            assert_eq!(tags.properties.codec, "flac");
+            assert_eq!(tags.properties.container, "ogg");
+            assert!(tags.properties.lossless);
+            assert_eq!(tags.properties.sample_rate, Some(rate), "{name}");
+            assert_eq!(tags.properties.channels, Some(channels));
+            assert_eq!(tags.properties.bit_depth, Some(bits));
+            assert_eq!(
+                tags.properties.duration_ms,
+                Some(frames * 1000 / u64::from(rate))
+            );
+            assert_eq!(tags.first("title"), Some("Ogg catalogue reference"));
+            assert_eq!(tags.first("artist"), Some("Generated fixture"));
+            assert_eq!(tags.has_embedded_art, picture, "{name}");
+        }
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+}
+
 fn page(serial: u32, granule: u64, continued: bool, segments: &[&[u8]]) -> Vec<u8> {
     let mut out = b"OggS".to_vec();
     out.push(0); // version
@@ -58,7 +92,7 @@ fn packet_reassembly() {
     ]
     .concat();
     let pages = parse_pages(&data);
-    let packets = reassemble_packets(&pages, 7);
+    let packets = reassemble_packets(&pages, 7, 2);
     assert_eq!(packets.len(), 2);
     assert_eq!(packets[0], b"\x01vorbis-ident");
     assert_eq!(packets[1].len(), 265);
@@ -162,4 +196,47 @@ fn an_unaligned_tail_does_not_admit_a_complete_capture_spanning_the_final_page()
     assert!(bytes.len() > TAIL_WINDOW);
     let fixture = super::super::test_support::BinaryFile::new("opus", &bytes);
     assert_eq!(fixture.read().unwrap().properties.duration_ms, Some(1000));
+}
+
+#[test]
+fn ogg_flac_unknown_header_count_and_unknown_total_use_bounded_comments_and_tail() {
+    let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    let pages = parse_pages(original);
+    let packets = reassemble_packets(&pages, pages[0].serial, 2);
+    for total_unknown in [false, true] {
+        let mut identification = packets[0].clone();
+        identification[7..9].fill(0);
+        if total_unknown {
+            let packed =
+                u64::from_be_bytes(identification[27..35].try_into().unwrap()) & !0x0f_ffff_ffff;
+            identification[27..35].copy_from_slice(&packed.to_be_bytes());
+        }
+        let bytes = [
+            page(7, 0, false, &[&identification]),
+            page(7, 0, false, &[&packets[1]]),
+            page(
+                7,
+                if total_unknown { 44100 } else { 88200 },
+                false,
+                &[&[0xff, 0xf8]],
+            ),
+        ]
+        .concat();
+        let file = super::super::test_support::BinaryFile::new("oga", &bytes);
+        let tags = file.read().unwrap();
+        assert_eq!(tags.properties.duration_ms, Some(1000));
+        assert_eq!(tags.first("title"), Some("Ogg catalogue reference"));
+        assert_eq!(tags.properties.bit_depth, Some(16));
+    }
+}
+#[test]
+fn ogg_flac_mapping_rejects_inconsistent_identification_without_invented_properties() {
+    let bytes = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    let pages = parse_pages(bytes);
+    let packet = reassemble_packets(&pages, pages[0].serial, 1).remove(0);
+    for (at, value) in [(5, 2), (9, b'X'), (13, 1), (16, 33)] {
+        let mut packet = packet.clone();
+        packet[at] = value;
+        assert!(flac_mapping::header_packets(&packet).is_err());
+    }
 }

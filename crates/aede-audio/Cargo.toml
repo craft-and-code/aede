@@ -10,7 +10,7 @@ rust-version.workspace = true
 [features]
 default = []
 dsp = ["dep:aede-dsp"]
-decode = ["dep:symphonia", "dep:symphonia-bundle-flac", "dep:symphonia-format-mkv", "dep:symphonia-codec-vorbis", "dep:audiopus", "dep:audiopus_sys", "dep:ape-decoder", "dep:rusty_aac", "dep:cc"]
+decode = ["dep:symphonia", "dep:symphonia-bundle-flac", "dep:symphonia-format-mkv", "dep:symphonia-codec-vorbis", "dep:audiopus", "dep:audiopus_sys", "dep:ape-decoder", "dep:rusty_aac", "dep:dst-decoder", "dep:cc"]
 # File-handle based original PCM16 and exact APE seeking for CUE clients.
 ape-pcm16 = ["decode"]
 queue = ["dep:rtrb", "dsp"]
@@ -41,6 +41,9 @@ cpal = { version = "0.18.1", optional = true }
 ape-decoder = { version = "=0.3.2", optional = true }
 # Approved profile extension beyond Symphonia's AAC-LC decoder; scalar Rust only.
 rusty_aac = { version = "=1.1.0", default-features = false, optional = true }
+
+# Approved scalar-only DST decompression, shared by DSDIFF and SACD.
+dst-decoder = { version = "=0.1.2", path = "../../vendor/dst-decoder-0.1.2", default-features = false, optional = true }
 
 [build-dependencies]
 cc = { version = "1", optional = true }

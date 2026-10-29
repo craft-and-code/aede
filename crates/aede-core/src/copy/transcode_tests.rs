@@ -535,7 +535,7 @@ fn conversion_preserves_global_and_ogg_flac_stream_tags() {
 }
 
 #[test]
-fn unknown_ogg_flac_precision_refuses_lossless_conversion_without_quantizing_samples() {
+fn ogg_flac32_converts_exactly_while_unknown_cached_precision_refuses_planning() {
     let Some(ffmpeg) = find_ffmpeg() else {
         assert!(
             std::env::var_os("AEDE_REQUIRE_FFMPEG").is_none(),
@@ -571,9 +571,12 @@ fn unknown_ogg_flac_precision_refuses_lossless_conversion_without_quantizing_sam
         String::from_utf8_lossy(&remuxed.stderr)
     );
     let original = std::fs::read(&source).unwrap();
-    let tags = crate::tags::read(&source).unwrap();
+    let mut tags = crate::tags::read(&source).unwrap();
     assert!(tags.properties.lossless);
-    assert_eq!(tags.properties.bit_depth, None);
+    assert_eq!(tags.properties.bit_depth, Some(32));
+    // Legacy cache entries can still lack precision. Keep their refusal rule
+    // distinct from fresh metadata, which now establishes all 32 source bits.
+    tags.properties.bit_depth = None;
     let scanned = crate::model::ScannedFile {
         path: source.to_str().unwrap().into(),
         size: original.len() as u64,
@@ -593,12 +596,33 @@ fn unknown_ogg_flac_precision_refuses_lossless_conversion_without_quantizing_sam
     let tracks = vec![catalog.tracks[0].id];
     for target in [Target::Flac, Target::Wav] {
         let destination = directory.join(format!("output.{}", target.extension()));
-        let error = convert(&ffmpeg, &source, &destination, target, None).unwrap_err();
-        assert!(
-            error.contains("unknown") && error.contains("precision"),
-            "{error}"
+        convert(&ffmpeg, &source, &destination, target, None).unwrap();
+        assert_eq!(
+            crate::tags::read(&destination)
+                .unwrap()
+                .properties
+                .bit_depth,
+            Some(32)
         );
-        assert!(!destination.exists());
+        let pcm = |path: &Path| {
+            let result = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(path)
+                .args(["-map", "0:a", "-f", "s32le", "-c:a", "pcm_s32le", "-"])
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            result.stdout
+        };
+        assert_eq!(
+            pcm(&destination),
+            pcm(&fixture),
+            "all original low bits must survive {target:?}"
+        );
         let plan = super::super::plan(
             &catalog,
             &tracks,
