@@ -118,6 +118,10 @@ pub fn to_json(conclusions: &Conclusions) -> Json {
     root.set("format_version", FORMAT_VERSION.into());
     root.set("loudness_method_version", LOUDNESS_METHOD_VERSION.into());
     root.set(
+        "pcm_admission_revision",
+        crate::PCM_ADMISSION_REVISION.into(),
+    );
+    root.set(
         "loudness_decoder_revision",
         crate::PCM_DECODER_PROVENANCE.into(),
     );
@@ -320,6 +324,8 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
         result.analyses.push(store::analysis_from_json(row)?);
     }
     if value.field_u32("loudness_method_version") == Some(LOUDNESS_METHOD_VERSION)
+        && value.get("pcm_admission_revision").and_then(Json::as_str)
+            == Some(crate::PCM_ADMISSION_REVISION)
         && value
             .get("loudness_decoder_revision")
             .and_then(Json::as_str)

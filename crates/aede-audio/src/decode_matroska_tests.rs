@@ -104,3 +104,24 @@ fn unknown_sized_sibling_clusters_are_boundaries_without_recursive_nesting() {
     assert!(validate(&mut input).unwrap().is_some());
     assert_eq!(input.stream_position().unwrap(), 0);
 }
+
+#[test]
+fn opus_fully_discarded_final_packet_keeps_the_playable_prefix_and_clean_eof() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-parity");
+    let path = root.join("stereo-opus-full-tail.webm");
+    let original = std::fs::read(&path).unwrap();
+    let reference = std::fs::read(root.join("stereo-opus-full-tail.webm.f32")).unwrap();
+    assert_eq!(reference.len(), 9288 * 2 * 4);
+    let mut decoder = PcmStreamDecoder::open(&path).unwrap();
+    let mut actual = Vec::new();
+    while let Some(chunk) = decoder.next_chunk().unwrap() {
+        actual.extend(chunk);
+    }
+    assert!(decoder.next_chunk().unwrap().is_none());
+    assert_eq!(actual.len() * 4, reference.len());
+    for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
+        assert!((a - f32::from_le_bytes(*b)).abs() < 0.0002);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}

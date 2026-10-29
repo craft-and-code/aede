@@ -49,6 +49,14 @@ fn legacy_decoder_loudness_is_expired_without_erasing_attributed_reports() {
     assert!(restored.loudness_programmes.is_empty());
     assert_eq!(restored.analyses, vec![imported]);
     assert_eq!(stored.loudness_tracks.len(), 1);
+    let mut prior_admission = to_json(&stored);
+    if let Json::Obj(fields) = &mut prior_admission {
+        fields.remove("pcm_admission_revision");
+    }
+    let restored = from_json(&prior_admission).unwrap();
+    assert!(restored.loudness_tracks.is_empty());
+    assert!(restored.loudness_programmes.is_empty());
+    assert_eq!(restored.analyses, stored.analyses);
 }
 
 #[test]

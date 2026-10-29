@@ -64,11 +64,25 @@ fn legacy_decoder_records_are_not_reused_or_deleted() {
     fs::create_dir_all(legacy.parent().unwrap()).unwrap();
     let bytes = serde_json::to_vec(&serde_json::json!({"path":input.path,"size":input.size,"modified":input.modified,"nanos":input.nanos,"features":stored.features})).unwrap();
     fs::write(&legacy, &bytes).unwrap();
+    let previous_token = format!(
+        "{}\0{}\0{}\0{}\0{}",
+        crate::PCM_DECODER_PROVENANCE,
+        input.path,
+        input.size,
+        input.modified,
+        input.nanos
+    );
+    let previous = legacy
+        .parent()
+        .unwrap()
+        .join(format!("{:x}.json", Md5::digest(previous_token.as_bytes())));
+    fs::write(&previous, &bytes).unwrap();
     assert!(
         load(&fixture.0, input).unwrap().is_none(),
         "old PCM scale must not survive decoder correction"
     );
     assert_eq!(fs::read(&legacy).unwrap(), bytes);
+    assert_eq!(fs::read(&previous).unwrap(), bytes);
     save(&fixture.0, &stored).unwrap();
     assert_eq!(load(&fixture.0, input).unwrap().unwrap(), stored);
 }

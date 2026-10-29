@@ -25,12 +25,14 @@ pub(crate) fn codec_id_to_type(track: &TrackElement) -> Option<CodecType> {
         | "A_AAC/MPEG4/MAIN" | "A_AAC/MPEG4/LC" | "A_AAC/MPEG4/LC/SBR" | "A_AAC/MPEG4/SSR"
         | "A_AAC/MPEG4/LTP" | "A_AAC" => Some(codecs::CODEC_TYPE_AAC),
         "A_PCM/INT/BIG" => match bit_depth? {
+            8 => Some(codecs::CODEC_TYPE_PCM_U8),
             16 => Some(codecs::CODEC_TYPE_PCM_S16BE),
             24 => Some(codecs::CODEC_TYPE_PCM_S24BE),
             32 => Some(codecs::CODEC_TYPE_PCM_S32BE),
             _ => None,
         },
         "A_PCM/INT/LIT" => match bit_depth? {
+            8 => Some(codecs::CODEC_TYPE_PCM_U8),
             16 => Some(codecs::CODEC_TYPE_PCM_S16LE),
             24 => Some(codecs::CODEC_TYPE_PCM_S24LE),
             32 => Some(codecs::CODEC_TYPE_PCM_S32LE),

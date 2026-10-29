@@ -44,6 +44,8 @@ struct Stamp {
     generation: String,
     #[serde(default)]
     decoder_provenance: String,
+    #[serde(default)]
+    pcm_admission_revision: String,
     input: Input,
     decoder: String,
 }
@@ -60,6 +62,7 @@ pub(super) fn stamp(mut png: Vec<u8>, input: Input, decoder: &str) -> Result<Vec
     let record = serde_json::to_string(&Stamp {
         generation: GENERATION.into(),
         decoder_provenance: crate::PCM_DECODER_PROVENANCE.into(),
+        pcm_admission_revision: crate::PCM_ADMISSION_REVISION.into(),
         input,
         decoder: decoder.into(),
     })
@@ -102,5 +105,6 @@ pub(super) fn current(audio: &Path, picture: &Path) -> bool {
     };
     record.generation == GENERATION
         && record.decoder_provenance == crate::PCM_DECODER_PROVENANCE
+        && record.pcm_admission_revision == crate::PCM_ADMISSION_REVISION
         && record.input == input
 }

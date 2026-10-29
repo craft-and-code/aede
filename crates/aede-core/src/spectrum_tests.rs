@@ -881,6 +881,7 @@ fn images_from_before_native_header_validation_are_stale() {
     let picture = picture_for(&audio);
     std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
     for generation in [
+        "rust-spectrum-v1-dsd-wideband-v2-opus-v2-alac-config-v6-aac-profiles-v1-flac-reference-v1-matroska-v1-native-extra-v4-green-standard-v1",
         "rust-spectrum-v1-dsd-wideband-v1-opus-v2-alac-config-v5-aac-edit-v2-native-extra-v3-green-standard-v1",
         "rust-spectrum-v1-dsd-wideband-v1-opus-v1-alac-config-v4-native-extra-v3",
         "rust-spectrum-v1-dsd-wideband-v1-opus-v1-alac-config-v4-aac-edit-v2-native-extra-v1",
@@ -888,6 +889,7 @@ fn images_from_before_native_header_validation_are_stale() {
     ] {
         let record = serde_json::json!({
             "generation": generation,
+            "decoder_provenance": crate::PCM_DECODER_PROVENANCE,
             "input": cache::Input::read(&audio).unwrap(),
             "decoder": "native"
         })

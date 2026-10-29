@@ -209,3 +209,19 @@ fn expanded_ape_and_aac_metadata_preserves_codec_channels_and_representation() {
         assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
     }
 }
+
+#[test]
+fn matroska_mpeg_layer_two_retains_its_codec_in_the_catalogue() {
+    let original =
+        include_bytes!("../../../aede-audio/tests/fixtures/format-parity/stereo-mp2.mka");
+    let source = test_support::BinaryFile::new("mka", original);
+    for tags in [source.read().unwrap(), source.read_from_file().unwrap()] {
+        assert_eq!(tags.properties.codec, "mp2");
+        assert!(!tags.properties.lossless);
+        assert_eq!(tags.properties.sample_rate, Some(48000));
+        assert_eq!(tags.properties.channels, Some(2));
+        assert_eq!(tags.properties.duration_ms, Some(216));
+        assert_eq!(tags.first("title"), Some("Format reference"));
+    }
+    assert_eq!(std::fs::read(source.path()).unwrap(), original);
+}

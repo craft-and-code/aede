@@ -74,8 +74,9 @@ async fn read(
         )
             .hash(&mut hash);
         let path = state.data_dir.join("waveforms").join(format!(
-            "v1-{}-{:016x}.json",
+            "v1-{}-{}-{:016x}.json",
             aede_core::PCM_DECODER_PROVENANCE,
+            aede_core::PCM_ADMISSION_REVISION,
             hash.finish()
         ));
         if let Ok(metadata) = fs::symlink_metadata(&path)

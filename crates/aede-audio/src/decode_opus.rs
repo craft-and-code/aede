@@ -138,7 +138,7 @@ impl OpusDecoder {
         let frames = native
             .decode(packet.data.as_ref(), self.scratch.as_mut_slice())
             .map_err(|_| INVALID)?;
-        if frames == 0 || frames > MAX_FRAMES || self.decoded == self.expected {
+        if frames == 0 || frames > MAX_FRAMES {
             return Err(INVALID);
         }
         if packet.trim_start as usize > frames {
@@ -151,6 +151,11 @@ impl OpusDecoder {
         let skip = start.min(frames);
         self.skip = self.skip.saturating_sub(frames);
         if end < skip {
+            return Err(INVALID);
+        }
+        // A container may mark a complete final access unit as padding. Still
+        // decode/validate it, while refusing any extra playable PCM after EOF.
+        if self.decoded == self.expected && end != skip {
             return Err(INVALID);
         }
         // Symphonia 0.5.5 can describe a one-audio-page EOS crop in n_frames

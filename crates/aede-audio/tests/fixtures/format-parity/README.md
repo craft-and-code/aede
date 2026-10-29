@@ -32,3 +32,19 @@ The separate coupling-vector regression checks reverse dependent steps.
 Compile the test encoder against libvorbis/libogg, then provide its path as
 `generate.py --vorbis-encoder ... --ape-sdk ... --mppenc ...`; the main generator
 runs the additional Matroska generator before writing the final hash manifest.
+
+The second review adds `stereo-pcm8.mka` and `stereo-pcm8-be.mka`. Matroska
+requires **unsigned** samples at eight bits for both integer byte orders; the
+big-endian mapping retains the same one-byte audio and independently decoded
+little-endian oracle. `stereo-mp2.mka` qualifies the existing untrimmed MPEG
+Layer II path: the generator removes CodecDelay and obsolete offsets/CRCs,
+without changing compressed packets, and the independent `mp2float` decoder
+retains all 10,368 coded PCM frames (216 ms). This does not promise original
+input length or MPEG container trim support. The float decoder avoids using
+FFmpeg's default fixed-point/PCM16 reconstruction as a higher-precision oracle.
+
+`stereo-opus-full-tail.webm` changes the existing final BlockGroup padding to
+the complete 20-ms Opus packet. Independent FFmpeg PCM retains exactly 9,288
+frames and matches the original reference prefix. The native decoder must
+consume that valid packet and reach clean EOF, while a separate control still
+rejects additional audible packets after the declared playable end.

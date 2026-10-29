@@ -85,3 +85,36 @@ checked by the offline gate; no external decoder executable is needed by tests.
 Newly checked source capability is not an installed-App delivery claim. Physical
 listening, DAC/carrier acceptance, native Windows/Linux execution, broad codec
 conformance corpora and target concurrency/throughput remain separate checks.
+
+## Second code review
+
+A further pass checks the container/codec boundaries against real reference
+media, including endings with no audible samples and catalogue/playback
+agreement. Confirmed gaps are corrected:
+
+- Matroska catalogue identities now retain MPEG Layer I/II as `mp1`/`mp2` rather
+  than refusing identities already recognized by the demuxer. Real untrimmed
+  stereo MP2 verifies metadata and every decoded sample against FFmpeg's float
+  decoder. Nonzero MPEG container delays/crops remain outside native admission.
+- Both integer Matroska mappings now recognize unsigned eight-bit PCM, following
+  [the codec mapping](https://www.matroska.org/technical/codec_specs.html).
+  Little/big-endian references retain identical normalization and exact length.
+- A complete final Opus access unit marked as padding is decoded and validated
+  even when previous packets already produced the declared playable count.
+  Independent PCM verifies clean EOF; extra audible packets remain errors.
+- For the existing unblocked AIFF/AIFC PCM profile, COMM's frame count must agree
+  with SSND's PCM extent. A mismatch is refused before audio publication, rather
+  than using a duration inferred only from sound-data size. Sound offsets/block
+  alignment remain explicitly unsupported by the pinned reader.
+
+Local PCM-derived caches also carry a separate admission revision, alongside
+linked decoder provenance. Old spectrograms, server waveforms, acoustic vectors
+and cached loudness therefore cannot bypass changed admission merely because
+the original file stamp is unchanged. Regression-backed cache renewal retains
+old artifacts, imported attributed reports and personal labels. Imported report
+provenance remains the linked analysis engine's separate policy.
+
+Each correction has a regression that failed before its implementation. The
+expanded corpus keeps original/independent PCM and checked hashes; no new
+product dependency or source-file modification is introduced. Other reviewed
+families retain their existing qualification and platform/hardware boundaries.

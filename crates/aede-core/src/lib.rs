@@ -64,3 +64,6 @@ pub const FLACCOMPAGNON_VERSION: &str = env!("FLACCOMPAGNON_VERSION");
 /// Decoder provenance used to expire PCM-derived caches after shared codec corrections.
 /// This is independent of report schemas and acoustic measurement definitions.
 pub const PCM_DECODER_PROVENANCE: &str = flaccompagnon_core::provenance::DECODER_PROVENANCE;
+/// Local source-admission rules for PCM-derived caches, independent of imported
+/// report provenance. Retained artifacts must not bypass stricter native admission.
+pub const PCM_ADMISSION_REVISION: &str = "native-format-admission-v1";

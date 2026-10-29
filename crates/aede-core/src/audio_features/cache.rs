@@ -25,8 +25,9 @@ pub struct Record {
 }
 fn location(root: &Path, input: &InputIdentity) -> PathBuf {
     let token = format!(
-        "{}\0{}\0{}\0{}\0{}",
+        "{}\0{}\0{}\0{}\0{}\0{}",
         crate::PCM_DECODER_PROVENANCE,
+        crate::PCM_ADMISSION_REVISION,
         input.path,
         input.size,
         input.modified,

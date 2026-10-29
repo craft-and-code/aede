@@ -34,6 +34,8 @@ fn inspect_inner(file: &mut File) -> Result<Option<Channels>, DecodeError> {
     let mut at = 12;
     let mut count = None;
     let mut layout = None;
+    let mut pcm_bytes = None;
+    let mut sound_bytes = None;
     let mut chunks = 0;
     while at < length {
         chunks += 1;
@@ -55,9 +57,46 @@ fn inspect_inner(file: &mut File) -> Result<Option<Channels>, DecodeError> {
                 if count.is_some() || size < 18 {
                     return Err(invalid());
                 }
-                let mut bytes = [0; 2];
+                let mut bytes = [0; 18];
                 file.read_exact(&mut bytes).map_err(|_| invalid())?;
-                count = Some(u16::from_be_bytes(bytes));
+                let channels = u16::from_be_bytes([bytes[0], bytes[1]]);
+                count = Some(channels);
+                let frames = u32::from_be_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]);
+                let bits = u16::from_be_bytes([bytes[6], bytes[7]]);
+                let mut codec = *b"NONE";
+                if &header[8..] == b"AIFC" {
+                    if size < 22 {
+                        return Err(invalid());
+                    }
+                    file.read_exact(&mut codec).map_err(|_| invalid())?;
+                }
+                let width = match &codec {
+                    b"NONE" | b"none" | b"sowt" | b"SOWT" | b"twos" | b"TWOS" => {
+                        Some(bits.div_ceil(8))
+                    }
+                    b"fl32" => Some(4),
+                    b"fl64" => Some(8),
+                    b"alaw" | b"ALAW" | b"ulaw" | b"ULAW" => Some(1),
+                    _ => None,
+                };
+                pcm_bytes =
+                    width.map(|width| u64::from(frames) * u64::from(channels) * u64::from(width));
+            }
+            b"SSND" => {
+                if sound_bytes.is_some() || size < 8 {
+                    return Err(invalid());
+                }
+                let mut alignment = [0; 8];
+                file.read_exact(&mut alignment).map_err(|_| invalid())?;
+                // The pinned reader already refuses offsets and block alignment.
+                // For this unblocked PCM profile no hidden padding may replace
+                // COMM's source count with a duration inferred from SSND size.
+                if alignment != [0; 8] {
+                    return Err(DecodeError(
+                        "AIFF sound offsets/block alignment are unsupported".into(),
+                    ));
+                }
+                sound_bytes = Some(size - 8);
             }
             b"CHAN" => {
                 if layout.is_some() || size != 12 {
@@ -72,6 +111,11 @@ fn inspect_inner(file: &mut File) -> Result<Option<Channels>, DecodeError> {
             _ => {}
         }
         at = end;
+    }
+    if pcm_bytes.is_some_and(|expected| sound_bytes != Some(expected)) {
+        return Err(DecodeError(
+            "AIFF PCM extent disagrees with its declared frame count".into(),
+        ));
     }
     let count = count.ok_or_else(invalid)?;
     // These Apple CHAN tags describe PCM already in ascending mask order.

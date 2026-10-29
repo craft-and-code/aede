@@ -452,6 +452,22 @@ fn removed_speex_is_not_decoded() {
 }
 
 #[test]
+fn aiff_declared_frame_count_must_agree_with_its_pcm_payload() {
+    let original = include_bytes!("../tests/fixtures/format-parity/pcm16.aiff");
+    let comm = original.windows(4).position(|b| b == b"COMM").unwrap();
+    for frames in [10_000u32, 10_002] {
+        let mut bytes = original.to_vec();
+        bytes[comm + 10..comm + 14].copy_from_slice(&frames.to_be_bytes());
+        let source = Source::new(&bytes);
+        assert!(
+            PcmStreamDecoder::open(source.path()).is_err(),
+            "{frames} declared frames"
+        );
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn aiff_multichannel_roles_require_a_source_layout_and_honor_its_bitmap() {
     let original = include_bytes!("../tests/fixtures/format-parity/pcm16.aiff");
     let position = original.windows(4).position(|b| b == b"CHAN").unwrap();
@@ -501,6 +517,9 @@ fn qualified_pcm_alac_aac_and_matroska_match_independent_pcm() {
         "stereo-vorbis.mka",
         "stereo-flac.mka",
         "stereo-opus.webm",
+        "stereo-pcm8.mka",
+        "stereo-pcm8-be.mka",
+        "stereo-mp2.mka",
         "stereo-sv7.mpc",
     ] {
         let path = root.join(name);
@@ -539,7 +558,7 @@ fn qualified_pcm_alac_aac_and_matroska_match_independent_pcm() {
         let tolerance = if name.contains("opus") || name.contains("sv7") || name.contains("vorbis")
         {
             0.0002
-        } else if name.contains("aac") || name.contains("he-v2") {
+        } else if name.contains("aac") || name.contains("he-v2") || name.contains("mp2") {
             0.000002
         } else {
             0.00000012

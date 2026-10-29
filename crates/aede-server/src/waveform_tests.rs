@@ -37,6 +37,12 @@ fn legacy_decoder_waveform_is_recomputed_without_deleting_the_old_artifact() {
         })
         .unwrap();
         fs::write(&legacy, &bytes).unwrap();
+        let previous = legacy.parent().unwrap().join(format!(
+            "v1-{}-{:016x}.json",
+            aede_core::PCM_DECODER_PROVENANCE,
+            hash.finish()
+        ));
+        fs::write(&previous, &bytes).unwrap();
         let (address, server) = start_server(fixture.0.clone()).await;
         let result = http(
             address,
@@ -48,6 +54,7 @@ fn legacy_decoder_waveform_is_recomputed_without_deleting_the_old_artifact() {
         assert_eq!(result.0, 200);
         assert_eq!(result.1["duration_ms"], 2000);
         assert_eq!(fs::read(legacy).unwrap(), bytes);
+        assert_eq!(fs::read(previous).unwrap(), bytes);
         server.abort();
     });
 }

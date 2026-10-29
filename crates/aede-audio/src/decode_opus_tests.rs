@@ -160,6 +160,24 @@ fn reset_keeps_header_gain_and_the_same_initial_playable_samples() {
 }
 
 #[test]
+fn a_fully_trimmed_tail_does_not_admit_extra_playable_packets() {
+    let (mut format, params) = probed(SHORT);
+    let mut decoder = OpusDecoder::try_new(&params, &DecoderOptions::default()).unwrap();
+    let mut last = None;
+    while let Ok(packet) = format.next_packet() {
+        decoder.decode(&packet).unwrap();
+        last = Some(packet);
+    }
+    assert_eq!(decoder.finalize().verify_ok, Some(true));
+    let mut extra = last.unwrap();
+    extra.trim_start = 0;
+    extra.trim_end = 0;
+    assert!(decoder.decode(&extra).is_err());
+    assert_eq!(decoder.last_decoded().frames(), 0);
+    assert_eq!(decoder.finalize().verify_ok, Some(false));
+}
+
+#[test]
 fn corrupt_packet_clears_the_previous_output_and_retires_the_codec() {
     let (mut format, params) = probed(MONO);
     let mut decoder = OpusDecoder::try_new(&params, &DecoderOptions::default()).unwrap();
