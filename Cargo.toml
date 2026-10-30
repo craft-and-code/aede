@@ -12,7 +12,7 @@ rust-version = "1.89"
 
 [workspace.dependencies]
 # Reviewed analysis/spectrogram source; tools/build.sh can select a published release.
-flaccompagnon-core = { git = "https://github.com/craft-and-code/FlacCompagnon", rev = "b83f710d86a029f91cc3b07985ee1278e03aa0fb" }
+flaccompagnon-core = { git = "https://github.com/craft-and-code/FlacCompagnon", rev = "e36cbd05ed39acabb493ee3158c16fb18ab7c534" }
 # Tag reading for the containers Aede has no parser of its own for.
 lofty = "0.25"
 # HTTP for M1, behind aede-core's `fetch` feature. Pinned rather than floating:

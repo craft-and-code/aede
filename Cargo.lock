@@ -781,7 +781,7 @@ checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
 [[package]]
 name = "flaccompagnon-core"
 version = "0.10.0"
-source = "git+https://github.com/craft-and-code/FlacCompagnon?rev=b83f710d86a029f91cc3b07985ee1278e03aa0fb#b83f710d86a029f91cc3b07985ee1278e03aa0fb"
+source = "git+https://github.com/craft-and-code/FlacCompagnon?rev=e36cbd05ed39acabb493ee3158c16fb18ab7c534#e36cbd05ed39acabb493ee3158c16fb18ab7c534"
 dependencies = [
  "aede-audio",
  "claxon",
@@ -801,7 +801,7 @@ dependencies = [
 [[package]]
 name = "flaccompagnon-spectrogram"
 version = "0.10.0"
-source = "git+https://github.com/craft-and-code/FlacCompagnon?rev=b83f710d86a029f91cc3b07985ee1278e03aa0fb#b83f710d86a029f91cc3b07985ee1278e03aa0fb"
+source = "git+https://github.com/craft-and-code/FlacCompagnon?rev=e36cbd05ed39acabb493ee3158c16fb18ab7c534#e36cbd05ed39acabb493ee3158c16fb18ab7c534"
 dependencies = [
  "fontdue",
  "png",
