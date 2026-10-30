@@ -1,5 +1,9 @@
 # Aède — Current state
 
+## Shared local DSP presets
+
+Aède now owns the portable named preset library and private atomic local-user storage behind `aede_audio::playback::PresetStore`. All hosts use the same directory and versioned operation: built-in read-only templates, save/replace/duplicate/rename/delete, import/export with inline IR and source attribution, and optimistic conflict refusal. The CLI adds `presets` and `play --dsp-preset ID`; the common Solid selector/controller is shared by Phémios and FlacCompagnon. No source audio, tags or analyses are modified. See [preset contract and loudness priority](../design/shared-audio.md#shared-local-preset-library). The complete source-only gate passed on 2026-10-30, including eight shared preset/patch scenarios, the real preset CLI and bilingual guide tests, feature isolation, Clippy/Rustdoc and site validation. Native client adapters passed composed cargo checks. Apps and embedded engines remain unbuilt.
+
 ## Album evidence freshness review
 
 A same-size audio edit with restored mtime could reuse stale preview album evidence; the persisted core cache also missed replacements preserving size and mtime. The SDK now shares supplemental platform file-change evidence with the core cache and profiled seek admission. Unix device/inode/change-time evidence catches both regressions; other platforms retain creation-time evidence where available. Loudness method version 6 expires older derived measurements while retaining imported analyses. No content-hash guarantee is implied by metadata evidence. The complete source-only gate passed on 2026-10-30, including feature-profile tests, Clippy/Rustdoc, terminal/helpers and bilingual documentation; the FlacCompagnon preview contracts also passed against the local shared fix. No App or embedded engine was rebuilt. See [shared programme contract](../design/shared-audio.md#shared-measured-album-programmes).

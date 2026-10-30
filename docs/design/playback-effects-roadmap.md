@@ -24,6 +24,8 @@ Acceptance: the same profile and source frames produce the same post-processing 
 
 ## 2. Shared presets and complete equalizer views
 
+The shared local-user preset library and common selector are implemented through `aede_audio::playback::PresetStore`; see [the contract](shared-audio.md#shared-local-preset-library). Account-backed storage, response views and expanded equalizer modes remain follow-up work.
+
 Define versioned named presets with stable IDs, filter configuration, preamp/headroom policy, optional channel mode and optional IR resource identity. Support explicit save, duplicate, rename, reset, import and export. Separate bundled read-only defaults, attributed imported data and user-owned edits. Handle malformed/unknown versions, conflicts, cancellation and migration without deleting an existing profile. Local-only clients need portable profiles without an account/server dependency; server-backed storage remains account-private. IR assets require bounded portable resources, not machine-specific absolute paths in shared presets.
 
 Keep the current 1–32-band parametric mode, eight neutral initial bands. Add independent left/right profiles with a linked default. First expose a logarithmic frequency-response view with individual/summed curves, gain/Q handles, precise numerical entry and keyboard access. Rust computes the actual response at the admitted output clock, including aggregate gain/headroom information.
