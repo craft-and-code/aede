@@ -49,8 +49,8 @@ A CRC pass and a decoded MD5 mismatch can coexist: they test different propertie
 ## FLAC audio MD5 during playback
 
 `aede play` and native PCM playback verify a present FLAC STREAMINFO audio MD5
-using the same progressive decode that supplies audio. The existing Symphonia
-FLAC decoder computes it from original integer samples before conversion to
+using the same progressive decode that supplies audio. The shared reference FLAC
+codec, accessed through the Symphonia decoder interface, computes it from original integer samples before conversion to
 `f32`, downmix, gain, sample-rate conversion or other DSP. There is no extra
 full-file preflight decode and no change to music or tags.
 
@@ -99,10 +99,7 @@ strict playback accepts its integer samples.
 
 Native and Ogg FLAC sources use the same integer-sample validator. Source frame
 counts and frame format declarations are checked; missing, repeated or reordered
-native frames are errors even without a stored signature. Independent 32-bit
-channels are supported, but the pinned codec cannot decode a correlated 32-bit
-stereo frame's 33-bit side channel or the newer explicit 32-bit frame-header
-encoding. Those sources are refused rather than reported as verified. Native
+native frames are errors even without a stored signature. The admitted shared libFLAC 1.5.0 reference path supports integer precision through 32 bits, including correlated stereo with a 33-bit side channel and explicit 32-bit frame headers. Those profiles retain original-integer MD5 verification before f32 conversion; supported container/source boundaries still apply. Native
 FLAC playback skips optional metadata bodies on the original opened descriptor and
 exposes only STREAMINFO and encoded audio to the demuxer; large artwork is not
 decoded or capped for playback. At most 65,536 metadata headers are accepted,

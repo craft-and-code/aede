@@ -500,9 +500,12 @@ Complete guides to Aède's features and architecture:
 - [Attribution & Provenance](docs/design/attribution.md) — Data source tracking
 - [Canonical Music Graph](docs/design/music-graph.md) — Canonical entities and relationship assertions
 - [Querying Design](docs/design/querying.md) — Query engine architecture
+- [Album PDF Booklets](docs/design/album-booklets.md) — Adjacent PDF discovery and native system-viewer delivery
 - [Lyrics Handling](docs/design/lyrics.md) — Lyrics ingestion and formatting
 - [Playback & Gapless Audio](docs/design/playback.md) — Precise sample-accurate playback
 - [Shared Audio Foundation](docs/design/shared-audio.md) — Common PCM primitives and the minimal FlacCompagnon player
+- [CLI Documentation Review](docs/coding/cli-documentation-review.md) — Source/contract audit over the latest 50 commits
+- [Playback Improvements Plan](docs/design/playback-effects-roadmap.md) — Shared session integration, equalizer views, presets and integrity evidence
 - [Optional Playback Effects](docs/design/playback-effects.md) — Preventive gain, true-peak protection, FIR convolution and headphone crossfeed
 - [SACD Catalogue Tracks](docs/design/sacd-catalogue.md) — Separate native tracks, source selections, cache identities and catalogue migration
 - [Data-image Audio Members](docs/design/data-images.md) — ISO 9660/UDF tracks, selected-member playback and individual original exports

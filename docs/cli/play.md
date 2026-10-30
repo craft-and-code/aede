@@ -6,14 +6,16 @@ In macOS/Linux terminals and the native Windows console, playback accepts the ke
 
 Playback without effects is the default: normalization is off and bass/treble are flat. Aède prefers the source rate but can make necessary output adaptations; this convenience mode is not a bit-perfect guarantee. Choose `--playback=dsp` for automatic album normalization on a catalogued album, or track normalization on other selections, toward -18 LUFS. Explicit non-neutral normalization or tone settings also select DSP when no policy is supplied. Current FlacCompagnon LUFS/true-peak results, tags or cached measurements can supply gain; missing loudness is measured without changing the current track's level midway. Bass/treble boosts reserve headroom.
 
-Ordinary native output uses CPAL where available, otherwise ffplay; Opus/AAC/ALAC decoding can need ffmpeg. Static Linux release archives require ffplay and do not include the direct ALSA strict backend. The meter and ordinary output guard report sample overloads; there is no dynamic limiter or guarantee of a true-peak ceiling. Strict playback bypasses modifying protection. Hardware gapless behavior and digital-output identity remain unmeasured.
+Ordinary native output uses CPAL where available, otherwise ffplay; Opus/AAC/ALAC decoding can need ffmpeg. Static Linux release archives require ffplay and do not include the direct ALSA strict backend. The meter and ordinary output guard report sample overloads; this legacy route has no dynamic limiter; a shared profile can explicitly enable true-peak protection. Strict playback bypasses modifying protection. Hardware gapless behavior and digital-output identity remain unmeasured.
 
 AEDE_AUDIO_BACKEND chooses local output: unset tries native then ffplay; native requires native output and refuses instead of falling back; ffplay explicitly selects that program. Other values are refused. For example, on macOS/Linux: `AEDE_AUDIO_BACKEND=ffplay aede play "/path/to/track.flac"`. On PowerShell, set `$env:AEDE_AUDIO_BACKEND = "ffplay"` before running play. This selects the output backend, not the decoder or DSP quality. An explicit `--output-device` must be honored and disables fallback. Strict playback always requires a named eligible native route and refuses forced ffplay.
+
+`--dsp-profile FILE` loads the complete shared Aède profile: preamp, shelves, 1–32 parametric bands, inline convolution, crossfeed and true-peak protection. It selects DSP and refuses separate `--normalize`, `--bass` or `--treble`, original-bit DoP/bit-perfect routes and `--list-devices`. Version-one documents contain `version`, `processing`, `normalize`, `bass`, `treble`, `preamp` and optional effects, validated by the same code as native clients. Analyses still read original source audio. See the [shared contract](../design/shared-audio.md).
 
 ## Syntax and arguments
 
 ```text
-aede play <file|folder|m3u|collection|artist|album|track> [--playback without-effects|bit-perfect|dsp] [--output-device ID] [--dsd-output pcm|dop] [--assume-alac-layout] [--ramp-ms N] [--seek TIME] [--repeat off|one|all] [--shuffle off|random|smart] [--seed U64] [--lyrics] [--normalize off|track|album] [--bass DB] [--treble DB]
+aede play <file|folder|m3u|collection|artist|album|track> [--playback without-effects|bit-perfect|dsp] [--output-device ID] [--dsd-output pcm|dop] [--assume-alac-layout] [--ramp-ms N] [--seek TIME] [--repeat off|one|all] [--shuffle off|random|smart] [--seed U64] [--lyrics] [--dsp-profile FILE | --normalize off|track|album] [--bass DB] [--treble DB]
 aede play --list-devices
 ```
 

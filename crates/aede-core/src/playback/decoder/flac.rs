@@ -1,7 +1,8 @@
 //! Progressive FLAC decoding with verification of the original integer PCM.
 //!
 //! The FlacCompagnon preview API does not expose decoder verification options.
-//! Use the already shared Symphonia codec here: its validator hashes samples
+//! Use the shared reference FLAC codec through the Symphonia decoder interface:
+//! its validator hashes samples
 //! before conversion to float, with FLAC's signed little-endian interleaving.
 
 use std::fs::File;

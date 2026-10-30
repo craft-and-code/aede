@@ -1,5 +1,21 @@
 # Aède — Current state
 
+## Shared playback/profile source integration
+
+The common `aede-audio::playback` contract now provides typed profiles, optional shared JSON parsing, local/already-normalized source gain admission, continuous source conversion/tone, post-mix volume/filters and explicit causal-tail attribution. `--dsp-profile FILE` and profiled `MinimalPlayer` use the same session. Phémios delegates its reusable source/post processors; FlacCompagnon delegates preview DSP and refuses missing/stale normalization evidence. Legacy unprofiled routes and original-bit refusals remain explicit. See [shared audio](../design/shared-audio.md) and [effects](../design/playback-effects.md). The full source gate passed on 2026-10-30 (Clippy, Rust tests including feature isolation, helper/terminal checks, Rustdoc and bilingual site validation). Subprocess fixtures require their normal process-observation permissions. No App or embedded engine is rebuilt by this work.
+
+## Playback plan, CLI documentation review and album booklet hint
+
+The [shared playback improvements plan](../design/playback-effects-roadmap.md) puts one versioned profile/session integration ahead of extended crossfeed, equalizer views, portable presets and AutoEq import. Filter mathematics and the reusable profile/source/post-output integration now belong to Aède. Source-only verification for the new integration is recorded below; the generalized integrity report remains proposed.
+
+The [50-commit CLI documentation review](cli-documentation-review.md) records the exact reviewed range, current control boundaries and corrected FLAC32/reference-decoder statements in both integrity manuals. Human CLI album/detail/discography/facet/edition views now show adjacent Digital Booklet PDFs through the same captured core source as the API. Machine titles remain undecorated. The new CLI regression was observed failing before the fix; targeted CLI/core/API tests passed after it. The 2026-10-30 full root gate passed 3,424 Rust cases including the six patched Vorbis cases, Clippy, Rustdoc, helper/terminal/documentation checks, bilingual site validation and the optimized CLI build. This earlier verification predates the shared-profile work; no installed App was updated.
+
+## Synchronized lyrics and album PDF booklets
+
+Explicit lyrics acquisition now prefers genuine LRC cues, tries signature/duration-checked LRCLIB alternatives and the documented Better Lyrics anonymous Kugou cache, and retains plain words when no synchronized version is available. Existing audio tags and sidecars remain untouched. See [lyrics](../design/lyrics.md).
+
+The `album_booklets` capability adds authenticated album-scoped PDF listing/reads for Phémios' system-viewer action, including remote libraries and multi-disc folders. See [album booklets](../design/album-booklets.md). The 2026-10-30 full root gate passed 3,416 workspace Rust cases plus six patched Vorbis cases, Clippy, Rustdoc, terminal/helper checks, bilingual site validation and the optimized CLI build. A live anonymous Better Lyrics example also returned the documented Kugou LRC shape. No installed App or embedded engine update, or real PDF-viewer acceptance, is implied.
+
 ## Project status
 
 Aède 0.7.5 is the local-first music engine and CLI, with a separate Tauri server App. FlacCompagnon core is pinned to the reviewed native-codec source recorded in Cargo.lock. The [roadmap](../design/roadmap.md) remains authoritative: M0 catalogue/storage and M1 enrichment are implemented; M2 API/persistence is implemented with deployment capacity acceptance pending; M3 playback is software-hardened with physical/platform acceptance pending; M4 has initial network-device profiles.
