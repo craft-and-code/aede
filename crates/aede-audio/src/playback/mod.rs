@@ -1,0 +1,20 @@
+//! Shared captured playback profiles and source/post-mix processing, without an application.
+mod post;
+mod profile;
+mod session;
+mod source;
+pub use post::PostProcessor;
+pub use profile::{
+    Normalization, PROFILE_VERSION, PlaybackProfile, PreparedControls, SourceGain, SourceLevels,
+    TARGET_LUFS,
+};
+pub use session::{PlaybackBlock, PlaybackSession};
+pub use source::{Part, SourceProcessor};
+
+#[cfg(feature = "profiles-json")]
+mod equalizer_json;
+#[cfg(feature = "profiles-json")]
+mod profile_json;
+
+#[cfg(feature = "profiles-json")]
+pub use profile_json::MAX_PROFILE_BYTES;

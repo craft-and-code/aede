@@ -11,6 +11,8 @@ pub(super) struct Converter {
     downmix: Option<StereoDownmixer>,
     rate: Option<RateConverter>,
     scratch: Vec<f32>,
+    session: Option<crate::playback::PlaybackSession>,
+    programme: u64,
 }
 impl Converter {
     pub fn new(decoder: &PcmStreamDecoder, rate: u32, channels: u16) -> Result<Self, String> {
@@ -34,7 +36,90 @@ impl Converter {
             downmix,
             rate,
             scratch: Vec::new(),
+            session: None,
+            programme: 0,
         })
+    }
+    pub fn profiled(
+        decoder: &PcmStreamDecoder,
+        rate: u32,
+        channels: u16,
+        profile: crate::playback::PlaybackProfile,
+        gain: crate::playback::SourceGain,
+        volume: f32,
+    ) -> Result<Self, String> {
+        let input = if decoder.channels > 2 {
+            PcmFormat::with_layout(
+                decoder.sample_rate,
+                ChannelLayout::from_mask(decoder.channel_mask.ok_or("Missing speaker positions.")?)
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            PcmFormat::new(decoder.sample_rate, decoder.channels as u16)
+        }
+        .map_err(|e| e.to_string())?;
+        let mut session = crate::playback::PlaybackSession::new(input, rate, profile, volume)?;
+        session.begin_track(0, gain)?;
+        Ok(Self {
+            input_channels: decoder.channels,
+            output_channels: usize::from(channels),
+            downmix: None,
+            rate: None,
+            scratch: Vec::new(),
+            session: Some(session),
+            programme: 0,
+        })
+    }
+    fn adapt_profile(&mut self, input: &[f32], last: bool, volume: f32) -> Result<&[f32], String> {
+        let session = self
+            .session
+            .as_mut()
+            .ok_or("Playback session unavailable.")?;
+        self.scratch.clear();
+        let mut collect = |block: crate::playback::PlaybackBlock<'_>| {
+            self.programme += (block.samples.len() - block.tail_samples.len()) as u64 / 2;
+            for frame in block.samples.chunks_exact(2) {
+                if self.output_channels == 1 {
+                    self.scratch.push((frame[0] + frame[1]) * 0.5);
+                } else {
+                    self.scratch.extend_from_slice(frame);
+                }
+            }
+        };
+        if last {
+            collect(session.end_track(volume)?);
+            collect(session.finish(volume)?);
+        } else {
+            collect(session.push_source(input, volume)?);
+        }
+        Ok(&self.scratch)
+    }
+    fn emit(
+        &mut self,
+        producer: &mut PcmProducer,
+        input: &[f32],
+        last: bool,
+        volume: f32,
+        signals: &Signals,
+    ) -> Result<(), String> {
+        if self.session.is_some() {
+            self.adapt_profile(input, last, volume)?;
+            // Publish the source-time ceiling before a consumer can hear the causal tail.
+            signals
+                .programme_frames
+                .store(self.programme, Ordering::Release);
+            publish(producer, &self.scratch, signals)
+        } else {
+            publish(producer, self.adapt(input, last)?, signals)
+        }
+    }
+    #[cfg(test)]
+    fn adapt_volume(&mut self, input: &[f32], last: bool, volume: f32) -> Result<&[f32], String> {
+        if self.session.is_some() {
+            self.adapt_profile(input, last, volume)
+        } else {
+            self.adapt(input, last)
+        }
     }
     fn adapt(&mut self, input: &[f32], last: bool) -> Result<&[f32], String> {
         self.scratch.clear();
@@ -91,12 +176,13 @@ fn publish(
     }
     Ok(())
 }
-pub(super) fn produce(
+pub(super) fn produce_with_gain(
     mut decoder: PcmStreamDecoder,
     mut converter: Converter,
     mut producer: PcmProducer,
     offset: f64,
     signals: &Signals,
+    gain: &Gain,
 ) -> Result<(), String> {
     let mut skip = (offset * f64::from(decoder.sample_rate)) as u64;
     let mut frames = 0_u64;
@@ -122,7 +208,7 @@ pub(super) fn produce(
         if input.is_empty() {
             continue;
         }
-        publish(&mut producer, converter.adapt(input, false)?, signals)?;
+        converter.emit(&mut producer, input, false, gain.value(), signals)?;
     }
     if signals.cancel.load(Ordering::Acquire) {
         return Ok(());
@@ -131,11 +217,28 @@ pub(super) fn produce(
     if frames == 0 && offset == 0. {
         return Err("No audio data decoded.".into());
     }
-    publish(&mut producer, converter.adapt(&[], true)?, signals)?;
+    converter.emit(&mut producer, &[], true, gain.value(), signals)?;
     producer.close_input();
     Ok(())
 }
 
+#[cfg(test)]
+pub(super) fn produce(
+    decoder: PcmStreamDecoder,
+    converter: Converter,
+    producer: PcmProducer,
+    offset: f64,
+    signals: &Signals,
+) -> Result<(), String> {
+    produce_with_gain(
+        decoder,
+        converter,
+        producer,
+        offset,
+        signals,
+        &Gain::default(),
+    )
+}
 #[cfg(test)]
 #[path = "worker_tests.rs"]
 mod tests;

@@ -14,7 +14,7 @@ const REPLAYGAIN_REFERENCE_LUFS: f32 = -18.0;
 const OPUS_R128_REFERENCE_LUFS: f32 = -23.0;
 
 /// Default playback target shared by metadata gain schemes.
-pub const DEFAULT_TARGET_LUFS: f32 = -18.0;
+pub const DEFAULT_TARGET_LUFS: f32 = aede_audio::playback::TARGET_LUFS;
 
 /// Which loudness metadata to use for playback.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -1,0 +1,243 @@
+//! One validated rendering intent; applications supply evidence, not filter/gain formulas.
+use crate::dsp::{
+    ToneControls,
+    effects::{self, Headroom},
+};
+/// Version of the portable playback profile document.
+pub const PROFILE_VERSION: u64 = 1;
+/// Shared programme loudness target for source adapters supplying measured levels.
+pub const TARGET_LUFS: f32 = -18.;
+/// Loudness/peak evidence from the admitted, unprocessed source; album evidence is explicit.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SourceLevels {
+    /// Integrated track loudness in LUFS.
+    pub track_lufs: Option<f32>,
+    /// Integrated album loudness in LUFS, never an average of track LUFS values.
+    pub album_lufs: Option<f32>,
+    /// Linear peak before normalization.
+    pub peak: Option<f32>,
+}
+
+/// Normalization is resolved by a source owner, independently of the output device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Normalization {
+    /// Preserve the unnormalized source level.
+    Off,
+    /// Resolve one gain from the current track's source evidence.
+    Track,
+    /// Resolve one consistent album gain when complete evidence exists.
+    Album,
+}
+impl Normalization {
+    /// Stable source/protocol spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Track => "track",
+            Self::Album => "album",
+        }
+    }
+}
+impl std::str::FromStr for Normalization {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, String> {
+        match value {
+            "off" => Ok(Self::Off),
+            "track" => Ok(Self::Track),
+            "album" => Ok(Self::Album),
+            _ => Err("Invalid normalization mode.".into()),
+        }
+    }
+}
+/// Complete DSP intent, captured once per output opening; portable documents are optional.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaybackProfile {
+    /// Retain pre-profile clipping/volume order when reading legacy unversioned settings.
+    pub legacy: bool,
+    /// Optional post-mix filters and protection.
+    pub effects: effects::Profile,
+    /// Source normalization scope; gain resolution stays with the source owner.
+    pub normalize: Normalization,
+    /// Low-shelf gain in dB.
+    pub bass: f32,
+    /// High-shelf gain in dB.
+    pub treble: f32,
+    /// Intentional fixed preamp in dB, distinct from preventive headroom.
+    pub preamp: f32,
+}
+impl Default for PlaybackProfile {
+    fn default() -> Self {
+        Self {
+            legacy: true,
+            effects: effects::Profile::default(),
+            normalize: Normalization::Album,
+            bass: 0.,
+            treble: 0.,
+            preamp: 0.,
+        }
+    }
+}
+/// Explicitly identify whether normalization has already reached the incoming samples.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SourceGain {
+    /// Local raw source; peak is before this source gain.
+    Unprocessed {
+        /// Resolved normalization gain in dB; zero means no normalization.
+        gain_db: f32,
+        /// Current original source peak, if available.
+        peak: Option<f32>,
+    },
+    /// Remote PCM already contains source normalization; peak includes that gain.
+    AlreadyApplied {
+        /// Current post-normalization peak reported by the source owner.
+        peak: Option<f32>,
+    },
+}
+/// Admission result shared by local sessions and separate voices of a post-mix renderer.
+#[derive(Clone, Copy, Debug)]
+pub struct PreparedControls {
+    /// Captured shared tone profile.
+    pub tone: ToneControls,
+    /// Gain to apply exactly once before the final post-mix stage.
+    pub gain_db: f32,
+    /// Fixed additional attenuation and whether its peak was measured.
+    pub headroom: Option<Headroom>,
+}
+impl PlaybackProfile {
+    /// Explicitly neutral default for preview/without-effects compatibility.
+    pub fn neutral() -> Self {
+        Self {
+            normalize: Normalization::Off,
+            legacy: false,
+            ..Self::default()
+        }
+    }
+    /// Validate finite controls before preparing any decoder, worker or device.
+    pub fn validate(&self) -> Result<(), String> {
+        for value in [self.bass, self.treble, self.preamp] {
+            if !value.is_finite() || !(-12. ..=12.).contains(&value) {
+                return Err("Invalid DSP gain.".into());
+            }
+        }
+        if self
+            .effects
+            .ceiling_db
+            .is_some_and(|v| !v.is_finite() || !(-24. ..=-0.1).contains(&v))
+            || !self.effects.crossfeed.is_finite()
+            || !(0. ..=1.).contains(&self.effects.crossfeed)
+        {
+            return Err("Invalid playback protection or crossfeed.".into());
+        }
+        self.effects
+            .equalizer
+            .validate()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    /// Modern profiles always use the common final output stage; legacy settings opt in by effects.
+    pub fn requires_post(&self) -> bool {
+        !self.legacy || self.effects.active()
+    }
+    /// Original-bit routes reject every requested PCM operation before opening a device.
+    pub fn require_original_bits(&self) -> Result<(), String> {
+        self.validate()?;
+        if self.normalize != Normalization::Off
+            || self.bass != 0.
+            || self.treble != 0.
+            || self.preamp != 0.
+            || self.effects.active()
+        {
+            return Err("PCM DSP profiles are unavailable with original-bit output.".into());
+        }
+        Ok(())
+    }
+    /// Shared broad-shelf admission.
+    pub fn tone(&self) -> Result<ToneControls, String> {
+        self.validate()?;
+        ToneControls::new(self.bass, self.treble).map_err(|e| e.to_string())
+    }
+    /// Preamp plus the existing tone reserve, without normalization or peak evidence.
+    pub fn gain(&self) -> Result<f32, String> {
+        Ok(self.preamp + self.tone()?.safe_preamp_db())
+    }
+    /// Additional reserve for a peak that already includes source normalization.
+    pub fn headroom(&self, rate: u32, peak: Option<f32>) -> Result<Headroom, String> {
+        self.validate()?;
+        effects::preventive_headroom(
+            peak,
+            self.effects.preventive_ceiling_db(),
+            self.preamp,
+            self.effects.filter_bound(rate).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())
+    }
+    /// Resolve measured source levels without silently substituting a different normalization scope.
+    pub fn source_gain(&self, levels: SourceLevels) -> Result<SourceGain, String> {
+        self.validate()?;
+        if [levels.track_lufs, levels.album_lufs]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite() || !(-120. ..=20.).contains(&v))
+            || levels.peak.is_some_and(|v| !v.is_finite() || v < 0.)
+        {
+            return Err("Invalid source level evidence.".into());
+        }
+        let lufs = match self.normalize {
+            Normalization::Off => None,
+            Normalization::Track => Some(
+                levels
+                    .track_lufs
+                    .ok_or("Track normalization requires current track loudness evidence.")?,
+            ),
+            Normalization::Album => Some(
+                levels
+                    .album_lufs
+                    .ok_or("Album normalization requires current album loudness evidence.")?,
+            ),
+        };
+        Ok(SourceGain::Unprocessed {
+            gain_db: lufs.map_or(0., |v| TARGET_LUFS - v),
+            peak: levels.peak,
+        })
+    }
+    /// Resolve one source stage without applying server normalization twice.
+    pub fn prepare(&self, rate: u32, source: SourceGain) -> Result<PreparedControls, String> {
+        let tone = self.tone()?;
+        let (normalization, peak, measured) = match source {
+            SourceGain::AlreadyApplied { peak } => (0., peak, peak.is_some()),
+            SourceGain::Unprocessed { gain_db, peak } => {
+                if !gain_db.is_finite() || !(-120. ..=120.).contains(&gain_db) {
+                    return Err("Invalid resolved source gain.".into());
+                }
+                let gain_db = if self.legacy {
+                    crate::dsp::gain_with_headroom_db(gain_db, peak).map_err(|e| e.to_string())?
+                } else {
+                    gain_db
+                };
+                let factor = 10_f32.powf(gain_db / 20.);
+                (gain_db, Some(peak.unwrap_or(1.) * factor), peak.is_some())
+            }
+        };
+        if peak.is_some_and(|p| !p.is_finite() || p < 0.) {
+            return Err("Invalid source peak evidence.".into());
+        }
+        let mut headroom = self
+            .requires_post()
+            .then(|| self.headroom(rate, peak))
+            .transpose()?;
+        if let Some(headroom) = &mut headroom {
+            headroom.measured = measured;
+        }
+        Ok(PreparedControls {
+            tone,
+            gain_db: normalization
+                + self.preamp
+                + tone.safe_preamp_db()
+                + headroom.map_or(0., |h| h.gain_db),
+            headroom,
+        })
+    }
+}
+#[cfg(test)]
+#[path = "profile_tests.rs"]
+mod tests;

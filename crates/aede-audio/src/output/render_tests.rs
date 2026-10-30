@@ -248,3 +248,21 @@ fn unrecoverable_device_notifications_retire_preview_without_consuming_source() 
         assert!(signals.failed.load(Ordering::Acquire), "{kind:?}");
     }
 }
+
+#[test]
+fn processed_queue_does_not_apply_volume_twice_and_native_mute_still_silences_immediately() {
+    let (mut tx, mut rx) = pcm_queue::<f32>(2, 4, false).unwrap();
+    tx.write_samples(&[0.25, -0.25, 0.25, -0.25]).unwrap();
+    tx.close_input();
+    let signals = Signals::default();
+    signals.paused.store(false, Ordering::Release);
+    signals.processed.store(true, Ordering::Release);
+    let gain = Gain::default();
+    gain.set_volume(0.5);
+    let mut out = [0.; 2];
+    render(&mut out, &mut rx, &signals, &gain);
+    assert_eq!(out, [0.25, -0.25]);
+    gain.set_muted(true);
+    render(&mut out, &mut rx, &signals, &gain);
+    assert_eq!(out, [0., 0.]);
+}

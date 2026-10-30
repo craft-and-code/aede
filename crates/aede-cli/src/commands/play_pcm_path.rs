@@ -171,6 +171,7 @@ pub(in crate::commands::play) struct DriverBlock<'a> {
     pub(super) exact_frame_bytes: Option<usize>,
     pub(super) bytes: &'a [u8],
     pub(super) spans: &'a [TrackSpan],
+    pub(super) tail_samples: std::ops::Range<usize>,
 }
 
 impl<'a> From<SessionBlock<'a>> for DriverBlock<'a> {
@@ -181,12 +182,26 @@ impl<'a> From<SessionBlock<'a>> for DriverBlock<'a> {
             exact_frame_bytes: None,
             bytes: block.f32le,
             spans: block.spans,
+            tail_samples: 0..0,
         }
     }
 }
 
+impl<'a> From<aede_audio::playback::PlaybackBlock<'a>> for DriverBlock<'a> {
+    fn from(block: aede_audio::playback::PlaybackBlock<'a>) -> Self {
+        Self {
+            samples: block.samples,
+            integers: None,
+            exact_frame_bytes: None,
+            bytes: block.f32le,
+            spans: block.spans,
+            tail_samples: block.tail_samples,
+        }
+    }
+}
 pub(super) enum Processing {
     Processed(Box<PcmSession>),
+    Profiled(Box<aede_audio::playback::PlaybackSession>),
     Exact {
         session: Box<ExactPcmSession>,
         format: PcmFormat,
@@ -207,6 +222,29 @@ impl Processing {
         )?)))
     }
 
+    pub(super) fn profiled(
+        input: PcmFormat,
+        rate: u32,
+        profile: aede_audio::playback::PlaybackProfile,
+    ) -> Result<Self, Box<dyn Error>> {
+        Ok(Self::Profiled(Box::new(
+            aede_audio::playback::PlaybackSession::new(input, rate, profile, 1.)?,
+        )))
+    }
+    pub(super) fn begin_profile(
+        &mut self,
+        token: usize,
+        gain_db: f32,
+        peak: Option<f32>,
+    ) -> Result<(), Box<dyn Error>> {
+        let Self::Profiled(session) = self else {
+            return Err("Profile processing session is missing".into());
+        };
+        Ok(session.begin_track(
+            token,
+            aede_audio::playback::SourceGain::Unprocessed { gain_db, peak },
+        )?)
+    }
     pub(super) fn exact(
         input: IntegerPcmFormat,
         route: ExactOutputFormat,
@@ -232,6 +270,7 @@ impl Processing {
     pub(super) fn compatible(&self, track: &SourceTrack) -> bool {
         match (self, track.integer_format()) {
             (Self::Processed(session), None) => session.input_format() == track.format(),
+            (Self::Profiled(session), None) => session.input_format() == track.format(),
             (Self::Exact { session, .. }, Some(input)) => session.input_format() == input,
             _ => false,
         }
@@ -240,6 +279,7 @@ impl Processing {
     pub(super) fn output_format(&self) -> PcmFormat {
         match self {
             Self::Processed(session) => session.output_format(),
+            Self::Profiled(session) => session.output_format(),
             Self::Exact { format, .. } => *format,
         }
     }
@@ -247,6 +287,9 @@ impl Processing {
     pub(super) fn begin_track(&mut self, token: usize, gain_db: f32) -> Result<(), Box<dyn Error>> {
         match self {
             Self::Processed(session) => Ok(session.begin_track(token, gain_db)?),
+            Self::Profiled(_) => {
+                Err("Profile playback requires explicit source gain evidence".into())
+            }
             Self::Exact { session, .. } => {
                 if gain_db != 0.0 {
                     return Err("exact playback cannot apply gain".into());
@@ -261,6 +304,9 @@ impl Processing {
         source: SourceBlock<'_>,
     ) -> Result<DriverBlock<'_>, Box<dyn Error>> {
         match (self, source) {
+            (Self::Profiled(session), SourceBlock::Processed { samples, .. }) => {
+                Ok(session.push_source(samples, 1.)?.into())
+            }
             (Self::Processed(session), SourceBlock::Processed { samples, .. }) => {
                 Ok(session.push_source(samples)?.into())
             }
@@ -284,6 +330,7 @@ impl Processing {
     pub(super) fn end_track(&mut self) -> Result<DriverBlock<'_>, Box<dyn Error>> {
         match self {
             Self::Processed(session) => Ok(session.end_track()?.into()),
+            Self::Profiled(session) => Ok(session.end_track(1.)?.into()),
             Self::Exact {
                 session, observed, ..
             } => {
@@ -296,6 +343,7 @@ impl Processing {
     pub(super) fn finish(&mut self) -> Result<DriverBlock<'_>, Box<dyn Error>> {
         match self {
             Self::Processed(session) => Ok(session.finish()?.into()),
+            Self::Profiled(session) => Ok(session.finish(1.)?.into()),
             Self::Exact {
                 session, observed, ..
             } => {
@@ -324,6 +372,7 @@ fn observe_exact<'a>(
         exact_frame_bytes: Some(usize::from(format.channels()) * 4),
         bytes: block.encoded,
         spans: block.spans,
+        tail_samples: 0..0,
     }
 }
 

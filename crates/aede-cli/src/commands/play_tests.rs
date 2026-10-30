@@ -723,6 +723,9 @@ fn stream_pcm_counted(
                 submitted_bytes += count;
                 *frames_written = (submitted_bytes / (channels * 4)) as u64;
             }
+            super::session::Submitted::Padding { .. } => {
+                panic!("Legacy sessions must not invent padding")
+            }
             super::session::Submitted::Complete { span, samples } => {
                 *clamped_samples += span.stats.overfull_samples as u64;
                 if !samples.is_empty()

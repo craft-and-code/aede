@@ -124,6 +124,7 @@ fn an_interrupted_write_is_retried_before_accounting_the_submitted_span() {
                     assert_eq!(token, 8);
                     submitted_bytes += count;
                 }
+                Submitted::Padding { .. } => panic!("Legacy sessions must not invent padding"),
                 Submitted::Complete { span, samples } => {
                     assert_eq!(span.token, 8);
                     accepted_frames += samples.len() / 2;
@@ -333,6 +334,7 @@ fn direct_pcm_submission_preserves_original_samples_and_each_tracks_progress() {
                 Submitted::Bytes { token, count } => {
                     *progress.entry(*token).or_default() += count;
                 }
+                Submitted::Padding { .. } => panic!("Legacy sessions must not invent padding"),
                 Submitted::Complete { span, samples } => {
                     complete.push((span.token, samples.to_vec(), span.stats));
                 }
@@ -447,6 +449,7 @@ fn byte_fallback_preserves_pcm_after_writes_ending_inside_samples() {
                     assert_eq!(token, 30);
                     submitted_bytes += count;
                 }
+                Submitted::Padding { .. } => panic!("Legacy sessions must not invent padding"),
                 Submitted::Complete {
                     span,
                     samples: accepted,

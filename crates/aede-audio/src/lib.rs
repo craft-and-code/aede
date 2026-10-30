@@ -21,6 +21,8 @@ pub mod format;
 pub mod native;
 #[cfg(feature = "decode")]
 pub mod pcm_wave;
+#[cfg(feature = "dsp")]
+pub mod playback;
 #[cfg(feature = "queue")]
 pub mod queue;
 #[cfg(feature = "queue")]

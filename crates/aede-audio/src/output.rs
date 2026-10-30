@@ -50,6 +50,8 @@ struct Signals {
     finished: AtomicBool,
     failed: AtomicBool,
     consumed: AtomicU64,
+    processed: AtomicBool,
+    programme_frames: AtomicU64,
     level: AtomicU32,
     error: Mutex<Option<String>>,
 }
@@ -61,6 +63,8 @@ impl Default for Signals {
             finished: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             consumed: AtomicU64::new(0),
+            processed: AtomicBool::new(false),
+            programme_frames: AtomicU64::new(u64::MAX),
             level: AtomicU32::new(0),
             error: Mutex::new(None),
         }
@@ -87,6 +91,7 @@ pub fn validate_position(seconds: f64) -> Result<(), String> {
 /// A local device stream and one bounded decoder worker, owned by the creating thread.
 /// Drop stops future production; no callback locks, logging, IPC or track-sized buffer.
 pub struct MinimalPlayer {
+    profile_identity: Option<identity::Identity>,
     _stream: cpal::Stream,
     worker: Option<std::thread::JoinHandle<()>>,
     signals: Arc<Signals>,
@@ -94,6 +99,10 @@ pub struct MinimalPlayer {
     path: PathBuf,
     rate: u32,
     offset: f64,
+    profile: Option<(
+        crate::playback::PlaybackProfile,
+        crate::playback::SourceGain,
+    )>,
 }
 impl MinimalPlayer {
     /// Open the default device, initially paused; reading is progressive and bounded.
@@ -107,18 +116,40 @@ impl MinimalPlayer {
         gain: Arc<Gain>,
         current: impl Fn() -> Result<(), String>,
     ) -> Result<Self, String> {
-        Self::open_at(path, gain, 0., &current)
+        Self::open_at(path, gain, 0., None, &current)
+    }
+    /// Open the same shared DSP session used by catalogue and remote playback.
+    /// The source owner supplies normalization evidence; this adapter never analyzes or edits files.
+    pub fn open_profile_admitted(
+        path: &Path,
+        gain: Arc<Gain>,
+        profile: crate::playback::PlaybackProfile,
+        source_gain: crate::playback::SourceGain,
+        current: impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        profile.validate()?;
+        Self::open_at(path, gain, 0., Some((profile, source_gain)), &current)
     }
     fn open_at(
         path: &Path,
         gain: Arc<Gain>,
         offset: f64,
+        profile: Option<(
+            crate::playback::PlaybackProfile,
+            crate::playback::SourceGain,
+        )>,
         current: &impl Fn() -> Result<(), String>,
     ) -> Result<Self, String> {
         current()?;
+        let profile_identity = profile
+            .as_ref()
+            .and_then(|_| identity::Identity::capture(path));
         let decoder = PcmStreamDecoder::open_for_playback(path).map_err(|e| e.to_string());
         current()?;
         let decoder = decoder?;
+        if let Some(identity) = &profile_identity {
+            identity.check(path)?;
+        }
         let device = cpal::default_host()
             .default_output_device()
             .ok_or("No audio output device found.")?;
@@ -139,21 +170,42 @@ impl MinimalPlayer {
             return Err("Unsupported device sample rate.".into());
         }
         current()?;
-        let converter = worker::Converter::new(&decoder, rate, channels)?;
+        let converter = if let Some((profile, source_gain)) = &profile {
+            worker::Converter::profiled(
+                &decoder,
+                rate,
+                channels,
+                profile.clone(),
+                *source_gain,
+                gain.value(),
+            )?
+        } else {
+            worker::Converter::new(&decoder, rate, channels)?
+        };
         // The existing half-second Phémios budget, expressed in complete frames.
         let (producer, consumer) =
             crate::queue::pcm_queue::<f32>(channels as usize, (rate / 2).max(1) as usize, false)
                 .map_err(|e| e.to_string())?;
         current()?;
         let signals = Arc::new(Signals::default());
+        signals
+            .processed
+            .store(profile.is_some(), Ordering::Release);
         let stream = render::build(&device, config, consumer, signals.clone(), gain.clone())?;
         current()?;
         let owned = signals.clone();
+        let worker_gain = gain.clone();
         let worker = std::thread::Builder::new()
             .name("audio-preview-decode".into())
             .spawn(move || {
-                if let Err(error) = worker::produce(decoder, converter, producer, offset, &owned)
-                    && !owned.cancel.load(Ordering::Acquire)
+                if let Err(error) = worker::produce_with_gain(
+                    decoder,
+                    converter,
+                    producer,
+                    offset,
+                    &owned,
+                    &worker_gain,
+                ) && !owned.cancel.load(Ordering::Acquire)
                 {
                     if let Ok(mut slot) = owned.error.lock() {
                         *slot = Some(error);
@@ -163,6 +215,7 @@ impl MinimalPlayer {
             })
             .map_err(|e| e.to_string())?;
         let player = Self {
+            profile_identity,
             _stream: stream,
             worker: Some(worker),
             signals,
@@ -170,6 +223,7 @@ impl MinimalPlayer {
             path: path.to_owned(),
             rate,
             offset,
+            profile,
         };
         current()?;
         player._stream.play().map_err(|e| e.to_string())?;
@@ -195,12 +249,25 @@ impl MinimalPlayer {
         seconds: f64,
         current: impl Fn() -> Result<(), String>,
     ) -> Result<(), String> {
+        current()?;
+        if let Some(identity) = &self.profile_identity {
+            identity.check(&self.path)?;
+        }
         validate_position(seconds)?;
         let path = self.path.clone();
         let gain = self.gain.clone();
+        let profile = self.profile.clone();
+        let expected = self.profile_identity.clone();
+        let admitted = || {
+            current()?;
+            if let Some(identity) = &expected {
+                identity.check(&path)?;
+            }
+            Ok(())
+        };
         replace_prepared(
-            &current,
-            || Self::open_at(&path, gain, seconds, &current),
+            &admitted,
+            || Self::open_at(&path, gain, seconds, profile, &admitted),
             |next| {
                 install_prepared(
                     self,
@@ -218,7 +285,13 @@ impl MinimalPlayer {
         let failed = self.signals.failed.load(Ordering::Acquire);
         Snapshot {
             position_secs: self.offset
-                + self.signals.consumed.load(Ordering::Acquire) as f64 / self.rate as f64,
+                + self
+                    .signals
+                    .consumed
+                    .load(Ordering::Acquire)
+                    .min(self.signals.programme_frames.load(Ordering::Acquire))
+                    as f64
+                    / self.rate as f64,
             level: f32::from_bits(self.signals.level.load(Ordering::Relaxed)),
             finished: !failed && self.signals.finished.load(Ordering::Acquire),
             error: if failed {
@@ -279,3 +352,6 @@ fn install_prepared<T>(
 #[cfg(test)]
 #[path = "output_tests.rs"]
 mod tests;
+
+#[path = "output/identity.rs"]
+mod identity;

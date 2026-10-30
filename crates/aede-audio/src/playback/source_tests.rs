@@ -1,0 +1,166 @@
+use super::*;
+#[test]
+fn compatible_tracks_keep_one_converter_and_tone_history_with_exact_attribution() {
+    let source: Vec<_> = (0..20002)
+        .map(|i| [0.2 * (i as f32 * 0.17).sin(), 0.2 * (i as f32 * 0.31).cos()])
+        .collect();
+    let run = |cuts: &[usize]| {
+        let mut p = SourceProcessor::new(48000);
+        let mut all = Vec::new();
+        let mut ended = Vec::new();
+        let mut counts = vec![0; cuts.len()];
+        let mut start = 0;
+        for (token, &end) in cuts.iter().enumerate() {
+            let mut chunks = p
+                .begin(token, 44100, ToneControls::new(6., -3.).unwrap(), -6.)
+                .unwrap();
+            for block in source[start..end].chunks(197) {
+                chunks.extend(p.push(block).unwrap());
+            }
+            chunks.extend(p.end().unwrap());
+            for chunk in chunks {
+                counts[chunk.token] += chunk.frames.len();
+                all.extend(chunk.frames);
+                if chunk.complete {
+                    ended.push(chunk.token);
+                }
+            }
+            start = end;
+        }
+        for chunk in p.finish().unwrap() {
+            counts[chunk.token] += chunk.frames.len();
+            all.extend(chunk.frames);
+            if chunk.complete {
+                ended.push(chunk.token);
+            }
+        }
+        (
+            all.into_iter()
+                .map(|f| f.map(f32::to_bits))
+                .collect::<Vec<_>>(),
+            counts,
+            ended,
+        )
+    };
+    let (whole, _, _) = run(&[source.len()]);
+    let (split, counts, ended) = run(&[10001, source.len()]);
+    assert_eq!(split, whole);
+    assert_eq!(split.len(), (source.len() * 48000).div_ceil(44100));
+    assert_eq!(counts.iter().sum::<usize>(), split.len());
+    assert_eq!(ended, vec![0, 1]);
+}
+
+#[test]
+fn short_visits_retain_fractional_frames_and_unique_repeat_tokens() {
+    for (input, output) in [
+        (48000, 44100),
+        (44100, 48000),
+        (352800, 48000),
+        (8000, 192000),
+    ] {
+        let source = vec![[0.125, -0.125]; 127];
+        let render = |split: bool| {
+            let mut processor = SourceProcessor::new(output);
+            let mut parts = Vec::new();
+            let chunk = if split { 1 } else { source.len() };
+            for (token, frames) in source.chunks(chunk).enumerate() {
+                parts.extend(
+                    processor
+                        .begin(token + 100, input, ToneControls::FLAT, 0.)
+                        .unwrap(),
+                );
+                parts.extend(processor.push(frames).unwrap());
+                parts.extend(processor.end().unwrap());
+            }
+            parts.extend(processor.finish().unwrap());
+            let completions: Vec<_> = parts
+                .iter()
+                .filter(|p| p.complete)
+                .map(|p| p.token)
+                .collect();
+            assert_eq!(
+                completions,
+                (100..100 + source.chunks(chunk).len()).collect::<Vec<_>>()
+            );
+            parts
+                .into_iter()
+                .flat_map(|p| p.frames)
+                .map(|f| f.map(f32::to_bits))
+                .collect::<Vec<_>>()
+        };
+        let whole = render(false);
+        assert_eq!(render(true), whole);
+        assert_eq!(
+            whole.len(),
+            (source.len() * output as usize).div_ceil(input as usize)
+        );
+    }
+}
+#[test]
+fn changing_clock_or_tone_flushes_old_tail_once_and_keeps_each_visits_gain() {
+    let mut p = SourceProcessor::new(48000);
+    let mut parts = p.begin(1, 44100, ToneControls::FLAT, -6.).unwrap();
+    parts.extend(p.push(&[[0.125, 0.125]; 441]).unwrap());
+    parts.extend(p.end().unwrap());
+    parts.extend(
+        p.begin(2, 48000, ToneControls::new(3., 0.).unwrap(), -3.)
+            .unwrap(),
+    );
+    parts.extend(p.push(&[[0.125, 0.125]; 480]).unwrap());
+    parts.extend(p.end().unwrap());
+    parts.extend(p.finish().unwrap());
+    assert!(p.finish().unwrap().is_empty());
+    assert_eq!(
+        parts
+            .iter()
+            .filter(|p| p.complete)
+            .map(|p| p.token)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    for token in [1, 2] {
+        let frames: Vec<_> = parts
+            .iter()
+            .filter(|p| p.token == token)
+            .flat_map(|p| p.frames.iter())
+            .collect();
+        assert_eq!(frames.len(), 480);
+        if token == 1 {
+            assert!((frames[240][0] - 0.125 * 10_f32.powf(-6. / 20.)).abs() < 0.00001);
+        }
+    }
+}
+
+#[test]
+fn a_short_pair_can_flush_before_admitting_a_third_visit_without_losing_frames() {
+    let mut p = SourceProcessor::new(48000);
+    let mut parts = Vec::new();
+    for token in 0..2 {
+        parts.extend(p.begin(token, 44100, ToneControls::FLAT, 0.).unwrap());
+        parts.extend(p.push(&[[0.125, -0.125]]).unwrap());
+        parts.extend(p.end().unwrap());
+    }
+    assert!(!parts.iter().any(|p| p.complete));
+    parts.extend(p.finish().unwrap());
+    assert_eq!(
+        parts
+            .iter()
+            .filter(|p| p.complete)
+            .map(|p| p.token)
+            .collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    assert_eq!(parts.iter().map(|p| p.frames.len()).sum::<usize>(), 3);
+    p.begin(2, 44100, ToneControls::FLAT, 0.).unwrap();
+    p.push(&[[0.125, -0.125]]).unwrap();
+    p.end().unwrap();
+    let tail = p.finish().unwrap();
+    assert_eq!(tail.iter().map(|p| p.frames.len()).sum::<usize>(), 2);
+    assert_eq!(
+        tail.iter()
+            .filter(|p| p.complete)
+            .map(|p| p.token)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+}

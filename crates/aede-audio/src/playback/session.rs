@@ -1,0 +1,296 @@
+//! Prepared stereo rendering with source attribution kept through filter/lookahead latency.
+use super::{PlaybackProfile, PostProcessor, SourceGain};
+use crate::dsp::{
+    PcmFormat, ProcessStats, StereoDownmixer,
+    session::{PcmSession, SessionBlock, TrackSpan},
+};
+use std::{collections::VecDeque, ops::Range};
+
+struct Visit {
+    token: usize,
+    remaining: u64,
+    sealed: bool,
+}
+/// Output samples, attribution and explicit causal tail; tails are not source/listening time.
+pub struct PlaybackBlock<'a> {
+    /// Complete stereo device-clock PCM after final protection.
+    pub samples: &'a [f32],
+    /// The same samples as f32le transport bytes.
+    pub f32le: &'a [u8],
+    /// Source occurrence spans; a final tail has its own span.
+    pub spans: &'a [TrackSpan],
+    /// Sample indices of the causal tail in this block, empty outside finalization.
+    pub tail_samples: Range<usize>,
+}
+/// One application-independent session for compatible local or already-normalized PCM sources.
+/// Mixing applications can use the same source/post processors separately around their mixer.
+pub struct PlaybackSession {
+    input: PcmFormat,
+    output: PcmFormat,
+    profile: PlaybackProfile,
+    source: PcmSession,
+    post: PostProcessor,
+    downmix: Option<StereoDownmixer>,
+    scratch: Vec<f32>,
+    visits: VecDeque<Visit>,
+    finalizing: bool,
+    tail_remaining: usize,
+    samples: Vec<f32>,
+    bytes: Vec<u8>,
+    spans: Vec<TrackSpan>,
+    tail: Range<usize>,
+}
+impl PlaybackSession {
+    /// Prepare every filter and admission check outside the callback, without opening a device.
+    pub fn new(
+        input: PcmFormat,
+        rate: u32,
+        profile: PlaybackProfile,
+        volume: f32,
+    ) -> Result<Self, String> {
+        profile.validate()?;
+        let stereo = PcmFormat::new(input.sample_rate(), 2).map_err(|e| e.to_string())?;
+        let output = PcmFormat::new(rate, 2).map_err(|e| e.to_string())?;
+        let source = (if profile.requires_post() {
+            PcmSession::unclipped
+        } else {
+            PcmSession::new
+        })(stereo, rate, profile.tone()?)
+        .map_err(|e| e.to_string())?;
+        let downmix = (input.channels() > 2)
+            .then(|| StereoDownmixer::new(input.layout()).map_err(|e| e.to_string()))
+            .transpose()?;
+        let post = PostProcessor::new(rate, profile.effects.clone(), volume)?;
+        Ok(Self {
+            input,
+            output,
+            profile,
+            source,
+            post,
+            downmix,
+            scratch: Vec::new(),
+            visits: VecDeque::new(),
+            finalizing: false,
+            tail_remaining: 0,
+            samples: Vec::new(),
+            bytes: Vec::new(),
+            spans: Vec::new(),
+            tail: 0..0,
+        })
+    }
+    /// Source format captured for this continuous group.
+    pub fn input_format(&self) -> PcmFormat {
+        self.input
+    }
+    /// Stereo device-clock format; a mono device can explicitly average the protected channels.
+    pub fn output_format(&self) -> PcmFormat {
+        self.output
+    }
+    /// Begin a distinct source occurrence with explicit normalization ownership.
+    pub fn begin_track(&mut self, token: usize, gain: SourceGain) -> Result<(), String> {
+        if self.finalizing || self.visits.iter().any(|visit| visit.token == token) {
+            return Err("Invalid playback occurrence or finished session.".into());
+        }
+        let controls = self.profile.prepare(self.output.sample_rate(), gain)?;
+        self.source
+            .begin_track(token, controls.gain_db)
+            .map_err(|e| e.to_string())?;
+        self.visits.push_back(Visit {
+            token,
+            remaining: 0,
+            sealed: false,
+        });
+        Ok(())
+    }
+    /// Submit original channel-order PCM. Local volume is applied once before the final protector.
+    pub fn push_source(
+        &mut self,
+        samples: &[f32],
+        volume: f32,
+    ) -> Result<PlaybackBlock<'_>, String> {
+        if self.finalizing
+            || !volume.is_finite()
+            || !(0. ..=1.).contains(&volume)
+            || !samples
+                .len()
+                .is_multiple_of(usize::from(self.input.channels()))
+            || samples.iter().any(|v| !v.is_finite() || v.abs() > 1e12)
+        {
+            return Err("Invalid PCM, volume or finished playback session.".into());
+        }
+        self.clear();
+        self.scratch.clear();
+        if let Some(downmix) = &self.downmix {
+            self.scratch
+                .resize(samples.len() / usize::from(self.input.channels()) * 2, 0.);
+            downmix
+                .process(samples, &mut self.scratch)
+                .map_err(|e| e.to_string())?;
+        } else if self.input.channels() == 1 {
+            self.scratch.extend(samples.iter().flat_map(|v| [*v, *v]));
+        } else {
+            self.scratch.extend_from_slice(samples);
+        }
+        let block = self
+            .source
+            .push_source(&self.scratch)
+            .map_err(|e| e.to_string())?;
+        submit(&mut self.visits, &mut self.post, block, volume)?;
+        self.drain()?;
+        Ok(self.block())
+    }
+    /// Seal only the decoded source; keep converter/FIR/detector state for a natural join.
+    pub fn end_track(&mut self, volume: f32) -> Result<PlaybackBlock<'_>, String> {
+        validate_volume(volume)?;
+        self.clear();
+        let block = self.source.end_track().map_err(|e| e.to_string())?;
+        submit(&mut self.visits, &mut self.post, block, volume)?;
+        self.drain()?;
+        Ok(self.block())
+    }
+    /// Drain converter, lookahead and one causal tail; repeated finish returns no additional output.
+    pub fn finish(&mut self, volume: f32) -> Result<PlaybackBlock<'_>, String> {
+        validate_volume(volume)?;
+        self.clear();
+        if self.finalizing {
+            return Ok(self.block());
+        }
+        let block = self.source.finish().map_err(|e| e.to_string())?;
+        submit(&mut self.visits, &mut self.post, block, volume)?;
+        self.tail_remaining = self.post.finish()?;
+        self.finalizing = true;
+        self.drain()?;
+        if !self.visits.is_empty() || self.tail_remaining != 0 {
+            return Err("Incomplete playback attribution at final output.".into());
+        }
+        Ok(self.block())
+    }
+    /// Final protector telemetry, separate from source analysis.
+    pub fn stats(&self) -> Option<crate::dsp::effects::LimiterStats> {
+        self.post.stats()
+    }
+    fn clear(&mut self) {
+        self.samples.clear();
+        self.bytes.clear();
+        self.spans.clear();
+        self.tail = 0..0;
+    }
+    fn block(&self) -> PlaybackBlock<'_> {
+        PlaybackBlock {
+            samples: &self.samples,
+            f32le: &self.bytes,
+            spans: &self.spans,
+            tail_samples: self.tail.clone(),
+        }
+    }
+    fn complete_ready(&mut self) {
+        while self.visits.front().is_some_and(|v| {
+            v.sealed
+                && v.remaining == 0
+                && (self.visits.len() > 1 || (self.finalizing && self.tail_remaining == 0))
+        }) {
+            let Some(visit) = self.visits.pop_front() else {
+                break;
+            };
+            if let Some(last) = self
+                .spans
+                .last_mut()
+                .filter(|span| span.token == visit.token)
+            {
+                last.complete = true;
+            } else {
+                let at = self.samples.len();
+                self.spans.push(TrackSpan {
+                    token: visit.token,
+                    samples: at..at,
+                    stats: ProcessStats::default(),
+                    complete: true,
+                });
+            }
+        }
+    }
+    fn drain(&mut self) -> Result<(), String> {
+        self.complete_ready();
+        while let Some(frame) = self.post.pop() {
+            let visit = self
+                .visits
+                .front_mut()
+                .ok_or("Unattributed playback output.")?;
+            let tail = visit.remaining == 0;
+            if tail {
+                if !self.finalizing || !visit.sealed || self.tail_remaining == 0 {
+                    return Err("Output exceeds the source timeline.".into());
+                }
+                self.tail_remaining -= 1;
+            } else {
+                visit.remaining -= 1;
+            }
+            let at = self.samples.len();
+            let token = visit.token;
+            let continues = self
+                .spans
+                .last()
+                .is_some_and(|span| span.token == token && !span.complete)
+                && (!tail || self.tail.end == at && self.tail.start < self.tail.end);
+            if !continues {
+                self.spans.push(TrackSpan {
+                    token,
+                    samples: at..at,
+                    stats: ProcessStats::default(),
+                    complete: false,
+                });
+            }
+            self.samples.extend_from_slice(&frame);
+            self.bytes
+                .extend(frame.into_iter().flat_map(f32::to_le_bytes));
+            let span = self.spans.last_mut().ok_or("Missing playback span.")?;
+            span.samples.end += 2;
+            span.stats.sample_peak = span
+                .stats
+                .sample_peak
+                .max(frame[0].abs())
+                .max(frame[1].abs());
+            span.stats.overfull_samples += frame.iter().filter(|v| v.abs() > 1.).count();
+            if tail {
+                if self.tail.is_empty() {
+                    self.tail = at..at;
+                }
+                self.tail.end = at + 2;
+            }
+            self.complete_ready();
+        }
+        Ok(())
+    }
+}
+fn validate_volume(volume: f32) -> Result<(), String> {
+    if volume.is_finite() && (0. ..=1.).contains(&volume) {
+        Ok(())
+    } else {
+        Err("Invalid playback volume.".into())
+    }
+}
+fn submit(
+    visits: &mut VecDeque<Visit>,
+    post: &mut PostProcessor,
+    block: SessionBlock<'_>,
+    volume: f32,
+) -> Result<(), String> {
+    for span in block.spans {
+        let visit = visits
+            .iter_mut()
+            .find(|visit| visit.token == span.token)
+            .ok_or("Unknown playback source occurrence.")?;
+        visit.remaining = visit
+            .remaining
+            .checked_add((span.samples.len() / 2) as u64)
+            .ok_or("Playback frame count overflow.")?;
+        visit.sealed |= span.complete;
+        for frame in block.samples[span.samples.clone()].as_chunks::<2>().0 {
+            post.push([frame[0], frame[1]], volume)?;
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

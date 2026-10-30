@@ -131,3 +131,44 @@ fn session_reuse_includes_source_depth_and_rejects_gain_or_wrong_source_policy()
             .is_err()
     );
 }
+
+#[test]
+fn profiled_cli_keeps_shared_samples_and_exposes_tail_separately() {
+    use aede_audio::playback::{PlaybackProfile, PlaybackSession, SourceGain};
+    let input: Vec<f32> = (0..1002).map(|n| 0.1 * (n as f32 * 0.1).sin()).collect();
+    let mut profile = PlaybackProfile::neutral();
+    profile.effects.ceiling_db = Some(-1.);
+    profile.effects.crossfeed = 0.5;
+    profile.effects.impulse = Some(std::sync::Arc::new(
+        aede_dsp::effects::Impulse::new(48000, 1, &[0.5, 0.25, 0.125]).unwrap(),
+    ));
+    let format = PcmFormat::new(44100, 2).unwrap();
+    let mut cli = Processing::profiled(format, 48000, profile.clone()).unwrap();
+    cli.begin_profile(1, -3., Some(0.1)).unwrap();
+    let mut actual = cli
+        .push_source(SourceBlock::Processed {
+            samples: &input,
+            frames: input.len() / 2,
+        })
+        .unwrap()
+        .samples
+        .to_vec();
+    actual.extend_from_slice(cli.end_track().unwrap().samples);
+    let end = cli.finish().unwrap();
+    assert_eq!(end.tail_samples.len(), 4);
+    actual.extend_from_slice(end.samples);
+    let mut shared = PlaybackSession::new(format, 48000, profile, 1.).unwrap();
+    shared
+        .begin_track(
+            1,
+            SourceGain::Unprocessed {
+                gain_db: -3.,
+                peak: Some(0.1),
+            },
+        )
+        .unwrap();
+    let mut expected = shared.push_source(&input, 1.).unwrap().samples.to_vec();
+    expected.extend_from_slice(shared.end_track(1.).unwrap().samples);
+    expected.extend_from_slice(shared.finish(1.).unwrap().samples);
+    assert_eq!(actual, expected);
+}

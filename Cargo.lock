@@ -30,6 +30,7 @@ dependencies = [
  "dst-decoder",
  "rtrb",
  "rusty_aac",
+ "serde_json",
  "symphonia",
  "symphonia-bundle-flac",
  "symphonia-codec-vorbis",

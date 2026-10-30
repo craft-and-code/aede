@@ -121,3 +121,43 @@ fn cancelling_an_in_flight_full_queue_retires_the_decoder_without_a_successful_e
         "cancellation must not claim natural EOF"
     );
 }
+
+#[test]
+fn profiled_preview_is_identical_to_the_shared_session_and_counts_only_programme_frames() {
+    use crate::playback::{PlaybackProfile, PlaybackSession, SourceGain};
+    let input: Vec<f32> = (0..514).map(|n| 0.1 * (n as f32 * 0.13).sin()).collect();
+    let wave = Wave::new(&input, 2);
+    let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+    let mut profile = PlaybackProfile::neutral();
+    profile.effects.ceiling_db = Some(-1.);
+    profile.effects.crossfeed = 0.5;
+    profile.effects.impulse = Some(std::sync::Arc::new(
+        crate::dsp::effects::Impulse::new(44100, 1, &[0.5, 0.25, 0.125]).unwrap(),
+    ));
+    let source = SourceGain::Unprocessed {
+        gain_db: 0.,
+        peak: Some(0.1),
+    };
+    let mut converter =
+        Converter::profiled(&decoder, 44100, 2, profile.clone(), source, 0.5).unwrap();
+    let mut session = PlaybackSession::new(
+        crate::dsp::PcmFormat::new(48000, 2).unwrap(),
+        44100,
+        profile,
+        0.5,
+    )
+    .unwrap();
+    session.begin_track(0, source).unwrap();
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (chunk, volume) in input.chunks(128).zip([0.5, 0.25, 0.25, 0.25, 0.25]) {
+        actual.extend_from_slice(converter.adapt_volume(chunk, false, volume).unwrap());
+        expected.extend_from_slice(session.push_source(chunk, volume).unwrap().samples);
+    }
+    actual.extend_from_slice(converter.adapt_volume(&[], true, 0.25).unwrap());
+    expected.extend_from_slice(session.end_track(0.25).unwrap().samples);
+    expected.extend_from_slice(session.finish(0.25).unwrap().samples);
+    assert_eq!(actual, expected);
+    assert_eq!(converter.programme, (257u64 * 44100).div_ceil(48000));
+    assert_eq!(actual.len() / 2, converter.programme as usize + 2);
+}

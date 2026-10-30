@@ -198,6 +198,7 @@ pub(super) fn drive<O: SessionOutput>(
         sink,
         &sender,
         SelectionSettings {
+            profile: None,
             normalization_mode: NormalizationMode::Off,
             tone: ToneControls::FLAT,
             order: &mut order,
@@ -332,6 +333,7 @@ fn strict_effect_conflicts_are_refused_before_opening_a_source_or_sink() {
             &mut sink,
             &sender,
             SelectionSettings {
+                profile: None,
                 normalization_mode: mode,
                 tone,
                 order: &mut order,
@@ -456,6 +458,7 @@ fn the_same_driver_preserves_existing_processed_playback_and_history() {
         &mut sink,
         &sender,
         SelectionSettings {
+            profile: None,
             normalization_mode: NormalizationMode::Off,
             tone: ToneControls::FLAT,
             order: &mut order,
@@ -620,6 +623,7 @@ fn assert_digest_failure<O: SessionOutput>(
         sink,
         &sender,
         SelectionSettings {
+            profile: None,
             normalization_mode,
             tone,
             order: &mut order,
@@ -761,6 +765,7 @@ fn catalogue_sacd_selection_keeps_track_coordinates_through_cli_decode_and_histo
             &mut sink,
             &sender,
             SelectionSettings {
+                profile: None,
                 normalization_mode: NormalizationMode::Off,
                 tone: ToneControls::FLAT,
                 order: &mut order,
@@ -852,6 +857,7 @@ fn catalogue_data_image_selection_decodes_only_the_named_member_and_keeps_its_hi
         &mut sink,
         &sender,
         SelectionSettings {
+            profile: None,
             normalization_mode: NormalizationMode::Off,
             tone: ToneControls::FLAT,
             order: &mut order,

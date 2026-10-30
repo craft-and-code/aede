@@ -245,6 +245,13 @@ impl<'a> PlaybackRecords<'a> {
                 record.frames = record.submitted_bytes / (u64::from(record.format.channels()) * 4);
                 Ok(())
             }
+            Submitted::Padding { count } => {
+                self.stream_submitted_bytes = self
+                    .stream_submitted_bytes
+                    .checked_add(count as u64)
+                    .ok_or("playback output counter exhausted")?;
+                Ok(())
+            }
             Submitted::Complete { span, samples } => self.accepted(span, samples),
         }
     }
@@ -469,6 +476,9 @@ impl<'a> PlaybackRecords<'a> {
 pub(super) enum Submitted<'a> {
     // Byte progress preserves complete-frame history even if a later write
     // fails halfway through a span. Peak/guard stats require the entire span.
+    Padding {
+        count: usize,
+    },
     Bytes {
         token: usize,
         count: usize,
@@ -512,13 +522,19 @@ pub(super) fn submit_block<'a>(
                         return Err("exact output accepted an incomplete frame".into());
                     }
                     let active_ms = clock.active_ms();
-                    if let Some(timeline) = &mut clock.timeline {
-                        timeline.submitted(span.token, count, active_ms)?;
+                    if !block.tail_samples.is_empty()
+                        && span.samples.start >= block.tail_samples.start
+                    {
+                        submitted(Submitted::Padding { count })?;
+                    } else {
+                        if let Some(timeline) = &mut clock.timeline {
+                            timeline.submitted(span.token, count, active_ms)?;
+                        }
+                        submitted(Submitted::Bytes {
+                            token: span.token,
+                            count,
+                        })?;
                     }
-                    submitted(Submitted::Bytes {
-                        token: span.token,
-                        count,
-                    })?;
                     clock.observe_visualizer(samples, byte_offset, byte_offset + count);
                     byte_offset += count;
                 }
@@ -673,6 +689,7 @@ fn prepare_output_with<O: SessionOutput>(
 }
 
 pub(super) struct SelectionSettings<'a> {
+    pub(super) profile: Option<aede_audio::playback::PlaybackProfile>,
     pub(super) normalization_mode: NormalizationMode,
     pub(super) tone: ToneControls,
     pub(super) order: &'a mut PlaybackOrder,
@@ -709,13 +726,16 @@ fn play_selection_with<O: SessionOutput>(
     settings: SelectionSettings<'_>,
 ) -> Res {
     let SelectionSettings {
+        profile,
         normalization_mode,
         tone,
         order,
         options,
     } = settings;
     let exact = output.requires_exact();
-    if exact && (normalization_mode != NormalizationMode::Off || !tone.is_flat()) {
+    if exact
+        && (profile.is_some() || normalization_mode != NormalizationMode::Off || !tone.is_flat())
+    {
         return Err("exact playback requires normalization off and flat tone controls".into());
     }
     let mut records = PlaybackRecords::new(sender);
@@ -977,11 +997,11 @@ fn play_selection_with<O: SessionOutput>(
                         PreparedOutput::Ready(format) => format,
                         PreparedOutput::Interrupted(end) => return Ok(end),
                     };
-                    processing = Some(Processing::processed(
-                        input_format,
-                        format.sample_rate(),
-                        tone,
-                    )?);
+                    processing = Some(if let Some(profile) = &profile {
+                        Processing::profiled(input_format, format.sample_rate(), profile.clone())?
+                    } else {
+                        Processing::processed(input_format, format.sample_rate(), tone)?
+                    });
                     format
                 };
                 playback_clock.clear_visualizer();
@@ -999,8 +1019,11 @@ fn play_selection_with<O: SessionOutput>(
                     output,
                     &settings,
                     normalization.is_measuring(),
-                    &labels[index],
-                    !options.lyrics && playback_clock.visualizer.is_some(),
+                    TrackDisplay {
+                        label: &labels[index],
+                        spectrum: !options.lyrics && playback_clock.visualizer.is_some(),
+                        profile: profile.as_ref(),
+                    },
                 )?;
                 token = token
                     .checked_add(1)
@@ -1067,7 +1090,15 @@ fn play_selection_with<O: SessionOutput>(
                 let session = processing
                     .as_mut()
                     .ok_or("PCM processing session is missing")?;
-                session.begin_track(token, gain_db)?;
+                if profile.is_some() {
+                    session.begin_profile(
+                        token,
+                        gain_db - tone.safe_preamp_db(),
+                        selected_gain.and_then(|gain| gain.source_peak),
+                    )?;
+                } else {
+                    session.begin_track(token, gain_db)?;
+                }
                 let mut source_frames = 0u64;
                 loop {
                     records.observe_consumption(output)?;
@@ -1292,15 +1323,24 @@ fn report_meter(meter: &mut OutputMeter) {
     }
 }
 
+struct TrackDisplay<'a> {
+    label: &'a str,
+    spectrum: bool,
+    profile: Option<&'a aede_audio::playback::PlaybackProfile>,
+}
 fn describe_track(
     track: &SourceTrack,
     format: PcmFormat,
     output: &impl SessionOutput,
     settings: &PlaybackSettings,
     measuring: bool,
-    label: &str,
-    spectrum: bool,
+    display: TrackDisplay<'_>,
 ) -> Result<f32, Box<dyn Error>> {
+    let TrackDisplay {
+        label,
+        spectrum,
+        profile,
+    } = display;
     if let Some(integer) = track.integer_format() {
         println!("Playing: {label}");
         println!(
@@ -1366,6 +1406,17 @@ fn describe_track(
         None if settings.normalization_mode == NormalizationMode::Off => "off".to_string(),
         None => "no gain available".to_string(),
     };
+    if let Some(profile) = profile {
+        println!(
+            "DSP profile: shared source conversion/tone, preamp {:+.2} dB, crossfeed {:.2}, equalizer {}, convolution {}, true-peak limiter {}",
+            profile.preamp,
+            profile.effects.crossfeed,
+            profile.effects.equalizer.enabled,
+            profile.effects.impulse.is_some(),
+            profile.effects.ceiling_db.is_some()
+        );
+        return Ok(normalization_gain_db + preamp_db);
+    }
     println!(
         "DSP stages: downmix {}; resample {}; normalization {}; tone {}; output guard on; limiter off; output {}; spectrum {}",
         if track.source_format().channels() > 2 {

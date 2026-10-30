@@ -807,3 +807,38 @@ fn dsd_pcm_clock_is_explicit_bounded_and_conflicts_with_original_bit_output() {
         );
     }
 }
+
+#[test]
+fn portable_profiles_select_dsp_and_refuse_conflicting_or_original_bit_routes() {
+    let args = parse(&["play", "--dsp-profile", "settings.json", "album"]);
+    assert_eq!(args.playback_policy().unwrap(), PlaybackPolicy::Dsp);
+    for extra in [
+        vec!["--playback", "without-effects"],
+        vec!["--normalize", "off"],
+        vec!["--bass", "0"],
+        vec!["--treble", "0"],
+    ] {
+        let mut items = vec!["play", "--dsp-profile", "settings.json", "album"];
+        items.extend(extra);
+        assert!(parse(&items).playback_policy().is_err());
+    }
+    assert!(
+        parse(&[
+            "play",
+            "--dsp-profile",
+            "settings.json",
+            "--dsd-output",
+            "dop",
+            "--output-device",
+            "coreaudio:test",
+            "album"
+        ])
+        .dsd_output()
+        .is_err()
+    );
+    assert!(
+        parse(&["play", "--dsp-profile", "settings.json", "--list-devices"])
+            .lists_playback_devices()
+            .is_err()
+    );
+}

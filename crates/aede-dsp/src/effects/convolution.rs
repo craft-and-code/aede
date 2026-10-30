@@ -52,6 +52,10 @@ impl Impulse {
     pub fn frames(&self) -> usize {
         self.taps.len()
     }
+    /// Immutable channel-expanded source coefficients for portable profile serialization.
+    pub fn coefficients(&self) -> &[[f32; 2]] {
+        &self.taps
+    }
     /// Conservative sample-domain L-infinity amplification bound.
     pub fn peak_bound(&self) -> f64 {
         self.bound.max(1.)

@@ -143,6 +143,7 @@ const VALUED_WORD: &[&str] = &[
     "artist-id",
     "artist-ref",
     "normalize",
+    "dsp-profile",
     "playback",
     "output-device",
     "dsd-output",
@@ -325,7 +326,7 @@ impl Args {
         self.flags.get(name).and_then(|v| v.as_deref())
     }
 
-    fn playback_value(&self, name: &str) -> Result<Option<&str>, String> {
+    pub(crate) fn playback_value(&self, name: &str) -> Result<Option<&str>, String> {
         match self.flags.get(name) {
             None => Ok(None),
             Some(Some(value)) if !value.is_empty() => Ok(Some(value)),
@@ -391,8 +392,19 @@ impl Args {
         };
         let normalization = self.playback_normalization()?;
         let tone = self.playback_tone()?;
-        let effects =
-            normalization.is_some_and(|mode| mode != NormalizationMode::Off) || !tone.is_flat();
+        let profile = self.playback_value("dsp-profile")?.is_some();
+        if profile
+            && ["normalize", "bass", "treble"]
+                .iter()
+                .any(|name| self.has(name))
+        {
+            return Err(
+                "--dsp-profile cannot be combined with --normalize, --bass or --treble".into(),
+            );
+        }
+        let effects = profile
+            || normalization.is_some_and(|mode| mode != NormalizationMode::Off)
+            || !tone.is_flat();
         let policy = requested.unwrap_or(if effects {
             PlaybackPolicy::Dsp
         } else {
@@ -501,6 +513,7 @@ impl Args {
             "ramp-ms",
             "dsd-pcm-rate",
             "normalize",
+            "dsp-profile",
             "bass",
             "treble",
             "seek",

@@ -97,8 +97,24 @@ pub fn play(args: &Args) -> Res {
                 .into(),
         );
     }
-    let requested_normalization = normalization_request(args, policy)?;
-    let tone = tone_controls(args)?;
+    let profile = args
+        .playback_value("dsp-profile")?
+        .map(|path| aede_audio::playback::PlaybackProfile::load(std::path::Path::new(path)))
+        .transpose()?;
+    let requested_normalization = if let Some(profile) = &profile {
+        Some(match profile.normalize {
+            aede_audio::playback::Normalization::Off => NormalizationMode::Off,
+            aede_audio::playback::Normalization::Track => NormalizationMode::Track,
+            aede_audio::playback::Normalization::Album => NormalizationMode::Album,
+        })
+    } else {
+        normalization_request(args, policy)?
+    };
+    let tone = if let Some(profile) = &profile {
+        profile.tone()?
+    } else {
+        tone_controls(args)?
+    };
     let mut output = if dsd_output == DsdOutput::Dop {
         None
     } else {
@@ -184,6 +200,7 @@ pub fn play(args: &Args) -> Res {
             output,
             &history_send,
             session::SelectionSettings {
+                profile,
                 normalization_mode,
                 tone,
                 order: &mut order,

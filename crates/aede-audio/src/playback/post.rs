@@ -1,0 +1,123 @@
+//! One post-mix processor owns volume, FIR history and protection outside the callback.
+use crate::dsp::effects::{LimiterStats, Pipeline, Profile};
+use std::collections::VecDeque;
+/// One shared volume/effects output stage; source attribution stays outside its lookahead.
+pub struct PostProcessor {
+    rate: u32,
+    /// Captured filter configuration, immutable until the output is reopened.
+    profile: Profile,
+    pipeline: Pipeline,
+    ready: VecDeque<[f32; 2]>,
+    volume: f64,
+    step: f64,
+    target: f64,
+    remaining: usize,
+    /// Whether the final causal tail was submitted.
+    finished: bool,
+    input: u64,
+    produced: u64,
+}
+impl PostProcessor {
+    /// Prepare off the callback and validate the initial volume.
+    pub fn new(rate: u32, profile: Profile, volume: f32) -> Result<Self, String> {
+        if !volume.is_finite() || !(0. ..=1.).contains(&volume) {
+            return Err("Invalid playback volume.".into());
+        }
+        let pipeline = Pipeline::new(rate, &profile).map_err(|e| e.to_string())?;
+        Ok(Self {
+            rate,
+            profile,
+            pipeline,
+            ready: VecDeque::new(),
+            volume: f64::from(volume),
+            step: 0.,
+            target: f64::from(volume),
+            remaining: 0,
+            finished: false,
+            input: 0,
+            produced: 0,
+        })
+    }
+    /// Captured output configuration, without permitting mutation of a running pipeline.
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+    /// Whether finalization has already drained the one causal tail.
+    pub fn is_finished(&self) -> bool {
+        self.finished
+    }
+    /// Apply a smoothed local volume once before the final filters/protection.
+    pub fn push(&mut self, frame: [f32; 2], volume: f32) -> Result<(), String> {
+        if self.finished {
+            return Err("Playback output is already finalized.".into());
+        }
+        if frame.iter().any(|value| !value.is_finite()) {
+            return Err("Invalid playback samples.".into());
+        }
+        if !volume.is_finite() || !(0. ..=1.).contains(&volume) {
+            return Err("Invalid playback volume.".into());
+        }
+        let target = f64::from(volume);
+        if target != self.target {
+            self.target = target;
+            self.remaining = (self.rate as usize / 200).max(1);
+            self.step = (target - self.volume) / self.remaining as f64;
+        }
+        if self.remaining > 0 {
+            self.volume += self.step;
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.volume = self.target;
+            }
+        }
+        let frame = frame.map(|v| (f64::from(v) * self.volume) as f32);
+        self.input = self
+            .input
+            .checked_add(1)
+            .ok_or("Invalid DSP frame count.")?;
+        let produced = self.pipeline.push(&[frame]).map_err(|e| e.to_string())?;
+        self.produced = self
+            .produced
+            .checked_add(produced.len() as u64)
+            .ok_or("Invalid DSP frame count.")?;
+        self.ready.extend(produced);
+        Ok(())
+    }
+    /// Take one produced device frame, retaining detector latency internally.
+    pub fn pop(&mut self) -> Option<[f32; 2]> {
+        self.ready.pop_front()
+    }
+    /// Number of ready frames waiting for the device queue.
+    pub fn buffered(&self) -> usize {
+        self.ready.len()
+    }
+    /// Count explicit final sample-guard interventions.
+    pub fn guarded_samples(&self) -> u64 {
+        self.pipeline.guarded_samples()
+    }
+    /// Snapshot the linked final protector, when enabled.
+    pub fn stats(&self) -> Option<LimiterStats> {
+        self.pipeline.stats()
+    }
+    /// Extend only the final visit with the causal FIR tail; latency itself adds no frames.
+    pub fn finish(&mut self) -> Result<usize, String> {
+        if self.finished {
+            return Ok(0);
+        }
+        self.finished = true;
+        let output = self.pipeline.finish().map_err(|e| e.to_string())?;
+        self.produced = self
+            .produced
+            .checked_add(output.len() as u64)
+            .ok_or("Invalid DSP frame count.")?;
+        self.ready.extend(output);
+        let tail = self
+            .produced
+            .checked_sub(self.input)
+            .ok_or("Invalid DSP frame count.")?;
+        usize::try_from(tail).map_err(|_| "Invalid DSP frame count.".into())
+    }
+}
+#[cfg(test)]
+#[path = "post_tests.rs"]
+mod tests;

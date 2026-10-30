@@ -13,7 +13,16 @@ fn render<T: SizedSample + FromSample<f32>>(
         signals.level.store(0_f32.to_bits(), Ordering::Relaxed);
         return;
     }
-    let volume = gain.value();
+    let volume = if signals.processed.load(Ordering::Acquire) {
+        // Post-mix volume has already been applied before protection; mute remains immediate.
+        if gain.muted.load(Ordering::Relaxed) {
+            0.
+        } else {
+            1.
+        }
+    } else {
+        gain.value()
+    };
     let mut energy = 0_f64;
     ring.render_mapped(data, T::from_sample(0.), |sample| {
         let value = sample * volume;
