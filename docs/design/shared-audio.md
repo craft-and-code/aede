@@ -122,7 +122,7 @@ This is software evidence for the listed profiles, not universal codec conforman
 
 ## Optional post-mix effects
 
-The [shared playback-effects profile](playback-effects.md) adds bounded FIR convolution, headphone crossfeed and linked true-peak protection, with fixed preventive gain reused from current FlacCompagnon reports. The native client explicitly requests unclipped source-clock PCM and owns the final post-mix protection. Legacy PCM, original-bit DoP and FlacCompagnon source analyses retain their existing contracts. App rebuild/publication and hardware acceptance are separate.
+The [shared playback-effects profile](playback-effects.md) adds selectable parametric equalization, bounded FIR convolution, headphone crossfeed and linked true-peak protection, with fixed preventive gain reused from current FlacCompagnon reports. The native client explicitly requests unclipped source-clock PCM and owns the final post-mix protection. Legacy PCM, original-bit DoP and FlacCompagnon source analyses retain their existing contracts. App rebuild/publication and hardware acceptance are separate.
 
 ## Expanded format candidate (2026-10-29)
 
@@ -144,3 +144,7 @@ The playback option uses separate loudness identities and does not reuse strict 
 `Transport::with_ramp_ms` captures a bounded 0–100 ms linear control ramp; the original constructor retains 5 ms. Zero avoids division by zero and applies immediate PCM edges. Natural joins do not rearm it; pause tails consume no queued source audio. CLI native PCM and Phémios expose this local output policy independently of DSP and DoP.
 
 Native FLAC protected probing now retains only the bounded RFC 9639 speaker-mask field alongside STREAMINFO. Ogg FLAC also qualifies the corresponding Vorbis field for one audio track. Malformed/contradictory/partial role declarations are refused; unrelated opaque metadata and large artwork remain skipped without allocating their bodies. PCM admission v9 expires older derived speaker-dependent results while retaining attributed reports and personal data. Selected SACD conversion shares native DSD filtering and emits PCM24/88.2 kHz through a native WAV writer or the existing FFmpeg FLAC encoder; it never uses a transport fade, playback volume or normalization. See [SACD export contracts](sacd-catalogue.md).
+
+## Shared source-sample envelopes
+
+FlacCompagnon core owns the bounded `waveform::Envelope`, shared by standalone waveform measurement and Aède catalogue-source acquisition. Aède keeps its source selections, wall-clock/length limits and old [0,1] display projection; the reusable analysis envelope retains over-full-scale peaks. The original million-frame impulse/clock regression moved to the shared owner with its assertions intact. Adapter tests preserve the wire contract and refuse partial results when the budget expires. No envelope or decoder algorithm is copied into the client.

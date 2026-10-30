@@ -1,49 +1,5 @@
 //! Isolated inputs for the public float-decoder regressions.
-
-use std::path::{Path, PathBuf};
-
-pub(super) struct TemporarySource {
-    directory: PathBuf,
-    path: PathBuf,
-}
-
-impl TemporarySource {
-    pub(super) fn new(bytes: &[u8]) -> Self {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        for attempt in 0..100 {
-            let directory = std::env::temp_dir().join(format!(
-                "aede_float_decoder_{}_{nonce}_{attempt}",
-                std::process::id()
-            ));
-            match std::fs::create_dir(&directory) {
-                Ok(()) => {
-                    let source = Self {
-                        path: directory.join("source.flac"),
-                        directory,
-                    };
-                    std::fs::write(&source.path, bytes).unwrap();
-                    return source;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => panic!("isolated decoder fixture: {error}"),
-            }
-        }
-        panic!("could not reserve an isolated decoder fixture directory");
-    }
-
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TemporarySource {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.directory);
-    }
-}
+pub(super) use crate::playback::temporary_source::TemporarySource;
 
 pub(super) fn prefixed_surround_flac(optional_picture: bool) -> Vec<u8> {
     let original = include_bytes!("../../tests/playback_fixtures/flac/playback-5_1.flac");

@@ -339,3 +339,6 @@ mod tests;
 
 /// Complete source envelopes for graphical seek controls.
 pub mod waveform;
+
+#[cfg(test)]
+mod temporary_source;
