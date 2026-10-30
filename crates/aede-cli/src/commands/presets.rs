@@ -4,15 +4,14 @@ use crate::args::Args;
 use aede_audio::playback::PresetStore as Store;
 use aede_core::json::{self, Json};
 use std::{fs, io::Read, path::Path};
-fn bounded(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
+fn bounded(path: &Path, limit: usize) -> Result<String, Box<dyn std::error::Error>> {
     let file = fs::File::open(path)?;
     if !file.metadata()?.is_file() {
         return Err("Preset input must be a regular file".into());
     }
     let mut text = String::new();
-    file.take(aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES as u64 + 1)
-        .read_to_string(&mut text)?;
-    if text.len() > aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES {
+    file.take(limit as u64 + 1).read_to_string(&mut text)?;
+    if text.len() > limit {
         return Err("Preset input is too large".into());
     }
     Ok(text)
@@ -32,7 +31,11 @@ pub fn presets(args: &Args) -> Res {
         return Err("--yes is only valid for presets delete/replace".into());
     }
     let mut request = Json::obj();
-    let action = if verb == "copy" { "duplicate" } else { verb };
+    let action = match verb {
+        "copy" => "duplicate",
+        "import-autoeq" => "save",
+        _ => verb,
+    };
     request.set("action", action.into());
     match parts.as_slice() {
         [] | ["list"] => {},
@@ -43,8 +46,13 @@ pub fn presets(args: &Args) -> Res {
             let profile=aede_audio::playback::PlaybackProfile::load(Path::new(path))?.document()?;
             request.set(if verb == "save" { "name" } else { "id" },(*name).into()); request.set("profile",json::parse(&profile.to_string())?);
         },
-        ["import",path] => { request.set("document",json::parse(&bounded(Path::new(path))?)?); },
-        _=>return Err("Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | export ID | profile ID".into()),
+        ["import",path] => { request.set("document",json::parse(&bounded(Path::new(path),aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES)?)?); },
+        ["import-autoeq",name,path] => {
+            let text=bounded(Path::new(path),aede_audio::playback::MAX_AUTOEQ_BYTES)?;
+            let profile=store.profile("builtin-protected")?.import_autoeq(&text,0,aede_audio::playback::CorrectionMetadata {name:Some((*name).into()),..Default::default()},false)?;
+            request.set("name",(*name).into());request.set("profile",json::parse(&profile.document()?.to_string())?);
+        },
+        _=>return Err("Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | export ID | profile ID".into()),
     }
     if matches!(verb, "delete" | "replace") && !args.has("yes") {
         return Err("Deleting or replacing a preset requires --yes".into());

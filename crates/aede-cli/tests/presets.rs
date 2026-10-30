@@ -104,3 +104,68 @@ fn preset_playback_rejects_conflicting_options_before_opening_output() {
         );
     }
 }
+
+#[test]
+fn autoeq_import_creates_one_attributed_protected_preset_and_rejects_bad_input() {
+    let library = Library::new("autoeq");
+    fs::create_dir_all(&library.0).unwrap();
+    let path = library.0.join("studio.txt");
+    fs::write(
+        &path,
+        "Preamp: -5 dB\nFilter 1: ON PK Fc 900 Hz Gain 3 dB Q 1.25",
+    )
+    .unwrap();
+    let out = library.run(&[
+        "presets",
+        "import-autoeq",
+        "Studio example",
+        path.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = library.run(&["presets", "profile", "user-1"]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let profile = aede_audio::playback::PlaybackProfile::from_json(&text).unwrap();
+    assert_eq!(profile.preamp, -5.);
+    assert_eq!(profile.effects.ceiling_db, Some(-1.));
+    assert_eq!(profile.effects.equalizer.bands[0].frequency_hz, 900.);
+    assert_eq!(
+        profile.corrections[0]
+            .as_ref()
+            .unwrap()
+            .metadata
+            .name
+            .as_deref(),
+        Some("Studio example")
+    );
+    fs::write(
+        &path,
+        "Preamp: -30 dB\nFilter 1: ON PK Fc 900 Hz Gain 3 dB Q 1.25",
+    )
+    .unwrap();
+    assert!(
+        !library
+            .run(&[
+                "presets",
+                "import-autoeq",
+                "Bad example",
+                path.to_str().unwrap()
+            ])
+            .status
+            .success()
+    );
+    assert!(
+        !library
+            .run(&["presets", "profile", "user-2"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        library.run(&["presets", "profile", "user-1"]).stdout,
+        text.as_bytes()
+    );
+}

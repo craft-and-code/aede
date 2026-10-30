@@ -74,7 +74,7 @@ pub(crate) fn command_page(command: &str) -> CommandPage {
             summary: "Write portable playlists in album and artist folders.",
         },
         "presets" => CommandPage {
-            usage: "aede presets [list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | export ID | profile ID]",
+            usage: "aede presets [list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | export ID | profile ID]",
             summary: "Manage the shared local-user DSP preset library. Built-ins are read-only. Portable exports retain inline impulse responses and attribution. Use play --dsp-preset ID to select one. No catalogue or server is needed.",
         },
         "play" => CommandPage {
