@@ -2,11 +2,14 @@
 use biquad::{Biquad, Coefficients, DirectForm2Transposed, ToHertz, Type};
 #[path = "equalizer_curve.rs"]
 mod curve;
+#[path = "equalizer_editor.rs"]
+mod editor;
 #[path = "equalizer_response.rs"]
 mod response;
 #[path = "equalizer_settings.rs"]
 mod settings;
 pub use curve::{ChannelResponse, FrequencyResponse};
+pub use editor::{PointDirection, PointEdit, PointHandle};
 pub use settings::{EqualizerProfile, GraphicGains, Mode};
 /// Bounded work per channel; stored bands beyond the selected count remain retained.
 pub const MAX_BANDS: usize = 32;

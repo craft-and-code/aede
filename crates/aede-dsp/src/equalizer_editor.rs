@@ -1,0 +1,202 @@
+//! Shared parameter-space handles and edits, independent of pixels and input devices.
+use super::{Band, EqualizerProfile, Error, GAIN_DB_LIMITS, Mode, Q_LIMITS};
+/// A parameter handle on a logarithmic 10 Hz–20 kHz (or admitted Nyquist) display.
+#[derive(Clone, Copy, Debug)]
+pub struct PointHandle {
+    /// Slot index in the selected layout.
+    pub band: usize,
+    /// Normalized horizontal position (clipped for off-display retained frequencies).
+    pub x: f64,
+    /// Normalized vertical position, zero at +24 dB, one at −24 dB.
+    pub y: f64,
+    /// Frequency is editable only in parametric layouts.
+    pub move_x: bool,
+    /// Gain is editable only for gain-bearing shapes.
+    pub move_y: bool,
+    /// Q is editable only in parametric layouts.
+    pub adjust_q: bool,
+    /// Whether its frequency lies outside the displayed grid.
+    pub clipped: bool,
+}
+/// Device-independent keyboard directions.
+#[derive(Clone, Copy, Debug)]
+pub enum PointDirection {
+    /// Lower frequency.
+    Left,
+    /// Higher frequency.
+    Right,
+    /// Raise gain or Q.
+    Up,
+    /// Lower gain or Q.
+    Down,
+}
+/// A complete absolute pointer position, or one relative keyboard edit.
+#[derive(Clone, Copy, Debug)]
+pub enum PointEdit {
+    /// Only supported axes may be supplied. Finite coordinates outside the plot are clamped.
+    Position {
+        /// Log-frequency coordinate.
+        x: Option<f64>,
+        /// Gain coordinate.
+        y: Option<f64>,
+    },
+    /// Semitone frequency/Q steps (one tenth when fine); gain steps 0.5/0.1 dB.
+    Key {
+        /// Requested direction.
+        direction: PointDirection,
+        /// Smaller increments.
+        fine: bool,
+        /// Adjust Q instead of gain.
+        adjust_q: bool,
+    },
+}
+fn handle(rate: u32, index: usize, band: Band, mode: Mode) -> Result<PointHandle, Error> {
+    let raw_x = (f64::from(band.frequency_hz) / 10.).ln()
+        / (super::curve::display_upper_hz(rate)? / 10.).ln();
+    Ok(PointHandle {
+        band: index,
+        x: raw_x.clamp(0., 1.),
+        y: (GAIN_DB_LIMITS[1] - f64::from(band.gain_db)) / (GAIN_DB_LIMITS[1] - GAIN_DB_LIMITS[0]),
+        move_x: mode == Mode::Parametric,
+        move_y: band.kind.has_gain(),
+        adjust_q: mode == Mode::Parametric,
+        clipped: !(0. ..=1.).contains(&raw_x),
+    })
+}
+impl EqualizerProfile {
+    /// Return handles for retained selected controls, including bypassed slots.
+    pub fn point_handles(&self, rate: u32, channel: usize) -> Result<Vec<PointHandle>, Error> {
+        self.validate()?;
+        super::curve::display_upper_hz(rate)?;
+        if channel > 1 {
+            return Err(Error::InvalidProfile);
+        }
+        let mode = self.channel_settings(channel).mode;
+        self.bands_for_channel(channel)
+            .into_iter()
+            .enumerate()
+            .map(|(i, b)| handle(rate, i, b, mode))
+            .collect()
+    }
+    /// Edit a captured profile atomically. Linking, fixed graphic centres/Q and Nyquist are
+    /// enforced here; renderers supply normalized input, never frequency/gain formulas.
+    pub fn edit_point(
+        &self,
+        rate: u32,
+        channel: usize,
+        index: usize,
+        edit: PointEdit,
+    ) -> Result<Self, Error> {
+        self.validate()?;
+        if channel > 1 || (channel == 1 && self.channels_linked) {
+            return Err(Error::InvalidProfile);
+        }
+        let original = *self
+            .bands_for_channel(channel)
+            .get(index)
+            .ok_or(Error::InvalidProfile)?;
+        let h = handle(rate, index, original, self.channel_settings(channel).mode)?;
+        let mut frequency = f64::from(original.frequency_hz);
+        let mut gain = f64::from(original.gain_db);
+        let mut q = f64::from(original.q);
+        match edit {
+            PointEdit::Position { x, y } => {
+                if x.is_none() && y.is_none() {
+                    return Err(Error::InvalidProfile);
+                }
+                if let Some(x) = x {
+                    if !h.move_x || !x.is_finite() {
+                        return Err(Error::InvalidProfile);
+                    }
+                    frequency =
+                        10. * (super::curve::display_upper_hz(rate)? / 10.).powf(x.clamp(0., 1.));
+                }
+                if let Some(y) = y {
+                    if !h.move_y || !y.is_finite() {
+                        return Err(Error::InvalidProfile);
+                    }
+                    gain = (GAIN_DB_LIMITS[1]
+                        - (GAIN_DB_LIMITS[1] - GAIN_DB_LIMITS[0]) * y.clamp(0., 1.))
+                    .clamp(GAIN_DB_LIMITS[0], GAIN_DB_LIMITS[1]);
+                }
+            }
+            PointEdit::Key {
+                direction,
+                fine,
+                adjust_q,
+            } => {
+                let step = if fine { 120. } else { 12. };
+                match direction {
+                    PointDirection::Left | PointDirection::Right => {
+                        if adjust_q || !h.move_x {
+                            return Err(Error::InvalidProfile);
+                        }
+                        let sign = if matches!(direction, PointDirection::Right) {
+                            1.
+                        } else {
+                            -1.
+                        };
+                        frequency = (frequency * 2_f64.powf(sign / step))
+                            .clamp(10., super::curve::display_upper_hz(rate)?);
+                    }
+                    PointDirection::Up | PointDirection::Down => {
+                        let sign = if matches!(direction, PointDirection::Up) {
+                            1.
+                        } else {
+                            -1.
+                        };
+                        if adjust_q {
+                            if !h.adjust_q {
+                                return Err(Error::InvalidProfile);
+                            }
+                            q = (q * 2_f64.powf(sign / step)).clamp(Q_LIMITS[0], Q_LIMITS[1]);
+                        } else {
+                            if !h.move_y {
+                                return Err(Error::InvalidProfile);
+                            }
+                            gain = (gain + sign * if fine { 0.1 } else { 0.5 })
+                                .clamp(GAIN_DB_LIMITS[0], GAIN_DB_LIMITS[1]);
+                        }
+                    }
+                }
+            }
+        }
+        let mut band = Band::new(original.kind, frequency, gain, q)?;
+        band.enabled = original.enabled;
+        let mut result = self.clone();
+        let target = if channel == 0 {
+            &mut result
+        } else {
+            result.right.as_deref_mut().ok_or(Error::InvalidProfile)?
+        };
+        match target.mode {
+            Mode::Parametric => *target.bands.get_mut(index).ok_or(Error::InvalidProfile)? = band,
+            Mode::Graphic10 => {
+                *target
+                    .graphic
+                    .octave
+                    .get_mut(index)
+                    .ok_or(Error::InvalidProfile)? = band.gain_db
+            }
+            Mode::Graphic15 => {
+                *target
+                    .graphic
+                    .two_thirds
+                    .get_mut(index)
+                    .ok_or(Error::InvalidProfile)? = band.gain_db
+            }
+            Mode::Graphic31 => {
+                *target
+                    .graphic
+                    .third
+                    .get_mut(index)
+                    .ok_or(Error::InvalidProfile)? = band.gain_db
+            }
+        }
+        result.peak_bound(rate)?;
+        Ok(result)
+    }
+}
+#[cfg(test)]
+#[path = "equalizer_editor_tests.rs"]
+mod tests;

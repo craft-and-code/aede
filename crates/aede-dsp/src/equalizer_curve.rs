@@ -18,6 +18,12 @@ pub struct FrequencyResponse {
     /// Left and right responses. Mono playback uses the left response.
     pub channels: [ChannelResponse; 2],
 }
+pub(super) fn display_upper_hz(rate: u32) -> Result<f64, Error> {
+    if !(8000..=384000).contains(&rate) {
+        return Err(Error::InvalidProfile);
+    }
+    Ok(20000_f64.min(f64::from(rate) * 0.499))
+}
 impl EqualizerProfile {
     /// Inspect the actual biquad transfer functions. This is preparation work, never a callback.
     /// Invalid active Nyquist combinations are refused exactly as they are during playback.
@@ -26,7 +32,7 @@ impl EqualizerProfile {
         if !(16..=1024).contains(&points) {
             return Err(Error::InvalidProfile);
         }
-        let upper = 20000_f64.min(f64::from(rate) * 0.499);
+        let upper = display_upper_hz(rate)?;
         let frequencies_hz = (0..points)
             .map(|i| 10. * (upper / 10.).powf(i as f64 / (points - 1) as f64))
             .collect::<Vec<_>>();
