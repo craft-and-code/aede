@@ -2,8 +2,8 @@
 //!
 //! No catalogue, account, network, history or application dependency. Decoding,
 //! queueing and device output are explicit features. The minimal player applies
-//! only volume and format adaptation; it has no normalization, EQ, crossfade or
-//! bit-perfect route. A separate explicit DoP output transports original DSD
+//! volume/format adaptation by default; explicit shared profiles add DSP. Album
+//! measurement is separately optional. It has no catalogue or bit-perfect PCM route. A separate explicit DoP output transports original DSD
 //! words through exclusive integer backends. Rich applications retain policy.
 #[cfg(feature = "dsp")]
 pub use aede_dsp as dsp;
@@ -34,3 +34,8 @@ pub mod output;
 
 #[cfg(all(test, feature = "decode"))]
 mod test_support;
+
+#[cfg(feature = "loudness")]
+pub mod loudness;
+#[cfg(any(feature = "output", feature = "loudness"))]
+mod source_identity;

@@ -353,5 +353,4 @@ fn install_prepared<T>(
 #[path = "output_tests.rs"]
 mod tests;
 
-#[path = "output/identity.rs"]
-mod identity;
+use crate::source_identity as identity;

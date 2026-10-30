@@ -1,4 +1,4 @@
-//! Keep profile source evidence bound to the same local file across seek/reopen.
+//! Precise local source identity shared by album evidence and profiled seek.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Identity {
     len: u64,
@@ -22,6 +22,10 @@ impl Identity {
             inode: metadata.ino(),
         })
     }
+    #[cfg(feature = "loudness")]
+    pub fn has_modified_time(&self) -> bool {
+        self.modified.is_some()
+    }
     pub fn check(&self, path: &std::path::Path) -> Result<(), String> {
         if Self::capture(path).as_ref() != Some(self) {
             return Err(
@@ -32,5 +36,5 @@ impl Identity {
     }
 }
 #[cfg(test)]
-#[path = "identity_tests.rs"]
+#[path = "source_identity_tests.rs"]
 mod tests;

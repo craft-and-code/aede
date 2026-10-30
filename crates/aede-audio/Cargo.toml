@@ -10,6 +10,8 @@ rust-version.workspace = true
 [features]
 default = []
 dsp = ["dep:aede-dsp"]
+# Reuse the existing programme meter without adding device output or JSON.
+loudness = ["decode", "dsp", "aede-dsp/loudness"]
 # Optional existing JSON codec; typed DSP and decode-only consumers stay independent.
 profiles-json = ["dsp", "dep:serde_json"]
 decode = ["dep:symphonia", "dep:symphonia-bundle-flac", "dep:symphonia-format-mkv", "dep:symphonia-codec-vorbis", "dep:audiopus", "dep:audiopus_sys", "dep:ape-decoder", "dep:rusty_aac", "dep:dst-decoder", "dep:cc"]

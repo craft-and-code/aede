@@ -7,7 +7,8 @@
 use std::error::Error;
 use std::path::Path;
 
-use aede_dsp::{PcmFormat, loudness::LoudnessProgramme};
+use aede_audio::loudness::{ProgrammeReader, measure_readers};
+use aede_dsp::PcmFormat;
 
 use crate::analysis::FileAnalysis;
 
@@ -212,49 +213,54 @@ pub fn from_flaccompagnon(analyses: &[FileAnalysis], file: &ProgrammeFile) -> Op
     })
 }
 
-fn decode_into(
-    decoder: &mut FileDecoder,
-    meter: &mut LoudnessProgramme,
-) -> Result<(), Box<dyn Error>> {
-    let channels = usize::from(decoder.channels());
-    let format = PcmFormat::new(decoder.sample_rate(), decoder.channels())?;
-    let mut samples = vec![0.0; 4096 * channels];
-    loop {
-        let frames = decoder.read_frames(&mut samples)?;
-        if frames == 0 {
-            break;
-        }
-        meter.push(format, &samples[..frames * channels])?;
-    }
-    Ok(())
+struct Reader {
+    decoder: FileDecoder,
+    format: PcmFormat,
+    samples: Vec<f32>,
 }
-
-/// Measure a track once before output, so playback never has to wait mid-track.
-pub fn measure_track(path: &Path) -> Result<Option<Measurement>, Box<dyn Error>> {
-    let mut decoder = FileDecoder::open(path)?;
-    if !matches!(decoder.channels(), 1 | 2) {
-        return Ok(None);
-    }
-    let mut meter = LoudnessProgramme::new();
-    decode_into(&mut decoder, &mut meter)?;
-    Ok(meter.measurement()?)
-}
-
-/// Measure an ordered album programme. One meter spans matching formats;
-/// different formats retain independent meters, then share one gated result.
-pub fn measure_programme(paths: &[&Path]) -> Result<Option<Measurement>, Box<dyn Error>> {
-    if paths.is_empty() {
-        return Ok(None);
-    }
-    let mut meter = LoudnessProgramme::new();
-    for path in paths {
-        let mut decoder = FileDecoder::open(path)?;
+impl Reader {
+    fn open(path: &Path) -> Result<Option<Self>, String> {
+        let decoder = FileDecoder::open(path).map_err(|error| error.to_string())?;
         if !matches!(decoder.channels(), 1 | 2) {
             return Ok(None);
         }
-        decode_into(&mut decoder, &mut meter)?;
+        let format = PcmFormat::new(decoder.sample_rate(), decoder.channels())
+            .map_err(|error| error.to_string())?;
+        let samples = vec![0.; 4096 * usize::from(decoder.channels())];
+        Ok(Some(Self {
+            decoder,
+            format,
+            samples,
+        }))
     }
-    Ok(meter.measurement()?)
+}
+impl ProgrammeReader for Reader {
+    fn format(&self) -> PcmFormat {
+        self.format
+    }
+    fn next_pcm(
+        &mut self,
+        current: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Option<&[f32]>, String> {
+        current()?;
+        let frames = self
+            .decoder
+            .read_frames(&mut self.samples)
+            .map_err(|error| error.to_string())?;
+        Ok((frames != 0).then(|| &self.samples[..frames * usize::from(self.format.channels())]))
+    }
+}
+/// Measure a track before output with the shared programme gate and verified core decoder.
+pub fn measure_track(path: &Path) -> Result<Option<Measurement>, Box<dyn Error>> {
+    measure_programme(&[path])
+}
+/// Measure the complete ordered album; format changes retain one integrated energy history.
+pub fn measure_programme(paths: &[&Path]) -> Result<Option<Measurement>, Box<dyn Error>> {
+    Ok(measure_readers(
+        paths,
+        |path| Reader::open(path),
+        || Ok(()),
+    )?)
 }
 
 #[cfg(test)]
