@@ -8,6 +8,30 @@ fn known_flac_source() -> crate::json::Json {
 
 #[cfg(unix)]
 #[test]
+fn programme_identity_detects_same_size_replacement_with_preserved_mtime() {
+    let directory = crate::store_lock::test_support::Directory::new("loudness_replaced");
+    let path = directory.path().join("track.wav");
+    let replacement = directory.path().join("replacement.wav");
+    wave(&path, 48000, 0.1);
+    wave(&replacement, 48000, 0.5);
+    let original = identity(&path).unwrap();
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    let fresh = identity(&path).unwrap();
+    assert_eq!(original.size, fresh.size);
+    assert_eq!(original.mtime, fresh.mtime);
+    assert_eq!(original.mtime_subseconds, fresh.mtime_subseconds);
+    assert_ne!(original, fresh);
+}
+
+#[cfg(unix)]
+#[test]
 fn loudness_identity_refuses_paths_that_cannot_be_persisted_without_collisions() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -158,6 +182,7 @@ fn imported_loudness_requires_current_bytes_and_attributed_success() {
         size: 42,
         mtime: 7,
         mtime_subseconds: None,
+        file_revision: "fixture-v1".into(),
     };
     let valid = FileAnalysis {
         path: file.path.clone(),
@@ -200,6 +225,7 @@ fn imported_legacy_wavpack_float_loudness_does_not_supply_fresh_gain() {
         size: 42,
         mtime: 7,
         mtime_subseconds: None,
+        file_revision: "fixture-v1".into(),
     };
     let mut source = crate::json::Json::obj();
     source.set("format", "WavPack".into());
@@ -315,6 +341,7 @@ fn imported_true_peak_cannot_justify_gain_above_a_known_sample_peak() {
         size: 42,
         mtime: 7,
         mtime_subseconds: Some(1),
+        file_revision: "fixture-v1".into(),
     };
     // An unfinished interpolation tail can miss a final-frame sample peak.
     // Keep the external evidence intact while deriving safer playback headroom.

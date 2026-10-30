@@ -21,6 +21,7 @@ fn legacy_decoder_loudness_is_expired_without_erasing_attributed_reports() {
             size: 42,
             mtime: 7,
             mtime_subseconds: Some(0),
+            file_revision: "fixture-v1".into(),
             measurement: None,
         },
     );
@@ -33,6 +34,7 @@ fn legacy_decoder_loudness_is_expired_without_erasing_attributed_reports() {
             size: 42,
             mtime: 7,
             mtime_subseconds: Some(0),
+            file_revision: "fixture-v1".into(),
         }],
         measurement: None,
     });
@@ -360,6 +362,7 @@ fn playback_loudness_roundtrips_and_survives_catalog_updates() {
         size: 100,
         mtime: 4,
         mtime_subseconds: Some(123_456_789),
+        file_revision: "fixture-v1".into(),
     };
     let measurement = Measurement {
         integrated_lufs: -19.0,
@@ -371,6 +374,7 @@ fn playback_loudness_roundtrips_and_survives_catalog_updates() {
             size: file.size,
             mtime: file.mtime,
             mtime_subseconds: file.mtime_subseconds,
+            file_revision: file.file_revision.clone(),
             measurement: Some(measurement),
         },
     );
@@ -401,7 +405,7 @@ fn playback_loudness_roundtrips_and_survives_catalog_updates() {
             .mtime_subseconds,
         Some(123_456_789)
     );
-    for version in [1u32, 2, 3, 4] {
+    for version in [1u32, 2, 3, 4, 5] {
         let mut old_method = to_json(&restored);
         old_method.set("loudness_method_version", version.into());
         let expired = from_json(&old_method).unwrap();
@@ -412,7 +416,7 @@ fn playback_loudness_roundtrips_and_survives_catalog_updates() {
 }
 
 #[test]
-fn playback_loudness_refuses_malformed_optional_precision_without_discarding_legacy_rows() {
+fn playback_loudness_refuses_malformed_file_evidence_without_discarding_legacy_rows() {
     let mut stored = Conclusions::default();
     stored.loudness_tracks.insert(
         "/music/one.wav".into(),
@@ -420,6 +424,7 @@ fn playback_loudness_refuses_malformed_optional_precision_without_discarding_leg
             size: 100,
             mtime: 4,
             mtime_subseconds: None,
+            file_revision: "fixture-v1".into(),
             measurement: None,
         },
     );
@@ -432,6 +437,7 @@ fn playback_loudness_refuses_malformed_optional_precision_without_discarding_leg
             size: 100,
             mtime: 4,
             mtime_subseconds: None,
+            file_revision: "fixture-v1".into(),
         }],
         measurement: None,
     });
@@ -446,45 +452,62 @@ fn playback_loudness_refuses_malformed_optional_precision_without_discarding_leg
         ..stored.loudness_programmes[0].files[0].clone()
     };
     assert!(!legacy.loudness_tracks["/music/one.wav"].matches(&current));
-    for fraction in [
-        Json::Null,
-        (-1_i64).into(),
-        1_000_000_000_u64.into(),
-        "invalid".into(),
+    for (field, values) in [
+        (
+            "mtime_subseconds",
+            vec![
+                Json::Null,
+                (-1_i64).into(),
+                1_000_000_000_u64.into(),
+                "invalid".into(),
+            ],
+        ),
+        (
+            "file_revision",
+            vec![
+                Json::Null,
+                17_u64.into(),
+                "".into(),
+                "\0".into(),
+                "x".repeat(257).into(),
+            ],
+        ),
     ] {
-        for programme in [false, true] {
-            let mut row = if programme {
-                serialized
-                    .get("loudness_programme")
-                    .unwrap()
-                    .as_arr()
-                    .unwrap()[0]
-                    .get("file")
-                    .unwrap()
-                    .as_arr()
-                    .unwrap()[0]
-                    .clone()
-            } else {
-                serialized.get("loudness_track").unwrap().as_arr().unwrap()[0].clone()
-            };
-            row.set("mtime_subseconds", fraction.clone());
-            let mut malformed = serialized.clone();
-            if programme {
-                let mut programme = serialized
-                    .get("loudness_programme")
-                    .unwrap()
-                    .as_arr()
-                    .unwrap()[0]
-                    .clone();
-                programme.set("file", Json::Arr(vec![row]));
-                malformed.set("loudness_programme", Json::Arr(vec![programme]));
-            } else {
-                malformed.set("loudness_track", Json::Arr(vec![row]));
+        for value in values {
+            for programme in [false, true] {
+                let mut row = if programme {
+                    serialized
+                        .get("loudness_programme")
+                        .unwrap()
+                        .as_arr()
+                        .unwrap()[0]
+                        .get("file")
+                        .unwrap()
+                        .as_arr()
+                        .unwrap()[0]
+                        .clone()
+                } else {
+                    serialized.get("loudness_track").unwrap().as_arr().unwrap()[0].clone()
+                };
+                row.set(field, value.clone());
+                let mut malformed = serialized.clone();
+                if programme {
+                    let mut programme = serialized
+                        .get("loudness_programme")
+                        .unwrap()
+                        .as_arr()
+                        .unwrap()[0]
+                        .clone();
+                    programme.set("file", Json::Arr(vec![row]));
+                    malformed.set("loudness_programme", Json::Arr(vec![programme]));
+                } else {
+                    malformed.set("loudness_track", Json::Arr(vec![row]));
+                }
+                assert!(
+                    from_json(&malformed).is_err(),
+                    "invalid {field} must be an explicit error"
+                );
             }
-            assert!(
-                from_json(&malformed).is_err(),
-                "invalid precision must be an explicit error"
-            );
         }
     }
 }
@@ -503,6 +526,7 @@ fn loudness_programmes_keep_their_dsd_clock_and_legacy_caches_default_to_88200()
                 size: 100,
                 mtime: 4,
                 mtime_subseconds: Some(1),
+                file_revision: "fixture-v1".into(),
             }],
         });
         let encoded = to_json(&stored).to_string_pretty();

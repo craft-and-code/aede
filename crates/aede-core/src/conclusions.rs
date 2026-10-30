@@ -12,10 +12,10 @@ use crate::store::{self, StoreError};
 
 /// Independent on-disk format version for the conclusions store.
 pub const FORMAT_VERSION: u32 = 1;
-// Version 5 requires precise file evidence for derived playback measurements.
-// Older values cannot detect same-size changes within one second. Imported
+// Version 6 adds platform file-change evidence to derived playback measurements.
+// Older values cannot detect replacements preserving size and mtime. Imported
 // analyses retain their independent source attribution and legacy evidence.
-const LOUDNESS_METHOD_VERSION: u32 = 5;
+const LOUDNESS_METHOD_VERSION: u32 = 6;
 /// File name inside Aède's data directory.
 pub const CONCLUSIONS_FILE: &str = "conclusions.json";
 
@@ -174,6 +174,7 @@ pub fn to_json(conclusions: &Conclusions) -> Json {
                     row.set("path", path.clone().into());
                     row.set("size", cached.size.into());
                     row.set("mtime", cached.mtime.into());
+                    row.set("file_revision", cached.file_revision.clone().into());
                     if let Some(fraction) = cached.mtime_subseconds {
                         row.set("mtime_subseconds", fraction.into());
                     }
@@ -209,6 +210,7 @@ pub fn to_json(conclusions: &Conclusions) -> Json {
                                     }
                                     value.set("size", file.size.into());
                                     value.set("mtime", file.mtime.into());
+                                    value.set("file_revision", file.file_revision.clone().into());
                                     if let Some(fraction) = file.mtime_subseconds {
                                         value.set("mtime_subseconds", fraction.into());
                                     }
@@ -359,6 +361,7 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
                         "loudness track without mtime",
                     ))?,
                 mtime_subseconds: modification_fraction(row)?,
+                file_revision: revision_from_json(row)?,
                 measurement: measurement_from_json(row.get("measurement"))?,
             };
             if result.loudness_tracks.insert(path, cached).is_some() {
@@ -418,6 +421,7 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
                                 StoreError::ConclusionsInvalid("programme file without mtime"),
                             )?,
                             mtime_subseconds: modification_fraction(file)?,
+                            file_revision: revision_from_json(file)?,
                         })
                     })
                     .collect::<Result<Vec<_>, StoreError>>()?;
@@ -431,6 +435,12 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
         }
     }
     Ok(result)
+}
+
+fn revision_from_json(row: &Json) -> Result<String, StoreError> {
+    row.field_str("file_revision")
+        .filter(|value| !value.is_empty() && value.len() <= 256 && !value.contains('\0'))
+        .ok_or(StoreError::ConclusionsInvalid("invalid file revision"))
 }
 
 fn modification_fraction(row: &Json) -> Result<Option<u32>, StoreError> {

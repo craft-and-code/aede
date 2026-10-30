@@ -157,6 +157,7 @@ pub fn plan_normalization(
                         size: file.size,
                         mtime: file.mtime,
                         mtime_subseconds: file.mtime_subseconds,
+                        file_revision: file.file_revision.clone(),
                         measurement: measured,
                     },
                 );

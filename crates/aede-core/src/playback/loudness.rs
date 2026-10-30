@@ -26,6 +26,8 @@ pub struct CachedTrack {
     /// Nanosecond fraction captured by current measurements.
     /// Legacy caches without precision cannot match a freshly read identity.
     pub mtime_subseconds: Option<u32>,
+    /// Supplemental file-change evidence supplied by the shared audio SDK.
+    pub file_revision: String,
     /// `None` records silence or an unsupported channel layout.
     pub measurement: Option<Measurement>,
 }
@@ -47,6 +49,8 @@ pub struct ProgrammeFile {
     pub mtime: u64,
     /// Nanosecond fraction, absent only in older serialized cache entries.
     pub mtime_subseconds: Option<u32>,
+    /// Supplemental file-change evidence supplied by the shared audio SDK.
+    pub file_revision: String,
 }
 
 impl ProgrammeFile {
@@ -73,6 +77,7 @@ impl CachedTrack {
         self.size == file.size
             && self.mtime == file.mtime
             && self.mtime_subseconds == file.mtime_subseconds
+            && self.file_revision == file.file_revision
     }
 }
 
@@ -162,6 +167,7 @@ pub fn identity_with_rate(
         size: metadata.len(),
         mtime: modified.as_secs(),
         mtime_subseconds: Some(modified.subsec_nanos()),
+        file_revision: aede_audio::loudness::file_revision(&metadata),
     })
 }
 

@@ -275,6 +275,7 @@ fn selected_loudness_does_not_reuse_or_replace_whole_programme_measurements() {
         size: file.size,
         mtime: file.mtime,
         mtime_subseconds: file.mtime_subseconds,
+        file_revision: file.file_revision.clone(),
         measurement: Some(loudness::Measurement {
             integrated_lufs: -10.,
             true_peak: Some(0.5),
@@ -393,6 +394,7 @@ fn explicit_alac_policy_cannot_reuse_a_strict_cached_measurement() {
             size: strict.size,
             mtime: strict.mtime,
             mtime_subseconds: strict.mtime_subseconds,
+            file_revision: strict.file_revision.clone(),
             measurement: Some(loudness::Measurement {
                 integrated_lufs: -10.,
                 true_peak: Some(0.5),
