@@ -11,8 +11,8 @@ use std::{
 /// A successful complete decode, bound to ordered membership and precise local file identities.
 #[derive(Debug)]
 pub struct MeasuredProgramme {
-    files: Vec<(PathBuf, Identity)>,
-    measurement: Option<Measurement>,
+    pub(super) files: Vec<(PathBuf, Identity)>,
+    pub(super) measurement: Option<Measurement>,
 }
 impl MeasuredProgramme {
     /// Original integrated programme LUFS/peak; silence has no invented LUFS.
@@ -41,7 +41,7 @@ impl MeasuredProgramme {
 /// Cache one programme per renderer; no persisted or cross-account measurement state.
 #[derive(Default)]
 pub struct ProgrammeCache {
-    entry: Option<Arc<MeasuredProgramme>>,
+    pub(super) entry: Option<Arc<MeasuredProgramme>>,
 }
 impl ProgrammeCache {
     /// Measure all original sources before publishing a result; reuse only matching current membership.

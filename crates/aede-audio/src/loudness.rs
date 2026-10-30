@@ -55,3 +55,6 @@ pub fn measure_readers<S, R: ProgrammeReader>(
 #[cfg(test)]
 #[path = "loudness_tests.rs"]
 mod tests;
+
+#[cfg(feature = "loudness-json")]
+mod report;
