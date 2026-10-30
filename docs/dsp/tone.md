@@ -28,4 +28,4 @@ Shelf state survives compatible natural joins, so an album boundary does not sim
 
 The animated curve shows broad shelf behavior and the reserve on a synthetic example. It is a teaching model, not a calibrated measurement of your room, headphone or the Rust filter at every frequency.
 
-Parametric EQ and portable device profiles remain [future proposals](premium.md). WAV convolution, crossfeed and true-peak protection are implemented as separate [native Phémios effects](effects.md), not CLI tone flags.
+Native Phémios now exposes a shared parametric equalizer with 1–32 selected bands (eight initially configured), independent frequency/gain/Q and per-band bypass; these advanced settings apply at the next output opening. Portable device profiles remain [future proposals](premium.md). WAV convolution, crossfeed and true-peak protection are implemented as separate [native Phémios effects](effects.md), not CLI tone flags.

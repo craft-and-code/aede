@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             ceiling_db: Some(-1.),
             crossfeed: 0.5,
             impulse: Some(Arc::new(Impulse::new(rate, 1, &taps)?)),
+            ..Default::default()
         };
         let mut pipeline = Pipeline::new(rate, &profile)?;
         let seconds = 5_u32;

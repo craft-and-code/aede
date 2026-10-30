@@ -8,6 +8,7 @@ fn profile_is_continuous_across_track_cuts_and_drains_the_convolution_tail_once(
         ceiling_db: Some(-1.),
         crossfeed: 0.5,
         impulse: Some(Arc::new(Impulse::new(48000, 1, &ir).unwrap())),
+        ..Default::default()
     };
     let input: Vec<_> = (0..6000)
         .map(|n| [(n as f32 * 0.17).sin() * 0.25, 0.])
@@ -35,6 +36,7 @@ fn empty_and_short_programmes_keep_exact_frames_with_effects_at_high_listening_c
             ceiling_db: Some(-1.),
             crossfeed: 0.5,
             impulse: Some(impulse),
+            ..Default::default()
         };
         let mut empty = Pipeline::new(rate, &profile).unwrap();
         assert!(empty.push(&[]).unwrap().is_empty());
@@ -85,4 +87,42 @@ fn empty_and_short_programmes_keep_exact_frames_with_effects_at_high_listening_c
                 .all(|v| v.is_finite() && v.abs() < 1.)
         );
     }
+}
+
+#[cfg(feature = "loudness")]
+#[test]
+fn parametric_boost_is_protected_and_does_not_add_programme_frames() {
+    use crate::equalizer::{Band, EqualizerProfile};
+    let profile = Profile {
+        ceiling_db: Some(-1.),
+        equalizer: EqualizerProfile {
+            enabled: true,
+            band_count: 1,
+            bands: vec![Band {
+                gain_db: 12.,
+                ..Default::default()
+            }],
+        },
+        ..Default::default()
+    };
+    let mut pipeline = Pipeline::new(48000, &profile).unwrap();
+    let mut output = Vec::new();
+    let input: Vec<_> = (0..48000)
+        .map(|i| {
+            let v = (std::f64::consts::TAU * 1000. * f64::from(i) / 48000.).sin() as f32 * 0.8;
+            [v, v]
+        })
+        .collect();
+    for block in input.chunks(197) {
+        output.extend_from_slice(pipeline.push(block).unwrap());
+    }
+    output.extend_from_slice(pipeline.finish().unwrap());
+    assert_eq!(output.len(), input.len());
+    assert!(pipeline.stats().unwrap().maximum_reduction_db > 10.);
+    let mut meter = ebur128::EbuR128::new(2, 48000, ebur128::Mode::TRUE_PEAK).unwrap();
+    meter.add_frames_f32(output.as_flattened()).unwrap();
+    for channel in [0, 1] {
+        assert!(meter.true_peak(channel).unwrap() <= 10f64.powf(-1. / 20.) + 1e-6);
+    }
+    assert!(profile.filter_bound(48000).unwrap() > 1.);
 }

@@ -28,6 +28,7 @@ mod peak_tail;
 pub use meter::{OutputMeter, OutputMeterError, OutputSnapshot};
 mod rate;
 pub use rate::{RateConverter, RateError};
+pub mod equalizer;
 mod tone;
 pub use tone::ToneControls;
 

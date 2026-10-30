@@ -6,7 +6,8 @@ The shared Aède DSP implements these effects, exposed in Phémios Playback Sett
 
 | Control | Behavior |
 | --- | --- |
-| Preventive gain | Uses current source peak evidence from FlacCompagnon when available, with conservative reserves for tone, impulse response and crossfeed. Missing evidence remains explicit. |
+| Parametric equalizer | 1–32 selected bands, eight neutral bands by default. Bell/shelf/high-pass/low-pass/notch, individual bypass, frequency, gain where applicable and Q. Hidden bands are retained; active frequencies must remain below output Nyquist. |
+| Preventive gain | Uses current source peak evidence from FlacCompagnon when available, with conservative reserves for tone, parametric equalization, impulse response and crossfeed. Missing evidence remains explicit. |
 | True-peak protection | Linked stereo gain, default ceiling −1 dBTP, adjustable from −24 to −0.1 dBTP. Uses 8× peak reconstruction, 5 ms preview and 100 ms release. This preview is separate from the transport ramp. |
 | WAV convolution | Local mono or independent stereo PCM/float impulse response, up to 1 MiB and 65,536 taps per channel after adaptation. Preserves its gain, leading delay and final tail; no automatic room measurement or normalization. |
 | Headphone crossfeed | Moderate filtered opposite-channel feed, adjustable from zero to full wet. Zero bypasses it exactly; this is not binaural/HRTF rendering. |

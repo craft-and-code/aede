@@ -6,7 +6,8 @@ Le DSP partagé Aède implémente ces effets, exposés dans les Réglages de lec
 
 | Réglage | Comportement |
 | --- | --- |
-| Gain préventif | Utilise les crêtes source FlacCompagnon à jour lorsqu’elles sont disponibles, avec réserves prudentes pour tonalité, réponse impulsionnelle et crossfeed. L’absence de mesure reste explicite. |
+| Égaliseur paramétrique | De 1 à 32 bandes sélectionnées, huit bandes neutres au départ. Cloche/plateau/passe-haut/passe-bas/coupe-bande, activation individuelle, fréquence, gain lorsque pertinent et Q. Les bandes masquées sont conservées ; les fréquences actives restent sous Nyquist à la sortie. |
+| Gain préventif | Utilise les crêtes source FlacCompagnon à jour lorsqu’elles sont disponibles, avec réserves prudentes pour tonalité, égalisation paramétrique, réponse impulsionnelle et crossfeed. L’absence de mesure reste explicite. |
 | Protection true peak | Gain stéréo lié, plafond −1 dBTP par défaut, réglable de −24 à −0,1 dBTP. Reconstruction des crêtes 8×, anticipation de 5 ms et relâchement de 100 ms. Cette anticipation est distincte de la rampe de commande. |
 | Convolution WAV | Impulsion locale mono ou stéréo indépendante, PCM/flottante, au plus 1 Mio et 65 536 coefficients par canal après adaptation. Gain, retard initial et fin du filtre conservés ; aucune mesure automatique de pièce ni normalisation de l’impulsion. |
 | Crossfeed casque | Apport modéré et filtré du canal opposé, de zéro à l’intensité maximale du profil modéré. Zéro le contourne exactement ; ce n’est pas une spatialisation binaurale/HRTF. |

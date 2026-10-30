@@ -1,5 +1,6 @@
 //! One captured post-mix profile; its buffers and histories persist across natural joins.
 use super::{Convolver, Crossfeed, Error, Impulse, Limiter, LimiterStats};
+use crate::equalizer::{EqualizerProfile, ParametricEqualizer};
 use std::sync::Arc;
 /// Machine-local optional PCM effects, disabled by default.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -7,6 +8,7 @@ pub struct Profile {
     pub ceiling_db: Option<f32>,
     pub crossfeed: f32,
     pub impulse: Option<Arc<Impulse>>,
+    pub equalizer: EqualizerProfile,
 }
 impl Profile {
     /// Include the final protector’s explicit verification reserve in the fixed gain.
@@ -14,15 +16,26 @@ impl Profile {
         self.ceiling_db.map_or(0., |db| db - super::RESERVE_DB)
     }
     pub fn active(&self) -> bool {
-        self.ceiling_db.is_some() || self.crossfeed != 0. || self.impulse.is_some()
+        self.ceiling_db.is_some()
+            || self.crossfeed != 0.
+            || self.impulse.is_some()
+            || self.equalizer.active()
     }
-    pub fn filter_bound(&self) -> f64 {
-        self.impulse.as_ref().map_or(1., |p| p.peak_bound()) * Crossfeed::peak_bound(self.crossfeed)
+    pub fn filter_bound(&self, rate: u32) -> Result<f64, Error> {
+        let equalizer = self
+            .equalizer
+            .peak_bound(rate)
+            .map_err(|_| Error::InvalidProfile)?;
+        Ok(self.impulse.as_ref().map_or(1., |p| p.peak_bound())
+            * Crossfeed::peak_bound(self.crossfeed)
+            * equalizer)
     }
 }
 /// Captured stereo processor outside device callbacks; finish drains all FIR and lookahead once.
 pub struct Pipeline {
     convolver: Option<Convolver>,
+    equalizer: ParametricEqualizer,
+    equalized: Vec<[f32; 2]>,
     crossfeed: Crossfeed,
     limiter: Option<Limiter>,
     output: Vec<[f32; 2]>,
@@ -39,6 +52,9 @@ impl Pipeline {
             .transpose()?;
         let tail = impulse.as_ref().map_or(0, |p| p.frames() - 1);
         Ok(Self {
+            equalizer: ParametricEqualizer::new(rate, 2, &profile.equalizer)
+                .map_err(|_| Error::InvalidProfile)?,
+            equalized: Vec::new(),
             convolver: impulse.map(Convolver::new),
             crossfeed: Crossfeed::new(rate, profile.crossfeed)?,
             limiter: profile
@@ -66,6 +82,16 @@ impl Pipeline {
         }
         super::validate(samples)?;
         self.output.clear();
+        let samples = if self.equalizer.active() {
+            self.equalized.clear();
+            self.equalized.extend_from_slice(samples);
+            self.equalizer
+                .process_interleaved(self.equalized.as_flattened_mut())
+                .map_err(|_| Error::InvalidPcm)?;
+            &self.equalized
+        } else {
+            samples
+        };
         if let Some(c) = &mut self.convolver {
             self.output.extend_from_slice(c.push(samples)?);
         } else {

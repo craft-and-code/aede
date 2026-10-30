@@ -28,4 +28,4 @@ L’état des filtres survit aux transitions naturelles compatibles pour ne pas 
 
 La courbe animée illustre les plateaux et leur réserve sur un exemple synthétique. Ce n’est pas une mesure calibrée de votre pièce/casque ni du filtre Rust à chaque fréquence.
 
-Égalisation paramétrique et profils portables restent des [propositions futures](premium.md). Convolution WAV, crossfeed et protection true peak sont implémentés comme [effets Phémios natif](effects.md), distincts des options de tonalité CLI.
+Phémios natif propose désormais un égaliseur paramétrique partagé de 1 à 32 bandes sélectionnées, huit au départ, avec fréquence/gain/Q et activation individuelle. Ces réglages avancés prennent effet à la prochaine ouverture de sortie. Les profils portables restent des [propositions futures](premium.md). Convolution WAV, crossfeed et protection true peak sont implémentés comme [effets Phémios natif](effects.md), distincts des options de tonalité CLI.

@@ -6,7 +6,6 @@ This is a product/research proposal, **not implemented Premium commands or an ap
 
 | Proposal | What it would allow | Work needed before delivery |
 | --- | --- | --- |
-| Parametric equalizer | Several bell/shelf/high-pass/low-pass filters with frequency, gain, Q and bypass. | Stable filters, safe headroom, presets and smooth changes without clicks. |
 | Per-device profiles | Separate headphone/speaker/output settings with import/export and clear active profile. | Profile validation, format/version rules and safe switching. |
 | Guided room correction | Measure and prepare a correction from several listening positions. | Microphone calibration, acoustic validation and a guided workflow; the existing FIR engine is only one component. |
 
@@ -14,7 +13,7 @@ This is a product/research proposal, **not implemented Premium commands or an ap
 
 ## Other research ideas
 
-Headphone-model EQ depends on measurement provenance, licensing and individual fit. Convolution, crossfeed, true-peak protection and native DSP crossfade are now implemented source features in [Phémios native effects](effects.md); their existence does not settle Premium entitlements or make them CLI flags.
+Headphone-model EQ depends on measurement provenance, licensing and individual fit. Parametric equalization, convolution, crossfeed, true-peak protection and native DSP crossfade are now implemented source features in [Phémios native effects](effects.md); their existence does not settle Premium entitlements or make them CLI flags.
 
 Night-mode compression could reduce loud/quiet contrast for specific listening situations. Channel balance/trims/delay/polarity and bass-management crossovers require suitable output layouts. Measurement-assisted room correction needs calibrated microphones, several positions and acoustic expertise; it is not committed for the first release.
 
