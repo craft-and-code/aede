@@ -475,6 +475,29 @@ fn complete_flaccompagnon_album_evidence_is_preferred_then_expires_as_one_progra
     assert_eq!(plans[0].unwrap().label, "FlacCompagnon album");
     assert_eq!(plans[0].unwrap().gain_db, 7.);
     assert_eq!(plans[1].unwrap().gain_db, 7.);
+    let mut unrelated = cache.clone();
+    for analysis in &mut unrelated.analyses {
+        analysis.path = "/unrelated/source.wav".into();
+    }
+    crate::conclusions::save(
+        &unrelated,
+        &crate::conclusions::conclusions_path(directory.path()),
+    )
+    .unwrap();
+    let outside = super::super::gain_plan::plan_normalization(
+        &paths,
+        true,
+        None,
+        directory.path(),
+        super::super::normalization::Mode::Album,
+    )
+    .unwrap();
+    assert_eq!(outside[0].unwrap().label, "measured album");
+    crate::conclusions::save(
+        &cache,
+        &crate::conclusions::conclusions_path(directory.path()),
+    )
+    .unwrap();
     let mut ready = super::super::gain_plan::ReadyNormalization::new(
         &paths,
         true,

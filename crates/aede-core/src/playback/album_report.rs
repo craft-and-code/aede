@@ -14,11 +14,17 @@ pub(super) fn preferred(analyses: &[FileAnalysis], files: &[ProgrammeFile]) -> O
         .iter()
         .map(|f| std::path::PathBuf::from(&f.path))
         .collect::<Vec<_>>();
+    // Producers anchor the proof on a member row. Ignore unrelated album records before
+    // JSON conversion and metadata admission, even in a large imported library.
+    let members = files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect::<std::collections::HashSet<_>>();
     let mut cache = aede_audio::loudness::ProgrammeCache::default();
     analyses
         .iter()
         .rev()
-        .filter(|a| a.source == "flaccompagnon")
+        .filter(|a| a.source == "flaccompagnon" && members.contains(a.path.as_str()))
         .find_map(|analysis| {
             let raw = analysis.source_data.as_ref()?.get("album_loudness")?;
             let value = serde_json::from_str(&raw.to_string_compact()).ok()?;

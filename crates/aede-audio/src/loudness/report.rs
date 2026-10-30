@@ -121,7 +121,7 @@ impl ProgrammeCache {
                     Some(Value::Null) => None,
                     Some(v) => match v
                         .as_f64()
-                        .filter(|n| n.is_finite() && *n > 0. && *n <= f32::MAX as f64)
+                        .filter(|n| n.is_finite() && (*n as f32) > 0. && *n <= f32::MAX as f64)
                     {
                         Some(n) => Some(n as f32),
                         None => return Ok(None),

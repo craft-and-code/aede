@@ -32,6 +32,14 @@ fn complete_reports_reuse_exact_sources_and_refuse_stale_or_partial_evidence() {
             .integrated_lufs,
         25.0
     );
+    floating["measurement"]["true_peak"] = serde_json::json!(1e-300);
+    assert!(
+        cache
+            .import_report(&paths, &floating, "decoder-v1", || Ok(()))
+            .unwrap()
+            .is_none()
+    );
+    floating["measurement"]["true_peak"] = serde_json::json!(20.0);
     floating["measurement"]["integrated_lufs"] = serde_json::json!(1e300);
     assert!(
         cache
