@@ -14,6 +14,8 @@ pub use source::{Part, SourceProcessor};
 #[cfg(feature = "profiles-json")]
 mod equalizer_json;
 #[cfg(feature = "profiles-json")]
+mod equalizer_view;
+#[cfg(feature = "profiles-json")]
 mod profile_json;
 
 #[cfg(feature = "profiles-json")]

@@ -1,0 +1,24 @@
+//! Device-free editor projection; the renderer never designs or evaluates filters.
+use super::{PlaybackProfile, equalizer_json};
+use crate::dsp::equalizer::{
+    FREQUENCY_HZ_LIMITS, FilterKind, GAIN_DB_LIMITS, MAX_BANDS, Mode, Q_LIMITS,
+};
+use serde_json::{Value, json};
+impl PlaybackProfile {
+    /// Inspect retained controls and analytical response for an explicitly stated PCM clock.
+    /// The grid contains 256 logarithmic frequencies; processing still validates the real clock.
+    pub fn equalizer_view(&self, sample_rate: u32) -> Result<Value, String> {
+        self.validate()?;
+        let equalizer = &self.effects.equalizer;
+        let response = equalizer
+            .frequency_response(sample_rate, 256)
+            .map_err(|e| e.to_string())?;
+        let channels=(0..2).map(|i|json!({"graphic_key":match equalizer.channel_settings(i).mode {crate::dsp::equalizer::Mode::Parametric=>None,crate::dsp::equalizer::Mode::Graphic10=>Some("octave"),crate::dsp::equalizer::Mode::Graphic15=>Some("two_thirds"),crate::dsp::equalizer::Mode::Graphic31=>Some("third")},"bands":equalizer.bands_for_channel(i).iter().map(equalizer_json::band_value).collect::<Vec<_>>(),"sum_db":response.channels[i].sum_db,"bands_db":response.channels[i].bands_db})).collect::<Vec<_>>();
+        Ok(
+            json!({"version":1,"equalizer":equalizer_json::value(equalizer),"modes":Mode::ALL.map(Mode::as_str),"gain_kinds":FilterKind::ALL.into_iter().filter(|k|k.has_gain()).map(FilterKind::as_str).collect::<Vec<_>>(),"kinds":FilterKind::ALL.map(FilterKind::as_str),"default_band":equalizer_json::band_value(&Default::default()),"limits":{"frequency_hz":FREQUENCY_HZ_LIMITS,"gain_db":GAIN_DB_LIMITS,"q":Q_LIMITS,"band_count":[1,MAX_BANDS]},"response":{"sample_rate":sample_rate,"frequencies_hz":response.frequencies_hz,"channels":channels}}),
+        )
+    }
+}
+#[cfg(test)]
+#[path = "equalizer_view_tests.rs"]
+mod tests;

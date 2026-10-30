@@ -58,6 +58,7 @@ fn source_conversion_and_tone_then_post_mix_effects_are_continuous_across_natura
                 gain_db: 6.,
                 ..Default::default()
             }],
+            ..Default::default()
         },
     };
     let render = |cuts: &[usize]| {

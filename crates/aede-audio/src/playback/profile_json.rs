@@ -100,8 +100,16 @@ impl PlaybackProfile {
     pub fn merge(&self, patch: &Value) -> Result<Self, String> {
         let patch = patch.as_object().ok_or("Invalid DSP settings.")?;
         let mut value = self.value();
+        value["equalizer"] = equalizer_json::value(&self.effects.equalizer);
         for (key, item) in patch {
-            value[key] = item.clone();
+            if key == "equalizer" {
+                let changes = item.as_object().ok_or("Invalid equalizer patch.")?;
+                for (field, entry) in changes {
+                    value["equalizer"][field] = entry.clone();
+                }
+            } else {
+                value[key] = item.clone();
+            }
         }
         let mut parsed = Self::parse(&value)?;
         if !patch.contains_key("impulse") {
@@ -169,7 +177,7 @@ impl PlaybackProfile {
             value["crossfeed"] = json!(self.effects.crossfeed);
         }
         if self.effects.equalizer != Default::default() {
-            value["equalizer"] = equalizer_json::value(&self.effects.equalizer);
+            value["equalizer"] = equalizer_json::legacy_value(&self.effects.equalizer);
         }
         if !self.legacy {
             value["version"] = json!(PROFILE_VERSION);
@@ -181,6 +189,9 @@ impl PlaybackProfile {
     pub fn document(&self) -> Result<Value, String> {
         self.validate()?;
         let mut value = self.value();
+        if self.effects.equalizer != Default::default() {
+            value["equalizer"] = equalizer_json::value(&self.effects.equalizer);
+        }
         value["version"] = json!(PROFILE_VERSION);
         value["processing"] = json!(if self.legacy { "legacy" } else { "shared" });
         if let Some(ir) = &self.effects.impulse {
