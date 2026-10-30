@@ -8,6 +8,8 @@ A dated album can show the artist's sourced line-up for that year. Memberships w
 
 Names match exactly after normalization first, then by substring when no exact title exists. Several matching editions are shown together; a MusicBrainz release ID narrows the result to that identity. --limit and --offset page editions, with five editions by default, in both human output and exports. CSV/JSON/M3U include every track of those selected editions; their tracks are not paged a second time. --all includes every matching edition. Continue commands open recordings, credited artists and the release group.
 
+Human album titles show `📄` when an adjacent Digital Booklet PDF is available, using the same core discovery as the server. Matching ignores filename case and accepts spaces/underscores/hyphens. It also covers artist discographies, album facets and release-group lists. New/removed booklets are reflected without rescanning; no PDF content is opened by this hint. `[PDF?]` means discovery exceeded a supported budget. JSON/CSV/M3U keep undecorated source titles.
+
 ## Syntax and arguments
 
 ```text

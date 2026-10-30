@@ -99,7 +99,7 @@ pub fn show_release_group(args: &Args) -> Res {
                 .year
                 .map(|year| year.to_string())
                 .unwrap_or_else(|| "—".into()),
-            release.title.clone(),
+            super::album_booklet_title(&catalog, release, &release.title),
             release.mbid.clone().unwrap_or_else(|| "local".into()),
             artist,
             release.track_ids.len().to_string(),

@@ -39,6 +39,7 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
         .merge(catalog_commands::routes())
         .merge(inspection::routes())
         .merge(lyrics::routes())
+        .merge(booklets::routes())
         .merge(waveform::routes())
         .merge(audio_features::routes())
         .merge(presentation::routes())

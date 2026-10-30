@@ -5,20 +5,6 @@
 //! client, available with the `fetch` feature. This module can therefore be
 //! tested against canned text without network access.
 //!
-//! # Why this service and not another
-//!
-//! Lyrics are the **composition's** copyright, and owning a FLAC grants no
-//! rights in it — they are legally a different object from the recording. Of
-//! the free sources, LRCLIB is the only one an open-source program can query
-//! without breaking an API's own terms: Genius forbids the scraping its lyrics
-//! require, and Musixmatch's free tier is non-commercial and truncated. The
-//! reasoning in full is in `docs/design/lyrics.md`.
-//!
-//! It is also the gentlest network path this program has. No key, no account, a
-//! JSON document of a few fields, and a failure that costs nothing: no lyrics
-//! is not a broken catalog, where a bad MusicBrainz match attaches the wrong
-//! record to an album.
-//!
 //! # Identify yourself
 //!
 //! This program sends the same honest `User-Agent` it sends
@@ -59,6 +45,27 @@ pub struct Words {
     /// The synced form is preferred where there is one, and this says which was
     /// taken so the run can report it rather than leave it to be discovered.
     pub synced: bool,
+}
+
+impl Words {
+    /// Read actual cues rather than trusting a provider's field name; refuse oversized text.
+    pub fn parse(text: String) -> Option<Self> {
+        if text
+            .len()
+            .saturating_add(usize::from(!text.ends_with('\n')))
+            > crate::lyrics::MAX_INPUT_BYTES
+        {
+            return None;
+        }
+        let lines = crate::lyrics::parse_complete(&text, crate::lyrics::MAX_TEXT_BYTES).ok()?;
+        if lines.is_empty() {
+            return None;
+        }
+        Some(Self {
+            synced: lines.iter().any(|line| line.at_ms.is_some()),
+            text,
+        })
+    }
 }
 
 /// The address that asks about one track.
@@ -108,13 +115,19 @@ pub fn read(value: &Json) -> Found {
     if value.field_optional_bool("instrumental") == Some(true) {
         return Found::Instrumental;
     }
-    for (field, synced) in [("syncedLyrics", true), ("plainLyrics", false)] {
-        if let Some(text) = value
-            .field_str(field)
-            .filter(|text| !crate::lyrics::parse(text).is_empty())
-        {
-            return Found::Words(Words { text, synced });
+    let mut plain = None;
+    for field in ["syncedLyrics", "plainLyrics"] {
+        if let Some(words) = value.field_str(field).and_then(Words::parse) {
+            if words.synced {
+                return Found::Words(words);
+            }
+            if plain.is_none() {
+                plain = Some(words);
+            }
         }
+    }
+    if let Some(words) = plain {
+        return Found::Words(words);
     }
     Found::Nothing
 }

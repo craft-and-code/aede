@@ -953,3 +953,19 @@ fn album_listening_title(title: &str, completed: bool) -> String {
         format!("{} {title}", ui::red("◷"))
     }
 }
+
+/// Human-only album decoration; the core owns filename matching and source boundaries.
+/// Discovery budgets remain visible as an unknown hint rather than a claim of absence.
+fn album_booklet_title(
+    catalog: &Catalog,
+    release: &aede_core::model::Release,
+    title: &str,
+) -> String {
+    match aede_core::booklets::AlbumSource::new(catalog, release)
+        .and_then(|source| source.discover())
+    {
+        Ok(documents) if !documents.is_empty() => format!("📄 {title}"),
+        Ok(_) => title.to_owned(),
+        Err(_) => format!("[PDF?] {title}"),
+    }
+}

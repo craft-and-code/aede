@@ -95,6 +95,7 @@ mod inspection;
 mod jobs;
 mod missing_cover_cache;
 pub use fetch_service_keys::FetchServiceKeys;
+mod booklets;
 mod lyrics;
 mod models;
 mod network_audio;

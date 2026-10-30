@@ -8596,3 +8596,51 @@ fn machine_versions_report_the_linked_engine_without_opening_a_catalog() {
         "unreadable catalog"
     );
 }
+
+#[test]
+fn album_pages_show_live_pdf_booklets_without_decorating_machine_titles() {
+    let sandbox = Sandbox::new("album_booklet_indicator");
+    let music = sandbox.dir.join("music");
+    std::fs::create_dir(&music).unwrap();
+    std::fs::copy(library_flac(), music.join("track.flac")).unwrap();
+    let (out, err, ok) = sandbox.run(&["scan", music.to_str().unwrap()]);
+    assert!(ok, "{out}\n{err}");
+    let catalog = aede_core::store::load(&aede_core::store::catalog_path(&sandbox.dir))
+        .unwrap()
+        .unwrap();
+    let release = &catalog.releases[0];
+    let artist = &catalog.artists[release.album_artist_id.unwrap() as usize].name;
+    let pages = [
+        vec!["albums"],
+        vec!["album", release.title.as_str()],
+        vec!["artist", artist.as_str()],
+    ];
+    std::fs::write(music.join("Cover.pdf"), b"%PDF-1.7").unwrap();
+    for args in &pages {
+        let (out, err, ok) = sandbox.run(args);
+        assert!(ok, "{err}");
+        assert!(!out.contains("📄"), "{out}");
+    }
+    let path = music.join("DIGITAL_Booklet.pdf");
+    let pdf = b"%PDF-1.7\nfixture\n%%EOF";
+    std::fs::write(&path, pdf).unwrap();
+    for args in &pages {
+        let (out, err, ok) = sandbox.run(args);
+        assert!(ok, "{err}");
+        assert!(
+            out.contains("📄"),
+            "missing booklet marker in {args:?}: {out}"
+        );
+    }
+    for format in ["--json", "--csv"] {
+        let (out, err, ok) = sandbox.run(&["albums", format]);
+        assert!(ok, "{err}");
+        assert!(!out.contains("📄"));
+        assert!(out.contains(&release.title));
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), pdf);
+    std::fs::remove_file(&path).unwrap();
+    let (out, err, ok) = sandbox.run(&["albums"]);
+    assert!(ok, "{err}");
+    assert!(!out.contains("📄"), "stale booklet marker: {out}");
+}

@@ -4,6 +4,8 @@ albums lists local releases/editions. Combine --artist, --year, --genre, --label
 
 This plural command takes no positional entity name. Use the singular/detail command to open one item rather than appending a name to the list. The displayed order is deterministic. Where pagination is offered, --offset counts skipped rows from zero, --limit must be positive and --all cannot be combined with --limit. CSV/JSON exports contain the filtered, paged result shown, not automatically the whole library. Add --all when supported for a complete export. The listing is read-only.
 
+Human album titles show `📄` when an adjacent Digital Booklet PDF is available, using the same core discovery as the server. Matching ignores filename case and accepts spaces/underscores/hyphens. It also covers artist discographies, album facets and release-group lists. New/removed booklets are reflected without rescanning; no PDF content is opened by this hint. `[PDF?]` means discovery exceeded a supported budget. JSON/CSV/M3U keep undecorated source titles.
+
 ## Syntax and arguments
 
 ```text

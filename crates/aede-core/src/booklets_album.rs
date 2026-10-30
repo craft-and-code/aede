@@ -1,0 +1,69 @@
+//! One captured album source serves terminal presence hints and authenticated PDF delivery.
+use super::*;
+use crate::model::{Catalog, Release};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Catalogue-owned folders and library boundaries, captured without filesystem access.
+/// Visibility and authentication remain the caller's responsibility.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlbumSource {
+    folders: Vec<PathBuf>,
+    roots: Vec<String>,
+    excluded: Vec<String>,
+}
+impl AlbumSource {
+    /// Include the release folder and the physical parents of its visible tracks.
+    pub fn new(catalog: &Catalog, release: &Release) -> Result<Self, Error> {
+        let mut folders = BTreeSet::new();
+        if !release.folder.is_empty() {
+            folders.insert(PathBuf::from(&release.folder));
+        }
+        for id in &release.track_ids {
+            if let Some(folder) = catalog
+                .track(*id)
+                .and_then(|track| catalog.file_of_track(track))
+                .and_then(|file| Path::new(&file.path).parent().map(Path::to_owned))
+            {
+                folders.insert(folder);
+            }
+        }
+        if folders.len() > 64 {
+            return Err(Error::TooLarge);
+        }
+        Ok(Self {
+            folders: folders.into_iter().collect(),
+            roots: catalog.roots.clone(),
+            excluded: catalog.excluded.clone(),
+        })
+    }
+    /// Discover at most 32 unique documents without opening PDF content.
+    pub fn discover(&self) -> Result<Vec<Booklet>, Error> {
+        let mut found = BTreeMap::new();
+        for folder in &self.folders {
+            let entries = match super::discover(folder, &self.roots, &self.excluded) {
+                Ok(entries) => entries,
+                Err(Error::Unavailable) => continue,
+                Err(error) => return Err(error),
+            };
+            for entry in entries {
+                found.insert(entry.id.clone(), entry);
+            }
+            if found.len() > 32 {
+                return Err(Error::TooLarge);
+            }
+        }
+        let mut found: Vec<_> = found.into_values().collect();
+        found.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        Ok(found)
+    }
+    /// Rediscover the document and retain the same bounded identity-checked reader.
+    pub fn read(&self, id: &str) -> Result<Vec<u8>, Error> {
+        let selected = self
+            .discover()?
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .ok_or(Error::Changed)?;
+        let folder = selected.path.parent().ok_or(Error::Unavailable)?;
+        super::read(folder, &self.roots, &self.excluded, id)
+    }
+}

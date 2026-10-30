@@ -7,8 +7,8 @@ use std::path::{Component, Path};
 
 use super::{Lyrics, Source, parse_complete};
 
-const MAX_INPUT_BYTES: u64 = 256 * 1024;
-const MAX_TEXT_BYTES: usize = 1024 * 1024;
+const MAX_INPUT_BYTES: u64 = super::MAX_INPUT_BYTES as u64;
+const MAX_TEXT_BYTES: usize = super::MAX_TEXT_BYTES;
 
 /// Current catalog evidence for the audio to which lyrics belong.
 ///

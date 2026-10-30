@@ -534,7 +534,11 @@ pub fn list_albums(args: &Args) -> Res {
             super::year_label(release.year),
             format!(
                 "{}{}",
-                super::album_listening_title(&release.title, completed.contains(&release.id)),
+                super::album_booklet_title(
+                    &catalog,
+                    release,
+                    &super::album_listening_title(&release.title, completed.contains(&release.id))
+                ),
                 copy_marker(&catalog, release.id)
             ),
             artist,

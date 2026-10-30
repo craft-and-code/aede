@@ -174,9 +174,10 @@ fn print_album(
 
     println!(
         "{}",
-        ui::section(&super::album_listening_title(
-            &release.title,
-            listening_completed
+        ui::section(&super::album_booklet_title(
+            catalog,
+            release,
+            &super::album_listening_title(&release.title, listening_completed)
         ))
     );
     println!("  {}", ui::bold(&artist));

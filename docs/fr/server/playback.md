@@ -226,3 +226,7 @@ Un déplacement DoP reste lié au dernier format de source annoncé au client. S
 ## Ordre ALAC facultatif
 
 La capacité `alac_layout_assumption` permet `assume_alac_layout: true` dans une demande PCM. Absent/false conserve le contrôle strict. True suppose les rôles Apple de 3 à 8 canaux seulement quand chan est absent ; une disposition déclarée invalide ou contradictoire reste refusée. Incompatible avec DoP. Chaque message `format` confirme explicitement `assume_alac_layout: true` ; le client demandeur doit refuser une absence de confirmation. Ce choix vaut pour la session, reste enregistré dans les points de reprise nommés et sépare les identités de sonie. Les anciens points de reprise restent stricts ; une valeur présente non booléenne est une erreur. Les métadonnées et l’analyse par défaut restent inchangées.
+
+## Livrets PDF des albums
+
+La capacité `album_booklets` annonce `GET /api/v1/booklets?ref=release:…` : les PDF adjacents dont le nom contient Digital Booklet, avec identifiants opaques, noms et tailles. Ajoutez `id` pour lire un PDF original. L’authentification du catalogue et sa projection parentale s’appliquent ; aucun chemin de fichier n’est exposé. Après un clic explicite, Phémios natif ouvre une copie authentifiée dans le lecteur PDF par défaut du système.

@@ -5,7 +5,7 @@ use super::*;
 use aede_core::lyrics::{self, CurrentTrack, ReadError, Source};
 use std::io::{self, Write};
 
-const MAX_INPUT_BYTES: usize = 256 * 1024;
+const MAX_INPUT_BYTES: usize = lyrics::MAX_INPUT_BYTES;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const WORKER_TIMEOUT: Duration = Duration::from_secs(10);
 

@@ -211,7 +211,10 @@ fn metadata_only_lyrics_do_not_hide_missing_or_readable_words_during_acquisition
             asked: Vec::new(),
         };
         run(&args(), &catalog, &mut transport, &[], &asked_for(&[])).unwrap();
-        assert_eq!(transport.asked.len(), 1);
+        assert_eq!(
+            transport.asked.len(),
+            if name == "clearing_response" { 1 } else { 3 }
+        );
         let sidecar = dir.join(format!("{name}.lrc"));
         if let Some(expected) = expected {
             assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), expected);
@@ -637,4 +640,65 @@ fn isolated_sacd_tracks_cannot_publish_lyrics_to_one_shared_file_sidecar() {
         "per-track lyrics need their own destination before any provider request"
     );
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn synchronized_alternatives_win_before_plain_text_is_saved() {
+    let target = Target {
+        url: lrclib::get_url("Artist", "Song", "Album", 120),
+        artist: "Artist".into(),
+        title: "Song".into(),
+        album: "Album".into(),
+        duration_secs: 120,
+        sidecar: std::path::PathBuf::new(),
+    };
+    let plain = r#"{"instrumental":false,"plainLyrics":"plain fallback","syncedLyrics":null}"#;
+    let compatible = r#"[{"artistName":"Artist","trackName":"Song","albumName":"Album","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]LRCLIB alternative"}]"#;
+    let better = r#"{"provider":"kugou","lyrics":"[00:02]Second source"}"#;
+    for (answers, expected, count) in [
+        (
+            vec![Ok(plain.into()), Ok(compatible.into())],
+            "[by:Aède via LRCLIB]\n[00:01]LRCLIB alternative",
+            2,
+        ),
+        (
+            vec![Err(Refusal::Missing), Ok("[]".into()), Ok(better.into())],
+            "[by:Aède via Better Lyrics / Kugou]\n[00:02]Second source",
+            3,
+        ),
+        (
+            vec![
+                Ok(plain.into()),
+                Ok("[]".into()),
+                Err(Refusal::Failed("HTTP 401: cache miss".into())),
+            ],
+            "plain fallback",
+            3,
+        ),
+    ] {
+        let mut transport = Canned {
+            answers,
+            asked: vec![],
+        };
+        let Found::Words(words) = lookup(&mut transport, &target, &[]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(words.text, expected);
+        assert_eq!(transport.asked.len(), count);
+        assert!(transport.asked[1].contains("/search?"));
+        if count == 3 {
+            assert!(
+                transport.asked[2].starts_with("https://api.betterlyrics.org/kugou/getLyrics?")
+            );
+        }
+    }
+    let mut transport = Canned {
+        answers: vec![Ok(plain.into()), Err(Refusal::TooManyRequests)],
+        asked: vec![],
+    };
+    assert_eq!(
+        lookup(&mut transport, &target, &[]),
+        Err(Refusal::TooManyRequests)
+    );
+    assert_eq!(transport.asked.len(), 2);
 }

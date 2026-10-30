@@ -71,6 +71,8 @@ struct Target {
     /// The track, for a line a reader can recognise.
     title: String,
     artist: String,
+    album: String,
+    duration_secs: u64,
     /// Where the `.lrc` goes: beside the audio, same name.
     sidecar: std::path::PathBuf,
 }
@@ -112,8 +114,7 @@ pub fn run(
         "  {}",
         ui::dim(
             "lyrics are the song's copyright, not the recording's: owning the \
-             file grants no rights in the words. This asks LRCLIB, which \
-             permits it, and runs only when you type --lyrics"
+             file grants no rights in the words. This asks LRCLIB and the Better Lyrics public cache, and runs only when you type --lyrics"
         )
     );
     report(&skipped);
@@ -134,7 +135,7 @@ pub fn run(
 
     let wait = targets.len() as u64 * musicbrainz::REQUEST_INTERVAL.as_millis() as u64;
     println!(
-        "  {} without words, one request each, about {}",
+        "  {} without words, up to three requests each, at least {}",
         ui::plural(targets.len(), "track"),
         ui::long_duration(wait)
     );
@@ -187,27 +188,21 @@ pub fn run(
         print!("\r  asking: {}/{}", done + 1, total);
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
-        match ask_with_backoff(transport, &target.url, backoff) {
-            Ok(answer) => match lrclib::read_checked(&answer) {
-                Ok(Found::Words(words)) => match write_beside(&target.sidecar, &words.text) {
-                    Ok(()) => {
-                        written += 1;
-                        if words.synced {
-                            timed += 1;
-                        }
+        match lookup(transport, target, backoff) {
+            Ok(Found::Words(words)) => match write_beside(&target.sidecar, &words.text) {
+                Ok(()) => {
+                    written += 1;
+                    if words.synced {
+                        timed += 1;
                     }
-                    Err(why) => {
-                        failed += 1;
-                        super::fetch::report_failed(&target.title, &why);
-                    }
-                },
-                Ok(Found::Instrumental) => instrumental += 1,
-                Ok(Found::Nothing) => none += 1,
+                }
                 Err(why) => {
                     failed += 1;
                     super::fetch::report_failed(&target.title, &why);
                 }
             },
+            Ok(Found::Instrumental) => instrumental += 1,
+            Ok(Found::Nothing) => none += 1,
             // A track the service does not know is the ordinary case, not a
             // failure: it answers 404, and a library of any size holds plenty
             // it has never seen.
@@ -309,6 +304,12 @@ fn write_beside(path: &std::path::Path, text: &str) -> Result<(), String> {
         true => text.to_string(),
         false => format!("{text}\n"),
     };
+    if lrclib::Words::parse(text.clone()).is_none() {
+        return Err(
+            "downloaded lyrics exceed the complete local reader's budget or contain no words"
+                .into(),
+        );
+    }
     match aede_core::store::write_new_atomic(path, text.as_bytes()) {
         Ok(true) => Ok(()),
         Ok(false) => Err(format!(
@@ -399,10 +400,61 @@ fn survey(
             url: lrclib::get_url(&artist, &track.title, album, duration / 1000),
             title: track.title.clone(),
             artist,
+            album: album.to_owned(),
+            duration_secs: duration / 1000,
             sidecar,
         });
     }
     (targets, skipped)
+}
+
+/// Try exact LRCLIB, its compatible timed alternatives, then Better Lyrics' anonymous cache.
+/// Rate limits stop the pass; unavailable optional caches leave a valid plain answer intact.
+fn lookup(
+    transport: &mut dyn Ask,
+    target: &Target,
+    backoff: &[std::time::Duration],
+) -> Result<Found, Refusal> {
+    use aede_core::lyrics_lookup::{Query, read_better, read_search};
+    let initial = match ask_with_backoff(transport, &target.url, backoff) {
+        Ok(value) => lrclib::read_checked(&value).map_err(Refusal::Failed)?,
+        Err(Refusal::Missing) => Found::Nothing,
+        Err(e) => return Err(e),
+    };
+    if initial == Found::Instrumental || matches!(&initial,Found::Words(words) if words.synced) {
+        return Ok(initial);
+    }
+    let query = Query {
+        artist: &target.artist,
+        title: &target.title,
+        album: &target.album,
+        duration_secs: target.duration_secs,
+    };
+    for (url, better) in [(query.search_url(), false), (query.better_url(), true)] {
+        match ask_with_backoff(transport, &url, backoff) {
+            Ok(answer) => {
+                let words = if better {
+                    read_better(&answer, &query)
+                } else {
+                    read_search(&answer, &query)
+                };
+                if let Some(mut words) = words {
+                    let provider = if better {
+                        "Better Lyrics / Kugou"
+                    } else {
+                        "LRCLIB"
+                    };
+                    words.text = format!("[by:Aède via {provider}]\n{}", words.text);
+                    if let Some(words) = lrclib::Words::parse(words.text) {
+                        return Ok(Found::Words(words));
+                    }
+                }
+            }
+            Err(e @ (Refusal::RateLimited | Refusal::TooManyRequests)) => return Err(e),
+            Err(_) => {}
+        }
+    }
+    Ok(initial)
 }
 
 /// Says what was left out and why.

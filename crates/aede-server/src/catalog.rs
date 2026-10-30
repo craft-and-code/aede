@@ -98,6 +98,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "queue_m3u",
         "grouped_m3u_exports",
         "library_m3u_files",
+        "album_booklets",
         "m3u_playback_selection",
         "parental_controls",
         "album_m3u_lookup",

@@ -243,9 +243,13 @@ fn a_sidecar_is_read_bounded_and_a_missing_one_is_no_error() {
 
     // And a file nobody should have called lyrics is not read whole.
     let huge = dir.join("huge.lrc");
-    std::fs::write(&huge, "x\n".repeat(LIMIT)).unwrap();
+    std::fs::write(&huge, "x\n".repeat(MAX_INPUT_BYTES)).unwrap();
     let lyrics = read(&huge).expect("lyrics");
-    assert!(lyrics.text().len() <= LIMIT, "{}", lyrics.text().len());
+    assert!(
+        lyrics.text().len() <= MAX_INPUT_BYTES,
+        "{}",
+        lyrics.text().len()
+    );
 
     // Lossy decoding can expand Latin-1 bytes; the sidecar still has a fixed
     // expansion budget based on the bounded disk input.
@@ -323,7 +327,7 @@ fn sidecar_errors_after_the_read_limit_do_not_hide_the_lyrics_prefix() {
             Err(std::io::Error::other("must not read past the lyrics limit"))
         }
     }
-    let prefix = "x".repeat(LIMIT);
+    let prefix = "x".repeat(MAX_INPUT_BYTES);
     let reader = std::io::Cursor::new(prefix.as_bytes()).chain(UnreadableTail);
     let text = read_text(reader).expect("the requested lyrics prefix is fully readable");
     assert_eq!(text, prefix);

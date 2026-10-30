@@ -60,28 +60,22 @@ something they wrote, and belongs to the annotation store, not to the catalog.
 Same boundary as everywhere else — read versus written — and Aède does not yet
 manage user-written corrections.
 
-**Fetching them is M1 work, and comes with a caveat that is not technical.**
-Lyrics are the _composition_ copyright, which owning a FLAC grants no rights
-in — they are legally a different object from the recording. Online retrieval therefore requires an explicit user request. Of the free sources,
-LRCLIB is the only one an open-source server can query without breaking an
-API's own terms — Genius forbids the scraping its lyrics require, and
-Musixmatch's free tier is non-commercial and truncated.
+## Explicit retrieval, with synchronized words preferred
 
-LRCLIB is also the right place to **learn the network path** before MusicBrainz:
-no key, no account, a JSON response of six fields, and a failure that costs
-nothing — no lyrics is not a broken catalog, where a bad MusicBrainz match
-attaches the wrong record to an album. It matches on artist, title, album and
-**duration**, all four of which this catalog holds exactly. Two operational
-notes for whoever writes that client: identify the program honestly in the
-`User-Agent`, and remember that the whole database is published as
-SQLite dumps, which is the polite way to fill ten thousand tracks rather than
-ten thousand requests.
+Retrieval runs only after an explicit `fetch --lyrics` request. It uses the documented [LRCLIB API](https://lrclib.net/docs), followed by the [Better Lyrics public cache](https://docs.betterlyrics.org/docs/providers); no account, key, scraping or application token is configured.
 
-So: fetching goes behind an explicit choice, from a source that permits it, and
-never on by default. That is a decision about somebody else's rights, and this
-project does not get to make it silently on a user's behalf.
+For each eligible track:
 
-### It is built, and this is the shape it took
+1. Ask LRCLIB `/get` with the complete available signature. A genuinely timed answer or an explicit instrumental result finishes the lookup.
+2. Otherwise search LRCLIB for the same performer/title. Accept timed alternatives only with those names intact, including live/remix qualifiers, and a measured duration within two seconds. Prefer the same album among compatible results.
+3. Try Better Lyrics' documented `/kugou/getLyrics` LRC projection with title, performer, album and duration. Anonymous access only covers cached records; a missing record may require authentication and remains an optional miss here. No credentials are invented or requested automatically.
+4. If neither fallback supplies actual timings, retain the original plain LRCLIB answer. If nothing was found, create no file and allow a later explicit attempt.
+
+The service field name does not establish synchronization: the shared parser must retain actual timestamped cues. Alternate answers with cues beyond the measured duration plus two seconds are refused. Timed empty clearing cues remain meaningful. Provider text is bounded to 256 KiB. Fallback sidecars carry a `[by:Aède via …]` attribution header, ignored by the normal parser.
+
+The same HTTP client, identifying User-Agent and sequential throttle serve every stage. A track requires one to three requests, before bounded retries; HTTP 429 or exhausted 503 backoff stops the pass rather than switching providers to evade it. An unavailable optional cache preserves a valid plain answer. For very large libraries, LRCLIB's published database remains preferable to repeated public requests.
+
+This improves new downloads. Existing tags and sidecars are never overwritten, including already downloaded plain words. No reading/playback action starts provider enrichment. Lyrics are a separate copyrighted work; public API availability does not change the rights in the text.
 
 ```sh
 aede fetch --lyrics                 # every track that has none
@@ -114,7 +108,7 @@ overwriting a lyrics file somebody wrote or corrected is not something this
 should be able to do by accident, which is the refusal `--covers` already makes
 about artwork.
 
-Presence uses the same parser as display. Metadata-only LRC tags do not hide a missing lyric from acquisition. LRCLIB's synced answer is preferred only when that parser retains content; otherwise readable plain lyrics are used. Metadata-only answers with neither form create no sidecar and no negative cache. Timed empty cues remain meaningful clearing instructions. This does not authorize replacing an existing local sidecar, even if that file contains only headers.
+Presence uses the same parser as display. Metadata-only LRC tags do not hide a missing lyric from acquisition. A genuinely timestamped answer is preferred, including the validated fallbacks above; otherwise readable plain lyrics are used. Metadata-only answers with neither form create no sidecar and no negative cache. Timed empty cues remain meaningful clearing instructions. This does not authorize replacing an existing local sidecar, even if that file contains only headers.
 
 **Each answer is written as a `.lrc` beside its track**, which is the file every
 player already looks for and the one the walk already picks up. It is

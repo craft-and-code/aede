@@ -332,7 +332,7 @@ fn print_albums(catalog: &Catalog, releases: &[Id], args: &Args) -> Res {
         let artist = super::album_artist_name(catalog, release);
         t.push(vec![
             super::year_label(release.year),
-            release.title.clone(),
+            super::album_booklet_title(catalog, release, &release.title),
             artist,
             release.track_ids.len().to_string(),
             text::format_duration(duration),

@@ -37,9 +37,9 @@ pub const EXTENSION: &str = "lrc";
 ///
 /// Lyrics are a page of text. A ten-megabyte `.lrc` is not a song, and reading
 /// it whole to show a track page would be paying for somebody's mistake.
-const LIMIT: usize = 256 * 1024;
-/// Text storage after repeating lines for their timestamps.
-const MIN_TEXT_BUDGET: usize = 1024 * 1024;
+pub const MAX_INPUT_BYTES: usize = 256 * 1024;
+/// Complete decoded text budget after repeating lines for their timestamps.
+pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
 /// One line, with the moment it is sung when the file says so.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,7 +120,7 @@ pub fn read(path: &Path) -> Option<Lyrics> {
         return None;
     }
     let text = read_text(file).ok()?;
-    let lines = parse_with_budget(&text, MIN_TEXT_BUDGET);
+    let lines = parse_with_budget(&text, MAX_TEXT_BYTES);
     match lines.is_empty() {
         true => None,
         false => Some(Lyrics {
@@ -133,7 +133,7 @@ pub fn read(path: &Path) -> Option<Lyrics> {
 
 fn read_text(reader: impl Read) -> std::io::Result<String> {
     let mut raw = Vec::new();
-    reader.take(LIMIT as u64).read_to_end(&mut raw)?;
+    reader.take(MAX_INPUT_BYTES as u64).read_to_end(&mut raw)?;
     Ok(String::from_utf8_lossy(&raw).into_owned())
 }
 
@@ -168,7 +168,7 @@ pub fn from_tag(origin: &str, tag: &str) -> Option<Lyrics> {
 /// bytes across the entire result. A line that cannot fit its expanded copies
 /// remains one untimed literal line, preserving its words and timestamps.
 pub fn parse(text: &str) -> Vec<Line> {
-    parse_with_budget(text, MIN_TEXT_BUDGET.max(text.len().saturating_mul(4)))
+    parse_with_budget(text, MAX_TEXT_BYTES.max(text.len().saturating_mul(4)))
 }
 
 /// A complete lyrics result would exceed the permitted UTF-8 text budget.

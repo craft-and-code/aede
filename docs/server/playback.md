@@ -244,3 +244,7 @@ The `alac_layout_assumption` capability allows `assume_alac_layout: true` on a P
 ### Native DSD listening clock
 
 The `dsd_pcm_profiles` capability allows `dsd_pcm_rate: 88200`, `176400` or `352800` on PCM starts. Omission retains 88.2 kHz. The integer selects native DSD listening conversion before output/device adaptation, independently of `sample_rate`; ordinary PCM sources keep their own decoded clock. All three retain the existing 30-kHz listening low-pass. DoP refuses the field even at the default value; null, non-integers and other clocks are errors. Each PCM `format` confirms the captured `dsd_pcm_rate`. Clients requesting a higher profile must reject absent/mismatched confirmation. Session settings, named checkpoints and DSD-specific loudness identities retain it; old checkpoints/caches default to 88.2 kHz. Ordinary PCM keeps its existing loudness/cache identity and measured preventive peak even when a higher DSD preference is captured. Named PCM checkpoints accept the same 8–384-kHz output clocks as start requests. No file or source metadata is changed.
+
+## Album PDF booklets
+
+The `album_booklets` capability announces `GET /api/v1/booklets?ref=release:…`: adjacent Digital Booklet PDFs with opaque IDs, names and sizes. Add `id` to read one original PDF. Ordinary catalog authentication and parental projection apply; responses never expose filesystem paths. Native Phémios opens an authenticated cache copy through the OS default PDF viewer after an explicit click. See [the complete contract](../design/album-booklets.md).

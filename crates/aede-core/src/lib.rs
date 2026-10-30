@@ -19,12 +19,16 @@ mod atomic_file;
 pub mod audio_features;
 pub mod audit;
 pub mod backup;
+/// Adjacent PDF booklet discovery and bounded reads.
+pub mod booklets;
 pub mod clock;
 pub mod conclusions;
 pub mod contributors;
 pub mod json;
 pub mod lrclib;
 pub mod lyrics;
+/// Strict synchronized-lyrics fallback selection, without network IO.
+pub mod lyrics_lookup;
 pub mod tags;
 pub mod text;
 

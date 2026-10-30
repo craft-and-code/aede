@@ -691,7 +691,11 @@ fn print_release_table(
         let album_artist = super::album_artist_name(catalog, release);
         t.push(vec![
             super::year_label(release.year),
-            format!("{}{}", release.title, copy_marker(catalog, release.id)),
+            format!(
+                "{}{}",
+                super::album_booklet_title(catalog, release, &release.title),
+                copy_marker(catalog, release.id)
+            ),
             album_artist,
             counted.len().to_string(),
             text::format_duration(duration),

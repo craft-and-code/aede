@@ -148,7 +148,7 @@ pub fn show(args: &Args, catalog: &Catalog, sources: &Sources, artist: &SourcedC
                     release
                         .year
                         .map_or_else(|| "—".into(), |year| year.to_string()),
-                    release.title.clone(),
+                    super::album_booklet_title(catalog, release, &release.title),
                     recordings.len().to_string(),
                     if edition_links
                         .iter()

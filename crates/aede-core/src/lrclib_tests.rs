@@ -66,7 +66,7 @@ fn metadata_only_lyrics_do_not_hide_plain_words_or_become_a_words_answer() {
             "[unrecognized] literal words",
             Words {
                 text: "[unrecognized] literal words".into(),
-                synced: true,
+                synced: false,
             },
         ),
     ] {

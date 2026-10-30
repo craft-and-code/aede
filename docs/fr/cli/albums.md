@@ -4,6 +4,8 @@ albums liste les parutions/éditions locales. Combiner --artist, --year, --genre
 
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.
 
+Les titres d’albums destinés au terminal affichent `📄` lorsqu’un PDF Digital Booklet adjacent est disponible, avec la même détection partagée que le serveur. La casse du nom est ignorée ; espaces, tirets et tirets bas sont admis. Les discographies, listes par facette et groupes d’éditions utilisent aussi cet indicateur. Un ajout ou retrait est visible sans rescanner ; cet indice n’ouvre pas le contenu du PDF. `[PDF?]` indique que la détection a dépassé un budget pris en charge. Les sorties JSON/CSV/M3U conservent les titres source sans décoration.
+
 ## Syntaxe et arguments
 
 ```text
