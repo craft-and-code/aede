@@ -1,5 +1,9 @@
 # Aède — Current state
 
+## Local AutoEq import and shared curve-point editing
+
+Aède now owns prepared parametric-text import, attributed original controls with derived edit status, and pure editor operations. The common UI exposes offline file/text preview and parameter points with shared logarithmic frequency/gain/Q rules, coalesced pointer updates, keyboard access and cancellable draft gestures. Both clients retain one canonical editor and forward generic operations. See [the contract](../design/shared-audio.md#local-autoeq-interchange-and-parameter-handles).
+
 ## Shared graphic and independent-channel equalization
 
 The common equalizer now retains 1–32 parametric slots plus 10/15/31-band graphic modes, linked or independent left/right controls and exact-coefficient response inspection. Both client source interfaces use one canonical editor and opaque complete profiles. Legacy settings patches preserve all modern state. See [equalizer contract](../design/shared-audio.md#shared-equalizer-layouts-and-response-inspection).
