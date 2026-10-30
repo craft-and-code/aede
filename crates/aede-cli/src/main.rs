@@ -530,6 +530,7 @@ const OPTIONS: &[&str] = &[
     "graph",
     "normalize",
     "dsp-profile",
+    "dsp-preset",
     "playback",
     "output-device",
     "dsd-output",
@@ -648,9 +649,10 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
     ),
     (
         "dsp-profile",
-        &["play"],
+        &["play", "presets"],
         "load a portable shared DSP profile",
     ),
+    ("dsp-preset", &["play"], "load a named shared DSP preset"),
     ("bass", &["play"], "adjust playback bass"),
     ("treble", &["play"], "adjust playback treble"),
     ("seek", &["play"], "start playback at a track position"),
@@ -725,7 +727,7 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
     (
         "yes",
         &[
-            "reset", "history", "fetch", "backup", "restore", "import", "sources",
+            "reset", "history", "fetch", "backup", "restore", "import", "sources", "presets",
         ],
         "skip the confirmation",
     ),
@@ -1075,6 +1077,7 @@ const COMMANDS: &[(&str, Option<&str>, Command)] = &[
     ("spectrum", None, commands::spectrum),
     ("playlist", None, commands::playlist),
     ("play", None, commands::play),
+    ("presets", None, commands::presets),
     ("devices", None, commands::devices),
     ("cast", None, commands::cast),
     ("reset", None, commands::reset),
@@ -1152,6 +1155,7 @@ const PRESENTATION_OPTIONS: &[&str] = &["no-color"];
 /// `--json` used to be declared globally and read by four commands, so
 /// `aede albums --json` printed the ordinary table and dropped the word.
 const JSON_COMMANDS: &[&str] = &[
+    "presets",
     "check",
     "accounts",
     "scan",

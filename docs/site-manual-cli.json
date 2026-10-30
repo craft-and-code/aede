@@ -359,6 +359,13 @@
     "group": "selection"
   },
   {
+    "slug": "cli/presets", "section": "cli",
+    "title": {"en": "presets — Shared local DSP presets", "fr": "presets — Préréglages DSP locaux partagés"},
+    "description": {"en": "Manage portable named DSP profiles shared by local applications.", "fr": "Gérer les profils DSP nommés et portables communs aux applications locales."},
+    "source": {"en": "docs/cli/presets.md", "fr": "docs/fr/cli/presets.md"},
+    "command": "presets", "group": "selection"
+  },
+  {
     "slug": "cli/reset",
     "section": "cli",
     "title": {

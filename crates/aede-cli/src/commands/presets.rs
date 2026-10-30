@@ -1,0 +1,104 @@
+//! Local renderer presets; catalogue locks/accounts never own this library.
+use super::Res;
+use crate::args::Args;
+use aede_audio::playback::PresetStore as Store;
+use aede_core::json::{self, Json};
+use std::{fs, io::Read, path::Path};
+fn bounded(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let file = fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err("Preset input must be a regular file".into());
+    }
+    let mut text = String::new();
+    file.take(aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES as u64 + 1)
+        .read_to_string(&mut text)?;
+    if text.len() > aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES {
+        return Err("Preset input is too large".into());
+    }
+    Ok(text)
+}
+/// Human CLI verbs build only the shared library operation; all rules remain in Aède presets.
+pub fn presets(args: &Args) -> Res {
+    if args.has("data") {
+        return Err("presets uses the shared local-user library, not --data".into());
+    }
+    let store = Store::shared()?;
+    let parts: Vec<_> = args.positionals.iter().map(String::as_str).collect();
+    let verb = parts.first().copied().unwrap_or("list");
+    if args.has("dsp-profile") && !matches!(verb, "save" | "replace") {
+        return Err("--dsp-profile is only valid for presets save/replace".into());
+    }
+    if args.has("yes") && !matches!(verb, "delete" | "replace") {
+        return Err("--yes is only valid for presets delete/replace".into());
+    }
+    let mut request = Json::obj();
+    let action = if verb == "copy" { "duplicate" } else { verb };
+    request.set("action", action.into());
+    match parts.as_slice() {
+        [] | ["list"] => {},
+        ["export",id] | ["profile",id] | ["delete",id] => { request.set("id",(*id).into()); },
+        ["rename",id,name] | ["copy",id,name] => { request.set("id",(*id).into()); request.set("name",(*name).into()); },
+        ["save",name] | ["replace",name] => {
+            let path=args.value("dsp-profile").ok_or("presets save/replace requires --dsp-profile FILE")?;
+            let profile=aede_audio::playback::PlaybackProfile::load(Path::new(path))?.document()?;
+            request.set(if verb == "save" { "name" } else { "id" },(*name).into()); request.set("profile",json::parse(&profile.to_string())?);
+        },
+        ["import",path] => { request.set("document",json::parse(&bounded(Path::new(path))?)?); },
+        _=>return Err("Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | export ID | profile ID".into()),
+    }
+    if matches!(verb, "delete" | "replace") && !args.has("yes") {
+        return Err("Deleting or replacing a preset requires --yes".into());
+    }
+    if matches!(
+        action,
+        "save" | "replace" | "duplicate" | "rename" | "delete" | "import"
+    ) {
+        let state = json::parse(&store.execute("{\"action\":\"list\"}")?)?;
+        request.set(
+            "revision",
+            state
+                .get("revision")
+                .ok_or("Missing library revision")?
+                .clone(),
+        );
+    }
+    let result = json::parse(&store.execute(&request.to_string_compact())?)?;
+    if matches!(verb, "export" | "profile") {
+        println!(
+            "{}",
+            result
+                .get(if verb == "export" {
+                    "document"
+                } else {
+                    "profile"
+                })
+                .ok_or("Missing preset document")?
+                .to_string_pretty()
+        );
+    } else if args.has("json") {
+        println!("{}", result.to_string_pretty());
+    } else if verb == "list" {
+        for preset in result
+            .get("presets")
+            .and_then(Json::as_arr)
+            .ok_or("Missing presets")?
+        {
+            println!(
+                "{}\t{}{}",
+                preset.field_str("id").unwrap_or_default(),
+                preset.field_str("name").unwrap_or_default(),
+                if preset.field_bool("readonly") {
+                    " (built-in)"
+                } else {
+                    ""
+                }
+            );
+        }
+    } else {
+        println!(
+            "Preset library updated (revision {}).",
+            result.field_u64("revision").ok_or("Missing revision")?
+        );
+    }
+    Ok(())
+}

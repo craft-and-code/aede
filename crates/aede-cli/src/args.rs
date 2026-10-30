@@ -144,6 +144,7 @@ const VALUED_WORD: &[&str] = &[
     "artist-ref",
     "normalize",
     "dsp-profile",
+    "dsp-preset",
     "playback",
     "output-device",
     "dsd-output",
@@ -392,15 +393,25 @@ impl Args {
         };
         let normalization = self.playback_normalization()?;
         let tone = self.playback_tone()?;
-        let profile = self.playback_value("dsp-profile")?.is_some();
+        let from_file = self.playback_value("dsp-profile")?.is_some();
+        let from_library = self.playback_value("dsp-preset")?.is_some();
+        if from_file && from_library {
+            return Err("Choose --dsp-profile or --dsp-preset".into());
+        }
+        let profile = from_file || from_library;
         if profile
             && ["normalize", "bass", "treble"]
                 .iter()
                 .any(|name| self.has(name))
         {
-            return Err(
-                "--dsp-profile cannot be combined with --normalize, --bass or --treble".into(),
-            );
+            return Err(format!(
+                "{} cannot be combined with --normalize, --bass or --treble",
+                if from_file {
+                    "--dsp-profile"
+                } else {
+                    "--dsp-preset"
+                }
+            ));
         }
         let effects = profile
             || normalization.is_some_and(|mode| mode != NormalizationMode::Off)
@@ -514,6 +525,7 @@ impl Args {
             "dsd-pcm-rate",
             "normalize",
             "dsp-profile",
+            "dsp-preset",
             "bass",
             "treble",
             "seek",

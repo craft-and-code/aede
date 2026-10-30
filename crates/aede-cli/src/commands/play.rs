@@ -97,10 +97,13 @@ pub fn play(args: &Args) -> Res {
                 .into(),
         );
     }
-    let profile = args
+    let mut profile = args
         .playback_value("dsp-profile")?
         .map(|path| aede_audio::playback::PlaybackProfile::load(std::path::Path::new(path)))
         .transpose()?;
+    if let Some(id) = args.playback_value("dsp-preset")? {
+        profile = Some(aede_audio::playback::PresetStore::shared()?.profile(id)?);
+    }
     let requested_normalization = if let Some(profile) = &profile {
         Some(match profile.normalize {
             aede_audio::playback::Normalization::Off => NormalizationMode::Off,
