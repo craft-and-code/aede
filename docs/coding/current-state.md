@@ -1,5 +1,9 @@
 # Aède — Current state
 
+## Attributed album loudness reports
+
+FlacCompagnon reports now carry a single optional complete-album proof through the shared `loudness-json` codec. Aède import/planning and preview prefer current matching evidence, revalidate all members, and use their existing shared-meter fallback when missing or stale. No App rebuild. See [evidence priority](../design/shared-audio.md#loudness-evidence-priority).
+
 ## Shared local DSP presets
 
 Aède now owns the portable named preset library and private atomic local-user storage behind `aede_audio::playback::PresetStore`. All hosts use the same directory and versioned operation: built-in read-only templates, save/replace/duplicate/rename/delete, import/export with inline IR and source attribution, and optimistic conflict refusal. The CLI adds `presets` and `play --dsp-preset ID`; the common Solid selector/controller is shared by Phémios and FlacCompagnon. No source audio, tags or analyses are modified. See [preset contract and loudness priority](../design/shared-audio.md#shared-local-preset-library). The complete source-only gate passed on 2026-10-30, including eight shared preset/patch scenarios, the real preset CLI and bilingual guide tests, feature isolation, Clippy/Rustdoc and site validation. Native client adapters passed composed cargo checks. Apps and embedded engines remain unbuilt.
