@@ -69,7 +69,17 @@ pub fn copy(args: &Args) -> Res {
         (false, false) => args.has("dry-run") || copy::names::restricts_names(&destination),
     };
 
+    let dsd_pcm_rate = args.dsd_pcm_rate()?;
+    if args.has("dsd-pcm-rate")
+        && !matches!(
+            target,
+            Some(transcode::Target::Flac | transcode::Target::Wav)
+        )
+    {
+        return Err("--dsd-pcm-rate requires --compress flac or wav".into());
+    }
     let recipe = Recipe {
+        dsd_pcm_rate,
         extras,
         restrict_names: restrict,
         convert: target,
@@ -473,7 +483,9 @@ fn pending_bytes(
                 ));
             }
             Ok(_) if !args.has("replace") => {
-                if (item.convert.is_some() || item.sacd.is_some()) && args.has("verify-existing") {
+                if (item.convert.is_some() || item.sacd.is_some() || item.image_member.is_some())
+                    && args.has("verify-existing")
+                {
                     comparisons.push(item.size);
                 }
             }
@@ -717,6 +729,81 @@ fn write_one(
         publish(temporary, replace)?;
         return Ok(copy::Wrote::Copied);
     }
+    if let Some(member) = &item.image_member {
+        copy::validate_source(&item.source)?;
+        if let (Ok(source), Ok(destination)) = (item.source.canonicalize(), target.canonicalize())
+            && source == destination
+        {
+            return Err("an image member export must not replace its physical source image".into());
+        }
+        let existing = std::fs::symlink_metadata(&target).ok();
+        if !replace
+            && !verify_existing
+            && let Some(metadata) = &existing
+        {
+            return if metadata.is_file()
+                && !metadata.file_type().is_symlink()
+                && if item.convert.is_some() {
+                    metadata.len() > 0
+                } else {
+                    metadata.len() == member.size
+                } {
+                Ok(copy::Wrote::Skipped)
+            } else {
+                Err(
+                    "existing image-member export differs; use --replace or --verify-existing"
+                        .into(),
+                )
+            };
+        }
+        let source_guard =
+            aede_core::data_image::Reader::open(&item.source, member).map_err(|e| e.to_string())?;
+        let temporary = copy::TemporaryOutput::new(&target)?;
+        if item.convert.is_some() {
+            let source =
+                aede_core::data_image::Materialized::open(&item.source, &member.path, member.size)
+                    .map_err(|e| e.to_string())?;
+            let mut staged = item.clone();
+            staged.image_member = None;
+            staged.source = source.path().to_path_buf();
+            staged.relative = PathBuf::from(
+                temporary
+                    .path()
+                    .file_name()
+                    .ok_or("invalid staged output name")?,
+            );
+            write_one(
+                &staged,
+                temporary
+                    .path()
+                    .parent()
+                    .ok_or("invalid staged output folder")?,
+                verify || verify_existing,
+                false,
+                false,
+                recipe,
+                ffmpeg,
+            )?;
+        } else {
+            copy::export_image_member(&item.source, member, temporary.path())?;
+            if verify || verify_existing {
+                transcode::verify(temporary.path(), None)?;
+            }
+        }
+        source_guard
+            .validate_source(&item.source)
+            .map_err(|e| e.to_string())?;
+        copy::validate_destination(destination, &item.relative)?;
+        if verify_existing && !replace && existing.is_some() {
+            return if copy::files_match(temporary.path(), &target)? {
+                Ok(copy::Wrote::Skipped)
+            } else {
+                Err("existing output differs from this selected image member and recipe".into())
+            };
+        }
+        publish(temporary, replace)?;
+        return Ok(copy::Wrote::Copied);
+    }
     if let Some(selection) = item.sacd {
         let existing = std::fs::symlink_metadata(&target).ok();
         if !replace
@@ -740,9 +827,14 @@ fn write_one(
             None => {
                 copy::export_sacd(&item.source, selection, temporary.path())?;
             }
-            Some(target) => {
-                copy::export_sacd_pcm(&item.source, selection, temporary.path(), target, ffmpeg)?
-            }
+            Some(target) => copy::export_sacd_pcm_with_rate(
+                &item.source,
+                selection,
+                temporary.path(),
+                target,
+                ffmpeg,
+                recipe.dsd_pcm_rate,
+            )?,
         }
         if verify || verify_existing {
             transcode::verify(temporary.path(), Some(selection.duration_ms()))?;
@@ -788,12 +880,13 @@ fn write_one(
         ffmpeg.ok_or("no encoder")?
     };
     let temporary = copy::TemporaryOutput::new(&target)?;
-    transcode::convert(
+    transcode::convert_with_dsd_rate(
         ffmpeg,
         &item.source,
         temporary.path(),
         format,
         recipe.quality,
+        recipe.dsd_pcm_rate,
     )?;
     if verify || verify_existing {
         transcode::verify(temporary.path(), source_duration(&item.source))?;
@@ -819,6 +912,9 @@ fn native_wave(item: &Item) -> Result<bool, String> {
     }
     if item.sacd.is_some() {
         return Ok(true);
+    }
+    if let Some(member) = &item.image_member {
+        return Ok(member.codec == "dsd");
     }
     copy::validate_source(&item.source)?;
     Ok(aede_core::tags::read(&item.source)

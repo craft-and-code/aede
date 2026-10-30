@@ -32,7 +32,7 @@ fn measurement_filter_keeps_analysis_band_and_rejects_decimation_images() {
 #[test]
 fn listening_filter_preserves_audio_band_and_rejects_ultrasound() {
     for rate in [352_800, 705_600] {
-        let filter = ListeningFilter::new(rate, 1);
+        let filter = ListeningFilter::at_rate(rate, 1, super::super::LISTENING_SAMPLE_RATE);
         for frequency in (0..=20_000).step_by(50) {
             let db = response_db(&filter.taps, f64::from(frequency), f64::from(rate));
             assert!(db.abs() < 0.01, "{rate} Hz, {frequency} Hz: {db} dB");

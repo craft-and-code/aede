@@ -4,7 +4,7 @@ Le son entendu inclut traitement Aède, sortie, système et périphérique. Les 
 
 ## Sortie native et secours
 
-`aede play` ordinaire utilise CPAL natif lorsqu’un format/canaux compatibles existent, sinon ffplay. Sans effets est le défaut local et privilégie la fréquence source ; DSP conserve la priorité au flottant. Bit-perfect strict utilise le backend ALSA direct distinct sous Linux glibc et exige un appareil matériel explicitement admissible ; les autres routes actuelles sont refusées. Opus et M4A peuvent demander FFmpeg en secours de décodage. Pour choisir explicitement une sortie ordinaire :
+`aede play` ordinaire utilise CPAL natif lorsqu’un format/canaux compatibles existent, sinon ffplay. Sans effets est le défaut local et privilégie la fréquence source ; DSP conserve la priorité au flottant. Bit-perfect strict utilise le backend ALSA direct distinct sous Linux glibc et exige un appareil matériel explicitement admissible ; les autres routes actuelles sont refusées. Les profils vérifiés Opus, AAC et ALAC se décodent nativement ; les replis hors de ces profils restent distincts. Voir [les formats](formats.md). Pour choisir explicitement une sortie ordinaire :
 
 ```sh
 AEDE_AUDIO_BACKEND=native aede play /chemin/vers/morceau.flac
@@ -49,3 +49,5 @@ En cas d’échec, conservez le message, vérifiez dépendances/formats/canaux e
 | Comparaison d’une capture numérique complète | Demande des échantillons identiques après rangement/élargissement documenté et un seul décalage de latence fixe, avec relevé route/formats/charge. L’acceptation de captures matérielles réelles reste à faire. |
 
 Le [protocole technique d’acceptation stricte](../../coding/bit-perfect-acceptance.md) définit référence, provenance de capture, grille d’essais et preuves conservées. Un retour logiciel valide le parcours logiciel observé ; un retour numérique matériel ne valide que sa frontière enregistrée. Ne pas utiliser corrélation analogique, ajustement de gain, rééchantillonnage, correction de dérive ou tolérance d’erreur pour transformer une différence en identité. N’accepter que les routes/réglages et formats réellement mesurés.
+
+Les [effets Phémios natif](effects.md) disposent de mesures distinctes de gain préventif et réduction true peak. Les indicateurs CLI et le garde-fou par défaut n’acquièrent pas des mesures de limiteur simplement parce qu’ils partagent le DSP. `--ramp-ms` explicite utilise la sortie native et refuse ffplay forcé, DoP et bit-perfect strict.

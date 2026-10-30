@@ -147,6 +147,7 @@ const VALUED_WORD: &[&str] = &[
     "output-device",
     "dsd-output",
     "ramp-ms",
+    "dsd-pcm-rate",
     "bass",
     "treble",
     "seek",
@@ -332,6 +333,20 @@ impl Args {
         }
     }
 
+    /// Native DSD-to-PCM clock, independent of final device resampling.
+    pub(crate) fn dsd_pcm_rate(&self) -> Result<aede_audio::dsd::ListeningRate, String> {
+        let Some(raw) = self.playback_value("dsd-pcm-rate")? else {
+            return Ok(Default::default());
+        };
+        if self.value("dsd-output") == Some("dop") || self.value("playback") == Some("bit-perfect")
+        {
+            return Err("--dsd-pcm-rate requires PCM listening or export".into());
+        }
+        let rate = raw
+            .parse::<u32>()
+            .map_err(|_| "--dsd-pcm-rate expects 88200, 176400 or 352800")?;
+        aede_audio::dsd::ListeningRate::from_hz(rate).map_err(|e| e.to_string())
+    }
     /// PCM interruption smoothing; explicit configuration requires native output.
     pub(crate) fn ramp_ms(&self) -> Result<Option<u32>, String> {
         let Some(value) = self.playback_value("ramp-ms")? else {
@@ -484,6 +499,7 @@ impl Args {
             "dsd-output",
             "assume-alac-layout",
             "ramp-ms",
+            "dsd-pcm-rate",
             "normalize",
             "bass",
             "treble",

@@ -390,7 +390,8 @@ fn print_track(catalog: &Catalog, track: &Track) {
     if let Some(isrc) = &track.isrc {
         context.push(vec!["ISRC".into(), isrc.clone()]);
     }
-    let file = catalog.file(track.file_id);
+    let file_view = catalog.file_of_track(track);
+    let file = file_view.as_deref();
     if let Some(file) = file {
         if let Some(work) = file.first_tag("grouping") {
             context.push(vec!["Work/grouping tag".into(), work.into()]);
@@ -410,7 +411,12 @@ fn print_track(catalog: &Catalog, track: &Track) {
             if let Some(selection) = track.sacd {
                 properties.duration_ms = Some(selection.duration_ms());
             }
-            properties_table(&properties, file.has_embedded_art, file.size).render()
+            properties_table(
+                &properties,
+                file.has_embedded_art,
+                catalog.image_entry(track).map_or(file.size, |e| e.size),
+            )
+            .render()
         });
     }
 
@@ -773,13 +779,22 @@ fn as_json(
         ),
     );
 
-    if let Some(file) = catalog.file(track.file_id) {
+    if let Some(file) = catalog.file_of_track(track) {
         o.set("work_tag", file.first_tag("grouping").into());
         o.set("movement_tag", file.first_tag("movement").into());
         o.set("movement_number", file.first_tag("movementnumber").into());
         o.set("movement_total", file.first_tag("movementtotal").into());
         o.set("path", file.path.clone().into());
-        o.set("size", file.size.into());
+        o.set(
+            "size",
+            catalog
+                .image_entry(track)
+                .map_or(file.size, |e| e.size)
+                .into(),
+        );
+        if let Some(member) = &track.image_member {
+            o.set("image_member", member.clone().into());
+        }
         o.set("codec", file.properties.codec.clone().into());
         o.set("container", file.properties.container.clone().into());
         o.set("sample_rate", file.properties.sample_rate.into());
@@ -796,9 +811,9 @@ fn as_json(
             "analyses",
             Json::Arr(
                 catalog
-                    .analyses_of(file)
-                    .filter(|_| track.sacd.is_none())
-                    .map(|record| analysis_json(record, file))
+                    .analyses_of(&file)
+                    .filter(|_| track.sacd.is_none() && track.image_member.is_none())
+                    .map(|record| analysis_json(record, &file))
                     .collect(),
             ),
         );

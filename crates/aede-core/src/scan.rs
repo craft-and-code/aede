@@ -208,6 +208,12 @@ pub fn scan(
 
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
+    // Revision 1 adds complete compatible Vorbis chain durations. Per-file
+    // markers retain the old value for unavailable sources until actually read.
+    const METADATA_REVISION: u32 = 1;
+    let mut metadata_revisions = previous
+        .map(|c| c.file_metadata_revisions.clone())
+        .unwrap_or_default();
     let mut fractions = BTreeMap::new();
 
     for path in &audio_files {
@@ -224,6 +230,8 @@ pub fn scan(
             (Some(old), Some(fraction))
                 if !options.force_read
                     && (old.properties.container != "sacd" || old.sacd.is_some())
+                    && (old.properties.codec != "vorbis"
+                        || metadata_revisions.get(&path_str) == Some(&METADATA_REVISION))
                     && old.size == size
                     && old.mtime == mtime
                     && previous
@@ -232,6 +240,7 @@ pub fn scan(
             {
                 fractions.insert(path_str.clone(), fraction);
                 let mut tags = RawTags {
+                    data_image: old.data_image.clone(),
                     sacd: old.sacd.clone(),
                     fields: old.tags.clone(),
                     properties: old.properties.clone(),
@@ -284,6 +293,18 @@ pub fn scan(
                     match outcome {
                         Ok((metadata, tags)) => {
                             let fraction = cache_modification_fraction(&metadata);
+                            let metadata_only = cache.get(path_str.as_str()).copied().filter(|old| {
+                                !options.force_read
+                                    && old.properties.codec == "vorbis"
+                                    && old.size == metadata.len()
+                                    && old.mtime == mtime_seconds(&metadata)
+                                    && fraction.is_some()
+                                    && previous.and_then(|c| c.file_mtime_subseconds.get(&path_str)).copied() == fraction
+                            });
+                            let integrity = metadata_only.and_then(|old| old.integrity.clone());
+                            let fingerprint = metadata_only
+                                .filter(|old| old.properties.duration_ms == tags.properties.duration_ms)
+                                .and_then(|old| old.fingerprint.clone());
                             let file = ScannedFile {
                                 path: path_str,
                                 size: metadata.len(),
@@ -291,11 +312,10 @@ pub fn scan(
                                 tags,
                                 folder_cover: cover_for(&folder_covers, &path),
                                 sidecar: sidecar_for(&sidecars, &path),
-                                // A file read again is a file that changed:
-                                // any earlier verdict is about other bytes,
-                                // and so is any earlier fingerprint.
-                                integrity: None,
-                                fingerprint: None,
+                                // Metadata-only upgrades retain unchanged-byte evidence;
+                                // a changed programme cannot retain a prefix fingerprint.
+                                integrity,
+                                fingerprint,
                             };
                             results.lock().unwrap_or_else(|e| e.into_inner()).push((file, fraction));
                         }
@@ -334,6 +354,7 @@ pub fn scan(
         .unwrap_or_else(|e| e.into_inner())
         .into_iter()
         .map(|(file, fraction)| {
+            metadata_revisions.insert(file.path.clone(), METADATA_REVISION);
             if let Some(fraction) = fraction {
                 fractions.insert(file.path.clone(), fraction);
             }
@@ -391,6 +412,15 @@ pub fn scan(
     // --- 4. Building the graph ---------------------------------------------
     let mut catalog = model::build(scanned, roots_str, now_seconds(), &options.same_artist);
     catalog.file_mtime_subseconds = fractions;
+    catalog.file_metadata_revisions = catalog
+        .files
+        .iter()
+        .filter_map(|f| {
+            metadata_revisions
+                .get(&f.path)
+                .map(|r| (f.path.clone(), *r))
+        })
+        .collect();
     let previous_paths: HashSet<&str> = previous
         .into_iter()
         .flat_map(|c| c.files.iter().map(|f| f.path.as_str()))
@@ -488,7 +518,7 @@ fn file_metadata(path: &Path, follow_symlinks: bool) -> std::io::Result<std::fs:
     Ok(metadata)
 }
 
-fn same_file_snapshot(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
+pub(crate) fn same_file_snapshot(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
     if before.len() != after.len()
         || before.modified().ok() != after.modified().ok()
         || before.created().ok() != after.created().ok()
@@ -512,6 +542,7 @@ fn cached_file(file: &model::AudioFile, folder_cover: Option<String>) -> Scanned
         size: file.size,
         mtime: file.mtime,
         tags: RawTags {
+            data_image: file.data_image.clone(),
             sacd: file.sacd.clone(),
             fields: file.tags.clone(),
             properties: file.properties.clone(),

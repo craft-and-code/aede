@@ -623,3 +623,78 @@ fn new_native_audio_sources_scan_and_reuse_without_extracting_or_modifying_audio
         "reading never extracts music"
     );
 }
+
+use crate::vorbis_test_fixtures as vorbis_chain_fixtures;
+#[test]
+fn legacy_vorbis_metadata_is_refreshed_once_even_when_image_bytes_are_unchanged() {
+    let sandbox = Sandbox::new();
+    let first = vorbis_chain_fixtures::original();
+    let second = vorbis_chain_fixtures::serial(&first, 0x76543210);
+    let path = sandbox.0.join("chain.ogg");
+    let original = [first, second].concat();
+    std::fs::write(&path, &original).unwrap();
+    let options = ScanOptions::default();
+    let (mut old, _) = scan(std::slice::from_ref(&sandbox.0), None, &options, |_| {}).unwrap();
+    assert_eq!(old.files[0].properties.duration_ms, Some(2000));
+    old.files[0].properties.duration_ms = Some(1000);
+    old.file_metadata_revisions.clear();
+    old.files[0].integrity = Some(model::IntegrityRecord {
+        verdict: crate::audit::integrity::Verdict::Intact,
+        method: "ogg-page-crc".into(),
+        checked_at: 1,
+    });
+    old.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+        data: "legacy-short-programme".into(),
+        seconds: 1,
+    });
+    let (fresh, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        Some(&old),
+        &options,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(fresh.files[0].properties.duration_ms, Some(2000));
+    assert_eq!(report.read, 1);
+    assert_eq!(fresh.files[0].integrity, old.files[0].integrity);
+    assert!(
+        fresh.files[0].fingerprint.is_none(),
+        "a newly extended programme cannot retain a prefix fingerprint"
+    );
+    let (cached, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        Some(&fresh),
+        &options,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(report.reused, 1);
+    let mut cached = crate::store::from_json(&crate::store::to_json(&cached)).unwrap();
+    cached.file_metadata_revisions.clear();
+    cached.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+        data: "complete-programme".into(),
+        seconds: 2,
+    });
+    let (refreshed, _) = scan(
+        std::slice::from_ref(&sandbox.0),
+        Some(&cached),
+        &options,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(refreshed.files[0].fingerprint, cached.files[0].fingerprint);
+    let forced = ScanOptions {
+        force_read: true,
+        ..Default::default()
+    };
+    let (forced, _) = scan(
+        std::slice::from_ref(&sandbox.0),
+        Some(&refreshed),
+        &forced,
+        |_| {},
+    )
+    .unwrap();
+    assert!(forced.files[0].fingerprint.is_none());
+    assert!(forced.files[0].integrity.is_none());
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}

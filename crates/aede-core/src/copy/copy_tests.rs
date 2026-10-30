@@ -783,6 +783,7 @@ fn serial_export_paths_follow_codec_rules_aliases_and_portable_name_limits() {
     // Compare with the engine's ordinary one-file scan/copy placement, including long suffix changes.
     file.path = format!("/music/{long}");
     let recipe = Recipe {
+        dsd_pcm_rate: Default::default(),
         extras: Extras::None,
         restrict_names: true,
         convert: Some(transcode::Target::Flac),

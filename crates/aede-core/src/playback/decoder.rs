@@ -18,7 +18,6 @@ mod flac;
 mod flac_source;
 mod integer;
 mod integer_wav;
-mod vorbis;
 
 pub use integer::IntegerFileDecoder;
 
@@ -115,12 +114,13 @@ pub struct FileDecoder {
     pending: Vec<f32>,
     pending_offset: usize,
     finished: bool,
+    // Declared after the decoder so all handles close before Windows cleanup.
+    image_source: Option<crate::data_image::Materialized>,
 }
 
 enum Source {
     Flac(flac::FlacStream),
     Native(PcmStreamDecoder),
-    Vorbis(vorbis::VorbisStream),
     Ffmpeg(FfmpegStream),
 }
 
@@ -136,33 +136,39 @@ pub struct SeekResult {
 impl FileDecoder {
     /// Open a local file and read its format without decoding the whole track.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        Self::open_with_fallback(path, true, aede_audio::decode::DecodeOptions::default())
+        Self::open_with_fallback(
+            path,
+            true,
+            aede_audio::decode::DecodeOptions::default(),
+            Default::default(),
+        )
     }
 
     /// Background analysis never launches an external decoder with uncontrolled producer work.
     pub fn open_native(path: &Path) -> Result<Self, Error> {
-        Self::open_with_fallback(path, false, aede_audio::decode::DecodeOptions::default())
+        Self::open_with_fallback(
+            path,
+            false,
+            aede_audio::decode::DecodeOptions::default(),
+            Default::default(),
+        )
     }
 
     fn open_with_fallback(
         path: &Path,
         fallback: bool,
         options: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
     ) -> Result<Self, Error> {
         // Refuse special files before the first reader can block while opening them.
         crate::copy::validate_source(path)
             .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?;
-        let (inner, sample_rate, channels) = if let Some(native) = vorbis::VorbisStream::open(path)?
-        {
-            let sample_rate = native.sample_rate;
-            let channels = native.channels;
-            (Source::Vorbis(native), sample_rate, channels)
-        } else if let Some(native) = flac::FlacStream::open(path)? {
+        let (inner, sample_rate, channels) = if let Some(native) = flac::FlacStream::open(path)? {
             let sample_rate = native.sample_rate;
             let channels = native.channels;
             (Source::Flac(native), sample_rate, channels)
         } else {
-            match PcmStreamDecoder::open_for_playback_with_options(path, options) {
+            match PcmStreamDecoder::open_for_playback_with_rate(path, options, rate) {
                 Ok(native) => {
                     let channels =
                         u16::try_from(native.channels).map_err(|_| Error::InvalidFormat)?;
@@ -214,19 +220,61 @@ impl FileDecoder {
         selection: Option<crate::sacd::Selection>,
         options: aede_audio::decode::DecodeOptions,
     ) -> Result<Self, Error> {
+        Self::open_selected_with_rate(path, selection, options, Default::default())
+    }
+    /// Open a selection at an explicit native DSD listening clock.
+    pub fn open_selected_with_rate(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+        options: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
+    ) -> Result<Self, Error> {
         let Some(selection) = selection else {
-            return Self::open_with_fallback(path, true, options);
+            return Self::open_with_fallback(path, true, options, rate);
         };
         crate::copy::validate_source(path).map_err(|e| Error::Decode(AnalysisError::Decode(e)))?;
-        let native = PcmStreamDecoder::open_sacd_selection(
+        let native = PcmStreamDecoder::open_sacd_selection_with_rate(
             path,
             selection.native(),
             aede_audio::dsd::Profile::Listening,
+            rate,
         )
         .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?;
         let rate = native.sample_rate;
         let channels = u16::try_from(native.channels).map_err(|_| Error::InvalidFormat)?;
         Self::from_parts(Source::Native(native), rate, channels)
+    }
+
+    /// Decode one ordinary encoded member without opening the image as audio.
+    pub fn open_image_member(
+        image: &Path,
+        member: &crate::data_image::Entry,
+        options: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
+    ) -> Result<Self, Error> {
+        Self::open_image_member_cancellable(image, member, options, rate, || false)
+    }
+
+    /// Stage an encoded member with cooperative cancellation before decoding.
+    pub fn open_image_member_cancellable(
+        image: &Path,
+        member: &crate::data_image::Entry,
+        options: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, Error> {
+        let source = crate::data_image::Materialized::open_cancellable(
+            image,
+            &member.path,
+            member.size,
+            cancelled,
+        )
+        .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?;
+        crate::tags::read_audio_member(source.path())
+            .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?;
+        let mut decoder = Self::open_with_fallback(source.path(), true, options, rate)?;
+        decoder.image_source = Some(source);
+        Ok(decoder)
     }
     fn from_parts(inner: Source, sample_rate: u32, channels: u16) -> Result<Self, Error> {
         if sample_rate == 0 || channels == 0 {
@@ -235,7 +283,6 @@ impl FileDecoder {
         let layout = match (channels, &inner) {
             (1, _) => ChannelLayout::MONO,
             (2, _) => ChannelLayout::STEREO,
-            (_, Source::Vorbis(native)) => native.layout,
             (_, Source::Flac(native)) => native.layout,
             (_, Source::Native(native)) => {
                 // Reuse the mask from the same protected probe as the decoded format.
@@ -259,6 +306,7 @@ impl FileDecoder {
             pending: Vec::new(),
             pending_offset: 0,
             finished: false,
+            image_source: None,
         })
     }
 
@@ -360,7 +408,6 @@ impl FileDecoder {
                 Source::Native(native) => native
                     .next_chunk()
                     .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?,
-                Source::Vorbis(native) => native.next_chunk()?,
                 Source::Ffmpeg(external) => external.next_chunk()?,
             };
             let Some(chunk) = chunk else {

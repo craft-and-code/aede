@@ -3,6 +3,7 @@
 
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,6 +99,7 @@ pub(super) fn same_file(left: &Metadata, right: &Metadata) -> bool {
 
 struct Opened {
     file: File,
+    image_member: Option<aede_core::data_image::Reader>,
     generated: Option<aede_audio::dsd::sacd_export::Reader>,
     source: TrackSource,
     _permit: Arc<OwnedSemaphorePermit>,
@@ -107,6 +109,9 @@ fn open_source(source: TrackSource, permit: OwnedSemaphorePermit) -> Result<Open
     open_export_source(source, permit, false)
 }
 fn payload_length(source: &TrackSource) -> Result<u64, ProtocolError> {
+    if let Some(member) = &source.image_member {
+        return Ok(member.size);
+    }
     match source.sacd {
         Some(selection) => aede_core::copy::sacd_size(selection, source.file.properties.channels)
             .map_err(|_| unavailable()),
@@ -118,6 +123,9 @@ fn open_export_source(
     permit: OwnedSemaphorePermit,
     selected_export: bool,
 ) -> Result<Opened, ProtocolError> {
+    if source.image_member.is_some() && source.sacd.is_some() {
+        return Err(unavailable());
+    }
     if source.sacd.is_some() && !selected_export {
         return Err(ProtocolError::new(
             70,
@@ -132,6 +140,17 @@ fn open_export_source(
         return Err(unavailable());
     }
     validate_source(&source).map_err(|_| unavailable())?;
+    let image_member = source
+        .image_member
+        .as_ref()
+        .map(|member| {
+            aede_core::data_image::Reader::from_file(
+                file.try_clone().map_err(|_| unavailable())?,
+                &member.selection(),
+            )
+            .map_err(|_| unavailable())
+        })
+        .transpose()?;
     let generated = source
         .sacd
         .map(|selection| {
@@ -151,6 +170,7 @@ fn open_export_source(
         .transpose()?;
     Ok(Opened {
         file,
+        image_member,
         generated,
         source,
         _permit: Arc::new(permit),
@@ -182,6 +202,12 @@ pub(crate) fn source_stamp(source: &TrackSource) -> String {
         "{}:{}:{:?}",
         source.file.size, source.file.mtime, source.mtime_subseconds
     );
+    if let Some(member) = &source.image_member {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        (&member.path, member.size).hash(&mut hash);
+        return format!("{physical}:image-v1:{:016x}", hash.finish());
+    }
     match source.sacd {
         Some(s) => format!(
             "{physical}:sacd-dff-v1:{}:{}:{}:{}",
@@ -292,6 +318,11 @@ pub(crate) async fn response_for(
                 "attachment; filename=\"audio.{}\"",
                 if opened.generated.is_some() {
                     "dff"
+                } else if let Some(member) = &opened.source.image_member {
+                    Path::new(&member.path)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("audio")
                 } else {
                     suffix(&opened.source.file.properties)
                 }
@@ -313,9 +344,10 @@ fn read_original(
 ) -> io::Result<()> {
     // The permit belongs to the real filesystem worker, not the HTTP waiter.
     // Dropping a timed-out response therefore cannot admit unbounded reads.
-    match &mut opened.generated {
-        Some(reader) => reader.seek(SeekFrom::Start(range.start))?,
-        None => opened.file.seek(SeekFrom::Start(range.start))?,
+    match (&mut opened.generated, &mut opened.image_member) {
+        (Some(reader), _) => reader.seek(SeekFrom::Start(range.start))?,
+        (_, Some(reader)) => reader.seek(SeekFrom::Start(range.start))?,
+        _ => opened.file.seek(SeekFrom::Start(range.start))?,
     };
     let mut remaining = range.length;
     while remaining > 0 {
@@ -325,9 +357,10 @@ fn read_original(
         let count = usize::try_from(remaining.min(CHUNK_BYTES as u64))
             .map_err(|_| io::Error::other("invalid media chunk size"))?;
         let mut bytes = vec![0; count];
-        match &mut opened.generated {
-            Some(reader) => reader.read_exact(&mut bytes)?,
-            None => opened.file.read_exact(&mut bytes)?,
+        match (&mut opened.generated, &mut opened.image_member) {
+            (Some(reader), _) => reader.read_exact(&mut bytes)?,
+            (_, Some(reader)) => reader.read_exact(&mut bytes)?,
+            _ => opened.file.read_exact(&mut bytes)?,
         };
         remaining -= count as u64;
         if remaining == 0 {

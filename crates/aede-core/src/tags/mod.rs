@@ -93,6 +93,8 @@ impl AudioProperties {
 /// Raw metadata read from a file, before any entity matching.
 #[derive(Debug, Clone, Default)]
 pub struct RawTags {
+    /// Ordinary audio members of a data image; never used for SACD.
+    pub data_image: Option<crate::data_image::Metadata>,
     /// Native per-track metadata for a physical SACD image.
     pub sacd: Option<crate::sacd::Metadata>,
     /// Normalised fields; a key may carry several values
@@ -161,6 +163,8 @@ pub enum TagError {
     UnrecognizedFormat,
     /// Inconsistent internal structure (truncated or corrupted file).
     Malformed(&'static str),
+    /// Structural failure with a diagnostic supplied by an external format reader.
+    MalformedDetail(String),
 }
 
 impl std::fmt::Display for TagError {
@@ -169,6 +173,7 @@ impl std::fmt::Display for TagError {
             TagError::Io(e) => write!(f, "input/output error: {e}"),
             TagError::UnrecognizedFormat => write!(f, "unrecognised file signature"),
             TagError::Malformed(what) => write!(f, "malformed file: {what}"),
+            TagError::MalformedDetail(what) => write!(f, "malformed file: {what}"),
         }
     }
 }
@@ -207,7 +212,23 @@ pub fn is_audio_path(path: &Path) -> bool {
 /// that are in fact FLAC.
 pub fn read(path: &Path) -> Result<RawTags, TagError> {
     let mut file = bytes::open_regular(path)?;
-    read_opened(&mut file, |_| foreign::read(path))
+    let tags = read_opened(&mut file, |_| foreign::read(path), true)?;
+    if tags.data_image.as_ref().is_some_and(|image| {
+        image
+            .entries
+            .iter()
+            .any(|e| crate::data_image::key(&path.to_string_lossy(), &e.path).len() > 16384)
+    }) {
+        return Err(TagError::Malformed(
+            "data-image track reference exceeds its budget",
+        ));
+    }
+    Ok(tags)
+}
+
+pub(crate) fn read_audio_member(path: &Path) -> Result<RawTags, TagError> {
+    let mut file = bytes::open_regular(path)?;
+    read_opened(&mut file, |_| foreign::read(path), false)
 }
 
 /// Read metadata from an already opened regular file without reopening a path.
@@ -225,12 +246,13 @@ pub fn read_from_file(file: &mut std::fs::File) -> Result<RawTags, TagError> {
         )));
     }
     file.seek(SeekFrom::Start(0))?;
-    read_opened(file, foreign::read_from_file)
+    read_opened(file, foreign::read_from_file, true)
 }
 
 fn read_opened(
     file: &mut std::fs::File,
     fallback: impl FnOnce(&mut std::fs::File) -> Result<RawTags, TagError>,
+    allow_images: bool,
 ) -> Result<RawTags, TagError> {
     let size = file.metadata()?.len();
     let magic = read_magic(file)?;
@@ -252,7 +274,31 @@ fn read_opened(
         Some(Container::Aiff) => riff::read_aiff(file, size),
         Some(Container::Mp3) => mp3::read(file, size),
         Some(Container::Matroska) => matroska::read(file),
-        None if aede_audio::dsd::sacd::has_signature(file)? => dsd::read(file),
+        None if aede_audio::dsd::sacd::has_signature(file)? => {
+            if !allow_images {
+                return Err(TagError::Malformed(
+                    "nested optical images are not audio members",
+                ));
+            }
+            dsd::read(file)
+        }
+        None if crate::data_image::has_signature(file)? => {
+            if !allow_images {
+                return Err(TagError::Malformed(
+                    "nested optical images are not audio members",
+                ));
+            }
+            let metadata = crate::data_image::inspect_from_file(file)?;
+            Ok(RawTags {
+                data_image: Some(metadata),
+                properties: AudioProperties {
+                    container: "iso".into(),
+                    codec: "data-image".into(),
+                    ..AudioProperties::default()
+                },
+                ..RawTags::default()
+            })
+        }
         None => Err(TagError::UnrecognizedFormat),
     };
 

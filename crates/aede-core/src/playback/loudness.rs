@@ -32,6 +32,8 @@ pub struct CachedTrack {
 /// A file's identity within an ordered album programme.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProgrammeFile {
+    /// Effective DSD listening clock; non-DSD sources retain the canonical 88.2-kHz policy.
+    pub dsd_pcm_rate: u32,
     /// Explicit ALAC layout policy used by this measurement.
     pub assume_alac_layout: bool,
     /// Explicit native source; the path remains a physical file path.
@@ -52,6 +54,11 @@ impl ProgrammeFile {
         let key = self
             .selection
             .map_or_else(|| self.path.clone(), |s| s.key(&self.path));
+        let key = if self.dsd_pcm_rate != 88200 {
+            format!("dsd-pcm-{}:{key}", self.dsd_pcm_rate)
+        } else {
+            key
+        };
         if self.assume_alac_layout {
             format!("alac-apple:{key}")
         } else {
@@ -106,6 +113,15 @@ pub fn identity_decoding(
     selection: Option<crate::sacd::Selection>,
     options: aede_audio::decode::DecodeOptions,
 ) -> Result<ProgrammeFile, std::io::Error> {
+    identity_with_rate(path, selection, options, Default::default())
+}
+/// Include the effective DSD profile; ordinary PCM keeps its existing measurement identity.
+pub fn identity_with_rate(
+    path: &Path,
+    selection: Option<crate::sacd::Selection>,
+    options: aede_audio::decode::DecodeOptions,
+    rate: aede_audio::dsd::ListeningRate,
+) -> Result<ProgrammeFile, std::io::Error> {
     let stored_path = path.to_str().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -128,7 +144,17 @@ pub fn identity_decoding(
                 "playback loudness source timestamp predates the epoch",
             )
         })?;
+    // A global DSD preference changes neither PCM samples nor their evidence.
+    let rate = if rate == aede_audio::dsd::ListeningRate::default()
+        || selection.is_some()
+        || native_dsd_source(path)?
+    {
+        rate
+    } else {
+        aede_audio::dsd::ListeningRate::default()
+    };
     Ok(ProgrammeFile {
+        dsd_pcm_rate: rate.hz(),
         assume_alac_layout: options.assume_alac_layout,
         selection,
         path: stored_path.to_owned(),
@@ -138,13 +164,36 @@ pub fn identity_decoding(
     })
 }
 
+// Match the native decoder's source signatures, not the pathname suffix.
+// Full structural admission still belongs to the decoder.
+fn native_dsd_source(path: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut source = std::fs::File::open(path)?;
+    if !source.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "playback loudness source must be a regular file",
+        ));
+    }
+    let mut magic = [0; 4];
+    match source.read_exact(&mut magic) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    if matches!(&magic, b"DSD " | b"FRM8") {
+        return Ok(true);
+    }
+    aede_audio::dsd::sacd::has_signature(&mut source)
+}
+
 /// Reuse an attributed analysis while its recorded size/whole-second time match.
 /// A missing true peak stays unknown so the output stage can choose its policy.
 /// A finite imported sample peak floors the playback peak estimate: incomplete
 /// interpolation tails must not justify gain above a known source sample.
 /// The attributed report itself is never changed by this conservative bound.
 pub fn from_flaccompagnon(analyses: &[FileAnalysis], file: &ProgrammeFile) -> Option<Measurement> {
-    if file.selection.is_some() || file.assume_alac_layout {
+    if file.selection.is_some() || file.assume_alac_layout || file.dsd_pcm_rate != 88200 {
         return None;
     }
     analyses.iter().rev().find_map(|analysis| {

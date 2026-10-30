@@ -4,6 +4,55 @@ use std::f64::consts::PI;
 use super::test_fixtures::{chunk, dff, dsf, signal, source};
 
 #[test]
+fn selectable_listening_clocks_decimate_original_dsd_with_exact_counts_and_common_phase() {
+    assert_eq!(ListeningRate::default().hz(), 88_200);
+    for invalid in [0, 44_100, 48_000, 88_201, 192_000, u32::MAX] {
+        assert!(ListeningRate::from_hz(invalid).is_err());
+    }
+    for source_rate in [2_822_400, 5_644_800, 11_289_600, 22_579_200] {
+        for bits in [17u64, 65_537] {
+            let bytes = dsf(
+                &[signal(source_rate, 1370., bits as usize)],
+                source_rate,
+                bits,
+                true,
+            );
+            let original = source(&bytes);
+            let baseline = decode(&bytes, Profile::Listening);
+            for rate in [88_200, 176_400, 352_800] {
+                let mut reader = Decoder::from_file_with_rate(
+                    std::fs::File::open(&original.0).unwrap(),
+                    Profile::Listening,
+                    ListeningRate::from_hz(rate).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(reader.sample_rate(), rate);
+                assert_eq!(reader.info().sample_rate, source_rate);
+                let mut samples = Vec::new();
+                while let Some(block) = reader.next_chunk(|| Ok(())).unwrap() {
+                    assert!(block.len() <= 2048);
+                    assert!(block.iter().all(|value| value.is_finite()));
+                    samples.extend(block);
+                }
+                assert_eq!(
+                    samples.len() as u64,
+                    bits.div_ceil(u64::from(source_rate / rate))
+                );
+                assert_eq!(
+                    samples
+                        .into_iter()
+                        .step_by((rate / LISTENING_SAMPLE_RATE) as usize)
+                        .collect::<Vec<_>>(),
+                    baseline,
+                    "{source_rate} bits={bits}, PCM={rate}: preserve the existing phase and low-pass"
+                );
+            }
+            assert_eq!(std::fs::read(&original.0).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
 fn high_clock_dsd256_and_512_keep_bits_duration_channels_and_filtered_audio() {
     for rate in [11_289_600, 22_579_200] {
         let count = rate as usize / 25;

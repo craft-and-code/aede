@@ -75,9 +75,34 @@ pub fn decode_selected(
     budget: Duration,
     selection: Option<crate::sacd::Selection>,
 ) -> Result<Waveform, String> {
-    let mut track = PcmTrack::open_selected(path, selection).map_err(|error| error.to_string())?;
-    let format = track.format();
+    decode_catalogue(path, budget, selection, None)
+}
+
+/// Decode one exact data-image member or native SACD selection.
+pub fn decode_catalogue(
+    path: &Path,
+    budget: Duration,
+    selection: Option<crate::sacd::Selection>,
+    member: Option<&crate::data_image::Entry>,
+) -> Result<Waveform, String> {
     let start = Instant::now();
+    if selection.is_some() && member.is_some() {
+        return Err("conflicting waveform sources".into());
+    }
+    let decoder = if let Some(member) = member {
+        super::decoder::FileDecoder::open_image_member_cancellable(
+            path,
+            member,
+            Default::default(),
+            Default::default(),
+            || start.elapsed() > budget,
+        )
+    } else {
+        super::decoder::FileDecoder::open_selected(path, selection)
+    }
+    .map_err(|error| error.to_string())?;
+    let mut track = PcmTrack::from_decoder(decoder).map_err(|error| error.to_string())?;
+    let format = track.format();
     let mut envelope = Envelope::new();
     while let Some(block) = track
         .read_block::<Infallible>(|_| Ok(()))

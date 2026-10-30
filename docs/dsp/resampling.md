@@ -12,6 +12,22 @@ aede play /path/to/96k-song.flac
 
 There is no current CLI output-rate selector. If decoded and selected rates match, Aède bypasses its converter. Otherwise its decoding thread uses stateful **bandlimited** conversion before gain/tone and final protection. The ffplay fallback receives the decoded rate; any device-rate conversion performed by ffplay/system lies outside Aède's converter diagnostics.
 
+## DSD: distinguish three clocks
+
+| Clock | What it represents |
+| --- | --- |
+| Original DSD clock | The source bit clock, for example DSD64 at 2.8224 MHz. It remains a property of the file. |
+| PCM conversion profile | 88.2 kHz by default, or explicit 176.4/352.8 kHz. All three derive directly from original DSD and retain the same 30-kHz listening filter. |
+| Output clock | The rate negotiated with the device. Further conversion may be needed; a DSD profile does not force the DAC to that rate. |
+
+```sh
+aede play /path/to/song.dsf --dsd-pcm-rate 176400
+```
+
+This choice is independent of DSP mode and does not resample ordinary PCM files: their normalization and peak evidence remain reusable. Phémios exposes it in Settings → Playback → DSD to PCM conversion for subsequently prepared tracks. The wideband analysis profile remains separate; DoP transports original DSD bits without this conversion.
+
+With the same filter, selecting more PCM frames does not restore new musical frequencies. Processing cost and final adaptation depend on the output device; a higher setting does not guarantee better sound. See [formats](formats.md) and [native controls](effects.md).
+
 ## Why filtering matters
 
 Nyquist is half the sample rate. Frequencies above the new Nyquist cannot be represented and can fold into false lower frequencies (**aliasing**). Downsampling therefore filters the high end before changing rate. Upsampling creates additional sample positions; it does not restore detail absent from the source or make a lossy recording lossless.

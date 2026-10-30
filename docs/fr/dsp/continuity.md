@@ -4,7 +4,7 @@ Une transition peut contenir un silence voulu ou de la musique continue. **Gaple
 
 ## Ce qui est implémenté
 
-Le décodeur progressif fournit des trames PCM finies et complètes sans lire toute la sélection à l’avance. Des fichiers réels vérifient les nombres de trames jouables FLAC, WAV, MP3 LAME et Vorbis natif. Il retire retard/remplissage MP3 déclarés et limites de pré-saut/fin Opus. FFmpeg facultatif décode Opus et AAC/ALAC en M4A. Limites corrompues/tronquées, réinitialisations de chaînes Vorbis détectées et fins non établies produisent une erreur, pas un nombre de trames inventé.
+Le décodeur progressif fournit des trames PCM finies et complètes sans lire toute la sélection à l’avance. Des fichiers réels vérifient les nombres de trames jouables FLAC, WAV, MP3 LAME et Vorbis natif. Il retire retard/remplissage MP3 déclarés et limites de pré-saut/fin Opus. Les profils vérifiés Opus, AAC/ALAC et les autres formats listés se décodent nativement ; un repli facultatif reste distinct de l’admission native. Voir [les formats compatibles](formats.md). Limites corrompues/tronquées, réinitialisations de chaînes Vorbis détectées et fins non établies produisent une erreur, pas un nombre de trames inventé.
 
 Les formats de sortie compatibles réutilisent le flux natif ou le processus ffplay. Une session commune conserve tonalité et conversion compatibles aux jonctions naturelles, arrondit les limites cumulatives et attribue les échantillons retardés au bon morceau/gain. La fin du convertisseur n’est vidée qu’au terme du groupe. Un test réel FLAC-vers-MP3 vérifie le PCM exactement concaténé, sans trames insérées.
 
@@ -17,6 +17,12 @@ aede play "Un Album Continu" --normalize album
 ```
 
 Sélectionnez un album catalogué avec le mélange désactivé pour conserver son ordre et sa normalisation album. La CLI utilise la file avec répétition off/one/all et mélange uniforme ou intelligent. Sur terminal Unix et console native Windows, Espace pause/reprend, `n`/Droite avance, `p`/Gauche revient ou recommence après trois secondes, `[`/`]` déplace de dix secondes, `r` change la répétition, `z` change le mélange, et `q` ou Ctrl-C arrête, sans Entrée. Une entrée redirigée désactive ces touches ; la validation sur console/périphérique Windows reste à faire. Un déplacement abandonne l’audio en attente et l’état de traitement ; les répétitions naturelles compatibles conservent la session continue. Voir [play](../cli/play.md) pour les modes, l’historique et l’explication Expert du mélange intelligent.
+
+## Rampes des commandes et réserve bornée
+
+Début/reprise/pause/arrêt natifs explicites utilisent une rampe de gain de 5 ms par défaut. `aede play "Un Album" --ramp-ms 20` choisit 20 ms ; un entier de 0 à 100 ms est accepté et zéro désactive le lissage. Phémios capture le choix à la prochaine ouverture de sortie, y compris pour les CD locaux. Les jonctions naturelles compatibles ne réarment pas la rampe. Elle est distincte du fondu enchaîné et de l’anticipation d’un limiteur ; DoP et bit-perfect strict n’appliquent pas de rampe PCM. L’option CLI explicite exige la sortie native.
+
+Phémios conserve un seuil de démarrage/reconstitution de 100 ms dans son tampon d’une demi-seconde ; une source plus courte déjà terminée peut sortir immédiatement. La CLI utilise aussi une file bornée d’une demi-seconde, sans annoncer ce même seuil. Préparer du PCM à l’avance dans un tampon borné est préférable à compter sur le chargement intégral d’un titre en RAM : la mémoire seule ne garantit pas l’ordonnancement audio.
 
 ## Frontières du matériel
 

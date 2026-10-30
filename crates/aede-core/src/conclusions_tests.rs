@@ -26,6 +26,7 @@ fn legacy_decoder_loudness_is_expired_without_erasing_attributed_reports() {
     );
     stored.loudness_programmes.push(CachedProgramme {
         files: vec![ProgrammeFile {
+            dsd_pcm_rate: 88200,
             assume_alac_layout: false,
             selection: None,
             path: "/music/float.wv".into(),
@@ -352,6 +353,7 @@ fn playback_loudness_roundtrips_and_survives_catalog_updates() {
     };
     stored.analyses.push(imported.clone());
     let file = ProgrammeFile {
+        dsd_pcm_rate: 88200,
         assume_alac_layout: false,
         selection: None,
         path: "/music/one.wav".into(),
@@ -423,6 +425,7 @@ fn playback_loudness_refuses_malformed_optional_precision_without_discarding_leg
     );
     stored.loudness_programmes.push(CachedProgramme {
         files: vec![ProgrammeFile {
+            dsd_pcm_rate: 88200,
             assume_alac_layout: false,
             selection: None,
             path: "/music/one.wav".into(),
@@ -437,6 +440,7 @@ fn playback_loudness_refuses_malformed_optional_precision_without_discarding_leg
     assert_eq!(legacy.loudness_tracks, stored.loudness_tracks);
     assert_eq!(legacy.loudness_programmes, stored.loudness_programmes);
     let current = ProgrammeFile {
+        dsd_pcm_rate: 88200,
         assume_alac_layout: false,
         mtime_subseconds: Some(123),
         ..stored.loudness_programmes[0].files[0].clone()
@@ -481,6 +485,49 @@ fn playback_loudness_refuses_malformed_optional_precision_without_discarding_leg
                 from_json(&malformed).is_err(),
                 "invalid precision must be an explicit error"
             );
+        }
+    }
+}
+
+#[test]
+fn loudness_programmes_keep_their_dsd_clock_and_legacy_caches_default_to_88200() {
+    for rate in [88200, 176400, 352800] {
+        let mut stored = Conclusions::default();
+        stored.loudness_programmes.push(CachedProgramme {
+            measurement: None,
+            files: vec![ProgrammeFile {
+                dsd_pcm_rate: rate,
+                assume_alac_layout: false,
+                selection: None,
+                path: "/music/source.dsf".into(),
+                size: 100,
+                mtime: 4,
+                mtime_subseconds: Some(1),
+            }],
+        });
+        let encoded = to_json(&stored).to_string_pretty();
+        assert_eq!(
+            from_json(&crate::json::parse(&encoded).unwrap())
+                .unwrap()
+                .loudness_programmes,
+            stored.loudness_programmes
+        );
+        if rate == 88200 {
+            let legacy = encoded.replace("\"dsd_pcm_rate\": 88200,", "");
+            assert_ne!(legacy, encoded);
+            assert_eq!(
+                from_json(&crate::json::parse(&legacy).unwrap())
+                    .unwrap()
+                    .loudness_programmes,
+                stored.loudness_programmes
+            );
+            for bad in ["null", "0", "192000", "\"176400\"", "true", "[]"] {
+                let invalid = encoded.replace(
+                    "\"dsd_pcm_rate\": 88200",
+                    &format!("\"dsd_pcm_rate\": {bad}"),
+                );
+                assert!(from_json(&crate::json::parse(&invalid).unwrap()).is_err());
+            }
         }
     }
 }

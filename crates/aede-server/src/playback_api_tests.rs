@@ -778,6 +778,7 @@ fn remote_sources_refuse_relative_paths_and_parent_traversal_before_opening() {
         let path = PathBuf::from("Cargo.toml");
         let metadata = std::fs::metadata(&path).unwrap();
         let relative = TrackSource {
+            image_member: None,
             sacd: None,
             reference: EntityRef::new(EntityKind::Track, "Cargo.toml"),
             path,
@@ -1282,4 +1283,30 @@ fn explicit_client_dsp_retains_float_headroom_and_attributed_clipping_only_peak(
         }
         server.abort();
     });
+}
+
+#[test]
+fn native_dsd_pcm_profile_is_an_explicit_supported_integer_and_never_a_dop_option() {
+    let mut input = serde_json::json!({"type":"start","track":"track:x","normalize":"off"});
+    assert_eq!(
+        Start::parse(&input.to_string()).unwrap().dsd_pcm_rate,
+        88200
+    );
+    for rate in [88200, 176400, 352800] {
+        input["dsd_pcm_rate"] = serde_json::json!(rate);
+        assert_eq!(Start::parse(&input.to_string()).unwrap().dsd_pcm_rate, rate);
+    }
+    for value in [
+        serde_json::Value::Null,
+        serde_json::json!("176400"),
+        serde_json::json!(192000),
+        serde_json::json!(176400.0),
+        serde_json::json!(-1),
+    ] {
+        input["dsd_pcm_rate"] = value;
+        assert!(Start::parse(&input.to_string()).is_err());
+    }
+    input["dsd_pcm_rate"] = serde_json::json!(88200);
+    input["dsd_output"] = serde_json::json!("dop");
+    assert!(Start::parse(&input.to_string()).is_err());
 }

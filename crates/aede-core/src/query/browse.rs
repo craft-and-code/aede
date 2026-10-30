@@ -462,7 +462,7 @@ pub(super) fn tracks(f: &Filter, context: &Context) -> Vec<Id> {
                     .into_iter()
                     .map(|(a, _)| a.id),
             );
-            if let Some(file) = c.track(*id).and_then(|t| c.file(t.file_id)) {
+            if let Some(file) = c.track(*id).and_then(|t| c.file_of_track(t)) {
                 for (key, values) in &file.tags {
                     text.push_str(&format!(" {key} {}", values.join(" ")));
                 }
@@ -561,7 +561,7 @@ fn track_selection(f: &Filter, context: &Context) -> Vec<Id> {
                             .and_then(|id| c.artist(id))
                             .is_some_and(|artist| has(&artist.name))
                 })
-                || c.file(track.file_id).is_some_and(|file| {
+                || c.file_of_track(track).is_some_and(|file| {
                     file.tags
                         .iter()
                         .any(|(key, values)| has(key) || values.iter().any(|value| has(value)))

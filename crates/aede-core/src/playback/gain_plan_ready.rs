@@ -36,12 +36,13 @@ impl LoudnessUpdate {
             .or_else(|| self.programme.as_ref().map(|item| item.files.as_slice()))
             .unwrap_or_default();
         for file in files {
-            if loudness::identity_decoding(
+            if loudness::identity_with_rate(
                 Path::new(&file.path),
                 file.selection,
                 aede_audio::decode::DecodeOptions {
                     assume_alac_layout: file.assume_alac_layout,
                 },
+                aede_audio::dsd::ListeningRate::from_hz(file.dsd_pcm_rate)?,
             )? != *file
             {
                 return Err("audio file changed before its loudness could be cached".into());
@@ -87,8 +88,11 @@ struct Capture {
 /// An album decision is frozen for the session, never changed midway through it.
 pub struct ReadyNormalization<'a> {
     paths: &'a [PathBuf],
+    preparation_started: bool,
     decoding: aede_audio::decode::DecodeOptions,
+    dsd_rate: aede_audio::dsd::ListeningRate,
     selections: Vec<Option<crate::sacd::Selection>>,
+    image_members: Vec<Option<crate::data_image::Entry>>,
     catalog: Option<&'a Catalog>,
     mode: NormalizationMode,
     cache: Conclusions,
@@ -122,8 +126,11 @@ impl<'a> ReadyNormalization<'a> {
         };
         let cache = loaded.unwrap_or_else(|| legacy_seed.as_deref().cloned().unwrap_or_default());
         Ok(Self {
+            preparation_started: false,
             decoding: aede_audio::decode::DecodeOptions::default(),
+            dsd_rate: Default::default(),
             selections: vec![None; paths.len()],
+            image_members: vec![None; paths.len()],
             paths,
             catalog,
             mode,
@@ -148,8 +155,12 @@ impl<'a> ReadyNormalization<'a> {
         selections: &[Option<crate::sacd::Selection>],
     ) -> Result<Self, Box<dyn Error>> {
         if selections.len() != self.paths.len()
-            || self.prepared.iter().any(|v| *v)
+            || self.preparation_started
             || self.capture.is_some()
+            || selections
+                .iter()
+                .zip(&self.image_members)
+                .any(|(s, m)| s.is_some() && m.is_some())
         {
             return Err("invalid playback source selections".into());
         }
@@ -162,11 +173,26 @@ impl<'a> ReadyNormalization<'a> {
         mut self,
         options: aede_audio::decode::DecodeOptions,
     ) -> Result<Self, Box<dyn Error>> {
-        if self.prepared.iter().any(|v| *v) || self.capture.is_some() {
+        if self.preparation_started || self.capture.is_some() {
             return Err("decoding policy must be selected before preparation".into());
         }
         self.decoding = options;
         Ok(self)
+    }
+    /// Select the DSD listening clock before any gain or capture is prepared.
+    pub fn with_dsd_rate(
+        mut self,
+        rate: aede_audio::dsd::ListeningRate,
+    ) -> Result<Self, Box<dyn Error>> {
+        if self.preparation_started || self.capture.is_some() {
+            return Err("DSD profile must precede gain preparation".into());
+        }
+        self.dsd_rate = rate;
+        Ok(self)
+    }
+    /// Captured native DSD listening clock.
+    pub fn dsd_rate(&self) -> aede_audio::dsd::ListeningRate {
+        self.dsd_rate
     }
     /// The immutable native decoder policy for this session.
     pub fn decode_options(&self) -> aede_audio::decode::DecodeOptions {
@@ -175,6 +201,34 @@ impl<'a> ReadyNormalization<'a> {
     /// Return the native source coordinates for a queue occurrence.
     pub fn source_selection(&self, index: usize) -> Option<crate::sacd::Selection> {
         self.selections.get(index).copied().flatten()
+    }
+
+    /// Capture each image member's own tags before any gain is prepared.
+    pub fn with_image_members(
+        mut self,
+        members: &[Option<crate::data_image::Entry>],
+    ) -> Result<Self, Box<dyn Error>> {
+        if members.len() != self.paths.len()
+            || self.preparation_started
+            || self.capture.is_some()
+            || members
+                .iter()
+                .zip(&self.selections)
+                .any(|(m, s)| m.is_some() && s.is_some())
+        {
+            return Err("invalid data-image playback selections".into());
+        }
+        self.image_members = members.to_vec();
+        for group in &mut self.groups {
+            group.retain(|index| members[*index].is_none());
+        }
+        self.groups.retain(|group| !group.is_empty());
+        Ok(self)
+    }
+
+    /// Exact encoded member for this occurrence, independent of the host path.
+    pub fn source_member(&self, index: usize) -> Option<&crate::data_image::Entry> {
+        self.image_members.get(index).and_then(Option::as_ref)
     }
 
     /// Reuse known gains without measuring or publishing new source loudness.
@@ -198,6 +252,7 @@ impl<'a> ReadyNormalization<'a> {
             .paths
             .get(index)
             .ok_or("playback track index is out of range")?;
+        self.preparation_started = true;
         if self
             .capture
             .as_ref()
@@ -207,6 +262,33 @@ impl<'a> ReadyNormalization<'a> {
         }
         if self.mode == NormalizationMode::Off {
             return Ok(None);
+        }
+        if let Some(member) = self.source_member(index) {
+            if let Some(catalog) = self.catalog
+                && let Some(file) = catalog
+                    .files
+                    .iter()
+                    .find(|file| Path::new(&file.path) == path)
+            {
+                let metadata = std::fs::metadata(path)?;
+                let identity = crate::user::PlaybackSource {
+                    size: file.size,
+                    mtime: file.mtime,
+                    mtime_ns: catalog.file_mtime_subseconds.get(&file.path).copied(),
+                };
+                if !identity.matches_metadata(&metadata) {
+                    return Err("image changed before member normalization; scan again".into());
+                }
+            }
+            // Whole-image analyses and measurements cannot describe a member.
+            // Reuse only this encoded file's own ReplayGain/R128 tags.
+            let gain = normalization::select_raw(
+                &member.tags,
+                self.mode,
+                normalization::DEFAULT_TARGET_LUFS,
+            )?;
+            self.capture = None;
+            return Ok(gain.map(metadata_plan));
         }
         if self.mode == NormalizationMode::Album {
             if !self.prepared[index] {
@@ -221,10 +303,11 @@ impl<'a> ReadyNormalization<'a> {
                 let files = indices
                     .iter()
                     .map(|&index| {
-                        loudness::identity_decoding(
+                        loudness::identity_with_rate(
                             &self.paths[index],
                             self.source_selection(index),
                             self.decoding,
+                            self.dsd_rate,
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -239,7 +322,12 @@ impl<'a> ReadyNormalization<'a> {
             }
             return Ok(self.plans[index]);
         }
-        let file = loudness::identity_decoding(path, self.source_selection(index), self.decoding)?;
+        let file = loudness::identity_with_rate(
+            path,
+            self.source_selection(index),
+            self.decoding,
+            self.dsd_rate,
+        )?;
         let raw = tags::read(path)?;
         let metadata =
             normalization::select_raw(&raw, self.mode, normalization::DEFAULT_TARGET_LUFS)?;
@@ -288,10 +376,11 @@ impl<'a> ReadyNormalization<'a> {
         let files = indices
             .iter()
             .map(|&index| {
-                loudness::identity_decoding(
+                loudness::identity_with_rate(
                     &self.paths[index],
                     self.source_selection(index),
                     self.decoding,
+                    self.dsd_rate,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -385,12 +474,13 @@ impl<'a> ReadyNormalization<'a> {
             return Ok(None);
         }
         let file = &capture.files[capture.next];
-        if loudness::identity_decoding(
+        if loudness::identity_with_rate(
             Path::new(&file.path),
             file.selection,
             aede_audio::decode::DecodeOptions {
                 assume_alac_layout: file.assume_alac_layout,
             },
+            aede_audio::dsd::ListeningRate::from_hz(file.dsd_pcm_rate)?,
         )? != *file
         {
             return Err("audio file changed while its loudness was measured".into());

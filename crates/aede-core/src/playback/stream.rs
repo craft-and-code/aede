@@ -99,7 +99,7 @@ impl PcmTrack {
         Self::from_decoder(FileDecoder::open_native(path)?)
     }
 
-    fn from_decoder(decoder: FileDecoder) -> Result<Self, decoder::Error> {
+    pub(super) fn from_decoder(decoder: FileDecoder) -> Result<Self, decoder::Error> {
         let format = PcmStreamFormat::with_layout(decoder.sample_rate(), decoder.channel_layout())
             .map_err(|_| decoder::Error::InvalidFormat)?;
         let sample_capacity = BLOCK_FRAMES * usize::from(format.channels());
@@ -141,9 +141,47 @@ impl PcmTrack {
         selection: Option<crate::sacd::Selection>,
         options: aede_audio::decode::DecodeOptions,
     ) -> Result<Self, Box<dyn Error>> {
-        let mut track = Self::from_decoder(FileDecoder::open_selected_with_options(
-            path, selection, options,
-        )?)?;
+        Self::open_selected_stereo_with_rate(path, selection, options, Default::default())
+    }
+    /// Select native DSD PCM without changing the decoded source clock of PCM files.
+    pub fn open_selected_stereo_with_rate(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+        options: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::open_catalogue_stereo(path, selection, None, options, rate)
+    }
+
+    /// Open an exact catalogue source before downmix, resampling and DSP.
+    pub fn open_catalogue_stereo(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+        member: Option<&crate::data_image::Entry>,
+        options: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::open_catalogue_stereo_cancellable(path, selection, member, options, rate, || false)
+    }
+
+    /// Cancel staging a data-image member between bounded encoded chunks.
+    pub fn open_catalogue_stereo_cancellable(
+        path: &Path,
+        selection: Option<crate::sacd::Selection>,
+        member: Option<&crate::data_image::Entry>,
+        options: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, Box<dyn Error>> {
+        if selection.is_some() && member.is_some() {
+            return Err("conflicting image source selections".into());
+        }
+        let decoder = if let Some(member) = member {
+            FileDecoder::open_image_member_cancellable(path, member, options, rate, cancelled)?
+        } else {
+            FileDecoder::open_selected_with_rate(path, selection, options, rate)?
+        };
+        let mut track = Self::from_decoder(decoder)?;
         if track.format.channels() > 2 {
             let downmix = StereoDownmixer::new(track.format.layout())?;
             track.format = PcmStreamFormat::new(track.format.sample_rate(), 2)?;

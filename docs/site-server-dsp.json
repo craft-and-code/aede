@@ -242,6 +242,22 @@
     "explainer": "pipeline"
   },
   {
+    "slug": "dsp/formats",
+    "section": "dsp",
+    "title": {
+      "en": "Compatible audio formats",
+      "fr": "Formats audio compatibles"
+    },
+    "description": {
+      "en": "Native codecs, precision, channels, DSD/DST, SACD track copies and output boundaries.",
+      "fr": "Codecs natifs, précision, canaux, DSD/DST, copies de pistes SACD et limites de sortie."
+    },
+    "source": {
+      "en": "docs/dsp/formats.md",
+      "fr": "docs/fr/dsp/formats.md"
+    }
+  },
+  {
     "slug": "dsp/normalization",
     "section": "dsp",
     "title": {
@@ -300,8 +316,8 @@
       "fr": "Marge et protection finale"
     },
     "description": {
-      "en": "Distinguish static peak caps, tone reserves, hard clipping and a future limiter.",
-      "fr": "Distinguer plafond statique, réserve de tonalité, protection dure et limiteur futur."
+      "en": "Distinguish static reserves, the CLI sample guard and optional native true-peak protection.",
+      "fr": "Distinguer réserves statiques, garde CLI et protection true peak native optionnelle."
     },
     "source": {
       "en": "docs/dsp/headroom.md",
@@ -412,6 +428,22 @@
     "explainer": "pipeline"
   },
   {
+    "slug": "dsp/effects",
+    "section": "dsp",
+    "title": {
+      "en": "Native effects and PCM ramps",
+      "fr": "Effets natifs et rampes PCM"
+    },
+    "description": {
+      "en": "Phémios true-peak protection, convolution, crossfeed, crossfade and independent command ramps.",
+      "fr": "Protection true peak, convolution, crossfeed, fondu Phémios et rampes des commandes indépendantes."
+    },
+    "source": {
+      "en": "docs/dsp/effects.md",
+      "fr": "docs/fr/dsp/effects.md"
+    }
+  },
+  {
     "slug": "dsp/premium",
     "section": "dsp",
     "title": {
@@ -419,8 +451,8 @@
       "fr": "Futur DSP Premium"
     },
     "description": {
-      "en": "Parametric EQ, profiles, convolution and other research, explicitly separate from current features.",
-      "fr": "Égaliseur paramétrique, profils, convolution et recherche distincts des fonctions actuelles."
+      "en": "Parametric EQ, portable profiles and guided room correction, separate from implemented native effects.",
+      "fr": "Égaliseur paramétrique, profils portables et correction de pièce guidée, distincts des effets natifs implémentés."
     },
     "source": {
       "en": "docs/dsp/premium.md",

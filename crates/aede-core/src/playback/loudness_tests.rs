@@ -151,6 +151,7 @@ fn loudness_accepts_real_pcm16_silence_at_18_hz_and_conventional_rates() {
 #[test]
 fn imported_loudness_requires_current_bytes_and_attributed_success() {
     let file = ProgrammeFile {
+        dsd_pcm_rate: 88200,
         assume_alac_layout: false,
         selection: None,
         path: "/music/a.flac".into(),
@@ -192,6 +193,7 @@ fn imported_loudness_requires_current_bytes_and_attributed_success() {
 #[test]
 fn imported_legacy_wavpack_float_loudness_does_not_supply_fresh_gain() {
     let file = ProgrammeFile {
+        dsd_pcm_rate: 88200,
         assume_alac_layout: false,
         selection: None,
         path: "/music/float.wv".into(),
@@ -306,6 +308,7 @@ fn imported_alac_without_known_channels_cannot_bypass_decoder_provenance() {
 #[test]
 fn imported_true_peak_cannot_justify_gain_above_a_known_sample_peak() {
     let file = ProgrammeFile {
+        dsd_pcm_rate: 88200,
         assume_alac_layout: false,
         selection: None,
         path: "/music/last-frame.flac".into(),
@@ -365,4 +368,45 @@ fn album_loudness_is_gated_as_a_programme_even_across_sample_rates() {
     );
     assert!(album.true_peak.unwrap() >= first.true_peak.unwrap() * 0.99);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn dsd_measurement_profiles_follow_source_signatures_instead_of_file_extensions() {
+    let directory = crate::store_lock::test_support::Directory::new("dsd_identity_signatures");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures");
+    for (index, name) in [
+        "tone.dsf",
+        "tone.dff",
+        "sacd/raw-stereo.iso",
+        "sacd/dst-stereo.iso",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = directory.path().join(format!("source-{index}.flac"));
+        std::fs::copy(fixtures.join(name), &path).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let mut keys = std::collections::HashSet::new();
+        for hz in [88200, 176400, 352800] {
+            let rate = aede_audio::dsd::ListeningRate::from_hz(hz).unwrap();
+            let file = identity_with_rate(&path, None, Default::default(), rate).unwrap();
+            assert_eq!(file.dsd_pcm_rate, hz);
+            assert!(keys.insert(file.key()));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    let ordinary = directory.path().join("ordinary.dsf");
+    wave(&ordinary, 48000, 0.1);
+    let original = std::fs::read(&ordinary).unwrap();
+    assert_eq!(
+        identity(&ordinary).unwrap(),
+        identity_with_rate(
+            &ordinary,
+            None,
+            Default::default(),
+            aede_audio::dsd::ListeningRate::Hz352800
+        )
+        .unwrap()
+    );
+    assert_eq!(std::fs::read(ordinary).unwrap(), original);
 }

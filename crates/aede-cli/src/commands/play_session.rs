@@ -732,13 +732,22 @@ fn play_selection_with<O: SessionOutput>(
     let mut durations = std::collections::HashMap::new();
     // Labels are stable within this invocation; one scan avoids catalog-sized
     // searches during every repeat and speculative source preparation.
-    let labels = playing_labels_selected(
+    let mut labels = playing_labels_selected(
         paths,
         &(0..paths.len())
             .map(|index| normalization.source_selection(index))
             .collect::<Vec<_>>(),
         catalog,
     );
+    for (index, label) in labels.iter_mut().enumerate() {
+        if let Some(member) = normalization.source_member(index) {
+            *label = member
+                .tags
+                .first("title")
+                .map(str::to_owned)
+                .unwrap_or_else(|| aede_core::text::file_name(&member.path).to_owned());
+        }
+    }
     // Index catalog evidence once, restricted to this selection. Repeated
     // occurrences must not rescan the whole catalog to read their lyrics.
     let lyric_files = if options.lyrics {
@@ -818,11 +827,13 @@ fn play_selection_with<O: SessionOutput>(
                     } else {
                         normalization.prepare(index)?
                     };
-                    let track = SourceTrack::open_selected(
+                    let track = SourceTrack::open_catalogue(
                         path,
                         exact,
                         normalization.source_selection(index),
+                        normalization.source_member(index),
                         normalization.decode_options(),
+                        normalization.dsd_rate(),
                     )?;
                     Ok((gain, track))
                 })();
@@ -1001,11 +1012,22 @@ fn play_selection_with<O: SessionOutput>(
                 records.begin(token, index, path, format, &playback_clock)?;
                 if let Some(record) = records.pending.get_mut(&token) {
                     record.selection = normalization.source_selection(index);
+                    if let Some(member) = normalization.source_member(index) {
+                        record.path = PathBuf::from(aede_core::data_image::key(
+                            path.to_str().ok_or("image path is not UTF-8")?,
+                            &member.path,
+                        ));
+                    }
                 }
                 if let Some(timeline) = &mut playback_clock.timeline {
                     let duration_ms = normalization
                         .source_selection(index)
                         .map(|s| s.duration_ms())
+                        .or_else(|| {
+                            normalization
+                                .source_member(index)
+                                .and_then(|m| m.tags.properties.duration_ms)
+                        })
                         .or_else(|| {
                             *durations
                                 .entry(index)

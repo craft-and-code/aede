@@ -12,6 +12,7 @@ use crate::args::{PlaybackOptions, PlaybackShuffle};
 pub(super) struct PlaybackOrder {
     queue: Queue,
     selections: Vec<Option<aede_core::sacd::Selection>>,
+    image_members: Vec<Option<String>>,
     mode: PlaybackShuffle,
     revision: u64,
     seed: u64,
@@ -30,13 +31,30 @@ impl PlaybackOrder {
         Self::new_selected(paths, &vec![None; paths.len()], catalog, options)
     }
 
+    #[cfg(test)]
     pub(super) fn new_selected(
         paths: &[PathBuf],
         selections: &[Option<aede_core::sacd::Selection>],
         catalog: Option<&Catalog>,
         options: &PlaybackOptions,
     ) -> Result<Self, Box<dyn Error>> {
-        if paths.len() != selections.len() {
+        Self::new_sources(
+            paths,
+            selections,
+            &vec![None; paths.len()],
+            catalog,
+            options,
+        )
+    }
+
+    pub(super) fn new_sources(
+        paths: &[PathBuf],
+        selections: &[Option<aede_core::sacd::Selection>],
+        members: &[Option<aede_core::data_image::Entry>],
+        catalog: Option<&Catalog>,
+        options: &PlaybackOptions,
+    ) -> Result<Self, Box<dyn Error>> {
+        if paths.len() != selections.len() || paths.len() != members.len() {
             return Err("invalid playback source selections".into());
         }
         // These IDs identify occurrences in this path selection, rather than
@@ -48,6 +66,10 @@ impl PlaybackOrder {
         let mut order = Self {
             queue: Queue::new(entries, None),
             selections: selections.to_vec(),
+            image_members: members
+                .iter()
+                .map(|m| m.as_ref().map(|e| e.path.clone()))
+                .collect(),
             mode: PlaybackShuffle::Off,
             revision: 0,
             seed: options.seed.unwrap_or_else(fresh_seed),
@@ -162,7 +184,11 @@ impl PlaybackOrder {
                         .iter()
                         .filter_map(|track| {
                             Some((
-                                (catalog.file(track.file_id)?.path.as_str(), track.sacd),
+                                (
+                                    catalog.file(track.file_id)?.path.as_str(),
+                                    track.sacd,
+                                    track.image_member.as_deref(),
+                                ),
                                 track.id,
                             ))
                         })
@@ -171,8 +197,12 @@ impl PlaybackOrder {
                         .iter()
                         .enumerate()
                         .map(|(index, path)| {
-                            ids.get(&(path.to_string_lossy().as_ref(), self.selections[index]))
-                                .copied()
+                            ids.get(&(
+                                path.to_string_lossy().as_ref(),
+                                self.selections[index],
+                                self.image_members[index].as_deref(),
+                            ))
+                            .copied()
                         })
                         .collect::<Vec<_>>();
                     self.smart = Some(SmartShuffle::from_catalog(catalog, &selected));

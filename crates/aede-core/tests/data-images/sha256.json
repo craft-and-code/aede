@@ -1,0 +1,30 @@
+{
+  "bridge.iso": {
+    "bytes": 1126400,
+    "sha256": "e43c9c54961acf2bf9f1780e3690c77c809ca28ca1ddcc97c8c5ab0bbde82201"
+  },
+  "iso9660.iso": {
+    "bytes": 921600,
+    "sha256": "90f9f9032f6751fc02437b81f47dbc08afdd61e2ac88da48b1ba287fdc55a971"
+  },
+  "joliet.iso": {
+    "bytes": 921600,
+    "sha256": "03b54e58253edabaa2362d814dc67527ca77492571088b48ae4cde34d49cb807"
+  },
+  "multi-extent.iso": {
+    "bytes": 921600,
+    "sha256": "ab31527dd4cf22230d4b321979fcff60e20bdc625372661736d75e525b4ae252"
+  },
+  "rock-ridge.iso": {
+    "bytes": 921600,
+    "sha256": "6f65a6e3c9ec6700d4191eded06bae1b92616ea8f03958c11bd17ced21308fec"
+  },
+  "udf102.iso": {
+    "bytes": 1126400,
+    "sha256": "f0c29e9df5b1ed001b8adcc42478abbd106ee6e24317811042507acf0d18db0b"
+  },
+  "udf150.iso": {
+    "bytes": 1126400,
+    "sha256": "cbd6d93ae4b4e91d69502bc19d93690cc171059e55bf4cd595b657fce56cee3e"
+  }
+}

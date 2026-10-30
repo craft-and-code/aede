@@ -46,15 +46,32 @@ impl SourceTrack {
             exact,
             None,
             aede_audio::decode::DecodeOptions::default(),
+            Default::default(),
         )
     }
 
+    #[cfg(test)]
     pub(super) fn open_selected(
         path: &Path,
         exact: bool,
         selection: Option<aede_core::sacd::Selection>,
         decoding: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::open_catalogue(path, exact, selection, None, decoding, rate)
+    }
+
+    pub(super) fn open_catalogue(
+        path: &Path,
+        exact: bool,
+        selection: Option<aede_core::sacd::Selection>,
+        member: Option<&aede_core::data_image::Entry>,
+        decoding: aede_audio::decode::DecodeOptions,
+        rate: aede_audio::dsd::ListeningRate,
+    ) -> Result<Self, Box<dyn Error>> {
+        if exact && member.is_some() {
+            return Err("strict integer output is unavailable for data-image members".into());
+        }
         if exact {
             if decoding.assume_alac_layout {
                 return Err(
@@ -77,9 +94,9 @@ impl SourceTrack {
                 samples: vec![0; capacity],
             })
         } else {
-            Ok(Self::Processed(Box::new(
-                PcmTrack::open_selected_stereo_with_options(path, selection, decoding)?,
-            )))
+            Ok(Self::Processed(Box::new(PcmTrack::open_catalogue_stereo(
+                path, selection, member, decoding, rate,
+            )?)))
         }
     }
 

@@ -26,6 +26,6 @@ This removes optional gain/EQ controls for comparison while retaining output pro
 
 ## Guard versus limiter
 
-A look-ahead **true-peak limiter** would analyze forthcoming waveform peaks and smoothly reduce gain under a chosen ceiling, with latency and a gain-reduction meter. Aède does not have that processor today. Its hard sample guard cannot guarantee a reconstructed true-peak ceiling, and dynamic gain reduction is explicitly unavailable. A true-peak reading can exceed full scale even when no stored sample exceeds it.
+A look-ahead **true-peak limiter** analyzes forthcoming peaks and reduces linked channel gain under a chosen ceiling, with explicit latency and gain-reduction telemetry. The current CLI exposes the sample guard, not a limiter control. Native Phémios now exposes the optional shared true-peak protector, disabled by default, with a −1 dBTP default ceiling. See [native effects](effects.md).
 
-Output meters observe submitted guarded PCM, before dither/device conversion. True peak is unknown at 192 kHz and above. [Measurements](measurements.md) and [Output](output.md) explain these limits; a [future Premium limiter](premium.md) remains a proposal.
+The hard sample guard is not that processor and cannot guarantee a reconstructed true-peak ceiling. A true peak can exceed full scale even when no stored sample does. CLI meters observe submitted guarded PCM before dither/device conversion; their true peak remains unknown at 192 kHz and above. The optional Phémios protector has its own detector/telemetry before callback ramps and device conversion. Neither measures the physical DAC output. [Measurements](measurements.md) and [Output](output.md) explain the distinct scopes.

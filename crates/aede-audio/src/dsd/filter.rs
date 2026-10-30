@@ -74,11 +74,14 @@ pub(super) struct ListeningFilter {
     factor: usize,
 }
 impl ListeningFilter {
-    pub fn new(rate: u32, channels: usize) -> Self {
-        // Both listening profiles yield 88.2 kHz. The extra low-pass
-        // rejects ultrasonic shaped noise instead of feeding it to a DAC.
-        let factor = (rate / super::LISTENING_SAMPLE_RATE) as usize;
-        let taps = coefficients(64 * factor, 30_000.0 / f64::from(rate));
+    pub fn at_rate(rate: u32, channels: usize, output_rate: u32) -> Self {
+        // Keep the established low-pass and phase for every output clock.
+        // Higher profiles decimate original wideband PCM, not 88.2-kHz output.
+        let factor = (rate / output_rate) as usize;
+        let taps = coefficients(
+            64 * (rate / super::LISTENING_SAMPLE_RATE) as usize,
+            30_000.0 / f64::from(rate),
+        );
         Self {
             history: vec![vec![0.0; taps.len()]; channels],
             taps,

@@ -950,3 +950,32 @@ fn catalog_entry_dates_are_optional_but_reject_malformed_values() {
             .is_empty()
     );
 }
+
+#[test]
+fn per_file_metadata_revisions_round_trip_without_inventing_legacy_admission() {
+    let mut catalog = example_catalog();
+    let path = catalog.files[0].path.clone();
+    catalog.file_metadata_revisions.insert(path, 1);
+    let encoded = to_json(&catalog).to_string_pretty();
+    assert_eq!(
+        from_json(&crate::json::parse(&encoded).unwrap())
+            .unwrap()
+            .file_metadata_revisions,
+        catalog.file_metadata_revisions
+    );
+    let legacy = encoded.replace("\"metadata_revision\": 1,", "");
+    assert_ne!(legacy, encoded);
+    assert!(
+        from_json(&crate::json::parse(&legacy).unwrap())
+            .unwrap()
+            .file_metadata_revisions
+            .is_empty()
+    );
+    for value in ["null", "true", "-1", "1.5", "\"1\"", "4294967296"] {
+        let invalid = encoded.replace(
+            "\"metadata_revision\": 1",
+            &format!("\"metadata_revision\": {value}"),
+        );
+        assert!(from_json(&crate::json::parse(&invalid).unwrap()).is_err());
+    }
+}

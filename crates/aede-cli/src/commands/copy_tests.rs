@@ -6,6 +6,7 @@ fn args(words: &[&str]) -> Args {
 
 fn recipe(convert: Option<Target>) -> Recipe {
     Recipe {
+        dsd_pcm_rate: Default::default(),
         extras: Extras::default(),
         restrict_names: false,
         convert,
@@ -96,6 +97,7 @@ fn a_complete_copy_can_resume_when_only_a_little_space_remains() {
     std::fs::write(directory.join("track.flac"), [42; 1024]).unwrap();
     let plan = Plan {
         items: vec![Item {
+            image_member: None,
             sacd: None,
             source: PathBuf::from("source.flac"),
             relative: PathBuf::from("track.flac"),
@@ -128,6 +130,7 @@ fn existing_encoded_comparisons_budget_concurrent_temporary_outputs() {
         let relative = PathBuf::from(format!("{size}.mp3"));
         std::fs::write(directory.join(&relative), b"existing encoded file").unwrap();
         plan.items.push(Item {
+            image_member: None,
             sacd: None,
             source: PathBuf::from("source.flac"),
             relative,
@@ -152,6 +155,7 @@ fn existing_sacd_exports_budget_temporary_comparison_space() {
     std::fs::write(directory.join("track.dff"), [0; 1024]).unwrap();
     let plan = Plan {
         items: vec![Item {
+            image_member: None,
             sacd: Some(aede_core::sacd::Selection {
                 area: 0,
                 track: 0,
@@ -190,6 +194,7 @@ fn generated_playlists_can_be_verified_published_and_resumed_without_an_encoder(
     std::fs::create_dir(&directory).unwrap();
     let directory = directory.canonicalize().unwrap();
     let mut item = Item {
+        image_member: None,
         sacd: None,
         source: PathBuf::from("selected tracks"),
         relative: PathBuf::from("Album").join("selection.m3u8"),
@@ -235,6 +240,7 @@ fn complete_encoded_outputs_resume_without_an_available_encoder() {
     ));
     std::fs::create_dir(&directory).unwrap();
     let item = Item {
+        image_member: None,
         sacd: None,
         source: PathBuf::from("source.flac"),
         relative: PathBuf::from("track.mp3"),
@@ -330,6 +336,7 @@ fn staged_dff_exports_convert_to_pcm_wav_without_an_encoder() {
     )
     .unwrap();
     let item = Item {
+        image_member: None,
         sacd: None,
         source: staged,
         relative: PathBuf::from("output.wav"),
@@ -358,4 +365,122 @@ fn staged_dff_exports_convert_to_pcm_wav_without_an_encoder() {
     assert_eq!(properties.sample_rate, Some(88200));
     assert_eq!(properties.bit_depth, Some(24));
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn image_member_copies_preserve_original_bytes_and_verify_resume_before_replacement() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures");
+    let expected = std::fs::read(fixtures.join("track.flac")).unwrap();
+    let scratch =
+        copy::TemporaryOutput::new(&std::env::temp_dir().join("image-copy.flac")).unwrap();
+    let directory = scratch.path().parent().unwrap();
+    for name in ["joliet.iso", "udf102.iso", "multi-extent.iso"] {
+        let source = directory.join(name);
+        std::fs::copy(
+            fixtures.parent().unwrap().join("data-images").join(name),
+            &source,
+        )
+        .unwrap();
+        let image_bytes = std::fs::read(&source).unwrap();
+        let metadata = aede_core::data_image::inspect(&source).unwrap();
+        let member = metadata
+            .entries
+            .iter()
+            .find(|entry| entry.tags.properties.codec == "flac")
+            .unwrap();
+        let mut item = Item {
+            image_member: Some(member.selection()),
+            sacd: None,
+            source: source.clone(),
+            relative: PathBuf::from(format!("{name}.flac")),
+            size: member.size,
+            kind: ItemKind::Audio,
+            convert: None,
+            contents: None,
+        };
+        assert_eq!(
+            write_one(&item, directory, true, false, false, &recipe(None), None).unwrap(),
+            copy::Wrote::Copied
+        );
+        let target = directory.join(&item.relative);
+        assert_eq!(std::fs::read(&target).unwrap(), expected);
+        assert_eq!(
+            write_one(&item, directory, true, false, true, &recipe(None), None).unwrap(),
+            copy::Wrote::Skipped
+        );
+        let mut altered = expected.clone();
+        altered[0] ^= 1;
+        std::fs::write(&target, &altered).unwrap();
+        assert!(write_one(&item, directory, true, false, true, &recipe(None), None).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), altered);
+        assert_eq!(
+            write_one(&item, directory, true, true, false, &recipe(None), None).unwrap(),
+            copy::Wrote::Copied
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), expected);
+        item.relative = PathBuf::from(name);
+        assert!(write_one(&item, directory, true, true, false, &recipe(None), None).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), image_bytes);
+    }
+    assert_eq!(std::fs::read_dir(directory).unwrap().count(), 6);
+}
+
+#[test]
+fn image_member_conversion_preserves_pcm_and_cleans_failed_staging() {
+    let Some(ffmpeg) = transcode::find_ffmpeg() else {
+        assert!(std::env::var_os("AEDE_REQUIRE_FFMPEG").is_none());
+        return;
+    };
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures");
+    let source = fixtures.parent().unwrap().join("data-images/bridge.iso");
+    let image_bytes = std::fs::read(&source).unwrap();
+    let metadata = aede_core::data_image::inspect(&source).unwrap();
+    let member = metadata
+        .entries
+        .iter()
+        .find(|entry| entry.tags.properties.codec == "flac")
+        .unwrap();
+    let scratch =
+        copy::TemporaryOutput::new(&std::env::temp_dir().join("image-convert.wav")).unwrap();
+    let directory = scratch.path().parent().unwrap();
+    let mut item = Item {
+        image_member: Some(member.selection()),
+        sacd: None,
+        source: source.clone(),
+        relative: PathBuf::from("output.wav"),
+        size: member.size,
+        kind: ItemKind::Audio,
+        convert: Some(Target::Wav),
+        contents: None,
+    };
+    let policy = recipe(Some(Target::Wav));
+    assert_eq!(
+        write_one(&item, directory, true, false, false, &policy, Some(&ffmpeg)).unwrap(),
+        copy::Wrote::Copied
+    );
+    let decode = |path: &Path| {
+        let mut decoder = aede_core::playback::decoder::FileDecoder::open(path).unwrap();
+        let mut block = vec![0.; 137 * usize::from(decoder.channels())];
+        let mut samples = Vec::new();
+        loop {
+            let frames = decoder.read_frames(&mut block).unwrap();
+            if frames == 0 {
+                return samples;
+            }
+            samples.extend_from_slice(&block[..frames * usize::from(decoder.channels())]);
+        }
+    };
+    assert_eq!(
+        decode(&directory.join(&item.relative)),
+        decode(&fixtures.join("track.flac"))
+    );
+    assert_eq!(
+        write_one(&item, directory, true, false, true, &policy, Some(&ffmpeg)).unwrap(),
+        copy::Wrote::Skipped
+    );
+    item.relative = PathBuf::from("missing.wav");
+    item.image_member.as_mut().unwrap().size += 1;
+    assert!(write_one(&item, directory, true, false, false, &policy, Some(&ffmpeg)).is_err());
+    assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
+    assert_eq!(std::fs::read(&source).unwrap(), image_bytes);
 }

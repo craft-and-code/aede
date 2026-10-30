@@ -573,6 +573,7 @@ fn deterministic_build() {
             size: file.size,
             mtime: file.mtime,
             tags: RawTags {
+                data_image: None,
                 sacd: None,
                 fields: file.tags.clone(),
                 properties: file.properties.clone(),

@@ -68,6 +68,7 @@ Cette liste suit répartition et traitements actuels. Elle décrit la portée ac
 | Option | Commandes / portée |
 | --- | --- |
 | `--data` | Partagée (voir ci-dessus) |
+| `--dsd-pcm-rate HZ` | [play](play.md), [copy](copy.md) |
 | `--ramp-ms N` | [play](play.md) |
 | `--assume-alac-layout` | [play](play.md) |
 | `--port N` | [serve](serve.md) |

@@ -31,6 +31,7 @@ pub mod text;
 pub mod copy;
 pub mod coverart;
 pub mod credit_coverage;
+pub mod data_image;
 pub mod discogs;
 pub mod doctor;
 pub mod fanarttv;
@@ -66,7 +67,11 @@ pub const FLACCOMPAGNON_VERSION: &str = env!("FLACCOMPAGNON_VERSION");
 pub const PCM_DECODER_PROVENANCE: &str = flaccompagnon_core::provenance::DECODER_PROVENANCE;
 /// Local source-admission rules for PCM-derived caches, independent of imported
 /// report provenance. Retained artifacts must not bypass stricter native admission.
-pub const PCM_ADMISSION_REVISION: &str = "native-format-admission-v9";
+pub const PCM_ADMISSION_REVISION: &str = "native-format-admission-v10";
 
 /// Native SACD catalogue selections.
 pub mod sacd;
+
+#[cfg(test)]
+#[path = "playback/decoder_vorbis_fixtures.rs"]
+pub(crate) mod vorbis_test_fixtures;

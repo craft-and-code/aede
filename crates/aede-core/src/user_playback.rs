@@ -113,11 +113,13 @@ pub struct PlaybackEntry {
 /// Processing settings restored explicitly with a native-player profile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackSettings {
+    /// Native DSD listening clock before device-rate conversion.
+    pub dsd_pcm_rate: u32,
     /// Explicit assumption for missing ALAC multichannel roles, default false.
     pub assume_alac_layout: bool,
     /// Loudness scope; these settings never modify encoded source files.
     pub normalize: Mode,
-    /// Requested PCM output rate, or the source-selected default.
+    /// Requested PCM output rate (8–384 kHz), or the source-selected default.
     pub sample_rate: Option<u32>,
     /// Broad bass shelf in decibels, -12 through +12.
     pub bass_db: f32,
@@ -128,6 +130,7 @@ pub struct PlaybackSettings {
 impl Default for PlaybackSettings {
     fn default() -> Self {
         Self {
+            dsd_pcm_rate: 88200,
             assume_alac_layout: false,
             normalize: Mode::Track,
             sample_rate: None,
@@ -179,7 +182,8 @@ pub fn valid_playback_profile(profile: &str) -> bool {
 
 fn state_valid(state: &PlaybackState) -> bool {
     let mut occurrences = BTreeSet::new();
-    !state.owner.trim().is_empty()
+    matches!(state.settings.dsd_pcm_rate, 88200 | 176400 | 352800)
+        && !state.owner.trim().is_empty()
         && state.owner.len() <= 512
         && !state.owner.contains('\0')
         && valid_playback_profile(&state.profile)
@@ -204,7 +208,7 @@ fn state_valid(state: &PlaybackState) -> bool {
         && state
             .settings
             .sample_rate
-            .is_none_or(|rate| (8000..=192_000).contains(&rate))
+            .is_none_or(|rate| (8000..=384_000).contains(&rate))
         && state.settings.bass_db.is_finite()
         && (-12.0..=12.0).contains(&state.settings.bass_db)
         && state.settings.treble_db.is_finite()
@@ -307,6 +311,7 @@ fn to_json(state: &PlaybackState) -> Json {
         row.set("current_occurrence", occurrence.into());
     }
     let mut settings = Json::obj();
+    settings.set("dsd_pcm_rate", state.settings.dsd_pcm_rate.into());
     if state.settings.assume_alac_layout {
         settings.set("assume_alac_layout", true.into());
     }
@@ -434,6 +439,7 @@ pub(super) fn read_states(root: &Json) -> Result<Vec<PlaybackState>, StoreError>
             current_occurrence: optional_number(row, "current_occurrence")?,
             position_ms: required_number(row, "position_ms")?,
             settings: PlaybackSettings {
+                dsd_pcm_rate: optional_u32(settings, "dsd_pcm_rate")?.unwrap_or(88200),
                 assume_alac_layout: match settings.get("assume_alac_layout") {
                     None => false,
                     Some(value) => value

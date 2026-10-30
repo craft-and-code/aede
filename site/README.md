@@ -44,6 +44,8 @@ Commit statistics count only commits reachable from the captured local `HEAD`, i
 
 The publisher also includes the existing user-facing topic references without copying their text. When a reference has no French translation, its French navigation page explicitly labels the article as English and marks the article language accordingly. Engineering and design links continue to open the corresponding versioned repository source. Relative links between published Markdown sources are rewritten to the selected locale, with fragments preserved or mapped to corresponding translated headings.
 
+The DSP sample-rate guide distinguishes original DSD clocks, listening PCM and negotiated output; its native-effects guide separates command ramps, volume smoothing, limiter lookahead and bounded buffering.
+
 Translated topic references preserve their original English heading fragments as empty `<div id="original-fragment" data-legacy-anchor></div>` anchors before the translated headings. Keep those anchors when editing so that existing deep links continue to resolve. The website and repository documentation checks validate these explicit IDs.
 
 The first Markdown H1 supplies the article title fragment; manifest metadata supplies its displayed title. Headings use stable GitHub-style IDs, including duplicate suffixes. Supported authored Markdown includes ATX/setext headings, fenced and indented code, paragraphs, nested ordered/unordered and task lists, blockquotes, GFM tables, inline code/emphasis/strikethrough, inline/reference links, images, autolinks and repository-authored HTML such as `details`/`summary`. This renderer is intended only for trusted documentation in the repository, never for visitor input. It is not an HTML sanitizer or a complete CommonMark implementation.
@@ -59,6 +61,10 @@ Three.js 0.180.0 is pinned under `vendor/three-0.180.0/`, with its upstream MIT 
 Language choices are explicit on documentation pages, point to the same guide in the other language, and save the shared `aede-language` preference. Navigation uses ordinary page links; scripts enhance the page but are not required to read it.
 
 Repository references use the published `main` branch, declared once as `REPOSITORY_BRANCH` in the publisher. The Markdown source link opens GitHub's editor for the page's selected language; unpublished local source changes become available there when pushed to that branch.
+
+## Audio formats and DSP availability
+
+The DSP landing section links to the bilingual `dsp/formats` and `dsp/effects` guides registered in `docs/site-server-dsp.json`. Keep file decoding, CLI policies, native Phémios controls and physical output claims distinct. Implemented shared effects must not be presented as future research; their presence does not settle Premium pricing or update an installed application. The format engineering matrix and native effects design remain the technical references. Keep every new French landing-page string paired with English in `home-translations.json`.
 
 ## Compatibility logos
 

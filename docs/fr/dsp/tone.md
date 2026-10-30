@@ -28,4 +28,4 @@ L’état des filtres survit aux transitions naturelles compatibles pour ne pas 
 
 La courbe animée illustre les plateaux et leur réserve sur un exemple synthétique. Ce n’est pas une mesure calibrée de votre pièce/casque ni du filtre Rust à chaque fréquence.
 
-Égalisation paramétrique, profils de périphériques et convolution sont des [propositions Premium](premium.md), pas des options actuelles.
+Égalisation paramétrique et profils portables restent des [propositions futures](premium.md). Convolution WAV, crossfeed et protection true peak sont implémentés comme [effets Phémios natif](effects.md), distincts des options de tonalité CLI.

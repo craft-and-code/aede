@@ -38,7 +38,7 @@ fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError
         )
     })?;
     let track = catalog.track(id).ok_or_else(unavailable)?;
-    let file = catalog.file(track.file_id).ok_or_else(unavailable)?;
+    let file = catalog.file_of_track(track).ok_or_else(unavailable)?;
     let mtime_subseconds = catalog
         .file_mtime_subseconds
         .get(&file.path)
@@ -55,7 +55,7 @@ fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError
         mtime: file.mtime,
         mtime_subseconds,
         tag: tag.map(str::to_owned),
-        sidecar: if track.sacd.is_some() {
+        sidecar: if track.sacd.is_some() || track.image_member.is_some() {
             None
         } else {
             file.lyrics_path.as_ref().map(PathBuf::from).or_else(|| {

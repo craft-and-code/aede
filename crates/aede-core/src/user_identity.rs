@@ -343,7 +343,9 @@ pub fn reconcile(data: &mut UserData, catalog: &Catalog) -> Attachment {
                 let mut matches = files_by_name
                     .get(text::file_name(&target.key))?
                     .iter()
-                    .filter(|file| file.sacd.is_none() && identity.matches(file));
+                    .filter(|file| {
+                        file.sacd.is_none() && file.data_image.is_none() && identity.matches(file)
+                    });
                 let candidate = matches.next()?;
                 matches
                     .next()

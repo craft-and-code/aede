@@ -743,6 +743,7 @@ fn invalid_future_edits_leave_queue_identity_and_next_occurrence_counter_unchang
 #[test]
 fn short_acknowledged_segments_accumulate_before_one_duration_rounding() {
     let source = TrackSource {
+        image_member: None,
         sacd: None,
         reference: EntityRef::new(EntityKind::Track, "sample.wav"),
         path: PathBuf::from("sample.wav"),
@@ -832,5 +833,23 @@ fn saved_and_resumed_queues_retain_the_explicit_alac_layout_policy() {
         let restored = initial_state(&fixture.0, &captured, &resume).await.unwrap();
         assert!(restored.settings.assume_alac_layout);
         assert_eq!(restored.entries, snapshot.entries);
+    });
+}
+
+#[test]
+fn high_rate_pcm_sessions_can_be_checkpointed_and_resumed_without_changing_the_clock() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 8).await;
+        let accounts = fixture.accounts();
+        let (captured, _) = auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        for rate in [192_001,352_800,384_000] {
+            let profile = format!("clock-{rate}");
+            let start=Start::parse(&serde_json::json!({"type":"start","track":installed.reference,"interactive":true,"profile":profile,"normalize":"off","sample_rate":rate}).to_string()).unwrap();
+            let saved=initial_state(&fixture.0,&captured,&start).await.expect("admitted high clock must persist");
+            let resume=Start::parse(&serde_json::json!({"type":"resume","profile":profile}).to_string()).unwrap();
+            let restored=initial_state(&fixture.0,&captured,&resume).await.unwrap();
+            assert_eq!(restored.settings.sample_rate,Some(rate));assert_eq!(restored.entries,saved.entries);
+        }
     });
 }

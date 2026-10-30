@@ -129,7 +129,7 @@ fn stale_selection_encoder_failure_changed_source_and_large_riff_are_explicit_er
         .is_err()
     );
     assert!(!output.exists());
-    let mut reader = Source::open(&source, Some(selection)).unwrap();
+    let mut reader = Source::open(&source, Some(selection), Default::default()).unwrap();
     std::fs::OpenOptions::new()
         .write(true)
         .open(&source)
@@ -138,7 +138,7 @@ fn stale_selection_encoder_failure_changed_source_and_large_riff_are_explicit_er
         .unwrap();
     assert!(reader.write(&mut Vec::new()).is_err());
     assert!(
-        wave_header(u64::from(RATE) * 60 * 60, 6, 0x60f)
+        wave_header(u64::from(RATE) * 60 * 60, 6, 0x60f, RATE)
             .unwrap_err()
             .contains("RIFF")
     );
@@ -241,4 +241,60 @@ fn partial_mono_dsf_bits_export_only_valid_pcm_frames_with_riff_word_padding() {
         }
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
     }
+}
+
+#[test]
+fn selected_dsd_profiles_preserve_declared_clocks_lengths_and_pcm_across_wav_and_flac() {
+    let directory = Directory::new();
+    let ffmpeg = super::super::transcode::find_ffmpeg();
+    if std::env::var_os("AEDE_REQUIRE_FFMPEG").is_some() {
+        assert!(ffmpeg.is_some())
+    }
+    let path = fixture("dst-stereo.iso");
+    let original = std::fs::read(&path).unwrap();
+    let image = aede_audio::dsd::sacd::Image::open(&path).unwrap();
+    let track = &image.areas[0].tracks[0];
+    let selection = crate::sacd::Selection {
+        area: 0,
+        track: 0,
+        first_frame: track.start_frame,
+        frames: track.frames,
+    };
+    for hz in [88200, 176400, 352800] {
+        let rate = aede_audio::dsd::ListeningRate::from_hz(hz).unwrap();
+        let wav = directory.0.join(format!("{hz}.wav"));
+        export_sacd_pcm_with_rate(&path, selection, &wav, Target::Wav, None, rate).unwrap();
+        let actual = pcm(&wav);
+        assert_eq!(actual.0, hz);
+        assert_eq!(
+            actual.3.len() as u64,
+            u64::from(selection.frames) * u64::from(hz) / 75 * actual.1 as u64
+        );
+        assert_eq!(
+            std::fs::metadata(&wav).unwrap().len(),
+            sacd_pcm_size_with_rate(selection, Some(actual.1 as u16), rate).unwrap()
+        );
+        let mut native = crate::playback::decoder::FileDecoder::open_selected_with_rate(
+            &path,
+            Some(selection),
+            Default::default(),
+            rate,
+        )
+        .unwrap();
+        assert_eq!(native.sample_rate(), hz);
+        assert_eq!(
+            native
+                .skip_frames(u64::from(hz) / 100, || false)
+                .unwrap()
+                .frames,
+            u64::from(hz) / 100
+        );
+        if let Some(ffmpeg) = &ffmpeg {
+            let flac = wav.with_extension("flac");
+            export_sacd_pcm_with_rate(&path, selection, &flac, Target::Flac, Some(ffmpeg), rate)
+                .unwrap();
+            assert_eq!(pcm(&flac), actual);
+        }
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), original);
 }

@@ -27,3 +27,5 @@ Le décodage de secours FFmpeg ne fournit actuellement pas de masque fiable au-d
 La matrice n’ajoute pas de latence de traitement et n’alloue rien par bloc ; les buffers système/périphérique sont une autre question. Le modèle interactif illustre canaux connus et LFE omis, sans détecter vos enceintes ni transmettre de multicanal.
 
 Voir [Choix de sortie](output.md) et [futures idées de canaux/gestion des graves](premium.md).
+
+Pour l’ALAC multicanal uniquement, `--assume-alac-layout` et les Réglages de lecture de Phémios permettent de supposer l’ordre Apple si la déclaration manque. Le défaut reste strict et les contradictions restent des erreurs. Ce choix explicite de décodage ne détecte pas les haut-parleurs. Les [formats](formats.md) précisent les dispositions prises en charge.

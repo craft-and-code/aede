@@ -260,7 +260,10 @@ async fn play(
             })
             .collect::<Result<Vec<_>, _>>()?
     };
-    if sources.iter().any(|s| s.sacd.is_some()) {
+    if sources
+        .iter()
+        .any(|s| s.sacd.is_some() || s.image_member.is_some())
+    {
         return Err(super::invalid_query(
             "individual SACD tracks require native PCM or DoP playback",
         ));

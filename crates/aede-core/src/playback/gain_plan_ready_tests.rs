@@ -808,3 +808,62 @@ fn an_interrupted_unsupported_album_does_not_publish_unavailability() {
     assert!(session.is_measuring());
     std::fs::remove_dir_all(directory).expect("cleanup");
 }
+
+#[test]
+fn dsd_profiles_have_distinct_cache_identities_and_cannot_change_after_preparation() {
+    let root = root();
+    let path = root.join("original-dsd.audio");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures/tone.dsf"),
+        &path,
+    )
+    .unwrap();
+    let paths = vec![path.clone()];
+    let default = loudness::identity(&path).unwrap();
+    assert_eq!(default.key(), path.to_str().unwrap());
+    let mut keys = std::collections::HashSet::new();
+    for rate in [88200, 176400, 352800] {
+        let rate = aede_audio::dsd::ListeningRate::from_hz(rate).unwrap();
+        let identity = loudness::identity_with_rate(&path, None, Default::default(), rate).unwrap();
+        assert!(keys.insert(identity.key()));
+        let mut ready = ReadyNormalization::new(&paths, false, None, &root, NormalizationMode::Off)
+            .unwrap()
+            .with_dsd_rate(rate)
+            .unwrap();
+        assert_eq!(ready.dsd_rate(), rate);
+        ready.prepare(0).unwrap();
+        assert!(ready.with_dsd_rate(Default::default()).is_err());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_dsd_listening_clock_preserves_pcm_loudness_evidence_and_cached_identity() {
+    let directory = root();
+    let path = fixture(&directory, "ordinary-pcm.flac");
+    let paths = vec![path.clone()];
+    save_analysis(&directory, fresh_analysis(&path));
+    let baseline = loudness::identity(&path).unwrap();
+    for hz in [88200, 176400, 352800] {
+        let rate = aede_audio::dsd::ListeningRate::from_hz(hz).unwrap();
+        let identity = loudness::identity_with_rate(&path, None, Default::default(), rate).unwrap();
+        assert_eq!(
+            identity, baseline,
+            "a DSD-only preference cannot change PCM measurement identity"
+        );
+        let mut session =
+            ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Track)
+                .unwrap()
+                .with_dsd_rate(rate)
+                .unwrap()
+                .without_capture();
+        let plan = session
+            .prepare(0)
+            .unwrap()
+            .expect("unchanged PCM retains imported normalization");
+        assert_eq!(plan.label, "FlacCompagnon track");
+        assert_eq!(plan.gain_db, -2.);
+        assert!((plan.source_peak.unwrap() - 0.708).abs() < 0.002);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}

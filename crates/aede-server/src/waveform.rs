@@ -93,11 +93,16 @@ async fn read(
             confirm_access(&state, &identity)?;
             return Ok(Json(view));
         }
-        let decoded = waveform::decode_selected(&source.path, Duration::from_secs(60), source.sacd)
-            .map_err(|message| {
-                eprintln!("waveform decode failed: {message}");
-                failure("audio could not be decoded within waveform budget")
-            })?;
+        let decoded = waveform::decode_catalogue(
+            &source.path,
+            Duration::from_secs(60),
+            source.sacd,
+            source.image_member.as_ref(),
+        )
+        .map_err(|message| {
+            eprintln!("waveform decode failed: {message}");
+            failure("audio could not be decoded within waveform budget")
+        })?;
         validate_source(&source).map_err(|_| failure("source changed while decoding"))?;
         let view = View {
             reference: query.reference,

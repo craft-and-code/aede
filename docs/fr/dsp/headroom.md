@@ -26,6 +26,6 @@ Cette comparaison retire gain/égalisation facultatifs en conservant protection 
 
 ## Protection contre limiteur
 
-Un **limiteur de crête vraie** avec anticipation analyserait les crêtes à venir et diminuerait progressivement le gain sous un plafond, avec latence et indicateur de réduction. Aède ne possède pas ce traitement aujourd’hui. La protection dure d’échantillons ne garantit pas un plafond reconstruit ; la réduction dynamique est explicitement indisponible. Une crête vraie peut dépasser la pleine échelle même si aucun échantillon stocké ne la dépasse.
+Un **limiteur de crête vraie** avec anticipation analyse les crêtes à venir et réduit le gain lié des canaux sous un plafond, avec latence et mesure de réduction explicites. La CLI expose le garde-fou d’échantillons, sans commande de limiteur. Phémios natif expose le protecteur true peak partagé optionnel, désactivé par défaut, avec plafond −1 dBTP par défaut. Voir [les effets natifs](effects.md).
 
-Les indicateurs observent le PCM protégé transmis avant dither/périphérique. La crête vraie est inconnue à 192 kHz et au-delà. [Mesures](measurements.md) et [Sortie](output.md) détaillent ces limites ; le [limiteur Premium futur](premium.md) reste une proposition.
+La protection dure d’échantillons ne garantit pas un plafond reconstruit. Une crête vraie peut dépasser la pleine échelle sans qu’aucun échantillon stocké la dépasse. Les indicateurs CLI observent le PCM protégé avant dither/périphérique ; leur crête vraie reste inconnue à 192 kHz et au-delà. Le protecteur optionnel de Phémios a son propre détecteur et ses mesures avant rampes et conversion périphérique. Aucun ne mesure la sortie physique du DAC. [Mesures](measurements.md) et [Sortie](output.md) distinguent ces périmètres.

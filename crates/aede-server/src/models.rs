@@ -89,6 +89,8 @@ pub(super) enum EntityDetail {
         cover_path: Option<String>,
     },
     Track {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image_member: Option<String>,
         reference: String,
         title: String,
         release: Option<String>,

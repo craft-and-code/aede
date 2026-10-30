@@ -1,5 +1,6 @@
 use super::*;
 use aede_dsp::Dsp;
+use std::io::Write;
 
 use crate::accounts_test_support::Fixture;
 use crate::playback_test_support::{additional_flac, install_wav};
@@ -17,6 +18,7 @@ async fn producer_events(
         .collect();
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
+        dsd_pcm_rate: 88200,
         assume_alac_layout: false,
         client_dsp: false,
         queue: true,
@@ -256,5 +258,131 @@ fn native_alac_missing_layout_is_opt_in_and_confirmed_in_the_stream() {
                 assert!(audio.is_empty());
             }
         }
+    });
+}
+
+#[test]
+fn selected_dsd_pcm_profiles_are_confirmed_before_native_audio_with_exact_frame_counts() {
+    test_runtime().block_on(async {
+        let fixture=Fixture::new();
+        let source=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+        let (_,references)=crate::playback_test_support::install_native_fixture(&fixture,source,"album.iso").await;
+        let reference=EntityRef::parse_token(&references[0]).unwrap();
+        for rate in [88200,176400,352800] {
+            let start=Start::parse(&serde_json::json!({"type":"start","track":references[0],"normalize":"off","dsd_pcm_rate":rate}).to_string()).unwrap();
+            let (sources,catalog)=current_sources(&fixture.0,std::slice::from_ref(&reference)).await.unwrap();
+            let selection=sources[0].sacd.unwrap();
+            let (mut receiver,worker)=spawn_producer(sources,settings(catalog,fixture.0.data_dir.clone(),&start),Arc::new(AtomicBool::new(false)));
+            let mut bytes=0u64;let mut format_seen=false;let mut ended=false;
+            while let Some(event)=receiver.recv().await {
+                match event {
+                    ProducerEvent::Format(format)=>{assert_eq!(format.dsd_pcm_rate,Some(rate));assert_eq!(format.sample_rate,rate);assert_eq!(format.channels,2);format_seen=true},
+                    ProducerEvent::Audio{bytes:audio,..}=>{assert!(format_seen);bytes+=audio.len() as u64},
+                    ProducerEvent::Eof{..}=>ended=true,
+                    ProducerEvent::Error(error)=>panic!("DSD profile failed: {}",error.code),
+                    _=>{}
+                }
+            }
+            worker.await.unwrap();assert!(format_seen&&ended);
+            assert_eq!(bytes,u64::from(selection.frames)*u64::from(rate)/75*2*4);
+        }
+    });
+}
+
+#[test]
+fn dsd_clock_preferences_preserve_measured_headroom_for_ordinary_pcm() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = crate::playback_test_support::install_stereo_wav(&fixture, 800).await;
+        let reference = EntityRef::parse_token(&installed.reference).unwrap();
+        let (sources, mut catalog) = current_sources(&fixture.0, std::slice::from_ref(&reference)).await.unwrap();
+        let mut source_data = aede_core::json::Json::obj();
+        source_data.set("format", "WAV".into());
+        catalog.analyses.push(aede_core::analysis::FileAnalysis {
+            path: sources[0].file.path.clone(), source: "flaccompagnon".into(),
+            size_bytes: sources[0].file.size, modified_unix: sources[0].file.mtime,
+            source_data: Some(source_data), true_peak_dbtp: Some(-3.), ..Default::default()
+        });
+        for rate in [88200, 176400, 352800] {
+            let start = Start::parse(&serde_json::json!({"type":"start","track":installed.reference,"normalize":"off","client_dsp":true,"dsd_pcm_rate":rate}).to_string()).unwrap();
+            let (mut receiver, worker) = spawn_producer(sources.clone(),settings(catalog.clone(),fixture.0.data_dir.clone(),&start),Arc::new(AtomicBool::new(false)));
+            let mut confirmed = false;
+            while let Some(event) = receiver.recv().await {
+                match event {
+                    ProducerEvent::Format(format) => {assert_eq!(format.sample_rate,8000);assert_eq!(format.dsd_pcm_rate,Some(rate));assert!((format.pcm_peak.expect("PCM peak evidence remains available")-10_f32.powf(-3./20.)).abs()<1e-6);confirmed=true},
+                    ProducerEvent::Error(error) => panic!("unexpected failure: {}",error.code),
+                    _ => {}
+                }
+            }
+            worker.await.unwrap();assert!(confirmed);
+        }
+    });
+}
+
+#[test]
+fn data_image_pcm_uses_member_properties_relative_duration_and_distinct_catalogue_references() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let path = fixture.0.data_dir.join("album.iso");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/data-images/bridge.iso"),
+            &path,
+        )
+        .unwrap();
+        let (catalog, report) = aede_core::scan::scan(
+            std::slice::from_ref(&fixture.0.data_dir),
+            None,
+            &Default::default(),
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(catalog.tracks.len(), 2);
+        let track = catalog
+            .tracks
+            .iter()
+            .find(|track| {
+                track
+                    .image_member
+                    .as_ref()
+                    .is_some_and(|name| name.ends_with(".wav"))
+            })
+            .unwrap();
+        let requested = EntityRef::of(&catalog, EntityKind::Track, track.id).unwrap();
+        let source = source_from_catalog(&catalog, &requested).unwrap();
+        assert_eq!(source.file.properties.codec, "pcm");
+        assert_eq!(source.file.properties.sample_rate, Some(44100));
+        assert_eq!(source.file.size, std::fs::metadata(&path).unwrap().len());
+        assert_eq!(source.image_member.as_ref().unwrap().size, 1808);
+        validate_source(&source).unwrap();
+        *fixture.0.catalog.write().await = Some(catalog);
+        let token = requested.to_token();
+        let events = producer_events(&fixture, &[&token], 0, false).await;
+        let mut bytes = 0;
+        let mut eof = false;
+        for event in events {
+            match event {
+                ProducerEvent::Format(format) => {
+                    assert_eq!(format.sample_rate, 8000);
+                    assert_eq!(format.track, token);
+                }
+                ProducerEvent::Audio { bytes: block, .. } => bytes += block.len(),
+                ProducerEvent::Eof { frames } => {
+                    assert_eq!(frames, 80);
+                    eof = true;
+                }
+                ProducerEvent::Error(failure) => panic!("{}", failure.code),
+                _ => (),
+            }
+        }
+        assert_eq!(bytes, 80 * 2 * 4);
+        assert!(eof);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&[0])
+            .unwrap();
+        assert!(validate_source(&source).is_err());
     });
 }

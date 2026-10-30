@@ -131,6 +131,7 @@ CREATE TABLE file (
     mtime             INTEGER NOT NULL,
     added_at          INTEGER CHECK (added_at >= 0), -- first catalog observation; legacy unknown
     mtime_subseconds  INTEGER CHECK (mtime_subseconds BETWEEN 0 AND 999999999),
+    metadata_revision INTEGER CHECK (metadata_revision >= 0), -- parser admission; legacy unknown
     container         TEXT,           -- flac, mp3, mp4, ogg, wav, aiff
     codec             TEXT,           -- flac, mp3, alac, aac, vorbis, opus, pcm
     sample_rate       INTEGER,
@@ -250,6 +251,7 @@ CREATE TABLE playback_track_loudness (
     size_bytes       INTEGER NOT NULL,
     modified_unix    INTEGER NOT NULL,
     modified_subseconds INTEGER CHECK (modified_subseconds BETWEEN 0 AND 999999999),
+    dsd_pcm_rate INTEGER NOT NULL DEFAULT 88200 CHECK (dsd_pcm_rate IN (88200, 176400, 352800)),
     method_version   INTEGER NOT NULL,
     integrated_lufs  REAL,
     true_peak        REAL
@@ -583,7 +585,8 @@ CREATE TABLE user_playback_state (
     position_ms INTEGER NOT NULL,
     normalize TEXT NOT NULL CHECK (normalize IN ('off', 'track', 'album')),
     assume_alac_layout INTEGER NOT NULL DEFAULT 0 CHECK (assume_alac_layout IN (0, 1)),
-    sample_rate INTEGER,
+    dsd_pcm_rate INTEGER NOT NULL DEFAULT 88200 CHECK (dsd_pcm_rate IN (88200, 176400, 352800)),
+    sample_rate INTEGER CHECK (sample_rate BETWEEN 8000 AND 384000),
     bass_db REAL NOT NULL,
     treble_db REAL NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -653,4 +656,20 @@ CREATE TABLE sacd_cached_track (
     number INTEGER NOT NULL,
     title TEXT,
     PRIMARY KEY(file_id, area, source_track)
+);
+
+-- Catalogue format 3: internal member coordinates never replace a host path.
+CREATE TABLE data_image_member (
+    file_id INTEGER NOT NULL REFERENCES file(id),
+    member_path TEXT NOT NULL,
+    filesystem TEXT NOT NULL CHECK(filesystem IN ('iso9660', 'joliet', 'rock-ridge', 'udf-1.02')),
+    size INTEGER NOT NULL CHECK(size >= 0),
+    metadata_json TEXT NOT NULL,
+    PRIMARY KEY(file_id, member_path)
+);
+CREATE TABLE data_image_track_source (
+    track_id INTEGER PRIMARY KEY REFERENCES track(id),
+    file_id INTEGER NOT NULL REFERENCES file(id),
+    member_path TEXT NOT NULL,
+    FOREIGN KEY(file_id, member_path) REFERENCES data_image_member(file_id, member_path)
 );

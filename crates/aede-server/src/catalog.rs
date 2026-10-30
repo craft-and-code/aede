@@ -72,8 +72,12 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "track_waveform",
         "dsd_original_playback",
         "sacd_catalogue_tracks",
+        "data_image_catalogue_tracks",
+        "data_image_pcm_playback",
+        "data_image_file_exports",
         "sacd_track_exports",
         "sacd_pcm_export_plans",
+        "dsd_pcm_profiles",
         "alac_layout_assumption",
         "mood_rules",
         "mood_audio_features",
@@ -463,10 +467,10 @@ pub(super) fn entity_detail(
         }
         EntityKind::Track => {
             let track = catalog.track(id).ok_or_else(unavailable)?;
-            let file = catalog.file(track.file_id).ok_or_else(unavailable)?;
+            let file = catalog.file_of_track(track).ok_or_else(unavailable)?;
             let analyses = catalog
-                .analyses_of(file)
-                .filter(|_| track.sacd.is_none())
+                .analyses_of(&file)
+                .filter(|_| track.sacd.is_none() && track.image_member.is_none())
                 .map(|record| {
                     let mut analysis = aede_core::store::analysis_to_json(record);
                     analysis.set(
@@ -499,14 +503,15 @@ pub(super) fn entity_detail(
                     Ok(serde_json::json!({"reference":reference(catalog,EntityKind::Artist,artist.id),"name":artist.name,"role":credit.role,"source":credit.source}))
                 }).collect::<Result<Vec<_>, ApiError>>()?,
                 path: file.path.clone(),
-                size: file.size,
+                image_member: track.image_member.clone(),
+                size: catalog.image_entry(track).map_or(file.size, |e| e.size),
                 analyses,
                 lyrics_available: track.sacd.is_none() && aede_core::lyrics::has_source(
                     Path::new(&file.path),
                     file.first_tag("lyrics"),
                     file.lyrics_path.as_deref().map(Path::new),
                 ),
-                spectrum_available: track.sacd.is_none() && aede_core::spectrum::picture_for(Path::new(&file.path))
+                spectrum_available: track.sacd.is_none() && track.image_member.is_none() && aede_core::spectrum::picture_for(Path::new(&file.path))
                     .is_file(),
             }
         }

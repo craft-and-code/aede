@@ -768,3 +768,42 @@ fn pcm_ramp_cli_defaults_to_five_and_accepts_only_bounded_explicit_pcm_values() 
             .is_err()
     );
 }
+
+#[test]
+fn dsd_pcm_clock_is_explicit_bounded_and_conflicts_with_original_bit_output() {
+    assert_eq!(
+        parse(&["play", "album"]).dsd_pcm_rate().unwrap().hz(),
+        88200
+    );
+    for rate in ["88200", "176400", "352800"] {
+        for command in ["play", "copy"] {
+            assert_eq!(
+                parse(&[command, "album", "--dsd-pcm-rate", rate])
+                    .dsd_pcm_rate()
+                    .unwrap()
+                    .hz()
+                    .to_string(),
+                rate
+            );
+        }
+    }
+    for rate in ["0", "44100", "192000", "88200.0", "foo", ""] {
+        assert!(
+            parse(&["play", "album", "--dsd-pcm-rate", rate])
+                .dsd_pcm_rate()
+                .is_err()
+        );
+    }
+    assert!(
+        parse(&["play", "album", "--dsd-pcm-rate"])
+            .dsd_pcm_rate()
+            .is_err()
+    );
+    for (name, value) in [("--dsd-output", "dop"), ("--playback", "bit-perfect")] {
+        assert!(
+            parse(&["play", "album", name, value, "--dsd-pcm-rate", "88200"])
+                .dsd_pcm_rate()
+                .is_err()
+        );
+    }
+}

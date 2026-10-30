@@ -18,7 +18,10 @@ use symphonia::core::{io::MediaSourceStream, meta::MetadataOptions};
 
 #[path = "decode_source.rs"]
 mod source;
+#[path = "decode_vorbis.rs"]
+mod vorbis;
 pub use source::{FlacAudioSource, FlacProbe};
+pub use vorbis::frames as vorbis_chain_frames;
 #[path = "decode_alac.rs"]
 mod alac;
 pub use alac::{AlacConfiguration, declared_pcm_frames, read_alac_configuration};
@@ -201,6 +204,7 @@ pub struct PcmStreamDecoder {
 }
 enum StreamSource {
     Pcm(SymphoniaDecoder),
+    Vorbis(Box<vorbis::Chain>),
     Dsd(Box<crate::dsd::Decoder>),
     Native(Box<crate::native::Decoder>),
 }
@@ -212,21 +216,30 @@ impl PcmStreamDecoder {
             crate::dsd::Profile::Measurement,
             None,
             DecodeOptions::default(),
+            crate::dsd::ListeningRate::default(),
         )
     }
     /// Open with the DSD listening low-pass. PCM sources remain unchanged.
     pub fn open_for_playback(path: &Path) -> Result<Self, DecodeError> {
         Self::open_for_playback_with_options(path, DecodeOptions::default())
     }
-    /// Decode a deliberately selected WavPack base/correction pair. Callers
-    /// retain both source identities in their caches; ordinary single-source
     /// Open native listening PCM with an explicit decoder policy.
     pub fn open_for_playback_with_options(
         path: &Path,
         options: DecodeOptions,
     ) -> Result<Self, DecodeError> {
-        Self::open_profile(path, crate::dsd::Profile::Listening, None, options)
+        Self::open_for_playback_with_rate(path, options, crate::dsd::ListeningRate::default())
     }
+    /// Select the native DSD listening clock; ordinary PCM is unchanged.
+    pub fn open_for_playback_with_rate(
+        path: &Path,
+        options: DecodeOptions,
+        rate: crate::dsd::ListeningRate,
+    ) -> Result<Self, DecodeError> {
+        Self::open_profile(path, crate::dsd::Profile::Listening, None, options, rate)
+    }
+    /// Decode a deliberately selected WavPack base/correction pair. Callers
+    /// retain both source identities in their caches; ordinary single-source
     /// opening never discovers an undeclared neighboring dependency.
     pub fn open_with_wavpack_correction(
         path: &Path,
@@ -237,6 +250,7 @@ impl PcmStreamDecoder {
             crate::dsd::Profile::Measurement,
             Some(correction),
             DecodeOptions::default(),
+            crate::dsd::ListeningRate::default(),
         )
     }
     /// Read an explicitly selected SACD track, with zero-based area/track indexes.
@@ -270,6 +284,20 @@ impl PcmStreamDecoder {
         selection: crate::dsd::sacd::Selection,
         profile: crate::dsd::Profile,
     ) -> Result<Self, DecodeError> {
+        Self::open_sacd_selection_with_rate(
+            path,
+            selection,
+            profile,
+            crate::dsd::ListeningRate::default(),
+        )
+    }
+    /// Decode a selected SACD track at an explicit listening clock.
+    pub fn open_sacd_selection_with_rate(
+        path: &Path,
+        selection: crate::dsd::sacd::Selection,
+        profile: crate::dsd::Profile,
+        rate: crate::dsd::ListeningRate,
+    ) -> Result<Self, DecodeError> {
         if !fs::metadata(path)
             .map_err(|e| DecodeError(e.to_string()))?
             .is_file()
@@ -279,7 +307,7 @@ impl PcmStreamDecoder {
         let file = File::open(path).map_err(|e| DecodeError(e.to_string()))?;
         let source = crate::dsd::RawSource::from_sacd_selection(file, selection)
             .map_err(|e| DecodeError(e.to_string()))?;
-        let dsd = crate::dsd::Decoder::from_source(source, profile)
+        let dsd = crate::dsd::Decoder::from_source_with_rate(source, profile, rate)
             .map_err(|e| DecodeError(e.to_string()))?;
         Ok(Self {
             sample_rate: dsd.sample_rate(),
@@ -293,6 +321,7 @@ impl PcmStreamDecoder {
         profile: crate::dsd::Profile,
         selected_correction: Option<&Path>,
         options: DecodeOptions,
+        rate: crate::dsd::ListeningRate,
     ) -> Result<Self, DecodeError> {
         use std::io::{Read, Seek, SeekFrom};
         if !fs::metadata(path)
@@ -323,7 +352,7 @@ impl PcmStreamDecoder {
         if (has_magic && (&magic == b"DSD " || &magic == b"FRM8"))
             || crate::dsd::sacd::has_signature(&mut file).map_err(|e| DecodeError(e.to_string()))?
         {
-            let dsd = crate::dsd::Decoder::from_file(file, profile)
+            let dsd = crate::dsd::Decoder::from_file_with_rate(file, profile, rate)
                 .map_err(|e| DecodeError(e.to_string()))?;
             let info = dsd.info();
             return Ok(Self {
@@ -359,7 +388,7 @@ impl PcmStreamDecoder {
                 Ok(file)
             })
             .transpose()?;
-        let file = match crate::native::Decoder::from_file_with_correction(file, correction)? {
+        let mut file = match crate::native::Decoder::from_file_with_correction(file, correction)? {
             crate::native::Probe::Native(native) => {
                 let info = native.info();
                 return Ok(Self {
@@ -371,6 +400,16 @@ impl PcmStreamDecoder {
             }
             crate::native::Probe::Other(file) => file,
         };
+        if let Some(chain) = vorbis::Chain::open(&file)? {
+            return Ok(Self {
+                sample_rate: chain.sample_rate(),
+                channels: chain.channels(),
+                channel_mask: Some(chain.mask()),
+                source: StreamSource::Vorbis(Box::new(chain)),
+            });
+        }
+        file.seek(SeekFrom::Start(0))
+            .map_err(|e| DecodeError(e.to_string()))?;
         let pcm = SymphoniaDecoder::from_file_with_options(path, file, options)?;
         Ok(Self {
             sample_rate: pcm.sample_rate,
@@ -389,6 +428,7 @@ impl PcmStreamDecoder {
         mut current: impl FnMut() -> Result<(), DecodeError>,
     ) -> Result<Option<Vec<f32>>, DecodeError> {
         match &mut self.source {
+            StreamSource::Vorbis(chain) => chain.next(current),
             StreamSource::Pcm(pcm) => {
                 let result = pcm.next_chunk_admitted(current);
                 if pcm.strict_codec.is_some() && result.is_err() {

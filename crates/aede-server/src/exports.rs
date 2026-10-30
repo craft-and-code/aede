@@ -63,7 +63,7 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
             if !seen.insert(id) { return Err(invalid_query("duplicate track reference")); }
             tracks.push(id);
         }
-        let recipe = Recipe { extras: Extras::None, restrict_names: true, convert: None, quality: None };
+        let recipe = Recipe {dsd_pcm_rate:Default::default(), extras: Extras::None, restrict_names: true, convert: None, quality: None };
         let plan = copy::plan(catalog, &tracks, &recipe);
         if !plan.rejected.is_empty() || !plan.rootless.is_empty() {
             return Err(unavailable());
@@ -72,7 +72,7 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
         for token in selection.references {
             let reference = track_reference(&token)?;
             let source = playback_api::source_from_catalog(catalog, &reference).map_err(|_| unavailable())?;
-            let item = plan.items.iter().find(|item| item.source == source.path && item.sacd == source.sacd).ok_or_else(unavailable)?;
+            let item = plan.items.iter().find(|item| item.source_key().as_deref() == Some(source.reference.key.as_str())).ok_or_else(unavailable)?;
             copy::validate_source(&source.path).map_err(|_| unavailable())?;
             let components: Vec<_> = item.relative.components().map(|part| part.as_os_str().to_str().map(str::to_owned).ok_or_else(unavailable)).collect::<Result<_, _>>()?;
             let key: Vec<_> = components.iter().map(|part| copy::names::portable_key(part)).collect();

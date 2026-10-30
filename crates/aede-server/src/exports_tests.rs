@@ -322,6 +322,133 @@ async fn export_preview_names_follow_conversion_policy_without_changing_original
 }
 
 #[tokio::test]
+async fn data_image_exports_keep_member_bytes_ranges_names_and_revocable_authorization() {
+    let source_root =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures");
+    let expected_flac = std::fs::read(source_root.join("track.flac")).unwrap();
+    for name in ["bridge.iso", "multi-extent.iso"] {
+        let fixture = Fixture::new();
+        let (path, references) = crate::playback_test_support::install_native_fixture(
+            &fixture,
+            source_root.parent().unwrap().join("data-images").join(name),
+            "album.iso",
+        )
+        .await;
+        let original_bytes = std::fs::read(&path).unwrap();
+        let accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let mut request = HttpRequest::builder()
+            .uri("/api/me/v1/exports/plan")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                json!({"references":references}).to_string(),
+            ))
+            .unwrap();
+        request.extensions_mut().insert(principal.clone());
+        let Json(plan) = plan(State(fixture.0.clone()), request).await.unwrap();
+        let rows = plan["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0]["components"], rows[1]["components"]);
+        assert_ne!(rows[0]["stamp"], rows[1]["stamp"]);
+        for (index, reference) in references.iter().enumerate() {
+            let row = &rows[index];
+            let filename = row["components"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .as_str()
+                .unwrap();
+            let is_flac = filename.to_ascii_lowercase().ends_with(".flac");
+            let uri = format!(
+                "/api/me/v1/exports/original?ref={}&stamp={}",
+                crate::test_support::encoded(reference),
+                crate::test_support::encoded(row["stamp"].as_str().unwrap())
+            );
+            let request = |range: Option<&str>| {
+                let mut builder = HttpRequest::builder().uri(&uri);
+                if let Some(range) = range {
+                    builder = builder.header("range", range);
+                }
+                let mut request = builder.body(axum::body::Body::empty()).unwrap();
+                request.extensions_mut().insert(principal.clone());
+                request
+            };
+            let response = original(State(fixture.0.clone()), request(None))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.headers()["content-type"],
+                if is_flac { "audio/flac" } else { "audio/wav" }
+            );
+            let expected_name = if is_flac {
+                "attachment; filename=\"audio.flac\""
+            } else {
+                "attachment; filename=\"audio.wav\""
+            };
+            assert_eq!(response.headers()["content-disposition"], expected_name);
+            let size = row["bytes"].as_u64().unwrap();
+            assert_eq!(response.headers()["content-length"], size.to_string());
+            let data = axum::body::to_bytes(response.into_body(), 1_000_000)
+                .await
+                .unwrap();
+            assert_eq!(data.len() as u64, size);
+            if is_flac {
+                assert_eq!(data.as_ref(), expected_flac);
+            } else {
+                assert_eq!(&data[..4], b"RIFF");
+                assert_eq!(&data[8..12], b"WAVE");
+                assert_eq!(&data[44..], [0, 0, 1, 0].repeat(441));
+            }
+            let start = if is_flac { 2040 } else { 44 };
+            let range = format!("bytes={start}-{}", start + 31);
+            let response = original(State(fixture.0.clone()), request(Some(&range)))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(
+                response.headers()["content-range"],
+                format!("bytes {start}-{}/{size}", start + 31)
+            );
+            assert_eq!(
+                axum::body::to_bytes(response.into_body(), 1_000_000)
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                &data[start..start + 32]
+            );
+            let response = original(
+                State(fixture.0.clone()),
+                request(Some(&format!("bytes={size}-"))),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+            assert_eq!(
+                response.headers()["content-range"],
+                format!("bytes */{size}")
+            );
+            if index == rows.len() - 1 {
+                let response = original(State(fixture.0.clone()), request(None))
+                    .await
+                    .unwrap();
+                auth::end_session(&fixture.0, &principal).unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                assert!(
+                    axum::body::to_bytes(response.into_body(), 1_000_000)
+                        .await
+                        .is_err()
+                );
+            }
+        }
+        assert_eq!(std::fs::read(path).unwrap(), original_bytes);
+        assert!(!aede_core::user::user_path(&fixture.0.data_dir).exists());
+    }
+}
+
+#[tokio::test]
 async fn selected_sacd_exports_are_original_bit_dff_with_distinct_names_exact_ranges_and_revocation()
  {
     use std::io::{Read, Seek};

@@ -4,7 +4,7 @@ The sound you hear includes Aède's processing, the output backend, the operatin
 
 ## Native output and fallback
 
-Ordinary `aede play` uses native CPAL when a compatible channel/sample format is available, otherwise ffplay. Without-effects is the local default and prefers the source rate; DSP keeps floating-format preference. Strict bit-perfect uses the separate direct ALSA backend on glibc Linux and requires an explicit eligible hardware device; other current platform routes are refused. Opus and M4A can require FFmpeg decoding fallback. To explicitly choose an ordinary backend for a command:
+Ordinary `aede play` uses native CPAL when a compatible channel/sample format is available, otherwise ffplay. Without-effects is the local default and prefers the source rate; DSP keeps floating-format preference. Strict bit-perfect uses the separate direct ALSA backend on glibc Linux and requires an explicit eligible hardware device; other current platform routes are refused. Qualified Opus, AAC and ALAC decode natively; compatibility outside those profiles is separate. See [formats](formats.md). To explicitly choose an ordinary backend for a command:
 
 ```sh
 AEDE_AUDIO_BACKEND=native aede play /path/to/song.flac
@@ -47,3 +47,5 @@ If playback fails, keep its diagnostic message, verify backend dependencies and 
 | Complete digital capture comparison | Requires exact programme samples after documented packing/widening and one fixed latency offset, with route/format/load records. Actual hardware capture acceptance remains pending. |
 
 The [strict acceptance protocol](../coding/bit-perfect-acceptance.md) defines the reference, capture provenance, trial matrix and retained evidence. A software loopback validates its observed software path; a hardware digital return validates only its recorded boundary. Do not use analogue correlation, gain fitting, resampling, drift correction or a sample-error tolerance to turn a difference into an identity pass. Accept only the route/settings and format cells actually measured.
+
+The [native Phémios effects](effects.md) have separate preventive-gain and true-peak reduction telemetry. CLI meters and the default sample guard do not acquire limiter measurements from sharing the DSP library. Explicit `--ramp-ms` uses the native CLI callback and refuses forced ffplay, DoP and strict bit-perfect.

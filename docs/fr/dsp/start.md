@@ -4,6 +4,8 @@ DSP signifie **traitement numérique du signal** : des calculs sur le son pendan
 
 ## Trois modes de lecture locale
 
+La [liste des formats compatibles](formats.md) couvre FLAC32/Ogg FLAC, PCM, ALAC/AAC, codecs MPEG/Ogg, APE, WavPack, Musepack, DSD/DST, ISO SACD et Matroska. Elle distingue décodage, DSP et sortie périphérique. Les ajouts récents nécessitent une version de l’application et du moteur qui les inclut.
+
 Ces schémas représentent des échantillons PCM synthétiques, pas une mesure du périphérique. Ils décrivent `aede play` en local ; les clients réseau gardent leurs contrats de lecture distincts.
 
 | Mode | Illustration du signal | Comportement |
@@ -30,6 +32,12 @@ Cet ordre décrit le chemin DSP. Sans effets contourne normalisation et tonalit�
 
 La [route PCM native](../server/playback.md) décode également la source, ramène les canaux connus en stéréo, convertit la fréquence au besoin et applique normalisation, tonalité/marge et protection finale. Son client gère le périphérique audio et sa conversion finale. Lecture d’une piste et files finies réutilisent les données de volume existantes sans apprendre de nouvelles mesures ; les transitions compatibles partagent l’état de traitement. [Subsonic/OpenSubsonic](../server/subsonic.md) transfère le fichier audio encodé original sans DSP serveur ; son client gère le décodage et ses éventuels traitements de lecture.
 
+## Effets du client natif et transitions
+
+Le DSP partagé fournit protection true peak, convolution WAV et crossfeed casque optionnels dans Phémios, ainsi que le fondu enchaîné DSP natif. Ces fonctions sont implémentées dans les sources, désactivées par défaut ; elles ne créent pas de nouvelles options CLI. Voir [les effets natifs](effects.md).
+
+Les rampes des commandes PCM se règlent de 0 à 100 ms, avec 5 ms par défaut, indépendamment de normalisation et tonalité. La CLI expose `--ramp-ms`, Phémios les Réglages de lecture. Zéro désactive le lissage ; jonctions naturelles compatibles et DoP restent distincts.
+
 ## Les réglages actuels
 
 ```sh
@@ -43,10 +51,15 @@ Remplacez noms/chemins par les vôtres. Le défaut local désactive normalisatio
 
 La CLI ne propose actuellement ni cible LUFS réglable, ni éditeur paramétrique, ni limiteur, ni profil de convolution, ni fréquence manuelle, ni interrupteur de dither. Ce ne sont pas des options cachées à deviner. La [référence play](../cli/play.md) couvre sélections et options ; les [diagnostics de sortie](output.md) montrent ce qui a réellement été exécuté.
 
+Pour le DSD, `--dsd-pcm-rate 88200|176400|352800` choisit le profil de conversion en PCM avant l’adaptation au périphérique. Les fichiers PCM ordinaires conservent leur fréquence décodée et leurs mesures. Voir [les trois fréquences DSD](resampling.md#dsd-distinguish-three-clocks).
+
 ## Choisir votre question
 
 | Question | Guide |
 | --- | --- |
+| Quels fichiers puis-je ouvrir ? | [Formats compatibles](formats.md). |
+| Comment régler la rampe des commandes ? | [Continuité](continuity.md) et [effets natifs](effects.md). |
+| Où sont FIR, crossfeed et limiteur ? | [Effets Phémios natif](effects.md). |
 | Pourquoi deux albums ont-ils des niveaux différents ? | [Normalisation](normalization.md) et [mesures](measurements.md). |
 | Comment ajuster graves ou aigus ? | [Tonalité](tone.md) et [marge de niveau](headroom.md). |
 | Que devient un fichier 5.1 ? | [Canaux](channels.md). |

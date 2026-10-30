@@ -62,6 +62,7 @@ pub fn play(args: &Args) -> Res {
     }
     let policy = args.playback_policy()?;
     let ramp_ms = args.ramp_ms()?;
+    let dsd_rate = args.dsd_pcm_rate()?;
     let decoding = aede_audio::decode::DecodeOptions {
         assume_alac_layout: args.assume_alac_layout()?,
     };
@@ -117,10 +118,20 @@ pub fn play(args: &Args) -> Res {
     }
     let catalog = store::load(&store::catalog_path(&data_dir(args)))?;
     let selection = resolve(&raw, catalog.as_ref(), Some(args))?;
+    if selection.image_members.iter().any(Option::is_some)
+        && (dsd_output == DsdOutput::Dop || policy == PlaybackPolicy::BitPerfect)
+    {
+        return Err("data-image members currently require ordinary native PCM playback".into());
+    }
     let normalization_mode = selection.normalization_mode(requested_normalization);
     let paths = selection.paths;
-    let mut order =
-        PlaybackOrder::new_selected(&paths, &selection.selections, catalog.as_ref(), &options)?;
+    let mut order = PlaybackOrder::new_sources(
+        &paths,
+        &selection.selections,
+        &selection.image_members,
+        catalog.as_ref(),
+        &options,
+    )?;
     let mut normalization = ReadyNormalization::new(
         &paths,
         selection.is_album,
@@ -129,7 +140,9 @@ pub fn play(args: &Args) -> Res {
         normalization_mode,
     )?
     .with_selections(&selection.selections)?
-    .with_decode_options(decoding)?;
+    .with_image_members(&selection.image_members)?
+    .with_decode_options(decoding)?
+    .with_dsd_rate(dsd_rate)?;
     let controls = Controls::start()?;
     if controls.is_some() {
         println!(
@@ -238,12 +251,14 @@ fn tone_controls(args: &Args) -> Result<ToneControls, Box<dyn Error>> {
 
 #[derive(Debug, Default)]
 struct CatalogPaths {
+    image_members: Vec<Option<aede_core::data_image::Entry>>,
     paths: Vec<PathBuf>,
     selections: Vec<Option<aede_core::sacd::Selection>>,
 }
 impl From<Vec<PathBuf>> for CatalogPaths {
     fn from(paths: Vec<PathBuf>) -> Self {
         Self {
+            image_members: vec![None; paths.len()],
             selections: vec![None; paths.len()],
             paths,
         }
@@ -267,11 +282,18 @@ impl CatalogPaths {
             .ok_or("selected track has no audio file")?;
         self.paths.push(PathBuf::from(&file.path));
         self.selections.push(track.sacd);
+        self.image_members.push(
+            catalog
+                .image_entry(track)
+                .map(aede_core::data_image::Entry::for_playback)
+                .transpose()?,
+        );
         Ok(())
     }
 }
 
 struct PlaybackSelection {
+    image_members: Vec<Option<aede_core::data_image::Entry>>,
     paths: Vec<PathBuf>,
     selections: Vec<Option<aede_core::sacd::Selection>>,
     is_album: bool,
@@ -281,6 +303,7 @@ impl PlaybackSelection {
     fn mixed(paths: impl Into<CatalogPaths>) -> Self {
         let sources = paths.into();
         Self {
+            image_members: sources.image_members,
             paths: sources.paths,
             selections: sources.selections,
             is_album: false,
@@ -290,6 +313,7 @@ impl PlaybackSelection {
     fn album(paths: impl Into<CatalogPaths>) -> Self {
         let sources = paths.into();
         Self {
+            image_members: sources.image_members,
             paths: sources.paths,
             selections: sources.selections,
             is_album: true,
@@ -610,8 +634,10 @@ pub(super) fn selected_paths(args: &Args) -> Result<Vec<PathBuf>, Box<dyn Error>
     }
     let catalog = store::load(&store::catalog_path(&data_dir(args)))?;
     let selection = resolve(&raw, catalog.as_ref(), Some(args))?;
-    if selection.selections.iter().any(Option::is_some) {
-        return Err("network original transport cannot serve individual SACD tracks; use native PCM or DoP playback".into());
+    if selection.selections.iter().any(Option::is_some)
+        || selection.image_members.iter().any(Option::is_some)
+    {
+        return Err("network original transport cannot serve selected image tracks; use native PCM playback".into());
     }
     Ok(selection.paths)
 }

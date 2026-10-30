@@ -1,0 +1,25 @@
+# Audio files inside data images
+
+Data ISO images are distinct from SACD images. The read-only filesystem adapter admits ISO 9660, Joliet, Rock Ridge and UDF 1.02 with 2,048-byte logical blocks. The existing audio readers determine each member's codec, metadata and native playback limits; an audio suffix alone does not establish decodability.
+
+## Catalogue and source identity
+
+One physical image remains one `AudioFile`. Each admitted ordinary audio member creates a separate Track/Recording with an exact internal name and its own metadata and duration. Stable track references combine the physical image identity with that internal coordinate. Internal names are never passed to the host filesystem as paths to existing files.
+
+The format-3 catalogue retains the image filesystem metadata and member selections. Loading rejects absent, duplicate, traversing or inconsistent selections. Unchanged image snapshots can reuse their metadata; a changed unsupported image is reported rather than silently retaining stale child tracks. Whole-image analyses and measurements do not become measurements of every child. Member playback can use its own retained ReplayGain tags without learning a whole-image gain.
+
+## Reading and export
+
+Metadata inspection and PCM playback stream the selected member to a private, automatically removed regular temporary file because the existing audio parsers require one. Staging has bounded memory, checks the source snapshot and supports cancellation between chunks. It can require temporary disk space equal to that member's encoded size. The complete image is never extracted. PCM decoding, source-relative seeks and waveform generation then reuse the ordinary codec contracts.
+
+Original exports read the selected member's checked extents directly, retaining its complete encoded bytes and tags. Copy plans preserve internal folders beneath `<image>.files/`, keep the member's encoded size separate from the image size and remap destination playlists to individual outputs. Conversion stages only the selected member and follows the existing source-losslessness, encoder and output-format rules. Publication rechecks source identity; existing-output comparison uses a fresh selected-member export or conversion. An export must not replace its source image. Authenticated original-media requests use the selected member length and byte coordinates, with the existing access and revocation rules.
+
+A direct library M3U cannot name a member as an ordinary host file and is refused. Network-renderer and full analysis/spectrogram capabilities do not follow automatically from member PCM playback. Source audio, tags and images remain unchanged.
+
+## Admission limits and evidence
+
+Bridge images select UDF when present, rather than duplicating tracks across namespaces or falling back after an unsupported UDF failure. Newer UDF revisions, nonphysical/multiple UDF partition mappings, unsupported allocation descriptors, nested optical images, symlinks, ambiguous names and out-of-image extents are not treated as ordinary audio members. Directory depth, entries, metadata allocations and internal-name sizes have explicit bounds. SACD signatures retain the separate native track reader.
+
+Owned ISO/UDF fixtures cover independent writer output, Unicode names, bridge selection, Rock Ridge names, multiple extents, catalogue roundtrips/rescans, original PCM agreement, cancellation, stale coordinates and unsupported UDF replacement. Export regressions compare original bytes, conversion PCM and resumed outputs, including HTTP ranges crossing extent boundaries and session revocation. Fixture hashes and the generator are retained in `crates/aede-core/tests/data-images/`. These are source-level software checks; they do not establish every filesystem producer, hostile-input corpus, large-image throughput, native Windows/Linux execution, installed-App coherence or physical-output acceptance.
+
+See [the audio format matrix](audio-format-matrix.md), [copy](../cli/copy.md) and [SACD catalogue selection](sacd-catalogue.md).

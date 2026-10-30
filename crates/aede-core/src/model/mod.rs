@@ -115,6 +115,8 @@ impl EntityKind {
 /// rereading the files, which is what makes incremental scanning possible.
 #[derive(Debug, Clone, Default)]
 pub struct AudioFile {
+    /// Cached ordinary audio members; the file remains a physical data image.
+    pub data_image: Option<crate::data_image::Metadata>,
     /// Cached preferred-area TOC; the path still names the physical ISO.
     pub sacd: Option<crate::sacd::Metadata>,
     /// Position in [`Catalog::files`]; this is what a track points back to.
@@ -292,6 +294,8 @@ pub struct ReleaseGroup {
 /// A local placement of a recording: one file at one position within a release.
 #[derive(Debug, Clone, Default)]
 pub struct Track {
+    /// Exact relative member in the file's data image, never a host path.
+    pub image_member: Option<String>,
     /// Exact native source selection; absent for whole-file tracks.
     pub sacd: Option<crate::sacd::Selection>,
     /// Position in [`Catalog::tracks`].
@@ -521,6 +525,8 @@ pub struct Catalog {
     /// guessing zero would miss real same-second changes. Keeping the fraction
     /// apart from epoch seconds avoids losing precision in JSON numbers.
     pub file_mtime_subseconds: BTreeMap<String, u32>,
+    /// Per-file parser admission revisions; legacy Vorbis needs one fresh chain inspection.
+    pub file_metadata_revisions: BTreeMap<String, u32>,
     /// First successful catalog observation by path, in Unix seconds.
     /// Absent legacy dates remain unknown; file modification dates are not substitutes.
     pub file_added_at: BTreeMap<String, u64>,
@@ -569,11 +575,13 @@ pub(crate) mod tests;
 
 impl Track {
     pub(crate) fn matches_source_key(&self, path: &str, key: &str) -> bool {
-        self.sacd
-            .map_or_else(|| path == key, |selection| selection.key(path) == key)
+        self.source_key(path) == key
     }
     /// Stable owner/queue identity; never use this key as a filesystem path.
     pub fn source_key(&self, path: &str) -> String {
+        if let Some(member) = &self.image_member {
+            return crate::data_image::key(path, member);
+        }
         self.sacd.map_or_else(|| path.to_owned(), |s| s.key(path))
     }
 }

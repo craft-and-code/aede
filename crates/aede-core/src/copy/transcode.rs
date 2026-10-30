@@ -353,6 +353,24 @@ pub fn convert(
     target: Target,
     quality: Option<Quality>,
 ) -> Result<(), String> {
+    convert_with_dsd_rate(
+        ffmpeg,
+        source,
+        destination,
+        target,
+        quality,
+        Default::default(),
+    )
+}
+/// Convert while selecting the native listening clock for DSD FLAC/WAV only.
+pub fn convert_with_dsd_rate(
+    ffmpeg: &str,
+    source: &Path,
+    destination: &Path,
+    target: Target,
+    quality: Option<Quality>,
+    rate: aede_audio::dsd::ListeningRate,
+) -> Result<(), String> {
     if let Some(quality) = quality {
         let valid = match quality {
             Quality::Variable(level) => {
@@ -373,7 +391,7 @@ pub fn convert(
         return Err("source and destination are the same file".into());
     }
     let temporary = super::TemporaryOutput::new(destination)?;
-    encode(ffmpeg, &source, temporary.path(), target, quality)?;
+    encode(ffmpeg, &source, temporary.path(), target, quality, rate)?;
     temporary.publish()
 }
 
@@ -383,6 +401,7 @@ fn encode(
     destination: &Path,
     target: Target,
     quality: Option<Quality>,
+    rate: aede_audio::dsd::ListeningRate,
 ) -> Result<(), String> {
     if matches!(target, Target::Flac | Target::Wav)
         && crate::tags::read(source)
@@ -391,7 +410,14 @@ fn encode(
             .codec
             == "dsd"
     {
-        return super::dsd_pcm::encode(source, None, destination, target, Some(ffmpeg));
+        return super::dsd_pcm::encode_with_rate(
+            source,
+            None,
+            destination,
+            target,
+            Some(ffmpeg),
+            rate,
+        );
     }
     let high_precision_flac = if target == Target::Flac {
         let properties = crate::tags::read(source)

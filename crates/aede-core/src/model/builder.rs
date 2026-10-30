@@ -135,6 +135,33 @@ impl Builder {
     /// Turns one scanned file into a file row, a track, and all the entities
     /// and links its tags imply.
     fn add_file(&mut self, item: &ScannedFile) {
+        if let Some(image) = &item.tags.data_image {
+            let file_id = self.add_entities(item).file_id;
+            for entry in &image.entries {
+                let child = ScannedFile {
+                    path: std::path::Path::new(&item.path)
+                        .join(&entry.path)
+                        .to_string_lossy()
+                        .into_owned(),
+                    size: entry.size,
+                    mtime: item.mtime,
+                    tags: entry.tags.clone(),
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                };
+                let entities = self.add_entities_for(&child, Some(file_id));
+                let track_id = self.add_track(&child, &entities, None);
+                self.catalog.tracks[track_id as usize].image_member = Some(entry.path.clone());
+                let recording_id = self.catalog.tracks[track_id as usize].recording_id;
+                self.add_works(&child, recording_id);
+                self.add_credits(&child, &entities, track_id);
+                self.add_genres(&child, &entities, track_id);
+                self.add_labels(&child, &entities);
+            }
+            return;
+        }
         let entities = self.add_entities(item);
         let entries = item
             .tags
@@ -155,9 +182,14 @@ impl Builder {
 
     /// Records the physical file and resolves the artists and the release.
     fn add_entities(&mut self, item: &ScannedFile) -> FileEntities {
+        self.add_entities_for(item, None)
+    }
+
+    fn add_entities_for(&mut self, item: &ScannedFile, physical: Option<Id>) -> FileEntities {
         let tags = &item.tags;
-        let file_id = self.catalog.files.len() as Id;
+        let file_id = physical.unwrap_or(self.catalog.files.len() as Id);
         let file = AudioFile {
+            data_image: tags.data_image.clone(),
             id: file_id,
             path: item.path.clone(),
             size: item.size,
@@ -181,7 +213,9 @@ impl Builder {
             Some(_) => text::folder(&file_folder).to_string(),
             None => file_folder,
         };
-        self.catalog.files.push(file);
+        if physical.is_none() {
+            self.catalog.files.push(file);
+        }
 
         let artist_names = credited(tags, "artists", "artist");
         let album_artist_names = credited(tags, "albumartists", "albumartist");
@@ -410,6 +444,7 @@ impl Builder {
         let recording_id = self.recording_for(item, &title, entry.map(|entry| entry.selection));
         let track_id = self.catalog.tracks.len() as Id;
         self.catalog.tracks.push(Track {
+            image_member: None,
             sacd: entry.map(|e| e.selection),
             id: track_id,
             file_id: entities.file_id,

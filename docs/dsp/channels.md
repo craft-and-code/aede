@@ -27,3 +27,5 @@ FFmpeg fallback decoding currently cannot supply a trustworthy speaker mask abov
 The downmix is a zero-processing-latency matrix with no per-block allocation; it does not account for host/device buffering. The interactive model illustrates known channel paths and omitted LFE. It does not auto-detect your speakers or send multichannel sound.
 
 See [Output selection](output.md) and [future channel/bass-management ideas](premium.md).
+
+For multichannel ALAC only, `--assume-alac-layout` and Phémios Playback Settings can opt into Apple order when a declaration is absent. The default remains strict; contradictory declarations stay errors. This is an explicit decoding policy, not speaker auto-detection. [Formats](formats.md) explains the supported layouts.

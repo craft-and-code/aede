@@ -119,3 +119,16 @@ pub fn final_page(granule: u64, eos: bool) -> Vec<u8> {
     result.extend_from_slice(&final_page);
     result
 }
+
+/// Original bytes with a distinct logical-stream serial and valid page CRCs.
+pub fn serial(bytes: &[u8], serial: u32) -> Vec<u8> {
+    pages(bytes)
+        .into_iter()
+        .flat_map(|page| {
+            let mut page = page.to_vec();
+            page[14..18].copy_from_slice(&serial.to_le_bytes());
+            checksum(&mut page);
+            page
+        })
+        .collect()
+}

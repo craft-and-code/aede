@@ -2,8 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::FileDecoder;
 
-#[path = "decoder_vorbis_fixtures.rs"]
-mod fixtures;
+use crate::vorbis_test_fixtures as fixtures;
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -147,10 +146,10 @@ fn vorbis_without_a_known_final_granule_is_an_error() {
 }
 
 #[test]
-fn vorbis_does_not_turn_a_second_chained_stream_into_successful_eof() {
+fn vorbis_rejects_a_chain_that_reuses_the_same_logical_serial() {
     let source = fixtures::original();
     let file = fixtures::TempVorbis::new(&[source.as_slice(), source.as_slice()].concat());
-    assert_decode_error(file.path());
+    assert!(FileDecoder::open(file.path()).is_err());
 }
 
 #[test]
@@ -191,4 +190,67 @@ fn assert_decode_error(path: &Path) {
             Ok(_) => {}
         }
     }
+}
+
+#[test]
+fn sequential_vorbis_links_preserve_each_links_pcm_and_relative_seek() {
+    let first = std::fs::read(fixture("vorbis-stereo-3200.ogg")).unwrap();
+    let second = fixtures::serial(
+        &std::fs::read(fixture("vorbis-stereo-10001.ogg")).unwrap(),
+        0x12345678,
+    );
+    let chain = fixtures::TempVorbis::new(&[first, second].concat());
+    let expected = [
+        decode(&fixture("vorbis-stereo-3200.ogg"), 127),
+        decode(&fixture("vorbis-stereo-10001.ogg"), 127),
+    ]
+    .concat();
+    assert_eq!(decode(chain.path(), 19), expected);
+    let mut decoder = FileDecoder::open(chain.path()).unwrap();
+    assert_eq!(decoder.skip_frames(3300, || false).unwrap().frames, 3300);
+    let mut block = vec![0.; 74];
+    assert_eq!(decoder.read_frames(&mut block).unwrap(), 37);
+    assert_eq!(block, expected[6600..6674]);
+    let tags = crate::tags::read(chain.path()).unwrap();
+    assert_eq!(tags.properties.duration_ms, Some(13201 * 1000 / 48000));
+}
+
+#[test]
+fn vorbis_chain_refuses_layout_changes_truncated_links_and_unvalidated_trailing_pages() {
+    let first = std::fs::read(fixture("vorbis-stereo-3200.ogg")).unwrap();
+    let second = fixtures::serial(
+        &std::fs::read(fixture("vorbis-stereo-10001.ogg")).unwrap(),
+        0x23456789,
+    );
+    let mono = fixtures::serial(
+        &std::fs::read(fixture("vorbis-mono-101.ogg")).unwrap(),
+        0x23456789,
+    );
+    let mut corrupted = second.clone();
+    let last = corrupted.len() - 1;
+    corrupted[last] ^= 1;
+    for invalid in [
+        mono,
+        second[..second.len() - 1].to_vec(),
+        corrupted,
+        b"unframed trailing bytes".to_vec(),
+    ] {
+        let file = fixtures::TempVorbis::new(&[first.as_slice(), invalid.as_slice()].concat());
+        assert!(FileDecoder::open(file.path()).is_err());
+    }
+    let valid = fixtures::TempVorbis::new(&[first.as_slice(), second.as_slice()].concat());
+    let mut shared = aede_audio::decode::PcmStreamDecoder::open_for_playback(valid.path()).unwrap();
+    let mut samples = Vec::new();
+    while let Some(block) = shared.next_chunk().unwrap() {
+        samples.extend(block)
+    }
+    assert_eq!(samples.len(), 13201 * 2);
+    let mut retired =
+        aede_audio::decode::PcmStreamDecoder::open_for_playback(valid.path()).unwrap();
+    assert!(
+        retired
+            .next_chunk_admitted(|| Err(aede_audio::decode::DecodeError("cancelled".into())))
+            .is_err()
+    );
+    assert!(retired.next_chunk().is_err());
 }

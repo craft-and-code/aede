@@ -766,7 +766,7 @@ fn flag_of(field: &Field, context: &Context, track: Id) -> bool {
         Field::Lossless => context
             .catalog
             .track(track)
-            .and_then(|t| context.catalog.file(t.file_id))
+            .and_then(|t| context.catalog.file_of_track(t))
             .map(|f| f.properties.lossless)
             .unwrap_or(false),
         Field::Compilation => context
@@ -793,7 +793,8 @@ fn flag_of(field: &Field, context: &Context, track: Id) -> bool {
 fn number_of(field: &Field, context: &Context, track: Id) -> Option<f64> {
     let catalog = context.catalog;
     let track_row = catalog.track(track)?;
-    let file = catalog.file(track_row.file_id);
+    let file_view = catalog.file_of_track(track_row);
+    let file = file_view.as_deref();
     match field {
         Field::Year => track_row
             .release_id
@@ -801,7 +802,10 @@ fn number_of(field: &Field, context: &Context, track: Id) -> Option<f64> {
             .and_then(|r| r.year)
             .map(f64::from),
         Field::Duration => track_row.duration_ms.map(|d| d as f64),
-        Field::Size => file.map(|f| f.size as f64),
+        Field::Size => catalog
+            .image_entry(track_row)
+            .map(|e| e.size as f64)
+            .or_else(|| file.map(|f| f.size as f64)),
         Field::Bitrate => file.and_then(|f| f.properties.bitrate_kbps).map(f64::from),
         Field::SampleRate => file.and_then(|f| f.properties.sample_rate).map(f64::from),
         Field::BitDepth => file.and_then(|f| f.properties.bit_depth).map(f64::from),
@@ -826,7 +830,8 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
     let Some(track_row) = catalog.track(track) else {
         return Vec::new();
     };
-    let file = catalog.file(track_row.file_id);
+    let file_view = catalog.file_of_track(track_row);
+    let file = file_view.as_deref();
     let release = track_row.release_id.and_then(|r| catalog.release(r));
     match field {
         Field::Title => vec![track_row.title.clone()],
@@ -889,10 +894,7 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
                 .unwrap_or_default();
             // A local WORK/grouping tag is searchable even without an MBID.
             // This is text on one file, not a new canonical work identity.
-            if let Some(work_tag) = catalog
-                .file(track_row.file_id)
-                .and_then(|file| file.first_tag("grouping"))
-            {
+            if let Some(work_tag) = file.and_then(|file| file.first_tag("grouping")) {
                 push_unique(&mut values, work_tag.to_string());
             }
             if let Some(works) = context.sourced.works.get(&track_row.recording_id) {
@@ -909,8 +911,7 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
             }
             values
         }
-        Field::Movement => catalog
-            .file(track_row.file_id)
+        Field::Movement => file
             .map(|file| {
                 ["movement", "movementnumber"]
                     .into_iter()

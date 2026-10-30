@@ -2,6 +2,8 @@
 
 DSP means **digital signal processing**: calculations on the sound during playback. Aède's current DSP changes the playback stream, never the original file or its tags. It does not replace the listening-volume control. Local `aede play` defaults to without-effects; `--playback=dsp` or explicit non-neutral effects selects shared processing. Its strict bit-perfect policy instead uses typed source samples and an exact bypass. The authenticated native PCM route keeps its separate processed-PCM contract.
 
+The [compatible format list](formats.md) covers native FLAC32/Ogg FLAC, PCM, ALAC/AAC, MPEG/Ogg codecs, APE, WavPack, Musepack, DSD/DST, SACD ISO and Matroska. It distinguishes file decoding, DSP and device output. Recent source additions require an application/engine version that includes them.
+
 ## Three local playback modes
 
 The diagrams show synthetic PCM samples, not a measurement of a device. They describe local `aede play`; network clients retain their separate playback contracts.
@@ -30,6 +32,12 @@ The order above describes the DSP path. Without-effects skips chosen normalizati
 
 The [native PCM route](../server/playback.md) also decodes, maps known channels to stereo, applies rate conversion when needed, and uses normalization, tone/headroom and output protection. Its client owns the audio device and final device conversion. Single-track and finite-queue playback reuse existing loudness data without learning new measurements; compatible queue joins share processing state. [Subsonic/OpenSubsonic](../server/subsonic.md) transfers original encoded audio without server DSP; its client owns decoding and any playback processing.
 
+## Native client effects and transitions
+
+The shared DSP also supplies optional true-peak protection, WAV convolution and headphone crossfeed in Phémios, alongside native DSP crossfade. These are implemented source features, disabled by default; they are not new CLI flags. [Native client effects](effects.md) explains activation, output capture and validation.
+
+PCM command ramps are configurable from 0 to 100 ms, default 5 ms, independently of normalization and tone. The CLI exposes `--ramp-ms`; Phémios exposes Playback Settings. Zero disables smoothing; compatible natural joins and original-bit DoP remain separate.
+
 ## Your current controls
 
 ```sh
@@ -43,10 +51,15 @@ Replace example names/paths with yours. The local default has normalization off 
 
 The CLI does not expose a target-LUFS knob, parametric filter editor, limiter, convolution profile, manual resampling rate or dither toggle. Those are not hidden flags to guess. The [play command reference](../cli/play.md) covers selections and options; read [Output and diagnostics](output.md) to identify what actually ran.
 
+For DSD, `--dsd-pcm-rate 88200|176400|352800` chooses the PCM conversion profile before device adaptation. Ordinary PCM files retain their decoded clock and measurement evidence. See [the three DSD clocks](resampling.md#dsd-distinguish-three-clocks).
+
 ## Start with the question you have
 
 | Question | Guide |
 | --- | --- |
+| Which audio files can I open? | [Compatible formats](formats.md). |
+| How do I change the command ramp? | [Continuity](continuity.md) and [native controls](effects.md). |
+| Where are FIR, crossfeed and the limiter? | [Native Phémios effects](effects.md). |
 | Why do two albums play at different levels? | [Normalization](normalization.md) and [measurements](measurements.md). |
 | How can I adjust bass or treble? | [Tone controls](tone.md) and [headroom](headroom.md). |
 | What happens to 5.1 audio? | [Channel mapping](channels.md). |

@@ -35,5 +35,8 @@ aede-accounts = { path = "../aede-accounts" }
 serde_json = { workspace = true }
 serde = { workspace = true }
 jiff = { workspace = true }
+# Approved read-only optical filesystem readers; no image-writing features.
+hadris-iso = { version = "=2.5.0", default-features = false, features = ["std", "read", "sync"] }
+hadris-udf = { version = "=2.5.0", default-features = false, features = ["std", "read", "sync"] }
 
 [dev-dependencies]

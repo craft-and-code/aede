@@ -28,4 +28,4 @@ Shelf state survives compatible natural joins, so an album boundary does not sim
 
 The animated curve shows broad shelf behavior and the reserve on a synthetic example. It is a teaching model, not a calibrated measurement of your room, headphone or the Rust filter at every frequency.
 
-More detailed parametric EQ, portable device profiles and convolution are [Premium proposals](premium.md), not present tone options.
+Parametric EQ and portable device profiles remain [future proposals](premium.md). WAV convolution, crossfeed and true-peak protection are implemented as separate [native Phémios effects](effects.md), not CLI tone flags.

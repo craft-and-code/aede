@@ -9,6 +9,7 @@ use std::{
     time::SystemTime,
 };
 
+#[cfg(test)]
 const RATE: u32 = aede_audio::dsd::LISTENING_SAMPLE_RATE;
 const HEADER: u64 = 68;
 
@@ -17,7 +18,15 @@ pub fn sacd_pcm_size(
     selection: crate::sacd::Selection,
     channels: Option<u16>,
 ) -> Result<u64, String> {
-    let frames = u64::from(selection.frames) * u64::from(RATE) / 75;
+    sacd_pcm_size_with_rate(selection, channels, Default::default())
+}
+/// Exact PCM24 export size at the selected native listening clock.
+pub fn sacd_pcm_size_with_rate(
+    selection: crate::sacd::Selection,
+    channels: Option<u16>,
+    rate: aede_audio::dsd::ListeningRate,
+) -> Result<u64, String> {
+    let frames = u64::from(selection.frames) * u64::from(rate.hz()) / 75;
     wave_size(
         frames,
         usize::from(channels.ok_or("missing SACD channel count")?),
@@ -33,7 +42,7 @@ fn wave_size(frames: u64, channels: usize) -> Result<u64, String> {
         .and_then(|n| n.checked_add(HEADER + (n & 1)))
         .ok_or_else(|| "PCM export size overflow".into())
 }
-fn wave_header(frames: u64, channels: usize, mask: u32) -> Result<Vec<u8>, String> {
+fn wave_header(frames: u64, channels: usize, mask: u32, rate: u32) -> Result<Vec<u8>, String> {
     let length = wave_size(frames, channels)?;
     let riff =
         u32::try_from(length - 8).map_err(|_| "WAV exceeds the RIFF 4 GiB limit; choose FLAC")?;
@@ -46,8 +55,8 @@ fn wave_header(frames: u64, channels: usize, mask: u32) -> Result<Vec<u8>, Strin
     out.extend(40u32.to_le_bytes());
     out.extend(0xfffeu16.to_le_bytes());
     out.extend((channels as u16).to_le_bytes());
-    out.extend(RATE.to_le_bytes());
-    out.extend((RATE * u32::from(align)).to_le_bytes());
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * u32::from(align)).to_le_bytes());
     out.extend(align.to_le_bytes());
     out.extend(24u16.to_le_bytes());
     out.extend(22u16.to_le_bytes());
@@ -87,7 +96,11 @@ struct Source<'a> {
     frames: u64,
 }
 impl<'a> Source<'a> {
-    fn open(path: &'a Path, selection: Option<crate::sacd::Selection>) -> Result<Self, String> {
+    fn open(
+        path: &'a Path,
+        selection: Option<crate::sacd::Selection>,
+        rate: aede_audio::dsd::ListeningRate,
+    ) -> Result<Self, String> {
         super::validate_source(path)?;
         let retained = File::open(path).map_err(|e| e.to_string())?;
         let original =
@@ -99,8 +112,11 @@ impl<'a> Source<'a> {
         }
         .map_err(|e| e.to_string())?;
         let info = raw.info();
-        let decoder = Decoder::from_source(raw, Profile::Listening).map_err(|e| e.to_string())?;
-        let frames = info.samples.div_ceil(u64::from(info.sample_rate / RATE));
+        let decoder = Decoder::from_source_with_rate(raw, Profile::Listening, rate)
+            .map_err(|e| e.to_string())?;
+        let frames = info
+            .samples
+            .div_ceil(u64::from(info.sample_rate / rate.hz()));
         let value = Self {
             path,
             retained,
@@ -179,6 +195,17 @@ pub fn export_sacd_pcm(
 ) -> Result<(), String> {
     encode(source, Some(selection), destination, target, ffmpeg)
 }
+/// Export selected original DSD at a chosen native PCM24 listening clock.
+pub fn export_sacd_pcm_with_rate(
+    source: &Path,
+    selection: crate::sacd::Selection,
+    destination: &Path,
+    target: Target,
+    ffmpeg: Option<&str>,
+    rate: aede_audio::dsd::ListeningRate,
+) -> Result<(), String> {
+    encode_with_rate(source, Some(selection), destination, target, ffmpeg, rate)
+}
 pub(super) fn encode(
     source: &Path,
     selection: Option<crate::sacd::Selection>,
@@ -186,13 +213,30 @@ pub(super) fn encode(
     target: Target,
     ffmpeg: Option<&str>,
 ) -> Result<(), String> {
+    encode_with_rate(
+        source,
+        selection,
+        destination,
+        target,
+        ffmpeg,
+        Default::default(),
+    )
+}
+pub(super) fn encode_with_rate(
+    source: &Path,
+    selection: Option<crate::sacd::Selection>,
+    destination: &Path,
+    target: Target,
+    ffmpeg: Option<&str>,
+    rate: aede_audio::dsd::ListeningRate,
+) -> Result<(), String> {
     if !matches!(target, Target::Flac | Target::Wav) {
         return Err("DSD PCM export supports FLAC and WAV only".into());
     }
-    let mut source = Source::open(source, selection)?;
+    let mut source = Source::open(source, selection, rate)?;
     let info = source.decoder.info();
     if target == Target::Wav {
-        let header = wave_header(source.frames, info.channels, info.channel_mask)?;
+        let header = wave_header(source.frames, info.channels, info.channel_mask, rate.hz())?;
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -218,7 +262,7 @@ pub(super) fn encode(
                     "-f",
                     "s24le",
                     "-ar",
-                    &RATE.to_string(),
+                    &rate.hz().to_string(),
                     "-ac",
                     &info.channels.to_string(),
                     "-channel_layout",
@@ -282,7 +326,7 @@ pub(super) fn encode(
     let properties = crate::tags::read(destination)
         .map_err(|e| e.to_string())?
         .properties;
-    if properties.sample_rate != Some(RATE)
+    if properties.sample_rate != Some(rate.hz())
         || properties.bit_depth != Some(24)
         || properties.channels != Some(info.channels as u16)
         || !properties.lossless

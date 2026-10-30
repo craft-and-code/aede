@@ -298,7 +298,8 @@ fn print_album(
         let Some(track) = catalog.track(track_id) else {
             continue;
         };
-        let file = catalog.file(track.file_id);
+        let file_view = catalog.file_of_track(track);
+        let file = file_view.as_deref();
         let performers: Vec<String> = catalog
             .credits_on(EntityKind::Track, track_id)
             .into_iter()
@@ -312,7 +313,8 @@ fn print_album(
                 .duration_ms
                 .map(text::format_duration)
                 .unwrap_or_else(|| "—".into()),
-            file.map(|f| text::format_size(f.size)).unwrap_or_default(),
+            file.map(|f| text::format_size(catalog.image_entry(track).map_or(f.size, |e| e.size)))
+                .unwrap_or_default(),
             file.map(|f| f.properties.quality_label())
                 .unwrap_or_default(),
             performers.join(", "),

@@ -108,6 +108,8 @@ enum InitialFrame {
         client_dsp: bool,
         #[serde(default)]
         assume_alac_layout: bool,
+        #[serde(default, deserialize_with = "non_null_field")]
+        dsd_pcm_rate: Option<u32>,
         profile: Option<String>,
     },
     Resume {
@@ -158,6 +160,7 @@ enum ClientFrame {
 }
 
 struct Start {
+    dsd_pcm_rate: u32,
     assume_alac_layout: bool,
     client_dsp: bool,
     references: Vec<EntityRef>,
@@ -185,6 +188,7 @@ impl Start {
             interactive,
             client_dsp,
             assume_alac_layout,
+            dsd_pcm_rate,
             profile,
         } = initial
         else {
@@ -192,6 +196,7 @@ impl Start {
                 return Err(StreamFailure::INVALID_START);
             };
             return Ok(Self {
+                dsd_pcm_rate: 88200,
                 assume_alac_layout: false,
                 client_dsp: false,
                 references: Vec::new(),
@@ -225,6 +230,11 @@ impl Start {
                     .ok_or(StreamFailure::INVALID_START)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if dsd_pcm_rate.is_some_and(|rate| !matches!(rate, 88200 | 176400 | 352800))
+            || (dsd_pcm_rate.is_some() && dsd_output == DsdOutput::Dop)
+        {
+            return Err(StreamFailure::INVALID_START);
+        }
         if (assume_alac_layout && dsd_output == DsdOutput::Dop)
             || (client_dsp && (queue || dsd_output == DsdOutput::Dop))
         {
@@ -249,6 +259,7 @@ impl Start {
             return Err(StreamFailure::INVALID_START);
         }
         Ok(Self {
+            dsd_pcm_rate: dsd_pcm_rate.unwrap_or(88200),
             assume_alac_layout,
             client_dsp,
             references,
@@ -266,6 +277,7 @@ impl Start {
 
 #[derive(Clone)]
 pub(super) struct TrackSource {
+    pub(super) image_member: Option<aede_core::data_image::Entry>,
     pub(super) sacd: Option<aede_core::sacd::Selection>,
     pub(super) reference: EntityRef,
     pub(super) path: PathBuf,
@@ -299,6 +311,11 @@ pub(super) fn source_from_catalog(
     let reference = EntityRef::of(catalog, EntityKind::Track, track_id)
         .ok_or(StreamFailure::TRACK_NOT_FOUND)?;
     Ok(TrackSource {
+        image_member: catalog
+            .image_entry(track)
+            .map(aede_core::data_image::Entry::for_playback)
+            .transpose()
+            .map_err(|_| StreamFailure::INVALID_START)?,
         sacd: track.sacd,
         reference,
         path: PathBuf::from(&file.path),
@@ -310,7 +327,9 @@ pub(super) fn source_from_catalog(
             size: file.size,
             mtime: file.mtime,
             properties: {
-                let mut properties = file.properties.clone();
+                let mut properties = catalog
+                    .image_entry(track)
+                    .map_or_else(|| file.properties.clone(), |e| e.tags.properties.clone());
                 if let Some(selection) = track.sacd {
                     properties.duration_ms = Some(selection.duration_ms());
                 }
@@ -457,6 +476,7 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
 }
 
 struct ProducerSettings {
+    dsd_pcm_rate: u32,
     assume_alac_layout: bool,
     client_dsp: bool,
     queue: bool,
@@ -473,6 +493,7 @@ struct ProducerSettings {
 
 fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) -> ProducerSettings {
     ProducerSettings {
+        dsd_pcm_rate: start.dsd_pcm_rate,
         assume_alac_layout: start.assume_alac_layout,
         client_dsp: start.client_dsp,
         queue: start.queue,
@@ -613,6 +634,8 @@ struct DsdFacts {
 
 #[derive(Serialize)]
 struct FormatFrame {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dsd_pcm_rate: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     client_dsp: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

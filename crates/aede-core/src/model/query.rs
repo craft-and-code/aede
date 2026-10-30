@@ -144,6 +144,30 @@ impl Catalog {
         self.files.get(id as usize)
     }
 
+    /// Cached member metadata for an exact track inside a data image.
+    pub fn image_entry(&self, track: &Track) -> Option<&crate::data_image::Entry> {
+        let name = track.image_member.as_ref()?;
+        self.file(track.file_id)?.data_image.as_ref()?.entry(name)
+    }
+
+    /// Track-level tags and properties while retaining the physical source stamp.
+    pub fn file_of_track(&self, track: &Track) -> Option<std::borrow::Cow<'_, AudioFile>> {
+        let file = self.file(track.file_id)?;
+        let Some(entry) = self.image_entry(track) else {
+            return Some(std::borrow::Cow::Borrowed(file));
+        };
+        Some(std::borrow::Cow::Owned(AudioFile {
+            id: file.id,
+            path: file.path.clone(),
+            size: file.size,
+            mtime: file.mtime,
+            properties: entry.tags.properties.clone(),
+            tags: entry.tags.fields.clone(),
+            has_embedded_art: entry.tags.has_embedded_art,
+            ..AudioFile::default()
+        }))
+    }
+
     /// Every outgoing graph relationship from one entity.
     pub fn relations_from(&self, kind: EntityKind, id: Id) -> Vec<&Relation> {
         self.relations
@@ -902,7 +926,7 @@ impl Catalog {
         if track.sacd.is_some() {
             return None;
         }
-        let file = self.file(track.file_id)?;
+        let file = self.file_of_track(track)?;
         file.first_tag("lyrics")
             .and_then(|text| crate::lyrics::from_tag(&file.path, text))
             .or_else(|| crate::lyrics::read(std::path::Path::new(file.lyrics_path.as_ref()?)))

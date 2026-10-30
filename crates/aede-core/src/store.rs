@@ -24,7 +24,7 @@ use crate::model::{
 use crate::tags::AudioProperties;
 
 /// On-disk format version. Every incompatible change increments it.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Name of the catalog file inside the data folder.
 pub const CATALOG_FILE: &str = "catalog.json";
@@ -313,6 +313,9 @@ pub fn to_json(catalog: &Catalog) -> Json {
                 .iter()
                 .map(|file| {
                     let mut row = file_to_json(file);
+                    if let Some(revision) = catalog.file_metadata_revisions.get(&file.path) {
+                        row.set("metadata_revision", (*revision).into());
+                    }
                     if let Some(fraction) = catalog.file_mtime_subseconds.get(&file.path) {
                         row.set("mtime_subseconds", (*fraction).into());
                     }
@@ -364,6 +367,32 @@ fn opt_num<T: Into<Json> + Copy>(value: &Option<T>) -> Json {
 
 fn file_to_json(file: &AudioFile) -> Json {
     let mut o = Json::obj();
+    if let Some(image) = &file.data_image {
+        let mut value = Json::obj();
+        value.set("filesystem", image.filesystem.clone().into());
+        value.set(
+            "entries",
+            Json::Arr(
+                image
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| {
+                        file_to_json(&AudioFile {
+                            id: index as Id,
+                            path: entry.path.clone(),
+                            size: entry.size,
+                            tags: entry.tags.fields.clone(),
+                            properties: entry.tags.properties.clone(),
+                            has_embedded_art: entry.tags.has_embedded_art,
+                            ..AudioFile::default()
+                        })
+                    })
+                    .collect(),
+            ),
+        );
+        o.set("data_image", value);
+    }
     if let Some(sacd) = &file.sacd {
         o.set("sacd", sacd.json());
     }
@@ -703,6 +732,9 @@ fn release_group_to_json(group: &ReleaseGroup) -> Json {
 
 fn track_to_json(t: &Track) -> Json {
     let mut o = Json::obj();
+    if let Some(member) = &t.image_member {
+        o.set("image_member", member.clone().into());
+    }
     if let Some(sacd) = t.sacd {
         o.set("sacd", sacd.json());
     }
@@ -834,7 +866,7 @@ fn genre_link_to_json(g: &GenreLink) -> Json {
 /// malformed values cannot be rewritten as empty/default file metadata.
 pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
     let version = value.field_u32("format_version").unwrap_or(0);
-    if version != 1 && version != FORMAT_VERSION {
+    if !(1..=FORMAT_VERSION).contains(&version) {
         return Err(StoreError::Version {
             found: version,
             expected: FORMAT_VERSION,
@@ -879,6 +911,14 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
 
     for item in rows(value, "file") {
         let file = file_from_json(item)?;
+        if let Some(value) = item.get("metadata_revision") {
+            let revision = value
+                .as_u32()
+                .ok_or(StoreError::Invalid("invalid file metadata revision"))?;
+            catalog
+                .file_metadata_revisions
+                .insert(file.path.clone(), revision);
+        }
         if let Some(fraction) = item.field_u32("mtime_subseconds") {
             if fraction >= 1_000_000_000 {
                 return Err(StoreError::Invalid(
@@ -949,6 +989,15 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
     }
     for item in rows(value, "track") {
         catalog.tracks.push(Track {
+            image_member: match item.get("image_member") {
+                None => None,
+                Some(Json::Str(member))
+                    if version >= 3 && crate::data_image::valid_member(member) =>
+                {
+                    Some(member.clone())
+                }
+                _ => return Err(StoreError::Invalid("invalid image member coordinate")),
+            },
             sacd: item
                 .get("sacd")
                 .map(crate::sacd::Selection::parse)
@@ -1110,10 +1159,39 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
 
     let mut selected = std::collections::BTreeSet::new();
     let mut source_counts = BTreeMap::<Id, usize>::new();
+    let mut image_sources = std::collections::BTreeSet::new();
+    let mut image_counts = BTreeMap::<Id, usize>::new();
     for track in &catalog.tracks {
         let file = catalog
             .file(track.file_id)
             .ok_or(StoreError::Invalid("track without physical file"))?;
+        match (&track.image_member, &file.data_image) {
+            (None, None) => (),
+            (Some(member), Some(metadata))
+                if version >= 3
+                    && track.sacd.is_none()
+                    && file.sacd.is_none()
+                    && file.properties.container == "iso" =>
+            {
+                let entry = metadata.entry(member).ok_or(StoreError::Invalid(
+                    "image member absent from cached filesystem",
+                ))?;
+                if !image_sources.insert((file.id, member.as_str()))
+                    || track.duration_ms != entry.tags.properties.duration_ms
+                    || track.source_key(&file.path).len() > 16384
+                {
+                    return Err(StoreError::Invalid(
+                        "duplicate or inconsistent image member selection",
+                    ));
+                }
+                *image_counts.entry(file.id).or_default() += 1;
+            }
+            _ => {
+                return Err(StoreError::Invalid(
+                    "image selection does not match physical file",
+                ));
+            }
+        }
         match (track.sacd, &file.sacd) {
             (Some(selection), Some(metadata))
                 if version >= 2
@@ -1140,6 +1218,14 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
         }
     }
     for file in &catalog.files {
+        if let Some(metadata) = &file.data_image
+            && (version < 3
+                || image_counts.get(&file.id).copied().unwrap_or(0) != metadata.entries.len())
+        {
+            return Err(StoreError::Invalid(
+                "incomplete data image catalogue tracks",
+            ));
+        }
         if let Some(metadata) = &file.sacd
             && source_counts.get(&file.id).copied() != Some(metadata.tracks.len())
         {
@@ -1473,6 +1559,50 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
         }
     }
     Ok(AudioFile {
+        data_image: match item.get("data_image") {
+            None => None,
+            Some(value) => {
+                let filesystem = value
+                    .field_str("filesystem")
+                    .filter(|s| {
+                        matches!(s.as_str(), "iso9660" | "joliet" | "rock-ridge" | "udf-1.02")
+                    })
+                    .ok_or(StoreError::Invalid("invalid image filesystem"))?;
+                let raw = value
+                    .get("entries")
+                    .and_then(Json::as_arr)
+                    .filter(|r| r.len() <= 100_000)
+                    .ok_or(StoreError::Invalid("invalid image entries"))?;
+                let mut entries: Vec<crate::data_image::Entry> = Vec::new();
+                for row in raw {
+                    if row.get("data_image").is_some() || row.get("sacd").is_some() {
+                        return Err(StoreError::Invalid("nested data image metadata"));
+                    }
+                    let member = file_from_json(row)?;
+                    if !crate::data_image::valid_member(&member.path)
+                        || entries.last().is_some_and(|e| e.path >= member.path)
+                    {
+                        return Err(StoreError::Invalid(
+                            "invalid or unordered image member path",
+                        ));
+                    }
+                    entries.push(crate::data_image::Entry {
+                        path: member.path,
+                        size: member.size,
+                        tags: crate::tags::RawTags {
+                            fields: member.tags,
+                            properties: member.properties,
+                            has_embedded_art: member.has_embedded_art,
+                            ..Default::default()
+                        },
+                    });
+                }
+                Some(crate::data_image::Metadata {
+                    filesystem,
+                    entries,
+                })
+            }
+        },
         sacd: item
             .get("sacd")
             .map(crate::sacd::Metadata::parse)

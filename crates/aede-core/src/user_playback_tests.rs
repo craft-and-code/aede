@@ -31,6 +31,7 @@ fn state(owner: &str, profile: &str) -> PlaybackState {
         current_occurrence: Some(2),
         position_ms: 1234,
         settings: PlaybackSettings {
+            dsd_pcm_rate: 88200,
             assume_alac_layout: false,
             normalize: Mode::Album,
             sample_rate: Some(48_000),
@@ -145,7 +146,7 @@ fn malformed_checkpoints_are_refused_without_mutating_the_original() {
     invalid.settings.treble_db = 12.01;
     invalids.push(invalid);
     let mut invalid = state("owner-one", "desktop");
-    invalid.settings.sample_rate = Some(192_001);
+    invalid.settings.sample_rate = Some(384_001);
     invalids.push(invalid);
     let mut invalid = state("owner-one", "desktop");
     invalid.owner = " \t".into();
@@ -421,5 +422,51 @@ fn checkpoint_alac_layout_policy_is_not_lost_when_the_store_is_read_again() {
             &format!("\"assume_alac_layout\": {malformed}"),
         );
         assert!(crate::user::from_json(&crate::json::parse(&malformed).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn checkpoints_preserve_supported_dsd_listening_clocks_and_refuse_corrupt_policies() {
+    for rate in [88200, 176400, 352800] {
+        let mut data = UserData::default();
+        let mut playback = state("owner", "desktop");
+        playback.settings.dsd_pcm_rate = rate;
+        data.set_playback_state(playback).unwrap();
+        let encoded = crate::user::to_json(&data).to_string_pretty();
+        let loaded = crate::user::from_json(&crate::json::parse(&encoded).unwrap()).unwrap();
+        assert_eq!(loaded.playback_states[0].settings.dsd_pcm_rate, rate);
+        if rate == 88200 {
+            let field = "\"dsd_pcm_rate\": 88200,";
+            let legacy = encoded.replace(field, "");
+            assert_ne!(legacy, encoded);
+            assert_eq!(
+                crate::user::from_json(&crate::json::parse(&legacy).unwrap())
+                    .unwrap()
+                    .playback_states[0]
+                    .settings
+                    .dsd_pcm_rate,
+                88200
+            );
+            for bad in ["null", "192000", "\"176400\"", "true", "[]"] {
+                let invalid = encoded.replace(
+                    "\"dsd_pcm_rate\": 88200",
+                    &format!("\"dsd_pcm_rate\": {bad}"),
+                );
+                assert!(crate::user::from_json(&crate::json::parse(&invalid).unwrap()).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn saved_pcm_queues_round_trip_every_high_rate_admitted_by_the_server() {
+    for rate in [192_001, 352_800, 384_000] {
+        let mut data = UserData::default();
+        let mut checkpoint = state("owner-one", "desktop");
+        checkpoint.settings.sample_rate = Some(rate);
+        data.set_playback_state(checkpoint.clone())
+            .expect("server-admitted PCM clock persists");
+        let loaded = crate::user::from_json(&crate::user::to_json(&data)).unwrap();
+        assert_eq!(loaded.playback_states, vec![checkpoint]);
     }
 }

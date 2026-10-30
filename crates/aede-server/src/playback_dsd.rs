@@ -12,6 +12,9 @@ fn current(source: &TrackSource, cancelled: &AtomicBool) -> Result<(), ProducerS
 
 fn open(source: &TrackSource, cancelled: &AtomicBool) -> Result<Reader, ProducerStop> {
     current(source, cancelled)?;
+    if source.image_member.is_some() {
+        return Err(ProducerStop::Failed(StreamFailure::DSD_UNSUPPORTED));
+    }
     let file = File::open(&source.path)
         .map_err(|_| ProducerStop::Failed(StreamFailure::SOURCE_UNAVAILABLE))?;
     let metadata = file
@@ -91,6 +94,7 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::Format(FormatFrame {
+                dsd_pcm_rate: None,
                 assume_alac_layout: None,
                 client_dsp: None,
                 pcm_peak: None,

@@ -66,6 +66,7 @@ This inventory follows the current dispatcher and handlers. It lists accepted co
 | Option | Commands / scope |
 | --- | --- |
 | `--data` | Shared (see above) |
+| `--dsd-pcm-rate HZ` | [play](play.md), [copy](copy.md) |
 | `--ramp-ms N` | [play](play.md) |
 | `--assume-alac-layout` | [play](play.md) |
 | `--port N` | [serve](serve.md) |

@@ -200,6 +200,7 @@ pub fn to_json(conclusions: &Conclusions) -> Json {
                                 .map(|file| {
                                     let mut value = Json::obj();
                                     value.set("path", file.path.clone().into());
+                                    value.set("dsd_pcm_rate", file.dsd_pcm_rate.into());
                                     if file.assume_alac_layout {
                                         value.set("assume_alac_layout", true.into());
                                     }
@@ -376,6 +377,16 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
                     .iter()
                     .map(|file| {
                         Ok(ProgrammeFile {
+                            dsd_pcm_rate: match file.get("dsd_pcm_rate") {
+                                None => 88200,
+                                Some(value) => value
+                                    .as_u64()
+                                    .and_then(|v| u32::try_from(v).ok())
+                                    .filter(|v| matches!(v, 88200 | 176400 | 352800))
+                                    .ok_or(StoreError::ConclusionsInvalid(
+                                        "invalid cached DSD PCM clock",
+                                    ))?,
+                            },
                             assume_alac_layout: match file.get("assume_alac_layout") {
                                 None => false,
                                 Some(Json::Bool(v)) => *v,

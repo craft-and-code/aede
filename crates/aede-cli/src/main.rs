@@ -534,6 +534,7 @@ const OPTIONS: &[&str] = &[
     "dsd-output",
     "assume-alac-layout",
     "ramp-ms",
+    "dsd-pcm-rate",
     "list-devices",
     "bass",
     "treble",
@@ -618,6 +619,11 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
         "output-device",
         &["play"],
         "select a host-qualified local audio device ID",
+    ),
+    (
+        "dsd-pcm-rate",
+        &["play", "copy"],
+        "choose native DSD PCM at 88200, 176400 or 352800 Hz",
     ),
     (
         "ramp-ms",

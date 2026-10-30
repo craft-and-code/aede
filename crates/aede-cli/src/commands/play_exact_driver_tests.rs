@@ -787,3 +787,89 @@ fn catalogue_sacd_selection_keeps_track_coordinates_through_cli_decode_and_histo
         );
     }
 }
+
+#[test]
+fn catalogue_data_image_selection_decodes_only_the_named_member_and_keeps_its_history_key() {
+    let path = fixture("../data-images/bridge.iso").canonicalize().unwrap();
+    let metadata = std::fs::metadata(&path).unwrap();
+    let catalog = aede_core::model::build(
+        vec![aede_core::model::ScannedFile {
+            path: path.to_str().unwrap().into(),
+            size: metadata.len(),
+            mtime: aede_core::clock::mtime_seconds(&metadata),
+            tags: aede_core::tags::read(&path).unwrap(),
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![],
+        0,
+        &[],
+    );
+    let track = catalog
+        .tracks
+        .iter()
+        .find(|track| {
+            track
+                .image_member
+                .as_ref()
+                .is_some_and(|name| name.ends_with(".wav"))
+        })
+        .unwrap();
+    let selection = resolve(&track.title, Some(&catalog), None).unwrap();
+    assert_eq!(selection.paths, vec![path.clone()]);
+    assert_eq!(
+        selection.image_members[0].as_ref().unwrap().path,
+        "Album/02 Été.wav"
+    );
+    let mut normalization = ReadyNormalization::new(
+        &selection.paths,
+        false,
+        Some(&catalog),
+        Path::new("unused-image-cache"),
+        NormalizationMode::Off,
+    )
+    .unwrap()
+    .with_image_members(&selection.image_members)
+    .unwrap();
+    let options = crate::args::PlaybackOptions::default();
+    let mut order = PlaybackOrder::new_sources(
+        &selection.paths,
+        &selection.selections,
+        &selection.image_members,
+        Some(&catalog),
+        &options,
+    )
+    .unwrap();
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let mut sink = ProcessedSink::default();
+    play_selection_with(
+        &selection.paths,
+        Some(&catalog),
+        &mut normalization,
+        None,
+        &mut sink,
+        &sender,
+        SelectionSettings {
+            normalization_mode: NormalizationMode::Off,
+            tone: ToneControls::FLAT,
+            order: &mut order,
+            options,
+        },
+    )
+    .unwrap();
+    assert_eq!(sink.bytes.len(), 441 * 2 * 4);
+    drop(sender);
+    let records = receiver.into_iter().collect::<Vec<_>>();
+    assert_eq!(records.len(), 1);
+    let PlaybackRecord::History(history) = &records[0] else {
+        panic!("history");
+    };
+    assert_eq!(
+        history.path.to_str().unwrap(),
+        track.source_key(path.to_str().unwrap())
+    );
+    assert!(history.selection.is_none());
+    assert!(history.completed);
+}

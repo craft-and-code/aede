@@ -82,6 +82,16 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         }
     }
 
+    if tags.properties.codec == "vorbis"
+        && let (Some(frames), Some(rate)) = (
+            aede_audio::decode::vorbis_chain_frames(file)
+                .map_err(|_| TagError::Malformed("invalid sequential Ogg/Vorbis stream"))?,
+            rate_for_granule,
+        )
+    {
+        tags.properties.duration_ms = duration_ms(frames, rate);
+    }
+
     // Working fields prefixed with `__` are not metadata.
     tags.fields.retain(|key, _| !key.starts_with("__"));
 

@@ -18,7 +18,9 @@ impl Plan {
         let mapping: BTreeMap<String, PathBuf> = self
             .items
             .iter()
-            .filter(|item| item.kind == ItemKind::Audio && item.sacd.is_none())
+            .filter(|item| {
+                item.kind == ItemKind::Audio && item.sacd.is_none() && item.image_member.is_none()
+            })
             .map(|item| {
                 (
                     path_key(&item.source.to_string_lossy()),
@@ -55,10 +57,9 @@ impl Plan {
             let Some(file) = catalog.file(track.file_id) else {
                 continue;
             };
-            let selected = self
-                .items
-                .iter()
-                .find(|item| item.source == Path::new(&file.path) && item.sacd == track.sacd);
+            let selected = self.items.iter().find(|item| {
+                item.source_key().as_deref() == Some(track.source_key(&file.path).as_str())
+            });
             let Some(path) = selected.map(|item| &item.relative) else {
                 continue;
             };
@@ -75,6 +76,7 @@ impl Plan {
             |id| paths.get(&id).cloned(),
         );
         self.items.push(Item {
+            image_member: None,
             sacd: None,
             source: PathBuf::from("selected tracks"),
             relative,

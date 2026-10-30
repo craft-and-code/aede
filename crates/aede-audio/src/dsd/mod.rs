@@ -52,15 +52,48 @@ pub struct Info {
     /// Available bytes starting at that ID3 header.
     pub metadata_bytes: u64,
 }
-/// Output clock of the native filtered listening profile, before device adaptation.
+/// Default clock of the native filtered listening profile, before device adaptation.
 pub const LISTENING_SAMPLE_RATE: u32 = 88_200;
+
+/// Native filtered PCM clocks. Original DSD clocks and measurement stay separate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ListeningRate {
+    /// Existing default listening and export profile.
+    #[default]
+    Hz88200,
+    /// Direct filtered DSD decimation to 176.4 kHz.
+    Hz176400,
+    /// Direct filtered DSD decimation to 352.8 kHz.
+    Hz352800,
+}
+impl ListeningRate {
+    /// PCM frames per second, before optional device adaptation.
+    pub const fn hz(self) -> u32 {
+        match self {
+            Self::Hz88200 => 88_200,
+            Self::Hz176400 => 176_400,
+            Self::Hz352800 => 352_800,
+        }
+    }
+    /// Refuse arbitrary rates rather than silently adapting the chosen profile.
+    pub fn from_hz(rate: u32) -> Result<Self, DsdError> {
+        match rate {
+            88_200 => Ok(Self::Hz88200),
+            176_400 => Ok(Self::Hz176400),
+            352_800 => Ok(Self::Hz352800),
+            _ => Err(DsdError(
+                "DSD PCM rate must be 88200, 176400 or 352800 Hz".into(),
+            )),
+        }
+    }
+}
 
 /// A measurement keeps ultrasound; listening removes shaped ultrasonic noise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
     /// Wideband PCM at source rate / 8. No playback processing.
     Measurement,
-    /// Low-pass filtered 88.2 kHz PCM, before optional device adaptation.
+    /// Low-pass filtered PCM, default 88.2 kHz; explicit ListeningRate selects higher clocks.
     Listening,
 }
 
@@ -141,6 +174,7 @@ pub struct Decoder {
     listening: Option<ListeningFilter>,
     emitted: u64,
     target: u64,
+    sample_rate: u32,
     failed: bool,
 }
 impl Decoder {
@@ -155,8 +189,24 @@ impl Decoder {
     pub fn from_file(file: File, profile: Profile) -> Result<Self, DsdError> {
         Self::from_source(RawSource::from_file(file)?, profile)
     }
+    /// Use an explicit native listening clock; measurement ignores that choice.
+    pub fn from_file_with_rate(
+        file: File,
+        profile: Profile,
+        rate: ListeningRate,
+    ) -> Result<Self, DsdError> {
+        Self::from_source_with_rate(RawSource::from_file(file)?, profile, rate)
+    }
     /// Decode an explicitly selected retained original-bit source.
     pub fn from_source(source: RawSource, profile: Profile) -> Result<Self, DsdError> {
+        Self::from_source_with_rate(source, profile, ListeningRate::default())
+    }
+    /// Decode selected original bits directly at the chosen PCM profile.
+    pub fn from_source_with_rate(
+        source: RawSource,
+        profile: Profile,
+        rate: ListeningRate,
+    ) -> Result<Self, DsdError> {
         let info = source.info();
         if !supports_pcm_profile(info.sample_rate, info.channels) {
             return Err(DsdError(
@@ -166,13 +216,14 @@ impl Decoder {
         }
         let channels = info.channels;
         let wide_rate = info.sample_rate / 8;
-        let listening =
-            (profile == Profile::Listening).then(|| ListeningFilter::new(wide_rate, channels));
-        let divisor = if listening.is_some() {
-            info.sample_rate / LISTENING_SAMPLE_RATE
+        let sample_rate = if profile == Profile::Listening {
+            rate.hz()
         } else {
-            8
+            wide_rate
         };
+        let listening = (profile == Profile::Listening)
+            .then(|| ListeningFilter::at_rate(wide_rate, channels, sample_rate));
+        let divisor = info.sample_rate / sample_rate;
         let target = info.samples.div_ceil(u64::from(divisor));
         Ok(Self {
             source,
@@ -182,6 +233,7 @@ impl Decoder {
             listening,
             emitted: 0,
             target,
+            sample_rate,
             failed: false,
         })
     }
@@ -191,11 +243,7 @@ impl Decoder {
     }
     /// Derived PCM rate; this is not the original DSD clock.
     pub fn sample_rate(&self) -> u32 {
-        if self.listening.is_some() {
-            LISTENING_SAMPLE_RATE
-        } else {
-            self.info().sample_rate / 8
-        }
+        self.sample_rate
     }
     fn byte_frame(&mut self, output: &mut [f32]) -> Result<(), DsdError> {
         let frame = self.source.next_byte_frame()?;

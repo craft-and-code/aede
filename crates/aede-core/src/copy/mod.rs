@@ -18,12 +18,16 @@
 //! alternative — inventing a layout from the tags — is a different feature
 //! (organising), and one this project has not decided it wants.
 
+mod data_image;
 mod dsd_pcm;
 pub mod names;
 mod output;
 mod playlists;
 mod sacd;
-pub use dsd_pcm::{export_sacd_pcm, sacd_pcm_size};
+pub use data_image::export_image_member;
+pub use dsd_pcm::{
+    export_sacd_pcm, export_sacd_pcm_with_rate, sacd_pcm_size, sacd_pcm_size_with_rate,
+};
 pub use sacd::{export_sacd, sacd_size};
 pub mod transcode;
 pub use output::{
@@ -94,6 +98,8 @@ pub enum ItemKind {
 /// One file to write, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
+    /// Encoded data-image member; never substitute the physical image bytes.
+    pub image_member: Option<crate::data_image::Selection>,
     /// Explicit native track source; the pathname continues to name the physical ISO.
     pub sacd: Option<crate::sacd::Selection>,
     /// Where it is read from.
@@ -114,6 +120,19 @@ pub struct Item {
     /// UTF-8 derivative text to write instead of copying source bytes.
     /// Set only when destination playlists have explicitly been requested.
     pub contents: Option<String>,
+}
+
+impl Item {
+    /// Stable selected-source identity; never use it as a host pathname.
+    pub fn source_key(&self) -> Option<String> {
+        let path = self.source.to_str()?;
+        Some(if let Some(member) = &self.image_member {
+            crate::data_image::key(path, &member.path)
+        } else {
+            self.sacd
+                .map_or_else(|| path.to_owned(), |selection| selection.key(path))
+        })
+    }
 }
 
 /// A name the destination could not have taken as it stood.
@@ -175,6 +194,8 @@ impl Plan {
 /// site.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Recipe {
+    /// PCM24 clock for explicit DSD FLAC/WAV conversions.
+    pub dsd_pcm_rate: aede_audio::dsd::ListeningRate,
     /// What travels beside the audio.
     pub extras: Extras,
     /// Whether the destination refuses the punctuation a music library is full
@@ -261,6 +282,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
     // tracks were picked.
     let mut sources: BTreeSet<&str> = BTreeSet::new();
     let mut selected = BTreeMap::new();
+    let mut image_members = BTreeMap::new();
     let mut folders: BTreeSet<&str> = BTreeSet::new();
     let mut releases: BTreeSet<Id> = BTreeSet::new();
 
@@ -271,6 +293,23 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
         let Some(file) = catalog.file(track.file_id) else {
             continue;
         };
+        if track.image_member.is_some() {
+            if let Some(member) = catalog.image_entry(track) {
+                if matches!(extras, Extras::Images | Extras::All) {
+                    out.rejected.push(Failed { source: PathBuf::from(&file.path), reason: "data-image exports select audio files; internal non-audio extras are not supported".into() });
+                } else {
+                    image_members
+                        .entry((file.path.as_str(), member.path.as_str()))
+                        .or_insert((file, member));
+                }
+            } else {
+                out.rejected.push(Failed {
+                    source: PathBuf::from(&file.path),
+                    reason: "data-image member metadata is unavailable".into(),
+                });
+            }
+            continue;
+        }
         if let Some(selection) = track.sacd {
             selected
                 .entry((file.path.as_str(), selection))
@@ -373,39 +412,14 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                 to: placed.clone(),
             });
         }
-        let size = match convert {
-            Some(target)
-                if file.is_some_and(|f| f.properties.codec == "dsd")
-                    && matches!(target, Target::Wav | Target::Flac) =>
-            {
-                let duration = file
-                    .and_then(|f| f.properties.duration_ms)
-                    .unwrap_or(0)
-                    .saturating_add(1);
-                let channels = u64::from(file.and_then(|f| f.properties.channels).unwrap_or(6));
-                let pcm = duration
-                    .saturating_mul(88200)
-                    .div_ceil(1000)
-                    .saturating_mul(channels)
-                    .saturating_mul(3)
-                    .saturating_add(69);
-                if target == Target::Flac {
-                    pcm.saturating_mul(11) / 10 + 16_384
-                } else {
-                    pcm
-                }
-            }
-            Some(target) => transcode::estimated_size(
-                target,
-                recipe.quality,
-                file.and_then(|f| f.properties.duration_ms).unwrap_or(0),
-                file.map(|f| f.size).unwrap_or(0),
-            ),
-            None => file
-                .map(|f| f.size)
-                .unwrap_or_else(|| std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0)),
-        };
+        let encoded_size = file
+            .map(|f| f.size)
+            .unwrap_or_else(|| std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
+        let size = file.map_or(encoded_size, |f| {
+            estimated_audio_size(&f.properties, encoded_size, convert, recipe)
+        });
         out.items.push(Item {
+            image_member: None,
             sacd: None,
             size,
             source: PathBuf::from(path),
@@ -447,16 +461,27 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             relative.set_file_name(name);
             let placed = placement.place(&relative.to_string_lossy(), path, restrict_names);
             Ok(Item {
+                image_member: None,
                 sacd: Some(selection),
                 source: PathBuf::from(path),
                 relative: placed,
                 size: match recipe.convert {
                     None => sacd_size(selection, file.properties.channels)?,
                     Some(Target::Flac) => {
-                        sacd_pcm_size(selection, file.properties.channels)?.saturating_mul(11) / 10
+                        sacd_pcm_size_with_rate(
+                            selection,
+                            file.properties.channels,
+                            recipe.dsd_pcm_rate,
+                        )?
+                        .saturating_mul(11)
+                            / 10
                             + 16_384
                     }
-                    Some(_) => sacd_pcm_size(selection, file.properties.channels)?,
+                    Some(_) => sacd_pcm_size_with_rate(
+                        selection,
+                        file.properties.channels,
+                        recipe.dsd_pcm_rate,
+                    )?,
                 },
                 kind: ItemKind::Audio,
                 convert: recipe.convert,
@@ -471,7 +496,97 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             }),
         }
     }
+    for ((path, _), (file, member)) in image_members {
+        let Some(relative) = under_a_root(catalog, path) else {
+            out.rootless.push(PathBuf::from(path));
+            continue;
+        };
+        let view = crate::model::AudioFile {
+            properties: member.tags.properties.clone(),
+            ..Default::default()
+        };
+        let convert = conversion_for(&view, recipe.convert);
+        if let Some(target) = convert
+            && let Err(reason) = transcode::validate_conversion(&member.tags.properties, target)
+        {
+            out.rejected.push(Failed {
+                source: PathBuf::from(path),
+                reason,
+            });
+            continue;
+        }
+        if let Some(target) = convert {
+            if !target.keeps_embedded_art() && member.tags.has_embedded_art {
+                out.covers_the_target_cannot_hold += 1;
+            }
+            if !target.tags_it_would_drop(&member.tags.fields).is_empty() {
+                out.tags_the_target_cannot_hold += 1;
+            }
+        }
+        let mut directory = PathBuf::from(relative);
+        let Some(name) = directory.file_name().map(|s| s.to_os_string()) else {
+            out.rejected.push(Failed {
+                source: PathBuf::from(path),
+                reason: "data image has no output name".into(),
+            });
+            continue;
+        };
+        let mut folder = name;
+        folder.push(".files");
+        directory.set_file_name(folder);
+        let original = directory.join(&member.path);
+        let relative = convert.map_or_else(
+            || original.clone(),
+            |target| original.with_extension(target.extension()),
+        );
+        let identity = crate::data_image::key(&file.path, &member.path);
+        let placed = placement.place(&relative.to_string_lossy(), &identity, restrict_names);
+        out.items.push(Item {
+            image_member: Some(member.selection()),
+            sacd: None,
+            source: PathBuf::from(path),
+            relative: placed,
+            size: estimated_audio_size(&member.tags.properties, member.size, convert, recipe),
+            kind: ItemKind::Audio,
+            convert,
+            contents: None,
+        });
+    }
     out
+}
+
+fn estimated_audio_size(
+    properties: &crate::tags::AudioProperties,
+    encoded_size: u64,
+    convert: Option<Target>,
+    recipe: &Recipe,
+) -> u64 {
+    match convert {
+        Some(target)
+            if properties.codec == "dsd" && matches!(target, Target::Wav | Target::Flac) =>
+        {
+            let duration = properties.duration_ms.unwrap_or(0).saturating_add(1);
+            let channels = u64::from(properties.channels.unwrap_or(6));
+            let pcm = duration
+                .saturating_mul(u64::from(recipe.dsd_pcm_rate.hz()))
+                .div_ceil(1000)
+                .saturating_mul(channels)
+                .saturating_mul(3)
+                .saturating_add(69);
+            if target == Target::Flac {
+                pcm.saturating_mul(11) / 10 + 16_384
+            } else {
+                pcm
+            }
+        }
+        Some(target) => transcode::estimated_size(
+            target,
+            recipe.quality,
+            properties.duration_ms.unwrap_or(0),
+            encoded_size,
+        ),
+        None => encoded_size,
+    }
 }
 
 /// The same relative path with another extension on its last component.
