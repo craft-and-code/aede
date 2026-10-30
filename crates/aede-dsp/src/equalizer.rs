@@ -1,9 +1,21 @@
 //! Captured parametric bands shared by native PCM consumers, before final protection.
 use biquad::{Biquad, Coefficients, DirectForm2Transposed, ToHertz, Type};
+#[path = "equalizer_curve.rs"]
+mod curve;
 #[path = "equalizer_response.rs"]
 mod response;
+#[path = "equalizer_settings.rs"]
+mod settings;
+pub use curve::{ChannelResponse, FrequencyResponse};
+pub use settings::{EqualizerProfile, GraphicGains, Mode};
 /// Bounded work per channel; stored bands beyond the selected count remain retained.
 pub const MAX_BANDS: usize = 32;
+/// Retained filter centre/corner range, before the actual-clock Nyquist check.
+pub const FREQUENCY_HZ_LIMITS: [f64; 2] = [10., 96000.];
+/// Per-band gain range, also used by graphic filters.
+pub const GAIN_DB_LIMITS: [f64; 2] = [-24., 24.];
+/// Retained quality-factor range.
+pub const Q_LIMITS: [f64; 2] = [0.1, 20.];
 /// Response shape for one parametric band.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterKind {
@@ -21,6 +33,15 @@ pub enum FilterKind {
     Notch,
 }
 impl FilterKind {
+    /// Filter types available to shared profile editors.
+    pub const ALL: [Self; 6] = [
+        Self::Bell,
+        Self::LowShelf,
+        Self::HighShelf,
+        Self::HighPass,
+        Self::LowPass,
+        Self::Notch,
+    ];
     /// Stable setting name, independent of any application's serialization library.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -86,11 +107,11 @@ impl Band {
     /// The returned band is enabled; an owner may explicitly bypass it afterwards.
     pub fn new(kind: FilterKind, frequency_hz: f64, gain_db: f64, q: f64) -> Result<Self, Error> {
         if !frequency_hz.is_finite()
-            || !(10. ..=96000.).contains(&frequency_hz)
+            || !(FREQUENCY_HZ_LIMITS[0]..=FREQUENCY_HZ_LIMITS[1]).contains(&frequency_hz)
             || !gain_db.is_finite()
-            || !(-24. ..=24.).contains(&gain_db)
+            || !(GAIN_DB_LIMITS[0]..=GAIN_DB_LIMITS[1]).contains(&gain_db)
             || !q.is_finite()
-            || !(0.1..=20.).contains(&q)
+            || !(Q_LIMITS[0]..=Q_LIMITS[1]).contains(&q)
             || (!kind.has_gain() && gain_db != 0.)
         {
             return Err(Error::InvalidProfile);
@@ -133,77 +154,6 @@ impl Band {
         .map_err(|_| Error::InvalidProfile)
     }
 }
-/// Machine-local captured settings. Reducing the count never deletes hidden bands.
-#[derive(Clone, Debug, PartialEq)]
-pub struct EqualizerProfile {
-    /// Master bypass, disabled by default.
-    pub enabled: bool,
-    /// Only this many retained bands can contribute.
-    pub band_count: usize,
-    /// Retained settings, at least band_count and at most MAX_BANDS.
-    pub bands: Vec<Band>,
-}
-impl Default for EqualizerProfile {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            band_count: 8,
-            bands: [31.25, 62.5, 125., 250., 500., 1000., 4000., 12000.]
-                .into_iter()
-                .map(|frequency_hz| Band {
-                    frequency_hz,
-                    ..Default::default()
-                })
-                .collect(),
-        }
-    }
-}
-impl EqualizerProfile {
-    /// Refuse malformed retained settings, even when their band is bypassed.
-    pub fn validate(&self) -> Result<(), Error> {
-        if !(1..=MAX_BANDS).contains(&self.band_count)
-            || self.bands.len() < self.band_count
-            || self.bands.len() > MAX_BANDS
-        {
-            return Err(Error::InvalidProfile);
-        }
-        for band in &self.bands {
-            band.validate()?;
-        }
-        Ok(())
-    }
-    /// Flat or bypassed bands are exact identities and consume no filter work.
-    pub fn active(&self) -> bool {
-        self.enabled
-            && self
-                .bands
-                .iter()
-                .take(self.band_count)
-                .any(|b| !b.identity())
-    }
-    fn active_bands(&self) -> impl Iterator<Item = Band> + '_ {
-        self.bands
-            .iter()
-            .take(self.band_count)
-            .copied()
-            .filter(|b| self.enabled && !b.identity())
-    }
-    /// Conservative sample-peak amplification bound for this actual output clock.
-    pub fn peak_bound(&self, rate: u32) -> Result<f64, Error> {
-        self.validate()?;
-        if !(8000..=384000).contains(&rate) {
-            return Err(Error::InvalidProfile);
-        }
-        let mut bound = 1.;
-        for band in self.active_bands() {
-            bound *= response::l1_bound(band.coefficients(rate)?)?;
-            if !bound.is_finite() {
-                return Err(Error::InvalidProfile);
-            }
-        }
-        Ok(bound.max(1.))
-    }
-}
 /// Invalid settings or PCM; failed processors must be discarded by their owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -234,19 +184,24 @@ impl ParametricEqualizer {
             return Err(Error::InvalidProfile);
         }
         let mut filters = Vec::new();
-        for band in profile.active_bands() {
-            let coefficients = band.coefficients(rate)?;
-            filters.push(
-                (0..channels)
-                    .map(|_| DirectForm2Transposed::new(coefficients))
-                    .collect(),
-            );
+        for channel in 0..channels {
+            let mut chain = Vec::new();
+            if profile.enabled {
+                for band in profile
+                    .bands_for_channel(channel)
+                    .into_iter()
+                    .filter(|b| !b.identity())
+                {
+                    chain.push(DirectForm2Transposed::new(band.coefficients(rate)?));
+                }
+            }
+            filters.push(chain);
         }
         Ok(Self { channels, filters })
     }
     /// Whether any nonidentity filter is present.
     pub fn active(&self) -> bool {
-        !self.filters.is_empty()
+        self.filters.iter().any(|chain| !chain.is_empty())
     }
     /// Process complete packets in place without allocations or track-boundary resets.
     pub fn process_interleaved(&mut self, samples: &mut [f32]) -> Result<(), Error> {
@@ -261,8 +216,8 @@ impl ParametricEqualizer {
         for frame in samples.chunks_exact_mut(self.channels) {
             for (channel, value) in frame.iter_mut().enumerate() {
                 let mut output = f64::from(*value);
-                for band in &mut self.filters {
-                    output = band[channel].run(output);
+                for band in &mut self.filters[channel] {
+                    output = band.run(output);
                 }
                 if !output.is_finite() || output.abs() > 1e12 {
                     return Err(Error::InvalidPcm);

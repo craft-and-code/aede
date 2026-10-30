@@ -10,6 +10,7 @@ fn profile(kind: FilterKind, frequency_hz: f32, gain_db: f32, q: f32) -> Equaliz
             gain_db,
             q,
         }],
+        ..Default::default()
     }
 }
 fn tone_gain(rate: u32, frequency: f64, p: &EqualizerProfile) -> f64 {
@@ -119,6 +120,7 @@ fn changing_the_selected_count_preserves_retained_band_settings() {
         enabled: true,
         band_count: 8,
         bands: vec![Band::default(); MAX_BANDS],
+        ..Default::default()
     };
     p.bands[8].gain_db = 6.;
     assert!(!p.active());

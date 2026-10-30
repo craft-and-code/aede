@@ -102,6 +102,7 @@ fn parametric_boost_is_protected_and_does_not_add_programme_frames() {
                 gain_db: 12.,
                 ..Default::default()
             }],
+            ..Default::default()
         },
         ..Default::default()
     };
