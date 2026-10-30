@@ -208,3 +208,26 @@ fn sample_peak_reserve_covers_impulses_at_extreme_widths_and_clocks() {
         }
     }
 }
+
+#[test]
+fn unrounded_controls_cannot_cross_a_band_boundary_or_hide_an_inapplicable_gain() {
+    for (frequency, gain, q) in [
+        (9.99999999, 0., 1.),
+        (96000.0001, 0., 1.),
+        (1000., 24.000000001, 1.),
+        (1000., -24.000000001, 1.),
+        (1000., 0., 0.099999999),
+        (1000., 0., 20.0000001),
+    ] {
+        assert!(Band::new(FilterKind::Bell, frequency, gain, q).is_err());
+    }
+    assert!(Band::new(FilterKind::Notch, 1000., 1e-100, 1.).is_err());
+    for (frequency, gain, q) in [(10., -24., 0.1), (96000., 24., 20.)] {
+        assert!(
+            Band::new(FilterKind::Bell, frequency, gain, q)
+                .unwrap()
+                .validate()
+                .is_ok()
+        );
+    }
+}

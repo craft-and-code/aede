@@ -82,18 +82,35 @@ impl Band {
     fn identity(self) -> bool {
         !self.enabled || (self.kind.has_gain() && self.gain_db == 0.)
     }
-    fn validate(self) -> Result<(), Error> {
-        if !self.frequency_hz.is_finite()
-            || !(10. ..=96000.).contains(&self.frequency_hz)
-            || !self.gain_db.is_finite()
-            || !(-24. ..=24.).contains(&self.gain_db)
-            || !self.q.is_finite()
-            || !(0.1..=20.).contains(&self.q)
-            || (!self.kind.has_gain() && self.gain_db != 0.)
+    /// Validate unrounded controls before storing the finite f32 settings.
+    /// The returned band is enabled; an owner may explicitly bypass it afterwards.
+    pub fn new(kind: FilterKind, frequency_hz: f64, gain_db: f64, q: f64) -> Result<Self, Error> {
+        if !frequency_hz.is_finite()
+            || !(10. ..=96000.).contains(&frequency_hz)
+            || !gain_db.is_finite()
+            || !(-24. ..=24.).contains(&gain_db)
+            || !q.is_finite()
+            || !(0.1..=20.).contains(&q)
+            || (!kind.has_gain() && gain_db != 0.)
         {
             return Err(Error::InvalidProfile);
         }
-        Ok(())
+        Ok(Self {
+            enabled: true,
+            kind,
+            frequency_hz: frequency_hz as f32,
+            gain_db: gain_db as f32,
+            q: q as f32,
+        })
+    }
+    fn validate(self) -> Result<(), Error> {
+        Self::new(
+            self.kind,
+            f64::from(self.frequency_hz),
+            f64::from(self.gain_db),
+            f64::from(self.q),
+        )
+        .map(|_| ())
     }
     fn coefficients(self, rate: u32) -> Result<Coefficients<f64>, Error> {
         if f64::from(self.frequency_hz) >= f64::from(rate) / 2. {
