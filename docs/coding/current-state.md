@@ -1,5 +1,9 @@
 # Aède — Current state
 
+## Album evidence freshness review
+
+A same-size audio edit with restored mtime could reuse stale preview album evidence; the persisted core cache also missed replacements preserving size and mtime. The SDK now shares supplemental platform file-change evidence with the core cache and profiled seek admission. Unix device/inode/change-time evidence catches both regressions; other platforms retain creation-time evidence where available. Loudness method version 6 expires older derived measurements while retaining imported analyses. No content-hash guarantee is implied by metadata evidence. The complete source-only gate passed on 2026-10-30, including feature-profile tests, Clippy/Rustdoc, terminal/helpers and bilingual documentation; the FlacCompagnon preview contracts also passed against the local shared fix. No App or embedded engine was rebuilt. See [shared programme contract](../design/shared-audio.md#shared-measured-album-programmes).
+
 ## Shared album loudness measurement
 
 Optional `aede-audio/loudness` now owns programme measurement orchestration and bounded in-memory evidence reuse around the existing `aede-dsp` meter. Aède's core album/track helpers use the same reader contract with their verified decoder. FlacCompagnon measures its frozen playback selection before album-normalized preview, shares one gain/programme peak across tracks and invalidates evidence when any member changes. The full source-only gate passed on 2026-10-30, including the new device-independent loudness feature profile, Rust/Clippy/Rustdoc, terminal/helpers and bilingual site checks. No App or embedded engine is rebuilt. See [shared programme contract](../design/shared-audio.md#shared-measured-album-programmes).
