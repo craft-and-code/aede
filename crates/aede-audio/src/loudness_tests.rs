@@ -15,6 +15,34 @@ fn wave(rate: u32, amplitude: f32, seconds: f32) -> Wave {
     std::fs::write(&wave.0, bytes).unwrap();
     wave
 }
+#[cfg(unix)]
+#[test]
+fn restoring_mtime_after_a_same_size_audio_edit_invalidates_album_evidence() {
+    let original = wave(48000, 0.1, 1.);
+    let replacement = wave(48000, 0.5, 1.);
+    let paths = [original.0.clone()];
+    let modified = std::fs::metadata(&original.0).unwrap().modified().unwrap();
+    let mut cache = ProgrammeCache::default();
+    let previous = cache.measure(&paths, || Ok(())).unwrap();
+    std::fs::copy(&replacement.0, &original.0).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&original.0)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(&original.0).unwrap().modified().unwrap(),
+        modified
+    );
+    assert!(previous.check_current(|| Ok(())).is_err());
+    let fresh = cache.measure(&paths, || Ok(())).unwrap();
+    assert!(!Arc::ptr_eq(&previous, &fresh));
+    assert!(
+        fresh.measurement().unwrap().integrated_lufs
+            > previous.measurement().unwrap().integrated_lufs + 10.
+    );
+}
 #[test]
 fn complete_programme_uses_gated_energy_instead_of_track_lufs_averages() {
     let loud = wave(48000, 0.5, 2.);

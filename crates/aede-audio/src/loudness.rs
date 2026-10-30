@@ -2,6 +2,7 @@
 //! The existing DSP meter owns gating/true peak; adapters only supply admitted decoder blocks.
 pub use crate::dsp::loudness::Measurement;
 use crate::dsp::{PcmFormat, loudness::LoudnessProgramme};
+pub use crate::source_identity::file_revision;
 mod cache;
 mod native;
 pub use cache::{MeasuredProgramme, ProgrammeCache};
