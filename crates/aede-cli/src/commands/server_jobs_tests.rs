@@ -457,14 +457,22 @@ fn cancellation_releases_nested_worker_pipes_before_another_stage_can_start() {
         let _ = send.send(execute(command, signal, &[]));
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while !pid_file.exists() && std::time::Instant::now() < deadline {
+    let pid = loop {
+        // Shell redirection creates the file before echo publishes its PID.
+        // Wait for the complete record, not merely the directory entry.
+        if let Some(pid) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .filter(|text| text.ends_with('\n'))
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "nested worker did not publish a complete PID"
+        );
         std::thread::sleep(Duration::from_millis(10));
-    }
-    let pid: u32 = std::fs::read_to_string(&pid_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    };
     cancellation.store(true, Ordering::Release);
     let outcome = receive.recv_timeout(Duration::from_secs(2));
     // Clean only this fixture's recorded descendant even on the regression baseline.
