@@ -1,5 +1,7 @@
 # Shared playback improvements
 
+Implementation update (2026-10-30): the shared preset library, retained 10/15/31-band graphic modes, independent L/R controls and analytical coefficient response are now implemented. Numeric and slider editing use one shared renderer. Frequency dragging and correction-dataset import remain planned; the sections below retain the broader target. See [current equalizer contract](shared-audio.md#shared-equalizer-layouts-and-response-inspection).
+
 Status: shared playback/profile implementation in progress on 2026-10-30; later crossfeed, graphical EQ, preset-library and automatic-correction work remains proposed. The [current processing contract](playback-effects.md) remains authoritative for shipped source behavior.
 
 ## 1. Finish the shared playback contract first

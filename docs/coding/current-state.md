@@ -1,5 +1,9 @@
 # Aède — Current state
 
+## Shared graphic and independent-channel equalization
+
+The common equalizer now retains 1–32 parametric slots plus 10/15/31-band graphic modes, linked or independent left/right controls and exact-coefficient response inspection. Both client source interfaces use one canonical editor and opaque complete profiles. Legacy settings patches preserve all modern state. See [equalizer contract](../design/shared-audio.md#shared-equalizer-layouts-and-response-inspection).
+
 ## Attributed album loudness reports
 
 FlacCompagnon reports now carry a single optional complete-album proof through the shared `loudness-json` codec. Aède import/planning and preview prefer current matching evidence, revalidate all members, and use their existing shared-meter fallback when missing or stale. No App rebuild. See [evidence priority](../design/shared-audio.md#loudness-evidence-priority).
