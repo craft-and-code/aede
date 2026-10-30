@@ -21,15 +21,13 @@ This unpublished source follow-up expands the shared `aede-audio` reader used by
 
 The Tune comparison used its public source snapshot [`3394e47b4e218c1d140396bd9ff3930ef4040314`](https://github.com/renesenses/tune-server-rust/tree/3394e47b4e218c1d140396bd9ff3930ef4040314), especially `tune-core/src/audio/support.rs`, `formats.rs` and `wavpack.rs`. A marketing extension list is not a complete decoder contract. In that snapshot Tune also explicitly refuses WavPack DSD/multichannel in its native adapter; Musepack is not a catalogued native format. This work therefore does not equate every retained safety or device limit with a missing Tune feature.
 
-### Format comparison — 2026-10-29
+<div id="format-comparison--2026-10-29" data-legacy-anchor></div>
 
-The final public-HEAD check resolves to [`ba67e0aebf584dc925401766b3e0611edd17a177`](https://github.com/renesenses/tune-server-rust/tree/ba67e0aebf584dc925401766b3e0611edd17a177). The relevant routing, SACD, DFF/DSD and WavPack changes since the earlier snapshot were reviewed; the format conclusions below are unchanged. Its locked Symphonia components remain 0.6.0.
-The table compares local-file capabilities against its [library admission contract](https://github.com/renesenses/tune-server-rust/blob/ba67e0aebf584dc925401766b3e0611edd17a177/tune-core/src/audio/support.rs),
-[decoder routing](https://github.com/renesenses/tune-server-rust/blob/ba67e0aebf584dc925401766b3e0611edd17a177/tune-core/src/audio/decode.rs)
-and [published feature inventory](https://mozaiklabs.fr/fonctionnalites).
-The shared Aède column describes the locally tested source candidate. Committing
-client UI changes does not update their shared-audio pins, rebuild Apps or
-publish this engine. Tune itself was inspected rather than run as a full conformance suite. A temporary probe additionally exercised the exact Symphonia 0.6.0 dependency versions from its lockfile on our valid correlated PCM32 reference; the locked decoder passes the original mono PCM32 control but fails on the correlated-stereo profile. This is dependency-level evidence, not an execution of the complete Tune application. “Locked” refers to exact Cargo.lock dependency versions, not DRM or a disabled decoder. Ordinary 16/24-bit stereo is not implicated. Our separate independent/correlated stereo32 regressions use libFLAC 1.5.0; the correlated side channel may require 33 signed bits internally, as specified in RFC 9639 appendix A.2.
+### Format comparison — 2026-10-30
+
+The retained public-source check resolves to [`13d156d7006bea5883163c941ec79123ea2bd2c7`](https://github.com/renesenses/tune-server-rust/tree/13d156d7006bea5883163c941ec79123ea2bd2c7), committed on 2026-10-29. Its [library admission contract](https://github.com/renesenses/tune-server-rust/blob/13d156d7006bea5883163c941ec79123ea2bd2c7/tune-core/src/audio/support.rs), [decoder routing](https://github.com/renesenses/tune-server-rust/blob/13d156d7006bea5883163c941ec79123ea2bd2c7/tune-core/src/audio/decode.rs), WavPack, DFF, SACD and data-ISO interfaces were rechecked. Its locked Symphonia components remain 0.6.0. The public [feature inventory](https://mozaiklabs.fr/fonctionnalites) describes rc7/rc8, whereas this source snapshot includes rc9 work; a feature announcement and a specific decoder route can have different boundaries.
+
+The Aède column includes the locally verified native audio and data-image source committed at `62268a659853af37282e7bce24f0479030f55afb`. Phémios shared-library dependencies still pin `32419821df77a7f23de77a0124314ab9730a54b3`; its new DSD listening selector uses the additive engine JSON protocol. Installed applications and published stable-source preparation remain separate. Tune was inspected, not executed as an application. The earlier isolated probe of its exact Symphonia 0.6.0 dependency versions passed original mono PCM32 but failed the valid correlated-stereo32 reference. That is dependency-level evidence, not a Tune application conformance result or a failure of ordinary 16/24-bit stereo. Aède uses libFLAC 1.5.0 with independent/correlated stereo32 regressions; the correlated side channel may need 33 signed bits internally (RFC 9639 appendix A.2).
 
 | Local file/profile | Shared Aède source candidate | Tune public source / delivery boundary |
 | --- | --- | --- |
@@ -37,7 +35,7 @@ publish this engine. Tune itself was inspected rather than run as a full conform
 | Ogg FLAC | Native STREAMINFO, comments, embedded-art indication and playback; mono16/surround24/correlated stereo32 references | Native decoder and Ogg catalogue route |
 | WAV PCM integer/float | Native; explicit multichannel positions required | Native |
 | AIFF/AIFC PCM integer/float | Native; qualified CHAN roles above stereo | Native |
-| ALAC in M4A | Native mono/stereo and explicit Apple 3–8-channel layouts; default-off playback option assumes missing roles | Native through eight channels; Symphonia also assumes standard roles when a multichannel cookie omits chan |
+| ALAC in M4A | Native mono/stereo and explicitly declared Apple 3–8-channel layouts; default-off option assumes Apple standard speaker order only when the multichannel declaration is absent | Native through eight channels; Symphonia also assumes standard roles when a multichannel cookie omits chan |
 | AAC-LC in M4A | Native, qualified edit windows | Native |
 | HE-AAC v1/v2 in M4A | Native, independent stereo references | HE decoder is explicitly added for HLS radio; local-file parity not established |
 | Raw AAC/ADTS | Native and catalogued, exact qualified coded counts | Native decoder; absent from the library admission list |
@@ -54,15 +52,20 @@ publish this engine. Tune itself was inspected rather than run as a full conform
 | WavPack DSD | Unsupported | Explicitly refused |
 | DST inside DFF | Native scalar DST64/128/256; original-bit CRC where present, exact seeks | Native with the shipped `dst` build feature |
 | SACD ISO | Native raw DSD and DST from 2,048-byte sectors, stereo/5ch/6ch areas; separate catalogue tracks, checked native PCM/DoP selection and individual original-bit DFF exports plus explicit PCM24 FLAC/WAV conversion plans | Native raw DSD; DST ISO still uses an external extraction fallback |
+| Chained Ogg/Vorbis with unchanged rate/channels | Native bounded sequential links; per-link trimming, aggregate duration and cross-link progressive seeks; unique serials and unchanged clock/layout required | Rebuilds the decoder at a compatible chain boundary |
+| Data ISO 9660/UDF containing ordinary audio files | Native ISO 9660/Joliet/Rock Ridge and UDF 1.02 indexing; distinct tracks over one physical image, staged member PCM and direct original-byte exports | Native image filesystem reader and virtual audio-file catalogue paths |
+| DSD-to-PCM listening profile | Filtered 88.2 kHz by default; explicit 176.4/352.8 kHz for listening and PCM24 FLAC/WAV export; same 30-kHz low-pass; wideband analysis separate | Default rate selector chooses 176.4 kHz for DSD64 and 352.8 kHz for DSD128/256/512 |
 | WMA/ASF | Unsupported | Advertised on the [professional page](https://mozaiklabs.fr/pro), but explicitly refused by the current source admission contract |
 | Speex | Removed | No admitted native profile |
 
-WavPack limits follow its [active adapter](https://github.com/renesenses/tune-server-rust/blob/ba67e0aebf584dc925401766b3e0611edd17a177/tune-core/src/audio/wavpack.rs).
-DFF DST and SACD ISO are separate paths: the [DFF reader](https://github.com/renesenses/tune-server-rust/blob/ba67e0aebf584dc925401766b3e0611edd17a177/tune-core/src/audio/dff.rs)
-documents the shipped optional decoder, while the [ISO reader](https://github.com/renesenses/tune-server-rust/blob/ba67e0aebf584dc925401766b3e0611edd17a177/tune-core/src/audio/sacd.rs)
+WavPack limits follow its [active adapter](https://github.com/renesenses/tune-server-rust/blob/13d156d7006bea5883163c941ec79123ea2bd2c7/tune-core/src/audio/wavpack.rs).
+DFF DST and SACD ISO are separate paths: the [DFF reader](https://github.com/renesenses/tune-server-rust/blob/13d156d7006bea5883163c941ec79123ea2bd2c7/tune-core/src/audio/dff.rs)
+documents the shipped optional decoder, while the [ISO reader](https://github.com/renesenses/tune-server-rust/blob/13d156d7006bea5883163c941ec79123ea2bd2c7/tune-core/src/audio/sacd.rs)
 still refuses DST zones for direct reading. A file's source DSD tier does not
 prove native-DSD/DoP output on a physical DAC. Browser, network-renderer and
 conversion/export capabilities are separate from this local decoder table.
+
+The [qualified data-image reader](data-images.md), compatible chained Vorbis and explicit higher DSD listening/export clocks are implemented in the locally verified source; a higher clock alone is not a sound-quality measurement. [Data-image support](https://github.com/renesenses/tune-server-rust/blob/13d156d7006bea5883163c941ec79123ea2bd2c7/tune-core/src/audio/iso9660.rs), [compatible Ogg chain rebuilding](https://github.com/renesenses/tune-server-rust/blob/13d156d7006bea5883163c941ec79123ea2bd2c7/tune-core/src/audio/decode.rs#L176) and [DSD rate selection](https://github.com/renesenses/tune-server-rust/blob/13d156d7006bea5883163c941ec79123ea2bd2c7/tune-core/src/audio/dsd_to_pcm.rs#L242) supply the evidence. WavPack DSD and WMA/ASF are not currently admitted by either source contract. Automatic `.wvc` discovery remains absent from Aède's catalogue; its explicit shared correction-pair API does not imply a client setting.
 
 Source-invalid, unbounded or ambiguous files are still refused. No codec name promises every possible container arrangement or hardware route. The newly admitted DST and SACD readers are detailed below; other formats retain their documented boundaries. CD/CUE's separate stereo PCM16/44.1-kHz contract is unchanged.
 
@@ -318,3 +321,9 @@ For ALAC, requiring an explicit chan above stereo by default prevents assigning 
 ## PCM export and interruption settings
 
 Separate SACD tracks export as original-bit DFF or explicit filtered PCM24 at 88.2 kHz in WAV/FLAC. Raw and DST stereo/multichannel fixtures retain exact selected counts and identical quantized PCM across WAV/FLAC, including normative side-surround metadata. WAV has an explicit RIFF 4 GiB ceiling; FLAC uses the existing encoder over bounded native PCM. Protected native/Ogg FLAC probing admits RFC 9639 speaker-mask declarations rather than relabelling source positions. The configurable 0–100 ms PCM command ramp retains 5 ms by default and never changes natural joins or DoP words. These are independently implemented first-party changes; the Tune sources cited above remain comparison evidence.
+
+## Sequential Vorbis links
+
+The shared native decoder follows Xiph's [Ogg/Vorbis framing rules](https://www.xiph.org/vorbis/doc/oggstream.html): sequential complete logical streams with distinct serials, three headers per link and an unchanged clock/speaker layout. A bounded page scan validates CRCs, sequence/continuation flags and EOS before opening byte-limited link readers. Each link gets its own decoder delay/final-granule trimming; a demuxer reset is never mistaken for EOF. PCM admission revision v10 expires older derived caches while retaining attributed source reports. No full compressed file or decoded programme is held in memory; opening/indexing does read all compressed pages to establish these boundaries. Metadata retains first-link tags and aggregates playable duration. A per-file metadata revision forces one fresh Vorbis read for legacy cached rows even if bytes/timestamps are unchanged; inaccessible rows keep their old marker until successfully read. Rate/layout changes, multiplexing, reused serials, incomplete tails and malformed pages remain explicit refusals. Ogg Opus/FLAC chaining is a separate unsupported profile.
+
+Original encoded Vorbis fixtures verify exact concatenated samples, short links, independent Xiph reference samples, prefix crops, link-relative seeking, aggregate duration, corruption and permanent retirement on cancelled reads. This is software verification, not a claim about every encoder or hardware output.
