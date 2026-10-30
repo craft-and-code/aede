@@ -76,4 +76,4 @@ The cross-platform source follow-up additionally covers nonblocking/partial writ
 
 ## Higher-clock source follow-up
 
-The current source candidate admits DSD256/512 in the same 44.1-kHz clock family and mono/stereo layout. PCM/filter, duration, original bits and raw DoP framing are covered by software regressions; actual DAC carrier clocks (705.6/1,411.2 kHz), native platform output and application rebuild remain separate acceptance. See [format qualification](audio-format-parity.md). The initial-profile evidence above is historical and does not establish physical acceptance for the higher clocks.
+The current source candidate admits DSD256/512 in the same 44.1-kHz clock family and mono/stereo layout. PCM/filter, duration, original bits and raw DoP framing are covered by software regressions; actual DAC carrier clocks (705.6/1,411.2 kHz), native platform output and application rebuild remain separate acceptance. See [format qualification](native-audio-qualification.md). The initial-profile evidence above is historical and does not establish physical acceptance for the higher clocks.

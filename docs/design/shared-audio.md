@@ -110,7 +110,7 @@ The existing static libopus now also decodes RFC 7845 mapping family one, with o
 
 Native tests qualify all eight layouts using original distinct-speaker tones, exact non-packet-aligned duration, header gain, multi-packet pre-skip, reset, packet-error retirement, truncated tails, cancellation and output-buffer sentinels. Complete known-length gapless demuxing and progressive seek pre-roll remain required. Unspecified/ambisonic mappings, chained streams and unknown length do not gain an invented speaker order or completion guarantee. See [RFC 7845](https://www.rfc-editor.org/rfc/rfc7845.html#section-5.1.1).
 
-This removes the external decoder requirement for the newly qualified Opus and explicit ALAC surround profiles. The [expanded-format follow-up](audio-format-parity.md) subsequently adds qualified HE-AAC, reference FLAC32 and DSD256/512. Other container edits/mappings, unknown speaker roles and native musl CLI output retain explicit boundaries. Native Windows/Linux execution and physical audio acceptance remain distinct from host source verification.
+This removes the external decoder requirement for the newly qualified Opus and explicit ALAC surround profiles. The [expanded-format follow-up](native-audio-qualification.md) subsequently adds qualified HE-AAC, reference FLAC32 and DSD256/512. Other container edits/mappings, unknown speaker roles and native musl CLI output retain explicit boundaries. Native Windows/Linux execution and physical audio acceptance remain distinct from host source verification.
 
 ## Decoder reference review (2026-10-28)
 
@@ -126,12 +126,12 @@ The [shared playback-effects profile](playback-effects.md) adds bounded FIR conv
 
 ## Expanded format candidate (2026-10-29)
 
-The current source candidate supersedes the earlier narrow FLAC/AAC/ALAC/additional-codec admission: [implementation, independent fixtures, bounds and delivery limits](audio-format-parity.md). Speex is withdrawn. The dated review above records the evidence at that date.
+The current source candidate supersedes the earlier narrow FLAC/AAC/ALAC/additional-codec admission: [implementation, independent fixtures, bounds and delivery limits](native-audio-qualification.md). Speex is withdrawn. The dated review above records the evidence at that date.
 
 
 ## Native Ogg FLAC, DST and SACD source follow-up
 
-Ogg FLAC catalogue metadata and independent integer PCM references, scalar DST64/128/256 in DFF, and native SACD raw/DST logical-sector programmes share `aede-audio`. `dsd::sacd::Image` enumerates areas/tracks; explicit original-bit and PCM APIs select a zero-based area and track from the retained image descriptor without extraction. The catalogue builds separate preferred-area tracks over one physical image. Checked selection APIs retain original first-frame/count across PCM and DoP playback and seeks; [catalogue format 3](sacd-catalogue.md) prevents older engines silently playing the full image for each child. Direct physical-file opening retains whole-programme semantics. See the [format contract and source evidence](audio-format-parity.md#ogg-flac-dst-and-sacd-follow-up--2026-10-29) and [DSD bounds](native-dsd.md#native-dst-and-sacd-follow-up). Source changes do not repin or rebuild the client Apps.
+Ogg FLAC catalogue metadata and independent integer PCM references, scalar DST64/128/256 in DFF, and native SACD raw/DST logical-sector programmes share `aede-audio`. `dsd::sacd::Image` enumerates areas/tracks; explicit original-bit and PCM APIs select a zero-based area and track from the retained image descriptor without extraction. The catalogue builds separate preferred-area tracks over one physical image. Checked selection APIs retain original first-frame/count across PCM and DoP playback and seeks; [catalogue format 3](sacd-catalogue.md) prevents older engines silently playing the full image for each child. Direct physical-file opening retains whole-programme semantics. See the [format contract and source evidence](native-audio-qualification.md#ogg-flac-dst-and-sacd-follow-up--2026-10-29) and [DSD bounds](native-dsd.md#native-dst-and-sacd-follow-up). Source changes do not repin or rebuild the client Apps.
 
 ## Optional ALAC layout assumption
 

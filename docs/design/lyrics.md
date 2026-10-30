@@ -62,11 +62,7 @@ manage user-written corrections.
 
 **Fetching them is M1 work, and comes with a caveat that is not technical.**
 Lyrics are the _composition_ copyright, which owning a FLAC grants no rights
-in — they are legally a different object from the recording. In practice every
-comparable open-source project keeps online fetching out of its core: Navidrome
-and Jellyfin read files and leave the network to plugins, beets ships a
-`lyrics` plugin, foobar2000 and MusicBee do it through add-ons. The one
-commercial exception, Plex, pays a licensed provider. Of the free sources,
+in — they are legally a different object from the recording. Online retrieval therefore requires an explicit user request. Of the free sources,
 LRCLIB is the only one an open-source server can query without breaking an
 API's own terms — Genius forbids the scraping its lyrics require, and
 Musixmatch's free tier is non-commercial and truncated.
@@ -77,9 +73,7 @@ nothing — no lyrics is not a broken catalog, where a bad MusicBrainz match
 attaches the wrong record to an album. It matches on artist, title, album and
 **duration**, all four of which this catalog holds exactly. Two operational
 notes for whoever writes that client: identify the program honestly in the
-`User-Agent` (LRCLIB drops connections from agents it has come to distrust —
-Jellyfin's server agent is refused outright, with no status code at all, the
-connection simply closing), and remember that the whole database is published as
+`User-Agent`, and remember that the whole database is published as
 SQLite dumps, which is the polite way to fill ten thousand tracks rather than
 ten thousand requests.
 

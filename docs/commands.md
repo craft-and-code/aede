@@ -251,10 +251,9 @@ Use `--separator=;` for Excel in a French or German locale, `--separator=tab` fo
 ```sh
 aede album "To Hell With God" --m3u --output=deicide.m3u8
 aede search coltrane --m3u --output=coltrane.m3u8
-mpv --playlist=deicide.m3u8
 ```
 
-Paths are absolute, ensuring the playlist works seamlessly wherever it is saved. `#EXTINF` carries the duration and title, letting players display them instantly without touching every file. Without `--output` it flows to standard output, ready to be piped straight into a player like `mpv --playlist=<(aede artist "Ozzy Osbourne" --m3u)`.
+Paths are absolute, ensuring the playlist works seamlessly wherever it is saved. `#EXTINF` carries the duration and title, letting players display them instantly without touching every file. Without `--output`, the playlist is written to standard output.
 
 ## Naming a folder
 

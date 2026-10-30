@@ -50,7 +50,7 @@ The archive hash also matches the [Homebrew 13.43 recipe](https://github.com/Hom
 
 The approved libFLAC 1.5.0 source list compiles only its in-memory decoder dependency. `native/flac.c` consumes original encoded frames and bounded synthetic STREAMINFO, without filenames or subprocesses. Rust retains original-integer MD5 verification before f32 conversion. The local Symphonia 0.5.5 frame/parser patch admits 32-bit headers and preserves incomplete/corrupt CRC framing as errors; it is documented in `../../../vendor/symphonia-bundle-flac-0.5.5/AEDE-PATCH.md`. The separately documented Matroska patch adds the registered ALAC codec identity and unsigned eight-bit PCM mappings.
 
-The approved `rusty_aac` 1.1.0 dependency is pinned, Apache-2.0, with default features and SIMD disabled. It has no runtime dependency. Its configuration, output dimensions, finite PCM and packet budgets remain validated by the Rust adapter. See [format qualification](../../../docs/design/audio-format-parity.md). Speex source, shims and positive tests have been removed; one encoded input remains solely as a refusal fixture.
+The approved `rusty_aac` 1.1.0 dependency is pinned, Apache-2.0, with default features and SIMD disabled. It has no runtime dependency. Its configuration, output dimensions, finite PCM and packet budgets remain validated by the Rust adapter. See [format qualification](../../../docs/design/native-audio-qualification.md). Speex source, shims and positive tests have been removed; one encoded input remains solely as a refusal fixture.
 
 ## Vorbis reference review
 

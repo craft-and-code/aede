@@ -339,8 +339,8 @@ pub fn validate_conversion(
 /// Neither is perfect — no two tag formats hold quite the same fields, and a
 /// Vorbis comment with three values for one field cannot be an ID3 frame that
 /// holds one — but losing the artist and the title on the way to a player is
-/// not a trade anybody would accept, and ffmpeg's mapping is what beets relies
-/// on for the same reason.
+/// not a trade anybody would accept. Explicit ffmpeg mappings preserve these
+/// common fields in the converted output.
 ///
 /// Sources must resolve to ordinary local files. Output is encoded in an
 /// isolated temporary directory, then atomically replaces an ordinary target;

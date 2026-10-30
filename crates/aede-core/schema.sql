@@ -372,7 +372,7 @@ CREATE TABLE genre (
     id   INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     key  TEXT NOT NULL UNIQUE,
-    -- Keep genre, style and mood apart: Roon mixes them, wrongly.
+    -- Keep genre, style and mood apart: they describe different attributes.
     kind TEXT DEFAULT 'genre'
 );
 

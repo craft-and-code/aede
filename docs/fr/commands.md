@@ -149,10 +149,9 @@ Utilisez `--separator=;` pour Excel dans un environnement français ou allemand,
 ```sh
 aede album "To Hell With God" --m3u --output=deicide.m3u8
 aede search coltrane --m3u --output=coltrane.m3u8
-mpv --playlist=deicide.m3u8
 ```
 
-Les chemins sont absolus : la playlist fonctionne quel que soit son emplacement d’enregistrement. `#EXTINF` transporte la durée et le titre, ce qui permet aux lecteurs de les afficher sans ouvrir chaque fichier. Sans `--output`, la playlist est envoyée sur la sortie standard et peut être transmise directement à un lecteur, par exemple `mpv --playlist=<(aede artist "Ozzy Osbourne" --m3u)`.
+Les chemins sont absolus : la playlist fonctionne quel que soit son emplacement d’enregistrement. `#EXTINF` transporte la durée et le titre, ce qui permet aux lecteurs de les afficher sans ouvrir chaque fichier. Sans `--output`, la playlist est envoyée sur la sortie standard.
 
 <div id="naming-a-folder" data-legacy-anchor></div>
 

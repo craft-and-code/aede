@@ -21,9 +21,7 @@
 //!
 //! # Identify yourself
 //!
-//! LRCLIB drops connections from agents it has come to distrust — Jellyfin's
-//! server agent is refused outright, with no status code at all, the connection
-//! simply closing. This program sends the same honest `User-Agent` it sends
+//! This program sends the same honest `User-Agent` it sends
 //! MusicBrainz, and shares its throttle: being slower than a free service
 //! requires is never the wrong mistake.
 

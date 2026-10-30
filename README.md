@@ -510,7 +510,7 @@ Complete guides to Aède's features and architecture:
 - [Native DoP Output](docs/design/dop-output.md) — Original DSD transport, exclusive native admission and separate DAC acceptance
 - [Additional Native Codecs](docs/design/native-additional-codecs.md) — WavPack, Musepack and APE profiles, bounds, provenance and regression coverage
 - [Local Native Audio Qualification](docs/design/native-audio-platform-validation.md) — Cross compilation/linking versus native runtime evidence, without rebuilding Apps
-- [Expanded Native Formats](docs/design/audio-format-parity.md) — Approved FLAC/AAC integrations, real profile references, Matroska audio and remaining delivery boundaries
+- [Expanded Native Formats](docs/design/native-audio-qualification.md) — Approved FLAC/AAC integrations, real profile references, Matroska audio and remaining delivery boundaries
 - [Audio Format Matrix](docs/design/audio-format-matrix.md) — Cross-application decoder coverage, remaining external tools and replacement acceptance
 - [Transparent Playback & Bit-Perfect Contract](docs/design/bit-perfect.md) — Integer source decoding, local playback policies and separate digital-output acceptance
 - [DSP Product Proposal](docs/design/dsp-product-proposal.md) — Free and Premium processing priorities and research sources

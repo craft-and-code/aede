@@ -98,4 +98,4 @@ Require tests that prove the affected native path never calls an external resolv
 
 ## Expanded source follow-up
 
-The [2026-10-29 qualification](audio-format-parity.md) supersedes the narrower historical corpus/next-step entries above. It records the approved AAC/libFLAC integrations, PCM/ALAC/APE/WavPack/Musepack references, DSD256/512, Matroska timing and Speex withdrawal. Safety, source identity and actual hardware acceptance remain independent requirements.
+The [2026-10-29 qualification](native-audio-qualification.md) supersedes the narrower historical corpus/next-step entries above. It records the approved AAC/libFLAC integrations, PCM/ALAC/APE/WavPack/Musepack references, DSD256/512, Matroska timing and Speex withdrawal. Safety, source identity and actual hardware acceptance remain independent requirements.

@@ -101,7 +101,7 @@ const LOGO_ANSWER: &str = r#"{
 
 #[test]
 fn an_hd_logo_wins_over_a_standard_one_however_many_more_likes_it_has() {
-    // musiclogo's 500 likes is not a competitor to hdmusiclogo's 9 — the two
+    // musiclogo's 500 likes do not outrank hdmusiclogo's 9 — the two
     // fields are the same submissions at two resolutions, and HD is always
     // preferred when any exists.
     assert_eq!(

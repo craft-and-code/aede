@@ -3,11 +3,8 @@
 //! # Never on by default, and that is not a technical decision
 //!
 //! Lyrics are the **composition's** copyright. Owning a FLAC grants no rights
-//! in it — the recording and the song are legally two different objects — and
-//! every comparable project keeps online fetching out of its core for exactly
-//! that reason: Navidrome and Jellyfin read files and leave the network to
-//! plugins, beets ships a `lyrics` plugin, foobar2000 and MusicBee do it
-//! through add-ons.
+//! in it — the recording and the song are legally two different objects.
+//! Online retrieval therefore requires an explicit user request.
 //!
 //! So this pass runs only when somebody types `--lyrics`, and it says what it
 //! is about to do **before it asks anything** — every run, not once. That is a
