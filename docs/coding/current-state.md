@@ -1,5 +1,9 @@
 # Aède — Current state
 
+## Shared album loudness measurement
+
+Optional `aede-audio/loudness` now owns programme measurement orchestration and bounded in-memory evidence reuse around the existing `aede-dsp` meter. Aède's core album/track helpers use the same reader contract with their verified decoder. FlacCompagnon measures its frozen playback selection before album-normalized preview, shares one gain/programme peak across tracks and invalidates evidence when any member changes. The full source-only gate passed on 2026-10-30, including the new device-independent loudness feature profile, Rust/Clippy/Rustdoc, terminal/helpers and bilingual site checks. No App or embedded engine is rebuilt. See [shared programme contract](../design/shared-audio.md#shared-measured-album-programmes).
+
 ## Shared playback/profile source integration
 
 The common `aede-audio::playback` contract now provides typed profiles, optional shared JSON parsing, local/already-normalized source gain admission, continuous source conversion/tone, post-mix volume/filters and explicit causal-tail attribution. `--dsp-profile FILE` and profiled `MinimalPlayer` use the same session. Phémios delegates its reusable source/post processors; FlacCompagnon delegates preview DSP and refuses missing/stale normalization evidence. Legacy unprofiled routes and original-bit refusals remain explicit. See [shared audio](../design/shared-audio.md) and [effects](../design/playback-effects.md). The full source gate passed on 2026-10-30 (Clippy, Rust tests including feature isolation, helper/terminal checks, Rustdoc and bilingual site validation). Subprocess fixtures require their normal process-observation permissions. No App or embedded engine is rebuilt by this work.
