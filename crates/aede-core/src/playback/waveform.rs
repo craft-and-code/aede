@@ -52,12 +52,16 @@ pub fn decode_catalogue(
         .read_block::<Infallible>(|_| Ok(()))
         .map_err(|error| error.to_string())?
     {
-        if start.elapsed() > budget || envelope.frames() > u64::from(format.sample_rate()) * 86400 {
-            return Err("waveform decode budget exceeded".into());
-        }
         envelope
             .push_interleaved(block.samples, usize::from(format.channels()))
             .map_err(|error| error.to_string())?;
+        if start.elapsed() > budget || envelope.frames() > u64::from(format.sample_rate()) * 86400 {
+            return Err("waveform decode budget exceeded".into());
+        }
+    }
+    // EOF/header validation can also consume the remaining time budget.
+    if start.elapsed() > budget {
+        return Err("waveform decode budget exceeded".into());
     }
     if envelope.frames() == 0 {
         return Err("empty audio source".into());
