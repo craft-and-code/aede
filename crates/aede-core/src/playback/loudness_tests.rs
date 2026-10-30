@@ -437,3 +437,69 @@ fn dsd_measurement_profiles_follow_source_signatures_instead_of_file_extensions(
     );
     assert_eq!(std::fs::read(ordinary).unwrap(), original);
 }
+
+#[test]
+fn complete_flaccompagnon_album_evidence_is_preferred_then_expires_as_one_programme() {
+    let directory = crate::store_lock::test_support::Directory::new("album_report");
+    let a = directory.path().join("01.wav");
+    let b = directory.path().join("02.wav");
+    wave(&a, 48000, 0.1);
+    wave(&b, 48000, 0.2);
+    let paths = vec![a.clone(), b.clone()];
+    let programme = aede_audio::loudness::ProgrammeCache::default()
+        .measure(&paths, || Ok(()))
+        .unwrap();
+    let mut evidence = programme
+        .report(crate::PCM_DECODER_PROVENANCE, || Ok(()))
+        .unwrap();
+    evidence["measurement"]["integrated_lufs"] = serde_json::json!(-25.);
+    let payload = serde_json::json!({"format":"flaccompagnon-report","version":1,"report":{"root":directory.path().to_str().unwrap(),"files":[{"path":a.to_str().unwrap(),"album_loudness":evidence}]}});
+    let imported = crate::analysis::parse_report(&payload.to_string()).unwrap();
+    let cache = crate::conclusions::Conclusions {
+        analyses: imported.files,
+        ..Default::default()
+    };
+    crate::conclusions::save(
+        &cache,
+        &directory.path().join(crate::conclusions::CONCLUSIONS_FILE),
+    )
+    .unwrap();
+    let plans = super::super::gain_plan::plan_normalization(
+        &paths,
+        true,
+        None,
+        directory.path(),
+        super::super::normalization::Mode::Album,
+    )
+    .unwrap();
+    assert_eq!(plans[0].unwrap().label, "FlacCompagnon album");
+    assert_eq!(plans[0].unwrap().gain_db, 7.);
+    assert_eq!(plans[1].unwrap().gain_db, 7.);
+    let mut ready = super::super::gain_plan::ReadyNormalization::new(
+        &paths,
+        true,
+        None,
+        directory.path(),
+        super::super::normalization::Mode::Album,
+    )
+    .unwrap();
+    assert_eq!(
+        ready.prepare(0).unwrap().unwrap().label,
+        "FlacCompagnon album"
+    );
+    wave(&b, 48000, 0.5);
+    assert!(
+        ready.prepare(1).unwrap().is_none(),
+        "a later source must not retain stale imported gain"
+    );
+    let fresh = super::super::gain_plan::plan_normalization(
+        &paths,
+        true,
+        None,
+        directory.path(),
+        super::super::normalization::Mode::Album,
+    )
+    .unwrap();
+    assert_eq!(fresh[0].unwrap().label, "measured album");
+    assert_ne!(fresh[0].unwrap().gain_db, 7.);
+}

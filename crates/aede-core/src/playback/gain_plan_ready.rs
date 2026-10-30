@@ -384,6 +384,21 @@ impl<'a> ReadyNormalization<'a> {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
+        for &i in &indices {
+            self.plans[i] = None;
+        }
+        let imported =
+            super::super::album_report::preferred(&self.cache.analyses, &files).or_else(|| {
+                self.catalog
+                    .and_then(|c| super::super::album_report::preferred(&c.analyses, &files))
+            });
+        if let Some(value) = imported {
+            for &i in &indices {
+                self.plans[i] = Some(measured_plan(value, true, true));
+            }
+            // Re-admit imported source identities on every source opening and seek.
+            return Ok(());
+        }
         let metadata = indices
             .iter()
             .map(|&index| {

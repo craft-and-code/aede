@@ -6,6 +6,7 @@
 
 use crate::model::Id;
 
+mod album_report;
 pub mod decoder;
 pub mod exact_output;
 pub mod exact_session;

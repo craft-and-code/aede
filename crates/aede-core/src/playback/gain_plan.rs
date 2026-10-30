@@ -47,7 +47,9 @@ fn measured_plan(measurement: Measurement, album: bool, imported: bool) -> GainP
     GainPlan {
         gain_db: normalization::DEFAULT_TARGET_LUFS - measurement.integrated_lufs,
         source_peak: measurement.true_peak,
-        label: if album {
+        label: if album && imported {
+            "FlacCompagnon album"
+        } else if album {
             "measured album"
         } else if imported {
             "FlacCompagnon track"
@@ -169,6 +171,21 @@ pub fn plan_normalization(
         }
     } else {
         for group in album_groups(paths, is_album, catalog) {
+            let imported_files = group
+                .iter()
+                .map(|&i| identities[i].clone())
+                .collect::<Vec<_>>();
+            let imported = super::album_report::preferred(&cache.analyses, &imported_files)
+                .or_else(|| {
+                    catalog
+                        .and_then(|c| super::album_report::preferred(&c.analyses, &imported_files))
+                });
+            if let Some(value) = imported {
+                for &i in &group {
+                    plans[i] = Some(measured_plan(value, true, true));
+                }
+                continue;
+            }
             let has_complete_album_tags = group.iter().all(|&index| {
                 metadata[index].is_some_and(|gain| is_requested_scope(gain.source, mode))
             });
