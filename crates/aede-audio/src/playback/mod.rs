@@ -18,3 +18,8 @@ mod profile_json;
 
 #[cfg(feature = "profiles-json")]
 pub use profile_json::MAX_PROFILE_BYTES;
+
+#[cfg(feature = "profiles-json")]
+mod presets;
+#[cfg(feature = "profiles-json")]
+pub use presets::{MAX_PRESET_DOCUMENT_BYTES, PresetStore};

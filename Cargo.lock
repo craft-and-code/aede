@@ -21,6 +21,7 @@ name = "aede-audio"
 version = "0.7.5"
 dependencies = [
  "aede-dsp",
+ "aede-presets",
  "alsa",
  "ape-decoder",
  "audiopus",
@@ -103,6 +104,13 @@ version = "0.7.5"
 dependencies = [
  "rustfft",
  "serde",
+]
+
+[[package]]
+name = "aede-presets"
+version = "0.7.5"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

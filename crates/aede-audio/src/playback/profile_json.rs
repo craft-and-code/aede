@@ -5,7 +5,7 @@ use crate::dsp::effects::Impulse;
 use serde_json::{Value, json};
 use std::{io::Read, path::Path, sync::Arc};
 /// Maximum portable profile bytes, including optional inline IR coefficients.
-pub const MAX_PROFILE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_PROFILE_BYTES: usize = aede_presets::MAX_PROFILE_BYTES;
 impl PlaybackProfile {
     /// Parse legacy settings or a version-one document; no paths or network requests are accepted.
     pub fn parse(value: &Value) -> Result<Self, String> {
@@ -111,12 +111,11 @@ impl PlaybackProfile {
     }
     /// Read a bounded UTF-8 document, retaining serde's nesting limit.
     pub fn from_json(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_PROFILE_BYTES {
-            return Err("Playback profile exceeds its size budget.".into());
-        }
-        let value =
-            serde_json::from_str(text).map_err(|_| "Invalid playback profile JSON.".to_string())?;
-        Self::parse(&value)
+        Self::parse(&json_value(text)?)
+    }
+    /// Merge one bounded JSON patch while retaining unmentioned policy and inline resources.
+    pub fn merge_json(&self, text: &str) -> Result<Self, String> {
+        self.merge(&json_value(text)?)
     }
     /// Read one explicitly selected regular file; never follow an IR path from profile content.
     pub fn load(path: &Path) -> Result<Self, String> {
@@ -236,3 +235,10 @@ fn read_impulse(value: &Value) -> Result<Arc<Impulse>, String> {
 #[cfg(test)]
 #[path = "profile_json_tests.rs"]
 mod tests;
+
+fn json_value(text: &str) -> Result<Value, String> {
+    if text.len() > MAX_PROFILE_BYTES {
+        return Err("Playback profile exceeds its size budget.".into());
+    }
+    serde_json::from_str(text).map_err(|_| "Invalid playback profile JSON.".to_string())
+}
