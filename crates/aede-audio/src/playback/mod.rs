@@ -1,20 +1,32 @@
 //! Shared captured playback profiles and source/post-mix processing, without an application.
+mod correction;
 mod post;
 mod profile;
+pub use correction::{AutoEqOrigin, CorrectionMetadata};
+#[cfg(feature = "profiles-json")]
+mod autoeq;
+#[cfg(feature = "profiles-json")]
+pub use autoeq::{AutoEqSettings, MAX_AUTOEQ_BYTES};
 mod session;
 mod source;
 pub use post::PostProcessor;
 pub use profile::{
-    Normalization, PROFILE_VERSION, PlaybackProfile, PreparedControls, SourceGain, SourceLevels,
-    TARGET_LUFS,
+    Normalization, PREAMP_DB_LIMITS, PROFILE_VERSION, PlaybackProfile, PreparedControls,
+    SourceGain, SourceLevels, TARGET_LUFS,
 };
 pub use session::{PlaybackBlock, PlaybackSession};
 pub use source::{Part, SourceProcessor};
 
 #[cfg(feature = "profiles-json")]
+mod correction_json;
+#[cfg(feature = "profiles-json")]
 mod equalizer_json;
 #[cfg(feature = "profiles-json")]
 mod equalizer_view;
+#[cfg(feature = "profiles-json")]
+mod profile_editor;
+#[cfg(feature = "profiles-json")]
+pub use profile_editor::MAX_EDITOR_REQUEST_BYTES;
 #[cfg(feature = "profiles-json")]
 mod profile_json;
 

@@ -23,6 +23,7 @@ impl PlaybackProfile {
                 "crossfeed",
                 "equalizer",
                 "impulse",
+                "corrections",
             ]
             .contains(&key.as_str())
         }) {
@@ -80,6 +81,9 @@ impl PlaybackProfile {
         if value.get("processing").is_some() && value.get("version").is_none() {
             return Err("Processing policy requires a versioned profile.".into());
         }
+        if value.get("corrections").is_some() && object.get("version").is_none() {
+            return Err("Correction provenance requires a versioned profile.".into());
+        }
         let profile = Self {
             legacy,
             effects: crate::dsp::effects::Profile {
@@ -89,9 +93,14 @@ impl PlaybackProfile {
                 equalizer: equalizer_json::parse(value.get("equalizer"))?,
             },
             normalize,
+            corrections: super::correction_json::parse(value.get("corrections"))?,
             bass: number("bass", -12., 12.)?,
             treble: number("treble", -12., 12.)?,
-            preamp: number("preamp", -12., 12.)?,
+            preamp: number(
+                "preamp",
+                super::PREAMP_DB_LIMITS[0],
+                super::PREAMP_DB_LIMITS[1],
+            )?,
         };
         profile.validate()?;
         Ok(profile)
@@ -115,6 +124,10 @@ impl PlaybackProfile {
         if !patch.contains_key("impulse") {
             parsed.effects.impulse = self.effects.impulse.clone();
         }
+        if !patch.contains_key("corrections") {
+            parsed.corrections = self.corrections.clone();
+        }
+        parsed.validate()?;
         Ok(parsed)
     }
     /// Read a bounded UTF-8 document, retaining serde's nesting limit.
@@ -191,6 +204,9 @@ impl PlaybackProfile {
         let mut value = self.value();
         if self.effects.equalizer != Default::default() {
             value["equalizer"] = equalizer_json::value(&self.effects.equalizer);
+        }
+        if self.corrections.iter().any(Option::is_some) {
+            value["corrections"] = super::correction_json::value(self);
         }
         value["version"] = json!(PROFILE_VERSION);
         value["processing"] = json!(if self.legacy { "legacy" } else { "shared" });

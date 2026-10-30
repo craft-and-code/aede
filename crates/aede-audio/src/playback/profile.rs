@@ -7,6 +7,8 @@ use crate::dsp::{
 pub const PROFILE_VERSION: u64 = 1;
 /// Shared programme loudness target for source adapters supplying measured levels.
 pub const TARGET_LUFS: f32 = -18.;
+/// Intentional global preamp range; importers must refuse rather than clip.
+pub const PREAMP_DB_LIMITS: [f64; 2] = [-12., 12.];
 /// Loudness/peak evidence from the admitted, unprocessed source; album evidence is explicit.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SourceLevels {
@@ -64,6 +66,8 @@ pub struct PlaybackProfile {
     pub treble: f32,
     /// Intentional fixed preamp in dB, distinct from preventive headroom.
     pub preamp: f32,
+    /// Immutable imported baselines for left/right controls; not audio processing stages.
+    pub corrections: [Option<std::sync::Arc<super::AutoEqOrigin>>; 2],
 }
 impl Default for PlaybackProfile {
     fn default() -> Self {
@@ -74,6 +78,7 @@ impl Default for PlaybackProfile {
             bass: 0.,
             treble: 0.,
             preamp: 0.,
+            corrections: Default::default(),
         }
     }
 }
@@ -114,10 +119,15 @@ impl PlaybackProfile {
     }
     /// Validate finite controls before preparing any decoder, worker or device.
     pub fn validate(&self) -> Result<(), String> {
-        for value in [self.bass, self.treble, self.preamp] {
+        for value in [self.bass, self.treble] {
             if !value.is_finite() || !(-12. ..=12.).contains(&value) {
                 return Err("Invalid DSP gain.".into());
             }
+        }
+        if !self.preamp.is_finite()
+            || !(PREAMP_DB_LIMITS[0]..=PREAMP_DB_LIMITS[1]).contains(&f64::from(self.preamp))
+        {
+            return Err("Invalid DSP preamp.".into());
         }
         if self
             .effects
@@ -127,6 +137,9 @@ impl PlaybackProfile {
             || !(0. ..=1.).contains(&self.effects.crossfeed)
         {
             return Err("Invalid playback protection or crossfeed.".into());
+        }
+        for origin in self.corrections.iter().flatten() {
+            origin.validate()?;
         }
         self.effects
             .equalizer

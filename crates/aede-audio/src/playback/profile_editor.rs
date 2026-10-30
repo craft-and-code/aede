@@ -1,0 +1,145 @@
+//! One extensible pure profile-operation boundary for every host and CLI.
+use super::{PlaybackProfile, correction_json};
+use crate::dsp::equalizer::{PointDirection, PointEdit};
+use serde_json::{Value, json};
+/// Bounded operation JSON (the base profile has its separate portable IR budget).
+pub const MAX_EDITOR_REQUEST_BYTES: usize = 512 * 1024;
+fn object<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a serde_json::Map<String, Value>, String> {
+    let o = v.as_object().ok_or("Invalid profile editor operation.")?;
+    if o.keys().any(|k| !keys.contains(&k.as_str())) {
+        return Err("Unknown profile editor field.".into());
+    }
+    Ok(o)
+}
+fn index(v: &Value, key: &str) -> Result<usize, String> {
+    v[key]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| format!("Invalid editor {key}."))
+}
+fn flag(v: &Value, key: &str) -> Result<bool, String> {
+    v.get(key)
+        .map(|v| v.as_bool().ok_or_else(|| format!("Invalid editor {key}.")))
+        .transpose()
+        .map(|v| v.unwrap_or(false))
+}
+fn position(v: &Value) -> Result<PointEdit, String> {
+    object(v, &["x", "y"])?;
+    let coordinate = |key| {
+        v.get(key)
+            .map(|v| {
+                v.as_f64()
+                    .filter(|n| n.is_finite())
+                    .ok_or("Invalid point coordinate.")
+            })
+            .transpose()
+    };
+    Ok(PointEdit::Position {
+        x: coordinate("x")?,
+        y: coordinate("y")?,
+    })
+}
+impl PlaybackProfile {
+    /// Route validation/export, response inspection or one pure edit through the same bridge.
+    /// An operation returns `{version, profile, view}` and never mutates playback or a library.
+    pub fn editor_reply(
+        &self,
+        response_rate: Option<u32>,
+        request: Option<&str>,
+    ) -> Result<String, String> {
+        if response_rate.is_some() && request.is_some() {
+            return Err("Choose profile inspection or an edit, not both.".into());
+        }
+        if let Some(request) = request {
+            return Ok(self.editor_operation(request)?.to_string());
+        }
+        if let Some(rate) = response_rate {
+            return Ok(self.equalizer_view(rate)?.to_string());
+        }
+        Ok(self.document()?.to_string())
+    }
+    /// Apply one bounded, strict operation to an immutable base and return its preview.
+    pub fn editor_operation(&self, request: &str) -> Result<Value, String> {
+        if request.len() > MAX_EDITOR_REQUEST_BYTES {
+            return Err("Profile editor request is too large.".into());
+        }
+        let value: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+        let rate = value["sample_rate"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("Invalid editor sample rate.")?;
+        let channel = index(&value, "channel")?;
+        let next = match value["action"].as_str() {
+            Some("autoeq_import") => {
+                object(
+                    &value,
+                    &[
+                        "action",
+                        "sample_rate",
+                        "channel",
+                        "text",
+                        "metadata",
+                        "combine_impulse",
+                    ],
+                )?;
+                self.import_autoeq(
+                    value["text"].as_str().ok_or("Missing AutoEq text.")?,
+                    channel,
+                    correction_json::metadata(value.get("metadata"))?,
+                    flag(&value, "combine_impulse")?,
+                )?
+            }
+            Some("equalizer_point") => {
+                object(
+                    &value,
+                    &[
+                        "action",
+                        "sample_rate",
+                        "channel",
+                        "band",
+                        "position",
+                        "key",
+                        "fine",
+                        "adjust_q",
+                    ],
+                )?;
+                let edit = if let Some(p) = value.get("position") {
+                    if ["key", "fine", "adjust_q"]
+                        .iter()
+                        .any(|k| value.get(k).is_some())
+                    {
+                        return Err("Point positions and keyboard edits are exclusive.".into());
+                    }
+                    position(p)?
+                } else {
+                    let direction = match value["key"].as_str() {
+                        Some("ArrowLeft") => PointDirection::Left,
+                        Some("ArrowRight") => PointDirection::Right,
+                        Some("ArrowUp") => PointDirection::Up,
+                        Some("ArrowDown") => PointDirection::Down,
+                        _ => return Err("Unsupported point key.".into()),
+                    };
+                    PointEdit::Key {
+                        direction,
+                        fine: flag(&value, "fine")?,
+                        adjust_q: flag(&value, "adjust_q")?,
+                    }
+                };
+                let mut next = self.clone();
+                next.effects.equalizer = self
+                    .effects
+                    .equalizer
+                    .edit_point(rate, channel, index(&value, "band")?, edit)
+                    .map_err(|e| e.to_string())?;
+                next
+            }
+            _ => return Err("Unsupported profile editor operation.".into()),
+        };
+        // Validate against the requested display clock before publishing any draft.
+        let view = next.equalizer_view(rate)?;
+        Ok(json!({"version":1,"profile":next.document()?,"view":view}))
+    }
+}
+#[cfg(test)]
+#[path = "profile_editor_tests.rs"]
+mod tests;

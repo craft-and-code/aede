@@ -1,0 +1,68 @@
+use super::*;
+const TEXT: &str =
+    "Preamp: -5 dB\n# Fictional studio example\nFilter 1: ON PK Fc 900 Hz Gain 3 dB Q 1.25";
+fn request() -> Value {
+    json!({"action":"autoeq_import","sample_rate":48000,"channel":0,"text":TEXT,"metadata":{"headphone":"Studio example","measurement_source":"Example lab","target":"Reference target","source_url":"https://example.invalid/measurement","data_version":"2026-01"}})
+}
+#[test]
+fn imported_provenance_survives_portable_documents_and_legacy_patches() {
+    let base = PlaybackProfile::neutral();
+    let result = base.editor_operation(&request().to_string()).unwrap();
+    let profile = PlaybackProfile::parse(&result["profile"]).unwrap();
+    assert_eq!(profile.preamp, -5.);
+    assert_eq!(result["profile"]["corrections"][0]["user_edited"], false);
+    assert_eq!(
+        result["profile"]["corrections"][0]["metadata"]["headphone"],
+        "Studio example"
+    );
+    let changed = profile.merge(&json!({"bass":1})).unwrap();
+    assert_eq!(changed.corrections, profile.corrections);
+    let edit = json!({"action":"equalizer_point","sample_rate":48000,"channel":0,"band":0,"key":"ArrowUp"});
+    let modified = changed.editor_operation(&edit.to_string()).unwrap();
+    assert_eq!(modified["profile"]["corrections"][0]["user_edited"], true);
+    assert_eq!(modified["profile"]["preamp"], -5.);
+    let mut forged = modified["profile"].clone();
+    forged["corrections"][0]["user_edited"] = json!(false);
+    assert_eq!(
+        PlaybackProfile::parse(&forged).unwrap().document().unwrap()["corrections"][0]["user_edited"],
+        true
+    );
+    assert!(base.corrections.iter().all(Option::is_none));
+}
+#[test]
+fn invalid_operations_and_corrupt_attribution_cannot_replace_a_valid_profile() {
+    let base = PlaybackProfile::neutral();
+    let original = base.document().unwrap();
+    for patch in [
+        json!({"channel":3}),
+        json!({"unknown":true}),
+        json!({"sample_rate":0}),
+        json!({"metadata":{"source_url":"file:///private/input"}}),
+        json!({"text":"Preamp: -4 dB\nFilter 1: ON PK Fc 30000 Hz Gain 4 dB Q 1"}),
+    ] {
+        let mut v = request();
+        for (k, item) in patch.as_object().unwrap() {
+            v[k] = item.clone();
+        }
+        assert!(base.editor_operation(&v.to_string()).is_err());
+        assert_eq!(base.document().unwrap(), original);
+    }
+    assert!(
+        base.editor_reply(Some(48000), Some(&request().to_string()))
+            .is_err()
+    );
+    assert!(
+        base.editor_operation(&" ".repeat(MAX_EDITOR_REQUEST_BYTES + 1))
+            .is_err()
+    );
+    let result = base.editor_operation(&request().to_string()).unwrap();
+    for pointer in [
+        "/corrections/0/format",
+        "/corrections/0/baseline/bands",
+        "/corrections/0/metadata/notes",
+    ] {
+        let mut corrupted = result["profile"].clone();
+        *corrupted.pointer_mut(pointer).unwrap() = json!(false);
+        assert!(PlaybackProfile::parse(&corrupted).is_err());
+    }
+}
