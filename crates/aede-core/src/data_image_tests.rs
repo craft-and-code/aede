@@ -252,6 +252,29 @@ fn cancelled_staging_is_refused_and_playback_does_not_retain_unrelated_large_tag
 }
 
 #[test]
+fn staging_observes_cancellation_after_the_final_member_read() {
+    let path = fixture("bridge.iso");
+    let original = std::fs::read(&path).unwrap();
+    let mut source = File::open(&path).unwrap();
+    let layout = layout(&mut source).unwrap();
+    let member = layout
+        .members
+        .iter()
+        .find(|member| member.path.ends_with(".wav"))
+        .unwrap();
+    assert_eq!(member.extents.len(), 1);
+    let end = member.extents[0].0 + member.size;
+    let mut observed = source.try_clone().unwrap();
+    // A cloned descriptor observes the actual I/O completion, independently
+    // of how often staging chooses to poll its cancellation callback.
+    let staged = materialize(&mut source, member, || {
+        observed.stream_position().unwrap() >= end
+    });
+    assert!(matches!(staged, Err(error) if error.kind() == io::ErrorKind::Interrupted));
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
 fn selected_members_cannot_be_substituted_with_the_whole_image_in_portable_exports() {
     let path = fixture("bridge.iso");
     let catalog = crate::model::build(

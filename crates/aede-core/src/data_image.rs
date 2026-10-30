@@ -384,11 +384,17 @@ impl Materialized {
             .iter()
             .find(|m| m.path == member && m.size == size)
             .ok_or_else(|| invalid("image member changed or is unavailable"))?;
-        let result = materialize(&mut source, found, cancelled)?;
+        let result = materialize(&mut source, found, &mut cancelled)?;
         if !crate::scan::same_file_snapshot(&before, &source.metadata()?)
             || !crate::scan::same_file_snapshot(&before, &std::fs::metadata(image)?)
         {
             return Err(invalid("image changed while its member was staged"));
+        }
+        if cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "image member staging cancelled",
+            ));
         }
         Ok(result)
     }
@@ -444,6 +450,12 @@ fn materialize(
     }
     output.flush()?;
     drop(output);
+    if cancelled() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "image member staging cancelled",
+        ));
+    }
     Ok(Materialized(temporary))
 }
 
