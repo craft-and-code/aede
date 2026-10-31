@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/aede-moods", "crates/aede-accounts", "crates/aede-core", "crates/aede-devices", "crates/aede-server", "crates/aede-cli", "crates/aede-dsp", "crates/aede-audio", "crates/aede-presets"]
+members = ["crates/aede-moods", "crates/aede-accounts", "crates/aede-core", "crates/aede-devices", "crates/aede-server", "crates/aede-cli", "crates/aede-dsp", "crates/aede-audio", "crates/aede-presets", "crates/aede-autoeq"]
 exclude = ["vendor/dst-decoder-0.1.2", "vendor/alsa-0.11.0", "vendor/symphonia-bundle-flac-0.5.5", "vendor/symphonia-format-mkv-0.5.5", "vendor/symphonia-codec-vorbis-0.5.5", "desktop"]
 
 [workspace.package]

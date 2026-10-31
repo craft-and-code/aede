@@ -40,10 +40,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-autoeq"
+version = "0.7.5"
+dependencies = [
+ "aede-audio",
+ "aede-presets",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "aede-cli"
 version = "0.7.5"
 dependencies = [
  "aede-audio",
+ "aede-autoeq",
  "aede-core",
  "aede-devices",
  "aede-dsp",

@@ -30,6 +30,72 @@ pub fn presets(args: &Args) -> Res {
     if args.has("yes") && !matches!(verb, "delete" | "replace") {
         return Err("--yes is only valid for presets delete/replace".into());
     }
+    match parts.as_slice() {
+        [verb, query, tail @ ..]
+            if matches!(*verb, "search-autoeq" | "refresh-autoeq") && tail.len() <= 1 =>
+        {
+            let offset = tail
+                .first()
+                .map(|v| v.parse::<usize>())
+                .transpose()
+                .map_err(|_| "AutoEq offset must be a non-negative integer")?
+                .unwrap_or(0);
+            let result = aede_autoeq::shared()?.search(query, offset, *verb == "refresh-autoeq")?;
+            if args.has("json") {
+                println!("{result}");
+            } else {
+                println!("AutoEq data revision: {}", aede_autoeq::DATA_REVISION);
+                for row in result["records"]
+                    .as_array()
+                    .ok_or("Missing AutoEq results")?
+                {
+                    println!(
+                        "{}\t{}\t{}",
+                        row["id"].as_u64().ok_or("Missing result id")?,
+                        row["name"].as_str().unwrap_or_default(),
+                        row["measurement"].as_str().unwrap_or_default()
+                    );
+                }
+                println!(
+                    "{} results; use --json for complete page metadata.",
+                    result["total"]
+                );
+            }
+            return Ok(());
+        }
+        ["download-autoeq", revision, id, name] => {
+            let id = id
+                .parse::<usize>()
+                .map_err(|_| "AutoEq selection must be a numeric result id")?;
+            let downloaded = aede_autoeq::shared()?.download(id, revision)?;
+            let profile = store.profile("builtin-protected")?.import_autoeq(
+                &downloaded.text,
+                0,
+                downloaded.metadata,
+                false,
+            )?;
+            let state = json::parse(&store.execute("{\"action\":\"list\"}")?)?;
+            let mut request = Json::obj();
+            request.set("action", "save".into());
+            request.set("name", (*name).into());
+            request.set(
+                "revision",
+                state
+                    .get("revision")
+                    .ok_or("Missing library revision")?
+                    .clone(),
+            );
+            request.set("profile", json::parse(&profile.document()?.to_string())?);
+            let result = store.execute(&request.to_string_compact())?;
+            if args.has("json") {
+                println!("{result}");
+            } else {
+                println!("AutoEq preset saved: {name} (data revision {revision}).");
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
     let mut request = Json::obj();
     let action = match verb {
         "copy" => "duplicate",
@@ -52,7 +118,7 @@ pub fn presets(args: &Args) -> Res {
             let profile=store.profile("builtin-protected")?.import_autoeq(&text,0,aede_audio::playback::CorrectionMetadata {name:Some((*name).into()),..Default::default()},false)?;
             request.set("name",(*name).into());request.set("profile",json::parse(&profile.document()?.to_string())?);
         },
-        _=>return Err("Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | export ID | profile ID".into()),
+        _=>return Err("Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | search-autoeq QUERY [OFFSET] | refresh-autoeq QUERY [OFFSET] | download-autoeq REVISION ID NAME | export ID | profile ID".into()),
     }
     if matches!(verb, "delete" | "replace") && !args.has("yes") {
         return Err("Deleting or replacing a preset requires --yes".into());

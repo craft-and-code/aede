@@ -169,3 +169,42 @@ fn autoeq_import_creates_one_attributed_protected_preset_and_rejects_bad_input()
         text.as_bytes()
     );
 }
+
+#[path = "support/autoeq.rs"]
+mod catalogue_support;
+#[test]
+fn catalogue_search_and_preset_download_reuse_a_shared_offline_cache_and_exact_revision() {
+    let library = Library::new("autoeq-cache");
+    let mut catalogue =
+        aede_autoeq::Catalogue::at(library.0.join("autoeq-cache"), catalogue_support::Transport);
+    catalogue.search("hd 650", 0, false).unwrap();
+    catalogue.download(0, aede_autoeq::DATA_REVISION).unwrap();
+    let searched = library.run(&["presets", "search-autoeq", "hd 650", "--json"]);
+    assert!(
+        searched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&searched.stderr)
+    );
+    assert!(String::from_utf8_lossy(&searched.stdout).contains(aede_autoeq::DATA_REVISION));
+    let downloaded = library.run(&[
+        "presets",
+        "download-autoeq",
+        aede_autoeq::DATA_REVISION,
+        "0",
+        "Studio example",
+    ]);
+    assert!(
+        downloaded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&downloaded.stderr)
+    );
+    let exported = library.run(&["presets", "export", "user-1"]);
+    assert!(exported.status.success());
+    let exported = String::from_utf8_lossy(&exported.stdout);
+    assert!(exported.contains(aede_autoeq::DATA_REVISION));
+    assert!(exported.contains("Copyright (c) 2018-2022 Jaakko Pasanen"));
+    let before = fs::read(library.0.join("library.json")).unwrap();
+    let bad = library.run(&["presets", "download-autoeq", "master", "0", "Other example"]);
+    assert!(!bad.status.success());
+    assert_eq!(fs::read(library.0.join("library.json")).unwrap(), before);
+}

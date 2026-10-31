@@ -1,0 +1,18 @@
+[package]
+name = "aede-autoeq"
+description = "Explicit versioned AutoEq catalogue access and shared profile preview."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+network = ["dep:ureq"]
+
+[dependencies]
+ureq = { workspace = true, optional = true }
+aede-audio = { path = "../aede-audio", features = ["profiles-json"] }
+aede-presets = { path = "../aede-presets" }
+serde_json.workspace = true

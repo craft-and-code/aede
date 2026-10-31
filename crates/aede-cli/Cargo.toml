@@ -16,10 +16,11 @@ path = "src/main.rs"
 
 [features]
 default = ["fetch"]
-fetch = ["aede-core/fetch", "aede-server/fetch"]
+fetch = ["aede-core/fetch", "aede-server/fetch", "aede-autoeq/network"]
 dop-alsa = ["aede-audio/dop-alsa"]
 
 [dependencies]
+aede-autoeq = { path = "../aede-autoeq" }
 aede-audio = { path = "../aede-audio", features = ["queue", "dop-output"] }
 # `default-features = false` so that turning this crate's `fetch` off
 # really does leave the library with no network code compiled in.
