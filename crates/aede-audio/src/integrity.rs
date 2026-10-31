@@ -66,6 +66,8 @@ pub use sha256::{FileAudit, TransportDigest, audit_file};
 /// Device queue observations, distinct from source verification and DSP measurements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutputHealth {
+    /// Driver callback-to-playback estimate in microseconds and callback frames; not acoustic latency.
+    pub device_latency: Option<(u32, u32)>,
     pub sample_rate: u32,
     pub capacity_frames: usize,
     pub queued_frames: usize,
@@ -78,7 +80,7 @@ pub fn evidence_json(
     transport: Option<serde_json::Value>,
     output: Option<OutputHealth>,
 ) -> serde_json::Value {
-    serde_json::json!({"version":1,"source":source,"transport":transport,"output":output.map(|p|serde_json::json!({"sample_rate":p.sample_rate,"capacity_frames":p.capacity_frames,"queued_frames":p.queued_frames,"underrun_frames":p.underrun_frames,"driver_xruns":p.driver_xruns}))})
+    serde_json::json!({"version":1,"source":source,"transport":transport,"output":output.map(|p|serde_json::json!({"sample_rate":p.sample_rate,"capacity_frames":p.capacity_frames,"queued_frames":p.queued_frames,"underrun_frames":p.underrun_frames,"driver_xruns":p.driver_xruns,"device_latency":p.device_latency.map(|(delay,frames)|serde_json::json!({"scope":"driver_callback_to_playback","delay_ms":f64::from(delay)/1000.,"callback_frames":frames,"callback_ms":f64::from(frames)*1000./f64::from(p.sample_rate)}))}))})
 }
 /// Validate source evidence once in the shared SDK before a native client publishes it.
 #[cfg(feature = "profiles-json")]

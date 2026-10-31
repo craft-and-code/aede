@@ -51,6 +51,7 @@ fn render<T: SizedSample + FromSample<f32>>(
     }
 }
 fn handle_output_error(kind: cpal::ErrorKind, signals: &Signals) {
+    signals.latency.clear();
     if kind == cpal::ErrorKind::Xrun {
         signals.driver_xruns.fetch_add(1, Ordering::Relaxed);
     }
@@ -73,7 +74,14 @@ pub(super) fn build(
             device
                 .build_output_stream(
                     config.config(),
-                    move |data: &mut [$ty], _| render(data, &mut ring, &signals, &gain),
+                    move |data: &mut [$ty], info| {
+                        let at = info.timestamp();
+                        signals.latency.observe(
+                            at.playback.duration_since(at.callback),
+                            data.len() / usize::from(config.channels()),
+                        );
+                        render(data, &mut ring, &signals, &gain)
+                    },
                     move |error| handle_output_error(error.kind(), &failed),
                     None,
                 )

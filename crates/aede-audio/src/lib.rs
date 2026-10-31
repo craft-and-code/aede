@@ -22,6 +22,7 @@ pub mod format;
 #[cfg(all(feature = "decode", feature = "dsp"))]
 pub mod integer;
 pub mod integrity;
+pub mod latency;
 #[cfg(feature = "decode")]
 pub mod native;
 #[cfg(feature = "decode")]

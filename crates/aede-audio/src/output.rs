@@ -57,6 +57,7 @@ struct Signals {
     diagnostics: Mutex<Option<crate::dsp::effects::DspDiagnostics>>,
     source: Mutex<Option<crate::integrity::SourceReport>>,
     driver_xruns: AtomicU64,
+    latency: crate::latency::OutputLatency,
 }
 impl Default for Signals {
     fn default() -> Self {
@@ -73,6 +74,7 @@ impl Default for Signals {
             diagnostics: Mutex::new(None),
             source: Mutex::new(None),
             driver_xruns: AtomicU64::new(0),
+            latency: Default::default(),
         }
     }
 }
@@ -307,6 +309,7 @@ impl MinimalPlayer {
     pub fn output_health(&self) -> crate::integrity::OutputHealth {
         let p = self.observer.snapshot();
         crate::integrity::OutputHealth {
+            device_latency: self.signals.latency.snapshot(),
             sample_rate: self.rate,
             capacity_frames: p.capacity_frames,
             queued_frames: p.queued_frames,
