@@ -6,6 +6,7 @@ mod crossfeed_config;
 mod diagnostics;
 mod headroom;
 mod limiter;
+mod live;
 mod peak;
 mod pipeline;
 pub use convolution::{Convolver, Impulse};
@@ -15,6 +16,7 @@ pub use crossfeed_config::{CUTOFF_HZ_LIMITS, CrossfeedConfig, DIRECT_DB_LIMITS, 
 pub use diagnostics::DspDiagnostics;
 pub use headroom::{Headroom, preventive_headroom};
 pub use limiter::{Limiter, LimiterStats, RESERVE_DB};
+pub use live::LivePipeline;
 pub use peak::TruePeak;
 pub use pipeline::{Pipeline, Profile};
 /// Refused profile, malformed PCM or a numerical protection failure.

@@ -46,6 +46,7 @@ pub struct Pipeline {
     limiter: Option<Limiter>,
     output: Vec<[f32; 2]>,
     finished: bool,
+    raw_filters: bool,
     tail: usize,
     guarded: u64,
     rate: u32,
@@ -72,12 +73,20 @@ impl Pipeline {
                 .transpose()?,
             output: Vec::new(),
             finished: false,
+            raw_filters: false,
             tail,
             guarded: 0,
             rate,
             input_meter: super::diagnostics::Meter::new(rate),
             output_meter: super::diagnostics::Meter::new(rate),
         })
+    }
+    pub(super) fn filters(rate: u32, profile: &Profile) -> Result<Self, Error> {
+        let mut filters = profile.clone();
+        filters.ceiling_db = None;
+        let mut pipeline = Self::new(rate, &filters)?;
+        pipeline.raw_filters = true;
+        Ok(pipeline)
     }
     /// Observations of generated PCM; these can lead device consumption by the queue depth.
     pub fn diagnostics(&self) -> super::DspDiagnostics {
@@ -160,7 +169,7 @@ impl Pipeline {
             let processed = l.push(&self.output)?;
             self.output.clear();
             self.output.extend_from_slice(processed);
-        } else {
+        } else if !self.raw_filters {
             for value in self.output.iter_mut().flatten() {
                 if value.abs() > 1. {
                     self.guarded = self.guarded.saturating_add(1);

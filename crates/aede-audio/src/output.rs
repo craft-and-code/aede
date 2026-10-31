@@ -58,6 +58,7 @@ struct Signals {
     source: Mutex<Option<crate::integrity::SourceReport>>,
     driver_xruns: AtomicU64,
     latency: crate::latency::OutputLatency,
+    effects: Mutex<Option<crate::dsp::effects::Profile>>,
 }
 impl Default for Signals {
     fn default() -> Self {
@@ -75,6 +76,7 @@ impl Default for Signals {
             source: Mutex::new(None),
             driver_xruns: AtomicU64::new(0),
             latency: Default::default(),
+            effects: Mutex::new(None),
         }
     }
 }
@@ -238,6 +240,30 @@ impl MinimalPlayer {
         player._stream.play().map_err(|e| e.to_string())?;
         current()?;
         Ok(player)
+    }
+    /// Queue compatible filter changes on the decoder worker. False explicitly needs reopen.
+    pub fn update_profile_filters(
+        &mut self,
+        next: crate::playback::PlaybackProfile,
+    ) -> Result<bool, String> {
+        let Some((captured, _)) = &self.profile else {
+            return Ok(false);
+        };
+        let Some(effects) = captured.live_filters(&next, self.rate)? else {
+            return Ok(false);
+        };
+        if self.signals.finished.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        *self
+            .signals
+            .effects
+            .lock()
+            .map_err(|_| "DSP update unavailable.")? = Some(effects);
+        if let Some((profile, _)) = &mut self.profile {
+            *profile = next;
+        }
+        Ok(true)
     }
     /// Suspend consumption immediately; already decoded bounded PCM is retained.
     pub fn pause(&self) {

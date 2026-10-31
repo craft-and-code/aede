@@ -1,12 +1,12 @@
 //! One post-mix processor owns volume, FIR history and protection outside the callback.
-use crate::dsp::effects::{LimiterStats, Pipeline, Profile};
+use crate::dsp::effects::{LimiterStats, LivePipeline, Profile};
 use std::collections::VecDeque;
 /// One shared volume/effects output stage; source attribution stays outside its lookahead.
 pub struct PostProcessor {
     rate: u32,
     /// Captured filter configuration, immutable until the output is reopened.
     profile: Profile,
-    pipeline: Pipeline,
+    pipeline: LivePipeline,
     ready: VecDeque<[f32; 2]>,
     volume: f64,
     step: f64,
@@ -24,7 +24,7 @@ impl PostProcessor {
         if !volume.is_finite() || !(0. ..=1.).contains(&volume) {
             return Err("Invalid playback volume.".into());
         }
-        let pipeline = Pipeline::new(rate, &profile).map_err(|e| e.to_string())?;
+        let pipeline = LivePipeline::new(rate, &profile).map_err(|e| e.to_string())?;
         Ok(Self {
             rate,
             profile,
@@ -56,6 +56,16 @@ impl PostProcessor {
     /// Captured output configuration, without permitting mutation of a running pipeline.
     pub fn profile(&self) -> &Profile {
         &self.profile
+    }
+    /// Admitted filter target; source headroom still uses the captured reference profile.
+    pub fn active_profile(&self) -> &Profile {
+        self.pipeline.requested_profile()
+    }
+    /// Prepare and crossfade filters on the worker, retaining one common final limiter.
+    pub fn transition_to(&mut self, profile: Profile) -> Result<(), String> {
+        self.pipeline
+            .transition_to(profile)
+            .map_err(|e| e.to_string())
     }
     /// Whether finalization has already drained the one causal tail.
     pub fn is_finished(&self) -> bool {

@@ -113,3 +113,19 @@ fn measured_normalization_preserves_scope_and_conservative_peak_reserve() {
     assert!(PlaybackProfile::neutral().require_original_bits().is_ok());
     assert!(album.require_original_bits().is_err());
 }
+
+#[test]
+fn live_filter_admission_keeps_source_clock_gain_and_protection_ownership() {
+    let base = PlaybackProfile::neutral();
+    let mut next = base.clone();
+    next.effects.crossfeed = 0.3;
+    assert!(base.live_filters(&next, 48000).unwrap().is_some());
+    next.preamp = 1.;
+    assert!(base.live_filters(&next, 48000).unwrap().is_none());
+    next.preamp = base.preamp;
+    next.effects.ceiling_db = Some(-1.);
+    assert!(base.live_filters(&next, 48000).unwrap().is_none());
+    next.effects.ceiling_db = base.effects.ceiling_db;
+    next.render.buffer_ms = 2000;
+    assert!(base.live_filters(&next, 48000).unwrap().is_none());
+}

@@ -103,6 +103,16 @@ impl Converter {
         signals: &Signals,
     ) -> Result<(), String> {
         if self.session.is_some() {
+            if !last {
+                let effects = signals
+                    .effects
+                    .lock()
+                    .map_err(|_| "DSP update unavailable.")?
+                    .take();
+                if let (Some(effects), Some(session)) = (effects, self.session.as_mut()) {
+                    session.transition_filters(effects)?;
+                }
+            }
             self.adapt_profile(input, last, volume)?;
             *signals
                 .diagnostics

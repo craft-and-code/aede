@@ -20,6 +20,10 @@ pub struct DspDiagnostics {
     pub source_gain_db: Option<f32>,
     pub preventive_headroom_db: Option<f32>,
     pub measured_peak: bool,
+    /// Remaining frame-aligned filter fade; excludes already queued device PCM.
+    pub filter_transition_frames: usize,
+    /// Extra attenuation required by a live target relative to source preparation.
+    pub live_filter_headroom_db: f32,
 }
 pub(super) struct Meter {
     decay: f64,

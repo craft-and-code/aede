@@ -86,6 +86,13 @@ impl PlaybackSession {
             tail: 0..0,
         })
     }
+    /// Crossfade a validated filter-only update while preserving source gain and frame ownership.
+    pub fn transition_filters(
+        &mut self,
+        effects: crate::dsp::effects::Profile,
+    ) -> Result<(), String> {
+        self.post.transition_to(effects)
+    }
     /// Generated PCM diagnostics; source gain refers to the last submitted source span.
     pub fn diagnostics(&self) -> crate::dsp::effects::DspDiagnostics {
         self.post.diagnostics()

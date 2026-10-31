@@ -160,6 +160,23 @@ impl PlaybackProfile {
             || self.effects.active()
             || (self.normalize != Normalization::Off && self.render.target_lufs != TARGET_LUFS)
     }
+    /// Admit live filter changes only when source controls, I/O and protection stay fixed.
+    /// None means an explicit reopen is needed; applications must retain that distinction.
+    pub fn live_filters(&self, next: &Self, rate: u32) -> Result<Option<effects::Profile>, String> {
+        next.validate()?;
+        if self.legacy != next.legacy
+            || self.normalize != next.normalize
+            || self.preamp != next.preamp
+            || self.bass != next.bass
+            || self.treble != next.treble
+            || self.render != next.render
+            || self.effects.ceiling_db != next.effects.ceiling_db
+        {
+            return Ok(None);
+        }
+        next.effects.filter_bound(rate).map_err(|e| e.to_string())?;
+        Ok(Some(next.effects.clone()))
+    }
     /// Original-bit routes reject every requested PCM operation before opening a device.
     pub fn require_original_bits(&self) -> Result<(), String> {
         self.validate()?;
