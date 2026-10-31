@@ -154,9 +154,11 @@ impl PlaybackProfile {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
-    /// Modern profiles always use the common final output stage; legacy settings opt in by effects.
+    /// Modern profiles use the final stage; legacy I/O scheduling never changes gain ownership.
     pub fn requires_post(&self) -> bool {
-        !self.legacy || self.effects.active() || self.render != Default::default()
+        !self.legacy
+            || self.effects.active()
+            || (self.normalize != Normalization::Off && self.render.target_lufs != TARGET_LUFS)
     }
     /// Original-bit routes reject every requested PCM operation before opening a device.
     pub fn require_original_bits(&self) -> Result<(), String> {

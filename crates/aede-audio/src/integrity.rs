@@ -124,6 +124,18 @@ pub fn transport_json(
     status: Verdict,
     expected: Option<&str>,
 ) -> serde_json::Value {
+    let supplied = expected.is_some();
+    let expected = expected.and_then(|v| sha256::reference(v).ok());
+    let status = if supplied && expected.is_none()
+        || status == Verdict::Verified
+            && !expected
+                .as_ref()
+                .is_some_and(|v| digest.compare(digest.epoch(), digest.frames(), v).is_ok())
+    {
+        Verdict::Failed
+    } else {
+        status
+    };
     serde_json::json!({"scope":"received_f32le_before_client_dsp","algorithm":"sha256","status":status.as_str(),"epoch":digest.epoch(),"frames":digest.frames(),"actual":digest.digest(),"expected":expected})
 }
 

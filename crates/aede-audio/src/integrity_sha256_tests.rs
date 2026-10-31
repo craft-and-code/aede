@@ -62,3 +62,33 @@ fn a_source_changed_during_an_explicit_audit_cannot_be_certified() {
     assert!(result.is_err());
     std::fs::remove_file(path).unwrap();
 }
+
+#[cfg(feature = "profiles-json")]
+#[test]
+fn malformed_peer_references_keep_failed_evidence_renderable() {
+    let digest = TransportDigest::new(1, 8).unwrap();
+    let report = crate::integrity::transport_json(&digest, Verdict::Failed, Some("not a SHA-256"));
+    assert_eq!(report["status"], "failed");
+    assert!(report["expected"].is_null());
+}
+
+#[cfg(feature = "profiles-json")]
+#[test]
+fn transport_presentation_cannot_certify_a_missing_or_mismatching_reference() {
+    let digest = TransportDigest::new(1, 8).unwrap();
+    for reference in [
+        None,
+        Some("malformed"),
+        Some("0000000000000000000000000000000000000000000000000000000000000000"),
+    ] {
+        assert_eq!(
+            crate::integrity::transport_json(&digest, Verdict::Verified, reference)["status"],
+            "failed"
+        );
+    }
+    let reference = digest.digest();
+    assert_eq!(
+        crate::integrity::transport_json(&digest, Verdict::Verified, Some(&reference))["status"],
+        "verified"
+    );
+}

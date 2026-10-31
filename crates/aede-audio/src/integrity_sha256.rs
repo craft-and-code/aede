@@ -49,7 +49,7 @@ impl TransportDigest {
         Ok(())
     }
 }
-fn reference(value: &str) -> Result<String, String> {
+pub(super) fn reference(value: &str) -> Result<String, String> {
     if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("SHA-256 reference must contain 64 hexadecimal digits.".into());
     }

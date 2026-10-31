@@ -144,3 +144,57 @@ fn diagnostics_report_applied_local_source_gain_and_post_volume_input() {
     assert!(d.measured_peak);
     assert!((d.input_peak[0] - 0.25 * 0.5 * 10_f32.powf(-6. / 20.)).abs() < 1e-7);
 }
+
+#[test]
+fn scheduling_settings_do_not_change_legacy_source_gain_or_pcm() {
+    let base = PlaybackProfile {
+        normalize: super::super::Normalization::Off,
+        preamp: 6.,
+        ..Default::default()
+    };
+    let render = |profile: PlaybackProfile| {
+        let mut s =
+            PlaybackSession::new(PcmFormat::new(48000, 2).unwrap(), 48000, profile, 0.5).unwrap();
+        s.begin_track(
+            1,
+            SourceGain::Unprocessed {
+                gain_db: 0.,
+                peak: Some(0.8),
+            },
+        )
+        .unwrap();
+        let mut out = s
+            .push_source(&[0.2, -0.2, 0.8, -0.8], 0.5)
+            .unwrap()
+            .samples
+            .to_vec();
+        out.extend(s.end_track(0.5).unwrap().samples);
+        out.extend(s.finish(0.5).unwrap().samples);
+        out
+    };
+    let expected = render(base.clone());
+    assert!(expected[0] > 0.19);
+    for settings in [
+        super::super::RenderSettings {
+            buffer_ms: 2000,
+            ..Default::default()
+        },
+        super::super::RenderSettings {
+            output_rate: Some(48000),
+            quality: crate::dsp::ResamplingQuality::High,
+            ..Default::default()
+        },
+        super::super::RenderSettings {
+            target_lufs: -23.,
+            ..Default::default()
+        },
+    ] {
+        let mut p = base.clone();
+        p.render = settings;
+        assert_eq!(
+            render(p),
+            expected,
+            "scheduling and inactive targets must not enable extra attenuation"
+        );
+    }
+}

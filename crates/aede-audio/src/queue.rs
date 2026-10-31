@@ -71,6 +71,7 @@ pub struct PcmProducer<T: QueueSample = f32> {
 
 /// The audio callback's sole reader of complete interleaved PCM frames.
 pub struct PcmConsumer<T: QueueSample = f32> {
+    capacity_frames: usize,
     ring: Consumer<T>,
     channels: usize,
     counters: Arc<Counters>,
@@ -128,6 +129,7 @@ pub fn pcm_queue<T: QueueSample>(
             counters: Arc::clone(&counters),
         },
         PcmConsumer {
+            capacity_frames,
             ring: consumer,
             channels,
             counters,
@@ -269,8 +271,8 @@ impl PcmProducer<f32> {
 impl<S: QueueSample> PcmConsumer<S> {
     /// Configure startup/recovery reserve before the device callback takes ownership.
     pub fn with_reserve_frames(mut self, frames: usize) -> Result<Self, &'static str> {
-        if frames == 0 {
-            return Err("PCM reserve must contain frames");
+        if frames == 0 || frames > self.capacity_frames {
+            return Err("PCM reserve must fit the queue capacity");
         }
         self.gate = Some(crate::buffering::BufferGate::new(frames));
         Ok(self)

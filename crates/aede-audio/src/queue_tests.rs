@@ -703,3 +703,9 @@ fn configurable_reserve_waits_at_start_and_recovers_without_consuming_silence() 
     assert_eq!(reader.consumed_frames(), 5);
     assert_eq!(writer.snapshot().underrun_frames, 4);
 }
+
+#[test]
+fn a_reserve_larger_than_the_queue_is_refused_instead_of_waiting_forever() {
+    let (_writer, reader) = pcm_queue::<f32>(2, 8, false).unwrap();
+    assert!(reader.with_reserve_frames(9).is_err());
+}
