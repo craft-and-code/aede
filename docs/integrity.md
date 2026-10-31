@@ -131,3 +131,7 @@ Single-stream PCM format frames advertise `pcm_integrity: "sha256"`; EOF carries
 [`aede integrity`](cli/integrity.md) performs a separate explicit whole-file SHA-256 comparison, with optional `ring` already approved and shared via `integrity-sha256`. Minimal builds can omit it. A first observation without a known reference does not certify the original rip.
 
 Local PCM cache admission expires older derived metrics when native source checks become stricter. The MD5-verifying admission revision invalidates earlier local track/programme loudness and other PCM-derived cache entries without erasing attributed imported reports. Retained acoustic measurements are not source-integrity evidence; playback still performs its own scoped source checks.
+
+## Integer playback transport
+
+The explicit authenticated `s32le_v1` route uses the shared SDK’s `integer_sha256_v1`: canonical typed source/stream identity, ordered original-depth i32le PCM and terminal source range. Bounded frame headers also reject stream/epoch/order/precision mismatches. ACK-window reframing preserves the digest domain. Complete EOF comparison verifies received PCM only; a failed or abandoned prefix stays unverified. It does not prove device consumption, physical output or an original rip’s authenticity. FLAC source MD5 remains separate and WAV receives no fabricated source checksum. See the [integer route](design/integer-pcm-route.md).

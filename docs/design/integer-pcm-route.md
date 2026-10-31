@@ -1,12 +1,12 @@
 # Shared integer PCM route
 
-Status: shared integer reader and 32-bit source/packing admission implemented; integer transport, shared exact sessions/native output and physical qualification remain proposed. This plan extends the [existing exact playback contract](bit-perfect.md) and its [capture acceptance protocol](../coding/bit-perfect-acceptance.md). It does not replace the DSP route or the separate original-DSD/DoP route.
+Status: shared integer reader and 32-bit source/packing admission implemented; the authenticated integer transport and shared SDK codec are implemented in source. Shared exact sessions/native output and physical qualification remain proposed. This plan extends the [existing exact playback contract](bit-perfect.md) and its [capture acceptance protocol](../coding/bit-perfect-acceptance.md). It does not replace the DSP route or the separate original-DSD/DoP route.
 
 ## What must be preserved
 
 The guarantee concerns the ordered, decoded integer sample values, their valid precision, channel association and source clock. FLAC file bytes and WAV packing need not match: lossless decoding and an invertible container adaptation are expected. No normalization, preamp, software volume, EQ, convolution, crossfeed, limiter, dither, resampling, downmix, overlap or control ramp may alter programme samples.
 
-The current Aède-to-Phémios music stream is f32le. Its SHA-256 proves the transferred payload, not preservation before conversion or after the receiving client. Binary32 has 24 significant binary digits; it cannot represent every 32-bit integer. The new route keeps source-depth integers in i32 containers through decoding, transport and queues. Any final representation adapter must be independently proven exact. A wider output container alone is not evidence of wider effective precision.
+The clients’ currently selected music route remains f32le; the new integer route is explicit and independently negotiated. Its SHA-256 proves the transferred payload, not preservation before conversion or after the receiving client. Binary32 has 24 significant binary digits; it cannot represent every 32-bit integer. The new route keeps source-depth integers in i32 containers through decoding, transport and queues. Any final representation adapter must be independently proven exact. A wider output container alone is not evidence of wider effective precision.
 
 Source integrity, transport identity, admitted output properties and physical capture are separate evidence. A successful hash must never promote an unknown device route to a physical guarantee. Digital capture can qualify a stated measurement point; it cannot establish that an analogue output has unchanged “bits”.
 
@@ -22,7 +22,7 @@ Source integrity, transport identity, admitted output properties and physical ca
 | Device backends | Strict CLI direct ALSA candidate; dedicated DoP CoreAudio/WASAPI/ALSA lifecycle | Reuse appropriate owned-device lifecycle code; separately qualify PCM representations and runtime observations |
 | Consumers | Thin CLI, Phémios mixer/device adapter and FlacCompagnon preview adapter | Select the same exact session; leave the mixer and DSP path outside the strict route |
 
-The i32 output representation supported today does not establish support for original 32-bit sources. Preserve all existing 16/24-bit tests and public re-exports while extracting reusable modules. Core catalogue/history rules, authentication, Tauri and UI dependencies stay outside aede-audio. No new dependency or unsafe boundary is pre-approved by this plan.
+The i32 output representation alone does not establish effective 32-bit device precision. Preserve all existing 16/24-bit tests and public re-exports while extracting reusable modules. Core catalogue/history rules, authentication, Tauri and UI dependencies stay outside aede-audio. No new dependency or unsafe boundary is pre-approved by this plan.
 
 ## Delivery sequence
 
@@ -42,11 +42,19 @@ Acceptance: direct integer oracles and reference-encoded files agree through dec
 
 ### 3. Add an explicit integer transport extension
 
-Use the existing authenticated native playback connection with a negotiated, versioned integer capability. A proposed initial payload is little-endian source-depth signed i32, right-justified, with explicit valid bits; this is distinct from normalized full-width device packing. Keep wire parsing, frame validation and hashing in the shared SDK.
+Use the existing authenticated native playback connection with a negotiated, versioned integer capability. The implemented payload is little-endian source-depth signed i32, right-justified, with explicit valid bits; this is distinct from normalized full-width device packing. Keep wire parsing, frame validation and hashing in the shared SDK.
 
 Bind stream identity, source format/layout, epoch, first source frame and ordered complete payload coverage in one deterministic typed digest domain. Reject changed sample counts, channel maps, valid precision, stale epochs and data after terminal EOF. Source digest and wire digest retain their different byte domains. ACK/history still count actual accepted/consumed source frames, not received/preloaded bytes.
 
 Acceptance: server-to-client fixtures catch a changed low bit, reordering, duplication, missing frames/tail, swapped channels, malformed metadata, wrong epoch and missing/mismatching final digest. An older engine refuses the requested strict route explicitly; there is no automatic f32 fallback.
+
+Implemented wire contract (`integer_pcm_transport_v1` capability): `aede_audio::integer_transport::start_request` explicitly requests `pcm_encoding: "s32le_v1"` and normalization off on the existing authenticated playback WebSocket. A single FLAC/native PCM WAV source stays at its original rate/layout/precision. Queue edits, saved profiles, DSP, conversion/ALAC assumptions and original-DSD options conflict with this request and are refused. An interactive seek retires its epoch, requires the existing reset acknowledgement and establishes a new descriptor/range. It does not certify the discarded prefix.
+
+The nested `format.integer_pcm` descriptor contains version, a fresh 128-bit stream identity, track, epoch, first source frame, sample rate, channels, valid bits and channel mask. Each binary message is at most 32,768 bytes: 48-byte header (`APCI`, version 1 and zero padding; 16-byte stream identity; u64 epoch; u64 first source frame; u32 frame count; reserved zero u32), then interleaved signed i32 little-endian values. All integers in the header are little-endian. Source values remain right-justified, with no normalization or full-width device scaling. The SDK validates identity, contiguous sequence, complete frames, precision and bounds before returning samples.
+
+`integer_sha256_v1` binds canonical typed descriptor bytes, ordered PCM payload and a typed terminal frame count/source-end range. Packetization is deliberately excluded: the SDK safely reframes a partial ACK/lease window while preserving samples and final digest. The normal `eof` envelope carries the version/epoch/frame count/source-end/SHA-256 footer in `integer_pcm`. A failed or missing terminal comparison cannot certify a prefix; encoder and receiver failures latch. This proves complete received PCM for the selected transfer, independently of device consumption or the decoder’s separate source digest. FLAC source evidence reuses the original-integer reader; WAV has no invented embedded digest.
+
+Software coverage includes signed 32-bit endpoints/low bits, precision and metadata mismatches, inter-transfer replay, corruption, order/missing/duplicate frames, stale epochs, partial windows and terminal failure. Authenticated loopback fixtures exercise real FLAC/WAV 32-bit transfer, source-frame ACK/history and interactive seek/reset. Source-only checks include the receive-only SDK feature without decoder/device features. No native App route or physical output is thereby qualified.
 
 ### 4. Route all three consumers through the same exact player
 
