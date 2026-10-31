@@ -40,6 +40,19 @@ impl PostProcessor {
             controls: None,
         })
     }
+    /// Select the complete shared final stage, including a modern neutral profile.
+    pub fn for_profile(
+        rate: u32,
+        profile: &super::PlaybackProfile,
+        volume: f32,
+    ) -> Result<Option<Self>, String> {
+        profile.validate()?;
+        if profile.requires_post() {
+            Self::new(rate, profile.effects.clone(), volume).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
     /// Captured output configuration, without permitting mutation of a running pipeline.
     pub fn profile(&self) -> &Profile {
         &self.profile

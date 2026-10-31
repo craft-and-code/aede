@@ -194,6 +194,7 @@ impl std::error::Error for DecodeError {}
 /// Packet-at-a-time PCM reader. DSD uses the wideband measurement profile;
 /// device callers should use [`Self::open_for_playback`] for ultrasonic filtering.
 pub struct PcmStreamDecoder {
+    progress: integrity::Progress,
     source: StreamSource,
     /// Derived PCM frames per second (not the original DSD bit clock).
     pub sample_rate: u32,
@@ -272,6 +273,7 @@ impl PcmStreamDecoder {
         let dsd = crate::dsd::Decoder::from_source(source, profile)
             .map_err(|e| DecodeError(e.to_string()))?;
         Ok(Self {
+            progress: Default::default(),
             sample_rate: dsd.sample_rate(),
             channels: dsd.info().channels,
             channel_mask: Some(dsd.info().channel_mask),
@@ -310,6 +312,7 @@ impl PcmStreamDecoder {
         let dsd = crate::dsd::Decoder::from_source_with_rate(source, profile, rate)
             .map_err(|e| DecodeError(e.to_string()))?;
         Ok(Self {
+            progress: Default::default(),
             sample_rate: dsd.sample_rate(),
             channels: dsd.info().channels,
             channel_mask: Some(dsd.info().channel_mask),
@@ -356,6 +359,7 @@ impl PcmStreamDecoder {
                 .map_err(|e| DecodeError(e.to_string()))?;
             let info = dsd.info();
             return Ok(Self {
+                progress: Default::default(),
                 sample_rate: dsd.sample_rate(),
                 channels: info.channels,
                 channel_mask: Some(info.channel_mask),
@@ -392,6 +396,7 @@ impl PcmStreamDecoder {
             crate::native::Probe::Native(native) => {
                 let info = native.info();
                 return Ok(Self {
+                    progress: Default::default(),
                     sample_rate: info.sample_rate,
                     channels: info.channels,
                     channel_mask: info.channel_mask,
@@ -402,6 +407,7 @@ impl PcmStreamDecoder {
         };
         if let Some(chain) = vorbis::Chain::open(&file)? {
             return Ok(Self {
+                progress: Default::default(),
                 sample_rate: chain.sample_rate(),
                 channels: chain.channels(),
                 channel_mask: Some(chain.mask()),
@@ -412,6 +418,7 @@ impl PcmStreamDecoder {
             .map_err(|e| DecodeError(e.to_string()))?;
         let pcm = SymphoniaDecoder::from_file_with_options(path, file, options)?;
         Ok(Self {
+            progress: Default::default(),
             sample_rate: pcm.sample_rate,
             channels: pcm.channels,
             channel_mask: pcm.channel_mask,
@@ -427,20 +434,45 @@ impl PcmStreamDecoder {
         &mut self,
         mut current: impl FnMut() -> Result<(), DecodeError>,
     ) -> Result<Option<Vec<f32>>, DecodeError> {
-        match &mut self.source {
-            StreamSource::Vorbis(chain) => chain.next(current),
+        let interrupted = std::cell::Cell::new(false);
+        let mut admitted = || {
+            let result = current();
+            if result.is_err() {
+                interrupted.set(true);
+            }
+            result
+        };
+        let result = match &mut self.source {
+            StreamSource::Vorbis(chain) => chain.next(&mut admitted),
             StreamSource::Pcm(pcm) => {
-                let result = pcm.next_chunk_admitted(current);
+                let result = pcm.next_chunk_admitted(&mut admitted);
                 if pcm.strict_codec.is_some() && result.is_err() {
                     pcm.failed = true;
                 }
                 result
             }
             StreamSource::Dsd(dsd) => dsd
-                .next_chunk(|| current().map_err(|e| crate::dsd::DsdError(e.0)))
+                .next_chunk(|| admitted().map_err(|e| crate::dsd::DsdError(e.0)))
                 .map_err(|e| DecodeError(e.to_string())),
-            StreamSource::Native(native) => native.next_chunk_admitted(current),
+            StreamSource::Native(native) => native.next_chunk_admitted(&mut admitted),
+        };
+        match &result {
+            Ok(Some(samples)) => {
+                self.progress.frames = self
+                    .progress
+                    .frames
+                    .saturating_add((samples.len() / self.channels) as u64)
+            }
+            Ok(None) => self.progress.completed = true,
+            Err(_) => {
+                if interrupted.get() {
+                    self.progress.interrupted = true;
+                } else {
+                    self.progress.failed = true
+                }
+            }
         }
+        result
     }
 }
 
@@ -454,6 +486,9 @@ struct SymphoniaDecoder {
     failed: bool,
     strict_codec: Option<&'static str>,
     expected_frames: Option<u64>,
+    digest_reference: Option<[u8; 16]>,
+    decoder_eof: bool,
+    digest_verdict: crate::integrity::Verdict,
     decoded_frames: u64,
     /// Source frames per second.
     pub sample_rate: u32,
@@ -513,10 +548,20 @@ impl SymphoniaDecoder {
         } else if matches!(strict_codec, Some("FLAC" | "AAC")) {
             parameters.n_frames
         } else {
+            guard::exact_pcm_frames(&parameters)
+        };
+        let digest_reference = if strict_codec == Some("FLAC") {
+            parameters
+                .extra_data
+                .as_deref()
+                .and_then(|v| v.get(18..34))
+                .and_then(|v| <[u8; 16]>::try_from(v).ok())
+                .filter(|v| *v != [0; 16])
+        } else {
             None
         };
         let decoder = catch_unwind(AssertUnwindSafe(|| {
-            make_decoder(&parameters, &DecoderOptions::default())
+            make_decoder(&parameters, &DecoderOptions { verify: true })
         }))
         .map_err(|_| DecodeError("audio decoder construction panicked".into()))?
         .map_err(|e| DecodeError(format!("no decoder: {e}")))?;
@@ -528,6 +573,9 @@ impl SymphoniaDecoder {
             capacity: 0,
             failed: false,
             strict_codec,
+            digest_reference,
+            decoder_eof: false,
+            digest_verdict: crate::integrity::Verdict::Pending,
             expected_frames,
             decoded_frames: 0,
             sample_rate,
@@ -561,10 +609,18 @@ impl SymphoniaDecoder {
                 Ok(packet) => packet,
                 Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                     current()?;
+                    self.decoder_eof = true;
                     let verification = self.decoder.finalize().verify_ok;
                     if self.strict_codec == Some("Opus") && verification != Some(true) {
                         self.failed = true;
                         return Err(DecodeError("incomplete Opus stream".into()));
+                    }
+                    if self.digest_reference.is_some() {
+                        self.digest_verdict = match verification {
+                            Some(true) => crate::integrity::Verdict::Verified,
+                            Some(false) => crate::integrity::Verdict::Failed,
+                            None => crate::integrity::Verdict::Unsupported,
+                        };
                     }
                     if verification == Some(false) {
                         self.failed = true;
@@ -639,7 +695,7 @@ impl SymphoniaDecoder {
                     if self.strict_codec.is_some() && samples.is_empty() {
                         continue;
                     }
-                    if self.strict_codec.is_some() {
+                    if self.strict_codec.is_some() || self.expected_frames.is_some() {
                         self.decoded_frames = self
                             .decoded_frames
                             .checked_add((samples.len() / self.channels) as u64)
@@ -693,3 +749,6 @@ pub mod impulse;
 #[cfg(test)]
 #[path = "ogg_flac_tests.rs"]
 mod ogg_flac_tests;
+
+#[path = "decode_integrity.rs"]
+mod integrity;

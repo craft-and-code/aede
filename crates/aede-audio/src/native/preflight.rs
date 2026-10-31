@@ -13,7 +13,8 @@ fn word(b: &[u8], at: usize) -> Result<u32> {
             .map_err(|_| Error("invalid codec word".into()))?,
     ))
 }
-pub(super) fn wavpack(file: &mut File) -> Result<()> {
+pub(super) fn wavpack(file: &mut File) -> Result<super::wavpack_metadata::DigestMetadata> {
+    let mut integrity = super::wavpack_metadata::DigestMetadata::default();
     let length = file.metadata()?.len();
     let mut at = 0u64;
     let mut frames = 0u64;
@@ -52,6 +53,7 @@ pub(super) fn wavpack(file: &mut File) -> Result<()> {
             end,
             (count > 0).then_some(flags),
             stream_clock,
+            &mut integrity,
         )?;
         if count > 0 {
             let rate = stream_clock.ok_or_else(|| Error("missing WavPack audio clock".into()))?;
@@ -118,7 +120,7 @@ pub(super) fn wavpack(file: &mut File) -> Result<()> {
         return Err(Error("incomplete WavPack channel group".into()));
     }
     file.seek(SeekFrom::Start(0))?;
-    Ok(())
+    Ok(integrity)
 }
 fn varint(file: &mut File) -> Result<u64> {
     let mut n = 0u64;

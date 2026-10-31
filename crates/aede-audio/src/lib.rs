@@ -9,6 +9,8 @@
 pub use aede_dsp as dsp;
 #[cfg(feature = "queue")]
 pub mod alsa_hw;
+#[cfg(feature = "queue")]
+mod buffering;
 #[cfg(feature = "decode")]
 pub mod decode;
 #[cfg(feature = "decode")]
@@ -17,6 +19,7 @@ pub mod dop;
 pub mod dsd;
 #[cfg(feature = "dsp")]
 pub mod format;
+pub mod integrity;
 #[cfg(feature = "decode")]
 pub mod native;
 #[cfg(feature = "decode")]
@@ -29,6 +32,8 @@ pub mod queue;
 pub mod transport;
 #[cfg(feature = "queue")]
 pub use rtrb as ring;
+#[cfg(feature = "device-events")]
+pub mod device_events;
 #[cfg(feature = "output")]
 pub mod output;
 

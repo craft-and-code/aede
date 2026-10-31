@@ -331,6 +331,19 @@ impl FileDecoder {
     /// DSP and becomes conclusive only at EOF. Stopping early leaves it pending.
     /// Progressive seeking also decodes the discarded prefix and therefore
     /// still permits whole-source verification when the remainder reaches EOF.
+    /// Scoped source evidence from the decoder actually used, without a second read.
+    pub fn integrity(&self) -> Option<aede_audio::integrity::SourceReport> {
+        let mut report = match &self.inner {
+            Source::Flac(source) => source.integrity(),
+            Source::Native(source) => source.integrity(),
+            Source::Ffmpeg(_) => return None,
+        };
+        if self.image_source.is_some() {
+            report.scope = "image_selection";
+        }
+        Some(report)
+    }
+    /// Current original-integer FLAC digest status for this decoder visit.
     pub fn flac_md5_status(&self) -> Option<FlacMd5Status> {
         match &self.inner {
             Source::Flac(native) => Some(native.md5_status()),

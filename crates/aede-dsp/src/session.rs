@@ -141,11 +141,20 @@ impl PcmSession {
         output_rate: u32,
         tone: ToneControls,
     ) -> Result<Self, SessionError> {
+        Self::with_quality(input, output_rate, tone, crate::ResamplingQuality::Standard)
+    }
+    /// Prepare source conversion using a captured shared quality profile.
+    pub fn with_quality(
+        input: PcmFormat,
+        output_rate: u32,
+        tone: ToneControls,
+        quality: crate::ResamplingQuality,
+    ) -> Result<Self, SessionError> {
         let output = PcmFormat::with_layout(output_rate, input.layout())?;
         let converter = if input.sample_rate() == output_rate {
             None
         } else {
-            Some(RateConverter::new(input, output_rate)?)
+            Some(RateConverter::with_quality(input, output_rate, quality)?)
         };
         let mut dsp = Dsp::new(output);
         dsp.set_tone(tone)?;
@@ -179,6 +188,17 @@ impl PcmSession {
         Ok(session)
     }
 
+    /// Quality-selected conversion whose final guard belongs to the post-output processor.
+    pub fn unclipped_with_quality(
+        input: PcmFormat,
+        output_rate: u32,
+        tone: ToneControls,
+        quality: crate::ResamplingQuality,
+    ) -> Result<Self, SessionError> {
+        let mut session = Self::with_quality(input, output_rate, tone, quality)?;
+        session.guard = false;
+        Ok(session)
+    }
     /// Source PCM format after any downmix and before rate conversion.
     pub fn input_format(&self) -> PcmFormat {
         self.input

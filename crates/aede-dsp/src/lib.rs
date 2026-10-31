@@ -27,7 +27,9 @@ mod peak_tail;
 #[cfg(feature = "loudness")]
 pub use meter::{OutputMeter, OutputMeterError, OutputSnapshot};
 mod rate;
+mod rate_quality;
 pub use rate::{RateConverter, RateError};
+pub use rate_quality::ResamplingQuality;
 pub mod equalizer;
 mod tone;
 pub use tone::ToneControls;

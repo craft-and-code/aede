@@ -6,16 +6,35 @@ use std::{
     io::{Read, Seek, SeekFrom},
 };
 
+#[derive(Clone, Debug)]
+pub(super) struct DigestMetadata {
+    pub expected: Option<[u8; 16]>,
+    pub alternate: bool,
+    pub canonical_integer: bool,
+}
+impl Default for DigestMetadata {
+    fn default() -> Self {
+        Self {
+            expected: None,
+            alternate: false,
+            canonical_integer: true,
+        }
+    }
+}
 pub(super) fn sample_rate(
     file: &mut File,
     end: u64,
     flags: Option<u32>,
     previous: Option<u32>,
+    integrity: &mut DigestMetadata,
 ) -> Result<Option<u32>> {
     const RATES: [u32; 15] = [
         6000, 8000, 9600, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200,
         96000, 192000,
     ];
+    if let Some(flags) = flags {
+        integrity.canonical_integer &= flags & 0x80 == 0 && (flags >> 13) & 31 == 0;
+    }
     let header = flags.and_then(|flags| RATES.get(((flags >> 23) & 15) as usize).copied());
     let mut custom = None;
     let mut at = file.stream_position()?;
@@ -47,6 +66,22 @@ pub(super) fn sample_rate(
         let length = stored
             .checked_sub(u64::from(field[0] & 0x40 != 0))
             .ok_or_else(|| Error("invalid WavPack odd metadata length".into()))?;
+        if matches!(field[0] & 0x3f, 0x26 | 0x29) {
+            if length != 16 {
+                return Err(Error("Invalid WavPack MD5 metadata size".into()));
+            }
+            let mut digest = [0; 16];
+            file.read_exact(&mut digest)?;
+            if field[0] & 0x3f == 0x29 {
+                integrity.alternate = true;
+            } else if integrity
+                .expected
+                .replace(digest)
+                .is_some_and(|old| old != digest)
+            {
+                return Err(Error("Conflicting WavPack MD5 references".into()));
+            }
+        }
         if field[0] & 0x3f == 0x27 {
             if !matches!(length, 3 | 4) {
                 return Err(Error("invalid WavPack sample-rate metadata length".into()));

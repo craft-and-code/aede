@@ -351,15 +351,25 @@ mod native {
             format: PcmStreamFormat,
             request: NativeRequest,
             ramp_ms: u32,
+            render: aede_audio::playback::RenderSettings,
         ) -> Result<Self, String> {
+            render.validate()?;
             let (device, supported, format, device_id) = matching_output(format, &request)?;
             let sample_format = supported.sample_format();
             let config: StreamConfig = supported.into();
-            let capacity_frames =
-                (u64::from(format.sample_rate()) * QUEUE_MILLISECONDS).div_ceil(1000) as usize;
-            let (producer, mut pending) =
+            if render
+                .output_rate
+                .is_some_and(|r| r != format.sample_rate())
+            {
+                return Err("Requested output clock is unavailable.".into());
+            }
+            let capacity_frames = render.buffer_frames(format.sample_rate())?;
+            let (producer, pending) =
                 pcm_queue(usize::from(format.channels()), capacity_frames, false)
                     .map_err(|error| format!("cannot prepare audio queue: {error}"))?;
+            let mut pending = pending
+                .with_reserve_frames(render.prefill_frames(format.sample_rate())?)
+                .map_err(str::to_owned)?;
             let status = Arc::new(DeviceStatus::default());
             let status_callback = Arc::clone(&status);
             let quantized_samples = Arc::new(AtomicU64::new(0));
@@ -877,6 +887,7 @@ pub(super) struct NativeSelection {
     pub(super) ramp_ms: Option<u32>,
     pub(super) strict: bool,
     pub(super) without_effects: bool,
+    pub(super) render: Box<aede_audio::playback::RenderSettings>,
 }
 
 impl NativeSelection {
@@ -937,7 +948,8 @@ impl LocalOutput {
         choice: BackendChoice,
         selection: NativeSelection,
     ) -> Result<Self, Box<dyn Error>> {
-        let named_or_strict = selection.device.is_some() || selection.strict;
+        let named_or_strict =
+            selection.device.is_some() || selection.strict || selection.render.requires_native();
         if named_or_strict && matches!(choice, BackendChoice::Ffplay) {
             return Err("named or strict native output cannot use ffplay fallback".into());
         }
@@ -1211,6 +1223,9 @@ impl LocalOutput {
             }
             Err(error) => return Err(error.into()),
         };
+        if selection.render.requires_native() && matches!(choice, BackendChoice::Ffplay) {
+            return Err("Selected clock/reserve requires native output.".into());
+        }
         if selection.ramp_ms.is_some() && matches!(choice, BackendChoice::Ffplay) {
             return Err("--ramp-ms requires native PCM output; ffplay cannot honor it".into());
         }
@@ -1284,6 +1299,7 @@ impl LocalOutput {
                 format,
                 selection.request()?,
                 selection.ramp_ms.unwrap_or(5),
+                *selection.render,
             ) {
                 Ok(output) => {
                     let selected = output.format();

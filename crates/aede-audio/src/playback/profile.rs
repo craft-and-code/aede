@@ -56,6 +56,7 @@ impl std::str::FromStr for Normalization {
 pub struct PlaybackProfile {
     /// Retain pre-profile clipping/volume order when reading legacy unversioned settings.
     pub legacy: bool,
+    pub render: super::RenderSettings,
     /// Optional post-mix filters and protection.
     pub effects: effects::Profile,
     /// Source normalization scope; gain resolution stays with the source owner.
@@ -73,6 +74,7 @@ impl Default for PlaybackProfile {
     fn default() -> Self {
         Self {
             legacy: true,
+            render: Default::default(),
             effects: effects::Profile::default(),
             normalize: Normalization::Album,
             bass: 0.,
@@ -119,6 +121,7 @@ impl PlaybackProfile {
     }
     /// Validate finite controls before preparing any decoder, worker or device.
     pub fn validate(&self) -> Result<(), String> {
+        self.render.validate()?;
         for value in [self.bass, self.treble] {
             if !value.is_finite() || !(-12. ..=12.).contains(&value) {
                 return Err("Invalid DSP gain.".into());
@@ -153,7 +156,7 @@ impl PlaybackProfile {
     }
     /// Modern profiles always use the common final output stage; legacy settings opt in by effects.
     pub fn requires_post(&self) -> bool {
-        !self.legacy || self.effects.active()
+        !self.legacy || self.effects.active() || self.render != Default::default()
     }
     /// Original-bit routes reject every requested PCM operation before opening a device.
     pub fn require_original_bits(&self) -> Result<(), String> {
@@ -163,6 +166,7 @@ impl PlaybackProfile {
             || self.treble != 0.
             || self.preamp != 0.
             || self.effects.active()
+            || self.render != Default::default()
         {
             return Err("PCM DSP profiles are unavailable with original-bit output.".into());
         }
@@ -213,9 +217,54 @@ impl PlaybackProfile {
             ),
         };
         Ok(SourceGain::Unprocessed {
-            gain_db: lufs.map_or(0., |v| TARGET_LUFS - v),
+            gain_db: lufs.map_or(0., |v| self.render.target_lufs - v),
             peak: levels.peak,
         })
+    }
+    /// Adjust a gain resolved at an explicitly known reference, before any source processing.
+    pub fn reference_gain(
+        &self,
+        gain_db: Option<f32>,
+        peak: Option<f32>,
+        reference_lufs: f64,
+    ) -> Result<SourceGain, String> {
+        self.validate()?;
+        let Some(gain_db) = gain_db else {
+            return Ok(SourceGain::Unprocessed { gain_db: 0., peak });
+        };
+        if !reference_lufs.is_finite()
+            || !(-100. ..=0.).contains(&reference_lufs)
+            || !gain_db.is_finite()
+        {
+            return Err("Invalid normalization reference.".into());
+        }
+        Ok(SourceGain::Unprocessed {
+            gain_db: gain_db
+                + if self.normalize == Normalization::Off {
+                    0.
+                } else {
+                    (f64::from(self.render.target_lufs) - reference_lufs) as f32
+                },
+            peak,
+        })
+    }
+    /// Confirm the requested source reference; never undo unknown headroom caps.
+    pub fn received_gain(
+        &self,
+        peak: Option<f32>,
+        reference_lufs: Option<f64>,
+    ) -> Result<SourceGain, String> {
+        self.validate()?;
+        if reference_lufs.is_some_and(|v| !v.is_finite() || !(-100. ..=0.).contains(&v)) {
+            return Err("Invalid normalization reference.".into());
+        }
+        if self.normalize == Normalization::Off
+            || self.render.target_lufs == TARGET_LUFS && reference_lufs.is_none()
+            || reference_lufs.is_some_and(|v| v as f32 == self.render.target_lufs)
+        {
+            return Ok(SourceGain::AlreadyApplied { peak });
+        }
+        Err("The source engine does not confirm the requested normalization reference.".into())
     }
     /// Resolve one source stage without applying server normalization twice.
     pub fn prepare(&self, rate: u32, source: SourceGain) -> Result<PreparedControls, String> {

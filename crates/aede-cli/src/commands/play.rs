@@ -122,6 +122,7 @@ pub fn play(args: &Args) -> Res {
         None
     } else {
         Some(LocalOutput::new(output::NativeSelection {
+            render: Box::new(profile.as_ref().map_or_else(Default::default, |p| p.render)),
             device: args.playback_device()?.map(str::to_owned),
             ramp_ms,
             strict: policy == PlaybackPolicy::BitPerfect,

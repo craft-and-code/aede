@@ -50,13 +50,20 @@ impl PlaybackSession {
         volume: f32,
     ) -> Result<Self, String> {
         profile.validate()?;
+        if profile
+            .render
+            .output_rate
+            .is_some_and(|requested| requested != rate)
+        {
+            return Err("The requested output clock was not admitted by the device.".into());
+        }
         let stereo = PcmFormat::new(input.sample_rate(), 2).map_err(|e| e.to_string())?;
         let output = PcmFormat::new(rate, 2).map_err(|e| e.to_string())?;
         let source = (if profile.requires_post() {
-            PcmSession::unclipped
+            PcmSession::unclipped_with_quality
         } else {
-            PcmSession::new
-        })(stereo, rate, profile.tone()?)
+            PcmSession::with_quality
+        })(stereo, rate, profile.tone()?, profile.render.quality)
         .map_err(|e| e.to_string())?;
         let downmix = (input.channels() > 2)
             .then(|| StereoDownmixer::new(input.layout()).map_err(|e| e.to_string()))
@@ -82,6 +89,19 @@ impl PlaybackSession {
     /// Generated PCM diagnostics; source gain refers to the last submitted source span.
     pub fn diagnostics(&self) -> crate::dsp::effects::DspDiagnostics {
         self.post.diagnostics()
+    }
+    /// Admit a source whose gain plan was prepared at a stated reference target.
+    pub fn begin_reference_track(
+        &mut self,
+        token: usize,
+        gain_db: Option<f32>,
+        peak: Option<f32>,
+        reference: f64,
+    ) -> Result<(), String> {
+        self.begin_track(
+            token,
+            self.profile.reference_gain(gain_db, peak, reference)?,
+        )
     }
     /// Source format captured for this continuous group.
     pub fn input_format(&self) -> PcmFormat {

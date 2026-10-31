@@ -9,7 +9,6 @@ use rubato::{
 };
 
 const CHUNK_FRAMES: usize = 1024;
-const MIN_FILTER_FRAMES: usize = 256;
 
 /// Validation or numerical failures while converting one PCM stream.
 #[derive(Debug)]
@@ -72,6 +71,15 @@ impl RateConverter {
     /// Prepare FFT or sinc conversion for 1–32 channels and rates within
     /// 8–384 kHz. Equal rates should use a bypass instead of a converter.
     pub fn new(input: PcmFormat, output_rate: u32) -> Result<Self, RateError> {
+        Self::with_quality(input, output_rate, crate::ResamplingQuality::Standard)
+    }
+    /// Prepare an explicitly qualified filter budget, preserving standard-mode compatibility.
+    pub fn with_quality(
+        input: PcmFormat,
+        output_rate: u32,
+        quality: crate::ResamplingQuality,
+    ) -> Result<Self, RateError> {
+        let minimum_filter_frames = quality.filter_frames();
         let input_rate = input.sample_rate();
         let channels = usize::from(input.channels());
         if !(8_000..=384_000).contains(&input_rate)
@@ -83,7 +91,7 @@ impl RateConverter {
             return Err(RateError::InvalidFormat);
         }
         let common = gcd(input_rate, output_rate);
-        let filter_input_frames = (MIN_FILTER_FRAMES * input_rate as usize)
+        let filter_input_frames = (minimum_filter_frames * input_rate as usize)
             .div_ceil(input_rate.min(output_rate) as usize);
         let resampler: Box<dyn Resampler<f32>> = if input_rate / common > CHUNK_FRAMES as u32
             || output_rate / common > CHUNK_FRAMES as u32
@@ -96,7 +104,7 @@ impl RateConverter {
                 WindowFunction::BlackmanHarris2,
             )
             .f_cutoff(calculate_cutoff(
-                MIN_FILTER_FRAMES,
+                minimum_filter_frames,
                 WindowFunction::BlackmanHarris2,
             ));
             Box::new(

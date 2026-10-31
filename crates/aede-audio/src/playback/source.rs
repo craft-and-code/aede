@@ -29,13 +29,18 @@ fn parts(block: SessionBlock<'_>) -> Vec<Part> {
 /// Stateful stereo source processor shared by sequential and overlapping playback.
 pub struct SourceProcessor {
     rate: u32,
+    quality: crate::dsp::ResamplingQuality,
     session: Option<PcmSession>,
     unclipped: bool,
 }
 impl SourceProcessor {
     /// Select a fixed device clock without opening any device.
     pub fn new(rate: u32) -> Self {
+        Self::with_quality(rate, crate::dsp::ResamplingQuality::Standard)
+    }
+    pub fn with_quality(rate: u32, quality: crate::dsp::ResamplingQuality) -> Self {
         Self {
+            quality,
             rate,
             session: None,
             unclipped: false,
@@ -72,10 +77,10 @@ impl SourceProcessor {
         if self.session.is_none() {
             self.session = Some(
                 (if unclipped {
-                    PcmSession::unclipped
+                    PcmSession::unclipped_with_quality
                 } else {
-                    PcmSession::new
-                })(format, self.rate, tone)
+                    PcmSession::with_quality
+                })(format, self.rate, tone, self.quality)
                 .map_err(|e| e.to_string())?,
             );
             self.unclipped = unclipped;

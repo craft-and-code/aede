@@ -1,0 +1,30 @@
+{
+  "generator": "generate-md5-vectors.py",
+  "reference": "WavPack 5.9.0 -m",
+  "vectors": [
+    {
+      "file": "md5-pcm16.wv",
+      "bits": 16,
+      "channels": 2,
+      "frames": 64,
+      "pcm_md5": "beaf0a2d01f47654d7011aee232d62f7",
+      "file_sha256": "c9bb8028d065682ce0ac021ad67354dcca5c1896db7aeaae3e6b56d5e6fcf960"
+    },
+    {
+      "file": "md5-pcm24.wv",
+      "bits": 24,
+      "channels": 2,
+      "frames": 64,
+      "pcm_md5": "4546c8d4796affe020a2e58c41822415",
+      "file_sha256": "1cb4acdac8e0c754a742ddc75be959befb1f7fa444d50406fe1c5f563e447eb4"
+    },
+    {
+      "file": "md5-pcm32.wv",
+      "bits": 32,
+      "channels": 2,
+      "frames": 64,
+      "pcm_md5": "d10b3797ac61ad804b947b34eb4b673d",
+      "file_sha256": "909a681ff4cd4cf4552ec94c8eee6c8f4d396e56bda40e7d1cee92e74d9245ba"
+    }
+  ]
+}

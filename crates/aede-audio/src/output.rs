@@ -55,6 +55,8 @@ struct Signals {
     level: AtomicU32,
     error: Mutex<Option<String>>,
     diagnostics: Mutex<Option<crate::dsp::effects::DspDiagnostics>>,
+    source: Mutex<Option<crate::integrity::SourceReport>>,
+    driver_xruns: AtomicU64,
 }
 impl Default for Signals {
     fn default() -> Self {
@@ -69,6 +71,8 @@ impl Default for Signals {
             level: AtomicU32::new(0),
             error: Mutex::new(None),
             diagnostics: Mutex::new(None),
+            source: Mutex::new(None),
+            driver_xruns: AtomicU64::new(0),
         }
     }
 }
@@ -93,6 +97,7 @@ pub fn validate_position(seconds: f64) -> Result<(), String> {
 /// A local device stream and one bounded decoder worker, owned by the creating thread.
 /// Drop stops future production; no callback locks, logging, IPC or track-sized buffer.
 pub struct MinimalPlayer {
+    observer: crate::queue::QueueObserver,
     profile_identity: Option<identity::Identity>,
     _stream: cpal::Stream,
     worker: Option<std::thread::JoinHandle<()>>,
@@ -155,17 +160,12 @@ impl MinimalPlayer {
         let device = cpal::default_host()
             .default_output_device()
             .ok_or("No audio output device found.")?;
-        let default = device.default_output_config().map_err(|e| e.to_string())?;
-        let config = if (1..=2).contains(&default.channels()) {
-            default
-        } else {
-            device
-                .supported_output_configs()
-                .map_err(|e| e.to_string())?
-                .filter(|c| (1..=2).contains(&c.channels()))
-                .find_map(|c| c.try_with_sample_rate(default.sample_rate()))
-                .ok_or("No mono/stereo output configuration available.")?
-        };
+        let render = profile.as_ref().map(|(p, _)| p.render).unwrap_or_default();
+        let config = crate::device_events::pcm_configuration(
+            &device,
+            render.output_rate,
+            render.output_rate.is_some(),
+        )?;
         let rate = config.sample_rate();
         let channels = config.channels();
         if !(8_000..=384_000).contains(&rate) {
@@ -186,8 +186,12 @@ impl MinimalPlayer {
         };
         // The existing half-second Phémios budget, expressed in complete frames.
         let (producer, consumer) =
-            crate::queue::pcm_queue::<f32>(channels as usize, (rate / 2).max(1) as usize, false)
+            crate::queue::pcm_queue::<f32>(channels as usize, render.buffer_frames(rate)?, false)
                 .map_err(|e| e.to_string())?;
+        let observer = producer.observer();
+        let consumer = consumer
+            .with_reserve_frames(render.prefill_frames(rate)?)
+            .map_err(str::to_owned)?;
         current()?;
         let signals = Arc::new(Signals::default());
         signals
@@ -217,6 +221,7 @@ impl MinimalPlayer {
             })
             .map_err(|e| e.to_string())?;
         let player = Self {
+            observer,
             profile_identity,
             _stream: stream,
             worker: Some(worker),
@@ -289,6 +294,25 @@ impl MinimalPlayer {
             .diagnostics
             .lock()
             .unwrap_or_else(|p| p.into_inner())
+    }
+    /// Decoder evidence, never a claim about the device or post-DSP signal.
+    pub fn source_integrity(&self) -> Option<crate::integrity::SourceReport> {
+        self.signals
+            .source
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+    /// Control-thread queue counters without touching the real-time callback.
+    pub fn output_health(&self) -> crate::integrity::OutputHealth {
+        let p = self.observer.snapshot();
+        crate::integrity::OutputHealth {
+            sample_rate: self.rate,
+            capacity_frames: p.capacity_frames,
+            queued_frames: p.queued_frames,
+            underrun_frames: p.underrun_frames,
+            driver_xruns: self.signals.driver_xruns.load(Ordering::Acquire),
+        }
     }
     /// No UI/framework work is performed by the callback; poll on the application's control thread.
     pub fn snapshot(&self) -> Snapshot {

@@ -7,6 +7,7 @@ mod ffi;
 mod io;
 mod musepack_seek;
 mod preflight;
+mod wavpack_digest;
 mod wavpack_metadata;
 pub use crate::decode::DecodeError as Error;
 #[cfg(feature = "ape-pcm16")]
@@ -110,6 +111,7 @@ impl Decoder {
             .map_err(|_| Error("native source probe panicked".into()))?
     }
     fn probe(mut file: File, mut correction: Option<File>) -> Result<Probe> {
+        let mut digest_metadata = None;
         if !file.metadata()?.is_file() {
             return Err(Error("audio source is not a regular file".into()));
         }
@@ -117,9 +119,9 @@ impl Decoder {
         file.seek(SeekFrom::Start(0))?;
         let count = file.read(&mut magic)?;
         file.seek(SeekFrom::Start(0))?;
-        let inner = match (&magic, count) {
+        let mut inner = match (&magic, count) {
             (b"wvpk", 4) => {
-                preflight::wavpack(&mut file)?;
+                digest_metadata = Some(preflight::wavpack(&mut file)?);
                 if let Some(companion) = &mut correction {
                     preflight::wavpack(companion)?;
                 }
@@ -145,6 +147,9 @@ impl Decoder {
             Inner::C(c) => c.info,
             Inner::Ape(c) => c.info,
         };
+        if let (Inner::C(codec), Some(metadata)) = (&mut inner, digest_metadata) {
+            codec.admit_digest(metadata);
+        }
         info.validate()?;
         Ok(Probe::Native(Self {
             inner,
@@ -153,6 +158,12 @@ impl Decoder {
             failed: false,
             finished: false,
         }))
+    }
+    pub fn digest_evidence(&self) -> crate::integrity::DigestEvidence {
+        match &self.inner {
+            Inner::C(c) => c.digest(),
+            _ => crate::integrity::DigestEvidence::unsupported(),
+        }
     }
     /// Retained source properties from the same opened file.
     pub fn info(&self) -> Info {

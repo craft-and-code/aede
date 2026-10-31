@@ -116,6 +116,43 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
         }))
     }
 
+    pub fn integrity(&self) -> aede_audio::integrity::SourceReport {
+        use aede_audio::integrity::{DigestEvidence, SourceReport, Verdict};
+        let covered = self.finished || self.status == FlacMd5Status::Mismatch;
+        SourceReport {
+            codec: "FLAC",
+            scope: "audio_stream",
+            decoded_frames: self.decoded_frames,
+            completed: covered,
+            structure: if covered && self.declared_frames == Some(self.decoded_frames) {
+                Verdict::Verified
+            } else if covered && self.declared_frames.is_none() {
+                Verdict::Unsupported
+            } else if self.failure.is_some() {
+                Verdict::Failed
+            } else {
+                Verdict::Pending
+            },
+            container_checksum: if covered {
+                Verdict::Verified
+            } else if self.failure.is_some() {
+                Verdict::Partial
+            } else {
+                Verdict::Pending
+            },
+            decoded_digest: DigestEvidence {
+                algorithm: "md5",
+                verdict: match self.status {
+                    FlacMd5Status::NoSignature => Verdict::MissingReference,
+                    FlacMd5Status::Pending => Verdict::Pending,
+                    FlacMd5Status::Verified => Verdict::Verified,
+                    FlacMd5Status::Mismatch => Verdict::Failed,
+                },
+                expected: None,
+                actual: None,
+            },
+        }
+    }
     pub fn md5_status(&self) -> FlacMd5Status {
         self.status
     }

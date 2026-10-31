@@ -60,6 +60,9 @@ impl PcmFrameCount {
     }
 }
 
+pub(super) fn exact_pcm_frames(params: &CodecParameters) -> Option<u64> {
+    PcmFrameCount::from_parameters(params).map(|count| count.expected)
+}
 impl GuardedDecoder {
     pub(super) fn new(inner: Box<dyn Decoder>) -> Result<Self> {
         let params = inner.codec_params();

@@ -144,7 +144,7 @@ fn profiled_cli_keeps_shared_samples_and_exposes_tail_separately() {
     ));
     let format = PcmFormat::new(44100, 2).unwrap();
     let mut cli = Processing::profiled(format, 48000, profile.clone()).unwrap();
-    cli.begin_profile(1, -3., Some(0.1)).unwrap();
+    cli.begin_profile(1, Some(-3.), Some(0.1)).unwrap();
     let mut actual = cli
         .push_source(SourceBlock::Processed {
             samples: &input,

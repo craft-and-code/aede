@@ -9,6 +9,8 @@ rust-version.workspace = true
 
 [features]
 default = []
+# Explicit integrity audits and transport comparisons reuse the approved TLS hash implementation.
+integrity-sha256 = ["dep:ring"]
 dsp = ["dep:aede-dsp"]
 # Reuse the existing programme meter without adding device output or JSON.
 loudness = ["decode", "dsp", "aede-dsp/loudness"]
@@ -20,7 +22,8 @@ decode = ["dep:symphonia", "dep:symphonia-bundle-flac", "dep:symphonia-format-mk
 # File-handle based original PCM16 and exact APE seeking for CUE clients.
 ape-pcm16 = ["decode"]
 queue = ["dep:rtrb", "dsp"]
-output = ["decode", "queue", "dep:cpal", "dop-output"]
+device-events = ["dep:cpal"]
+output = ["decode", "queue", "device-events", "dop-output"]
 # Exclusive integer DoP on macOS/Windows; no CPAL requirement on musl.
 dop-output = ["decode", "queue", "dep:windows"]
 # Explicit ALSA support also works for custom musl builds with libasound.
@@ -34,6 +37,7 @@ windows = { version = "=0.62.2", optional = true, features = ["Win32_Foundation"
 alsa = { version = "=0.11.0", path = "../../vendor/alsa-0.11.0", optional = true }
 
 [dependencies]
+ring = { version = "=0.17.14", optional = true }
 aede-presets = { path = "../aede-presets", optional = true }
 serde_json = { version = "1", optional = true }
 aede-dsp = { path = "../aede-dsp", default-features = false, optional = true }

@@ -207,6 +207,11 @@ impl PcmTrack {
     ///
     /// Only a fully decoded source reaching EOF can be verified; another codec
     /// returns `None`. This status does not alter persisted integrity results.
+    /// Original source checks, distinct from this stream's processed PCM.
+    pub fn integrity(&self) -> Option<aede_audio::integrity::SourceReport> {
+        self.decoder.integrity()
+    }
+    /// Current original-integer FLAC digest status for this decoder visit.
     pub fn flac_md5_status(&self) -> Option<decoder::FlacMd5Status> {
         self.decoder.flac_md5_status()
     }

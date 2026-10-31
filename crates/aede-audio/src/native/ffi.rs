@@ -32,6 +32,7 @@ pub(super) struct Codec {
     floating: bool,
     precision: u32,
     raw: Vec<i32>,
+    digest: Option<Box<super::wavpack_digest::Verifier>>,
 }
 // Each handle is exclusively owned, never Sync, and closes before its Reader.
 // WavPack contexts have no shared codec state; all Musepack calls take MPC.
@@ -92,6 +93,7 @@ impl Codec {
             floating: properties.floating != 0,
             precision: properties.bits,
             raw: Vec::new(),
+            digest: None,
         };
         codec.reader.checked()?;
         codec.info.validate()?;
@@ -102,6 +104,20 @@ impl Codec {
             return Err(Error("native profile requires a known frame count".into()));
         }
         Ok(codec)
+    }
+    pub fn admit_digest(&mut self, metadata: super::wavpack_metadata::DigestMetadata) {
+        self.digest = Some(Box::new(super::wavpack_digest::Verifier::new(
+            metadata,
+            self.info.bits.is_some() && !self.floating,
+            self.precision,
+        )));
+    }
+    pub fn digest(&self) -> crate::integrity::DigestEvidence {
+        self.digest
+            .as_ref()
+            .map_or_else(crate::integrity::DigestEvidence::unsupported, |d| {
+                d.evidence()
+            })
     }
     pub fn next(&mut self, current: &mut impl FnMut() -> Result<()>) -> Result<Vec<f32>> {
         if self.info.kind == Kind::Musepack {
@@ -155,6 +171,9 @@ impl Codec {
             .and_then(|n| n.checked_mul(self.info.channels))
             .filter(|n| *n <= self.raw.len())
             .ok_or_else(|| Error("WavPack packet/CRC failed".into()))?;
+        if let Some(digest) = &mut self.digest {
+            digest.push(&self.raw[..count])?;
+        }
         let scale = 2.0f64.powi(self.precision as i32 - 1);
         Ok(self.raw[..count]
             .iter()

@@ -864,3 +864,114 @@ fn prefixed_wave_keeps_pcm_and_requires_explicit_speaker_positions() {
         assert_eq!(fs::read(source.path()).unwrap(), bytes);
     }
 }
+
+#[test]
+fn ordinary_shared_playback_rejects_a_wrong_embedded_flac_md5() {
+    let mut bytes = include_bytes!("../tests/fixtures/format-parity/stereo32.flac").to_vec();
+    assert_eq!(&bytes[..4], b"fLaC");
+    bytes[26] ^= 1;
+    let source = Wave::new(&[0., 0.], 2);
+    std::fs::write(&source.0, bytes).unwrap();
+    let mut decoder = PcmStreamDecoder::open_for_playback(&source.0).unwrap();
+    let mut failed = false;
+    loop {
+        match decoder.next_chunk() {
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(_) => {
+                failed = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        failed,
+        "a source MD5 mismatch cannot become natural completion"
+    );
+}
+
+#[test]
+fn wavpack_digest_uses_original_integer_bytes_at_all_qualified_precisions() {
+    use crate::integrity::Verdict;
+    for (name, expected) in [
+        ("md5-pcm16.wv", "beaf0a2d01f47654d7011aee232d62f7"),
+        ("md5-pcm24.wv", "4546c8d4796affe020a2e58c41822415"),
+        ("md5-pcm32.wv", "d10b3797ac61ad804b947b34eb4b673d"),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-extra")
+            .join(name);
+        let mut decoder = PcmStreamDecoder::open_for_playback(&path).unwrap();
+        assert_eq!(decoder.integrity().decoded_digest.verdict, Verdict::Pending);
+        while decoder.next_chunk().unwrap().is_some() {}
+        let report = decoder.integrity();
+        assert_eq!(report.decoded_frames, 64);
+        assert!(report.completed);
+        assert_eq!(report.decoded_digest.verdict, Verdict::Verified);
+        assert_eq!(report.decoded_digest.actual.as_deref(), Some(expected));
+        assert_eq!(report.decoded_digest.actual, report.decoded_digest.expected);
+    }
+}
+
+#[test]
+fn a_bad_wavpack_reference_is_not_natural_completion_and_keeps_crc_separate() {
+    use crate::integrity::Verdict;
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-extra/md5-mismatch.wv");
+    let mut decoder = PcmStreamDecoder::open_for_playback(&path).unwrap();
+    let error = loop {
+        match decoder.next_chunk() {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("MD5 failure was ignored"),
+            Err(error) => break error,
+        }
+    };
+    assert!(error.to_string().contains("MD5"));
+    let report = decoder.integrity();
+    assert_eq!(report.decoded_digest.verdict, Verdict::Failed);
+    assert_eq!(report.container_checksum, Verdict::Verified);
+    assert_eq!(report.structure, Verdict::Verified);
+}
+
+#[test]
+fn interrupted_and_unqualified_sources_never_certify_original_pcm_md5() {
+    use crate::integrity::Verdict;
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-extra");
+    let mut reader = PcmStreamDecoder::open_for_playback(&base.join("md5-pcm24.wv")).unwrap();
+    reader.next_chunk().unwrap().unwrap();
+    assert_eq!(reader.integrity().decoded_digest.verdict, Verdict::Pending);
+    assert!(
+        reader
+            .next_chunk_admitted(|| Err(DecodeError("cancelled".into())))
+            .is_err()
+    );
+    assert_eq!(reader.integrity().decoded_digest.verdict, Verdict::Partial);
+    for file in ["float32.wv", "hybrid-lossy.wv"] {
+        let mut reader = PcmStreamDecoder::open_for_playback(&base.join(file)).unwrap();
+        while reader.next_chunk().unwrap().is_some() {}
+        assert_eq!(
+            reader.integrity().decoded_digest.verdict,
+            Verdict::Unsupported
+        );
+    }
+}
+
+#[test]
+fn a_flac_without_an_embedded_md5_remains_readable_but_unverified() {
+    let mut bytes = include_bytes!("../tests/fixtures/format-parity/stereo32.flac").to_vec();
+    bytes[26..42].fill(0);
+    let source = Wave::new(&[0., 0.], 2);
+    std::fs::write(&source.0, bytes).unwrap();
+    let mut decoder = PcmStreamDecoder::open_for_playback(&source.0).unwrap();
+    while decoder.next_chunk().unwrap().is_some() {}
+    let report = decoder.integrity();
+    assert!(report.completed);
+    assert_eq!(
+        report.decoded_digest.verdict,
+        crate::integrity::Verdict::MissingReference
+    );
+    assert_eq!(
+        report.container_checksum,
+        crate::integrity::Verdict::Verified
+    );
+}

@@ -75,6 +75,7 @@ pub struct PcmConsumer<T: QueueSample = f32> {
     channels: usize,
     counters: Arc<Counters>,
     strict: bool,
+    gate: Option<crate::buffering::BufferGate>,
 }
 
 /// Allocation-free failure from a single-frame callback read.
@@ -131,6 +132,7 @@ pub fn pcm_queue<T: QueueSample>(
             channels,
             counters,
             strict,
+            gate: None,
         },
     ))
 }
@@ -205,20 +207,15 @@ impl<T: QueueSample> PcmProducer<T> {
 
     /// Observe bounded queue occupancy and monotonically increasing counters.
     /// Occupancy is approximate while the producer and callback are advancing.
-    pub fn snapshot(&self) -> QueueSnapshot {
-        let submitted = self.counters.submitted_samples.load(Ordering::Acquire);
-        let consumed = self.counters.consumed_samples.load(Ordering::Acquire);
-        let queued = submitted.saturating_sub(consumed) / self.channels as u64;
-        QueueSnapshot {
-            queued_frames: usize::try_from(queued)
-                .unwrap_or(usize::MAX)
-                .min(self.capacity_frames),
+    pub fn observer(&self) -> QueueObserver {
+        QueueObserver {
+            counters: Arc::clone(&self.counters),
+            channels: self.channels,
             capacity_frames: self.capacity_frames,
-            consumed_frames: consumed / self.channels as u64,
-            underrun_frames: self.counters.underrun_frames.load(Ordering::Acquire),
-            underrun_callbacks: self.counters.underrun_callbacks.load(Ordering::Acquire),
-            failed: self.counters.failed.load(Ordering::Acquire),
         }
+    }
+    pub fn snapshot(&self) -> QueueSnapshot {
+        self.observer().snapshot()
     }
 }
 
@@ -270,6 +267,15 @@ impl PcmProducer<f32> {
 }
 
 impl<S: QueueSample> PcmConsumer<S> {
+    /// Configure startup/recovery reserve before the device callback takes ownership.
+    pub fn with_reserve_frames(mut self, frames: usize) -> Result<Self, &'static str> {
+        if frames == 0 {
+            return Err("PCM reserve must contain frames");
+        }
+        self.gate = Some(crate::buffering::BufferGate::new(frames));
+        Ok(self)
+    }
+
     /// Remove one whole frame into caller-owned storage, without conversion or
     /// synthesized silence. Specialized transports supply their own idle bits;
     /// an empty queue is not classified as an underrun by this primitive.
@@ -343,6 +349,19 @@ impl<S: QueueSample> PcmConsumer<S> {
             return;
         }
         let available_frames = self.ring.slots() / self.channels;
+        if let Some(gate) = &mut self.gate
+            && !gate.ready(available_frames, closed_before)
+        {
+            if gate.rebuffering() {
+                self.counters
+                    .underrun_frames
+                    .fetch_add(requested_frames as u64, Ordering::Relaxed);
+                self.counters
+                    .underrun_callbacks
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            return;
+        }
         let samples = requested_frames.min(available_frames) * self.channels;
         let mut consumed = 0;
         if samples > 0
@@ -359,14 +378,15 @@ impl<S: QueueSample> PcmConsumer<S> {
                 .fetch_add(consumed as u64, Ordering::Release);
         }
         let missing_frames = requested_frames - consumed / self.channels;
-        // A producer may finish while this callback is copying the final
-        // source frames. In strict mode, fresh closure plus an empty ring
-        // proves that the unfilled callback tail is outside the programme.
-        let finished = if self.strict {
-            self.counters.closed.load(Ordering::Acquire) && self.ring.slots() == 0
-        } else {
-            closed_before
-        };
+        if missing_frames > 0
+            && !closed_before
+            && let Some(gate) = &mut self.gate
+        {
+            gate.starved();
+        }
+        // Fresh closure plus an empty queue proves this callback tail is outside the
+        // programme, including ordinary playback. A late final close is not starvation.
+        let finished = self.counters.closed.load(Ordering::Acquire) && self.ring.slots() == 0;
         if missing_frames > 0 && (started_before || (self.strict && consumed > 0)) && !finished {
             self.counters
                 .underrun_frames
@@ -384,3 +404,28 @@ impl<S: QueueSample> PcmConsumer<S> {
 #[cfg(test)]
 #[path = "queue_tests.rs"]
 mod tests;
+
+/// Cloneable control-thread view; the callback only updates existing counters.
+#[derive(Clone)]
+pub struct QueueObserver {
+    counters: Arc<Counters>,
+    channels: usize,
+    capacity_frames: usize,
+}
+impl QueueObserver {
+    pub fn snapshot(&self) -> QueueSnapshot {
+        let submitted = self.counters.submitted_samples.load(Ordering::Acquire);
+        let consumed = self.counters.consumed_samples.load(Ordering::Acquire);
+        let queued = submitted.saturating_sub(consumed) / self.channels as u64;
+        QueueSnapshot {
+            queued_frames: usize::try_from(queued)
+                .unwrap_or(usize::MAX)
+                .min(self.capacity_frames),
+            capacity_frames: self.capacity_frames,
+            consumed_frames: consumed / self.channels as u64,
+            underrun_frames: self.counters.underrun_frames.load(Ordering::Acquire),
+            underrun_callbacks: self.counters.underrun_callbacks.load(Ordering::Acquire),
+            failed: self.counters.failed.load(Ordering::Acquire),
+        }
+    }
+}

@@ -988,7 +988,10 @@ fn play_selection_with<O: SessionOutput>(
                 } else {
                     let format = match prepare_output_with(
                         output,
-                        input_format,
+                        match profile.as_ref().and_then(|p| p.render.output_rate) {
+                            Some(rate) => PcmFormat::new(rate, input_format.channels())?,
+                            None => input_format,
+                        },
                         &mut playback_clock,
                         |output, clock| control_action(controls, output, clock),
                         PlaybackClock::active_ms,
@@ -1093,7 +1096,7 @@ fn play_selection_with<O: SessionOutput>(
                 if profile.is_some() {
                     session.begin_profile(
                         token,
-                        gain_db - tone.safe_preamp_db(),
+                        selected_gain.map(|gain| gain.gain_db),
                         selected_gain.and_then(|gain| gain.source_peak),
                     )?;
                 } else {

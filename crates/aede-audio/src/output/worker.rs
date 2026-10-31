@@ -192,7 +192,7 @@ pub(super) fn produce_with_gain(
     let mut skip = (offset * f64::from(decoder.sample_rate)) as u64;
     let mut frames = 0_u64;
     while !signals.cancel.load(Ordering::Acquire) {
-        let Some(packet) = decoder
+        let next = decoder
             .next_chunk_admitted(|| {
                 if signals.cancel.load(Ordering::Acquire) || signals.failed.load(Ordering::Acquire)
                 {
@@ -201,8 +201,12 @@ pub(super) fn produce_with_gain(
                     Ok(())
                 }
             })
-            .map_err(|e| e.to_string())?
-        else {
+            .map_err(|e| e.to_string());
+        *signals
+            .source
+            .lock()
+            .map_err(|_| "Source integrity unavailable.")? = Some(decoder.integrity());
+        let Some(packet) = next? else {
             break;
         };
         let count = packet.len() / decoder.channels;

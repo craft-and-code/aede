@@ -332,7 +332,7 @@ fn underruns_count_missing_complete_frames_and_resume_after_refill() {
 }
 
 #[test]
-fn eof_is_sampled_before_the_callback_for_underrun_accounting() {
+fn eof_closure_during_the_callback_excludes_programme_padding() {
     let (mut producer, mut consumer) = pcm_queue::<f32>(1, 2, false).expect("queue");
     producer.write_samples(&[0.1, 0.2]).expect("source");
     let mut output = [0.0; 4];
@@ -341,11 +341,11 @@ fn eof_is_sampled_before_the_callback_for_underrun_accounting() {
         sample
     });
     assert_eq!(output, [0.1, 0.2, 0.0, 0.0]);
-    assert_eq!(producer.snapshot().underrun_frames, 2);
-    assert_eq!(producer.snapshot().underrun_callbacks, 1);
+    assert_eq!(producer.snapshot().underrun_frames, 0);
+    assert_eq!(producer.snapshot().underrun_callbacks, 0);
     consumer.render_mapped(&mut output, 0.0, |sample| sample);
-    assert_eq!(producer.snapshot().underrun_frames, 2);
-    assert_eq!(producer.snapshot().underrun_callbacks, 1);
+    assert_eq!(producer.snapshot().underrun_frames, 0);
+    assert_eq!(producer.snapshot().underrun_callbacks, 0);
 }
 
 #[test]
@@ -675,4 +675,31 @@ fn concurrent_integer_handoff_preserves_low_bits_and_every_source_frame() {
     assert!(producer.drained());
     assert_eq!(producer.snapshot().consumed_frames, frames as u64);
     assert!(!producer.snapshot().failed);
+}
+
+#[test]
+fn configurable_reserve_waits_at_start_and_recovers_without_consuming_silence() {
+    let (mut writer, reader) = pcm_queue::<f32>(2, 8, false).unwrap();
+    let mut reader = reader.with_reserve_frames(4).unwrap();
+    writer.write_samples(&[0.25; 4]).unwrap();
+    let mut block = [1.; 4];
+    reader.render_mapped(&mut block, 0., |v| v);
+    assert_eq!(block, [0.; 4]);
+    assert_eq!(writer.snapshot().queued_frames, 2);
+    assert_eq!(writer.snapshot().underrun_frames, 0);
+    writer.write_samples(&[0.5; 4]).unwrap();
+    let mut long = [1.; 12];
+    reader.render_mapped(&mut long, 0., |v| v);
+    assert_eq!(&long[..8], &[0.25, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 0.5]);
+    assert_eq!(&long[8..], &[0.; 4]);
+    assert_eq!(writer.snapshot().underrun_frames, 2);
+    writer.write_samples(&[0.75; 2]).unwrap();
+    reader.render_mapped(&mut block, 0., |v| v);
+    assert_eq!(block, [0.; 4]);
+    assert_eq!(writer.snapshot().queued_frames, 1);
+    writer.close_input();
+    reader.render_mapped(&mut block, 0., |v| v);
+    assert_eq!(block, [0.75, 0.75, 0., 0.]);
+    assert_eq!(reader.consumed_frames(), 5);
+    assert_eq!(writer.snapshot().underrun_frames, 4);
 }

@@ -118,3 +118,35 @@ fn uncommon_rate_pair_converts_without_an_oversized_fft() {
     assert_eq!(output.len(), 48_000);
     assert!(output.iter().all(|sample| sample.is_finite()));
 }
+
+#[test]
+fn high_budget_conversion_preserves_frames_block_invariance_and_alias_rejection() {
+    let format = PcmFormat::new(48000, 1).unwrap();
+    for (frequency, maximum) in [(1000., 0.36), (12000., 0.005)] {
+        let pcm = (0..48000)
+            .map(|i| (2. * std::f32::consts::PI * frequency * i as f32 / 48000.).sin() * 0.5)
+            .collect::<Vec<_>>();
+        let mut all =
+            RateConverter::with_quality(format, 16000, crate::ResamplingQuality::High).unwrap();
+        let expected = all.push(&pcm, true).unwrap().to_vec();
+        let mut split =
+            RateConverter::with_quality(format, 16000, crate::ResamplingQuality::High).unwrap();
+        let mut output = Vec::new();
+        for chunk in pcm.chunks(197) {
+            output.extend_from_slice(split.push(chunk, false).unwrap());
+        }
+        output.extend_from_slice(split.push(&[], true).unwrap());
+        assert_eq!(output, expected);
+        assert_eq!(output.len(), 16000);
+        let rms = (output[2000..14000]
+            .iter()
+            .map(|v| f64::from(*v).powi(2))
+            .sum::<f64>()
+            / 12000.)
+            .sqrt();
+        assert!(rms < maximum);
+        if frequency == 1000. {
+            assert!(rms > 0.34);
+        }
+    }
+}

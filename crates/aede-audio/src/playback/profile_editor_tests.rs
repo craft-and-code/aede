@@ -103,3 +103,32 @@ fn editing_effects_retains_the_original_processing_policy() {
         .unwrap();
     assert!(PlaybackProfile::parse(&reply["profile"]).unwrap().legacy);
 }
+
+#[test]
+fn renderer_edits_preserve_the_full_profile_and_preview_the_requested_clock() {
+    let base = PlaybackProfile::neutral();
+    let request = json!({"action":"render_patch","sample_rate":48000,"settings":{"normalize":"album","target_lufs":-23,"output_rate":44100,"quality":"high","buffer_ms":2000}});
+    let reply = base.editor_operation(&request.to_string()).unwrap();
+    let profile = PlaybackProfile::parse(&reply["profile"]).unwrap();
+    assert_eq!(profile.normalize, super::super::Normalization::Album);
+    assert_eq!(profile.render.output_rate, Some(44100));
+    assert_eq!(profile.render.buffer_ms, 2000);
+    assert_eq!(reply["view"]["effects"]["sample_rate"], 44100);
+    assert_eq!(
+        profile.merge(&json!({"bass":1})).unwrap().render,
+        profile.render
+    );
+    assert_eq!(base.render, Default::default());
+    for settings in [
+        json!({"target_lufs":-8.99999999999}),
+        json!({"output_rate":44100.0}),
+        json!({"buffer_ms":250.1}),
+        json!({"quality":"unknown"}),
+        json!({"normalize":"unknown"}),
+        json!({"extra":1}),
+    ] {
+        let mut op = request.clone();
+        op["settings"] = settings;
+        assert!(base.editor_operation(&op.to_string()).is_err());
+    }
+}

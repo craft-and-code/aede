@@ -18,9 +18,7 @@ pub struct Transport {
     last: [f32; 2],
     quiet: bool,
     played: bool,
-    reserve: usize,
-    buffering: bool,
-    rebuffering: bool,
+    gate: crate::buffering::BufferGate,
 }
 impl Transport {
     /// Arm the configured fade for a newly opened PCM segment. Call only
@@ -57,27 +55,24 @@ impl Transport {
             last: [0.; 2],
             quiet: false,
             played: false,
-            reserve: (rate / 10).max(1) as usize,
-            buffering: true,
-            rebuffering: false,
+            gate: crate::buffering::BufferGate::new((rate / 10).max(1) as usize),
         }
     }
     /// Keep 100 ms of scheduling reserve in the existing half-second ring.
     /// A completed short source drains immediately; held PCM is never acknowledged.
+    /// Capture a bounded startup/recovery reserve before handing this transport to a callback.
+    pub fn with_reserve_frames(mut self, frames: usize) -> Result<Self, &'static str> {
+        self.gate.set_reserve(frames)?;
+        Ok(self)
+    }
     pub fn ready(&mut self, available: usize, finished: bool) -> bool {
-        if self.buffering && available < self.reserve && !finished {
-            return false;
-        }
-        self.buffering = false;
-        self.rebuffering = false;
-        true
+        self.gate.ready(available, finished)
     }
     pub fn rebuffering(&self) -> bool {
-        self.rebuffering
+        self.gate.rebuffering()
     }
     pub fn starved(&mut self) {
-        self.buffering = true;
-        self.rebuffering = true;
+        self.gate.starved();
     }
     pub fn sample(&mut self, sample: Option<[f32; 2]>, paused: bool) -> [f32; 2] {
         if let Some(sample) = sample {
@@ -124,8 +119,7 @@ impl Transport {
             .consumed
             .store(consumed.swap(0, Ordering::Relaxed), Ordering::Relaxed);
         self.last = [0.; 2];
-        self.buffering = true;
-        self.rebuffering = false;
+        self.gate.restart();
         self.reset.applied.store(requested, Ordering::Release);
         true
     }

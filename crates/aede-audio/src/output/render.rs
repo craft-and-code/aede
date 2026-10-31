@@ -51,9 +51,12 @@ fn render<T: SizedSample + FromSample<f32>>(
     }
 }
 fn handle_output_error(kind: cpal::ErrorKind, signals: &Signals) {
+    if kind == cpal::ErrorKind::Xrun {
+        signals.driver_xruns.fetch_add(1, Ordering::Relaxed);
+    }
     // CPAL's Xrun reports a missed deadline without invalidating the stream.
     // Retiring the producer here turns one recoverable glitch into a permanent stop.
-    if !matches!(kind, cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::Xrun) {
+    if !crate::device_events::recoverable(kind) {
         signals.failed.store(true, Ordering::Release);
     }
 }

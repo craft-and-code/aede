@@ -234,15 +234,17 @@ impl Processing {
     pub(super) fn begin_profile(
         &mut self,
         token: usize,
-        gain_db: f32,
+        gain_db: Option<f32>,
         peak: Option<f32>,
     ) -> Result<(), Box<dyn Error>> {
         let Self::Profiled(session) = self else {
             return Err("Profile processing session is missing".into());
         };
-        Ok(session.begin_track(
+        Ok(session.begin_reference_track(
             token,
-            aede_audio::playback::SourceGain::Unprocessed { gain_db, peak },
+            gain_db,
+            peak,
+            f64::from(aede_audio::playback::TARGET_LUFS),
         )?)
     }
     pub(super) fn exact(

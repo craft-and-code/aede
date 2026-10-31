@@ -54,7 +54,9 @@ impl PlaybackProfile {
             return Ok(self.editor_operation(request)?.to_string());
         }
         if let Some(rate) = response_rate {
-            return Ok(self.equalizer_view(rate)?.to_string());
+            return Ok(self
+                .equalizer_view(self.render.output_rate.unwrap_or(rate))?
+                .to_string());
         }
         Ok(self.document()?.to_string())
     }
@@ -68,15 +70,45 @@ impl PlaybackProfile {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("Invalid editor sample rate.")?;
+        let requested_rate = rate;
+        let rate = self.render.output_rate.unwrap_or(rate);
         let channel = if matches!(
             value["action"].as_str(),
-            Some("effects_patch" | "crossfeed_preset")
+            Some("effects_patch" | "crossfeed_preset" | "render_patch")
         ) {
             0
         } else {
             index(&value, "channel")?
         };
         let next = match value["action"].as_str() {
+            Some("render_patch") => {
+                object(&value, &["action", "sample_rate", "settings"])?;
+                let changes = object(
+                    &value["settings"],
+                    &[
+                        "normalize",
+                        "target_lufs",
+                        "output_rate",
+                        "quality",
+                        "buffer_ms",
+                    ],
+                )?;
+                let mut render = super::render_json::value(self.render);
+                for (key, value) in changes {
+                    if key != "normalize" {
+                        render[key] = value.clone();
+                    }
+                }
+                let mut next = self.clone();
+                if let Some(mode) = changes.get("normalize") {
+                    next.normalize = mode
+                        .as_str()
+                        .ok_or("Invalid normalization mode.")?
+                        .parse()?;
+                }
+                next.render = super::render_json::parse(Some(&render))?;
+                next
+            }
             Some("effects_patch") => {
                 object(&value, &["action", "sample_rate", "settings"])?;
                 let patch = object(
@@ -186,7 +218,7 @@ impl PlaybackProfile {
             _ => return Err("Unsupported profile editor operation.".into()),
         };
         // Validate against the requested display clock before publishing any draft.
-        let view = next.equalizer_view(rate)?;
+        let view = next.equalizer_view(next.render.output_rate.unwrap_or(requested_rate))?;
         Ok(json!({"version":1,"profile":next.document()?,"view":view}))
     }
 }

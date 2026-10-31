@@ -2,7 +2,11 @@
 mod correction;
 mod post;
 mod profile;
+#[cfg(feature = "profiles-json")]
+mod render_json;
+mod render_settings;
 pub use correction::{AutoEqOrigin, CorrectionMetadata};
+pub use render_settings::{BUFFER_MS_LIMITS, OUTPUT_RATES, RenderSettings, TARGET_LUFS_LIMITS};
 #[cfg(feature = "profiles-json")]
 mod autoeq;
 #[cfg(feature = "profiles-json")]
