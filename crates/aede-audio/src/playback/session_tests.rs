@@ -122,3 +122,25 @@ fn empty_and_short_source_visits_complete_once_without_inventing_audio() {
     assert!(end.samples.is_empty());
     assert_eq!(end.spans.iter().filter(|p| p.complete).count(), 1);
 }
+
+#[test]
+fn diagnostics_report_applied_local_source_gain_and_post_volume_input() {
+    let format = crate::dsp::PcmFormat::new(48000, 2).unwrap();
+    let mut profile = PlaybackProfile::neutral();
+    profile.preamp = -6.;
+    let mut session = PlaybackSession::new(format, 48000, profile, 0.5).unwrap();
+    session
+        .begin_track(
+            0,
+            SourceGain::Unprocessed {
+                gain_db: 0.,
+                peak: Some(0.25),
+            },
+        )
+        .unwrap();
+    session.push_source(&vec![0.25; 4800], 0.5).unwrap();
+    let d = session.diagnostics();
+    assert_eq!(d.source_gain_db, Some(-6.));
+    assert!(d.measured_peak);
+    assert!((d.input_peak[0] - 0.25 * 0.5 * 10_f32.powf(-6. / 20.)).abs() < 1e-7);
+}

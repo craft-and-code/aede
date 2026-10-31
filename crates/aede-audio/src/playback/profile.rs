@@ -138,6 +138,10 @@ impl PlaybackProfile {
         {
             return Err("Invalid playback protection or crossfeed.".into());
         }
+        self.effects
+            .crossfeed_config
+            .validate()
+            .map_err(|e| e.to_string())?;
         for origin in self.corrections.iter().flatten() {
             origin.validate()?;
         }

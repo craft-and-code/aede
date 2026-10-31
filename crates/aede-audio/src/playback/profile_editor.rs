@@ -68,8 +68,58 @@ impl PlaybackProfile {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("Invalid editor sample rate.")?;
-        let channel = index(&value, "channel")?;
+        let channel = if matches!(
+            value["action"].as_str(),
+            Some("effects_patch" | "crossfeed_preset")
+        ) {
+            0
+        } else {
+            index(&value, "channel")?
+        };
         let next = match value["action"].as_str() {
+            Some("effects_patch") => {
+                object(&value, &["action", "sample_rate", "settings"])?;
+                let patch = object(
+                    &value["settings"],
+                    &[
+                        "crossfeed",
+                        "crossfeed_config",
+                        "true_peak",
+                        "ceiling_db",
+                        "impulse",
+                    ],
+                )?;
+                if patch.get("impulse").is_some_and(|v| !v.is_null()) {
+                    return Err("Import a complete profile to load an IR.".into());
+                }
+                let mut patch = patch.clone();
+                if let Some(changes) = patch.get("crossfeed_config") {
+                    let changes = object(changes, &["cutoff_hz", "feed_db", "direct_db"])?;
+                    let mut config = super::effects_json::value(self.effects.crossfeed_config);
+                    for (key, value) in changes {
+                        config[key] = value.clone();
+                    }
+                    patch.insert("crossfeed_config".into(), config);
+                }
+                patch.insert("version".into(), json!(1));
+                patch.insert(
+                    "processing".into(),
+                    json!(if self.legacy { "legacy" } else { "shared" }),
+                );
+                self.merge(&Value::Object(patch))?
+            }
+            Some("crossfeed_preset") => {
+                object(&value, &["action", "sample_rate", "id"])?;
+                let config = crate::dsp::effects::CrossfeedConfig::PRESETS
+                    .into_iter()
+                    .find(|(id, _)| Some(*id) == value["id"].as_str())
+                    .ok_or("Unknown crossfeed preset.")?
+                    .1;
+                let mut next = self.clone();
+                next.effects.crossfeed_config = config;
+                next.effects.crossfeed = 1.;
+                next
+            }
             Some("autoeq_import") => {
                 object(
                     &value,

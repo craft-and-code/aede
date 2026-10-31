@@ -54,6 +54,7 @@ struct Signals {
     programme_frames: AtomicU64,
     level: AtomicU32,
     error: Mutex<Option<String>>,
+    diagnostics: Mutex<Option<crate::dsp::effects::DspDiagnostics>>,
 }
 impl Default for Signals {
     fn default() -> Self {
@@ -67,6 +68,7 @@ impl Default for Signals {
             programme_frames: AtomicU64::new(u64::MAX),
             level: AtomicU32::new(0),
             error: Mutex::new(None),
+            diagnostics: Mutex::new(None),
         }
     }
 }
@@ -266,7 +268,7 @@ impl MinimalPlayer {
             Ok(())
         };
         replace_prepared(
-            &admitted,
+            admitted,
             || Self::open_at(&path, gain, seconds, profile, &admitted),
             |next| {
                 install_prepared(
@@ -279,6 +281,14 @@ impl MinimalPlayer {
                 )
             },
         )
+    }
+    /// Generated DSP observations from the decoder worker, possibly ahead of the device queue.
+    pub fn dsp_diagnostics(&self) -> Option<crate::dsp::effects::DspDiagnostics> {
+        *self
+            .signals
+            .diagnostics
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
     }
     /// No UI/framework work is performed by the callback; poll on the application's control thread.
     pub fn snapshot(&self) -> Snapshot {

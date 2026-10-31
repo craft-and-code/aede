@@ -73,3 +73,49 @@ fn profile_file_loading_is_bounded_and_refuses_symlinks() {
     assert!(PlaybackProfile::load(&path).is_err());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn advanced_crossfeed_is_portable_retained_by_legacy_patches_and_strict_before_narrowing() {
+    let mut doc = PlaybackProfile::neutral().document().unwrap();
+    doc["crossfeed"] = json!(0.8);
+    doc["crossfeed_config"] = json!({"cutoff_hz":900,"feed_db":6,"direct_db":null});
+    let profile = PlaybackProfile::parse(&doc).unwrap();
+    assert_eq!(
+        PlaybackProfile::parse(&profile.document().unwrap()).unwrap(),
+        profile
+    );
+    let patched = profile.merge(&json!({"bass":2})).unwrap();
+    assert_eq!(
+        patched.effects.crossfeed_config,
+        profile.effects.crossfeed_config
+    );
+    assert_eq!(patched.effects.crossfeed, 0.8);
+    for bad in [
+        json!({"cutoff_hz":2000.000001,"feed_db":6}),
+        json!({"cutoff_hz":700,"feed_db":2.99999999}),
+        json!({"cutoff_hz":700,"feed_db":6,"direct_db":3.00000001}),
+        json!({"cutoff_hz":700,"feed_db":6,"delay":2}),
+    ] {
+        doc["crossfeed_config"] = bad;
+        assert!(PlaybackProfile::parse(&doc).is_err());
+    }
+}
+
+#[test]
+fn silent_diagnostics_are_nullable_db_values_without_json_infinity() {
+    let post = crate::playback::PostProcessor::new(
+        48000,
+        crate::dsp::effects::Profile {
+            ceiling_db: Some(-1.),
+            ..Default::default()
+        },
+        1.,
+    )
+    .unwrap();
+    let value = crate::playback::diagnostics_json(&post.diagnostics());
+    assert_eq!(value["input_rms_dbfs"], json!([null, null]));
+    assert!(value["limiter"]["input_peak_dbtp"].is_null());
+    assert!(value["limiter"]["output_peak_dbtp"].is_null());
+    assert_eq!(value["limiter_latency_frames"], 304);
+    assert_eq!(value["stage"], "produced_pcm");
+}

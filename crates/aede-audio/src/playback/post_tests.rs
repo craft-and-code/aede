@@ -48,6 +48,7 @@ fn source_conversion_and_tone_then_post_mix_effects_are_continuous_across_natura
     let profile = Profile {
         ceiling_db: Some(-1.),
         crossfeed: 0.5,
+        crossfeed_config: Default::default(),
         impulse: Some(std::sync::Arc::new(
             Impulse::new(48000, 1, &[0.5, 0.25, 0.125]).unwrap(),
         )),
@@ -109,4 +110,31 @@ fn invalid_or_finalized_input_cannot_change_output_admission() {
     assert!(post.push([0., 0.], 1.).is_err());
     assert_eq!(post.finish().unwrap(), 0);
     assert!(post.pop().is_none());
+}
+
+#[test]
+fn source_observations_never_apply_gain_twice_and_a_mix_clears_only_attribution() {
+    let mut profile = super::super::PlaybackProfile::neutral();
+    profile.preamp = -6.;
+    let controls = profile
+        .prepare(
+            48000,
+            super::super::SourceGain::Unprocessed {
+                gain_db: 0.,
+                peak: Some(0.25),
+            },
+        )
+        .unwrap();
+    let mut post = PostProcessor::new(48000, profile.effects, 1.).unwrap();
+    post.observe_source_controls(Some(controls)).unwrap();
+    post.push([0.125, -0.125], 1.).unwrap();
+    assert_eq!(post.pop(), Some([0.125, -0.125]));
+    assert_eq!(post.diagnostics().source_gain_db, Some(-6.));
+    post.observe_source_controls(None).unwrap();
+    assert!(post.diagnostics().source_gain_db.is_none());
+    assert_eq!(post.diagnostics().input_frames, 1);
+    let mut invalid = controls;
+    invalid.gain_db = f32::NAN;
+    assert!(post.observe_source_controls(Some(invalid)).is_err());
+    assert!(post.diagnostics().source_gain_db.is_none());
 }

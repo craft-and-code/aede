@@ -78,7 +78,7 @@ impl Converter {
         self.scratch.clear();
         let mut collect = |block: crate::playback::PlaybackBlock<'_>| {
             self.programme += (block.samples.len() - block.tail_samples.len()) as u64 / 2;
-            for frame in block.samples.chunks_exact(2) {
+            for frame in block.samples.as_chunks::<2>().0 {
                 if self.output_channels == 1 {
                     self.scratch.push((frame[0] + frame[1]) * 0.5);
                 } else {
@@ -104,6 +104,11 @@ impl Converter {
     ) -> Result<(), String> {
         if self.session.is_some() {
             self.adapt_profile(input, last, volume)?;
+            *signals
+                .diagnostics
+                .lock()
+                .map_err(|_| "DSP diagnostics unavailable.")? =
+                self.session.as_ref().map(|s| s.diagnostics());
             // Publish the source-time ceiling before a consumer can hear the causal tail.
             signals
                 .programme_frames

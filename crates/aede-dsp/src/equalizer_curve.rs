@@ -24,18 +24,21 @@ pub(super) fn display_upper_hz(rate: u32) -> Result<f64, Error> {
     }
     Ok(20000_f64.min(f64::from(rate) * 0.499))
 }
+pub(crate) fn display_frequencies(rate: u32, points: usize) -> Result<Vec<f64>, Error> {
+    if !(16..=1024).contains(&points) {
+        return Err(Error::InvalidProfile);
+    }
+    let upper = display_upper_hz(rate)?;
+    Ok((0..points)
+        .map(|i| 10. * (upper / 10.).powf(i as f64 / (points - 1) as f64))
+        .collect())
+}
 impl EqualizerProfile {
     /// Inspect the actual biquad transfer functions. This is preparation work, never a callback.
     /// Invalid active Nyquist combinations are refused exactly as they are during playback.
     pub fn frequency_response(&self, rate: u32, points: usize) -> Result<FrequencyResponse, Error> {
         self.peak_bound(rate)?;
-        if !(16..=1024).contains(&points) {
-            return Err(Error::InvalidProfile);
-        }
-        let upper = display_upper_hz(rate)?;
-        let frequencies_hz = (0..points)
-            .map(|i| 10. * (upper / 10.).powf(i as f64 / (points - 1) as f64))
-            .collect::<Vec<_>>();
+        let frequencies_hz = display_frequencies(rate, points)?;
         let mut channels = Vec::with_capacity(2);
         for channel in 0..2 {
             let mut sum_db = vec![0.; points];

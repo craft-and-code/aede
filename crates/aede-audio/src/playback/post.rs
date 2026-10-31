@@ -16,6 +16,7 @@ pub struct PostProcessor {
     finished: bool,
     input: u64,
     produced: u64,
+    controls: Option<super::PreparedControls>,
 }
 impl PostProcessor {
     /// Prepare off the callback and validate the initial volume.
@@ -36,6 +37,7 @@ impl PostProcessor {
             finished: false,
             input: 0,
             produced: 0,
+            controls: None,
         })
     }
     /// Captured output configuration, without permitting mutation of a running pipeline.
@@ -98,6 +100,31 @@ impl PostProcessor {
     /// Snapshot the linked final protector, when enabled.
     pub fn stats(&self) -> Option<LimiterStats> {
         self.pipeline.stats()
+    }
+    /// Attribute controls already applied upstream; `None` marks an unattributable source mix.
+    /// This changes diagnostics only and never applies gain a second time.
+    pub fn observe_source_controls(
+        &mut self,
+        controls: Option<super::PreparedControls>,
+    ) -> Result<(), String> {
+        if controls.is_some_and(|c| {
+            !c.gain_db.is_finite() || c.headroom.is_some_and(|h| !h.gain_db.is_finite())
+        }) {
+            return Err("Invalid observed source controls.".into());
+        }
+        self.controls = controls;
+        Ok(())
+    }
+    /// Observed levels are post-source/post-volume input and protected output, before the device.
+    pub fn diagnostics(&self) -> crate::dsp::effects::DspDiagnostics {
+        let mut snapshot = self.pipeline.diagnostics();
+        snapshot.volume = self.volume as f32;
+        if let Some(controls) = self.controls {
+            snapshot.source_gain_db = Some(controls.gain_db);
+            snapshot.preventive_headroom_db = controls.headroom.map(|h| h.gain_db);
+            snapshot.measured_peak = controls.headroom.is_some_and(|h| h.measured);
+        }
+        snapshot
     }
     /// Extend only the final visit with the causal FIR tail; latency itself adds no frames.
     pub fn finish(&mut self) -> Result<usize, String> {

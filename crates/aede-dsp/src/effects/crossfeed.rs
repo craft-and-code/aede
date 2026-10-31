@@ -1,6 +1,6 @@
 //! Bauer-style first-order crossfeed, based on the bs2b 700 Hz / 4.5 dB equations.
 //! Reference: <https://bs2b.sourceforge.net/>. Strength blends the wet response with exact dry PCM.
-use super::Error;
+use super::{CrossfeedConfig, Error};
 /// Stereo-linked first-order low/high shelves; phase supplies the opposite-ear delay.
 pub struct Crossfeed {
     strength: f64,
@@ -12,25 +12,18 @@ pub struct Crossfeed {
     low: [f64; 2],
     high: [f64; 2],
 }
-fn parameters() -> (f64, f64, f64) {
-    let low = 10_f64.powf(-6.75 / 20.);
-    let high = 1. - 10_f64.powf(-2.25 / 20.);
-    let normalization = 1. / (1. - high + low);
-    (low, high, normalization)
-}
 impl Crossfeed {
     /// 0 is an exact bypass; 1 uses the documented moderate reference profile.
     pub fn new(rate: u32, strength: f32) -> Result<Self, Error> {
-        if !(8000..=384000).contains(&rate)
-            || !strength.is_finite()
-            || !(0. ..=1.).contains(&strength)
-        {
-            return Err(Error::InvalidProfile);
-        }
-        let (low, high, normalization) = parameters();
-        let high_cut = 700. * 2_f64.powf((-6.75 - 20. * high.log10()) / 12.);
-        let lo_pole = (-std::f64::consts::TAU * 700. / f64::from(rate)).exp();
-        let hi_pole = (-std::f64::consts::TAU * high_cut / f64::from(rate)).exp();
+        Self::with_config(rate, strength, CrossfeedConfig::default())
+    }
+    /// Prepare the captured advanced model; subsequent changes require a new processor.
+    pub fn with_config(rate: u32, strength: f32, config: CrossfeedConfig) -> Result<Self, Error> {
+        config.validate_rate(rate, strength)?;
+        let (low, high, normalization) = config.parameters();
+        let lo_pole =
+            (-std::f64::consts::TAU * f64::from(config.cutoff_hz) / f64::from(rate)).exp();
+        let hi_pole = (-std::f64::consts::TAU * config.high_cutoff_hz() / f64::from(rate)).exp();
         Ok(Self {
             strength: f64::from(strength),
             lo_pole,
@@ -44,8 +37,7 @@ impl Crossfeed {
     }
     /// Conservative sample-domain bound used by preventive gain preparation.
     pub fn peak_bound(strength: f32) -> f64 {
-        let (low, high, n) = parameters();
-        (1. - f64::from(strength) + f64::from(strength) * n * (1. + high + low)).max(1.)
+        CrossfeedConfig::default().bound(strength)
     }
     pub fn process(&mut self, samples: &mut [[f32; 2]]) -> Result<(), Error> {
         super::validate(samples)?;

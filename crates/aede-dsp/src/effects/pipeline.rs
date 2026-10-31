@@ -1,5 +1,5 @@
 //! One captured post-mix profile; its buffers and histories persist across natural joins.
-use super::{Convolver, Crossfeed, Error, Impulse, Limiter, LimiterStats};
+use super::{Convolver, Crossfeed, CrossfeedConfig, Error, Impulse, Limiter, LimiterStats};
 use crate::equalizer::{EqualizerProfile, ParametricEqualizer};
 use std::sync::Arc;
 /// Machine-local optional PCM effects, disabled by default.
@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub struct Profile {
     pub ceiling_db: Option<f32>,
     pub crossfeed: f32,
+    pub crossfeed_config: CrossfeedConfig,
     pub impulse: Option<Arc<Impulse>>,
     pub equalizer: EqualizerProfile,
 }
@@ -26,8 +27,13 @@ impl Profile {
             .equalizer
             .peak_bound(rate)
             .map_err(|_| Error::InvalidProfile)?;
-        Ok(self.impulse.as_ref().map_or(1., |p| p.peak_bound())
-            * Crossfeed::peak_bound(self.crossfeed)
+        Ok(self
+            .impulse
+            .as_ref()
+            .map(|p| p.peak_bound_at_rate(rate))
+            .transpose()?
+            .unwrap_or(1.)
+            * self.crossfeed_config.peak_bound(rate, self.crossfeed)?
             * equalizer)
     }
 }
@@ -42,6 +48,9 @@ pub struct Pipeline {
     finished: bool,
     tail: usize,
     guarded: u64,
+    rate: u32,
+    input_meter: super::diagnostics::Meter,
+    output_meter: super::diagnostics::Meter,
 }
 impl Pipeline {
     pub fn new(rate: u32, profile: &Profile) -> Result<Self, Error> {
@@ -56,7 +65,7 @@ impl Pipeline {
                 .map_err(|_| Error::InvalidProfile)?,
             equalized: Vec::new(),
             convolver: impulse.map(Convolver::new),
-            crossfeed: Crossfeed::new(rate, profile.crossfeed)?,
+            crossfeed: Crossfeed::with_config(rate, profile.crossfeed, profile.crossfeed_config)?,
             limiter: profile
                 .ceiling_db
                 .map(|v| Limiter::new(rate, v))
@@ -65,7 +74,34 @@ impl Pipeline {
             finished: false,
             tail,
             guarded: 0,
+            rate,
+            input_meter: super::diagnostics::Meter::new(rate),
+            output_meter: super::diagnostics::Meter::new(rate),
         })
+    }
+    /// Observations of generated PCM; these can lead device consumption by the queue depth.
+    pub fn diagnostics(&self) -> super::DspDiagnostics {
+        let (input_frames, input_rms, input_peak) = self.input_meter.snapshot();
+        let (output_frames, output_rms, output_peak) = self.output_meter.snapshot();
+        super::DspDiagnostics {
+            sample_rate: self.rate,
+            input_frames,
+            output_frames,
+            input_rms,
+            input_peak,
+            output_rms,
+            output_peak,
+            limiter: self.stats(),
+            guarded_samples: self.guarded,
+            limiter_latency_frames: self.limiter.as_ref().map_or(0, |l| l.latency_frames()),
+            convolution_quantum_frames: if self.convolver.is_some() {
+                super::convolution::BLOCK
+            } else {
+                1
+            },
+            convolution_tail_frames: self.tail,
+            ..Default::default()
+        }
     }
     pub fn tail_frames(&self) -> usize {
         self.tail
@@ -81,6 +117,7 @@ impl Pipeline {
             return Err(Error::Finished);
         }
         super::validate(samples)?;
+        self.input_meter.push(samples);
         self.output.clear();
         let samples = if self.equalizer.active() {
             self.equalized.clear();
@@ -98,6 +135,7 @@ impl Pipeline {
             self.output.extend_from_slice(samples);
         }
         self.post()?;
+        self.output_meter.push(&self.output);
         Ok(&self.output)
     }
     pub fn finish(&mut self) -> Result<&[[f32; 2]], Error> {
@@ -113,6 +151,7 @@ impl Pipeline {
         if let Some(l) = &mut self.limiter {
             self.output.extend_from_slice(l.finish()?);
         }
+        self.output_meter.push(&self.output);
         Ok(&self.output)
     }
     fn post(&mut self) -> Result<(), Error> {

@@ -8,6 +8,7 @@ mod editor;
 mod response;
 #[path = "equalizer_settings.rs"]
 mod settings;
+pub(crate) use curve::display_frequencies;
 pub use curve::{ChannelResponse, FrequencyResponse};
 pub use editor::{PointDirection, PointEdit, PointHandle};
 pub use settings::{EqualizerProfile, GraphicGains, Mode};

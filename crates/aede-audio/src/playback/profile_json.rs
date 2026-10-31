@@ -21,6 +21,7 @@ impl PlaybackProfile {
                 "true_peak",
                 "ceiling_db",
                 "crossfeed",
+                "crossfeed_config",
                 "equalizer",
                 "impulse",
                 "corrections",
@@ -33,6 +34,9 @@ impl PlaybackProfile {
             && version.as_u64() != Some(PROFILE_VERSION)
         {
             return Err("Unsupported playback profile version.".into());
+        }
+        if value.get("crossfeed_config").is_some() && value.get("version").is_none() {
+            return Err("Advanced crossfeed requires a versioned profile.".into());
         }
         let normalize = value["normalize"]
             .as_str()
@@ -89,6 +93,7 @@ impl PlaybackProfile {
             effects: crate::dsp::effects::Profile {
                 ceiling_db: enabled.then_some(ceiling),
                 crossfeed,
+                crossfeed_config: super::effects_json::config(value.get("crossfeed_config"))?,
                 impulse,
                 equalizer: equalizer_json::parse(value.get("equalizer"))?,
             },
@@ -121,6 +126,9 @@ impl PlaybackProfile {
             }
         }
         let mut parsed = Self::parse(&value)?;
+        if !patch.contains_key("crossfeed_config") {
+            parsed.effects.crossfeed_config = self.effects.crossfeed_config;
+        }
         if !patch.contains_key("impulse") {
             parsed.effects.impulse = self.effects.impulse.clone();
         }
@@ -204,6 +212,9 @@ impl PlaybackProfile {
         let mut value = self.value();
         if self.effects.equalizer != Default::default() {
             value["equalizer"] = equalizer_json::value(&self.effects.equalizer);
+        }
+        if self.effects.crossfeed_config != Default::default() {
+            value["crossfeed_config"] = super::effects_json::value(self.effects.crossfeed_config);
         }
         if self.corrections.iter().any(Option::is_some) {
             value["corrections"] = super::correction_json::value(self);

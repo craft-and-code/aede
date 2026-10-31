@@ -66,3 +66,40 @@ fn invalid_operations_and_corrupt_attribution_cannot_replace_a_valid_profile() {
         assert!(PlaybackProfile::parse(&corrupted).is_err());
     }
 }
+
+#[test]
+fn effects_edits_preserve_other_controls_and_validate_the_effective_clock() {
+    let base = PlaybackProfile::neutral();
+    let a=base.editor_operation(r#"{"action":"effects_patch","sample_rate":48000,"settings":{"crossfeed_config":{"cutoff_hz":900}}}"#).unwrap();
+    let next = PlaybackProfile::parse(&a["profile"]).unwrap();
+    let b=next.editor_operation(r#"{"action":"effects_patch","sample_rate":48000,"settings":{"crossfeed_config":{"feed_db":6},"crossfeed":1}}"#).unwrap();
+    assert_eq!(b["profile"]["crossfeed_config"]["cutoff_hz"], 900.);
+    assert_eq!(b["profile"]["crossfeed_config"]["feed_db"], 6.);
+    assert_eq!(
+        b["view"]["effects"]["crossfeed_presets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(next.editor_operation(r#"{"action":"effects_patch","sample_rate":8000,"settings":{"crossfeed":1,"crossfeed_config":{"cutoff_hz":2000,"feed_db":3,"direct_db":0.5}}}"#).is_err());
+    assert!(
+        base.editor_operation(
+            r#"{"action":"crossfeed_preset","sample_rate":48000,"id":"missing"}"#
+        )
+        .is_err()
+    );
+    assert!(base.editor_operation(r#"{"action":"effects_patch","sample_rate":48000,"settings":{"impulse":"/private.wav"}}"#).is_err());
+}
+
+#[test]
+fn editing_effects_retains_the_original_processing_policy() {
+    let base = PlaybackProfile::default();
+    assert!(base.legacy);
+    let reply = base
+        .editor_operation(
+            r#"{"action":"effects_patch","sample_rate":48000,"settings":{"crossfeed":0.5}}"#,
+        )
+        .unwrap();
+    assert!(PlaybackProfile::parse(&reply["profile"]).unwrap().legacy);
+}

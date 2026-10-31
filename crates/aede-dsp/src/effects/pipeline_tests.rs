@@ -127,3 +127,57 @@ fn parametric_boost_is_protected_and_does_not_add_programme_frames() {
     }
     assert!(profile.filter_bound(48000).unwrap() > 1.);
 }
+
+#[test]
+fn preventive_bound_uses_the_actual_adapted_ir_including_its_ringing() {
+    let impulse = std::sync::Arc::new(super::Impulse::new(48000, 1, &[0., 1., 0.]).unwrap());
+    let expected = impulse.at_rate(96000).unwrap().peak_bound();
+    assert!(expected > impulse.peak_bound());
+    let profile = Profile {
+        impulse: Some(impulse),
+        ..Default::default()
+    };
+    assert!((profile.filter_bound(96000).unwrap() - expected).abs() < 1e-12);
+}
+#[test]
+fn produced_diagnostics_count_real_output_and_final_tail_once() {
+    let mut pipeline = Pipeline::new(
+        48000,
+        &Profile {
+            impulse: Some(std::sync::Arc::new(
+                super::Impulse::new(48000, 1, &[0., 0.5]).unwrap(),
+            )),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    pipeline.push(&vec![[1., -0.5]; 1000]).unwrap();
+    pipeline.finish().unwrap();
+    pipeline.finish().unwrap();
+    let observed = pipeline.diagnostics();
+    assert_eq!(observed.input_frames, 1000);
+    assert_eq!(observed.output_frames, 1001);
+    assert_eq!(observed.input_peak, [1., 0.5]);
+    assert_eq!(observed.output_peak, [0.5, 0.25]);
+    assert_eq!(observed.convolution_tail_frames, 1);
+    assert!(observed.input_rms[0] > observed.output_rms[0]);
+}
+
+#[test]
+fn rms_window_uses_pcm_time_and_is_independent_of_packet_boundaries() {
+    let mut whole = Pipeline::new(48000, &Profile::default()).unwrap();
+    let mut split = Pipeline::new(48000, &Profile::default()).unwrap();
+    let input = vec![[0.25, -0.25]; 4800];
+    whole.push(&input).unwrap();
+    for chunk in input.chunks(17) {
+        split.push(chunk).unwrap();
+    }
+    let expected = 0.25 * (1. - (-1_f64).exp()).sqrt();
+    assert!((f64::from(whole.diagnostics().input_rms[0]) - expected).abs() < 1e-7);
+    assert_eq!(whole.diagnostics().input_rms, split.diagnostics().input_rms);
+    whole.push(&vec![[0., 0.]; 4800]).unwrap();
+    assert!(
+        (f64::from(whole.diagnostics().input_rms[0]) - expected * (-0.5_f64).exp()).abs() < 1e-7
+    );
+    assert_eq!(whole.diagnostics().input_peak, [0.25, 0.25]);
+}

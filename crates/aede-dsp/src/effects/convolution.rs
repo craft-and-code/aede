@@ -2,17 +2,26 @@
 use super::{Error, validate};
 use rustfft::{Fft, FftPlanner, num_complex::Complex};
 use std::sync::Arc;
-const BLOCK: usize = 256;
+pub(super) const BLOCK: usize = 256;
 const FFT: usize = 2 * BLOCK;
 /// Maximum decoded taps per channel, including any rate adaptation.
 pub const MAX_TAPS: usize = 65536;
 /// A finite mono or stereo FIR, captured independently of its source document.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Impulse {
     rate: u32,
     channels: usize,
     taps: Vec<[f32; 2]>,
     bound: f64,
+    rate_bound: std::sync::Mutex<Option<(u32, f64)>>,
+}
+impl PartialEq for Impulse {
+    fn eq(&self, other: &Self) -> bool {
+        self.rate == other.rate
+            && self.channels == other.channels
+            && self.taps == other.taps
+            && self.bound == other.bound
+    }
 }
 impl Impulse {
     /// Mono coefficients are duplicated to stereo; gain and leading silence are preserved.
@@ -41,6 +50,7 @@ impl Impulse {
             channels,
             taps,
             bound,
+            rate_bound: std::sync::Mutex::new(None),
         })
     }
     pub fn sample_rate(&self) -> u32 {
@@ -59,6 +69,21 @@ impl Impulse {
     /// Conservative sample-domain L-infinity amplification bound.
     pub fn peak_bound(&self) -> f64 {
         self.bound.max(1.)
+    }
+    /// Cache only one derived scalar, so repeated gain preparation never resamples the IR.
+    pub fn peak_bound_at_rate(self: &Arc<Self>, rate: u32) -> Result<f64, Error> {
+        if rate == self.rate {
+            return Ok(self.peak_bound());
+        }
+        if let Some((cached_rate, bound)) =
+            *self.rate_bound.lock().map_err(|_| Error::InvalidProfile)?
+            && cached_rate == rate
+        {
+            return Ok(bound);
+        }
+        let bound = self.at_rate(rate)?.peak_bound();
+        *self.rate_bound.lock().map_err(|_| Error::InvalidProfile)? = Some((rate, bound));
+        Ok(bound)
     }
     /// Adapt coefficients to the device clock while preserving the DC sum convention.
     pub fn at_rate(self: &Arc<Self>, rate: u32) -> Result<Arc<Self>, Error> {

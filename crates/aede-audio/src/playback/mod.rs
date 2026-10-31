@@ -28,7 +28,13 @@ mod profile_editor;
 #[cfg(feature = "profiles-json")]
 pub use profile_editor::MAX_EDITOR_REQUEST_BYTES;
 #[cfg(feature = "profiles-json")]
+mod effects_json;
+#[cfg(feature = "profiles-json")]
+mod effects_view;
+#[cfg(feature = "profiles-json")]
 mod profile_json;
+#[cfg(feature = "profiles-json")]
+pub use effects_view::diagnostics_json;
 
 #[cfg(feature = "profiles-json")]
 pub use profile_json::MAX_PROFILE_BYTES;

@@ -10,6 +10,7 @@ struct Visit {
     token: usize,
     remaining: u64,
     sealed: bool,
+    controls: super::PreparedControls,
 }
 /// Output samples, attribution and explicit causal tail; tails are not source/listening time.
 pub struct PlaybackBlock<'a> {
@@ -78,6 +79,10 @@ impl PlaybackSession {
             tail: 0..0,
         })
     }
+    /// Generated PCM diagnostics; source gain refers to the last submitted source span.
+    pub fn diagnostics(&self) -> crate::dsp::effects::DspDiagnostics {
+        self.post.diagnostics()
+    }
     /// Source format captured for this continuous group.
     pub fn input_format(&self) -> PcmFormat {
         self.input
@@ -99,6 +104,7 @@ impl PlaybackSession {
             token,
             remaining: 0,
             sealed: false,
+            controls,
         });
         Ok(())
     }
@@ -285,6 +291,9 @@ fn submit(
             .checked_add((span.samples.len() / 2) as u64)
             .ok_or("Playback frame count overflow.")?;
         visit.sealed |= span.complete;
+        if !span.samples.is_empty() {
+            post.observe_source_controls(Some(visit.controls))?;
+        }
         for frame in block.samples[span.samples.clone()].as_chunks::<2>().0 {
             post.push([frame[0], frame[1]], volume)?;
         }

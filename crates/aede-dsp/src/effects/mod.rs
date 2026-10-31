@@ -1,12 +1,18 @@
 //! Bounded optional post-mix processing. Profiles never apply to original-bit transports.
 mod convolution;
+mod convolution_inspect;
 mod crossfeed;
+mod crossfeed_config;
+mod diagnostics;
 mod headroom;
 mod limiter;
 mod peak;
 mod pipeline;
 pub use convolution::{Convolver, Impulse};
+pub use convolution_inspect::ImpulseInspection;
 pub use crossfeed::Crossfeed;
+pub use crossfeed_config::{CUTOFF_HZ_LIMITS, CrossfeedConfig, DIRECT_DB_LIMITS, FEED_DB_LIMITS};
+pub use diagnostics::DspDiagnostics;
 pub use headroom::{Headroom, preventive_headroom};
 pub use limiter::{Limiter, LimiterStats, RESERVE_DB};
 pub use peak::TruePeak;
