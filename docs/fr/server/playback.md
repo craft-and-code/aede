@@ -230,3 +230,9 @@ La capacité `alac_layout_assumption` permet `assume_alac_layout: true` dans une
 ## Livrets PDF des albums
 
 La capacité `album_booklets` annonce `GET /api/v1/booklets?ref=release:…` : les PDF adjacents dont le nom contient Digital Booklet, avec identifiants opaques, noms et tailles. Ajoutez `id` pour lire un PDF original. L’authentification du catalogue et sa projection parentale s’appliquent ; aucun chemin de fichier n’est exposé. Après un clic explicite, Phémios natif ouvre une copie authentifiée dans le lecteur PDF par défaut du système.
+
+### Champs facultatifs de rendu et d’intégrité
+
+Un lancement PCM interactif d’une seule piste accepte `pcm_window_ms` (1000–5000, 1000 par défaut). Un client DSP peut aussi demander `target_lufs` (−30 à −9, −18 par défaut). Les demandes pour une file/du DoP/un flux non interactif, les valeurs nulles et les dépassements sont refusés. Une cible personnalisée exige également `client_dsp`. Le SDK partagé adapte un gain source résolu à la référence demandée avant plafonnement de crête. Un gain indisponible reste unitaire ; il n’est pas interprété comme une mesure implicite.
+
+`format.normalization_reference_lufs` confirme la référence configurée, pas un loudness effectivement atteint ; une mesure absente peut laisser le niveau inchangé. La source possède cette décision. `format.max_unacknowledged_frames` confirme la fenêtre bornée ; les ACK restent fondés sur les trames sources consommées. Un flux PCM unique annonce `pcm_integrity: "sha256"`. La fin fournit `pcm_sha256` des octets f32le transmis et éventuellement `source_integrity` par périmètre ; les fins de pistes d’une file peuvent fournir leurs preuves source. Aucune empreinte SHA n’est annoncée pour les files et le DoP. La comparaison exige une fin complète à époque et nombre de trames identiques. Ces champs ne certifient ni les bits entiers originaux après conversion ni la sortie du DAC.

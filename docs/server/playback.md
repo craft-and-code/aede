@@ -248,3 +248,9 @@ The `dsd_pcm_profiles` capability allows `dsd_pcm_rate: 88200`, `176400` or `352
 ## Album PDF booklets
 
 The `album_booklets` capability announces `GET /api/v1/booklets?ref=release:…`: adjacent Digital Booklet PDFs with opaque IDs, names and sizes. Add `id` to read one original PDF. Ordinary catalog authentication and parental projection apply; responses never expose filesystem paths. Native Phémios opens an authenticated cache copy through the OS default PDF viewer after an explicit click. See [the complete contract](../design/album-booklets.md).
+
+### Optional renderer and integrity fields
+
+Interactive single-track PCM starts accept `pcm_window_ms` (1000–5000, default 1000). A DSP client may also request `target_lufs` (−30 to −9, default −18). Queue/DoP/noninteractive requests, nulls and out-of-range values are refused. A custom target additionally requires `client_dsp`. The shared SDK adjusts a resolved source gain to the requested reference before applying peak headroom. An unavailable gain remains unity; it is not treated as an implicit loudness measurement.
+
+`format.normalization_reference_lufs` confirms the configured source reference, not an achieved loudness measurement; missing source evidence may still leave the level unchanged. The source owns this decision. `format.max_unacknowledged_frames` confirms the bounded window; ACK semantics remain consumed source frames. Single-stream PCM advertises `pcm_integrity: "sha256"`. EOF provides `pcm_sha256` of precisely its transmitted f32le bytes and optional scoped `source_integrity`; queue track-end frames can provide per-source evidence. No SHA is advertised for queue streams or DoP. Client comparisons must match epoch and complete frame coverage before verification. These fields establish neither original integer bit identity after conversion nor DAC output integrity.

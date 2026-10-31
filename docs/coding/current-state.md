@@ -1,5 +1,7 @@
 # Aède — Current state
 
+The shared renderer now owns optional target LUFS, explicit device clock, standard/high resampling and 250–4000 ms queues. Source FLAC and qualified integer WavPack digests, optional streaming SHA-256 and explicit whole-file baseline comparison have separate integrity scopes. Phémios/FlacCompagnon adapters and source verification are tracked in the current review; no App rebuild is part of this work. See [output](../dsp/output.md), [integrity](../integrity.md) and [CLI comparison](../cli/integrity.md).
+
 ## Advanced crossfeed and produced DSP observations
 
 The shared effects/profile boundary adds parameterized crossfeed with linked/manual compensation and three recipes, actual rate-adapted IR envelopes/response and produced-PCM feedback. A regression fixes preventive gain using the original IR bound instead of the adapted coefficients. The scalar bound cache avoids repeated adaptation during renderer polling. See [advanced controls and observations](../design/playback-effects.md#shared-advanced-controls-and-observations). Apps and embedded engines remain unbuilt.

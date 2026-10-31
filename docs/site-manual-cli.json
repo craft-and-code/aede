@@ -1,5 +1,12 @@
 [
   {
+    "slug":"cli/integrity", "section":"cli",
+    "title":{"en":"integrity — Compare whole-file SHA-256","fr":"integrity — Comparer le SHA-256 du fichier complet"},
+    "description":{"en":"Compare an explicit file with a known SHA-256 baseline.","fr":"Comparer un fichier explicite à une référence SHA-256 connue."},
+    "source":{"en":"docs/cli/integrity.md","fr":"docs/fr/cli/integrity.md"},
+    "command":"integrity", "group":"maintenance"
+  },
+  {
     "slug": "cli/devices",
     "section": "cli",
     "title": { "en": "devices — Discover audio devices", "fr": "devices — Découvrir les appareils audio" },

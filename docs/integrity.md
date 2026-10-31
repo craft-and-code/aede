@@ -121,3 +121,11 @@ mixer, driver, receiver or DAC left the submitted audio unchanged.
 For command syntax, threads, stored verdicts and practical limits see [check](cli/check.md). For read-back of newly copied destination files see [copy](cli/copy.md); it has different verification semantics.
 
 For an explicit complete decoding test without playback, use [`check --decode-test`](cli/check.md#full-decode-test). This is separate from persisted container CRC verification.
+
+## Scoped shared playback evidence
+
+Shared ordinary FLAC decoding now requests the embedded original-PCM MD5 verification, as the core FLAC route already did. Canonical lossless integer WavPack with 16/24/32-bit storage compares its embedded MD5 against original signed little-endian integers before f32 conversion. Alternate checksum domains, float and lossy variants remain explicitly unsupported; an absent reference is `missing_reference`. A wrong digest fails playback instead of becoming natural EOF. CRC evidence describes decoded audio frames, not every metadata byte. Interrupted, unsupported, missing-reference and failed evidence never become a global healthy verdict. SACD image evidence is limited to the selected programme.
+
+Single-stream PCM format frames advertise `pcm_integrity: "sha256"`; EOF carries `pcm_sha256` and optional `source_integrity`. SHA-256 covers precisely the transmitted f32le bytes, including any server processing. Phémios hashes those received bytes before conversion/local DSP and compares only at matching epoch/frame count/EOF. Seek starts another digest; a partial visit stays partial. Older engines without that advertisement remain unverified. Queue streams and DoP do not advertise this comparison. This detects stream changes, not an authenticated source or DAC output. Original 32-bit integer PCM can lose low bits when converted to f32 before transport, even when transport SHA-256 matches.
+
+[`aede integrity`](cli/integrity.md) performs a separate explicit whole-file SHA-256 comparison, with optional `ring` already approved and shared via `integrity-sha256`. Minimal builds can omit it. A first observation without a known reference does not certify the original rip.

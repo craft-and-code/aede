@@ -153,3 +153,9 @@ The remaining acceptance is physical output: capture known joins on the intended
 No writing tags, no reorganising files on disk, no cloud, and no second
 catalog. Playback reads; the scan is still the only thing that writes what the
 library is.
+
+## Renderer settings and optional integrity extensions
+
+The common profile owns target LUFS, explicit output clock, resampling quality and local queue capacity. Clients do not reinterpret source normalization: local raw input resolves its target once; the server resolves a requested `target_lufs` before its peak cap using the same SDK reference-gain rule. Received PCM must confirm the requested `normalization_reference_lufs`; non-default targets refuse missing or different references, because reversing an unknown prior headroom cap is not reliable. Defaults remain compatible with older engines.
+
+An interactive single-track PCM start may request `pcm_window_ms` between 1000 and 5000. Queue/DoP/noninteractive/null/out-of-range requests fail before production. The returned `max_unacknowledged_frames` remains authoritative. Hashes are generated outside device callbacks; source digests, received f32le transport and queue underrun counters have separate scopes. The complete wire vocabulary remains optional for existing clients.
