@@ -161,3 +161,45 @@ fn profiled_preview_is_identical_to_the_shared_session_and_counts_only_programme
     assert_eq!(converter.programme, (257u64 * 44100).div_ceil(48000));
     assert_eq!(actual.len() / 2, converter.programme as usize + 2);
 }
+
+#[test]
+fn a_filter_update_queued_before_source_eof_drains_its_tail_without_extending_programme_time() {
+    use crate::playback::{PlaybackProfile, SourceGain};
+    let input = vec![0.1; 2000];
+    let wave = Wave::new(&input, 2);
+    let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+    let mut converter = Converter::profiled(
+        &decoder,
+        48000,
+        2,
+        PlaybackProfile::neutral(),
+        SourceGain::Unprocessed {
+            gain_db: 0.,
+            peak: Some(0.1),
+        },
+        1.,
+    )
+    .unwrap();
+    let (mut producer, _consumer) = pcm_queue::<f32>(2, 4096, false).unwrap();
+    let signals = Signals::default();
+    converter
+        .emit(&mut producer, &input, false, 1., &signals)
+        .unwrap();
+    let mut effects = crate::dsp::effects::Profile::default();
+    effects.impulse = Some(std::sync::Arc::new(
+        crate::dsp::effects::Impulse::new(48000, 1, &[0., 0., 1.]).unwrap(),
+    ));
+    assert!(signals.effects.lock().unwrap().submit(effects));
+    converter
+        .emit(&mut producer, &[], true, 1., &signals)
+        .unwrap();
+    assert_eq!(
+        producer.snapshot().queued_frames,
+        1002,
+        "the accepted final IR must drain its causal response"
+    );
+    assert_eq!(
+        converter.programme, 1000,
+        "causal tail must not become heard programme time"
+    );
+}

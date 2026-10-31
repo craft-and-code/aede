@@ -8,6 +8,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
 };
+mod filter_updates;
 mod render;
 mod worker;
 
@@ -58,7 +59,7 @@ struct Signals {
     source: Mutex<Option<crate::integrity::SourceReport>>,
     driver_xruns: AtomicU64,
     latency: crate::latency::OutputLatency,
-    effects: Mutex<Option<crate::dsp::effects::Profile>>,
+    effects: Mutex<filter_updates::FilterUpdates>,
 }
 impl Default for Signals {
     fn default() -> Self {
@@ -76,7 +77,7 @@ impl Default for Signals {
             source: Mutex::new(None),
             driver_xruns: AtomicU64::new(0),
             latency: Default::default(),
-            effects: Mutex::new(None),
+            effects: Mutex::new(Default::default()),
         }
     }
 }
@@ -255,11 +256,24 @@ impl MinimalPlayer {
         if self.signals.finished.load(Ordering::Acquire) {
             return Ok(false);
         }
-        *self
+        if self.signals.failed.load(Ordering::Acquire)
+            || self.signals.cancel.load(Ordering::Acquire)
+            || self
+                .worker
+                .as_ref()
+                .is_none_or(|worker| worker.is_finished())
+        {
+            return Ok(false);
+        }
+        if !self
             .signals
             .effects
             .lock()
-            .map_err(|_| "DSP update unavailable.")? = Some(effects);
+            .map_err(|_| "DSP update unavailable.")?
+            .submit(effects)
+        {
+            return Ok(false);
+        }
         if let Some((profile, _)) = &mut self.profile {
             *profile = next;
         }
