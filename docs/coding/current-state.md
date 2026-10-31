@@ -1,5 +1,9 @@
 # Aède — Current state
 
+## Advanced crossfeed and produced DSP observations
+
+The shared effects/profile boundary adds parameterized crossfeed with linked/manual compensation and three recipes, actual rate-adapted IR envelopes/response and produced-PCM feedback. A regression fixes preventive gain using the original IR bound instead of the adapted coefficients. The scalar bound cache avoids repeated adaptation during renderer polling. See [advanced controls and observations](../design/playback-effects.md#shared-advanced-controls-and-observations). Apps and embedded engines remain unbuilt.
+
 ## Explicit shared AutoEq catalogue
 
 `aede-autoeq` now owns optional bounded HTTPS, pinned-index search, prepared-result download, attribution and the shared private cache. The canonical editor and CLI use the same service without networking in the audio engine. Search/download remain explicit, preview does not apply playback, and cached data works without a connection. See [the catalogue contract](../design/shared-audio.md#explicit-autoeq-catalogue-service). No App or embedded engine is rebuilt.

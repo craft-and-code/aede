@@ -1,8 +1,16 @@
 # Shared playback improvements
 
-Implementation update (2026-10-30): the shared preset library, retained 10/15/31-band graphic modes, independent L/R controls and analytical coefficient response are now implemented. Numeric and slider editing use one shared renderer. Local parametric-text import and frequency/gain point dragging are now implemented; optional catalogue retrieval remains planned; the sections below retain the broader target. See [current equalizer contract](shared-audio.md#shared-equalizer-layouts-and-response-inspection).
+Source status (2026-10-31): shared playback/profile/session, local-user presets, parametric and graphic 10/15/31-band EQ, independent L/R, analytical curves, frequency/gain point dragging, local AutoEq import and explicit cached catalogue access are implemented. Advanced crossfeed, rate-adapted IR inspection and produced-PCM feedback are implemented in the common DSP/profile boundary and canonical client UI. The [processing contract](playback-effects.md) describes exact semantics; installed Apps are not rebuilt in this series.
 
-Status: shared playback/profile implementation in progress on 2026-10-30; later crossfeed, graphical EQ, preset-library and automatic-correction work remains proposed. The [current processing contract](playback-effects.md) remains authoritative for shipped source behavior.
+| Area | Remaining work |
+| --- | --- |
+| Equalization | Mouse width handles for Q; additional bundled recipes; seamless live changes |
+| Crossfeed | Optional explicit delay only after separate phase/transient qualification |
+| Convolution | Guided acoustic measurement/filter preparation; seamless IR transitions |
+| DSP feedback | Device/OS latency observation beyond the produced-PCM stage |
+| Other planned extensions | Configurable LUFS target, selectable resampling quality, independently scoped integrity reporting |
+
+The following sections retain the design rationale and broader targets. Local-user preset ownership supersedes the initial account-private-storage proposal; a shared local library was selected explicitly.
 
 ## 1. Finish the shared playback contract first
 
@@ -26,7 +34,7 @@ Acceptance: the same profile and source frames produce the same post-processing 
 
 ## 2. Shared presets and complete equalizer views
 
-The shared local-user preset library and common selector are implemented through `aede_audio::playback::PresetStore`; see [the contract](shared-audio.md#shared-local-preset-library). Account-backed storage, response views and expanded equalizer modes remain follow-up work.
+The shared local-user preset library and common selector are implemented through `aede_audio::playback::PresetStore`; see [the contract](shared-audio.md#shared-local-preset-library). Account-backed storage is not part of the selected local-user library. Response views and expanded equalizer modes are implemented.
 
 Define versioned named presets with stable IDs, filter configuration, preamp/headroom policy, optional channel mode and optional IR resource identity. Support explicit save, duplicate, rename, reset, import and export. Separate bundled read-only defaults, attributed imported data and user-owned edits. Handle malformed/unknown versions, conflicts, cancellation and migration without deleting an existing profile. Local-only clients need portable profiles without an account/server dependency; server-backed storage remains account-private. IR assets require bounded portable resources, not machine-specific absolute paths in shared presets.
 

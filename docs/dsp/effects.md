@@ -34,3 +34,7 @@ Convolution retains the chosen impulse's delay and tail. These delays do not mea
 Phémios distinguishes desired settings from active processing, known from unknown preventive peaks, true-peak gain reduction and sample-guard interventions. A guard intervention is clipping protection, not a true-peak limiter meter. Measurements precede callback ramps, integer dither, the OS mixer and the DAC.
 
 The software checks include direct convolution references, independent peak measurements, continuous/split inputs, malformed responses and account retirement. They do not establish physical DAC fidelity or listening preference. The [engineering contract](../design/playback-effects.md) records algorithms, limits and qualification.
+
+## Advanced crossfeed and DSP feedback
+
+The shared profile editor exposes cutoff, opposite-channel attenuation, linked/manual direct compensation and light/reference/strong recipes. Existing reference PCM and zero-strength bypass are preserved. IR inspection shows source/prepared clocks and taps, adaptation delay, retained silence, impulse envelope and actual magnitude response. Produced-PCM diagnostics show 100 ms exponential RMS, accumulated peaks, applied local gains, preventive attenuation, limiter reduction and software buffering/tail counters. They may lead listening by the device queue depth. Settings apply at the next output opening. See [the processing contract](../design/playback-effects.md#shared-advanced-controls-and-observations) and `aede presets inspect ID RATE`.
