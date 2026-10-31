@@ -239,3 +239,53 @@ The existing profile bridge now serves optional version-one `effects` metadata a
 The Rust equalizer projects left/right Q endpoints on its log-frequency parameter scale. Endpoint drags retain the band centre and gain, clamp Q centrally, reject graphic/linked-right or mixed-axis requests and preserve imported edit attribution. Endpoints outside the display are unavailable. These are parameter handles, not claims about exact digital −3 dB crossings. The canonical widget only maps SVG pixels and retains gesture ownership/cancellation.
 
 `PlaybackProfile::live_filters` admits compatible filter-only changes at the actual clock; source controls, output settings and limiter changes require reopen. `PostProcessor` retains its original source-preparation reference while its active filter target changes. `MinimalPlayer` forwards admitted updates to the decoder worker, never the callback. The shared observer includes transition frames and additional target headroom. Driver delay evidence stays in the distinct output-health scope. See [live transitions and output delay](playback-effects.md#prepared-live-filter-transitions).
+
+## Independent builds and library delivery
+
+The three products own their entry points and lockfiles. Shared Rust libraries form a dependency DAG even though the Aède and FlacCompagnon repositories currently reference one another. SolidJS/Tauri are host concerns. A normal library consumer must not need another application's executable or frontend build.
+
+```mermaid
+flowchart TD
+  A["Aède CLI / server / desktop"] --> C["aede-core: catalogue and policy"]
+  P["Phémios native client"] --> U["aede-audio: decode, sessions, wire, output"]
+  F["FlacCompagnon App / CLI"] --> N["flaccompagnon-core: analyses and reports"]
+  F --> V["flaccompagnon-services: editing and conversion"]
+  V --> N
+  V --> U
+  C --> N
+  C --> U
+  N --> U
+  N --> S["flaccompagnon-spectrogram: FFT / PNG"]
+  F --> U
+  P --> Q["aede-autoeq: optional catalogue"]
+  F --> Q
+  Q --> U
+  Q --> R["aede-presets: protected local storage"]
+  U --> D["aede-dsp: processing / measurement"]
+  U -->|optional profile persistence| R
+  P -. authenticated HTTP / WebSocket .-> A
+  P --> I["canonical packages/ui"]
+  F -. tracked source snapshot .-> I
+```
+
+This is the major internal dependency map, not an enumeration of every third-party Cargo/npm package. Aède additionally separates accounts, LAN devices and moods from catalogue/server policy. Phémios owns its CD/transfer/WebAudio adapters. FlacCompagnon owns editing/conversion services. Phémios packages an Aède sidecar for local-engine use; remote-server use has its own capability negotiation. FlacCompagnon analysis and local preview link libraries and require no running Aède server.
+
+Current coordination points:
+
+- Both client workspaces pin `aede-audio` and `aede-autoeq` to one immutable Aède Git revision; Aède pins the analysis source separately. Committing a new local SDK pin does not make that revision available to a fresh remote checkout until the source is delivered.
+- Aède patches the analysis dependency's Git audio/DSP anchor to its local workspace to retain one codec implementation. Mixed incompatible SDK identities can produce distinct Rust public types and duplicated native code; arbitrary independent SHA substitutions are unsafe.
+- Each application retains `Cargo.lock`; `--locked` builds reproduce its selected versions. Sharing compatible library versions should not require identical application versions or synchronized releases.
+- The canonical UI is a reviewed source snapshot with per-file hashes. Building FlacCompagnon does not require building Phémios or resolving a sibling path.
+- Rust source compatibility, HTTP capability/schema compatibility, profile/report/cache schema versions and physical backend qualification are separate contracts. A newer library cannot manufacture an unavailable server/device capability.
+
+Recommended registry delivery:
+
+1. Freeze/document public library APIs and source/profile/report schema migrations; keep catalogue, accounts, HTTP and Tauri outside the audio/DSP libraries.
+2. Publish independently versioned DSP/preset foundations, then the audio SDK and optional AutoEq service. Publish the spectrogram library and analysis core once their prerequisites are available. Versions of these libraries need not match versions of the three applications.
+3. Give every dependency a registry version requirement. Local development can retain `path + version`; reviewed source candidates can retain `git + version`. Cargo uses the registry version for published packages. Compatible requirements plus application lockfiles permit reviewed patch updates without automatic changes to deployed builds.
+4. Resolve private vendor patches before replacing Git/path sources: registry resolution must retain the reviewed codec/platform fixes, not substitute unmodified packages with the same upstream version. Validate the actual extracted archive on each supported feature/platform profile, including bundled native sources and test-fixture availability.
+5. Verify each product from a fresh standalone checkout with committed lockfiles, no sibling checkout/patch configuration and documented optional sidecar acquisition. Test the minimum supported and current compatible SDK/server contracts. Promote the registry sources only after all consumers pass.
+
+The current `flaccompagnon-core` package is not registry-ready: local `cargo package --no-verify --allow-dirty --offline` refuses its unversioned Git `aede-audio` dependency, and its path spectrogram dependency also has no version requirement. The audio SDK likewise has path-only internal DSP/preset dependencies to prepare. Publishing just the analysis crate would not remove those constraints or reduce the CPU/memory cost of analysis. Optional decode/I/O features or a separately scoped decoded-input analysis kernel could reduce dependencies for consumers that already supply samples, while retaining one implementation.
+
+Registry publication is a separate delivery action; no package is uploaded by these checks. Primary rules: [Cargo dependency sources and versions](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html), [SemVer compatibility](https://doc.rust-lang.org/cargo/reference/semver.html), [packaging and publication](https://doc.rust-lang.org/cargo/reference/publishing.html).

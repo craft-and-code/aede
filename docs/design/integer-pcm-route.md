@@ -1,6 +1,6 @@
 # Shared integer PCM route
 
-Status: shared integer reader and 32-bit source/packing admission implemented; the authenticated integer transport and shared SDK codec are implemented in source. Shared exact sessions/native output and physical qualification remain proposed. This plan extends the [existing exact playback contract](bit-perfect.md) and its [capture acceptance protocol](../coding/bit-perfect-acceptance.md). It does not replace the DSP route or the separate original-DSD/DoP route.
+Status: shared integer reader and 32-bit source/packing admission implemented; the authenticated integer transport and shared SDK codec are implemented in source. Shared software sessions/adapters are now extracted; native player/output and physical qualification remain proposed. This plan extends the [existing exact playback contract](bit-perfect.md) and its [capture acceptance protocol](../coding/bit-perfect-acceptance.md). It does not replace the DSP route or the separate original-DSD/DoP route.
 
 ## What must be preserved
 
@@ -16,7 +16,7 @@ Source integrity, transport identity, admitted output properties and physical ca
 | --- | --- | --- |
 | Integer format and layout | `aede_audio::format::IntegerPcmFormat`, re-exported by the core | 16/24/32-bit source precision implemented; valid precision remains separate from the i32 container |
 | Source-depth reader | `aede_audio::integer::IntegerFileDecoder`, native FLAC/RIFF PCM WAV 16/24/32-bit mono/stereo | Implemented; core keeps only error/API compatibility mapping. Independent 32-bit fixtures, EOF/seek/MD5 and low-bit vectors qualify the software source API. |
-| Exact sessions/adapters | Core `ExactPcmSession` and `ExactPcmAdapter`, with exact integer packing/widening and qualified software float mappings | Move reusable contracts to aede-audio and re-export for compatibility; do not copy them into either client |
+| Exact sessions/adapters | SDK `ExactPcmSession` and `ExactPcmAdapter`, with exact integer packing/widening and qualified software float mappings | Extracted with compatibility re-exports; existing behavior/private tests retained in the SDK |
 | Queue/lifecycle | Shared generic PCM queue, including i32, strict failure latching and startup handling | Share configurable prefill with strict-mode admission; prove no inserted or dropped programme frames |
 | File/transport evidence | Shared SHA-256 and decoder-scoped MD5/CRC evidence | Bind the integer transport's typed format, identity, epoch and range as well as its data |
 | Device backends | Strict CLI direct ALSA candidate; dedicated DoP CoreAudio/WASAPI/ALSA lifecycle | Reuse appropriate owned-device lifecycle code; separately qualify PCM representations and runtime observations |
@@ -38,6 +38,8 @@ Acceptance: independent source vectors retain signed endpoints, low bits, distin
 
 Move the reusable exact reader/session/adapters to aede-audio, with compatibility re-exports and application-specific error mapping. Reuse the existing decoder factory, frame checks and original-integer FLAC MD5 verification; do not implement a second FLAC reader. Add full 32-bit source admission and packing/widening vectors. Metering receives a separate observation copy and cannot write to playback buffers.
 
+Software extraction is implemented in `aede_audio::exact_session` and `exact_output`; the core modules re-export these same types. Existing packing/session tests move with their private state assertions; decoder-dependent and loudness-meter cases retain explicit feature gates.
+
 Acceptance: direct integer oracles and reference-encoded files agree through decode, arbitrary block splits, seek pre-roll, natural joins and final EOF. Source error, missing tail and MD5 mismatch remain errors. Independent device-free conformance fixtures exercise the CLI and both client adapters with the same data.
 
 ### 3. Add an explicit integer transport extension
@@ -55,6 +57,8 @@ The nested `format.integer_pcm` descriptor contains version, a fresh 128-bit str
 `integer_sha256_v1` binds canonical typed descriptor bytes, ordered PCM payload and a typed terminal frame count/source-end range. Packetization is deliberately excluded: the SDK safely reframes a partial ACK/lease window while preserving samples and final digest. The normal `eof` envelope carries the version/epoch/frame count/source-end/SHA-256 footer in `integer_pcm`. A failed or missing terminal comparison cannot certify a prefix; encoder and receiver failures latch. This proves complete received PCM for the selected transfer, independently of device consumption or the decoder’s separate source digest. FLAC source evidence reuses the original-integer reader; WAV has no invented embedded digest.
 
 Software coverage includes signed 32-bit endpoints/low bits, precision and metadata mismatches, inter-transfer replay, corruption, order/missing/duplicate frames, stale epochs, partial windows and terminal failure. Authenticated loopback fixtures exercise real FLAC/WAV 32-bit transfer, source-frame ACK/history and interactive seek/reset. Source-only checks include the receive-only SDK feature without decoder/device features. No native App route or physical output is thereby qualified.
+
+The shared `ExactReceiver` bridges wire admission to that exact session without a decoder or device feature. It validates a whole packet, splits it into session-sized blocks (including mono packets larger than 4,096 frames), and emits source integers plus exact encoded bytes/occurrence spans. A callback rejection poisons the transfer; only accepted submissions advance its submitted-frame counter. Completion is emitted only after full EOF comparison and accepted coverage. These counters describe callback submission, never hardware consumption. Authenticated FLAC/WAV32 loopback also checks its encoded output against the independent integer reference.
 
 ### 4. Route all three consumers through the same exact player
 

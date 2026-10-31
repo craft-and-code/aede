@@ -92,3 +92,35 @@ Acceptance: present/missing/mismatching references, cancellation, early stop, pr
 6. IR feedback/live transitions and the independently scoped integrity extensions.
 
 Each step is a separate reviewable series of commits after its checks. Run the locked source gates in all affected repositories, feature-isolation/conformance tests, frontend accessibility/behavior checks and measured release profiling. Keep publication/source pin updates coordinated. Rebuilding installed Apps, native Windows/Linux/DAC acceptance and perceptual preference require their own explicit work; this plan does not certify them.
+
+## Current DSP inventory and next priorities
+
+This inventory describes implemented library/source capabilities, not a claim that every host or installed App exposes every control. Exact integer and original-DSD routes exclude modifying DSP. Analysis/report/spectrogram services retain their source-domain evidence separately from processed playback observations.
+
+| Capability | Implemented scope | Boundary / follow-up |
+| --- | --- | --- |
+| Shared execution | Typed versioned profile, source gain admission, continuous source processing and one post-mix protector | Native exact-player integration remains separate |
+| Volume and transitions | Software volume/mute, controlled ramps, source mixing/crossfade, compatible 20 ms prepared EQ/FIR/crossfeed transitions | Source/clock/protection changes reopen; transitions add no duplicate final limiter |
+| Tone | Broad bass/treble controls | Parametric/graphic EQ supplies detailed correction |
+| Parametric EQ | 1–32 slots, eight by default; bell, low/high shelf, low/high pass and notch; linked or independent L/R | Frequency 10–96,000 Hz subject to clock/Nyquist admission, gain ±24 dB, Q 0.1–20 |
+| Graphic EQ / editor | 10/15/31 bands; analytical coefficient response; draggable frequency/gain and Q width; keyboard/cancel controls | Further recipes/targets are optional |
+| Presets | Shared local-user library, built-ins, named save/replace/copy/rename/delete, portable import/export with IR and attribution, conflict refusal | Library registry/version policy is independent of App releases |
+| AutoEq | Prepared parametric-text import, preamp, attribution/edit status, explicit pinned-catalogue search/download/cache | No on-device measurement or automatic optimization is implied |
+| Crossfeed | Stereo headphone model, amount, 300–2,000 Hz cutoff, 3–15 dB feed attenuation, linked/manual 0.5–3 dB direct compensation; three recipes | No HRTF/room virtualization; optional delay needs separate phase/transient qualification |
+| Convolution | Rate-adapted mono/stereo WAV IR, up to 65,536 taps/channel, partitioned FFT, causal tail accounting, gain bound and impulse/frequency inspection | No guided room measurement or general multichannel correction matrix |
+| Loudness normalization | Off/track/album, target −30 to −9 LUFS (default −18), priority to current attributed analysis, common programme measurement/cache and fallback | Album loudness integrates the programme; headroom may prevent reaching the target |
+| Headroom / safety | Preventive bounds for actual adapted filters, guard counts, stereo-linked true-peak limiter with 8× reconstruction, 5 ms lookahead, 100 ms release, adjustable ceiling and 0.5 dB internal reserve | Attack/release/model choices remain fixed; observations do not measure the DAC |
+| Resampling | Continuous Rubato conversion, standard/high quality, anti-aliasing and tested rate ratios, explicit supported output clocks | Qualification covers stated ratios; original-bit routes do not resample |
+| Conversion | Shared exact source-depth integer packing/widening and qualified float mappings; TPDF quantizer primitive used by DSD-to-PCM conversion | Ordinary DSP playback integer quantization/dither policy needs consistent shared wiring/audit; no dither in exact routes |
+| Meters / scheduling | Generated input/output RMS/peaks, gain reduction, tails/processing delay, driver callback-delay estimate, queue/shortage/xrun counters; 250–4,000 ms output queues | Measurement point and unsupported true-peak estimates stay explicit; physical/acoustic calibration remains separate |
+| Integrity around DSP | Decoder-scoped MD5/checksums, optional file baseline SHA-256, float wire comparison, context/epoch/range-bound integer wire proof | Received PCM, source integrity, output admission and physical capture remain distinct |
+
+Priority order for further work:
+
+1. Complete exact native playback and digital-capture qualification. Add a repeatable objective quality/performance matrix: passband/stopband/phase, impulse position/tails, intersample limiting, clipping, quantization noise, CPU/memory, callback deadlines and bounded-load starvation. Publish measured cells and regressions instead of a market-ranking claim.
+2. Unify and expose final DSP quantization/dither consistently; qualify high-quality conversion, bypass identity and numerical/latency behavior at supported clocks. Add level-matched comparison controls and auditable diagnostics where they improve decisions.
+3. Add explicit channel routing/balance/polarity/mono, speaker delay/time alignment and crossover/subwoofer management as a separately qualified multichannel pipeline. Extend convolution to that matrix only after memory/CPU/latency budgets pass.
+4. Offer guided measurement and correction design with saved targets and measurement provenance; retain headroom, maximum boost and phase/latency constraints. Prepared AutoEq application remains useful without claiming personalized measurements.
+5. Consider dynamic EQ, compressor/multiband dynamics, additional limiter timing/character options and optional noise shaping only with a defined listening purpose and numerical/quality evidence. Spatial/headphone virtualization requires its own model/measurements. These are proposed capabilities, not current controls.
+
+The objective is reliable, measurable processing and clear user control. No comparative listening/capture study currently establishes a universal superiority ranking.
