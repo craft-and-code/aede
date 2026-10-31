@@ -1,5 +1,5 @@
 //! Shared parameter-space handles and edits, independent of pixels and input devices.
-use super::{Band, EqualizerProfile, Error, GAIN_DB_LIMITS, Mode, Q_LIMITS};
+use super::{Band, EqualizerProfile, Error, FREQUENCY_HZ_LIMITS, GAIN_DB_LIMITS, Mode, Q_LIMITS};
 /// A parameter handle on a logarithmic 10 Hz–20 kHz (or admitted Nyquist) display.
 #[derive(Clone, Copy, Debug)]
 pub struct PointHandle {
@@ -136,8 +136,10 @@ impl EqualizerProfile {
                         } else {
                             -1.
                         };
+                        // The display may clip a valid retained centre. Keyboard edits
+                        // follow parameter limits; the actual clock is checked below.
                         frequency = (frequency * 2_f64.powf(sign / step))
-                            .clamp(10., super::curve::display_upper_hz(rate)?);
+                            .clamp(FREQUENCY_HZ_LIMITS[0], FREQUENCY_HZ_LIMITS[1]);
                     }
                     PointDirection::Up | PointDirection::Down => {
                         let sign = if matches!(direction, PointDirection::Up) {

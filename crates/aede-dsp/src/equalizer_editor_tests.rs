@@ -1,5 +1,67 @@
 use super::*;
 #[test]
+fn keyboard_frequency_edits_follow_parameter_bounds_instead_of_the_visible_grid() {
+    let mut p = EqualizerProfile {
+        enabled: true,
+        ..Default::default()
+    };
+    p.bands[0].frequency_hz = 30000.;
+    p.bands[0].gain_db = 3.;
+    for (direction, ratio) in [
+        (PointDirection::Right, 2_f64.powf(1. / 12.)),
+        (PointDirection::Left, 2_f64.powf(-1. / 12.)),
+    ] {
+        let changed = p
+            .edit_point(
+                192000,
+                0,
+                0,
+                PointEdit::Key {
+                    direction,
+                    fine: false,
+                    adjust_q: false,
+                },
+            )
+            .unwrap();
+        assert!((f64::from(changed.bands[0].frequency_hz) - 30000. * ratio).abs() < 0.01);
+        assert_eq!(changed.bands[0].gain_db, 3.);
+        assert_eq!(changed.bands[0].q, p.bands[0].q);
+        assert!(changed.point_handles(192000, 0).unwrap()[0].clipped);
+    }
+    p.bands[0].frequency_hz = 96000.;
+    assert_eq!(
+        p.edit_point(
+            384000,
+            0,
+            0,
+            PointEdit::Key {
+                direction: PointDirection::Right,
+                fine: false,
+                adjust_q: false,
+            }
+        )
+        .unwrap()
+        .bands[0]
+            .frequency_hz,
+        96000.
+    );
+    p.bands[0].frequency_hz = 23000.;
+    assert!(
+        p.edit_point(
+            48000,
+            0,
+            0,
+            PointEdit::Key {
+                direction: PointDirection::Right,
+                fine: false,
+                adjust_q: false,
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(p.bands[0].frequency_hz, 23000.);
+}
+#[test]
 fn normalized_positions_use_log_frequency_and_the_requested_gain_without_touching_q() {
     let p = EqualizerProfile {
         enabled: true,
