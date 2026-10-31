@@ -11,6 +11,8 @@ rust-version.workspace = true
 default = []
 # Explicit integrity audits and transport comparisons reuse the approved TLS hash implementation.
 integrity-sha256 = ["dep:ring"]
+# Versioned integer wire codec; receiving needs neither a decoder nor a device.
+integer-transport = ["dsp", "dep:serde_json", "integrity-sha256"]
 dsp = ["dep:aede-dsp"]
 # Reuse the existing programme meter without adding device output or JSON.
 loudness = ["decode", "dsp", "aede-dsp/loudness"]

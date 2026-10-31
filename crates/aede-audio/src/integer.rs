@@ -85,6 +85,13 @@ impl IntegerFileDecoder {
         }
     }
 
+    /// Existing original FLAC evidence, before conversion or transport; WAV has no digest here.
+    pub fn source_integrity(&self) -> Option<crate::integrity::SourceReport> {
+        match &self.source {
+            Source::Flac(f) => Some(f.integrity()),
+            Source::Wav(_) => None,
+        }
+    }
     /// Read complete interleaved frames into a caller-owned integer buffer.
     ///
     /// A short read is normal; only `Ok(0)` establishes successful EOF. Empty

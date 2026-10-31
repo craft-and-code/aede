@@ -304,10 +304,8 @@ impl ExactPcmAdapter {
             return Err(ExactOutputError::BlockTooLarge);
         }
         let bits = self.source.bits_per_sample();
-        let negative_limit = -(1_i64 << (bits - 1));
-        let positive_limit = (1_i64 << (bits - 1)) - 1;
         for (index, &sample) in samples.iter().enumerate() {
-            if !(negative_limit..=positive_limit).contains(&i64::from(sample)) {
+            if !self.source.contains(sample) {
                 return Err(ExactOutputError::SampleOutOfRange {
                     index,
                     sample,

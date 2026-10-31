@@ -21,6 +21,8 @@ pub mod dsd;
 pub mod format;
 #[cfg(all(feature = "decode", feature = "dsp"))]
 pub mod integer;
+#[cfg(feature = "integer-transport")]
+pub mod integer_transport;
 pub mod integrity;
 pub mod latency;
 #[cfg(feature = "decode")]

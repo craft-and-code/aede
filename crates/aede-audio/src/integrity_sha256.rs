@@ -2,6 +2,7 @@
 use super::{Verdict, hex};
 use ring::digest::{Context, SHA256};
 /// An epoch identifies the byte range after a seek/reset, not the whole original file.
+#[derive(Clone)]
 pub struct TransportDigest {
     epoch: u64,
     frames: u64,

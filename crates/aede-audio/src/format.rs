@@ -54,6 +54,11 @@ impl IntegerPcmFormat {
         self.bits_per_sample
     }
 
+    /// Whether a canonical right-justified signed sample fits the valid source precision.
+    pub fn contains(self, sample: i32) -> bool {
+        let limit = 1_i64 << (self.bits_per_sample - 1);
+        (-limit..limit).contains(&i64::from(sample))
+    }
     /// Original mono or front-left/front-right stereo association.
     pub fn layout(self) -> aede_dsp::ChannelLayout {
         self.pcm.layout()
