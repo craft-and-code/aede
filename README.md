@@ -516,6 +516,7 @@ Complete guides to Aède's features and architecture:
 - [Expanded Native Formats](docs/design/native-audio-qualification.md) — Approved FLAC/AAC integrations, real profile references, Matroska audio and remaining delivery boundaries
 - [Audio Format Matrix](docs/design/audio-format-matrix.md) — Cross-application decoder coverage, remaining external tools and replacement acceptance
 - [Transparent Playback & Bit-Perfect Contract](docs/design/bit-perfect.md) — Integer source decoding, local playback policies and separate digital-output acceptance
+- [Shared Integer PCM Route Proposal](docs/design/integer-pcm-route.md) — Reuse the exact core, add integer transport and qualify native output before a hardware claim
 - [DSP Product Proposal](docs/design/dsp-product-proposal.md) — Free and Premium processing priorities and research sources
 - [Release Identification](docs/design/identification.md) — Matching releases to recordings
 - [Annotations Design](docs/design/annotations.md) — User metadata model

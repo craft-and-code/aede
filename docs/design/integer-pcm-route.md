@@ -1,0 +1,86 @@
+# Shared integer PCM route
+
+Status: proposed follow-up, not an implemented transport or a physical-output certification. This plan extends the [existing exact playback contract](bit-perfect.md) and its [capture acceptance protocol](../coding/bit-perfect-acceptance.md). It does not replace the DSP route or the separate original-DSD/DoP route.
+
+## What must be preserved
+
+The guarantee concerns the ordered, decoded integer sample values, their valid precision, channel association and source clock. FLAC file bytes and WAV packing need not match: lossless decoding and an invertible container adaptation are expected. No normalization, preamp, software volume, EQ, convolution, crossfeed, limiter, dither, resampling, downmix, overlap or control ramp may alter programme samples.
+
+The current Aède-to-Phémios music stream is f32le. Its SHA-256 proves the transferred payload, not preservation before conversion or after the receiving client. Binary32 has 24 significant binary digits; it cannot represent every 32-bit integer. The new route keeps source-depth integers in i32 containers through decoding, transport and queues. Any final representation adapter must be independently proven exact. A wider output container alone is not evidence of wider effective precision.
+
+Source integrity, transport identity, admitted output properties and physical capture are separate evidence. A successful hash must never promote an unknown device route to a physical guarantee. Digital capture can qualify a stated measurement point; it cannot establish that an analogue output has unchanged “bits”.
+
+## Existing pieces to reuse
+
+| Piece | Present implementation | Required work |
+| --- | --- | --- |
+| Integer format and layout | `aede_audio::format::IntegerPcmFormat`, re-exported by the core | Extend admitted source precision to 32 bits after independent vectors; retain explicit valid/container precision |
+| Source-depth reader | `aede-core` integer FLAC/RIFF PCM WAV decoder, currently 16/24-bit mono/stereo | Extract portable reading and existing frame/MD5 guards into aede-audio; keep core error/catalogue mapping thin; add 32-bit sources |
+| Exact sessions/adapters | Core `ExactPcmSession` and `ExactPcmAdapter`, with exact integer packing/widening and qualified software float mappings | Move reusable contracts to aede-audio and re-export for compatibility; do not copy them into either client |
+| Queue/lifecycle | Shared generic PCM queue, including i32, strict failure latching and startup handling | Share configurable prefill with strict-mode admission; prove no inserted or dropped programme frames |
+| File/transport evidence | Shared SHA-256 and decoder-scoped MD5/CRC evidence | Bind the integer transport's typed format, identity, epoch and range as well as its data |
+| Device backends | Strict CLI direct ALSA candidate; dedicated DoP CoreAudio/WASAPI/ALSA lifecycle | Reuse appropriate owned-device lifecycle code; separately qualify PCM representations and runtime observations |
+| Consumers | Thin CLI, Phémios mixer/device adapter and FlacCompagnon preview adapter | Select the same exact session; leave the mixer and DSP path outside the strict route |
+
+The i32 output representation supported today does not establish support for original 32-bit sources. Preserve all existing 16/24-bit tests and public re-exports while extracting reusable modules. Core catalogue/history rules, authentication, Tauri and UI dependencies stay outside aede-audio. No new dependency or unsafe boundary is pre-approved by this plan.
+
+## Delivery sequence
+
+### 1. Freeze the shared contract and the qualification matrix
+
+Define a typed exact-output intent independent of `PlaybackProfile` DSP controls. Transport settings, including bounded queue capacity, remain configurable without changing samples. Require explicit source rate, valid bits, signed representation, channel layout and frame alignment. Preserve the ordinary DSP profile separately; conflicting explicit processing requests must be refused rather than silently applied.
+
+First scope: native integer RIFF/WAVE and FLAC, 16/24/32 bits, mono/stereo. Publish only tested rate/device cells. Preserve the source rate exactly and refuse unsupported cells; do not carry the float transport's conversion policy into this path. Float source files, surround and other lossless codecs need separate qualification. Lossy decoding cannot reconstruct the original pre-compression integer signal. DSD/DST/SACD original-bit playback stays in its existing DoP contract.
+
+Acceptance: independent source vectors retain signed endpoints, low bits, distinct channel patterns, first/last frames and exact counts. Include values adjacent to 2^24 and i32 endpoints to expose an accidental f32 conversion. Invalid source/format requests fail before device admission.
+
+### 2. Extract and qualify the integer source/session in Aède
+
+Move the reusable exact reader/session/adapters to aede-audio, with compatibility re-exports and application-specific error mapping. Reuse the existing decoder factory, frame checks and original-integer FLAC MD5 verification; do not implement a second FLAC reader. Add full 32-bit source admission and packing/widening vectors. Metering receives a separate observation copy and cannot write to playback buffers.
+
+Acceptance: direct integer oracles and reference-encoded files agree through decode, arbitrary block splits, seek pre-roll, natural joins and final EOF. Source error, missing tail and MD5 mismatch remain errors. Independent device-free conformance fixtures exercise the CLI and both client adapters with the same data.
+
+### 3. Add an explicit integer transport extension
+
+Use the existing authenticated native playback connection with a negotiated, versioned integer capability. A proposed initial payload is little-endian source-depth signed i32, right-justified, with explicit valid bits; this is distinct from normalized full-width device packing. Keep wire parsing, frame validation and hashing in the shared SDK.
+
+Bind stream identity, source format/layout, epoch, first source frame and ordered complete payload coverage in one deterministic typed digest domain. Reject changed sample counts, channel maps, valid precision, stale epochs and data after terminal EOF. Source digest and wire digest retain their different byte domains. ACK/history still count actual accepted/consumed source frames, not received/preloaded bytes.
+
+Acceptance: server-to-client fixtures catch a changed low bit, reordering, duplication, missing frames/tail, swapped channels, malformed metadata, wrong epoch and missing/mismatching final digest. An older engine refuses the requested strict route explicitly; there is no automatic f32 fallback.
+
+### 4. Route all three consumers through the same exact player
+
+Add one exact-session/device adapter in the SDK. The CLI keeps its existing policy selector; Phémios and FlacCompagnon select that shared route. Do not pass integer playback through their f32 mixer or DSP session. Use shared capability/refusal descriptors in the canonical UI, including unavailable software volume, normalization, DSP and crossfade.
+
+A user can explicitly leave strict mode to regain those controls. Do not silently downgrade while leaving a bit-perfect label visible. Buffer-size changes are scheduling choices. A programme underrun, route change, ambiguous device state or insufficient precision terminates strict verification; it must not recover by substituting programme silence and claim uninterrupted exact playback. Startup/idle/verified final padding stays outside programme coverage. Pause/seek/stop must use their documented exact lifecycle without fades over programme samples.
+
+Acceptance: both clients and the CLI exercise the same conformance matrix, including stale requests and late cleanup, bounded-load starvation, short programmes, seeks and compatible/incompatible joins. No application owns copied integer conversion or integrity logic. WebAudio must not inherit native output admission; it remains unsupported for this guarantee without its own qualified route.
+
+### 5. Qualify the native PCM backends
+
+Qualify one platform at a time, beginning with the macOS development environment, then Windows and Linux. Software backends may progress independently; no untested platform inherits another platform's qualification.
+
+- macOS: evaluate direct CoreAudio PCM I/O, owned-device access, actual physical/virtual format, nominal clock, channel association and unity software controls. Hog mode alone is insufficient. A float-only or insufficient-precision device must be refused for unqualified 32-bit output. If an exact final float adapter is later admitted, it needs its own complete conversion and downstream-precision evidence.
+- Windows: qualify WASAPI exclusive PCM, actual opened format, valid/container bits, channel map, clock and control/enhancement state. Do not rely on a shared mixer or allow automatic format conversion to satisfy the request.
+- Linux: extend/reuse the direct ALSA `hw:` route and read back effective precision, exact rate, layout and controls. `default` and `plughw` are not substitutes for a qualified hardware path.
+
+Reuse appropriate DoP device leases/lifecycle, not its framing or PCM eligibility assumptions. Unknown runtime facts cause refusal. Read digital controls rather than forcing full volume to obtain admission. New unsafe FFI needs explicit justification and discussion; a new dependency needs repository approval before implementation.
+
+Acceptance: executed platform tests cover startup, short EOF, hardware pause, drain, device removal, driver Xrun and changed route/control readbacks. Existing synthetic software tests do not satisfy this platform gate.
+
+### 6. Establish the physical guarantee at a stated digital point
+
+Run the existing digital-capture protocol on each claimed hardware/driver/format combination, idle and under a fixed bounded load. Compare every ordered canonical sample and every introduced padding bit; keep first/last samples and joins. Retain source manifest, build revision, actual route readbacks, complete digital captures, comparison results and underrun logs. Do not trim unexplained differences or treat an inadequate capture interface as proof of success.
+
+Expose distinct states for source checked, integer transfer checked, exact output admitted and the specific hardware configuration qualified. A session remains pending/partial/failed when its relevant evidence is incomplete. Qualification is conditional on the tested device, driver and controls; changes require revalidation. No queue promises uninterrupted playback under arbitrary load.
+
+## Recommended first implementation slice
+
+Deliver steps 1–3 as a device-free shared integer path and real authenticated loopback, preserving the existing strict CLI tests. Then add the shared native player and macOS qualification in steps 4–5, followed by physical capture in step 6. Windows/Linux qualification and additional codecs follow as individually reviewable series. This order provides a useful exact software transport without prematurely promising a DAC guarantee.
+
+## Primary references
+
+- [Rust binary32 precision](https://doc.rust-lang.org/std/primitive.f32.html#associatedconstant.MANTISSA_DIGITS).
+- [Microsoft exclusive-mode streams](https://learn.microsoft.com/en-us/windows/win32/coreaudio/exclusive-mode-streams).
+- [Apple CoreAudio device ownership property](https://developer.apple.com/documentation/coreaudio/kaudiodevicepropertyhogmode), with actual PCM format/clock/control qualification still required.
+- [ALSA PCM interface and hardware/plugin distinction](https://www.alsa-project.org/alsa-doc/alsa-lib/pcm.html).

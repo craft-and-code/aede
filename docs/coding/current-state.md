@@ -1,6 +1,6 @@
 # Aède — Current state
 
-The shared renderer now owns optional target LUFS, explicit device clock, standard/high resampling and 250–4000 ms queues. Source FLAC and qualified integer WavPack digests, optional streaming SHA-256 and explicit whole-file baseline comparison have separate integrity scopes. Phémios/FlacCompagnon adapters and source verification are tracked in the current review; no App rebuild is part of this work. See [output](../dsp/output.md), [integrity](../integrity.md) and [CLI comparison](../cli/integrity.md).
+The shared renderer now owns optional target LUFS, explicit device clock, standard/high resampling and 250–4000 ms queues. Source FLAC and qualified integer WavPack digests, optional streaming SHA-256 and explicit whole-file baseline comparison have separate integrity scopes. Phémios and FlacCompagnon consume the shared controls and scoped evidence. Scheduling settings preserve legacy gain/clipping ownership; derived PCM caches predating the stricter embedded-digest admission expire without erasing attributed reports. No App rebuild is part of this work. See [output](../dsp/output.md), [integrity](../integrity.md) and [CLI comparison](../cli/integrity.md).
 
 ## Advanced crossfeed and produced DSP observations
 
@@ -40,7 +40,7 @@ The common `aede-audio::playback` contract now provides typed profiles, optional
 
 ## Playback plan, CLI documentation review and album booklet hint
 
-The [shared playback improvements plan](../design/playback-effects-roadmap.md) puts one versioned profile/session integration ahead of extended crossfeed, equalizer views, portable presets and AutoEq import. Filter mathematics and the reusable profile/source/post-output integration now belong to Aède. Source-only verification for the new integration is recorded below; the generalized integrity report remains proposed.
+The [shared playback improvements plan](../design/playback-effects-roadmap.md) puts one versioned profile/session integration ahead of extended crossfeed, equalizer views, portable presets and AutoEq import. Filter mathematics and the reusable profile/source/post-output integration now belong to Aède. Source-only verification for the new integration is recorded below; the generalized scoped integrity report is implemented. The [integer PCM extension plan](../design/integer-pcm-route.md) separates exact software transport from native/hardware qualification.
 
 The [50-commit CLI documentation review](cli-documentation-review.md) records the exact reviewed range, current control boundaries and corrected FLAC32/reference-decoder statements in both integrity manuals. Human CLI album/detail/discography/facet/edition views now show adjacent Digital Booklet PDFs through the same captured core source as the API. Machine titles remain undecorated. The new CLI regression was observed failing before the fix; targeted CLI/core/API tests passed after it. The 2026-10-30 full root gate passed 3,424 Rust cases including the six patched Vorbis cases, Clippy, Rustdoc, helper/terminal/documentation checks, bilingual site validation and the optimized CLI build. This earlier verification predates the shared-profile work; no installed App was updated.
 

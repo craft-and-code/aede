@@ -150,3 +150,7 @@ Publish claims only within demonstrated coverage. During implementation, report 
 6. Run the integrated acceptance matrix and digital capture, then document supported route/format coverage. The software matrix, exact comparison tooling, native opt-in lifecycle test and [acceptance protocol](../coding/bit-perfect-acceptance.md) are implemented. Actual native GNU/Linux compilation/linking/runtime and physical digital-capture trials remain pending. Do not release a global bit-perfect claim before this evidence exists.
 
 The [native PCM v1 route](../server/playback.md) remains processed `f32le`; extending it to typed exact PCM requires a separately versioned/negotiated client contract and output acceptance. [Original-file adapters](../server/subsonic.md) and [device casting](../server/devices.md) preserve encoded bytes on Aède's side but leave decoding/output to the receiver. Neither is certified bit-perfect by this local contract. A true-peak limiter remains optional [future DSP work](../dsp/premium.md), incompatible with strict sample preservation when it changes the programme.
+
+## Shared-client integer extension
+
+The [integer PCM route proposal](integer-pcm-route.md) reuses the existing exact session and adapters for a future shared 16/24/32-bit source/transport/native route. It is a plan, not an extension of the current physical-output qualification.

@@ -1,6 +1,6 @@
 # Shared playback improvements
 
-Source status (2026-10-31): shared playback/profile/session, local-user presets, parametric and graphic 10/15/31-band EQ, independent L/R, analytical curves, frequency/gain point dragging, local AutoEq import and explicit cached catalogue access are implemented. Advanced crossfeed, rate-adapted IR inspection and produced-PCM feedback are implemented in the common DSP/profile boundary and canonical client UI. The [processing contract](playback-effects.md) describes exact semantics; installed Apps are not rebuilt in this series.
+Source status (2026-10-31): shared playback/profile/session, local-user presets, parametric and graphic 10/15/31-band EQ, independent L/R, analytical curves, frequency/gain point dragging, local AutoEq import and explicit cached catalogue access are implemented. Advanced crossfeed, rate-adapted IR inspection, produced-PCM feedback, configurable LUFS/output clock/resampling quality/buffering and scoped source/PCM/file integrity are implemented in the common DSP/profile boundary and canonical client UI. The [processing contract](playback-effects.md) describes exact semantics; installed Apps are not rebuilt in this series.
 
 | Area | Remaining work |
 | --- | --- |
@@ -8,7 +8,7 @@ Source status (2026-10-31): shared playback/profile/session, local-user presets,
 | Crossfeed | Optional explicit delay only after separate phase/transient qualification |
 | Convolution | Guided acoustic measurement/filter preparation; seamless IR transitions |
 | DSP feedback | Device/OS latency observation beyond the produced-PCM stage |
-| Other planned extensions | Configurable LUFS target, selectable resampling quality, independently scoped integrity reporting |
+| Exact integer route | Proposed shared 16/24/32-bit source/transport/output extension; see [integer PCM route](integer-pcm-route.md). Physical output remains separate qualification. |
 
 The following sections retain the design rationale and broader targets. Local-user preset ownership supersedes the initial account-private-storage proposal; a shared local library was selected explicitly.
 
@@ -24,7 +24,7 @@ Aède already owns the filter mathematics in `aede-dsp` and progressive audio/de
 | Authenticated profile/capability/preset delivery | `aede-server` | Existing connection and typed transport; no second effects-specific service |
 | Widgets, file picker, keyboard shortcuts and OS lifecycle | Each client | Present the common controls and errors; no DSP or preset parser per application |
 
-Introduce one versioned `PlaybackProfile` and one prepared-session entry point, with typed capability/control descriptors and a shared codec for persisted/imported settings. Keep the numeric validation in Rust, including validation before narrowing to f32. Generate or consume frontend field metadata rather than maintaining independent range/default tables. The user approved optional reuse of the existing locked `serde_json` library for this implementation. Typed UI descriptors and generated interactive controls remain follow-up work; the whole-profile boundary already accepts all current controls without per-effect IPC.
+Introduce one versioned `PlaybackProfile` and one prepared-session entry point, with typed capability/control descriptors and a shared codec for persisted/imported settings. Keep the numeric validation in Rust, including validation before narrowing to f32. Generate or consume frontend field metadata rather than maintaining independent range/default tables. The user approved optional reuse of the existing locked `serde_json` library for this implementation. Shared typed descriptors now supply controls, ranges, response data and renderer settings to the canonical UI. The whole-profile boundary accepts these controls without per-effect IPC.
 
 Migrate Phémios' reusable settings/post-mix bookkeeping into that contract, then adapt the CLI and the FlacCompagnon minimal player. Do not move account, Tauri, HTTP or catalogue dependencies into the low-level audio/DSP crates. Preserve minimal/decode-only builds. Different backends can retain a thin transport/device adapter; a future effect must not require a new per-effect native command and processing branch in each application.
 
