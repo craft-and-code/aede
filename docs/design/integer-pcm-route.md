@@ -1,6 +1,6 @@
 # Shared integer PCM route
 
-Status: proposed follow-up, not an implemented transport or a physical-output certification. This plan extends the [existing exact playback contract](bit-perfect.md) and its [capture acceptance protocol](../coding/bit-perfect-acceptance.md). It does not replace the DSP route or the separate original-DSD/DoP route.
+Status: shared integer reader and 32-bit source/packing admission implemented; integer transport, shared exact sessions/native output and physical qualification remain proposed. This plan extends the [existing exact playback contract](bit-perfect.md) and its [capture acceptance protocol](../coding/bit-perfect-acceptance.md). It does not replace the DSP route or the separate original-DSD/DoP route.
 
 ## What must be preserved
 
@@ -14,8 +14,8 @@ Source integrity, transport identity, admitted output properties and physical ca
 
 | Piece | Present implementation | Required work |
 | --- | --- | --- |
-| Integer format and layout | `aede_audio::format::IntegerPcmFormat`, re-exported by the core | Extend admitted source precision to 32 bits after independent vectors; retain explicit valid/container precision |
-| Source-depth reader | `aede-core` integer FLAC/RIFF PCM WAV decoder, currently 16/24-bit mono/stereo | Extract portable reading and existing frame/MD5 guards into aede-audio; keep core error/catalogue mapping thin; add 32-bit sources |
+| Integer format and layout | `aede_audio::format::IntegerPcmFormat`, re-exported by the core | 16/24/32-bit source precision implemented; valid precision remains separate from the i32 container |
+| Source-depth reader | `aede_audio::integer::IntegerFileDecoder`, native FLAC/RIFF PCM WAV 16/24/32-bit mono/stereo | Implemented; core keeps only error/API compatibility mapping. Independent 32-bit fixtures, EOF/seek/MD5 and low-bit vectors qualify the software source API. |
 | Exact sessions/adapters | Core `ExactPcmSession` and `ExactPcmAdapter`, with exact integer packing/widening and qualified software float mappings | Move reusable contracts to aede-audio and re-export for compatibility; do not copy them into either client |
 | Queue/lifecycle | Shared generic PCM queue, including i32, strict failure latching and startup handling | Share configurable prefill with strict-mode admission; prove no inserted or dropped programme frames |
 | File/transport evidence | Shared SHA-256 and decoder-scoped MD5/CRC evidence | Bind the integer transport's typed format, identity, epoch and range as well as its data |

@@ -1,5 +1,7 @@
 # Aède — Current state
 
+The integer FLAC/RIFF PCM WAV reader now lives in aede-audio, with 16/24/32-bit mono/stereo software admission and core compatibility mapping. Independent 32-bit files qualify low bits, endpoints, EOF/MD5 and seeks; exact packing refuses f32 for 32-bit sources. Shared Q-width operations, prepared frame-aligned filter transitions and scoped driver-delay estimates are implemented in source. Integer wire/native physical qualification remains future work; Apps are not rebuilt. See [integer route](../design/integer-pcm-route.md) and [live filters](../design/playback-effects.md#prepared-live-filter-transitions).
+
 The shared renderer now owns optional target LUFS, explicit device clock, standard/high resampling and 250–4000 ms queues. Source FLAC and qualified integer WavPack digests, optional streaming SHA-256 and explicit whole-file baseline comparison have separate integrity scopes. Phémios and FlacCompagnon consume the shared controls and scoped evidence. Scheduling settings preserve legacy gain/clipping ownership; derived PCM caches predating the stricter embedded-digest admission expire without erasing attributed reports. No App rebuild is part of this work. See [output](../dsp/output.md), [integrity](../integrity.md) and [CLI comparison](../cli/integrity.md).
 
 ## Advanced crossfeed and produced DSP observations

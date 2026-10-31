@@ -4,10 +4,10 @@ Source status (2026-10-31): shared playback/profile/session, local-user presets,
 
 | Area | Remaining work |
 | --- | --- |
-| Equalization | Mouse width handles for Q; additional bundled recipes; seamless live changes |
+| Equalization | Q width gestures and compatible live transitions implemented; additional bundled recipes remain optional |
 | Crossfeed | Optional explicit delay only after separate phase/transient qualification |
-| Convolution | Guided acoustic measurement/filter preparation; seamless IR transitions |
-| DSP feedback | Device/OS latency observation beyond the produced-PCM stage |
+| Convolution | Compatible prepared IR transitions implemented; guided measurement/filter preparation remains future work |
+| DSP feedback | Driver callback/playback delay estimate implemented; physical/acoustic calibration remains separate |
 | Exact integer route | Proposed shared 16/24/32-bit source/transport/output extension; see [integer PCM route](integer-pcm-route.md). Physical output remains separate qualification. |
 
 The following sections retain the design rationale and broader targets. Local-user preset ownership supersedes the initial account-private-storage proposal; a shared local library was selected explicitly.

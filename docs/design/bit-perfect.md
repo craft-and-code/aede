@@ -2,7 +2,7 @@
 
 **Status:** the design contract, integer decoder, unmodified session, exact adapters and shared native transport are implemented. `aede play` exposes without-effects, bit-perfect strict and DSP policies; without-effects is the new local default. A separate direct ALSA implementation targets glibc Linux hardware routes. CPAL routes remain ineligible for strict playback. Native Linux compilation, linking and runtime acceptance of the direct backend, followed by physical digital-capture acceptance, remain unverified. Saved settings and the native PCM wire contract are unchanged.
 
-[`IntegerFileDecoder`](../../crates/aede-core/src/playback/decoder/integer.rs) decodes admitted native FLAC and PCM WAV progressively into canonical signed `i32` containers, with the original 16/24 valid bits, sample rate and channel association carried by `IntegerPcmFormat`. It retains source-depth values rather than output-container scaling. FLAC shares the existing metadata, frame/error and MD5 validation with the float decoder; WAV validates bounded RIFF chunks and admits ordinary 16/18-byte PCM format headers or 40-byte extensible PCM with matching valid/container precision. Strict local playback selects this source API and the separate exact session described below.
+[`IntegerFileDecoder`](../../crates/aede-audio/src/integer.rs) decodes admitted native FLAC and PCM WAV progressively into canonical signed `i32` containers, with the original 16/24/32 valid bits, sample rate and channel association carried by `IntegerPcmFormat`. It retains source-depth values rather than output-container scaling. FLAC shares the existing metadata, frame/error and MD5 validation with the float decoder; WAV validates bounded RIFF chunks and admits ordinary 16/18-byte PCM format headers or 40-byte extensible PCM with matching valid/container precision. Strict local playback selects this source API and the separate exact session described below.
 
 ## Purpose and terminology
 
@@ -39,7 +39,7 @@ The first implementation targets **local native playback** only, using existing 
 | Surface | Initial scope |
 | --- | --- |
 | Native FLAC | One native FLAC stream with integer PCM, 16 or 24 valid bits, mono or stereo. The existing bounded metadata view and MD5/error handling remain applicable; a leading ID3 block accepted by the existing reader does not change the audio reference. |
-| WAV | Little-endian RIFF/WAVE integer PCM, 16 or 24 valid bits. Accept ordinary PCM and WAVE_FORMAT_EXTENSIBLE only when the PCM subtype, valid bits, container size, block alignment and mono/stereo layout are validated. This baseline uses matching valid/container bit depths; 24 valid bits stored in a 32-bit source container is a later extension. |
+| WAV | Little-endian RIFF/WAVE integer PCM, 16, 24 or 32 valid bits. Accept ordinary PCM and WAVE_FORMAT_EXTENSIBLE only when the PCM subtype, valid bits, container size, block alignment and mono/stereo layout are validated. This baseline uses matching valid/container bit depths; 24 valid bits stored in a 32-bit source container is a later extension. |
 | Channels | Mono stays mono; stereo stays left/right in order. No mono duplication, channel mixing, LFE policy or surround fold-down. Unknown/conflicting speaker declarations are refused. |
 | Rate | Keep the source rate exactly. A rate is eligible only when the selected native route supports it and can open it without rate conversion. The acceptance grid includes 44.1, 48, 88.2, 96, 176.4 and 192 kHz where the tested device supports them; unsupported rates are explicit refusals, not promised capabilities. |
 | Output | Same-depth PCM or a proven exact representation with sufficient valid precision. The negotiated container width alone does not establish effective precision or downstream transparency. |
@@ -154,3 +154,5 @@ The [native PCM v1 route](../server/playback.md) remains processed `f32le`; exte
 ## Shared-client integer extension
 
 The [integer PCM route proposal](integer-pcm-route.md) reuses the existing exact session and adapters for a future shared 16/24/32-bit source/transport/native route. It is a plan, not an extension of the current physical-output qualification.
+
+The shared source reader now admits original integer 32-bit FLAC/WAV, including low-bit and signed-endpoint vectors. The core retains a thin public compatibility/error adapter. Exact signed32/f64 packing preserves this precision; f32 and insufficient effective precision are refused. This source/software admission does not qualify a generic device or extend a physical capture matrix.
