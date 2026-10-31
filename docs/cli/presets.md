@@ -35,3 +35,7 @@ The preset retains the original controls and attribution through export/import. 
 The catalogue/cache and attribution are shared with the two editors. Cached data remains usable offline; unsupported controls, network/cache errors and revision mismatches are explicit refusals. The official source and the source revision remain visible in portable exports. See [catalogue service](../design/shared-audio.md#explicit-autoeq-catalogue-service).
 
 Online access uses the optional shared `network` feature, enabled by the CLI’s ordinary `fetch` feature. Without it, existing cache entries remain usable and cache misses return an explicit error.
+
+## Inspect a renderer preset
+
+`aede presets inspect ID RATE` emits the shared EQ/effects JSON preview at an explicit PCM clock, without playback or network access. It includes advanced crossfeed controls/ranges/recipes, protection latency/reserve and any adapted IR summary/envelope/frequency response. This is a draft inspection, not a device measurement. For example: `aede presets inspect builtin-protected 48000 > response.json`.

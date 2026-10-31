@@ -208,3 +208,37 @@ fn catalogue_search_and_preset_download_reuse_a_shared_offline_cache_and_exact_r
     assert!(!bad.status.success());
     assert_eq!(fs::read(library.0.join("library.json")).unwrap(), before);
 }
+
+#[test]
+fn inspection_is_shared_clock_specific_json_without_creating_a_library() {
+    let library = Library::new("inspect");
+    let result = library.run(&["presets", "inspect", "builtin-protected", "48000"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let view = aede_core::json::parse(std::str::from_utf8(&result.stdout).unwrap()).unwrap();
+    let effects = view.get("effects").unwrap();
+    assert_eq!(effects.get("sample_rate").unwrap().as_u64(), Some(48000));
+    assert_eq!(
+        effects
+            .get("crossfeed_presets")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        effects.get("limiter_latency_frames").unwrap().as_u64(),
+        Some(304)
+    );
+    assert!(!library.0.exists());
+    assert!(
+        !library
+            .run(&["presets", "inspect", "builtin-protected", "7999"])
+            .status
+            .success()
+    );
+}

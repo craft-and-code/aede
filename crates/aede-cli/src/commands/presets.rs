@@ -30,6 +30,13 @@ pub fn presets(args: &Args) -> Res {
     if args.has("yes") && !matches!(verb, "delete" | "replace") {
         return Err("--yes is only valid for presets delete/replace".into());
     }
+    if let ["inspect", id, rate] = parts.as_slice() {
+        let rate = rate
+            .parse::<u32>()
+            .map_err(|_| "Preview rate must be an integer PCM clock")?;
+        println!("{}", store.profile(id)?.equalizer_view(rate)?);
+        return Ok(());
+    }
     match parts.as_slice() {
         [verb, query, tail @ ..]
             if matches!(*verb, "search-autoeq" | "refresh-autoeq") && tail.len() <= 1 =>
@@ -118,7 +125,7 @@ pub fn presets(args: &Args) -> Res {
             let profile=store.profile("builtin-protected")?.import_autoeq(&text,0,aede_audio::playback::CorrectionMetadata {name:Some((*name).into()),..Default::default()},false)?;
             request.set("name",(*name).into());request.set("profile",json::parse(&profile.document()?.to_string())?);
         },
-        _=>return Err("Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | search-autoeq QUERY [OFFSET] | refresh-autoeq QUERY [OFFSET] | download-autoeq REVISION ID NAME | export ID | profile ID".into()),
+        _=>return Err("Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | search-autoeq QUERY [OFFSET] | refresh-autoeq QUERY [OFFSET] | download-autoeq REVISION ID NAME | export ID | profile ID | inspect ID RATE".into()),
     }
     if matches!(verb, "delete" | "replace") && !args.has("yes") {
         return Err("Deleting or replacing a preset requires --yes".into());

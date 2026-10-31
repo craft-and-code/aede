@@ -35,3 +35,7 @@ Le préréglage conserve les réglages d’origine et leur attribution lors des 
 Le catalogue, son cache et l’attribution sont communs aux deux éditeurs. Le cache reste utilisable hors ligne ; réglages incompatibles, erreurs réseau/cache et révisions différentes sont refusés explicitement. La source officielle et sa révision restent dans les exports portables. Voir le [service de catalogue](../../design/shared-audio.md#explicit-autoeq-catalogue-service).
 
 L’accès en ligne utilise la fonctionnalité partagée `network`, activée par `fetch` dans la CLI. Sans elle, le cache existant reste utilisable et une entrée absente provoque une erreur explicite.
+
+## Inspecter un préréglage de lecture
+
+`aede presets inspect ID RATE` fournit l’aperçu JSON commun EQ/effets à une fréquence PCM explicite, sans lecture ni accès réseau. Il contient les réglages, limites et profils du crossfeed avancé, la latence/réserve du limiteur et le résumé, l’enveloppe et la réponse fréquentielle de toute IR adaptée. Il s’agit d’un aperçu du profil, pas d’une mesure matérielle. Exemple : `aede presets inspect builtin-protected 48000 > reponse.json`.
