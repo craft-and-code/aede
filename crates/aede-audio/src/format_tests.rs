@@ -15,7 +15,7 @@ fn output_format_refuses_unusable_pcm() {
 
 #[test]
 fn integer_source_format_keeps_valid_precision_and_channel_identity() {
-    for bits in [16, 24] {
+    for bits in [16, 24, 32] {
         for layout in [ChannelLayout::MONO, ChannelLayout::STEREO] {
             let format = IntegerPcmFormat::new(96_000, layout, bits).unwrap();
             assert_eq!(format.sample_rate(), 96_000);
@@ -29,7 +29,7 @@ fn integer_source_format_keeps_valid_precision_and_channel_identity() {
 #[test]
 fn integer_source_format_refuses_unknown_layout_depth_or_rate() {
     assert!(IntegerPcmFormat::new(0, ChannelLayout::MONO, 16).is_err());
-    for bits in [0, 8, 20, 32] {
+    for bits in [0, 8, 20] {
         assert!(IntegerPcmFormat::new(48_000, ChannelLayout::STEREO, bits).is_err());
     }
     for layout in [

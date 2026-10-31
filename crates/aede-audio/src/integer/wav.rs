@@ -1,14 +1,13 @@
 //! Bounded RIFF/WAVE admission and progressive, unscaled integer PCM reads.
 //!
 //! This adapter deliberately does not reuse the float-only preview decoder.
-//! Every returned `i32` retains the source's signed 16- or 24-bit sample value;
+//! Every returned `i32` retains the source's signed 16-, 24- or 32-bit sample value;
 //! widening for an output container belongs to the later output adapter.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
 use aede_dsp::ChannelLayout;
-use flaccompagnon_core::AnalysisError;
 
 use super::Error;
 
@@ -167,6 +166,13 @@ impl IntegerWavStream {
                 .iter()
                 .map(|&sample| i32::from(i16::from_le_bytes(sample)))
                 .collect()
+        } else if self.format.bits_per_sample == 32 {
+            self.bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| i32::from_le_bytes(b))
+                .collect()
         } else {
             self.bytes
                 .as_chunks::<3>()
@@ -196,7 +202,7 @@ fn read_format(file: &mut File, size: u64) -> Result<PcmFormat, Error> {
     let block_align = u16_at(&bytes, 12);
     let bits_per_sample = u16_at(&bytes, 14);
     if !matches!(channels, 1 | 2)
-        || !matches!(bits_per_sample, 16 | 24)
+        || !matches!(bits_per_sample, 16 | 24 | 32)
         || sample_rate == 0
         || block_align != channels * (bits_per_sample / 8)
         || sample_rate.checked_mul(u32::from(block_align)) != Some(byte_rate)
@@ -250,9 +256,9 @@ fn u32_at(bytes: &[u8], offset: usize) -> u32 {
 }
 
 fn decode_error(error: impl std::fmt::Display) -> Error {
-    Error::Decode(AnalysisError::Decode(error.to_string()))
+    Error::Decode(error.to_string())
 }
 
 #[cfg(test)]
-#[path = "integer_wav_tests.rs"]
+#[path = "wav_tests.rs"]
 mod tests;

@@ -175,13 +175,8 @@ impl ExactPcmSession {
         self.samples.extend_from_slice(samples);
         self.spans.clear();
         if !samples.is_empty() {
-            // Every admitted 16/24-bit integer is exactly representable at
-            // this power-of-two scale. This view observes, never processes.
-            let scale = if self.input_format().bits_per_sample() == 16 {
-                1.0 / 32768.0
-            } else {
-                1.0 / 8388608.0
-            };
+            // Metering is an approximate observation copy, never a playback conversion.
+            let scale = 2_f32.powi(1 - self.input_format().bits_per_sample() as i32);
             let sample_peak = samples
                 .iter()
                 .map(|&sample| (sample as f32 * scale).abs())

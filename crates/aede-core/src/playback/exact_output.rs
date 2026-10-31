@@ -257,10 +257,14 @@ impl ExactPcmAdapter {
         let effective = output
             .effective_bits()
             .ok_or(ExactOutputError::UnknownEffectivePrecision)?;
-        let available = output
-            .representation()
-            .signed_container_bits()
-            .map_or(effective, |container| effective.min(container));
+        let available = output.representation().signed_container_bits().map_or_else(
+            || match output.representation() {
+                ExactSampleRepresentation::Float32Le => effective.min(24),
+                ExactSampleRepresentation::Float64Le => effective.min(53),
+                _ => effective,
+            },
+            |container| effective.min(container),
+        );
         if available < source.bits_per_sample() {
             return Err(ExactOutputError::InsufficientPrecision {
                 source: source.bits_per_sample(),
@@ -300,10 +304,10 @@ impl ExactPcmAdapter {
             return Err(ExactOutputError::BlockTooLarge);
         }
         let bits = self.source.bits_per_sample();
-        let negative_limit = -(1 << (bits - 1));
-        let positive_limit = (1 << (bits - 1)) - 1;
+        let negative_limit = -(1_i64 << (bits - 1));
+        let positive_limit = (1_i64 << (bits - 1)) - 1;
         for (index, &sample) in samples.iter().enumerate() {
-            if !(negative_limit..=positive_limit).contains(&sample) {
+            if !(negative_limit..=positive_limit).contains(&i64::from(sample)) {
                 return Err(ExactOutputError::SampleOutOfRange {
                     index,
                     sample,

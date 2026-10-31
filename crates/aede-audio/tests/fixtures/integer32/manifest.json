@@ -1,0 +1,18 @@
+{
+  "pcm32-1ch": {
+    "frames": 4233,
+    "rate": 96000,
+    "channels": 1,
+    "valid_bits": 32,
+    "pcm_md5": "82065685752294ea8953d57119e33ce5",
+    "pcm_sha256": "6f5af7d7034e17adbc58bfaf4d7b8e8f9178cb6f9c59340533cb58696db4b34a"
+  },
+  "pcm32-2ch": {
+    "frames": 4233,
+    "rate": 96000,
+    "channels": 2,
+    "valid_bits": 32,
+    "pcm_md5": "e347044fc992a44179874b31036f883f",
+    "pcm_sha256": "0b2f3459e2501062f934dbcbfe2f6c7b321a3842fa39a9cc8486095139fb2e60"
+  }
+}

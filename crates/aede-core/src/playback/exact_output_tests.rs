@@ -364,3 +364,52 @@ fn output_buffer_capacity_is_reused_between_encodings_without_appending_old_audi
     assert_eq!(bytes, first_frame);
     assert_eq!(bytes.capacity(), capacity);
 }
+
+#[test]
+fn original_32_bit_endpoints_and_low_bits_survive_exact_integer_packing() {
+    let format = IntegerPcmFormat::new(48_000, ChannelLayout::STEREO, 32).unwrap();
+    let samples = [i32::MIN, i32::MAX, 16_777_217, -16_777_217, 1, -1];
+    let integer = adapter(
+        32,
+        ChannelLayout::STEREO,
+        ExactSampleRepresentation::Signed32Le,
+        32,
+    );
+    let mut bytes = Vec::new();
+    assert_eq!(integer.encode_block(&samples, &mut bytes).unwrap(), 3);
+    let expected: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+    assert_eq!(bytes, expected);
+    let double = adapter(
+        32,
+        ChannelLayout::STEREO,
+        ExactSampleRepresentation::Float64Le,
+        32,
+    );
+    double.encode_block(&samples, &mut bytes).unwrap();
+    for (sample, encoded) in samples.iter().zip(bytes.as_chunks::<8>().0) {
+        assert_eq!(
+            f64::from_le_bytes(*encoded) * 2_147_483_648.,
+            f64::from(*sample)
+        );
+    }
+
+    let float = ExactOutputFormat::new(
+        48_000,
+        ChannelLayout::STEREO,
+        ExactSampleRepresentation::Float32Le,
+        Some(32),
+    )
+    .unwrap();
+    assert!(
+        ExactPcmAdapter::new(format, float).is_err(),
+        "binary32 cannot represent every signed 32-bit integer"
+    );
+    let narrow = ExactOutputFormat::new(
+        48_000,
+        ChannelLayout::STEREO,
+        ExactSampleRepresentation::Signed32Le,
+        Some(24),
+    )
+    .unwrap();
+    assert!(ExactPcmAdapter::new(format, narrow).is_err());
+}

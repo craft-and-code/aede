@@ -19,13 +19,13 @@ pub struct IntegerPcmFormat {
 }
 
 impl IntegerPcmFormat {
-    /// Validate the initial 16/24-bit mono/stereo source profile.
+    /// Validate the initial 16/24/32-bit mono/stereo source profile.
     pub fn new(
         sample_rate: u32,
         layout: aede_dsp::ChannelLayout,
         bits_per_sample: u32,
     ) -> Result<Self, FormatError> {
-        if !matches!(bits_per_sample, 16 | 24)
+        if !matches!(bits_per_sample, 16 | 24 | 32)
             || !matches!(
                 layout,
                 aede_dsp::ChannelLayout::MONO | aede_dsp::ChannelLayout::STEREO

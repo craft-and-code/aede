@@ -3,7 +3,7 @@
 //! The decoder yields complete, finite, interleaved `f32` frames in the
 //! source sample rate and channel layout. It does not own an audio device.
 //! [`IntegerFileDecoder`] separately preserves source-depth integer PCM for
-//! native 16/24-bit mono/stereo FLAC and WAV, without changing that float API.
+//! native 16/24/32-bit mono/stereo FLAC and WAV, without changing that float API.
 
 use std::fmt;
 use std::path::Path;
@@ -15,26 +15,13 @@ use flaccompagnon_core::AnalysisError;
 mod ffmpeg;
 pub(crate) use ffmpeg::FfmpegStream;
 mod flac;
+#[cfg(test)]
 mod flac_source;
 mod integer;
-mod integer_wav;
 
 pub use integer::IntegerFileDecoder;
 
-/// Verification of a FLAC's original integer PCM against its stored MD5.
-///
-/// This describes this decoder run, not a persisted audit or audio quality.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FlacMd5Status {
-    /// STREAMINFO has no signature; successful decoding cannot verify MD5.
-    NoSignature,
-    /// A signature exists, but the complete source has not reached EOF.
-    Pending,
-    /// All decoded source samples match the signature at successful EOF.
-    Verified,
-    /// Complete decoding disagrees with the signature; reads return an error.
-    Mismatch,
-}
+pub use aede_audio::integer::{FlacMd5Status, SeekResult};
 
 /// A file or buffer that cannot satisfy the playback PCM contract.
 #[derive(Debug)]
@@ -122,15 +109,6 @@ enum Source {
     Flac(flac::FlacStream),
     Native(PcmStreamDecoder),
     Ffmpeg(FfmpegStream),
-}
-
-/// Source frames traversed by a progressive seek.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SeekResult {
-    /// Complete source frames discarded before the next readable frame.
-    pub frames: u64,
-    /// The source ended before the requested position could be reached.
-    pub reached_eof: bool,
 }
 
 impl FileDecoder {

@@ -19,6 +19,8 @@ pub mod dop;
 pub mod dsd;
 #[cfg(feature = "dsp")]
 pub mod format;
+#[cfg(all(feature = "decode", feature = "dsp"))]
+pub mod integer;
 pub mod integrity;
 #[cfg(feature = "decode")]
 pub mod native;

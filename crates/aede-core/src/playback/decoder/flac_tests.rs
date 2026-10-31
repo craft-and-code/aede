@@ -335,7 +335,10 @@ fn a_frame_gap_without_a_signature_or_declared_length_is_not_clean_eof() {
     let mut source = std::fs::File::open(&path).unwrap();
     let (_, audio_start) = crate::audit::flac::read_stream_info(&mut source).unwrap();
     let mut bytes = std::fs::read(&path).unwrap();
-    let mut stream = super::FlacStream::open(&path).unwrap().unwrap();
+    let mut stream =
+        aede_audio::decode::FlacAudioSource::probe(std::fs::File::open(&path).unwrap())
+            .unwrap()
+            .unwrap();
     let packet = stream.format.next_packet().unwrap();
     let first_frame_bytes = packet.data.len();
     assert_eq!(

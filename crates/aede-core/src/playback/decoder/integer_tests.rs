@@ -384,12 +384,19 @@ fn native_integer_flac_retains_bounded_metadata_and_leading_id3_handling() {
 }
 
 #[test]
-fn integer_admission_refuses_sources_outside_the_initial_profile() {
+fn integer_admission_accepts_native_32_bit_flac_and_refuses_other_source_profiles() {
     for name in [
-        "playback-ogg-flac.oga",
         "playback32-mono.flac",
         "playback32-stereo.flac",
         "playback32-mid-side.flac",
+    ] {
+        let mut decoder = IntegerFileDecoder::open(&fixture(name)).unwrap();
+        assert_eq!(decoder.format().bits_per_sample(), 32);
+        assert!(!read_to_end(&mut decoder, 127).unwrap().is_empty());
+        assert_eq!(decoder.flac_md5_status(), Some(FlacMd5Status::Verified));
+    }
+    for name in [
+        "playback-ogg-flac.oga",
         "track.mp3",
         "track.ogg",
         "track.opus",

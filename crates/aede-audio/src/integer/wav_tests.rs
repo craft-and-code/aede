@@ -105,6 +105,7 @@ fn signed_endpoints_low_bits_and_channel_order_survive_without_scaling() {
     for (bits, values) in [
         (16, vec![-32_768, 32_767, -1, 1, 0, -2]),
         (24, vec![-8_388_608, 8_388_607, -1, 1, 0, -2]),
+        (32, vec![i32::MIN, i32::MAX, 16_777_217, -16_777_217, 1, -1]),
     ] {
         for channels in [1, 2] {
             let bytes = with_samples(bits, channels, &values);
@@ -153,7 +154,8 @@ fn twenty_four_bit_byte_boundaries_preserve_frames_across_progressive_chunks() {
 
 #[test]
 fn checked_in_real_pcm_wav_matches_its_independent_signed_integer_reference() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/track.wav");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/track.wav");
     let bytes = std::fs::read(&path).unwrap();
     // The fixture has one 16-bit mono data chunk after its INFO metadata.
     assert_eq!(&bytes[168..176], b"data\x22\x56\0\0");
@@ -174,7 +176,7 @@ fn checked_in_real_pcm_wav_matches_its_independent_signed_integer_reference() {
 
 #[test]
 fn extensible_pcm_accepts_only_canonical_mono_and_explicit_left_right_stereo() {
-    for bits in [16, 24] {
+    for bits in [16, 24, 32] {
         for (channels, mask) in [(1, 0), (1, 4), (2, 3)] {
             let reference = [-1, 1, 0, 3];
             let fixture = TemporaryWav::new(&wav(&[
@@ -237,7 +239,7 @@ fn unsupported_containers_codecs_depths_and_channel_counts_are_refused() {
         (3_u16, 16, 1),
         (2, 16, 1),
         (1, 8, 1),
-        (1, 32, 1),
+        (1, 20, 1),
         (1, 16, 6),
     ] {
         let mut header = format(bits, channels);
