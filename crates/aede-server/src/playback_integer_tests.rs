@@ -119,26 +119,52 @@ fn authenticated_native_32_bit_flac_and_wave_keep_original_low_bits() {
                 ServerFrame::Text(v) => v,
                 _ => panic!("format"),
             };
+            let context = Context::from_format(&format, &installed.reference, 0).unwrap();
+            let output = aede_audio::exact_output::ExactOutputFormat::new(
+                context.format().sample_rate(),
+                context.format().layout(),
+                aede_audio::exact_output::ExactSampleRepresentation::Signed32Le,
+                Some(32),
+            )
+            .unwrap();
             let mut receiver =
-                Receiver::new(Context::from_format(&format, &installed.reference, 0).unwrap())
-                    .unwrap();
+                aede_audio::integer_transport::ExactReceiver::new(context, output, 0).unwrap();
             let mut actual = Vec::new();
+            let mut encoded = Vec::new();
             loop {
                 match socket.next() {
                     ServerFrame::Binary(bytes) => {
-                        actual.extend(receiver.receive(&bytes).unwrap());
+                        receiver
+                            .receive(&bytes, |b| {
+                                actual.extend_from_slice(b.samples);
+                                encoded.extend_from_slice(b.encoded);
+                                Ok(())
+                            })
+                            .unwrap();
                         socket.send_text(
-                            &json!({"type":"ack","frames":receiver.frames()}).to_string(),
+                            &json!({"type":"ack","frames":receiver.submitted_frames()}).to_string(),
                         );
                     }
                     ServerFrame::Text(v) if v["type"] == "eof" => {
-                        receiver.finish(&v).unwrap();
+                        receiver
+                            .finish(&v, |b| {
+                                assert!(b.spans[0].complete);
+                                Ok(())
+                            })
+                            .unwrap();
                         break;
                     }
                     _ => panic!("integer source failed"),
                 }
             }
             assert_eq!(actual, expected);
+            assert_eq!(
+                encoded,
+                expected
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<_>>()
+            );
             assert!(receiver.verified());
             assert_eq!(std::fs::read(&installed.path).unwrap(), source);
             drop(socket);
