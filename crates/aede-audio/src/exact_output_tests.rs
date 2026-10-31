@@ -4,7 +4,7 @@ use super::{
     ExactOutputError, ExactOutputFormat, ExactPcmAdapter, ExactSampleRepresentation,
     MAX_EXACT_BLOCK_FRAMES,
 };
-use crate::playback::format::IntegerPcmFormat;
+use crate::format::IntegerPcmFormat;
 
 fn adapter(
     source_bits: u32,

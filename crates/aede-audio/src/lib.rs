@@ -3,7 +3,7 @@
 //! No catalogue, account, network, history or application dependency. Decoding,
 //! queueing and device output are explicit features. The minimal player applies
 //! volume/format adaptation by default; explicit shared profiles add DSP. Album
-//! measurement is separately optional. It has no catalogue or bit-perfect PCM route. A separate explicit DoP output transports original DSD
+//! measurement is separately optional. Exact PCM software contracts are device-independent; native exact output needs separate qualification. A separate explicit DoP output transports original DSD
 //! words through exclusive integer backends. Rich applications retain policy.
 #[cfg(feature = "dsp")]
 pub use aede_dsp as dsp;
@@ -17,6 +17,10 @@ pub mod decode;
 pub mod dop;
 #[cfg(feature = "decode")]
 pub mod dsd;
+#[cfg(feature = "dsp")]
+pub mod exact_output;
+#[cfg(feature = "dsp")]
+pub mod exact_session;
 #[cfg(feature = "dsp")]
 pub mod format;
 #[cfg(all(feature = "decode", feature = "dsp"))]

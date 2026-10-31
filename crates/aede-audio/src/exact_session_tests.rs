@@ -1,19 +1,26 @@
 use std::collections::BTreeMap;
+#[cfg(feature = "decode")]
 use std::path::PathBuf;
 
-use aede_dsp::{ChannelLayout, OutputMeter, PcmFormat};
+use aede_dsp::ChannelLayout;
+#[cfg(feature = "loudness")]
+use aede_dsp::{OutputMeter, PcmFormat};
+#[cfg(feature = "decode")]
 use md5::{Digest, Md5};
 
 use super::{ExactPcmSession, ExactSessionBlock, ExactSessionError};
-use crate::playback::decoder::{FlacMd5Status, IntegerFileDecoder};
-use crate::playback::exact_output::{
+use crate::exact_output::{
     ExactOutputError, ExactOutputFormat, ExactSampleRepresentation as Representation,
     MAX_EXACT_BLOCK_FRAMES,
 };
-use crate::playback::format::IntegerPcmFormat;
+use crate::format::IntegerPcmFormat;
+#[cfg(feature = "decode")]
+use crate::integer::{FlacMd5Status, IntegerFileDecoder};
 
+#[cfg(feature = "decode")]
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-core")
         .join(if name.starts_with("playback") {
             "tests/playback_fixtures/flac"
         } else {
@@ -258,6 +265,7 @@ fn compatibility_includes_source_depth_rate_layout_and_output_representation() {
     ));
 }
 
+#[cfg(feature = "loudness")]
 #[test]
 fn observed_peaks_work_with_the_existing_meter_without_modifying_source_pcm() {
     for bits in [16, 24] {
@@ -289,6 +297,7 @@ fn observed_peaks_work_with_the_existing_meter_without_modifying_source_pcm() {
     }
 }
 
+#[cfg(feature = "decode")]
 #[test]
 fn real_sources_match_independent_pcm_digests_through_decode_and_exact_session() {
     let fixtures = [
@@ -353,6 +362,7 @@ fn real_sources_match_independent_pcm_digests_through_decode_and_exact_session()
     }
 }
 
+#[cfg(feature = "decode")]
 #[test]
 fn a_fresh_session_after_seeking_carries_only_the_requested_integer_suffix() {
     let path = fixture("playback-real24.flac");

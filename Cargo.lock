@@ -29,6 +29,7 @@ dependencies = [
  "cc",
  "cpal",
  "dst-decoder",
+ "md-5",
  "ring",
  "rtrb",
  "rusty_aac",
