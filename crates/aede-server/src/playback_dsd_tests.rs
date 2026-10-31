@@ -150,7 +150,7 @@ fn original_dsd_words_and_exact_source_facts_cross_the_authenticated_transport()
                 &fixture, &[&installed.reference], Some(info.samples), false,
             ).await;
             assert!(events.iter().all(|event| !matches!(event, ProducerEvent::Audio {..} | ProducerEvent::Error(_))));
-            assert!(events.iter().any(|event| matches!(event, ProducerEvent::Eof {frames: 0})));
+            assert!(events.iter().any(|event| matches!(event, ProducerEvent::Eof {frames: 0, ..})));
             assert_eq!(fs::read(&installed.path).unwrap(), source);
             server.abort();
         }
@@ -269,7 +269,7 @@ fn original_dsd_queues_keep_channel_changes_and_exact_bit_seek_bounds() {
                 }
                 ProducerEvent::Track(track) => starts.push(track.start_frame),
                 ProducerEvent::TrackEnd(_) => {}
-                ProducerEvent::Eof { frames } => assert_eq!(frames, sent),
+                ProducerEvent::Eof { frames, .. } => assert_eq!(frames, sent),
                 ProducerEvent::Error(error) => panic!("{}", error.code),
             }
         }

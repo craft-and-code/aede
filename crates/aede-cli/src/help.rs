@@ -73,6 +73,10 @@ pub(crate) fn command_page(command: &str) -> CommandPage {
             usage: "aede playlist [folder…]",
             summary: "Write portable playlists in album and artist folders.",
         },
+        "integrity" => CommandPage {
+            usage: "aede integrity FILE [KNOWN_SHA256] [--json]",
+            summary: "Hash one regular file or compare its whole bytes to a known SHA-256 baseline. No baseline means missing_reference, never verified. This explicit read is independent of playback and does not change the source or catalogue.",
+        },
         "presets" => CommandPage {
             usage: "aede presets [list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | search-autoeq QUERY [OFFSET] | refresh-autoeq QUERY [OFFSET] | download-autoeq REVISION ID NAME | export ID | profile ID | inspect ID RATE]",
             summary: "Manage the shared local-user DSP preset library. Built-ins are read-only. Portable exports retain inline impulse responses and attribution. Use play --dsp-preset ID to select one. No catalogue or server is needed.",
@@ -404,6 +408,7 @@ pub fn print_index() {
                        lines for players that choke on them, --artists adds one
                        per artist folder covering their whole discography,
                        --dry-run only says what it would write
+  integrity FILE [SHA] Compare whole-file SHA-256 with a known baseline.
   presets [action]     Manage the shared local DSP preset library: list, save,
                        replace, copy, rename, import, export or delete.
                        play --dsp-preset ID applies a complete shared profile.

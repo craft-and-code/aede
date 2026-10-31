@@ -111,6 +111,10 @@ enum InitialFrame {
         #[serde(default, deserialize_with = "non_null_field")]
         dsd_pcm_rate: Option<u32>,
         profile: Option<String>,
+        #[serde(default, deserialize_with = "non_null_field")]
+        pcm_window_ms: Option<u32>,
+        #[serde(default, deserialize_with = "non_null_field")]
+        target_lufs: Option<f64>,
     },
     Resume {
         profile: String,
@@ -160,6 +164,8 @@ enum ClientFrame {
 }
 
 struct Start {
+    target_lufs: f32,
+    pcm_window_ms: u32,
     dsd_pcm_rate: u32,
     assume_alac_layout: bool,
     client_dsp: bool,
@@ -190,6 +196,8 @@ impl Start {
             assume_alac_layout,
             dsd_pcm_rate,
             profile,
+            pcm_window_ms,
+            target_lufs,
         } = initial
         else {
             let InitialFrame::Resume { profile } = initial else {
@@ -208,6 +216,8 @@ impl Start {
                 interactive: true,
                 profile: Some(profile),
                 resume: true,
+                pcm_window_ms: 1000,
+                target_lufs: aede_audio::playback::TARGET_LUFS,
             });
         };
         if (profile.is_some() && !interactive) || (client_dsp && profile.is_some()) {
@@ -220,6 +230,20 @@ impl Start {
             }
             _ => return Err(StreamFailure::INVALID_START),
         };
+        if pcm_window_ms.is_some_and(|v| !(1000..=5000).contains(&v))
+            || pcm_window_ms.is_some() && (!interactive || queue || dsd_output == DsdOutput::Dop)
+        {
+            return Err(StreamFailure::INVALID_START);
+        }
+        if target_lufs.is_some()
+            && (!interactive || queue || !client_dsp || dsd_output == DsdOutput::Dop)
+        {
+            return Err(StreamFailure::INVALID_START);
+        }
+        let target_lufs = aede_audio::playback::RenderSettings::admit_target(
+            target_lufs.unwrap_or(f64::from(aede_audio::playback::TARGET_LUFS)),
+        )
+        .map_err(|_| StreamFailure::INVALID_START)?;
         let references = tracks
             .iter()
             .map(|track| {
@@ -259,6 +283,8 @@ impl Start {
             return Err(StreamFailure::INVALID_START);
         }
         Ok(Self {
+            target_lufs,
+            pcm_window_ms: pcm_window_ms.unwrap_or(1000),
             dsd_pcm_rate: dsd_pcm_rate.unwrap_or(88200),
             assume_alac_layout,
             client_dsp,
@@ -476,6 +502,8 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
 }
 
 struct ProducerSettings {
+    target_lufs: f32,
+    pcm_window_ms: u32,
     dsd_pcm_rate: u32,
     assume_alac_layout: bool,
     client_dsp: bool,
@@ -493,6 +521,8 @@ struct ProducerSettings {
 
 fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) -> ProducerSettings {
     ProducerSettings {
+        target_lufs: start.target_lufs,
+        pcm_window_ms: start.pcm_window_ms,
         dsd_pcm_rate: start.dsd_pcm_rate,
         assume_alac_layout: start.assume_alac_layout,
         client_dsp: start.client_dsp,
@@ -635,6 +665,10 @@ struct DsdFacts {
 #[derive(Serialize)]
 struct FormatFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pcm_integrity: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    normalization_reference_lufs: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     dsd_pcm_rate: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     client_dsp: Option<bool>,
@@ -674,6 +708,8 @@ struct TrackFrame {
 
 #[derive(Serialize)]
 struct TrackEndFrame {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_integrity: Option<serde_json::Value>,
     #[serde(rename = "type")]
     kind: &'static str,
     index: usize,
@@ -683,6 +719,10 @@ struct TrackEndFrame {
 
 #[derive(Serialize)]
 struct EofFrame {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_integrity: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pcm_sha256: Option<String>,
     #[serde(rename = "type")]
     kind: &'static str,
     frames: u64,
@@ -712,8 +752,14 @@ enum ProducerEvent {
     Format(FormatFrame),
     Track(TrackFrame),
     TrackEnd(TrackEndFrame),
-    Audio { bytes: Vec<u8>, frames: u64 },
-    Eof { frames: u64 },
+    Audio {
+        bytes: Vec<u8>,
+        frames: u64,
+    },
+    Eof {
+        frames: u64,
+        source_integrity: Option<aede_audio::integrity::SourceReport>,
+    },
     Error(StreamFailure),
 }
 
@@ -1252,6 +1298,21 @@ async fn drive_inner(
     {
         return DriveEnd::stopped(&acknowledgements, Some(format.sample_rate), None, false);
     }
+    let mut transport_digest = if format.pcm_integrity == Some("sha256") {
+        match aede_audio::integrity::TransportDigest::new(0, usize::from(format.channels) * 4) {
+            Ok(digest) => Some(digest),
+            Err(_) => {
+                return DriveEnd::stopped(
+                    &acknowledgements,
+                    Some(format.sample_rate),
+                    Some(StreamFailure::PROCESSING_FAILED),
+                    true,
+                );
+            }
+        }
+    } else {
+        None
+    };
     let mut pending = None;
     let mut eof = None;
     let mut producer_progress = Instant::now();
@@ -1350,6 +1411,16 @@ async fn drive_inner(
                                 true,
                             );
                         }
+                        if let Some(digest) = &mut transport_digest
+                            && digest.push(0, &bytes).is_err()
+                        {
+                            return DriveEnd::stopped(
+                                &acknowledgements,
+                                Some(format.sample_rate),
+                                Some(StreamFailure::PROCESSING_FAILED),
+                                true,
+                            );
+                        }
                         if events::send_message(socket, Message::Binary(bytes))
                             .await
                             .is_err()
@@ -1375,7 +1446,10 @@ async fn drive_inner(
                         continue;
                     }
                 }
-                ProducerEvent::Eof { frames } => {
+                ProducerEvent::Eof {
+                    frames,
+                    source_integrity,
+                } => {
                     if frames != acknowledgements.sent {
                         return DriveEnd::stopped(
                             &acknowledgements,
@@ -1398,6 +1472,10 @@ async fn drive_inner(
                     if interactive::send_stream_json(
                         socket,
                         &EofFrame {
+                            source_integrity: source_integrity
+                                .as_ref()
+                                .map(aede_audio::integrity::source_report_json),
+                            pcm_sha256: transport_digest.as_ref().map(|digest| digest.digest()),
                             kind: "eof",
                             frames,
                         },

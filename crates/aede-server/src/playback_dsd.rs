@@ -94,6 +94,8 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::Format(FormatFrame {
+                pcm_integrity: None,
+                normalization_reference_lufs: None,
                 dsd_pcm_rate: None,
                 assume_alac_layout: None,
                 client_dsp: None,
@@ -177,6 +179,7 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::TrackEnd(TrackEndFrame {
+                source_integrity: None,
                 kind: "track_end",
                 index,
                 track: source.reference.to_token(),
@@ -184,5 +187,12 @@ pub(super) fn produce(
             }),
         )?;
     }
-    producer::emit(sender, cancelled, ProducerEvent::Eof { frames: sent })
+    producer::emit(
+        sender,
+        cancelled,
+        ProducerEvent::Eof {
+            frames: sent,
+            source_integrity: None,
+        },
+    )
 }

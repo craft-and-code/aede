@@ -18,6 +18,8 @@ async fn producer_events(
         .collect();
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
+        pcm_window_ms: 1000,
+        target_lufs: -18.,
         dsd_pcm_rate: 88200,
         assume_alac_layout: false,
         client_dsp: false,
@@ -66,7 +68,7 @@ fn remote_seek_discards_only_the_first_source_prefix_and_reports_its_actual_posi
                 ProducerEvent::Track(track) => starts.push(track),
                 ProducerEvent::TrackEnd(track) => ends.push(track),
                 ProducerEvent::Audio { bytes, .. } => audio.extend_from_slice(&bytes),
-                ProducerEvent::Eof { frames } => assert_eq!(frames, 7_000),
+                ProducerEvent::Eof { frames, .. } => assert_eq!(frames, 7_000),
                 ProducerEvent::Error(failure) => panic!("unexpected failure: {}", failure.code),
             }
         }
@@ -110,7 +112,7 @@ fn remote_seek_accepts_exact_eof_but_refuses_a_position_beyond_decoded_audio() {
                     ends += 1;
                     assert_eq!(track.end_frame, 0);
                 }
-                ProducerEvent::Eof { frames } => {
+                ProducerEvent::Eof { frames, .. } => {
                     eof += 1;
                     assert_eq!(frames, 0);
                 }
@@ -172,7 +174,7 @@ fn finite_legacy_production_keeps_position_metadata_absent() {
                     );
                 }
                 ProducerEvent::Audio { frames, .. } => audio_frames += frames,
-                ProducerEvent::Eof { frames } => eof = Some(frames),
+                ProducerEvent::Eof { frames, .. } => eof = Some(frames),
                 ProducerEvent::TrackEnd(_) => {}
                 ProducerEvent::Error(failure) => panic!("unexpected failure: {}", failure.code),
             }
@@ -367,7 +369,7 @@ fn data_image_pcm_uses_member_properties_relative_duration_and_distinct_catalogu
                     assert_eq!(format.track, token);
                 }
                 ProducerEvent::Audio { bytes: block, .. } => bytes += block.len(),
-                ProducerEvent::Eof { frames } => {
+                ProducerEvent::Eof { frames, .. } => {
                     assert_eq!(frames, 80);
                     eof = true;
                 }
@@ -385,4 +387,25 @@ fn data_image_pcm_uses_member_properties_relative_duration_and_distinct_catalogu
             .unwrap();
         assert!(validate_source(&source).is_err());
     });
+}
+
+#[test]
+fn a_target_change_precedes_headroom_so_a_capped_reference_is_not_attenuated_twice() {
+    let plan = aede_core::playback::gain_plan::GainPlan {
+        gain_db: 7.,
+        source_peak: Some(0.5),
+        label: "fixture",
+        peak_label: "fixture",
+    };
+    let baseline = producer::output_gain_at_target(Some(plan), aede_dsp::ToneControls::FLAT, -18.)
+        .unwrap_or_else(|_| panic!("valid target gain"));
+    let adjusted = producer::output_gain_at_target(Some(plan), aede_dsp::ToneControls::FLAT, -23.)
+        .unwrap_or_else(|_| panic!("valid target gain"));
+    assert!((baseline - 6.0206).abs() < 0.001);
+    assert!((adjusted - 2.).abs() < 1e-5);
+    assert_eq!(
+        producer::output_gain_at_target(None, aede_dsp::ToneControls::FLAT, -23.)
+            .unwrap_or_else(|_| panic!("valid target gain")),
+        0.
+    );
 }

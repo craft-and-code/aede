@@ -1078,6 +1078,7 @@ const COMMANDS: &[(&str, Option<&str>, Command)] = &[
     ("playlist", None, commands::playlist),
     ("play", None, commands::play),
     ("presets", None, commands::presets),
+    ("integrity", None, commands::integrity),
     ("devices", None, commands::devices),
     ("cast", None, commands::cast),
     ("reset", None, commands::reset),
@@ -1155,6 +1156,7 @@ const PRESENTATION_OPTIONS: &[&str] = &["no-color"];
 /// `--json` used to be declared globally and read by four commands, so
 /// `aede albums --json` printed the ordinary table and dropped the word.
 const JSON_COMMANDS: &[&str] = &[
+    "integrity",
     "presets",
     "check",
     "accounts",

@@ -21,7 +21,7 @@ dop-alsa = ["aede-audio/dop-alsa"]
 
 [dependencies]
 aede-autoeq = { path = "../aede-autoeq" }
-aede-audio = { path = "../aede-audio", features = ["queue", "dop-output"] }
+aede-audio = { path = "../aede-audio", features = ["queue", "dop-output", "integrity-sha256"] }
 # `default-features = false` so that turning this crate's `fetch` off
 # really does leave the library with no network code compiled in.
 aede-core = { path = "../aede-core", default-features = false }

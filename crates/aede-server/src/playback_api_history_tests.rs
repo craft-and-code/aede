@@ -37,6 +37,7 @@ fn end(timeline: &mut ListeningTimeline, sources: &[TrackSource], index: usize, 
     timeline
         .end(
             &TrackEndFrame {
+                source_integrity: None,
                 kind: "track_end",
                 index,
                 track: sources[index].reference.to_token(),
@@ -98,6 +99,7 @@ fn malformed_track_boundaries_cannot_change_the_attribution() {
     let mut timeline = ListeningTimeline::default();
     begin(&mut timeline, &sources, 0, 0);
     let incorrect = TrackEndFrame {
+        source_integrity: None,
         kind: "track_end",
         index: 1,
         track: sources[0].reference.to_token(),
@@ -110,6 +112,7 @@ fn malformed_track_boundaries_cannot_change_the_attribution() {
         timeline
             .end(
                 &TrackEndFrame {
+                    source_integrity: None,
                     index: 0,
                     ..incorrect
                 },

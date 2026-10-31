@@ -90,6 +90,8 @@ fn websocket_streams_guarded_pcm_and_records_only_fully_acknowledged_eof() {
         assert_eq!(format["sample_rate"], 8_000);
         assert_eq!(format["channels"], 1);
         assert_eq!(format["max_unacknowledged_frames"], 8_000);
+        assert_eq!(format["pcm_integrity"], "sha256");
+        let mut digest = aede_audio::integrity::TransportDigest::new(0, 4).unwrap();
         let mut acknowledged = 0_u64;
         // Do not acknowledge the first full window. The server must not put a
         // 16,001st frame on the socket until this acknowledgement arrives.
@@ -97,6 +99,7 @@ fn websocket_streams_guarded_pcm_and_records_only_fully_acknowledged_eof() {
             let ServerFrame::Binary(bytes) = socket.next() else {
                 panic!("PCM block before acknowledgement window fills");
             };
+            digest.push(0, &bytes).unwrap();
             assert_guarded_pcm(&bytes);
             let frames = u64::try_from(bytes.len() / 4).expect("PCM frame count");
             assert!(acknowledged + frames <= 8_000);
@@ -135,6 +138,7 @@ fn websocket_streams_guarded_pcm_and_records_only_fully_acknowledged_eof() {
         loop {
             match socket.next() {
                 ServerFrame::Binary(bytes) => {
+                    digest.push(0, &bytes).unwrap();
                     assert_guarded_pcm(&bytes);
                     assert!(bytes.len() / 4 <= 8_000);
                     acknowledged += u64::try_from(bytes.len() / 4).unwrap();
@@ -144,6 +148,10 @@ fn websocket_streams_guarded_pcm_and_records_only_fully_acknowledged_eof() {
                 }
                 ServerFrame::Text(frame) if frame["type"] == "eof" => {
                     assert_eq!(frame["frames"], acknowledged);
+                    assert_eq!(frame["pcm_sha256"], digest.digest());
+                    if let Some(report) = frame.get("source_integrity") {
+                        aede_audio::integrity::validate_source_json(report).unwrap();
+                    }
                     saw_eof = true;
                 }
                 ServerFrame::Text(frame) if frame["type"] == "recorded" => {
@@ -1309,4 +1317,23 @@ fn native_dsd_pcm_profile_is_an_explicit_supported_integer_and_never_a_dop_optio
     input["dsd_pcm_rate"] = serde_json::json!(88200);
     input["dsd_output"] = serde_json::json!("dop");
     assert!(Start::parse(&input.to_string()).is_err());
+}
+
+#[test]
+fn interactive_pcm_windows_are_bounded_and_refused_for_other_transports() {
+    let base = serde_json::json!({"type":"start","track":"track:test","interactive":true,"pcm_window_ms":4500});
+    assert_eq!(Start::parse(&base.to_string()).unwrap().pcm_window_ms, 4500);
+    for change in [
+        serde_json::json!({"pcm_window_ms":999}),
+        serde_json::json!({"pcm_window_ms":5001}),
+        serde_json::json!({"pcm_window_ms":null}),
+        serde_json::json!({"interactive":false}),
+        serde_json::json!({"dsd_output":"dop"}),
+    ] {
+        let mut v = base.clone();
+        for (k, item) in change.as_object().unwrap() {
+            v[k] = item.clone();
+        }
+        assert!(Start::parse(&v.to_string()).is_err());
+    }
 }

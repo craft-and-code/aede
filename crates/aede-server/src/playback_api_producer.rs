@@ -23,6 +23,7 @@ pub(super) fn emit(
 }
 
 struct Output<'a> {
+    pcm_window_ms: u32,
     sender: &'a mpsc::Sender<ProducerEvent>,
     cancelled: &'a AtomicBool,
     sources: &'a [TrackSource],
@@ -34,6 +35,8 @@ struct Output<'a> {
     assume_alac_layout: bool,
     dsd_pcm_rate: u32,
     pcm_peak: Option<f32>,
+    normalization_reference_lufs: Option<f32>,
+    source_reports: Vec<Option<aede_audio::integrity::SourceReport>>,
 }
 
 impl Output<'_> {
@@ -54,6 +57,8 @@ impl Output<'_> {
             self.sender,
             self.cancelled,
             ProducerEvent::Format(FormatFrame {
+                pcm_integrity: (!queue).then_some("sha256"),
+                normalization_reference_lufs: self.normalization_reference_lufs,
                 client_dsp: self.client_dsp.then_some(true),
                 assume_alac_layout: self.assume_alac_layout.then_some(true),
                 dsd_pcm_rate: Some(self.dsd_pcm_rate),
@@ -66,7 +71,7 @@ impl Output<'_> {
                 channels: format.channels(),
                 duration_ms: source.file.properties.duration_ms,
                 max_unacknowledged_frames: u64::from(format.sample_rate())
-                    * MAX_UNACKNOWLEDGED_MILLISECONDS
+                    * u64::from(self.pcm_window_ms)
                     / 1_000,
                 index: queue.then_some(index),
                 start_frame: queue.then_some(self.sent),
@@ -157,6 +162,11 @@ impl Output<'_> {
                         index: span.token,
                         track: source.reference.to_token(),
                         end_frame: self.sent,
+                        source_integrity: self
+                            .source_reports
+                            .get(span.token)
+                            .and_then(|r| r.as_ref())
+                            .map(aede_audio::integrity::source_report_json),
                     }),
                 )?;
             }
@@ -209,7 +219,7 @@ fn prepare_track(
             validate_source(source).map_err(ProducerStop::Failed)?;
         }
     }
-    let gain = output_gain(gain, settings.tone)?;
+    let gain = output_gain_at_target(gain, settings.tone, settings.target_lufs)?;
     Ok((track, gain))
 }
 
@@ -264,6 +274,7 @@ fn produce(
     .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
     .without_capture();
     let mut output = Output {
+        pcm_window_ms: settings.pcm_window_ms,
         sender: &sender,
         cancelled: &cancelled,
         sources: &sources,
@@ -275,6 +286,10 @@ fn produce(
         assume_alac_layout: settings.assume_alac_layout,
         dsd_pcm_rate: settings.dsd_pcm_rate,
         pcm_peak: None,
+        normalization_reference_lufs: (settings.normalize
+            != aede_core::playback::normalization::Mode::Off)
+            .then_some(settings.target_lufs),
+        source_reports: vec![None; sources.len()],
     };
     let peak_cache = if settings.client_dsp {
         aede_core::conclusions::load(&aede_core::conclusions::conclusions_path(
@@ -394,6 +409,7 @@ fn produce(
                 .read_block(|_| Ok::<(), Infallible>(()))
                 .map_err(|_| ProducerStop::Failed(StreamFailure::DECODE_FAILED))?;
             let Some(raw) = raw else {
+                output.source_reports[index] = track.integrity();
                 validate_source(source).map_err(ProducerStop::Failed)?;
                 let block = session
                     .end_track()
@@ -418,6 +434,11 @@ fn produce(
         &sender,
         &cancelled,
         ProducerEvent::Eof {
+            source_integrity: if settings.queue {
+                None
+            } else {
+                output.source_reports.into_iter().next().flatten()
+            },
             frames: output.sent,
         },
     )
@@ -443,3 +464,30 @@ pub(super) fn spawn_producer(
 #[cfg(test)]
 #[path = "playback_api_producer_tests.rs"]
 mod tests;
+
+pub(super) fn output_gain_at_target(
+    gain: Option<GainPlan>,
+    tone: ToneControls,
+    target: f32,
+) -> Result<f32, ProducerStop> {
+    let gain = gain
+        .map(|mut plan| {
+            let mut profile = aede_audio::playback::PlaybackProfile::default();
+            profile.render.target_lufs = target;
+            let source = profile
+                .reference_gain(
+                    Some(plan.gain_db),
+                    plan.source_peak,
+                    f64::from(aede_audio::playback::TARGET_LUFS),
+                )
+                .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
+            let aede_audio::playback::SourceGain::Unprocessed { gain_db, .. } = source else {
+                return Err(ProducerStop::Failed(StreamFailure::PROCESSING_FAILED));
+            };
+            plan.gain_db = gain_db;
+            Ok(plan)
+        })
+        .transpose()?;
+    let gain = output_gain(gain, tone)?;
+    Ok(gain)
+}
