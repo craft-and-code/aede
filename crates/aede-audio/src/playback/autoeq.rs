@@ -124,15 +124,12 @@ fn number(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 impl PlaybackProfile {
-    /// Replace only the selected parametric controls and global preamp. Other channel,
-    /// graphic layouts and inline IR survive. Combining an IR requires explicit consent.
-    pub fn import_autoeq(
+    /// Admit the selected channel and explicit IR combination before fetching external data.
+    pub fn validate_autoeq_target(
         &self,
-        text: &str,
         channel: usize,
-        mut metadata: CorrectionMetadata,
         combine_impulse: bool,
-    ) -> Result<Self, String> {
+    ) -> Result<(), String> {
         self.validate()?;
         if channel > 1 || (channel == 1 && self.effects.equalizer.channels_linked) {
             return Err("Select an independent equalizer channel.".into());
@@ -142,6 +139,18 @@ impl PlaybackProfile {
                 "Explicit confirmation is required to combine AutoEq with convolution.".into(),
             );
         }
+        Ok(())
+    }
+    /// Replace only the selected parametric controls and global preamp. Other channel,
+    /// graphic layouts and inline IR survive. Combining an IR requires explicit consent.
+    pub fn import_autoeq(
+        &self,
+        text: &str,
+        channel: usize,
+        mut metadata: CorrectionMetadata,
+        combine_impulse: bool,
+    ) -> Result<Self, String> {
+        self.validate_autoeq_target(channel, combine_impulse)?;
         let settings = AutoEqSettings::parse(text)?;
         metadata.notes.extend(settings.notes);
         metadata.validate()?;

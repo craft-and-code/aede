@@ -8,7 +8,7 @@ use std::{
 };
 /// Fixed-directory library. Callers choose no filename through the generic UI operation.
 pub struct Store {
-    root: PathBuf,
+    files: DocumentStore,
     codec: Codec,
 }
 /// Shared local-user directory, independent of any application's catalogue/account.
@@ -39,7 +39,7 @@ impl Store {
     /// Construct an adapter without creating directories or reading files.
     pub fn at(root: impl Into<PathBuf>, codec: Codec) -> Self {
         Self {
-            root: root.into(),
+            files: DocumentStore::at(root),
             codec,
         }
     }
@@ -47,19 +47,11 @@ impl Store {
     pub fn shared(codec: Codec) -> Result<Self, String> {
         Ok(Self::at(default_directory()?, codec))
     }
-    fn read(&self) -> Result<Option<String>, String> {
-        if let Ok(meta) = fs::symlink_metadata(&self.root)
-            && (!meta.is_dir() || meta.file_type().is_symlink())
-        {
-            return Err("Unsafe preset directory.".into());
-        }
-        read(&self.root.join("library.json"))
-    }
     /// One bounded JSON operation. Failed mutations leave the previous library untouched.
     /// Mutations require the revision returned by `list`; built-ins are read-only.
     pub fn execute(&self, request: &str) -> Result<String, String> {
         let request = parse(request, MAX_DOCUMENT_BYTES)?;
-        let before = self.read()?;
+        let before = self.files.read()?;
         let mut library = before
             .as_deref()
             .map(|text| Library::read(text, self.codec))
@@ -68,18 +60,43 @@ impl Store {
         let (write, result) = library.execute(&request)?;
         if write {
             let bytes = library.document().to_string();
-            if bytes.len() > MAX_LIBRARY_BYTES {
-                return Err("Preset library exceeds 32 MiB.".into());
-            }
-            private_directory(&self.root)?;
-            let lock = Lock::new(self.root.join("library.lock"))?;
-            if self.read()? != before {
-                return Err("Preset library changed; refresh before editing.".into());
-            }
-            publish(&self.root, bytes.as_bytes())?;
-            drop(lock);
+            self.files.replace(before.as_deref(), &bytes)?;
         }
         Ok(result.to_string())
+    }
+}
+
+/// Private bounded snapshot shared by preset persistence and disposable external-data caches.
+/// The caller owns the document format; filenames and optimistic publication stay fixed here.
+pub struct DocumentStore {
+    root: PathBuf,
+}
+impl DocumentStore {
+    /// Select an isolated directory without accessing it.
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+    /// Read bounded regular-file UTF-8, refusing unsafe directory/file selections.
+    pub fn read(&self) -> Result<Option<String>, String> {
+        if let Ok(meta) = fs::symlink_metadata(&self.root)
+            && (!meta.is_dir() || meta.file_type().is_symlink())
+        {
+            return Err("Unsafe preset directory.".into());
+        }
+        read(&self.root.join("library.json"))
+    }
+
+    /// Replace only the exact snapshot previously read. Failed/conflicting writes keep it intact.
+    pub fn replace(&self, before: Option<&str>, after: &str) -> Result<(), String> {
+        if after.len() > MAX_LIBRARY_BYTES {
+            return Err("Local document exceeds 32 MiB.".into());
+        }
+        private_directory(&self.root)?;
+        let _lock = Lock::new(self.root.join("library.lock"))?;
+        if self.read()?.as_deref() != before {
+            return Err("Preset library changed; refresh before editing.".into());
+        }
+        publish(&self.root, after.as_bytes())
     }
 }
 

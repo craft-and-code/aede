@@ -25,7 +25,7 @@ pub struct Template {
     pub profile: Value,
 }
 use serde_json::{Value, json};
-pub use store::{Store, default_directory};
+pub use store::{DocumentStore, Store, default_directory};
 /// Largest complete library on disk; individual profiles retain their own bound.
 pub const MAX_LIBRARY_BYTES: usize = 32 * 1024 * 1024;
 /// Largest portable preset or operation, including its embedded profile.
