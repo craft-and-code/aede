@@ -1,5 +1,9 @@
 # Aède — Current state
 
+## Explicit shared AutoEq catalogue
+
+`aede-autoeq` now owns optional bounded HTTPS, pinned-index search, prepared-result download, attribution and the shared private cache. The canonical editor and CLI use the same service without networking in the audio engine. Search/download remain explicit, preview does not apply playback, and cached data works without a connection. See [the catalogue contract](../design/shared-audio.md#explicit-autoeq-catalogue-service). No App or embedded engine is rebuilt.
+
 ## Local AutoEq import and shared curve-point editing
 
 Aède now owns prepared parametric-text import, attributed original controls with derived edit status, and pure editor operations. The common UI exposes offline file/text preview and parameter points with shared logarithmic frequency/gain/Q rules, coalesced pointer updates, keyboard access and cancellable draft gestures. Both clients retain one canonical editor and forward generic operations. See [the contract](../design/shared-audio.md#local-autoeq-interchange-and-parameter-handles).

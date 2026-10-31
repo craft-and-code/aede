@@ -43,6 +43,8 @@ These are fundamental properties of Aède:
 - `crates/aede-moods` — explainable tag/genre atmosphere rules, bounded audio descriptors and private exemplar proximity, without decoder/filesystem/network dependencies.
 - `crates/aede-dsp` — decoded audio sample processing, independent of the catalog.
 - `crates/aede-audio` — shared optional progressive decoding, bounded PCM handoff and minimal device playback, without accounts or catalog dependencies.
+- `crates/aede-presets` — shared local presets and protected document publication.
+- `crates/aede-autoeq` — explicit optional prepared-profile discovery/download and its cache.
 - `crates/aede-devices` — explicit discovery, control and original-audio transport for LAN players.
 - `crates/aede-server` — local HTTP/JSON/WebSocket API over the core.
 - `crates/aede-cli` — command-line interface and user-facing behaviour.

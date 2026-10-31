@@ -1,4 +1,4 @@
-//! The one place this program reaches the network.
+//! Shared HTTP transport for catalogue enrichment.
 //!
 //! Behind the `fetch` feature, so that a build without it has no way to make a
 //! request at all — a property the compiler enforces rather than a promise a

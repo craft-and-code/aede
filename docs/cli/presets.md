@@ -26,3 +26,12 @@ Named presets use the ordinary shared DSP path. `--dsp-preset` cannot be combine
 `aede presets import-autoeq "Studio headphones" studio-parametric.txt` creates a new protected preset without changing playback. The shared importer reads one explicit `Preamp: n dB` plus 1–32 sequential `Filter n: ON|OFF PK|LSC|HSC Fc n Hz Gain n dB Q n` slots. It preserves OFF slots and `#` comments. Input is UTF-8, bounded to 64 KiB; units, unsupported commands/shapes and out-of-range values are refused. Preamp remains −12 to +12 dB, gains ±24 dB, Q 0.1–20 and retained frequencies 10–96000 Hz; active playback must also satisfy its actual Nyquist limit. Nothing is silently clipped or truncated.
 
 The preset retains the original controls and attribution through export/import. Later DSP edits are marked separately from the imported baseline. It can be inspected/edited in either shared editor, then applied explicitly. This local import uses no catalogue or network service.
+
+
+## Search prepared AutoEq profiles
+
+`aede presets search-autoeq "HD 650" --json` explicitly loads the reviewed catalogue if absent, then matches locally. An optional numeric `OFFSET` selects the next page; `refresh-autoeq QUERY [OFFSET]` explicitly refetches the pinned index. The reply includes its pinned `revision`, distinct source/measurement variants and numeric result IDs. Pass both values to `aede presets download-autoeq REVISION ID "Studio headphones"` to download that exact selection and save a new protected preset. Existing presets are not overwritten and playback is unchanged. Search terms remain local. Download requests only the selected public profile path; no audio or library metadata is uploaded.
+
+The catalogue/cache and attribution are shared with the two editors. Cached data remains usable offline; unsupported controls, network/cache errors and revision mismatches are explicit refusals. The official source and the source revision remain visible in portable exports. See [catalogue service](../design/shared-audio.md#explicit-autoeq-catalogue-service).
+
+Online access uses the optional shared `network` feature, enabled by the CLI’s ordinary `fetch` feature. Without it, existing cache entries remain usable and cache misses return an explicit error.
