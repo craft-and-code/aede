@@ -62,6 +62,21 @@ fn legacy_decoder_loudness_is_expired_without_erasing_attributed_reports() {
     assert!(restored.loudness_tracks.is_empty());
     assert!(restored.loudness_programmes.is_empty());
     assert_eq!(restored.analyses, stored.analyses);
+    let mut unverified_md5_admission = to_json(&stored);
+    unverified_md5_admission.set(
+        "pcm_admission_revision",
+        "native-format-admission-v10".into(),
+    );
+    let restored = from_json(&unverified_md5_admission).unwrap();
+    assert!(
+        restored.loudness_tracks.is_empty(),
+        "the pre-MD5 source policy must not bypass current admission"
+    );
+    assert!(restored.loudness_programmes.is_empty());
+    assert_eq!(
+        restored.analyses, stored.analyses,
+        "attributed reports remain readable"
+    );
 }
 
 #[test]
