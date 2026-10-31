@@ -115,6 +115,8 @@ enum InitialFrame {
         pcm_window_ms: Option<u32>,
         #[serde(default, deserialize_with = "non_null_field")]
         target_lufs: Option<f64>,
+        #[serde(default, deserialize_with = "non_null_field")]
+        pcm_encoding: Option<String>,
     },
     Resume {
         profile: String,
@@ -164,6 +166,7 @@ enum ClientFrame {
 }
 
 struct Start {
+    integer_pcm: bool,
     target_lufs: f32,
     pcm_window_ms: u32,
     dsd_pcm_rate: u32,
@@ -198,12 +201,14 @@ impl Start {
             profile,
             pcm_window_ms,
             target_lufs,
+            pcm_encoding,
         } = initial
         else {
             let InitialFrame::Resume { profile } = initial else {
                 return Err(StreamFailure::INVALID_START);
             };
             return Ok(Self {
+                integer_pcm: false,
                 dsd_pcm_rate: 88200,
                 assume_alac_layout: false,
                 client_dsp: false,
@@ -282,7 +287,24 @@ impl Start {
         {
             return Err(StreamFailure::INVALID_START);
         }
+        let integer_pcm = pcm_encoding.is_some();
+        if integer_pcm
+            && (pcm_encoding.as_deref() != Some(aede_audio::integer_transport::ENCODING)
+                || queue
+                || !matches!(normalize, Normalize::Off)
+                || dsd_output == DsdOutput::Dop
+                || sample_rate.is_some()
+                || !tone.is_flat()
+                || client_dsp
+                || assume_alac_layout
+                || dsd_pcm_rate.is_some()
+                || profile.is_some()
+                || target_lufs != aede_audio::playback::TARGET_LUFS)
+        {
+            return Err(StreamFailure::INVALID_START);
+        }
         Ok(Self {
+            integer_pcm,
             target_lufs,
             pcm_window_ms: pcm_window_ms.unwrap_or(1000),
             dsd_pcm_rate: dsd_pcm_rate.unwrap_or(88200),
@@ -502,6 +524,8 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
 }
 
 struct ProducerSettings {
+    integer_pcm: bool,
+    transport_epoch: u64,
     target_lufs: f32,
     pcm_window_ms: u32,
     dsd_pcm_rate: u32,
@@ -521,6 +545,8 @@ struct ProducerSettings {
 
 fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) -> ProducerSettings {
     ProducerSettings {
+        integer_pcm: start.integer_pcm,
+        transport_epoch: 0,
         target_lufs: start.target_lufs,
         pcm_window_ms: start.pcm_window_ms,
         dsd_pcm_rate: start.dsd_pcm_rate,
@@ -665,6 +691,8 @@ struct DsdFacts {
 #[derive(Serialize)]
 struct FormatFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
+    integer_pcm: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pcm_integrity: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     normalization_reference_lufs: Option<f32>,
@@ -720,6 +748,8 @@ struct TrackEndFrame {
 #[derive(Serialize)]
 struct EofFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
+    integer_pcm: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     source_integrity: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pcm_sha256: Option<String>,
@@ -757,6 +787,7 @@ enum ProducerEvent {
         frames: u64,
     },
     Eof {
+        integer_pcm: Option<serde_json::Value>,
         frames: u64,
         source_integrity: Option<aede_audio::integrity::SourceReport>,
     },
@@ -767,6 +798,9 @@ enum ProducerStop {
     Cancelled,
     Failed(StreamFailure),
 }
+
+#[path = "playback_integer.rs"]
+mod integer_transport;
 
 #[path = "playback_dsd.rs"]
 mod dsd_transport;
@@ -1354,40 +1388,62 @@ async fn drive_inner(
                         pending = Some(ProducerEvent::Audio { bytes, frames });
                     } else {
                         if accepted < frames {
-                            let frame_count =
-                                usize::try_from(frames).ok().filter(|count| *count > 0);
-                            let frame_bytes = frame_count
-                                .and_then(|count| {
-                                    bytes.len().checked_div(count).map(|width| (count, width))
-                                })
-                                .filter(|(count, width)| {
-                                    *width > 0
-                                        && count
-                                            .checked_mul(*width)
-                                            .is_some_and(|length| length == bytes.len())
-                                })
-                                .map(|(_, width)| width)
-                                .ok_or(StreamFailure::PROCESSING_FAILED);
-                            let Ok(frame_bytes) = frame_bytes else {
-                                return DriveEnd::stopped(
-                                    &acknowledgements,
-                                    Some(format.sample_rate),
-                                    Some(StreamFailure::PROCESSING_FAILED),
-                                    true,
-                                );
+                            let remaining = if format.integer_pcm.is_some() {
+                                match aede_audio::integer_transport::split_packet(
+                                    &bytes,
+                                    usize::from(format.channels),
+                                    accepted,
+                                ) {
+                                    Ok((prefix, remaining)) => {
+                                        bytes = prefix;
+                                        remaining
+                                    }
+                                    Err(_) => {
+                                        return DriveEnd::stopped(
+                                            &acknowledgements,
+                                            Some(format.sample_rate),
+                                            Some(StreamFailure::PROCESSING_FAILED),
+                                            true,
+                                        );
+                                    }
+                                }
+                            } else {
+                                let frame_count =
+                                    usize::try_from(frames).ok().filter(|count| *count > 0);
+                                let frame_bytes = frame_count
+                                    .and_then(|count| {
+                                        bytes.len().checked_div(count).map(|width| (count, width))
+                                    })
+                                    .filter(|(count, width)| {
+                                        *width > 0
+                                            && count
+                                                .checked_mul(*width)
+                                                .is_some_and(|length| length == bytes.len())
+                                    })
+                                    .map(|(_, width)| width)
+                                    .ok_or(StreamFailure::PROCESSING_FAILED);
+                                let Ok(frame_bytes) = frame_bytes else {
+                                    return DriveEnd::stopped(
+                                        &acknowledgements,
+                                        Some(format.sample_rate),
+                                        Some(StreamFailure::PROCESSING_FAILED),
+                                        true,
+                                    );
+                                };
+                                let split = usize::try_from(accepted)
+                                    .ok()
+                                    .and_then(|count| count.checked_mul(frame_bytes));
+                                let Some(split) = split.filter(|split| *split <= bytes.len())
+                                else {
+                                    return DriveEnd::stopped(
+                                        &acknowledgements,
+                                        Some(format.sample_rate),
+                                        Some(StreamFailure::PROCESSING_FAILED),
+                                        true,
+                                    );
+                                };
+                                bytes.split_off(split)
                             };
-                            let split = usize::try_from(accepted)
-                                .ok()
-                                .and_then(|count| count.checked_mul(frame_bytes));
-                            let Some(split) = split.filter(|split| *split <= bytes.len()) else {
-                                return DriveEnd::stopped(
-                                    &acknowledgements,
-                                    Some(format.sample_rate),
-                                    Some(StreamFailure::PROCESSING_FAILED),
-                                    true,
-                                );
-                            };
-                            let remaining = bytes.split_off(split);
                             frames -= accepted;
                             pending = Some(ProducerEvent::Audio {
                                 bytes: remaining,
@@ -1447,6 +1503,7 @@ async fn drive_inner(
                     }
                 }
                 ProducerEvent::Eof {
+                    integer_pcm,
                     frames,
                     source_integrity,
                 } => {
@@ -1472,6 +1529,7 @@ async fn drive_inner(
                     if interactive::send_stream_json(
                         socket,
                         &EofFrame {
+                            integer_pcm,
                             source_integrity: source_integrity
                                 .as_ref()
                                 .map(aede_audio::integrity::source_report_json),

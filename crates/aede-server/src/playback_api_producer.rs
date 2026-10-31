@@ -57,6 +57,7 @@ impl Output<'_> {
             self.sender,
             self.cancelled,
             ProducerEvent::Format(FormatFrame {
+                integer_pcm: None,
                 pcm_integrity: (!queue).then_some("sha256"),
                 normalization_reference_lufs: self.normalization_reference_lufs,
                 client_dsp: self.client_dsp.then_some(true),
@@ -240,6 +241,9 @@ fn produce(
     sender: mpsc::Sender<ProducerEvent>,
     cancelled: std::sync::Arc<AtomicBool>,
 ) -> Result<(), ProducerStop> {
+    if settings.integer_pcm {
+        return super::integer_transport::produce(&sources, &settings, &sender, &cancelled);
+    }
     if settings.dsd_output == DsdOutput::Dop {
         return dsd_transport::produce(&sources, &settings, &sender, &cancelled);
     }
@@ -434,6 +438,7 @@ fn produce(
         &sender,
         &cancelled,
         ProducerEvent::Eof {
+            integer_pcm: None,
             source_integrity: if settings.queue {
                 None
             } else {

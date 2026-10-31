@@ -94,6 +94,7 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::Format(FormatFrame {
+                integer_pcm: None,
                 pcm_integrity: None,
                 normalization_reference_lufs: None,
                 dsd_pcm_rate: None,
@@ -191,6 +192,7 @@ pub(super) fn produce(
         sender,
         cancelled,
         ProducerEvent::Eof {
+            integer_pcm: None,
             frames: sent,
             source_integrity: None,
         },

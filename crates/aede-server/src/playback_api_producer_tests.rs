@@ -18,6 +18,8 @@ async fn producer_events(
         .collect();
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
+        integer_pcm: false,
+        transport_epoch: 0,
         pcm_window_ms: 1000,
         target_lufs: -18.,
         dsd_pcm_rate: 88200,

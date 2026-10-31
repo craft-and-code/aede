@@ -71,6 +71,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "account_preferences",
         "track_waveform",
         "dsd_original_playback",
+        "integer_pcm_transport_v1",
         "sacd_catalogue_tracks",
         "data_image_catalogue_tracks",
         "data_image_pcm_playback",

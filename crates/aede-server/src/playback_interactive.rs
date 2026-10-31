@@ -604,7 +604,7 @@ pub(super) async fn run(
         start.assume_alac_layout = snapshot.settings.assume_alac_layout;
         start.dsd_pcm_rate = snapshot.settings.dsd_pcm_rate;
         start.normalize = snapshot.settings.normalize;
-        start.output_rate = if start.dsd_output == DsdOutput::Dop {
+        start.output_rate = if start.dsd_output == DsdOutput::Dop || start.integer_pcm {
             None
         } else {
             snapshot.settings.sample_rate
@@ -618,6 +618,7 @@ pub(super) async fn run(
             }
         };
         let mut settings = settings(catalog, state.data_dir.clone(), &start);
+        settings.transport_epoch = number;
         settings.first_position_ms = snapshot.position_ms;
         settings.first_position_samples = position_samples;
         let epoch = Epoch {
@@ -738,7 +739,7 @@ pub(super) async fn run(
                     }
                 }
                 Control::Edit { revision, items } => {
-                    if start.client_dsp {
+                    if start.client_dsp || start.integer_pcm {
                         failure = Some(StreamFailure::INVALID_CONTROL);
                         break;
                     }
