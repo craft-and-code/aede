@@ -17,6 +17,9 @@ pub struct PointHandle {
     pub adjust_q: bool,
     /// Whether its frequency lies outside the displayed grid.
     pub clipped: bool,
+    /// Normalized Q width endpoints; absent outside the display or in graphic mode.
+    pub q_left: Option<f64>,
+    pub q_right: Option<f64>,
 }
 /// Device-independent keyboard directions.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +43,13 @@ pub enum PointEdit {
         /// Gain coordinate.
         y: Option<f64>,
     },
+    /// Drag one Q width endpoint without changing centre or gain.
+    Width {
+        /// Normalized log-frequency endpoint.
+        x: f64,
+        /// Select the upper endpoint, otherwise the lower endpoint.
+        right: bool,
+    },
     /// Semitone frequency/Q steps (one tenth when fine); gain steps 0.5/0.1 dB.
     Key {
         /// Requested direction.
@@ -53,6 +63,12 @@ pub enum PointEdit {
 fn handle(rate: u32, index: usize, band: Band, mode: Mode) -> Result<PointHandle, Error> {
     let raw_x = (f64::from(band.frequency_hz) / 10.).ln()
         / (super::curve::display_upper_hz(rate)? / 10.).ln();
+    let span = (super::curve::display_upper_hz(rate)? / 10.).ln();
+    let width = (1. / (2. * f64::from(band.q))).asinh() / span;
+    let endpoint = |x: f64| {
+        (mode == Mode::Parametric && (0. ..=1.).contains(&raw_x) && (0. ..=1.).contains(&x))
+            .then_some(x)
+    };
     Ok(PointHandle {
         band: index,
         x: raw_x.clamp(0., 1.),
@@ -61,6 +77,8 @@ fn handle(rate: u32, index: usize, band: Band, mode: Mode) -> Result<PointHandle
         move_y: band.kind.has_gain(),
         adjust_q: mode == Mode::Parametric,
         clipped: !(0. ..=1.).contains(&raw_x),
+        q_left: endpoint(raw_x - width),
+        q_right: endpoint(raw_x + width),
     })
 }
 impl EqualizerProfile {
@@ -119,6 +137,19 @@ impl EqualizerProfile {
                         - (GAIN_DB_LIMITS[1] - GAIN_DB_LIMITS[0]) * y.clamp(0., 1.))
                     .clamp(GAIN_DB_LIMITS[0], GAIN_DB_LIMITS[1]);
                 }
+            }
+            PointEdit::Width { x, right } => {
+                if !h.adjust_q || h.clipped || !x.is_finite() {
+                    return Err(Error::InvalidProfile);
+                }
+                let distance = if right { x - h.x } else { h.x - x };
+                let span = (super::curve::display_upper_hz(rate)? / 10.).ln();
+                // Clamp before sinh: hostile finite pointer coordinates must not overflow.
+                let width = (distance * span).clamp(
+                    (1. / (2. * Q_LIMITS[1])).asinh(),
+                    (1. / (2. * Q_LIMITS[0])).asinh(),
+                );
+                q = 1. / (2. * width.sinh());
             }
             PointEdit::Key {
                 direction,

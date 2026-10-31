@@ -24,7 +24,19 @@ fn flag(v: &Value, key: &str) -> Result<bool, String> {
         .map(|v| v.unwrap_or(false))
 }
 fn position(v: &Value) -> Result<PointEdit, String> {
-    object(v, &["x", "y"])?;
+    object(v, &["x", "y", "q_x", "q_right"])?;
+    if v.get("q_x").is_some() || v.get("q_right").is_some() {
+        if v.get("x").is_some() || v.get("y").is_some() {
+            return Err("Width and centre edits are exclusive.".into());
+        }
+        return Ok(PointEdit::Width {
+            x: v["q_x"]
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or("Invalid Q endpoint.")?,
+            right: v["q_right"].as_bool().ok_or("Missing Q side.")?,
+        });
+    }
     let coordinate = |key| {
         v.get(key)
             .map(|v| {

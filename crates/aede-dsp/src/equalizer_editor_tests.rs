@@ -241,3 +241,78 @@ fn unsupported_axes_indices_and_active_nyquist_fail_atomically() {
         .is_err()
     );
 }
+
+#[test]
+fn width_handles_roundtrip_q_and_never_move_frequency_or_gain() {
+    let mut p = EqualizerProfile {
+        enabled: true,
+        ..Default::default()
+    };
+    p.bands[0].frequency_hz = 1000.;
+    p.bands[0].gain_db = 6.;
+    p.bands[0].q = 2.;
+    let h = p.point_handles(48000, 0).unwrap()[0];
+    for (x, right) in [(h.q_left.unwrap(), false), (h.q_right.unwrap(), true)] {
+        let restored = p
+            .edit_point(48000, 0, 0, PointEdit::Width { x, right })
+            .unwrap();
+        assert!((restored.bands[0].q - 2.).abs() < 1e-5);
+        assert_eq!(restored.bands[0].frequency_hz, 1000.);
+        assert_eq!(restored.bands[0].gain_db, 6.);
+        let changed = p
+            .edit_point(
+                48000,
+                0,
+                0,
+                PointEdit::Width {
+                    x: (x + h.x) * 0.5,
+                    right,
+                },
+            )
+            .unwrap();
+        assert!(changed.bands[0].q > p.bands[0].q);
+    }
+    assert!(
+        p.edit_point(
+            48000,
+            1,
+            0,
+            PointEdit::Width {
+                x: 0.5,
+                right: true
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        p.edit_point(
+            48000,
+            0,
+            0,
+            PointEdit::Width {
+                x: f64::NAN,
+                right: true
+            }
+        )
+        .is_err()
+    );
+    p.mode = Mode::Graphic10;
+    assert!(
+        p.point_handles(48000, 0)
+            .unwrap()
+            .iter()
+            .all(|h| h.q_left.is_none() && h.q_right.is_none())
+    );
+    assert!(
+        p.edit_point(
+            48000,
+            0,
+            0,
+            PointEdit::Width {
+                x: 0.5,
+                right: true
+            }
+        )
+        .is_err()
+    );
+}

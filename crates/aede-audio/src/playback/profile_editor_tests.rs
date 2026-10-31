@@ -132,3 +132,17 @@ fn renderer_edits_preserve_the_full_profile_and_preview_the_requested_clock() {
         assert!(base.editor_operation(&op.to_string()).is_err());
     }
 }
+
+#[test]
+fn pointer_q_width_is_shared_and_rejects_mixed_coordinate_requests() {
+    let base = PlaybackProfile::neutral();
+    let view = base.equalizer_view(48000).unwrap();
+    let x = view["handles"][0][0]["q_right"].as_f64().unwrap();
+    let request = json!({"action":"equalizer_point","sample_rate":48000,"channel":0,"band":0,"position":{"q_x":x,"q_right":true}});
+    let reply = base.editor_operation(&request.to_string()).unwrap();
+    let next = PlaybackProfile::parse(&reply["profile"]).unwrap();
+    assert!((next.effects.equalizer.bands[0].q - base.effects.equalizer.bands[0].q).abs() < 1e-5);
+    let mut mixed = request;
+    mixed["position"]["x"] = json!(0.5);
+    assert!(base.editor_operation(&mixed.to_string()).is_err());
+}
