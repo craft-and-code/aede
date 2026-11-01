@@ -27,6 +27,8 @@ pub(super) struct SelectedDevice {
 }
 
 pub(super) struct NativePlan {
+    // Used by the non-macOS CPAL candidate and its representation tests.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(super) config: SupportedStreamConfig,
     pub(super) output: ExactOutputFormat,
 }

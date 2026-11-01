@@ -18,6 +18,8 @@ pub(super) struct DeviceStatus {
 }
 
 impl DeviceStatus {
+    // Strict macOS output now owns these observations in the shared SDK.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(super) fn with_policy(strict: bool) -> Self {
         Self {
             strict,
@@ -25,6 +27,8 @@ impl DeviceStatus {
         }
     }
 
+    // Strict macOS output now owns these observations in the shared SDK.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(super) fn is_failed(&self) -> bool {
         self.first_fatal.load(Ordering::Acquire) != 0
     }

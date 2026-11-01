@@ -36,7 +36,7 @@ pub(super) fn list_devices() -> Result<(), Box<dyn Error>> {
             }
         }
         println!(
-            "Bit-perfect currently requires a validated direct ALSA hw: route on Linux GNU; CoreAudio and WASAPI strict routes are refused."
+            "Integer PCM candidates: explicit exclusive USB CoreAudio on macOS, or validated direct ALSA hw: on Linux GNU. WASAPI remains refused; enumeration is not hardware qualification."
         );
         #[cfg(any(
             target_os = "macos",
@@ -129,7 +129,15 @@ mod conversion;
     target_os = "windows",
     all(target_os = "linux", target_env = "gnu")
 ))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", target_env = "gnu")
+))]
+#[path = "play_shared_output.rs"]
+mod shared;
 mod native {
+    pub(super) use super::shared::NativeOutput;
     use std::cell::Cell;
     use std::io::{self, Write};
     use std::sync::Arc;
@@ -146,6 +154,8 @@ mod native {
     use super::{ExactOutputFormat, IntegerPcmFormat, PcmStreamFormat};
 
     // Bound decode lead by time rather than decoder-dependent block sizes.
+    // The macOS strict route uses the SDK; retain this CPAL candidate for other hosts/tests.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     const QUEUE_MILLISECONDS: u64 = 500;
 
     fn format_rank(format: SampleFormat) -> Option<u8> {
@@ -263,6 +273,7 @@ mod native {
 
     enum Producer {
         Float(PcmProducer<f32>),
+        #[cfg_attr(target_os = "macos", allow(dead_code))]
         Integer(PcmProducer<i32>),
     }
 
@@ -329,7 +340,7 @@ mod native {
 
     /// Device output backed by a preallocated single-producer/single-consumer
     /// PCM ring. Device management and reporting stay on the driver thread.
-    pub(in crate::commands::play) struct NativeOutput {
+    pub(in crate::commands::play) struct CpalOutput {
         format: PcmStreamFormat,
         sample_format: SampleFormat,
         stream: Stream,
@@ -346,7 +357,7 @@ mod native {
         quantized_samples: Arc<AtomicU64>,
     }
 
-    impl NativeOutput {
+    impl CpalOutput {
         pub(super) fn open(
             format: PcmStreamFormat,
             request: NativeRequest,
@@ -477,6 +488,8 @@ mod native {
             })
         }
 
+        // The macOS strict route uses the SDK; retain this CPAL candidate for other hosts/tests.
+        #[cfg_attr(target_os = "macos", allow(dead_code))]
         pub(super) fn open_exact(
             source: IntegerPcmFormat,
             request: NativeRequest,
@@ -808,8 +821,11 @@ mod native {
     }
 
     #[derive(Clone, Copy)]
+    // The macOS strict route uses the SDK; retain this CPAL candidate for other hosts/tests.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(super) struct ExactMapping(pub(super) u32);
 
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     impl ExactMapping {
         pub(super) fn i16(self, sample: i32) -> i16 {
             sample as i16
@@ -850,7 +866,7 @@ mod native {
         }
     }
 
-    impl Write for NativeOutput {
+    impl Write for CpalOutput {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             if self.source.is_some() {
                 return Err(io::Error::new(
@@ -1105,7 +1121,8 @@ impl LocalOutput {
                 *self = Self::Alsa { output, selection };
                 return Ok(exact_format);
             }
-            let output = native::NativeOutput::open_exact(format, selection.request()?)?;
+            let output =
+                native::NativeOutput::open_exact(format, selection.request()?, *selection.render)?;
             let exact_format = output.exact_format()?;
             *self = Self::Native {
                 output,
