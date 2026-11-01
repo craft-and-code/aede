@@ -221,3 +221,10 @@ The additive `dynamic_browse_tracks` capability accepts a `browse-v1:` expressio
 - `GET /api/me/v1/search?collection_id=COLLECTION_ID&revision=CURRENT_REVISION&offset=0&limit=50` returns the standard exact track page. It cannot be combined with `expression`. A missing/changed revision fails rather than mixing selections between pages. Legacy expression searches remain available.
 
 Selectors remain owner-scoped, including the local compatibility route. IDs survive freeze, rename and restoration; deletion/recreation never adopts the old identity. Stale content writes/searches return `409 collection_changed`; another owner's ID is unavailable. Auditors cannot mutate. The complete definition allows at most 4096 tracks and 512 KiB, with 128 selected album/track references per edit and an 8192-byte retained rule. Existing transport body limits also apply. No source audio/tag is changed.
+
+
+### Atomic frozen creation and rule editing
+
+`collection_rule_edit_v1` adds `freeze: true` to smart-rule creation. `PUT /api/me/v1/collection?name=Evening` with `{ "expression": "genre:Jazz", "freeze": true, "create_only": true }` evaluates the rule with the owner's annotations/sources under the writer lock and creates one manual definition retaining that rule. An empty result stays empty. Invalid/oversized evaluation and name collisions leave no intermediate collection. `freeze` cannot be combined with `kind: "manual"`.
+
+`PATCH /api/me/v1/collection?id=COLLECTION_ID` also accepts `{ "name": "New name", "expression": "loved", "revision": "CURRENT_REVISION" }`. Name and rule change together while ID/creation time remain intact. Omit `expression` for a revision-bound name-only edit, including manual collections. An expression replacement is refused for manual membership: restore its rule explicitly first. Invalid rules, collisions, stale revisions and foreign ownership cannot publish a partial rename. Legacy `{name}` renaming remains supported. Revisions now cover both name and definition; a rename retires previously captured content writes and paged selections.

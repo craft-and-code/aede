@@ -158,4 +158,4 @@ No metadata-only browse initiates enrichment. Public caches/roots stay common; t
 
 Update this page when delivered capability or acceptance changes. Keep regression mechanics in tests and detailed decisions in their domain document, rather than appending per-pass status reports.
 
-Manual collections share core membership, album snapshots, query/playback/export selection and atomic owner-scoped API edits. Phémios exposes one creation entry point, labelled modes, freeze/restore and a shared library picker; no client membership codec is duplicated. See [manual collections](../design/manual-collections.md).
+Manual collections share core membership, album snapshots, query/playback/export selection and atomic owner-scoped API edits. Phémios exposes one creation entry point, labelled modes next to names, atomic freeze at creation, inline name/rule editing, freeze/restore and a shared library picker; no client membership codec is duplicated. See [manual collections](../design/manual-collections.md).
