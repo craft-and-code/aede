@@ -17,10 +17,10 @@ Source integrity, transport identity, admitted output properties and physical ca
 | Integer format and layout | `aede_audio::format::IntegerPcmFormat`, re-exported by the core | 16/24/32-bit source precision implemented; valid precision remains separate from the i32 container |
 | Source-depth reader | `aede_audio::integer::IntegerFileDecoder`, native FLAC/RIFF PCM WAV 16/24/32-bit mono/stereo | Implemented; core keeps only error/API compatibility mapping. Independent 32-bit fixtures, EOF/seek/MD5 and low-bit vectors qualify the software source API. |
 | Exact sessions/adapters | SDK `ExactPcmSession` and `ExactPcmAdapter`, with exact integer packing/widening and qualified software float mappings | Extracted with compatibility re-exports; existing behavior/private tests retained in the SDK |
-| Queue/lifecycle | Shared generic PCM queue, including i32, strict failure latching and startup handling | Share configurable prefill with strict-mode admission; prove no inserted or dropped programme frames |
+| Queue/lifecycle | SDK strict i32 queue and native player, configurable prefill, pause/EOF, owner/epoch retirement | Implemented and checked with device-free byte/lifecycle fixtures; device load trials pending |
 | File/transport evidence | Shared SHA-256 and decoder-scoped MD5/CRC evidence | Bind the integer transport's typed format, identity, epoch and range as well as its data |
-| Device backends | Strict CLI direct ALSA candidate; dedicated DoP CoreAudio/WASAPI/ALSA lifecycle | Reuse appropriate owned-device lifecycle code; separately qualify PCM representations and runtime observations |
-| Consumers | Thin CLI, Phémios mixer/device adapter and FlacCompagnon preview adapter | Select the same exact session; leave the mixer and DSP path outside the strict route |
+| Device backends | Shared exclusive signed-integer USB CoreAudio candidate; separate legacy CLI ALSA candidate and shared DoP backends | Initial PCM backend implemented without a copied FFI/lease boundary; runtime and physical qualification pending |
+| Consumers | CLI StreamOutput, Phémios NetworkOutput, FlacCompagnon FilePlayer | All use the same SDK integer queue/native engine in explicit original mode; ordinary DSP remains separate |
 
 The i32 output representation alone does not establish effective 32-bit device precision. Preserve all existing 16/24-bit tests and public re-exports while extracting reusable modules. Core catalogue/history rules, authentication, Tauri and UI dependencies stay outside aede-audio. No new dependency or unsafe boundary is pre-approved by this plan.
 
@@ -61,6 +61,8 @@ Software coverage includes signed 32-bit endpoints/low bits, precision and metad
 The shared `ExactReceiver` bridges wire admission to that exact session without a decoder or device feature. It validates a whole packet, splits it into session-sized blocks (including mono packets larger than 4,096 frames), and emits source integers plus exact encoded bytes/occurrence spans. A callback rejection poisons the transfer; only accepted submissions advance its submitted-frame counter. Completion is emitted only after full EOF comparison and accepted coverage. These counters describe callback submission, never hardware consumption. Authenticated FLAC/WAV32 loopback also checks its encoded output against the independent integer reference.
 
 ### 4. Route all three consumers through the same exact player
+
+Status: implemented in the three native source adapters for the initial shared macOS USB backend. Source verification does not qualify installed Apps or hardware.
 
 Add one exact-session/device adapter in the SDK. The CLI keeps its existing policy selector; Phémios and FlacCompagnon select that shared route. Do not pass integer playback through their f32 mixer or DSP session. Use shared capability/refusal descriptors in the canonical UI, including unavailable software volume, normalization, DSP and crossfade.
 
