@@ -19,6 +19,7 @@ struct Annotation {
     owner: UserRef,             // whose opinion it is — see below
     target: EntityRef,          // what it is about
     loved: bool,                // a favourite
+    album_dsp: Option<String>, // release-only validated EQ/preamp document
     album_hidden: bool,         // track-only omission from implicit album selection
     rating: Option<u8>,         // 1..=5
     note: Option<String>,       // free text
@@ -294,3 +295,14 @@ to be right, which is why it is written down before anything is typed.
 `user::AlbumSelection` indexes one owner's omitted references once per selection. Album, artist and label expansion omits those tracks, preserves original positions and does not change catalogue facts or another owner's selection. An explicitly selected track remains playable; a row Play may include that track as an exception in its album context. Existing queues and saved playlists retain their explicit occurrences. An album with every track omitted cannot start or create an empty album export. Direct file/folder selections and explicit track lists remain explicit selections.
 
 The private `GET /api/me/v1/presentation/playback?ref=...` projection uses this policy. Optional `track=...` admits one explicit row play only when that track belongs to the selected release. The original public projection remains owner-neutral. Album-based private M3U creation applies the same policy; explicit track lists and previously retained lists are unchanged. Publishing a shared album-folder M3U remains a separate administrative operation over the complete album, without personal omissions. CLI artist/album name playback uses the local owner's same policy. No source audio, tags, scan counts, analysis inputs or album loudness measurements are modified by an omission.
+
+
+## Personal album DSP corrections
+
+An optional release-only `Annotation.album_dsp` stores one owner's immutable `AlbumProfile`. The SDK owns its strict version-1 codec, at most 8192 UTF-8 bytes, and all EQ/gain preparation. A correction contains parametric/graphic and linked/independent EQ plus preamp, never a device clock, headphone convolution, crossfeed, loudness evidence or filesystem resource. Independent EQ requires a stereo source; linked EQ supports known source layouts through eight channels. An explicit preset association copies EQ/preamp into the annotation; later preset edits cannot silently change an album.
+
+The correction composes with the listening profile in an explicit DSP route: source EQ before rate conversion, fixed album preamp once before the existing gain/headroom rules, then the usual listening/headphone effects and protection. Identical controls retain IIR history across compatible natural track joins. An unbound album clears the source filter. Source/owner changes, seeks and incompatible clocks/layouts follow existing epoch boundaries. Prepared visits capture their correction; an edit takes effect on subsequent preparation, not as a promised live change to already queued PCM.
+
+CLI DSP playback resolves the local owner's binding using the catalogue's canonical source key, including selected image/SACD members. Private network playback resolves the authenticated owner's release, with explicit server/client delivery negotiation. Without-effects, original integer and DoP playback do not apply album corrections. Source samples used for integrity and loudness measurement remain unchanged. Public catalogue projections, other owners, audio files/tags and playlist contents never carry the personal correction.
+
+API updates compare the correction's content revision before changing any annotation field. This revision is an optimistic concurrency token, not a cryptographic integrity guarantee. Removing the correction preserves notes, favourites, tags and ratings; copying annotations carries it only to another release. Older stores omit the optional field. Malformed stored controls refuse loading rather than disappear on a subsequent save.

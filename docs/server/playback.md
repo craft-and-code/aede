@@ -18,6 +18,7 @@ Copy `track` from a catalog response's stable reference. Unknown fields, duplica
 
 | Field | Accepted values and default |
 | --- | --- |
+| `album_dsp` | `off` (default), `server`, or `client`; explicit owner-private album correction delivery. See below. |
 | `normalize` | `off`, `track` or `album`; default `track`. |
 | `sample_rate` | Integer 8000–384000 Hz. Omit it to use the first decoded rate, capped at 384000 Hz. The chosen rate stays fixed for the entire queue. |
 | `bass`, `treble` | Finite numbers from −12 to +12 dB; omitted values are zero, with flat bypass. |
@@ -260,3 +261,10 @@ Interactive single-track PCM starts accept `pcm_window_ms` (1000–5000, default
 Servers advertise `integer_pcm_transport_v1`. Request a single track with `pcm_encoding: "s32le_v1"` and `normalize: "off"`; use the shared SDK request builder/receiver rather than writing another wire implementation. Source admission is native FLAC/PCM RIFF WAV, 16/24/32 bits and mono/stereo, at its original rate. Processing, conversion, saved profiles and queue edits are refused; an older engine rejects the new field, with no float fallback. Existing f32 and DoP defaults remain independent.
 
 `format.integer_pcm` declares typed source geometry, fresh stream identity, epoch and first source frame; `pcm_integrity` is `integer_sha256_v1`. Binary messages have a 48-byte validated header and right-justified interleaved i32le samples. EOF supplies `integer_pcm` context/range-bound SHA-256 evidence. SDK validation must complete before showing received-PCM verification; ACKs still represent actual consumption. Interactive seek/reset uses a new epoch/descriptor and cannot certify the discarded prefix. See the [shared integer route](../design/integer-pcm-route.md#3-add-an-explicit-integer-transport-extension) for the complete scope and remaining native-output qualification.
+
+
+## Album correction delivery
+
+With `album_dsp_profiles`, `album_dsp: "server"` applies the authenticated owner's release correction on the continuous producer session. `"client"` requests an opaque `album_dsp` document string on the format frame for the native shared renderer to apply. Client delivery requires an interactive single-track, native-clock request (no `tracks`, `sample_rate` or saved `profile`); queue edits are refused. It is independent of global `client_dsp` intent. Only an active binding upgrades the stream to `client_dsp: true`; no binding preserves the prior wire/gain contract. When delivered, the correction document is bounded to 8192 UTF-8 bytes (the JSON-escaped format message needs a larger receiver budget). The server leaves album gain/EQ unapplied in client mode; it never applies them twice.
+
+Clients must validate the document, source layout and `client_dsp` confirmation before playback. Album EQ does not replace the output/headphone profile. Server-rendered named checkpoints retain the album-correction opt-in and re-resolve the current owner's bindings on resume. Corrections are frozen per prepared epoch; editing an annotation does not retroactively change submitted PCM. Integer PCM and DoP refuse a non-off album request. Omitted/`off` intent retains legacy behavior and never reads personal DSP data. See [composition and persistence](../design/annotations.md#personal-album-dsp-corrections).

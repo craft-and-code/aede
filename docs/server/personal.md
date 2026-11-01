@@ -26,12 +26,14 @@ Required `ref` query selector; JSON patch with one or more of these fields:
 
 | Field | Accepted value | Meaning |
 | --- | --- | --- |
+| `album_dsp` | Version-1 EQ/preamp document string (max 8192 UTF-8 bytes), or null | Release-only personal correction; requires `expected_album_dsp`. |
+| `expected_album_dsp` | Current 32-hex correction revision, or null for absence | Required together with `album_dsp`; stale state returns HTTP 409 `annotation_changed` before any mutation. |
 | `loved` | boolean true/false | Set/remove favourite; null is invalid. |
 | `rating` | integer 1–5 or null | Stars; null removes the rating. |
 | `note` | text containing non-whitespace, or null | Personal Markdown text; null removes it. It is stored text, not executable HTML. |
 | `tags` | string array or null | Replace the **entire** tag set; null/empty array clears it. At most 100 unique nonempty tags, each 256 bytes, no NUL; duplicates are refused. |
 
-Omitting a field leaves it unchanged. Empty `{}` is refused. Tag order in the response is sorted. A resulting annotation with no favourite/rating/note/tag is removed rather than retaining an empty record. No audio tags/files are edited.
+Omitting a field leaves it unchanged. Empty `{}` is refused. Tag order in the response is sorted. A resulting annotation with no personal value is removed rather than retaining an empty record; track omissions and album DSP bindings also retain it. No audio tags/files are edited.
 
 Keep selector and JSON body separate: curl's `--get` can move data into the query. Use a URL with an already URL-encoded reference plus `-X PUT -d 'JSON'`, or a client that separately specifies query and JSON. After assigning a URL-encoded token from a previous response to `AEDE_REF_URL`:
 
@@ -241,3 +243,10 @@ Document nodes retain `and`/`or` children, `not` child, `term` field/operator an
 The `album_track_visibility` capability advertises `album_hidden` on track annotations and `GET /api/me/v1/presentation/playback`. Omitted false flags may be absent from responses. `PUT /api/me/v1/annotation?ref=track:...` accepts `{"album_hidden":true}` or `false`; null and non-track targets are refused. Writes require a mutable current account; reads remain private and use `Cache-Control: no-store`.
 
 Private playback expansion accepts `ref` (album, artist, label or explicit track) and optionally `track` for an explicit track within the selected album. Aède preserves original album positions while omitting hidden tracks. Explicit track selection always remains available. Album-to-private-M3U exports follow the same policy; explicit list contents and shared album-folder publication retain their separate contracts. See [personal annotations](../design/annotations.md#personal-track-omissions-from-albums).
+
+
+## Personal album DSP bindings
+
+`album_dsp_profiles` advertises the optional release annotation fields `album_dsp` (canonical document string) and `album_dsp_revision` (content revision). Both are omitted without a binding. Account login also includes the additive boolean `album_dsp_profiles` so native playback can retain capability intent without per-track discovery requests. Older clients ignore it; clients of older servers treat its absence as unsupported.
+
+Use the existing private annotation GET/PUT, with `album_dsp` and `expected_album_dsp` together. An initial association uses `expected_album_dsp: null`; replacement or removal echoes the last read revision. Invalid fields/controls or a non-release target are refused. Auditors remain read-only. Other annotation fields are preserved, and their edits preserve this binding. See [the shared correction contract](../design/annotations.md#personal-album-dsp-corrections).
