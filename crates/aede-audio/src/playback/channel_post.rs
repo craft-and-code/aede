@@ -66,7 +66,7 @@ impl ChannelPost {
     fn validate(channels: usize, profile: &Profile) -> Result<(), String> {
         if channels > 2
             && (profile.crossfeed != 0.
-                || !profile.equalizer.channels_linked
+                || (profile.equalizer.active() && !profile.equalizer.channels_linked)
                 || profile
                     .impulse
                     .as_ref()

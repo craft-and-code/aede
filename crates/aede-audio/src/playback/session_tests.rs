@@ -1,6 +1,29 @@
 use super::*;
 use crate::dsp::effects::{Impulse, Profile};
 #[test]
+fn disabled_independent_eq_does_not_prevent_native_speaker_playback() {
+    let mut effects = Profile::default();
+    effects.equalizer.bands[0] =
+        crate::dsp::equalizer::Band::new(crate::dsp::equalizer::FilterKind::Bell, 1000., 6., 1.)
+            .unwrap();
+    let mut right = effects.equalizer.clone();
+    right.enabled = true;
+    right.bands[0].gain_db = -6.;
+    effects.equalizer.channels_linked = false;
+    effects.equalizer.right = Some(Box::new(right));
+    effects.equalizer.enabled = false;
+    effects.equalizer_compensation = true;
+    let mut wide =
+        super::super::FramePostProcessor::with_channels(48000, 8, effects.clone(), 1.).unwrap();
+    wide.push([0.125; 8], 1.).unwrap();
+    assert_eq!(wide.pop().unwrap(), [0.125; 8]);
+    effects.equalizer.enabled = true;
+    assert!(super::super::FramePostProcessor::with_channels(48000, 2, effects.clone(), 1.).is_ok());
+    assert!(wide.transition_to(effects).is_err());
+    wide.push([0.25; 8], 1.).unwrap();
+    assert_eq!(wide.pop().unwrap(), [0.25; 8]);
+}
+#[test]
 fn eight_channel_output_keeps_speakers_and_drains_once() {
     let layout = crate::dsp::ChannelLayout::Mask(0x63f);
     let format = PcmFormat::with_layout(48000, layout).unwrap();
