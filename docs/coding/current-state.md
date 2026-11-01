@@ -1,5 +1,7 @@
 # Aède — Current state
 
+Source-channel editor operations now use the pinned output clock consistently with the rest of the shared DSP profile. A regression covers 7.1 setup, patch and replacement/removal with a different requested display clock. Apps remain unbuilt.
+
 The shared query codec now projects and compiles bounded graphical collection-rule documents without a second client parser. Authenticated `POST /api/me/v1/search/editor` (`query_editor_v1`) is read-only, including for auditors; actual collection updates retain the existing immutable ID, owner and revision-bound PATCH. Boolean grouping, scoped comparisons and complete navigation filters survive editing. See [collections](../design/manual-collections.md) and the [personal API](../server/personal.md#visual-rule-editing). Source checks passed; Apps and embedded engines remain unbuilt.
 
 Output admission now rejects a complete invalid frame before any channel pair advances gain or filter state. Stereo programmes on wide-only interfaces retain their stereo effects, with physical-channel padding after final protection. Dedicated regressions compare stereo and eight-channel-device PCM and preserve retry/frame alignment after refusal.

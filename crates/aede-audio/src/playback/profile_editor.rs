@@ -82,12 +82,10 @@ impl PlaybackProfile {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("Invalid editor sample rate.")?;
+        let requested_rate = rate;
+        let rate = self.render.output_rate.unwrap_or(rate);
         if value["action"] == "room_preview" {
-            return super::room_json::operation(
-                self,
-                &value,
-                self.render.output_rate.unwrap_or(rate),
-            );
+            return super::room_json::operation(self, &value, rate);
         }
         if value["action"] == "pre_patch" {
             let next = super::pre_json::patch(self, &value)?;
@@ -122,8 +120,6 @@ impl PlaybackProfile {
                 json!({"version":1,"profile":next.document()?,"view":next.equalizer_view(rate)?}),
             );
         }
-        let requested_rate = rate;
-        let rate = self.render.output_rate.unwrap_or(rate);
         let channel = if matches!(
             value["action"].as_str(),
             Some("effects_patch" | "crossfeed_preset" | "render_patch")

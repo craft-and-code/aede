@@ -169,3 +169,28 @@ fn common_effects_operations_preserve_attributed_autoeq_while_adding_timing_and_
             < 0.
     );
 }
+
+#[test]
+fn source_channel_edits_use_the_pinned_output_clock_like_other_dsp_edits() {
+    let mut base = PlaybackProfile::neutral();
+    base.render.output_rate = Some(96000);
+    base.effects.equalizer.enabled = true;
+    base.effects.equalizer.bands[7].gain_db = 3.;
+    let setup = json!({"action":"pre_setup","sample_rate":8000,"layout_mask":0x63f});
+    let created = base.editor_operation(&setup.to_string()).unwrap();
+    assert_eq!(created["view"]["response"]["sample_rate"], 96000);
+    let next = PlaybackProfile::parse(&created["profile"]).unwrap();
+    for request in [
+        json!({"action":"pre_patch","sample_rate":8000,"settings":{"enabled":true}}),
+        json!({"action":"pre_replace","sample_rate":8000,"profile":created["profile"]["pre_downmix"]}),
+        json!({"action":"pre_replace","sample_rate":8000,"profile":null}),
+    ] {
+        let reply = next.editor_operation(&request.to_string()).unwrap();
+        assert_eq!(reply["view"]["response"]["sample_rate"], 96000);
+        assert_eq!(reply["profile"]["render"]["output_rate"], 96000);
+        assert_eq!(
+            reply["profile"]["equalizer"],
+            created["profile"]["equalizer"]
+        );
+    }
+}
