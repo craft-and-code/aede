@@ -1,5 +1,7 @@
 # Aède — Current state
 
+Output admission now rejects a complete invalid frame before any channel pair advances gain or filter state. Stereo programmes on wide-only interfaces retain their stereo effects, with physical-channel padding after final protection. Dedicated regressions compare stereo and eight-channel-device PCM and preserve retry/frame alignment after refusal.
+
 Native wide previews now initialize their shared gain at the requested level, including silent unused speakers. Bypassed independent EQ no longer blocks speaker output; active incompatible effects remain refused. Targeted regressions cover initial silence/attenuation and unchanged bypass PCM.
 
 Native PCM software routes now preserve conventional speaker layouts through eight channels (7.1), with shared role mapping, stereo fallback, fixed-width mixer/transport primitives and one whole-bus true-peak protector. Multichannel network delivery is explicit and mask-confirmed; source-layout changes drain before reopening. Malformed capture settings no longer stop music, and unresolved correction intervals cannot publish empty previews. Hardware speaker order/acoustic qualification remains pending; Apps and embedded engines remain unbuilt. See [room correction and native output](../design/room-correction.md#native-speaker-output-up-to-71).

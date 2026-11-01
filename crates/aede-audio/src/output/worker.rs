@@ -66,6 +66,9 @@ impl Converter {
         gain: crate::playback::SourceGain,
         volume: f32,
     ) -> Result<Self, String> {
+        if !(1..=8).contains(&channels) {
+            return Err("Unsupported native output channel count.".into());
+        }
         let input = if decoder.channels > 2 {
             PcmFormat::with_layout(
                 decoder.sample_rate,
@@ -76,7 +79,9 @@ impl Converter {
             PcmFormat::new(decoder.sample_rate, decoder.channels as u16)
         }
         .map_err(|e| e.to_string())?;
-        let output_layout = if channels > 2 {
+        // A stereo source remains a stereo DSP programme even on a wide-only interface.
+        // Padding to the physical channel count happens after its final filters/protector.
+        let output_layout = if channels > 2 && input.channels() > 2 {
             if channels == input.channels() {
                 input.layout()
             } else if channels == 8 {
@@ -120,6 +125,10 @@ impl Converter {
                     self.scratch.push((frame[0] + frame[1]) * 0.5);
                 } else {
                     self.scratch.extend_from_slice(frame);
+                    self.scratch.resize(
+                        self.scratch.len() + self.output_channels - output_channels,
+                        0.,
+                    );
                 }
             }
         };

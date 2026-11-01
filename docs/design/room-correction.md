@@ -39,3 +39,8 @@ Malformed capture settings/calibration are now refused before music retirement. 
 
 
 Wide native preview captures the requested initial volume before decoding, including a front-only stereo source on an eight-channel interface. It must not start a gain ramp from unity. Retained independent EQ controls do not prevent speaker playback while the EQ is bypassed; enabling an incompatible active EQ still requires the stereo route or per-source-channel controls.
+
+
+Input admission is atomic across the output bus: non-finite/out-of-budget active samples and invalid volume are refused before any pair changes its gain, counters or filter history. The same validator protects standalone stereo and multichannel processors. A later DSP processing failure still requires discarding that processor.
+
+A mono/stereo programme on an interface exposing only eight physical channels retains a two-channel DSP bus. Crossfeed, independent L/R EQ and stereo IR remain available for that programme; the SDK pads unused physical channels with silence after protection. Multichannel programme restrictions are unchanged. `output_channels` diagnostics identify the DSP bus width rather than the physical interface capacity.

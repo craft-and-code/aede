@@ -1,6 +1,81 @@
 use super::*;
 use crate::{queue::pcm_queue, test_support::Wave};
 #[test]
+fn stereo_effects_on_an_eight_channel_device_match_a_stereo_device() {
+    let input: Vec<_> = (0..64)
+        .flat_map(|i| [0.1 * (i as f32 * 0.1).sin(), 0.05])
+        .collect();
+    let wave = Wave::with_layout(&input, 3);
+    let mut profile = crate::playback::PlaybackProfile::neutral();
+    profile.effects.crossfeed = 0.4;
+    profile.effects.impulse = Some(Arc::new(
+        crate::dsp::effects::Impulse::new(48000, 2, &[0.5, 0.25, 0.125, -0.0625]).unwrap(),
+    ));
+    profile.effects.equalizer.enabled = true;
+    profile.effects.equalizer.band_count = 1;
+    profile.effects.equalizer.bands[0] =
+        crate::dsp::equalizer::Band::new(crate::dsp::equalizer::FilterKind::Bell, 1000., 3., 1.)
+            .unwrap();
+    let mut right = profile.effects.equalizer.clone();
+    right.bands[0].gain_db = -3.;
+    profile.effects.equalizer.right = Some(Box::new(right));
+    profile.effects.equalizer.channels_linked = false;
+    let render = |channels| {
+        let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+        let converter = Converter::profiled(
+            &decoder,
+            48000,
+            channels,
+            profile.clone(),
+            crate::playback::SourceGain::Unprocessed {
+                gain_db: 0.,
+                peak: Some(0.1),
+            },
+            1.,
+        )
+        .unwrap();
+        let (producer, mut consumer) = pcm_queue(usize::from(channels), 2048, false).unwrap();
+        let signals = Signals::default();
+        produce(decoder, converter, producer, 0., &signals).unwrap();
+        assert_eq!(
+            signals.diagnostics.lock().unwrap().unwrap().output_channels,
+            2
+        );
+        let mut output = vec![0.; consumer.available_frames() * usize::from(channels)];
+        consumer.render_mapped(&mut output, 0., |v| v);
+        output
+    };
+    for channels in [0, 9] {
+        let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+        assert!(
+            Converter::profiled(
+                &decoder,
+                48000,
+                channels,
+                profile.clone(),
+                crate::playback::SourceGain::Unprocessed {
+                    gain_db: 0.,
+                    peak: None
+                },
+                1.
+            )
+            .is_err()
+        );
+    }
+    let stereo = render(2);
+    let wide = render(8);
+    assert_eq!(wide.len() / 8, stereo.len() / 2);
+    for (wide, stereo) in wide
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(stereo.as_chunks::<2>().0)
+    {
+        assert_eq!(&wide[..2], stereo);
+        assert_eq!(&wide[2..], &[0.; 6]);
+    }
+}
+#[test]
 fn unprofiled_wide_preview_starts_at_the_requested_volume() {
     for mask in [0x3_u32, 0x63f] {
         let channels = mask.count_ones() as usize;
