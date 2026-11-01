@@ -10,10 +10,11 @@ use crate::{
 };
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 #[derive(Default)]
 pub(super) struct Record {
+    pub tail_ms: AtomicU64,
     pub opened: AtomicUsize,
     pub closed: AtomicUsize,
     pub bytes: Mutex<Vec<u8>>,
@@ -31,7 +32,7 @@ impl driver::Driver for Device {
         Ok(())
     }
     fn tail(&self) -> std::time::Duration {
-        std::time::Duration::ZERO
+        std::time::Duration::from_millis(self.record.tail_ms.load(Ordering::Acquire))
     }
     fn close(&mut self) -> Result<(), String> {
         self.record.closed.fetch_add(1, Ordering::SeqCst);

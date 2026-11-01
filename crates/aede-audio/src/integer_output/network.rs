@@ -88,6 +88,16 @@ impl NetworkOutput {
     pub fn consumed_frames(&self) -> u64 {
         self.output.snapshot().consumed_frames
     }
+    /// Source frames safe to ACK for this epoch. Hold its final frame until
+    /// wire proof, native drain and restoration succeed, including on seek/stop.
+    pub fn acknowledgeable_frames(&self) -> u64 {
+        let state = self.snapshot();
+        if state.completed {
+            state.consumed_frames
+        } else {
+            state.consumed_frames.saturating_sub(1)
+        }
+    }
     pub fn received_verified(&self) -> bool {
         !self.failed && self.receiver.verified()
     }

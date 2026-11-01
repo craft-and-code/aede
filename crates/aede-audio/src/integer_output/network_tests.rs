@@ -6,8 +6,11 @@ use std::{
     time::{Duration, Instant},
 };
 fn fixture() -> (NetworkOutput, Encoder, Arc<Record>) {
+    fixture_epoch(3)
+}
+fn fixture_epoch(epoch: u64) -> (NetworkOutput, Encoder, Arc<Record>) {
     let fmt = IntegerPcmFormat::new(8000, ChannelLayout::STEREO, 32).unwrap();
-    let ctx = Context::new("track:native", 3, 119, fmt).unwrap();
+    let ctx = Context::new("track:native", epoch, 119, fmt).unwrap();
     let settings = Settings {
         buffer_ms: 250,
         prefill_ms: 2,
@@ -22,7 +25,7 @@ fn fixture() -> (NetworkOutput, Encoder, Arc<Record>) {
 }
 fn footer(tx: &mut Encoder) -> Value {
     let f = tx.finish().unwrap();
-    serde_json::json!({"type":"eof","epoch":3,"frames":f["frames"],"integer_pcm":f})
+    serde_json::json!({"type":"eof","epoch":tx.context().epoch(),"frames":f["frames"],"integer_pcm":f})
 }
 #[test]
 fn authenticated_epoch_survives_backpressure_pause_and_native_drain_with_all_32_bits() {
@@ -60,6 +63,7 @@ fn authenticated_epoch_survives_backpressure_pause_and_native_drain_with_all_32_
             .collect::<Vec<_>>()
     );
     assert_eq!(output.consumed_frames(), samples.len() as u64 / 2);
+    assert_eq!(output.acknowledgeable_frames(), output.consumed_frames());
     assert_eq!(r.closed.load(Ordering::SeqCst), 1);
     output.close().unwrap();
     assert_eq!(r.opened.load(Ordering::SeqCst), 1);
@@ -74,5 +78,43 @@ fn invalid_terminal_proof_cannot_complete_or_restart_the_native_visit() {
     assert!(!output.received_verified());
     assert!(!output.snapshot().completed);
     assert!(output.poll_admitted(|| Ok(())).is_err());
+    assert_eq!(r.opened.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn retiring_before_native_drain_cannot_acknowledge_the_final_frame() {
+    let (mut output, mut tx, r) = fixture();
+    r.tail_ms.store(5000, Ordering::Release);
+    output.receive(&tx.encode(&[1, -1]).unwrap()).unwrap();
+    output.finish(&footer(&mut tx)).unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while output.poll_admitted(|| Ok(())).unwrap().consumed_frames < 1 {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!output.snapshot().completed);
+    output.close().unwrap();
+    let seek_ack = output.acknowledgeable_frames();
+    assert!(seek_ack < tx.frames());
+    assert!(!output.snapshot().completed);
+    assert_eq!(r.closed.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_old_epoch_cannot_supply_data_or_seal_the_replacement_native_visit() {
+    let (mut old, mut previous, _) = fixture();
+    let packet = previous.encode(&[1, -1]).unwrap();
+    let old_eof = footer(&mut previous);
+    old.close().unwrap();
+    let (mut next, _, r) = fixture_epoch(4);
+    assert!(next.receive(&packet).is_err());
+    assert!(!next.received_verified());
+    assert_eq!(next.acknowledgeable_frames(), 0);
+    assert_eq!(r.opened.load(Ordering::SeqCst), 0);
+    let (mut next, mut encoder, r) = fixture_epoch(4);
+    next.receive(&encoder.encode(&[2, -2]).unwrap()).unwrap();
+    assert!(next.finish(&old_eof).is_err());
+    assert!(!next.snapshot().completed);
+    assert!(next.finish(&footer(&mut encoder)).is_err());
     assert_eq!(r.opened.load(Ordering::SeqCst), 0);
 }
