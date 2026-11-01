@@ -25,6 +25,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::model::{Catalog, EntityKind, Id};
 use crate::text;
 
+#[path = "user_album_selection.rs"]
+mod album_selection;
+pub use album_selection::AlbumSelection;
+
 #[path = "user_collections.rs"]
 mod collections;
 #[path = "user_history.rs"]
@@ -277,6 +281,8 @@ pub struct Annotation {
     pub target: EntityRef,
     /// A favourite.
     pub loved: bool,
+    /// Omit this track from implicit album selections; explicit track play remains allowed.
+    pub album_hidden: bool,
     /// One to five stars, or nothing said.
     pub rating: Option<u8>,
     /// Free text, as long as the user cares to make it.
@@ -312,6 +318,7 @@ impl Annotation {
         // about. Treating it as content would keep a record alive, and
         // therefore visible, for having said nothing at all.
         !self.loved
+            && !self.album_hidden
             && self.rating.is_none()
             && self.note.as_deref().is_none_or(|n| n.trim().is_empty())
             && self.tags.is_empty()
@@ -707,6 +714,7 @@ impl UserData {
         };
         let target = self.entry(owner, to, now);
         target.loved = source.loved;
+        target.album_hidden = to.kind == EntityKind::Track && source.album_hidden;
         target.rating = source.rating;
         target.note = source.note.clone();
         target.tags = source.tags;
@@ -948,6 +956,9 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
             o.set("target", a.target.to_token().into());
             if a.loved {
                 o.set("loved", Json::Bool(true));
+            }
+            if a.album_hidden {
+                o.set("album_hidden", Json::Bool(true));
             }
             if let Some(rating) = a.rating {
                 o.set("rating", u32::from(rating).into());
@@ -1197,8 +1208,17 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
         };
         data.annotations.push(Annotation {
             owner: read_owner(row)?,
-            target,
+            target: target.clone(),
             loved: row.field_bool("loved"),
+            album_hidden: match row.get("album_hidden") {
+                None | Some(crate::json::Json::Bool(false)) => false,
+                Some(crate::json::Json::Bool(true)) if target.kind == EntityKind::Track => true,
+                Some(_) => {
+                    return Err(crate::store::StoreError::Invalid(
+                        "album_hidden must be a track-only boolean",
+                    ));
+                }
+            },
             rating: row.field_u32("rating").map(|r| r.clamp(1, 5) as u8),
             note: row.field_str("note"),
             tags: row

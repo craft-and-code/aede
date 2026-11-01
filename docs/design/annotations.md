@@ -19,6 +19,7 @@ struct Annotation {
     owner: UserRef,             // whose opinion it is — see below
     target: EntityRef,          // what it is about
     loved: bool,                // a favourite
+    album_hidden: bool,         // track-only omission from implicit album selection
     rating: Option<u8>,         // 1..=5
     note: Option<String>,       // free text
     tags: BTreeSet<String>,     // free labels: "to rip again", "vinyl"
@@ -285,3 +286,11 @@ to be right, which is why it is written down before anything is typed.
 ## Explicit reattachment
 
 `aede notes --waiting` lists every unresolved personal reference, including history and relationship endpoints. `notes --relink <old-token> --to <new-token> --dry-run` validates and previews the move without writing; omit --dry-run to apply it. Both references must have the same kind, the source must be waiting, and the target must exist. `notes --relinks` lists decisions and `notes --undo-relink <id>` reverses an unchanged move. Relink history and identity evidence are optional version-2 user-store fields, preserved by export/import and backup/restore.
+
+## Personal track omissions from albums
+
+`Annotation.album_hidden` is an optional track-only boolean, false when absent in an older store. A true value retains an otherwise empty annotation. Invalid values are refused rather than erased by a later write; exports, imports and conservative relocation retain the same owner and stable track identity. Copying annotations carries the flag only to another track.
+
+`user::AlbumSelection` indexes one owner's omitted references once per selection. Album, artist and label expansion omits those tracks, preserves original positions and does not change catalogue facts or another owner's selection. An explicitly selected track remains playable; a row Play may include that track as an exception in its album context. Existing queues and saved playlists retain their explicit occurrences. An album with every track omitted cannot start or create an empty album export. Direct file/folder selections and explicit track lists remain explicit selections.
+
+The private `GET /api/me/v1/presentation/playback?ref=...` projection uses this policy. Optional `track=...` admits one explicit row play only when that track belongs to the selected release. The original public projection remains owner-neutral. Album-based private M3U creation applies the same policy; explicit track lists and previously retained lists are unchanged. Publishing a shared album-folder M3U remains a separate administrative operation over the complete album, without personal omissions. CLI artist/album name playback uses the local owner's same policy. No source audio, tags, scan counts, analysis inputs or album loudness measurements are modified by an omission.
