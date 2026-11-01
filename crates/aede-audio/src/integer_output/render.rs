@@ -74,7 +74,9 @@ impl Renderer {
                 break;
             }
             let mut source = [0; 2];
-            match self.input.try_read_frame(&mut source[..channels]) {
+            let read = self.input.try_read_frame(&mut source[..channels]);
+            let (read, closed) = final_read(&mut self.input, read, &mut source[..channels]);
+            match read {
                 Ok(true) => {
                     if self
                         .adapter
@@ -86,7 +88,7 @@ impl Renderer {
                     }
                     self.signals.consumed.fetch_add(1, Ordering::Release);
                 }
-                Ok(false) if self.input.input_closed() => {
+                Ok(false) if closed => {
                     self.signals.source_finished.store(true, Ordering::Release);
                     break;
                 }
@@ -108,6 +110,25 @@ impl Renderer {
         }
     }
 }
+// Observing close acquires the producer's final publication. An earlier empty
+// read cannot establish EOF: the last frame may have been committed between them.
+fn final_read(
+    input: &mut PcmConsumer<i32>,
+    read: Result<bool, crate::queue::FrameReadError>,
+    frame: &mut [i32],
+) -> (Result<bool, crate::queue::FrameReadError>, bool) {
+    if !matches!(read, Ok(false)) {
+        return (read, false);
+    }
+    let closed = input.input_closed();
+    let read = if closed {
+        input.try_read_frame(frame)
+    } else {
+        read
+    };
+    (read, closed)
+}
+
 #[cfg(test)]
 #[path = "render_tests.rs"]
 mod tests;

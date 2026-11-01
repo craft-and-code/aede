@@ -104,3 +104,24 @@ fn a_late_validated_eof_finishes_even_when_pause_arrives_after_the_last_frame() 
     assert_eq!(sig.consumed.load(Ordering::Acquire), 1);
     assert_eq!(sig.fault.load(Ordering::Acquire), 0);
 }
+
+#[test]
+fn closing_the_source_after_an_empty_observation_cannot_hide_the_final_published_frame() {
+    let (mut tx, mut render, _) = renderer(32, 2, 1);
+    let format = render.adapter.source_format();
+    let mut frame = [0; 2];
+    let empty = render.input.try_read_frame(&mut frame);
+    assert!(matches!(empty, Ok(false)));
+    // Producer commits the last complete frame before publishing successful EOF.
+    tx.write_integer(&[16_777_217, -16_777_217], format)
+        .unwrap();
+    tx.close_input();
+    let (read, closed) = final_read(&mut render.input, empty, &mut frame);
+    assert!(closed);
+    assert!(read.unwrap());
+    assert_eq!(frame, [16_777_217, -16_777_217]);
+    let empty = render.input.try_read_frame(&mut frame);
+    let (read, closed) = final_read(&mut render.input, empty, &mut frame);
+    assert!(closed);
+    assert!(!read.unwrap());
+}
