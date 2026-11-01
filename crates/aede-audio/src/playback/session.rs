@@ -11,6 +11,7 @@ struct Visit {
     remaining: u64,
     sealed: bool,
     controls: super::PreparedControls,
+    filter: Option<crate::dsp::multichannel::Profile>,
 }
 /// Output samples, attribution and explicit causal tail; tails are not source/listening time.
 pub struct PlaybackBlock<'a> {
@@ -160,10 +161,19 @@ impl PlaybackSession {
         peak: Option<f32>,
         reference: f64,
     ) -> Result<(), String> {
-        self.begin_track(
-            token,
-            self.profile.reference_gain(gain_db, peak, reference)?,
-        )
+        self.begin_reference_track_filtered(token, gain_db, peak, reference, None)
+    }
+    /// A local source's normalization/album gain is already resolved; retain its separate source EQ.
+    pub fn begin_reference_track_filtered(
+        &mut self,
+        token: usize,
+        gain_db: Option<f32>,
+        peak: Option<f32>,
+        reference: f64,
+        filter: Option<crate::dsp::multichannel::Profile>,
+    ) -> Result<(), String> {
+        let gain = self.profile.reference_gain(gain_db, peak, reference)?;
+        self.begin_track_filtered(token, gain, filter)
     }
     /// Source format captured for this continuous group.
     pub fn input_format(&self) -> PcmFormat {
@@ -175,13 +185,30 @@ impl PlaybackSession {
     }
     /// Begin a distinct source occurrence with explicit normalization ownership.
     pub fn begin_track(&mut self, token: usize, gain: SourceGain) -> Result<(), String> {
+        self.begin_track_filtered(token, gain, None)
+    }
+    fn begin_track_filtered(
+        &mut self,
+        token: usize,
+        gain: SourceGain,
+        filter: Option<crate::dsp::multichannel::Profile>,
+    ) -> Result<(), String> {
         if self.finalizing || self.visits.iter().any(|visit| visit.token == token) {
             return Err("Invalid playback occurrence or finished session.".into());
         }
+        PcmSession::validate_source_filter(
+            PcmFormat::with_layout(self.input.sample_rate(), self.output.layout())
+                .map_err(|e| e.to_string())?,
+            filter.as_ref(),
+        )
+        .map_err(|e| e.to_string())?;
         let controls = self.profile.prepare(self.output.sample_rate(), gain)?;
         if let Some(pre) = &mut self.pre {
             pre.begin(token).map_err(|e| e.to_string())?;
         } else {
+            self.source
+                .set_source_filter(filter.clone())
+                .map_err(|e| e.to_string())?;
             self.source
                 .begin_track(token, controls.gain_db)
                 .map_err(|e| e.to_string())?;
@@ -191,6 +218,7 @@ impl PlaybackSession {
             remaining: 0,
             sealed: false,
             controls,
+            filter,
         });
         Ok(())
     }
@@ -283,6 +311,16 @@ impl PlaybackSession {
                     .ok_or("Unknown source channel occurrence.")?
                     .controls
                     .gain_db;
+                let filter = self
+                    .visits
+                    .iter()
+                    .find(|v| v.token == span.token)
+                    .ok_or("Unknown source channel occurrence.")?
+                    .filter
+                    .clone();
+                self.source
+                    .set_source_filter(filter)
+                    .map_err(|e| e.to_string())?;
                 self.source
                     .begin_track(span.token, gain)
                     .map_err(|e| e.to_string())?;

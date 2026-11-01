@@ -82,6 +82,37 @@ impl PlaybackProfile {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("Invalid editor sample rate.")?;
+        if value["action"] == "album_preamp" {
+            object(&value, &["action", "sample_rate", "preamp"])?;
+            let mut next = super::AlbumProfile::from_profile(self)?.profile();
+            next.preamp = value["preamp"]
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or("Invalid album preamp.")? as f32;
+            next.validate()?;
+            return Ok(
+                json!({"version":1,"profile":next.document()?,"view":next.equalizer_view(rate)?}),
+            );
+        }
+        if value["action"] == "album_load" || value["action"] == "album_extract" {
+            object(&value, &["action", "sample_rate", "document"])?;
+            let album = if value["action"] == "album_load" {
+                match value.get("document") {
+                    Some(Value::Null) => super::AlbumProfile::from_profile(&Self::neutral())?,
+                    Some(Value::String(text)) => super::AlbumProfile::parse(text)?,
+                    _ => return Err("An explicit album document or null is required.".into()),
+                }
+            } else {
+                if value.get("document").is_some() {
+                    return Err("Album extraction uses the current profile.".into());
+                }
+                super::AlbumProfile::from_profile(self)?
+            };
+            let profile = album.profile();
+            return Ok(
+                json!({"version":1,"profile":profile.document()?,"album_document":album.document(),"view":profile.equalizer_view(rate)?}),
+            );
+        }
         let requested_rate = rate;
         let rate = self.render.output_rate.unwrap_or(rate);
         if value["action"] == "room_preview" {

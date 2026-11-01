@@ -69,7 +69,20 @@ impl<const N: usize> ChannelSourceProcessor<N> {
         gain: f32,
         unclipped: bool,
     ) -> Result<Vec<ChannelPart<N>>, String> {
+        self.begin_output_filtered(token, rate, tone, gain, unclipped, None)
+    }
+    /// Capture a visit-specific EQ filter while retaining unchanged filter history.
+    pub fn begin_output_filtered(
+        &mut self,
+        token: usize,
+        rate: u32,
+        tone: ToneControls,
+        gain: f32,
+        unclipped: bool,
+        filter: Option<crate::dsp::multichannel::Profile>,
+    ) -> Result<Vec<ChannelPart<N>>, String> {
         let format = PcmFormat::new(rate, N as u16).map_err(|e| e.to_string())?;
+        PcmSession::validate_source_filter(format, filter.as_ref()).map_err(|e| e.to_string())?;
         let mut output = Vec::new();
         if self
             .session
@@ -89,9 +102,14 @@ impl<const N: usize> ChannelSourceProcessor<N> {
             );
             self.unclipped = unclipped;
         }
-        self.session
+        let session = self
+            .session
             .as_mut()
-            .ok_or("PCM source processing unavailable.")?
+            .ok_or("PCM source processing unavailable.")?;
+        session
+            .set_source_filter(filter)
+            .map_err(|e| e.to_string())?;
+        session
             .begin_track(token, gain)
             .map_err(|e| e.to_string())?;
         Ok(output)

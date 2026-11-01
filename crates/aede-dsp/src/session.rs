@@ -9,6 +9,9 @@ use std::error::Error;
 use std::fmt;
 use std::ops::Range;
 
+#[path = "session_source_filter.rs"]
+mod source_filter;
+
 use crate::{Dsp, DspError, PcmFormat, ProcessStats, RateConverter, RateError, ToneControls};
 
 /// A failure preparing or producing continuous processed PCM.
@@ -16,6 +19,8 @@ use crate::{Dsp, DspError, PcmFormat, ProcessStats, RateConverter, RateError, To
 pub enum SessionError {
     /// The input format, gain, tone or PCM was rejected by the DSP.
     Dsp(DspError),
+    /// A captured per-source filter was refused.
+    SourceFilter(crate::effects::Error),
     /// Rate conversion could not accept or produce the requested PCM.
     Resample(RateError),
     /// The current track must be sealed before starting another or finishing.
@@ -34,6 +39,7 @@ impl fmt::Display for SessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Dsp(error) => write!(f, "{error}"),
+            Self::SourceFilter(error) => write!(f, "{error}"),
             Self::Resample(error) => write!(f, "{error}"),
             Self::TrackActive => f.write_str("seal the active playback track first"),
             Self::NoTrack => f.write_str("no active playback track"),
@@ -50,6 +56,7 @@ impl Error for SessionError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Dsp(error) => Some(error),
+            Self::SourceFilter(error) => Some(error),
             Self::Resample(error) => Some(error),
             _ => None,
         }
@@ -123,6 +130,7 @@ pub struct PcmSession {
     dsp: Dsp,
     guard: bool,
     converter: Option<RateConverter>,
+    source_filter: Option<(crate::multichannel::Profile, crate::multichannel::Processor)>,
     tracks: VecDeque<PendingTrack>,
     active: bool,
     source_frames: u64,
@@ -165,6 +173,7 @@ impl PcmSession {
             dsp,
             guard: true,
             converter,
+            source_filter: None,
             tracks: VecDeque::new(),
             active: false,
             source_frames: 0,
@@ -263,6 +272,13 @@ impl PcmSession {
             .ok_or(SessionError::FrameCountOverflow)?;
         self.output_boundary(source_frames)?;
         self.clear_block();
+        let samples = if let Some((_, processor)) = &mut self.source_filter {
+            processor
+                .push(samples)
+                .map_err(SessionError::SourceFilter)?
+        } else {
+            samples
+        };
         if let Some(converter) = &mut self.converter {
             self.samples
                 .extend_from_slice(converter.push(samples, false)?);

@@ -1,4 +1,8 @@
 //! Shared captured playback profiles and source/post-mix processing, without an application.
+#[cfg(feature = "profiles-json")]
+mod album;
+#[cfg(feature = "profiles-json")]
+pub use album::{AlbumProfile, MAX_ALBUM_PROFILE_BYTES};
 mod channel_post;
 mod correction;
 mod post;
