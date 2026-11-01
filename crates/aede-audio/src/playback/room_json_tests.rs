@@ -71,3 +71,25 @@ fn source_profiles_round_trip_patch_and_refuse_wrong_layout_and_original_bits() 
     Arc::make_mut(changed.pre_downmix.as_mut().unwrap()).channels[0].delay_ms = 1.;
     assert!(p.live_filters(&changed, 48000).unwrap().is_none());
 }
+
+#[test]
+fn replacing_source_controls_requires_an_explicit_profile_or_null() {
+    let mut profile = PlaybackProfile::neutral();
+    profile.pre_downmix = Some(Arc::new(
+        crate::dsp::multichannel::Profile::identity(crate::dsp::ChannelLayout::STEREO).unwrap(),
+    ));
+    assert!(
+        profile
+            .editor_operation(r#"{"action":"pre_replace","sample_rate":48000}"#)
+            .is_err()
+    );
+    let reply = profile
+        .editor_operation(r#"{"action":"pre_replace","sample_rate":48000,"profile":null}"#)
+        .unwrap();
+    assert!(
+        PlaybackProfile::parse(&reply["profile"])
+            .unwrap()
+            .pre_downmix
+            .is_none()
+    );
+}

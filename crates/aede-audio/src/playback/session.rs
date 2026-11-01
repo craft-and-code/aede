@@ -178,7 +178,11 @@ impl PlaybackSession {
         self.clear();
         if self.pre.is_some() {
             let channels = usize::from(self.input.channels());
-            for chunk in samples.chunks(4096 * channels) {
+            // Empty submissions still pass through the source lifecycle admission.
+            for chunk in samples
+                .chunks(4096 * channels)
+                .chain(samples.is_empty().then_some(samples))
+            {
                 self.pre
                     .as_mut()
                     .ok_or("Missing source stage.")?

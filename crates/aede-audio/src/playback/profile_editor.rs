@@ -98,7 +98,10 @@ impl PlaybackProfile {
         if value["action"] == "pre_replace" {
             object(&value, &["action", "sample_rate", "profile"])?;
             let mut next = self.clone();
-            next.pre_downmix = super::pre_json::parse(value.get("profile"))?;
+            let document = value
+                .get("profile")
+                .ok_or("Missing source profile; use null to remove it explicitly.")?;
+            next.pre_downmix = super::pre_json::parse(Some(document))?;
             next.validate()?;
             return Ok(
                 json!({"version":1,"profile":next.document()?,"view":next.equalizer_view(rate)?}),

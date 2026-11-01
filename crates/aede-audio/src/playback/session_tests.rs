@@ -258,3 +258,30 @@ fn source_channel_delays_keep_original_occurrences_and_exclude_their_final_tail(
         assert!(a.2 > 0);
     }
 }
+
+#[test]
+fn source_channel_empty_submissions_require_an_active_source_visit() {
+    for enabled in [false, true] {
+        let mut profile = PlaybackProfile::neutral();
+        let mut pre =
+            crate::dsp::multichannel::Profile::identity(crate::dsp::ChannelLayout::STEREO).unwrap();
+        pre.enabled = enabled;
+        profile.pre_downmix = Some(std::sync::Arc::new(pre));
+        let mut session =
+            PlaybackSession::new(PcmFormat::new(48000, 2).unwrap(), 48000, profile, 1.).unwrap();
+        assert!(session.push_source(&[], 1.).is_err());
+        session
+            .begin_track(
+                0,
+                SourceGain::Unprocessed {
+                    gain_db: 0.,
+                    peak: None,
+                },
+            )
+            .unwrap();
+        assert!(session.push_source(&[], 1.).unwrap().samples.is_empty());
+        session.end_track(1.).unwrap();
+        assert!(session.push_source(&[], 1.).is_err());
+        assert!(session.finish(1.).unwrap().samples.is_empty());
+    }
+}
