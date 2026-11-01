@@ -16,6 +16,15 @@ fn measurement(offset: f64) -> Measurement {
     .unwrap()
 }
 #[test]
+fn unresolved_correction_intervals_cannot_publish_an_empty_preview() {
+    let target = Target {
+        low_hz: 201.,
+        high_hz: 201.001,
+        ..Default::default()
+    };
+    assert!(design(&measurement(0.), target, 48000).is_err());
+}
+#[test]
 fn correction_is_offset_invariant_bounded_and_improves_an_independent_room_peak() {
     let a = design(&measurement(75.), Target::default(), 48000).unwrap();
     let b = design(&measurement(0.), Target::default(), 48000).unwrap();

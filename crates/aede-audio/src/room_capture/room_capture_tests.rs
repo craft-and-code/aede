@@ -1,4 +1,20 @@
 use super::*;
+const CAPTURE: &str = r#"{"action":"room_capture","input":"mic","output":"dac","input_channel":0,"output_channel":0}"#;
+#[test]
+fn invalid_capture_settings_do_not_stop_music() {
+    let service = Service::default();
+    for request in [
+        r#"{"action":"room_capture"}"#,
+        r#"{"action":"room_capture","input":"mic","output":"dac","input_channel":0,"output_channel":0,"calibration":"invalid"}"#,
+    ] {
+        assert!(
+            service
+                .reply_with_quiet(request, || panic!("invalid capture stopped music"))
+                .is_err()
+        );
+        assert!(!service.ownership.lock().unwrap().is_active());
+    }
+}
 #[test]
 fn capture_is_explicit_strict_and_cancellable_without_opening_devices() {
     let service = Service::default();
@@ -22,7 +38,7 @@ fn capture_is_explicit_strict_and_cancellable_without_opening_devices() {
 fn capture_owns_the_route_before_music_cleanup_and_releases_it_on_failure_or_cancel() {
     let service = Service::default();
     let error = service
-        .reply_with_quiet(r#"{"action":"room_capture"}"#, || {
+        .reply_with_quiet(CAPTURE, || {
             assert!(service.ownership.lock().unwrap().is_active());
             Err("cleanup failed".into())
         })
@@ -30,7 +46,7 @@ fn capture_owns_the_route_before_music_cleanup_and_releases_it_on_failure_or_can
     assert_eq!(error, "cleanup failed");
     assert!(!service.ownership.lock().unwrap().is_active());
     let error = service
-        .reply_with_quiet(r#"{"action":"room_capture"}"#, || {
+        .reply_with_quiet(CAPTURE, || {
             service.reply(r#"{"action":"room_cancel"}"#)?;
             Ok(())
         })

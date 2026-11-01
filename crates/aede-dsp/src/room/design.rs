@@ -65,6 +65,8 @@ pub struct Design {
 pub const METHOD: &str = "room_peq_v1";
 pub fn design(measurement: &Measurement, target: Target, rate: u32) -> Result<Design, Error> {
     target.validate(rate)?;
+    measurement.at(target.low_hz)?;
+    measurement.at(target.high_hz)?;
     let mut reference: Vec<_> = (0..33)
         .map(|i| measurement.at(500. * 4_f64.powf(f64::from(i) / 32.)))
         .collect::<Result<_, _>>()?;
@@ -82,6 +84,15 @@ pub fn design(measurement: &Measurement, target: Target, rate: u32) -> Result<De
         .frequency_response(rate, 256)
         .map_err(|_| Error::Processing)?;
     let frequencies_hz = response.frequencies_hz;
+    // A sub-grid interval must not silently replace a user's EQ with an empty correction.
+    if frequencies_hz
+        .iter()
+        .filter(|hz| (target.low_hz..=target.high_hz).contains(hz))
+        .count()
+        < 2
+    {
+        return Err(Error::Limits);
+    }
     let mut measured_db = Vec::new();
     let mut target_db = Vec::new();
     let mut desired = Vec::new();

@@ -95,44 +95,69 @@ impl Service {
                     .map_err(|_| "Capture state unavailable.")?
                     .claim(id)?;
                 let _lease = Lease(self);
+                let settings = Settings::parse(&v)?;
+                if cancel.load(Ordering::Acquire) {
+                    return Err("Room measurement cancelled.".into());
+                }
                 quiet()?;
                 if cancel.load(Ordering::Acquire) {
                     return Err("Room measurement cancelled.".into());
                 }
-                capture(&v, cancel)
+                capture(settings, cancel)
             }
             _ => Err("Unknown measurement operation.".into()),
         }
     }
 }
-fn capture(v: &Value, cancel: Arc<AtomicBool>) -> Result<String, String> {
-    let channel = |key: &str, max: usize| {
-        v[key]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|n| *n < max)
-            .ok_or("Invalid measurement channel.")
-    };
-    let ich = channel("input_channel", 8)?;
-    let och = channel("output_channel", 2)?;
-    let (input, ic) = device::select(
-        v["input"].as_str().ok_or("Select a microphone.")?,
-        true,
-        ich,
-    )?;
-    let (output, oc) = device::select(
-        v["output"].as_str().ok_or("Select an output device.")?,
-        false,
-        och,
-    )?;
-    let calibration = v
-        .get("calibration")
-        .filter(|v| !v.is_null())
-        .map(|v| {
-            Measurement::parse(v.as_str().ok_or("Invalid microphone calibration.")?)
-                .map_err(|e| e.to_string())
+struct Settings<'a> {
+    input: &'a str,
+    output: &'a str,
+    ich: usize,
+    och: usize,
+    calibration: Option<Measurement>,
+}
+impl<'a> Settings<'a> {
+    fn parse(v: &'a Value) -> Result<Self, String> {
+        let channel = |key: &str, max: usize| {
+            v[key]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|n| *n < max)
+                .ok_or_else(|| "Invalid measurement channel.".to_owned())
+        };
+        let device = |key: &str| {
+            v[key]
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= 2048)
+                .ok_or_else(|| "Select an explicit measurement device.".to_owned())
+        };
+        let calibration = v
+            .get("calibration")
+            .filter(|v| !v.is_null())
+            .map(|v| {
+                Measurement::parse(v.as_str().ok_or("Invalid microphone calibration.")?)
+                    .map_err(|e| e.to_string())
+            })
+            .transpose()?;
+        Ok(Self {
+            input: device("input")?,
+            output: device("output")?,
+            ich: channel("input_channel", 8)?,
+            och: channel("output_channel", 2)?,
+            calibration,
         })
-        .transpose()?;
+    }
+}
+fn capture(settings: Settings<'_>, cancel: Arc<AtomicBool>) -> Result<String, String> {
+    let Settings {
+        input: input_id,
+        output: output_id,
+        ich,
+        och,
+        calibration,
+    } = settings;
+    let (input, ic) = device::select(input_id, true, ich)?;
+    let (output, oc) = device::select(output_id, false, och)?;
     let probe = Probe::new();
     let failed = Arc::new(AtomicBool::new(false));
     let (producer, mut consumer) = rtrb::RingBuffer::new(48000);
@@ -186,7 +211,7 @@ fn capture(v: &Value, cancel: Arc<AtomicBool>) -> Result<String, String> {
         .collect::<String>();
     publish(
         &cancel,
-        json!({"version":1,"room_measurement":{"text":text,"source":"microphone_multisine_v1","sample_rate":48000,"peak_dbfs":-30,"input":v["input"],"output":v["output"],"input_channel":ich,"output_channel":och,"calibrated":calibration.is_some()}}),
+        json!({"version":1,"room_measurement":{"text":text,"source":"microphone_multisine_v1","sample_rate":48000,"peak_dbfs":-30,"input":input_id,"output":output_id,"input_channel":ich,"output_channel":och,"calibrated":calibration.is_some()}}),
     )
 }
 fn publish(cancel: &AtomicBool, value: Value) -> Result<String, String> {
