@@ -1,5 +1,6 @@
 //! Explicit bounded microphone acquisition, shared by native hosts; no automatic test sound.
 mod device;
+mod ownership;
 mod streams;
 use crate::{
     dsp::room::{Measurement, Probe},
@@ -17,13 +18,13 @@ use std::{
 /// One capture owner with concurrent cancellation. Tests/hosts can instantiate independent owners.
 #[derive(Default)]
 pub struct Service {
-    active: Mutex<Option<Arc<AtomicBool>>>,
+    ownership: Mutex<ownership::Ownership>,
 }
 struct Lease<'a>(&'a Service);
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.0.active.lock() {
-            *active = None;
+        if let Ok(mut ownership) = self.0.ownership.lock() {
+            ownership.finish();
         }
     }
 }
@@ -43,9 +44,11 @@ impl Service {
         }
         let v: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
         let keys = match v["action"].as_str() {
-            Some("room_devices" | "room_cancel") => vec!["action"],
+            Some("room_devices") => vec!["action"],
+            Some("room_cancel") => vec!["action", "request_id"],
             Some("room_capture") => vec![
                 "action",
+                "request_id",
                 "input",
                 "output",
                 "input_channel",
@@ -58,33 +61,39 @@ impl Service {
         if object.keys().any(|k| !keys.contains(&k.as_str())) {
             return Err("Unknown measurement field.".into());
         }
+        let id = v
+            .get("request_id")
+            .map(|v| {
+                v.as_str()
+                    .filter(|id| {
+                        !id.is_empty()
+                            && id.len() <= 128
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                    })
+                    .map(str::to_owned)
+                    .ok_or("Invalid measurement request ID.")
+            })
+            .transpose()?;
         match v["action"].as_str() {
             Some("room_devices") => {
                 Ok(json!({"version":1,"room_devices":device::devices()?}).to_string())
             }
             Some("room_cancel") => {
-                if let Some(cancel) = self
-                    .active
+                let cancelled = self
+                    .ownership
                     .lock()
                     .map_err(|_| "Capture state unavailable.")?
-                    .as_ref()
-                {
-                    cancel.store(true, Ordering::Release);
-                }
-                Ok(json!({"version":1,"cancelled":true}).to_string())
+                    .cancel(id.as_deref())?;
+                Ok(json!({"version":1,"cancelled":cancelled,"request_id":id}).to_string())
             }
             Some("room_capture") => {
-                let cancel = Arc::new(AtomicBool::new(false));
-                {
-                    let mut active = self
-                        .active
-                        .lock()
-                        .map_err(|_| "Capture state unavailable.")?;
-                    if active.is_some() {
-                        return Err("A room measurement is already running.".into());
-                    }
-                    *active = Some(cancel.clone());
-                }
+                let cancel = self
+                    .ownership
+                    .lock()
+                    .map_err(|_| "Capture state unavailable.")?
+                    .claim(id)?;
                 let _lease = Lease(self);
                 quiet()?;
                 if cancel.load(Ordering::Acquire) {
@@ -97,20 +106,25 @@ impl Service {
     }
 }
 fn capture(v: &Value, cancel: Arc<AtomicBool>) -> Result<String, String> {
-    let (input, ic) = device::select(v["input"].as_str().ok_or("Select a microphone.")?, true)?;
+    let channel = |key: &str, max: usize| {
+        v[key]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n < max)
+            .ok_or("Invalid measurement channel.")
+    };
+    let ich = channel("input_channel", 8)?;
+    let och = channel("output_channel", 2)?;
+    let (input, ic) = device::select(
+        v["input"].as_str().ok_or("Select a microphone.")?,
+        true,
+        ich,
+    )?;
     let (output, oc) = device::select(
         v["output"].as_str().ok_or("Select an output device.")?,
         false,
+        och,
     )?;
-    let channel = |key: &str, n: u16| {
-        v[key]
-            .as_u64()
-            .and_then(|v| usize::try_from(v).ok())
-            .filter(|v| *v < usize::from(n))
-            .ok_or("Invalid measurement channel.")
-    };
-    let ich = channel("input_channel", ic.channels())?;
-    let och = channel("output_channel", oc.channels())?;
     let calibration = v
         .get("calibration")
         .filter(|v| !v.is_null())
@@ -170,7 +184,17 @@ fn capture(v: &Value, cancel: Arc<AtomicBool>) -> Result<String, String> {
         .iter()
         .map(|p| format!("{} {}\n", p.hz, p.db))
         .collect::<String>();
-    Ok(json!({"version":1,"room_measurement":{"text":text,"source":"microphone_multisine_v1","sample_rate":48000,"peak_dbfs":-30,"input":v["input"],"output":v["output"],"input_channel":ich,"output_channel":och,"calibrated":calibration.is_some()}}).to_string())
+    publish(
+        &cancel,
+        json!({"version":1,"room_measurement":{"text":text,"source":"microphone_multisine_v1","sample_rate":48000,"peak_dbfs":-30,"input":v["input"],"output":v["output"],"input_channel":ich,"output_channel":och,"calibrated":calibration.is_some()}}),
+    )
+}
+fn publish(cancel: &AtomicBool, value: Value) -> Result<String, String> {
+    let reply = value.to_string();
+    if cancel.load(Ordering::Acquire) {
+        return Err("Room measurement cancelled.".into());
+    }
+    Ok(reply)
 }
 /// Generic bridge extension. The service is shared per process, never activated by inspection.
 pub fn editor_reply(
@@ -214,10 +238,10 @@ fn shared() -> &'static Service {
 /// Refuse new music while this process owns a microphone measurement.
 pub fn admit_playback() -> Result<(), String> {
     if shared()
-        .active
+        .ownership
         .lock()
         .map_err(|_| "Capture state unavailable.")?
-        .is_some()
+        .is_active()
     {
         Err("Finish or cancel the room measurement before starting music.".into())
     } else {

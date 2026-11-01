@@ -19,6 +19,7 @@ pub(super) fn devices() -> Result<Value, String> {
 pub(super) fn select(
     id: &str,
     input: bool,
+    channel: usize,
 ) -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
     if id.is_empty() || id.len() > 2048 {
         return Err("Select an explicit measurement device.".into());
@@ -39,9 +40,19 @@ pub(super) fn select(
         device.supported_output_configs().map(|c| c.collect())
     }
     .map_err(|e| e.to_string())?;
+    Ok((device, configuration(configs, input, channel)?))
+}
+fn configuration(
+    configs: Vec<cpal::SupportedStreamConfigRange>,
+    input: bool,
+    channel: usize,
+) -> Result<cpal::SupportedStreamConfig, String> {
     let config = configs
         .into_iter()
-        .filter(|c| (1..=if input { 8 } else { 2 }).contains(&c.channels()))
+        .filter(|c| {
+            (1..=if input { 8 } else { 2 }).contains(&c.channels())
+                && usize::from(c.channels()) > channel
+        })
         .filter(|c| {
             matches!(
                 c.sample_format(),
@@ -51,5 +62,9 @@ pub(super) fn select(
         .filter_map(|c| c.try_with_sample_rate(48000))
         .max_by_key(|c| (c.sample_format() == cpal::SampleFormat::F32, c.channels()))
         .ok_or("Measurement requires compatible 48 kHz input/output and f32/i16/i32 formats.")?;
-    Ok((device, config))
+    Ok(config)
 }
+
+#[cfg(test)]
+#[path = "device_tests.rs"]
+mod tests;
