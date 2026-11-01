@@ -120,6 +120,7 @@ pub(super) fn produce(
         sender,
         cancelled,
         ProducerEvent::TrackEnd(TrackEndFrame {
+            programme_end_frame: None,
             kind: "track_end",
             index: 0,
             track: source.reference.to_token(),

@@ -7,6 +7,7 @@ struct Occurrence {
     track: String,
     start: u64,
     end: Option<u64>,
+    programme_end: Option<u64>,
     sample_rate: u32,
     started_at: u64,
     position_ms: u64,
@@ -54,6 +55,7 @@ impl ListeningTimeline {
             track: frame.track.clone(),
             start: sent,
             end: None,
+            programme_end: None,
             sample_rate,
             started_at: clock::now_seconds(),
             position_ms: frame.position_ms.unwrap_or(0),
@@ -71,11 +73,15 @@ impl ListeningTimeline {
             || occurrence.track != frame.track
             || occurrence.end.is_some()
             || frame.end_frame != sent
+            || frame
+                .programme_end_frame
+                .is_some_and(|end| end < occurrence.start || end > sent)
             || sent < occurrence.start
         {
             return Err(StreamFailure::STREAM_FAILED);
         }
         occurrence.end = Some(sent);
+        occurrence.programme_end = frame.programme_end_frame;
         Ok(())
     }
 
@@ -122,7 +128,12 @@ impl ListeningTimeline {
             .find(|entry| entry.start <= consumed)?;
         let at_end = occurrence.end.is_some_and(|end| end <= consumed);
         let frames = consumed
-            .min(occurrence.end.unwrap_or(consumed))
+            .min(
+                occurrence
+                    .programme_end
+                    .or(occurrence.end)
+                    .unwrap_or(consumed),
+            )
             .saturating_sub(occurrence.start);
         let (played, rate) = Self::played(occurrence, frames);
         let position = occurrence.original.map_or_else(
@@ -155,7 +166,9 @@ impl ListeningTimeline {
             .iter()
             .filter_map(|occurrence| {
                 let consumed = consumed.min(occurrence.end.unwrap_or(consumed));
-                let frames = consumed.saturating_sub(occurrence.start);
+                let frames = consumed
+                    .min(occurrence.programme_end.unwrap_or(consumed))
+                    .saturating_sub(occurrence.start);
                 let (played, rate) = Self::played(occurrence, frames);
                 let ms_played = frames_to_milliseconds(played, rate);
                 let source = sources.get(occurrence.index)?;

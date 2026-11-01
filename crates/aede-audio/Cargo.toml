@@ -25,6 +25,7 @@ decode = ["dep:symphonia", "dep:symphonia-bundle-flac", "dep:symphonia-format-mk
 ape-pcm16 = ["decode"]
 queue = ["dep:rtrb", "dsp"]
 device-events = ["dep:cpal"]
+room-capture = ["device-events", "queue", "profiles-json"]
 output = ["decode", "queue", "device-events", "dop-output"]
 # Exclusive integer DoP on macOS/Windows; no CPAL requirement on musl.
 integer-output = ["dop-output"]

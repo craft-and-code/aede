@@ -80,8 +80,8 @@ async fn playback(
         })?;
     let shutdown = state.shutdown.subscribe();
     Ok(ws
-        .max_message_size(MAX_CONTROL_MESSAGE_BYTES)
-        .max_frame_size(MAX_CONTROL_MESSAGE_BYTES)
+        .max_message_size(aede_audio::playback::MAX_PROFILE_BYTES + MAX_CONTROL_MESSAGE_BYTES)
+        .max_frame_size(aede_audio::playback::MAX_PROFILE_BYTES + MAX_CONTROL_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
             playback_stream(socket, state, principal, permit, shutdown).await;
         }))
@@ -117,6 +117,8 @@ enum InitialFrame {
         target_lufs: Option<f64>,
         #[serde(default, deserialize_with = "non_null_field")]
         pcm_encoding: Option<String>,
+        #[serde(default, deserialize_with = "non_null_field")]
+        pre_downmix: Option<serde_json::Value>,
     },
     Resume {
         profile: String,
@@ -166,6 +168,7 @@ enum ClientFrame {
 }
 
 struct Start {
+    pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
     integer_pcm: bool,
     target_lufs: f32,
     pcm_window_ms: u32,
@@ -202,12 +205,14 @@ impl Start {
             pcm_window_ms,
             target_lufs,
             pcm_encoding,
+            pre_downmix,
         } = initial
         else {
             let InitialFrame::Resume { profile } = initial else {
                 return Err(StreamFailure::INVALID_START);
             };
             return Ok(Self {
+                pre_downmix: None,
                 integer_pcm: false,
                 dsd_pcm_rate: 88200,
                 assume_alac_layout: false,
@@ -287,6 +292,17 @@ impl Start {
         {
             return Err(StreamFailure::INVALID_START);
         }
+        let pre_downmix = aede_audio::playback::parse_pre_downmix(pre_downmix.as_ref())
+            .map_err(|_| StreamFailure::INVALID_START)?;
+        if pre_downmix.is_some()
+            && (!client_dsp
+                || !interactive
+                || queue
+                || pcm_encoding.is_some()
+                || dsd_output == DsdOutput::Dop)
+        {
+            return Err(StreamFailure::INVALID_START);
+        }
         let integer_pcm = pcm_encoding.is_some();
         if integer_pcm
             && (pcm_encoding.as_deref() != Some(aede_audio::integer_transport::ENCODING)
@@ -304,6 +320,7 @@ impl Start {
             return Err(StreamFailure::INVALID_START);
         }
         Ok(Self {
+            pre_downmix,
             integer_pcm,
             target_lufs,
             pcm_window_ms: pcm_window_ms.unwrap_or(1000),
@@ -524,6 +541,7 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
 }
 
 struct ProducerSettings {
+    pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
     integer_pcm: bool,
     transport_epoch: u64,
     target_lufs: f32,
@@ -545,6 +563,7 @@ struct ProducerSettings {
 
 fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) -> ProducerSettings {
     ProducerSettings {
+        pre_downmix: start.pre_downmix.clone(),
         integer_pcm: start.integer_pcm,
         transport_epoch: 0,
         target_lufs: start.target_lufs,
@@ -736,6 +755,8 @@ struct TrackFrame {
 
 #[derive(Serialize)]
 struct TrackEndFrame {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    programme_end_frame: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_integrity: Option<serde_json::Value>,
     #[serde(rename = "type")]

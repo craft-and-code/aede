@@ -3,7 +3,7 @@ use super::{PlaybackProfile, correction_json};
 use crate::dsp::equalizer::{PointDirection, PointEdit};
 use serde_json::{Value, json};
 /// Bounded operation JSON (the base profile has its separate portable IR budget).
-pub const MAX_EDITOR_REQUEST_BYTES: usize = 512 * 1024;
+pub const MAX_EDITOR_REQUEST_BYTES: usize = 4 * 1024 * 1024;
 fn object<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a serde_json::Map<String, Value>, String> {
     let o = v.as_object().ok_or("Invalid profile editor operation.")?;
     if o.keys().any(|k| !keys.contains(&k.as_str())) {
@@ -82,6 +82,43 @@ impl PlaybackProfile {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("Invalid editor sample rate.")?;
+        if value["action"] == "room_preview" {
+            return super::room_json::operation(
+                self,
+                &value,
+                self.render.output_rate.unwrap_or(rate),
+            );
+        }
+        if value["action"] == "pre_patch" {
+            let next = super::pre_json::patch(self, &value)?;
+            return Ok(
+                json!({"version":1,"profile":next.document()?,"view":next.equalizer_view(rate)?}),
+            );
+        }
+        if value["action"] == "pre_replace" {
+            object(&value, &["action", "sample_rate", "profile"])?;
+            let mut next = self.clone();
+            next.pre_downmix = super::pre_json::parse(value.get("profile"))?;
+            next.validate()?;
+            return Ok(
+                json!({"version":1,"profile":next.document()?,"view":next.equalizer_view(rate)?}),
+            );
+        }
+        if value["action"] == "pre_setup" {
+            object(&value, &["action", "sample_rate", "layout_mask"])?;
+            let mask = value["layout_mask"]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or("Invalid source speaker mask.")?;
+            let layout = crate::dsp::ChannelLayout::from_mask(mask).map_err(|e| e.to_string())?;
+            let mut next = self.clone();
+            next.pre_downmix = Some(std::sync::Arc::new(
+                crate::dsp::multichannel::Profile::identity(layout).map_err(|e| e.to_string())?,
+            ));
+            return Ok(
+                json!({"version":1,"profile":next.document()?,"view":next.equalizer_view(rate)?}),
+            );
+        }
         let requested_rate = rate;
         let rate = self.render.output_rate.unwrap_or(rate);
         let channel = if matches!(

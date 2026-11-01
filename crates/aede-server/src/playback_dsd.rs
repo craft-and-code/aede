@@ -180,6 +180,7 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::TrackEnd(TrackEndFrame {
+                programme_end_frame: None,
                 source_integrity: None,
                 kind: "track_end",
                 index,

@@ -100,6 +100,12 @@ impl SourceTrack {
         }
     }
 
+    pub(super) fn retain_source_channels(&mut self) -> Result<(), String> {
+        match self {
+            Self::Processed(track) => track.retain_source_channels(),
+            Self::Exact { .. } => Err("Source DSP is unavailable with original PCM.".into()),
+        }
+    }
     pub(super) fn format(&self) -> PcmFormat {
         match self {
             Self::Processed(track) => track.format(),

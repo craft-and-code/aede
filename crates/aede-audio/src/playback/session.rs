@@ -32,6 +32,9 @@ pub struct PlaybackSession {
     source: PcmSession,
     post: PostProcessor,
     downmix: Option<StereoDownmixer>,
+    pre: Option<crate::dsp::multichannel::Stage>,
+    pre_source_active: bool,
+    pre_tail_token: Option<usize>,
     scratch: Vec<f32>,
     visits: VecDeque<Visit>,
     finalizing: bool,
@@ -68,6 +71,20 @@ impl PlaybackSession {
         let downmix = (input.channels() > 2)
             .then(|| StereoDownmixer::new(input.layout()).map_err(|e| e.to_string()))
             .transpose()?;
+        let pre = profile
+            .pre_downmix
+            .as_ref()
+            .filter(|p| p.enabled)
+            .map(|p| {
+                crate::dsp::multichannel::Processor::new(
+                    input.sample_rate(),
+                    input.layout(),
+                    (**p).clone(),
+                )
+                .map(crate::dsp::multichannel::Stage::new)
+                .map_err(|e| e.to_string())
+            })
+            .transpose()?;
         let post = PostProcessor::new(rate, profile.effects.clone(), volume)?;
         Ok(Self {
             input,
@@ -76,6 +93,9 @@ impl PlaybackSession {
             source,
             post,
             downmix,
+            pre,
+            pre_source_active: false,
+            pre_tail_token: None,
             scratch: Vec::new(),
             visits: VecDeque::new(),
             finalizing: false,
@@ -124,9 +144,13 @@ impl PlaybackSession {
             return Err("Invalid playback occurrence or finished session.".into());
         }
         let controls = self.profile.prepare(self.output.sample_rate(), gain)?;
-        self.source
-            .begin_track(token, controls.gain_db)
-            .map_err(|e| e.to_string())?;
+        if let Some(pre) = &mut self.pre {
+            pre.begin(token).map_err(|e| e.to_string())?;
+        } else {
+            self.source
+                .begin_track(token, controls.gain_db)
+                .map_err(|e| e.to_string())?;
+        }
         self.visits.push_back(Visit {
             token,
             remaining: 0,
@@ -152,6 +176,23 @@ impl PlaybackSession {
             return Err("Invalid PCM, volume or finished playback session.".into());
         }
         self.clear();
+        if self.pre.is_some() {
+            let channels = usize::from(self.input.channels());
+            for chunk in samples.chunks(4096 * channels) {
+                self.pre
+                    .as_mut()
+                    .ok_or("Missing source stage.")?
+                    .push(chunk)
+                    .map_err(|e| e.to_string())?;
+                self.consume_pre(volume)?;
+            }
+        } else {
+            self.submit_source(samples, volume)?;
+        }
+        self.drain()?;
+        Ok(self.block())
+    }
+    fn submit_source(&mut self, samples: &[f32], volume: f32) -> Result<(), String> {
         self.scratch.clear();
         if let Some(downmix) = &self.downmix {
             self.scratch
@@ -168,16 +209,70 @@ impl PlaybackSession {
             .source
             .push_source(&self.scratch)
             .map_err(|e| e.to_string())?;
-        submit(&mut self.visits, &mut self.post, block, volume)?;
-        self.drain()?;
-        Ok(self.block())
+        submit(
+            &mut self.visits,
+            &mut self.post,
+            block,
+            volume,
+            self.pre_tail_token,
+            &mut self.tail_remaining,
+        )?;
+        Ok(())
+    }
+    fn consume_pre(&mut self, volume: f32) -> Result<(), String> {
+        let pre = self.pre.as_ref().ok_or("Missing source stage.")?;
+        let samples = pre.samples.clone();
+        let spans = pre.spans.clone();
+        for span in spans {
+            if !self.pre_source_active {
+                let gain = self
+                    .visits
+                    .iter()
+                    .find(|v| v.token == span.token)
+                    .ok_or("Unknown source channel occurrence.")?
+                    .controls
+                    .gain_db;
+                self.source
+                    .begin_track(span.token, gain)
+                    .map_err(|e| e.to_string())?;
+                self.pre_source_active = true;
+            }
+            if !span.samples.is_empty() {
+                self.submit_source(&samples[span.samples], volume)?;
+            }
+            if span.complete {
+                let block = self.source.end_track().map_err(|e| e.to_string())?;
+                submit(
+                    &mut self.visits,
+                    &mut self.post,
+                    block,
+                    volume,
+                    None,
+                    &mut self.tail_remaining,
+                )?;
+                self.pre_source_active = false;
+            }
+        }
+        Ok(())
     }
     /// Seal only the decoded source; keep converter/FIR/detector state for a natural join.
     pub fn end_track(&mut self, volume: f32) -> Result<PlaybackBlock<'_>, String> {
         validate_volume(volume)?;
         self.clear();
-        let block = self.source.end_track().map_err(|e| e.to_string())?;
-        submit(&mut self.visits, &mut self.post, block, volume)?;
+        if let Some(pre) = &mut self.pre {
+            pre.end().map_err(|e| e.to_string())?;
+            self.consume_pre(volume)?;
+        } else {
+            let block = self.source.end_track().map_err(|e| e.to_string())?;
+            submit(
+                &mut self.visits,
+                &mut self.post,
+                block,
+                volume,
+                None,
+                &mut self.tail_remaining,
+            )?;
+        }
         self.drain()?;
         Ok(self.block())
     }
@@ -188,9 +283,47 @@ impl PlaybackSession {
         if self.finalizing {
             return Ok(self.block());
         }
+        if let Some(pre) = &mut self.pre {
+            pre.finish().map_err(|e| e.to_string())?;
+            let tail = pre.tail.clone();
+            self.consume_pre(volume)?;
+            if !tail.is_empty() {
+                let mut token = usize::MAX;
+                while self.visits.iter().any(|v| v.token == token) {
+                    token = token.checked_sub(1).ok_or("No tail token.")?;
+                }
+                self.pre_tail_token = Some(token);
+                let gain = self
+                    .visits
+                    .back()
+                    .ok_or("Missing final source.")?
+                    .controls
+                    .gain_db;
+                self.source
+                    .begin_track(token, gain)
+                    .map_err(|e| e.to_string())?;
+                self.submit_source(&tail, volume)?;
+                let block = self.source.end_track().map_err(|e| e.to_string())?;
+                submit(
+                    &mut self.visits,
+                    &mut self.post,
+                    block,
+                    volume,
+                    self.pre_tail_token,
+                    &mut self.tail_remaining,
+                )?;
+            }
+        }
         let block = self.source.finish().map_err(|e| e.to_string())?;
-        submit(&mut self.visits, &mut self.post, block, volume)?;
-        self.tail_remaining = self.post.finish()?;
+        submit(
+            &mut self.visits,
+            &mut self.post,
+            block,
+            volume,
+            self.pre_tail_token,
+            &mut self.tail_remaining,
+        )?;
+        self.tail_remaining += self.post.finish()?;
         self.finalizing = true;
         self.drain()?;
         if !self.visits.is_empty() || self.tail_remaining != 0 {
@@ -307,17 +440,31 @@ fn submit(
     post: &mut PostProcessor,
     block: SessionBlock<'_>,
     volume: f32,
+    tail_token: Option<usize>,
+    tail_remaining: &mut usize,
 ) -> Result<(), String> {
     for span in block.spans {
+        let is_tail = Some(span.token) == tail_token;
+        let token = if is_tail {
+            visits.back().ok_or("Missing tail occurrence.")?.token
+        } else {
+            span.token
+        };
         let visit = visits
             .iter_mut()
-            .find(|visit| visit.token == span.token)
+            .find(|visit| visit.token == token)
             .ok_or("Unknown playback source occurrence.")?;
-        visit.remaining = visit
-            .remaining
-            .checked_add((span.samples.len() / 2) as u64)
-            .ok_or("Playback frame count overflow.")?;
-        visit.sealed |= span.complete;
+        if is_tail {
+            *tail_remaining = tail_remaining
+                .checked_add(span.samples.len() / 2)
+                .ok_or("Tail overflow.")?;
+        } else {
+            visit.remaining = visit
+                .remaining
+                .checked_add((span.samples.len() / 2) as u64)
+                .ok_or("Playback frame count overflow.")?;
+            visit.sealed |= span.complete;
+        }
         if !span.samples.is_empty() {
             post.observe_source_controls(Some(visit.controls))?;
         }

@@ -405,3 +405,44 @@ fn repeated_or_started_seeks_require_reopening_and_cancellation_is_reported() {
         Err(super::decoder::Error::SeekCancelled)
     ));
 }
+
+#[test]
+fn pre_downmix_correction_retains_original_observations_and_drains_delay_once() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/channel_fixtures/surround-5_1.wav");
+    let (format, expected) = source_blocks(&path);
+    let frames = expected.iter().map(|b| b.len() / 6).sum::<usize>();
+    let mut profile = aede_dsp::multichannel::Profile::identity(format.layout()).unwrap();
+    profile.enabled = true;
+    profile.channels[0].delay_ms = 1.;
+    let mut track = PcmTrack::open_stereo(&path).unwrap();
+    track.set_source_channels(Some(&profile)).unwrap();
+    let mut observed = Vec::new();
+    let mut output = 0;
+    while let Some(block) = track
+        .read_block_observed(
+            |f, b| {
+                assert_eq!(f, format);
+                observed.extend_from_slice(b);
+            },
+            |_| Ok::<(), Infallible>(()),
+        )
+        .unwrap()
+    {
+        output += block.frames;
+        assert!(block.frames <= 4096);
+    }
+    assert_eq!(observed, expected.concat());
+    assert_eq!(track.original_frames(), frames as u64);
+    assert_eq!(
+        output,
+        frames + (f64::from(format.sample_rate()) * 0.001).ceil() as usize
+    );
+    assert!(
+        track
+            .read_block(|_| Ok::<(), Infallible>(()))
+            .unwrap()
+            .is_none()
+    );
+    assert!(track.set_source_channels(Some(&profile)).is_err());
+}

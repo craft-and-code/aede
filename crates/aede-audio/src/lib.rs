@@ -67,3 +67,6 @@ pub mod integer_output;
     )
 ))]
 mod native_output;
+
+#[cfg(feature = "room-capture")]
+pub mod room_capture;

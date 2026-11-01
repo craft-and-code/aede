@@ -13,6 +13,8 @@ impl PlaybackProfile {
         if object.keys().any(|key| {
             ![
                 "version",
+                "pre_downmix",
+                "room_corrections",
                 "render",
                 "processing",
                 "normalize",
@@ -45,6 +47,9 @@ impl PlaybackProfile {
         }
         if value.get("equalizer_compensation").is_some() && value.get("version").is_none() {
             return Err("EQ level compensation requires a versioned profile.".into());
+        }
+        if value.get("pre_downmix").is_some() && value.get("version").is_none() {
+            return Err("Source-channel settings require a versioned profile.".into());
         }
         let normalize = value["normalize"]
             .as_str()
@@ -96,7 +101,12 @@ impl PlaybackProfile {
         if value.get("corrections").is_some() && object.get("version").is_none() {
             return Err("Correction provenance requires a versioned profile.".into());
         }
+        if value.get("room_corrections").is_some() && value.get("version").is_none() {
+            return Err("Room evidence requires a versioned profile.".into());
+        }
         let profile = Self {
+            room_corrections: super::room_json::parse(value.get("room_corrections"))?,
+            pre_downmix: super::pre_json::parse(value.get("pre_downmix"))?,
             legacy,
             render: super::render_json::parse(value.get("render"))?,
             effects: crate::dsp::effects::Profile {
@@ -140,6 +150,12 @@ impl PlaybackProfile {
             }
         }
         let mut parsed = Self::parse(&value)?;
+        if !patch.contains_key("room_corrections") {
+            parsed.room_corrections = self.room_corrections.clone();
+        }
+        if !patch.contains_key("pre_downmix") {
+            parsed.pre_downmix = self.pre_downmix.clone();
+        }
         if !patch.contains_key("render") {
             parsed.render = self.render;
         }
@@ -238,11 +254,17 @@ impl PlaybackProfile {
         if self.effects.equalizer != Default::default() {
             value["equalizer"] = equalizer_json::value(&self.effects.equalizer);
         }
+        if let Some(pre) = &self.pre_downmix {
+            value["pre_downmix"] = super::pre_json::value(pre)?;
+        }
         if self.render != Default::default() {
             value["render"] = super::render_json::value(self.render);
         }
         if self.effects.crossfeed_config != Default::default() {
             value["crossfeed_config"] = super::effects_json::value(self.effects.crossfeed_config);
+        }
+        if self.room_corrections.iter().any(Option::is_some) {
+            value["room_corrections"] = super::room_json::value(&self.room_corrections);
         }
         if self.corrections.iter().any(Option::is_some) {
             value["corrections"] = super::correction_json::value(self);
@@ -261,7 +283,7 @@ impl PlaybackProfile {
         Ok(value)
     }
 }
-fn read_impulse(value: &Value) -> Result<Arc<Impulse>, String> {
+pub(super) fn read_impulse(value: &Value) -> Result<Arc<Impulse>, String> {
     let object = value.as_object().ok_or("Invalid inline IR.")?;
     if object
         .keys()

@@ -847,7 +847,7 @@ fn play_selection_with<O: SessionOutput>(
                     } else {
                         normalization.prepare(index)?
                     };
-                    let track = SourceTrack::open_catalogue(
+                    let mut track = SourceTrack::open_catalogue(
                         path,
                         exact,
                         normalization.source_selection(index),
@@ -855,6 +855,13 @@ fn play_selection_with<O: SessionOutput>(
                         normalization.decode_options(),
                         normalization.dsd_rate(),
                     )?;
+                    if profile
+                        .as_ref()
+                        .and_then(|p| p.pre_downmix.as_ref())
+                        .is_some_and(|p| p.enabled)
+                    {
+                        track.retain_source_channels()?;
+                    }
                     Ok((gain, track))
                 })();
                 let (selected_gain, mut track) = match prepared {

@@ -1337,3 +1337,26 @@ fn interactive_pcm_windows_are_bounded_and_refused_for_other_transports() {
         assert!(Start::parse(&v.to_string()).is_err());
     }
 }
+
+#[test]
+fn explicit_source_channel_start_uses_the_sdk_codec_and_refuses_original_or_legacy_routes() {
+    let mut profile =
+        aede_dsp::multichannel::Profile::identity(aede_dsp::ChannelLayout::STEREO).unwrap();
+    profile.enabled = true;
+    let mut value = serde_json::json!({"type":"start","track":"track:sample","interactive":true,"client_dsp":true,"normalize":"off","pre_downmix":aede_audio::playback::pre_downmix_value(&profile).unwrap()});
+    assert!(
+        Start::parse(&value.to_string())
+            .unwrap()
+            .pre_downmix
+            .unwrap()
+            .enabled
+    );
+    value["client_dsp"] = serde_json::json!(false);
+    assert!(Start::parse(&value.to_string()).is_err());
+    value["client_dsp"] = serde_json::json!(true);
+    value["pcm_encoding"] = serde_json::json!("s32le_v1");
+    assert!(Start::parse(&value.to_string()).is_err());
+    value.as_object_mut().unwrap().remove("pcm_encoding");
+    value["pre_downmix"]["matrix"][0] = serde_json::json!([1]);
+    assert!(Start::parse(&value.to_string()).is_err());
+}

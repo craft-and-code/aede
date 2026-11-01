@@ -34,6 +34,10 @@ pub use profile_editor::MAX_EDITOR_REQUEST_BYTES;
 #[cfg(feature = "profiles-json")]
 mod effects_json;
 #[cfg(feature = "profiles-json")]
+mod pre_json;
+#[cfg(feature = "profiles-json")]
+pub use pre_json::{parse as parse_pre_downmix, value as pre_downmix_value};
+#[cfg(feature = "profiles-json")]
 mod effects_view;
 #[cfg(feature = "profiles-json")]
 mod profile_json;
@@ -47,3 +51,8 @@ pub use profile_json::MAX_PROFILE_BYTES;
 mod presets;
 #[cfg(feature = "profiles-json")]
 pub use presets::{MAX_PRESET_DOCUMENT_BYTES, PresetStore};
+
+#[cfg(feature = "profiles-json")]
+mod room_json;
+#[cfg(feature = "profiles-json")]
+pub use room_json::Origin as RoomOrigin;

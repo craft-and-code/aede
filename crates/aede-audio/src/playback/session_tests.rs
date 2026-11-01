@@ -198,3 +198,63 @@ fn scheduling_settings_do_not_change_legacy_source_gain_or_pcm() {
         );
     }
 }
+
+#[test]
+fn source_channel_delays_keep_original_occurrences_and_exclude_their_final_tail() {
+    use crate::dsp::{ChannelLayout, multichannel};
+    let layout = ChannelLayout::from_mask(0x3f).unwrap();
+    let run = |cuts: &[usize], rate| {
+        let mut pre = multichannel::Profile::identity(layout).unwrap();
+        pre.enabled = true;
+        pre.channels[0].delay_ms = 1.;
+        let mut profile = PlaybackProfile::neutral();
+        profile.pre_downmix = Some(std::sync::Arc::new(pre));
+        let mut session = PlaybackSession::new(
+            PcmFormat::with_layout(48000, layout).unwrap(),
+            rate,
+            profile,
+            1.,
+        )
+        .unwrap();
+        let source: Vec<_> = (0..600)
+            .map(|i| if i % 6 == 0 { 0.2 } else { 0. })
+            .collect();
+        let mut pcm = Vec::new();
+        let mut completed = Vec::new();
+        let mut tails = 0;
+        let mut at = 0;
+        let mut collect = |b: PlaybackBlock<'_>| {
+            pcm.extend_from_slice(b.samples);
+            tails += b.tail_samples.len() / 2;
+            completed.extend(b.spans.iter().filter(|s| s.complete).map(|s| s.token));
+        };
+        for (token, &end) in cuts.iter().enumerate() {
+            session
+                .begin_track(
+                    token,
+                    SourceGain::Unprocessed {
+                        gain_db: 0.,
+                        peak: Some(0.2),
+                    },
+                )
+                .unwrap();
+            collect(session.push_source(&source[at * 6..end * 6], 1.).unwrap());
+            collect(session.end_track(1.).unwrap());
+            at = end;
+        }
+        collect(session.finish(1.).unwrap());
+        assert!(session.finish(1.).unwrap().samples.is_empty());
+        assert_eq!(
+            pcm.len() / 2 - tails,
+            (100_u64 * u64::from(rate)).div_ceil(48000) as usize
+        );
+        (pcm, completed, tails)
+    };
+    for rate in [48000, 44100] {
+        let a = run(&[100], rate);
+        let b = run(&[21, 59, 100], rate);
+        assert_eq!(a.0, b.0);
+        assert_eq!(b.1, vec![0, 1, 2]);
+        assert!(a.2 > 0);
+    }
+}

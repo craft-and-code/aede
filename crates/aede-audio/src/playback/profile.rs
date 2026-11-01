@@ -59,6 +59,8 @@ pub struct PlaybackProfile {
     pub render: super::RenderSettings,
     /// Optional post-mix filters and protection.
     pub effects: effects::Profile,
+    /// Explicit source-channel operations, applied once before stereo fold-down.
+    pub pre_downmix: Option<std::sync::Arc<crate::dsp::multichannel::Profile>>,
     /// Source normalization scope; gain resolution stays with the source owner.
     pub normalize: Normalization,
     /// Low-shelf gain in dB.
@@ -68,6 +70,8 @@ pub struct PlaybackProfile {
     /// Intentional fixed preamp in dB, distinct from preventive headroom.
     pub preamp: f32,
     /// Immutable imported baselines for left/right controls; not audio processing stages.
+    #[cfg(feature = "profiles-json")]
+    pub room_corrections: [Option<std::sync::Arc<super::RoomOrigin>>; 2],
     pub corrections: [Option<std::sync::Arc<super::AutoEqOrigin>>; 2],
 }
 impl Default for PlaybackProfile {
@@ -76,10 +80,13 @@ impl Default for PlaybackProfile {
             legacy: true,
             render: Default::default(),
             effects: effects::Profile::default(),
+            pre_downmix: None,
             normalize: Normalization::Album,
             bass: 0.,
             treble: 0.,
             preamp: 0.,
+            #[cfg(feature = "profiles-json")]
+            room_corrections: Default::default(),
             corrections: Default::default(),
         }
     }
@@ -122,6 +129,9 @@ impl PlaybackProfile {
     /// Validate finite controls before preparing any decoder, worker or device.
     pub fn validate(&self) -> Result<(), String> {
         self.render.validate()?;
+        if let Some(pre) = &self.pre_downmix {
+            pre.validate_controls().map_err(|e| e.to_string())?;
+        }
         for value in [self.bass, self.treble] {
             if !value.is_finite() || !(-12. ..=12.).contains(&value) {
                 return Err("Invalid DSP gain.".into());
@@ -145,6 +155,10 @@ impl PlaybackProfile {
             .crossfeed_config
             .validate()
             .map_err(|e| e.to_string())?;
+        #[cfg(feature = "profiles-json")]
+        for origin in self.room_corrections.iter().flatten() {
+            origin.validate()?;
+        }
         for origin in self.corrections.iter().flatten() {
             origin.validate()?;
         }
@@ -157,6 +171,7 @@ impl PlaybackProfile {
     /// Modern profiles use the final stage; legacy I/O scheduling never changes gain ownership.
     pub fn requires_post(&self) -> bool {
         !self.legacy
+            || self.pre_downmix.as_ref().is_some_and(|p| p.enabled)
             || self.effects.active()
             || (self.normalize != Normalization::Off && self.render.target_lufs != TARGET_LUFS)
     }
@@ -164,7 +179,8 @@ impl PlaybackProfile {
     /// None means an explicit reopen is needed; applications must retain that distinction.
     pub fn live_filters(&self, next: &Self, rate: u32) -> Result<Option<effects::Profile>, String> {
         next.validate()?;
-        if self.legacy != next.legacy
+        if self.pre_downmix != next.pre_downmix
+            || self.legacy != next.legacy
             || self.normalize != next.normalize
             || self.preamp != next.preamp
             || self.bass != next.bass
@@ -185,6 +201,7 @@ impl PlaybackProfile {
             || self.treble != 0.
             || self.preamp != 0.
             || self.effects.active()
+            || self.pre_downmix.as_ref().is_some_and(|p| p.enabled)
             || self.render != Default::default()
         {
             return Err("PCM DSP profiles are unavailable with original-bit output.".into());

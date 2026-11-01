@@ -23,6 +23,8 @@ pub(super) fn emit(
 }
 
 struct Output<'a> {
+    programme_frames: Vec<Option<u64>>,
+    start_frames: Vec<u64>,
     pcm_window_ms: u32,
     sender: &'a mpsc::Sender<ProducerEvent>,
     cancelled: &'a AtomicBool,
@@ -114,6 +116,7 @@ impl Output<'_> {
                         position_ms,
                     }),
                 )?;
+                self.start_frames[span.token] = self.sent;
                 *started = true;
             }
             if !span.samples.start.is_multiple_of(channels)
@@ -159,6 +162,8 @@ impl Output<'_> {
                     self.sender,
                     self.cancelled,
                     ProducerEvent::TrackEnd(TrackEndFrame {
+                        programme_end_frame: self.programme_frames[span.token]
+                            .map(|frames| self.start_frames[span.token].saturating_add(frames)),
                         kind: "track_end",
                         index: span.token,
                         track: source.reference.to_token(),
@@ -185,7 +190,7 @@ fn prepare_track(
     cancelled: &AtomicBool,
 ) -> Result<(PcmTrack, f32), ProducerStop> {
     validate_source(source).map_err(ProducerStop::Failed)?;
-    let track = PcmTrack::open_catalogue_stereo_cancellable(
+    let mut track = PcmTrack::open_catalogue_stereo_cancellable(
         &source.path,
         source.sacd,
         source.image_member.as_ref(),
@@ -203,6 +208,9 @@ fn prepare_track(
             ProducerStop::Failed(StreamFailure::DECODE_FAILED)
         }
     })?;
+    track
+        .set_source_channels(settings.pre_downmix.as_deref())
+        .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
     validate_source(source).map_err(ProducerStop::Failed)?;
     if settings.normalize == Mode::Album && index == 0 {
         // Album gain preparation can inspect every member of the exact queue
@@ -278,6 +286,8 @@ fn produce(
     .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
     .without_capture();
     let mut output = Output {
+        programme_frames: vec![None; sources.len()],
+        start_frames: vec![0; sources.len()],
         pcm_window_ms: settings.pcm_window_ms,
         sender: &sender,
         cancelled: &cancelled,
@@ -413,6 +423,16 @@ fn produce(
                 .read_block(|_| Ok::<(), Infallible>(()))
                 .map_err(|_| ProducerStop::Failed(StreamFailure::DECODE_FAILED))?;
             let Some(raw) = raw else {
+                if settings.pre_downmix.as_ref().is_some_and(|p| p.enabled) {
+                    output.programme_frames[index] = Some(
+                        u64::try_from(
+                            (u128::from(track.original_frames())
+                                * u128::from(format.sample_rate()))
+                            .div_ceil(u128::from(track.source_format().sample_rate())),
+                        )
+                        .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?,
+                    );
+                }
                 output.source_reports[index] = track.integrity();
                 validate_source(source).map_err(ProducerStop::Failed)?;
                 let block = session

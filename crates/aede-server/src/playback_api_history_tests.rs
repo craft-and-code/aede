@@ -37,6 +37,7 @@ fn end(timeline: &mut ListeningTimeline, sources: &[TrackSource], index: usize, 
     timeline
         .end(
             &TrackEndFrame {
+                programme_end_frame: None,
                 source_integrity: None,
                 kind: "track_end",
                 index,
@@ -99,6 +100,7 @@ fn malformed_track_boundaries_cannot_change_the_attribution() {
     let mut timeline = ListeningTimeline::default();
     begin(&mut timeline, &sources, 0, 0);
     let incorrect = TrackEndFrame {
+        programme_end_frame: None,
         source_integrity: None,
         kind: "track_end",
         index: 1,
@@ -112,6 +114,7 @@ fn malformed_track_boundaries_cannot_change_the_attribution() {
         timeline
             .end(
                 &TrackEndFrame {
+                    programme_end_frame: None,
                     source_integrity: None,
                     index: 0,
                     ..incorrect
@@ -135,4 +138,31 @@ fn malformed_track_boundaries_cannot_change_the_attribution() {
     );
     begin(&mut timeline, &sources, 1, 80);
     assert_eq!(timeline.listens(120, &sources).len(), 2);
+}
+
+#[test]
+fn causal_channel_tail_drains_without_increasing_listening_time() {
+    let sources = sources(1);
+    let mut timeline = ListeningTimeline::default();
+    begin(&mut timeline, &sources, 0, 0);
+    timeline
+        .end(
+            &TrackEndFrame {
+                programme_end_frame: Some(80),
+                source_integrity: None,
+                kind: "track_end",
+                index: 0,
+                track: sources[0].reference.to_token(),
+                end_frame: 160,
+            },
+            160,
+        )
+        .unwrap();
+    let partial = timeline.listens(120, &sources);
+    assert_eq!(partial[0].ms_played, 10);
+    assert!(!partial[0].completed);
+    assert_eq!(timeline.cursor(120), Some((0, 10, false)));
+    let complete = timeline.listens(160, &sources);
+    assert_eq!(complete[0].ms_played, 10);
+    assert!(complete[0].completed);
 }

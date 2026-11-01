@@ -32,6 +32,8 @@ pub enum StreamError<E> {
     Decode(decoder::Error),
     /// The source channel layout or a PCM frame cannot be downmixed.
     Downmix(DspError),
+    /// Explicit source-channel controls were refused or failed.
+    SourceChannels(aede_dsp::effects::Error),
     /// A requested output rate could not be produced.
     Resample(RateError),
     /// The caller's DSP stage rejected the block.
@@ -44,6 +46,7 @@ impl<E: fmt::Display> fmt::Display for StreamError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Decode(error) => write!(f, "{error}"),
+            Self::SourceChannels(error) => write!(f, "source-channel processing failed: {error}"),
             Self::Downmix(error) => write!(f, "stereo downmix failed: {error}"),
             Self::Resample(error) => write!(f, "{error}"),
             Self::Process(error) => write!(f, "audio processing failed: {error}"),
@@ -57,6 +60,7 @@ impl<E: Error + 'static> Error for StreamError<E> {
         match self {
             Self::Decode(error) => Some(error),
             Self::Downmix(error) => Some(error),
+            Self::SourceChannels(error) => Some(error),
             Self::Resample(error) => Some(error),
             Self::Process(error) => Some(error),
             Self::NonFiniteSample => None,
@@ -72,6 +76,10 @@ pub struct PcmTrack {
     decode_format: PcmStreamFormat,
     downmix: Option<StereoDownmixer>,
     resampler: Option<RateConverter>,
+    pre: Option<aede_dsp::multichannel::Processor>,
+    pending: std::collections::VecDeque<f32>,
+    source_eof: bool,
+    original_frames: u64,
     started: bool,
     ended: bool,
     samples: Vec<f32>,
@@ -81,6 +89,41 @@ pub struct PcmTrack {
 }
 
 impl PcmTrack {
+    /// Retain original channel order for the shared whole-session renderer.
+    pub fn retain_source_channels(&mut self) -> Result<(), String> {
+        if self.started {
+            return Err("Source layout must be selected before reading.".into());
+        }
+        self.downmix = None;
+        self.format = self.source_format;
+        self.decode_format = self.source_format;
+        Ok(())
+    }
+    /// Attach one source-clock profile before any read or seek; mismatching roles are refused.
+    pub fn set_source_channels(
+        &mut self,
+        profile: Option<&aede_dsp::multichannel::Profile>,
+    ) -> Result<(), String> {
+        if self.started {
+            return Err("Source-channel controls require reopening the track.".into());
+        }
+        self.pre = profile
+            .filter(|p| p.enabled)
+            .map(|p| {
+                aede_dsp::multichannel::Processor::new(
+                    self.source_format.sample_rate(),
+                    self.source_format.layout(),
+                    p.clone(),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .transpose()?;
+        Ok(())
+    }
+    /// Original decoded frames, excluding generated channel-filter tails.
+    pub fn original_frames(&self) -> u64 {
+        self.original_frames
+    }
     /// Open a local audio file without decoding it in full.
     pub fn open(path: &Path) -> Result<Self, decoder::Error> {
         Self::open_selected(path, None)
@@ -110,6 +153,10 @@ impl PcmTrack {
             decode_format: format,
             downmix: None,
             resampler: None,
+            pre: None,
+            pending: Default::default(),
+            source_eof: false,
+            original_frames: 0,
             started: false,
             ended: false,
             samples: vec![0.0; sample_capacity],
@@ -293,70 +340,79 @@ impl PcmTrack {
             return Ok(None);
         }
         self.started = true;
-        if let Some(converter) = &mut self.resampler {
-            loop {
-                let frames = self
-                    .decoder
-                    .read_frames(&mut self.samples)
-                    .map_err(StreamError::Decode)?;
-                let source_count = frames * usize::from(self.source_format.channels());
-                if frames > 0 {
-                    observe(self.source_format, &self.samples[..source_count]);
-                }
-                let count = frames * usize::from(self.decode_format.channels());
-                let samples = if let Some(downmix) = &self.downmix {
-                    let stereo = &mut self.stereo[..count];
-                    downmix
-                        .process(&self.samples[..source_count], stereo)
-                        .map_err(StreamError::Downmix)?;
-                    stereo
-                } else {
-                    &mut self.samples[..count]
-                };
-                let output = converter
-                    .push(samples, frames == 0)
+        loop {
+            self.read_source_stage(&mut observe)?;
+            if let Some(converter) = &mut self.resampler {
+                let out = converter
+                    .push(&self.stereo, self.source_eof && self.pending.is_empty())
                     .map_err(StreamError::Resample)?;
-                if frames == 0 {
-                    self.ended = true;
-                }
-                if !output.is_empty() {
-                    self.converted.clear();
-                    self.converted.extend_from_slice(output);
-                    break;
-                }
-                if self.ended {
-                    return Ok(None);
-                }
+                self.converted.clear();
+                self.converted.extend_from_slice(out);
+            } else {
+                self.converted.clear();
+                self.converted.extend_from_slice(&self.stereo);
             }
-            return finish_block(
-                &mut self.converted,
-                &mut self.bytes,
-                self.format.channels(),
-                process,
-            )
-            .map(Some);
+            self.ended = self.source_eof && self.pending.is_empty();
+            if !self.converted.is_empty() {
+                return finish_block(
+                    &mut self.converted,
+                    &mut self.bytes,
+                    self.format.channels(),
+                    process,
+                )
+                .map(Some);
+            }
+            if self.ended {
+                return Ok(None);
+            }
         }
-        let frames = self
-            .decoder
-            .read_frames(&mut self.samples)
-            .map_err(StreamError::Decode)?;
-        if frames == 0 {
-            self.ended = true;
-            return Ok(None);
+    }
+    fn read_source_stage<E>(
+        &mut self,
+        observe: &mut impl FnMut(PcmStreamFormat, &[f32]),
+    ) -> Result<(), StreamError<E>> {
+        let channels = usize::from(self.source_format.channels());
+        while self.pending.is_empty() && !self.source_eof {
+            let frames = self
+                .decoder
+                .read_frames(&mut self.samples)
+                .map_err(StreamError::Decode)?;
+            self.original_frames = self
+                .original_frames
+                .checked_add(frames as u64)
+                .ok_or(StreamError::NonFiniteSample)?;
+            let samples = &self.samples[..frames * channels];
+            if frames > 0 {
+                observe(self.source_format, samples);
+            }
+            self.source_eof = frames == 0;
+            if let Some(pre) = &mut self.pre {
+                let out = if frames == 0 {
+                    pre.finish()
+                } else {
+                    pre.push(samples)
+                }
+                .map_err(StreamError::SourceChannels)?;
+                self.pending.extend(out);
+            } else {
+                self.pending.extend(samples);
+            }
         }
-        let source_count = frames * usize::from(self.source_format.channels());
-        observe(self.source_format, &self.samples[..source_count]);
-        let count = frames * usize::from(self.decode_format.channels());
-        let samples = if let Some(downmix) = &self.downmix {
-            let stereo = &mut self.stereo[..count];
+        let count = self.pending.len().min(BLOCK_FRAMES * channels);
+        self.samples.clear();
+        self.samples.extend(self.pending.drain(..count));
+        self.stereo.clear();
+        if let Some(downmix) = &self.downmix {
+            self.stereo.resize(count / channels * 2, 0.);
             downmix
-                .process(&self.samples[..source_count], stereo)
+                .process(&self.samples, &mut self.stereo)
                 .map_err(StreamError::Downmix)?;
-            stereo
         } else {
-            &mut self.samples[..count]
-        };
-        finish_block(samples, &mut self.bytes, self.format.channels(), process).map(Some)
+            self.stereo.extend_from_slice(&self.samples);
+        }
+        // Decoder buffers are fixed-capacity slices on the next read.
+        self.samples.resize(BLOCK_FRAMES * channels, 0.);
+        Ok(())
     }
 }
 

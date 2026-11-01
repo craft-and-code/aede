@@ -12,20 +12,30 @@ async fn producer_events(
     position_ms: u64,
     interactive: bool,
 ) -> Vec<ProducerEvent> {
+    producer_events_with_channels(fixture, references, position_ms, interactive, None).await
+}
+async fn producer_events_with_channels(
+    fixture: &Fixture,
+    references: &[&str],
+    position_ms: u64,
+    interactive: bool,
+    pre: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
+) -> Vec<ProducerEvent> {
     let references: Vec<_> = references
         .iter()
         .map(|reference| EntityRef::parse_token(reference).unwrap())
         .collect();
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
+        pre_downmix: pre.clone(),
         integer_pcm: false,
         transport_epoch: 0,
         pcm_window_ms: 1000,
         target_lufs: -18.,
         dsd_pcm_rate: 88200,
         assume_alac_layout: false,
-        client_dsp: false,
-        queue: true,
+        client_dsp: pre.is_some(),
+        queue: pre.is_none(),
         dsd_output: DsdOutput::Pcm,
         output_rate: Some(8_000),
         tone: ToneControls::new(0.0, 0.0).unwrap(),
@@ -410,4 +420,57 @@ fn a_target_change_precedes_headroom_so_a_capped_reference_is_not_attenuated_twi
             .unwrap_or_else(|_| panic!("valid target gain")),
         0.
     );
+}
+
+#[test]
+fn remote_source_controls_process_original_channels_and_mark_the_causal_tail() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 80).await;
+        let mut pre =
+            aede_dsp::multichannel::Profile::identity(aede_dsp::ChannelLayout::MONO).unwrap();
+        pre.enabled = true;
+        pre.channels[0].delay_ms = 1.;
+        pre.channels[0].gain_db = -6.;
+        pre.channels[0].inverted = true;
+        let events = producer_events_with_channels(
+            &fixture,
+            &[&installed.reference],
+            0,
+            true,
+            Some(std::sync::Arc::new(pre)),
+        )
+        .await;
+        let mut pcm = Vec::new();
+        let mut ended = false;
+        for event in events {
+            match event {
+                ProducerEvent::Audio { bytes, .. } => pcm.extend(
+                    bytes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|v| f32::from_le_bytes(*v)),
+                ),
+                ProducerEvent::TrackEnd(end) => {
+                    assert_eq!(end.end_frame, 88);
+                    assert_eq!(end.programme_end_frame, Some(80));
+                    ended = true;
+                }
+                ProducerEvent::Error(e) => panic!("{}", e.code),
+                _ => {}
+            }
+        }
+        assert!(ended);
+        assert_eq!(pcm.len(), 88);
+        assert!(pcm[..8].iter().all(|v| *v == 0.));
+        let mut source = PcmTrack::open(&installed.path).unwrap();
+        let block = source
+            .read_block(|_| Ok::<(), std::convert::Infallible>(()))
+            .unwrap()
+            .unwrap();
+        for (actual, source) in pcm[8..].iter().zip(block.samples) {
+            assert!((actual + source * 10_f32.powf(-6. / 20.)).abs() < 1e-6);
+        }
+    });
 }
