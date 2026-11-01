@@ -1,6 +1,6 @@
 # Transparent playback and bit-perfect contract
 
-**Status:** the design contract, integer decoder, unmodified session, exact adapters and shared native transport are implemented. `aede play` exposes without-effects, bit-perfect strict and DSP policies; without-effects is the new local default. A separate direct ALSA implementation targets glibc Linux hardware routes. CPAL routes remain ineligible for strict playback. Native Linux compilation, linking and runtime acceptance of the direct backend, followed by physical digital-capture acceptance, remain unverified. Saved settings and the native PCM wire contract are unchanged.
+**Status:** the design contract, integer decoder, unmodified session, exact adapters and shared native transport are implemented. `aede play` exposes without-effects, bit-perfect strict and DSP policies; without-effects is the new local default. The shared native integer engine now admits an explicit exclusive USB CoreAudio candidate on macOS, independently of CPAL and without DSP. A separate direct ALSA implementation targets glibc Linux hardware routes. CPAL routes remain ineligible for strict playback. Native Linux compilation, linking and runtime acceptance of the direct backend, followed by physical digital-capture acceptance, remain unverified. Saved settings and the native PCM wire contract are unchanged.
 
 [`IntegerFileDecoder`](../../crates/aede-audio/src/integer.rs) decodes admitted native FLAC and PCM WAV progressively into canonical signed `i32` containers, with the original 16/24/32 valid bits, sample rate and channel association carried by `IntegerPcmFormat`. It retains source-depth values rather than output-container scaling. FLAC shares the existing metadata, frame/error and MD5 validation with the float decoder; WAV validates bounded RIFF chunks and admits ordinary 16/18-byte PCM format headers or 40-byte extensible PCM with matching valid/container precision. Strict local playback selects this source API and the separate exact session described below.
 
@@ -90,7 +90,7 @@ The exact native integration reserves its queue before use and requests startup 
 | Backend | Reason for refusal |
 | --- | --- |
 | WASAPI | CPAL opens shared mode with automatic PCM conversion; it does not expose an exclusive stream. |
-| CoreAudio | The physical-format request is best effort and permits AudioUnit conversion. The API does not establish exclusive access, physical effective precision, channel mapping and unity system gain. |
+| CoreAudio through CPAL | The physical-format request is best effort and permits AudioUnit conversion. The API does not establish exclusive access, physical effective precision, channel mapping and unity system gain. |
 | ALSA `hw:` | The hardware name is a candidate, not evidence. CPAL does not expose the opened PCM handle's effective precision, negotiated mapping and relevant controls. |
 | ALSA plugins or other backends | Default, plug, mixer and unknown routes have no verified transparent profile. |
 
@@ -156,3 +156,5 @@ The [native PCM v1 route](../server/playback.md) remains processed `f32le`; exte
 The [integer PCM route proposal](integer-pcm-route.md) reuses the existing exact session and adapters for a future shared 16/24/32-bit source/transport/native route. It is a plan, not an extension of the current physical-output qualification.
 
 The shared source reader now admits original integer 32-bit FLAC/WAV, including low-bit and signed-endpoint vectors. The core retains a thin public compatibility/error adapter. Exact signed32/f64 packing preserves this precision; f32 and insufficient effective precision are refused. This source/software admission does not qualify a generic device or extend a physical capture matrix.
+
+The dedicated macOS integer route uses the shared owned-device backend rather than this CPAL matrix. Its supported representations, source/runtime checks and still-pending device/digital-capture qualification are specified in the [integer route](integer-pcm-route.md#native-integer-source-integration-2026-11-01).
