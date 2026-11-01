@@ -228,11 +228,8 @@ impl PcmProducer<i32> {
         samples: &[i32],
         format: IntegerPcmFormat,
     ) -> io::Result<usize> {
-        let limit = 1_i32 << (format.bits_per_sample() - 1);
         if usize::from(format.channels()) != self.channels
-            || samples
-                .iter()
-                .any(|sample| !(-limit..limit).contains(sample))
+            || samples.iter().any(|sample| !format.contains(*sample))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

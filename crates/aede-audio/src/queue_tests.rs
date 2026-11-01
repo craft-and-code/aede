@@ -709,3 +709,16 @@ fn a_reserve_larger_than_the_queue_is_refused_instead_of_waiting_forever() {
     let (_writer, reader) = pcm_queue::<f32>(2, 8, false).unwrap();
     assert!(reader.with_reserve_frames(9).is_err());
 }
+
+#[test]
+fn original_32_bit_endpoints_enter_the_strict_integer_queue_without_overflow() {
+    let format = IntegerPcmFormat::new(96000, ChannelLayout::STEREO, 32).unwrap();
+    let (mut tx, mut rx) = pcm_queue::<i32>(2, 3, true).unwrap();
+    let samples = [i32::MIN, i32::MAX, 16777217, -16777217, 1, -1];
+    assert_eq!(tx.write_integer(&samples, format).unwrap(), samples.len());
+    tx.close_input();
+    let mut output = [0; 6];
+    rx.render_mapped(&mut output, 0, |v| v);
+    assert_eq!(output, samples);
+    assert!(!tx.snapshot().failed);
+}

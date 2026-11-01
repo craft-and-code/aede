@@ -18,7 +18,7 @@ pub fn pcm_configuration(
     let default = device.default_output_config().map_err(|e| e.to_string())?;
     let rate = requested.unwrap_or(default.sample_rate());
     let preferred = if default.sample_rate() == rate && (1..=2).contains(&default.channels()) {
-        Some(default.clone())
+        Some(default)
     } else {
         match device.supported_output_configs() {
             Ok(configs) => configs
