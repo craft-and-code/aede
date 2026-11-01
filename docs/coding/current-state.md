@@ -1,5 +1,7 @@
 # Aède — Current state
 
+The macOS Phémios 0.3.1 development App was rebuilt with the local Aède SDK and engine from `638022f7`. Both source gates, the product frontend/native build, complete ad-hoc bundle signatures and the embedded engine build UUID comparison passed. This records software/bundle coherence, not physical audio acceptance; Aède desktop and FlacCompagnon Apps were not rebuilt.
+
 Personal track omissions now live in owner-scoped annotations and one shared album-selection policy. Private HTTP playback, CLI album/artist name playback and album-to-private-M3U expansion omit marked tracks while retaining explicit track play, existing lists and owner-neutral catalogue projections. Phémios presents the reversible slashed-circle control. See [annotations](../design/annotations.md#personal-track-omissions-from-albums).
 
 Source-channel editor operations now use the pinned output clock consistently with the rest of the shared DSP profile. A regression covers 7.1 setup, patch and replacement/removal with a different requested display clock. Apps remain unbuilt.
