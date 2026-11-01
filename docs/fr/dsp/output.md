@@ -4,7 +4,7 @@ Le son entendu inclut traitement Aède, sortie, système et périphérique. Les 
 
 ## Sortie native et secours
 
-`aede play` ordinaire utilise CPAL natif lorsqu’un format/canaux compatibles existent, sinon ffplay. Sans effets est le défaut local et privilégie la fréquence source ; DSP conserve la priorité au flottant. Bit-perfect strict utilise le backend ALSA direct distinct sous Linux glibc et exige un appareil matériel explicitement admissible ; les autres routes actuelles sont refusées. Les profils vérifiés Opus, AAC et ALAC se décodent nativement ; les replis hors de ces profils restent distincts. Voir [les formats](formats.md). Pour choisir explicitement une sortie ordinaire :
+`aede play` ordinaire utilise CPAL natif lorsqu’un format/canaux compatibles existent, sinon ffplay. Sans effets est le défaut local et privilégie la fréquence source ; DSP conserve la priorité au flottant. Bit-perfect strict exige un appareil matériel explicitement admissible : ALSA directe sur Linux glibc ou le moteur entier exclusif USB CoreAudio partagé sur macOS. Windows et les routes musl statiques restent refusés ; l’exécution sur périphérique et la qualification par capture numérique restent à vérifier. Les profils vérifiés Opus, AAC et ALAC se décodent nativement ; les replis hors de ces profils restent distincts. Voir [les formats](formats.md). Pour choisir explicitement une sortie ordinaire :
 
 ```sh
 AEDE_AUDIO_BACKEND=native aede play /chemin/vers/morceau.flac

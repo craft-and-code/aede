@@ -4,7 +4,7 @@ The sound you hear includes Aède's processing, the output backend, the operatin
 
 ## Native output and fallback
 
-Ordinary `aede play` uses native CPAL when a compatible channel/sample format is available, otherwise ffplay. Without-effects is the local default and prefers the source rate; DSP keeps floating-format preference. Strict bit-perfect uses the separate direct ALSA backend on glibc Linux and requires an explicit eligible hardware device; other current platform routes are refused. Qualified Opus, AAC and ALAC decode natively; compatibility outside those profiles is separate. See [formats](formats.md). To explicitly choose an ordinary backend for a command:
+Ordinary `aede play` uses native CPAL when a compatible channel/sample format is available, otherwise ffplay. Without-effects is the local default and prefers the source rate; DSP keeps floating-format preference. Strict bit-perfect requires an explicit eligible hardware device: direct ALSA on glibc Linux or the shared exclusive integer USB CoreAudio backend on macOS. Windows and static musl strict routes remain refused; device runtime and physical capture qualification remain pending. Qualified Opus, AAC and ALAC decode natively; compatibility outside those profiles is separate. See [formats](formats.md). To explicitly choose an ordinary backend for a command:
 
 ```sh
 AEDE_AUDIO_BACKEND=native aede play /path/to/song.flac

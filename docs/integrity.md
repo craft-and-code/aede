@@ -64,7 +64,7 @@ strict playback uses the integer decoder's same FLAC validator. Choosing an
 audio sink does not turn verification off: ffplay receives PCM already decoded
 by Aède. FFmpeg decoding fallback is limited to supported Opus/AAC/ALAC sources,
 not a way to retry FLAC after an integrity error. Strict source admission
-remains limited to native 16/24-bit mono/stereo FLAC; ordinary verified playback
+admits native 16/24/32-bit mono/stereo FLAC; ordinary verified playback
 also handles supported Ogg FLAC.
 
 The checksum covers all decoded channels and samples; a zero checksum means

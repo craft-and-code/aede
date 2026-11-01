@@ -34,7 +34,7 @@ Par défaut, les positions doivent être déclarées au-delà de la stéréo. `a
 
 ## Précision du fichier, DSP et sortie physique
 
-Décoder du FLAC32 ne signifie pas transmettre les entiers32 originaux au DAC : le traitement ordinaire utilise du PCM `f32`. Le [profil bit-perfect strict](../cli/play.md#playback-policies-and-strict-output) conserve son admission distincte FLAC/WAV16/24. DoP transporte séparément les mots DSD originaux, sans effets PCM, vers un périphérique compatible.
+Décoder du FLAC32 ne signifie pas transmettre les entiers32 originaux au DAC : le traitement ordinaire utilise du PCM `f32`. Le [profil bit-perfect strict](../cli/play.md#playback-policies-and-strict-output) admet le FLAC/WAV mono/stéréo 16/24/32 bits originaux via sa route entière dédiée. DoP transporte séparément les mots DSD originaux, sans effets PCM, vers un périphérique compatible.
 
 Le convertisseur partagé et la route source PCM native authentifiée acceptent 8–384 kHz ; la sortie périphérique native actuelle de Phémios accepte 8–192 kHz. Une fréquence ou précision source n’annonce pas le format effectivement négocié avec le périphérique. Une entrée multicanale connue peut être réduite en stéréo ; elle ne garantit pas une sortie DAC multicanale. Voir [les canaux](channels.md), [la fréquence](resampling.md) et [les diagnostics](output.md).
 

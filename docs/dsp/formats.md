@@ -34,7 +34,7 @@ The default requires declared roles above stereo. `aede play ... --assume-alac-l
 
 ## File precision, DSP and physical output
 
-Decoding FLAC32 is distinct from sending original 32-bit integers to a DAC: ordinary processing uses `f32` PCM. The narrow [strict bit-perfect profile](../cli/play.md#playback-policies-and-strict-output) keeps its separate 16/24-bit FLAC/WAV admission. DoP transports original DSD words separately from PCM effects and requires a compatible device.
+Decoding FLAC32 is distinct from sending original 32-bit integers to a DAC: ordinary processing uses `f32` PCM. The narrow [strict bit-perfect profile](../cli/play.md#playback-policies-and-strict-output) admits original 16/24/32-bit mono/stereo FLAC/WAV through its dedicated integer route. DoP transports original DSD words separately from PCM effects and requires a compatible device.
 
 The shared rate converter and authenticated native PCM source route admit 8–384 kHz; Phémios's current native device route admits 8–192 kHz. A source clock or bit-depth label is not a promise about the negotiated physical output. Known multichannel input may be mapped to stereo; it does not imply multichannel DAC output. [Channel mapping](channels.md), [resampling](resampling.md) and [output diagnostics](output.md) explain these boundaries.
 
