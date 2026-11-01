@@ -2,7 +2,7 @@
 
 ## UX decision and scope
 
-Keep one Create action in Collections. Its form defaults to **Intelligente** and offers **Manuelle — contenu choisi** in a labelled mode selector. Creation from a selection adds **Figer les résultats dès la création**, unchecked by default, to snapshot current results in one atomic save. Each saved row has a text-and-icon mode badge immediately after its name, before duration and action icons. The intelligent badge exposes **Figer les résultats actuels**; the manual badge exposes **Modifier le contenu** and, when a source rule exists, **Réactiver la règle d’origine…**. Restoring the rule explicitly confirms that manual adjustments will be replaced.
+Keep one Create action in Collections. Its form defaults to **Intelligente** and offers **Manuelle — contenu choisi** in a labelled mode selector. Creation from a selection adds **Figer les résultats dès la création**, unchecked by default, to snapshot current results in one atomic save. Each saved row has a text-and-icon mode badge immediately after its name, before duration and action icons. A labelled **Figer** action is directly visible beside the intelligent badge, without opening a menu; the manual badge exposes **Modifier le contenu** and, when a source rule exists, **Réactiver la règle d’origine…**. Restoring the rule explicitly confirms that manual adjustments will be replaced.
 
 This is a heuristic UX assessment and implemented task walkthrough, not a participant study. Fewer permanent buttons alone does not establish better usability. Discoverability, visible status, reversibility and an efficient empty-collection task also matter.
 
@@ -16,7 +16,7 @@ The recommendation applies [Nielsen's visibility, recognition, user control, err
 
 ## Task walkthroughs
 
-- Snapshot: open the intelligent badge, read that its rule is retained, freeze current results. The same collection ID and shortcuts remain, and the badge becomes Manual.
+- Snapshot: activate **Figer** directly beside the intelligent badge to freeze current results. The same collection ID and shortcuts remain, and the badge becomes Manual.
 - Freeze at creation: check the snapshot option in the selection pop-in (or intelligent-rule form). Aède evaluates the captured rule under its writer lock and creates manual membership together with the retained rule. Failure creates neither a temporary intelligent collection nor partial membership.
 - Edit a rule: the row pencil opens a form directly below the collection. Change its name and intelligent rule together, with one revision-bound save. The mode disclosure also exposes **Modifier la règle**. Existing query and versioned browse definitions remain editable through the same server validator.
 - Build from scratch: use Create, choose Manual, enter a name, then open Edit content. Search and add current albums or individual tracks through the existing shared library picker.
@@ -24,7 +24,7 @@ The recommendation applies [Nielsen's visibility, recognition, user control, err
 - Return to automatic updates: open the manual badge, restore the original rule and confirm replacement of manual adjustments. A collection created empty has no original rule, so it offers no restore action.
 - Recover: stale revisions, unknown references, oversized selections and unsupported engines produce visible errors without silently replacing the collection or widening its result. Auditors can read but cannot change content.
 
-Keyboard users activate ordinary buttons, tab through the disclosure and editor, and dismiss the disclosure with Escape. Creation uses the existing native modal; collection editing expands below its row, with the same shared queue/library picker. Mode is communicated in text, not color alone. Storybook exercises freeze/restore confirmation, manual editing, unavailable entries and empty states with fictional data. Physical touch and user preference still need participant/native acceptance; browser scenarios are implementation checks.
+Keyboard users activate ordinary buttons, tab through the disclosure and editor, and dismiss the disclosure with Escape. Creation uses the existing native modal, with a fixed introduction and the snapshot checkbox below Name. Its checkbox and caption share one line, and toggling never changes dialog geometry; collection editing expands below its row, with the same shared queue/library picker. Mode is communicated in text, not color alone. Storybook exercises freeze/restore confirmation, manual editing, unavailable entries and empty states with fictional data. Physical touch and user preference still need participant/native acceptance; browser scenarios are implementation checks.
 
 ## Shared domain and persistence
 
