@@ -1,4 +1,4 @@
-//! Atomic name-only collection edits; the saved expression and creation date are retained.
+//! Atomic revision-bound definition edits and legacy name-only updates.
 use super::*;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,8 +14,16 @@ struct Content {
     references: Vec<String>,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Definition {
+    name: String,
+    revision: String,
+    expression: Option<String>,
+}
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum Edit {
+    Definition(Definition),
     Rename(Rename),
     Content(Content),
 }
@@ -35,6 +43,50 @@ pub(super) async fn rename(
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         locked_update(&data_dir, &state, &owner, |catalog, data| {
+            if let Edit::Definition(edit) = &edit {
+                validate_collection_name(&edit.name)?;
+                let held = query.find(data, &owner.id).cloned().ok_or_else(|| {
+                    error(
+                        StatusCode::NOT_FOUND,
+                        "collection_not_found",
+                        "Collection is unavailable.",
+                    )
+                })?;
+                if held.revision() != edit.revision {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "collection_changed",
+                        "The collection changed; refresh before editing.",
+                    ));
+                }
+                let expression = edit
+                    .expression
+                    .as_deref()
+                    .map(|next| aede_core::collections::replace_smart_rule(&held.expression, next))
+                    .transpose()
+                    .map_err(invalid_query)?;
+                if data
+                    .collection(&owner.id, &edit.name)
+                    .is_some_and(|other| other.id != held.id)
+                {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "collection_exists",
+                        "A collection already has this name.",
+                    ));
+                }
+                let row = data
+                    .collections
+                    .iter_mut()
+                    .find(|row| row.owner == owner.id && row.id == held.id)
+                    .ok_or_else(unavailable)?;
+                row.name = edit.name.trim().to_owned();
+                if let Some(expression) = expression {
+                    row.expression = expression;
+                }
+                row.updated_at = clock::now_seconds();
+                return Ok(Json(collection_view(row)?));
+            }
             if let Edit::Content(edit) = &edit {
                 let held = query.find(data, &owner.id).cloned().ok_or_else(|| {
                     error(

@@ -107,3 +107,127 @@ fn manual_collections_are_atomic_private_editable_and_reversible() {
     assert_eq!(http(address, "GET", &invalid, Some(&alice), "").0, 400);
     server.abort();
 }
+
+#[test]
+fn frozen_creation_and_rule_edits_are_atomic_revision_bound_and_reversible() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let total = fixture
+        .0
+        .catalog
+        .blocking_read()
+        .as_ref()
+        .unwrap()
+        .tracks
+        .len();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let auditor = login(address, "auditor");
+    let (status, frozen, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=Snapshot",
+        Some(&alice),
+        r#"{"expression":"played:>=0","freeze":true,"create_only":true}"#,
+    );
+    assert_eq!(status, 200, "{frozen}");
+    assert_eq!(frozen["kind"], "manual");
+    assert_eq!(frozen["member_count"], total);
+    assert_eq!(frozen["can_restore_rule"], true);
+    let id = frozen["id"].as_str().unwrap();
+    let path = format!("/api/me/v1/collection?id={id}");
+    let invalid =
+        json!({"name":"Wrong","revision":frozen["revision"],"expression":"genre:Jazz"}).to_string();
+    assert_eq!(http(address, "PATCH", &path, Some(&alice), &invalid).0, 400);
+    assert_eq!(
+        http(address, "GET", &path, Some(&alice), "").1["name"],
+        "Snapshot"
+    );
+    let restore = json!({"action":"automatic","revision":frozen["revision"]}).to_string();
+    let (_, smart, _) = http(address, "PATCH", &path, Some(&alice), &restore);
+    let edit =
+        json!({"name":"Changed","revision":smart["revision"],"expression":"loved"}).to_string();
+    assert_eq!(http(address, "PATCH", &path, Some(&bob), &edit).0, 404);
+    assert_eq!(http(address, "PATCH", &path, Some(&auditor), &edit).0, 403);
+    let (status, changed, _) = http(address, "PATCH", &path, Some(&alice), &edit);
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!(changed["id"], id);
+    assert_eq!(changed["expression"], "loved");
+    assert_eq!(changed["name"], "Changed");
+    assert_eq!(changed["created_at"], frozen["created_at"]);
+    assert_eq!(http(address, "PATCH", &path, Some(&alice), &edit).0, 409);
+    let invalid =
+        json!({"name":"Lost","revision":changed["revision"],"expression":"title:"}).to_string();
+    assert_eq!(http(address, "PATCH", &path, Some(&alice), &invalid).0, 400);
+    assert_eq!(
+        http(address, "GET", &path, Some(&alice), "").1["name"],
+        "Changed"
+    );
+    let (_, other, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=Taken",
+        Some(&alice),
+        r#"{"expression":"loved","create_only":true}"#,
+    );
+    assert!(other["id"].is_string());
+    let collision =
+        json!({"name":"Taken","revision":changed["revision"],"expression":"played:>=0"})
+            .to_string();
+    assert_eq!(
+        http(address, "PATCH", &path, Some(&alice), &collision).0,
+        409
+    );
+    assert_eq!(
+        http(address, "GET", &path, Some(&alice), "").1["expression"],
+        "loved"
+    );
+    let freeze = json!({"action":"freeze","revision":changed["revision"]}).to_string();
+    let (status, refrozen, _) = http(address, "PATCH", &path, Some(&alice), &freeze);
+    assert_eq!(status, 200, "{refrozen}");
+    let rename = json!({"name":"Manual renamed","revision":refrozen["revision"]}).to_string();
+    let (status, renamed, _) = http(address, "PATCH", &path, Some(&alice), &rename);
+    assert_eq!(status, 200, "{renamed}");
+    assert_eq!(renamed["kind"], "manual");
+    assert_eq!(renamed["member_count"], refrozen["member_count"]);
+    let stale = json!({"action":"automatic","revision":refrozen["revision"]}).to_string();
+    assert_eq!(http(address, "PATCH", &path, Some(&alice), &stale).0, 409);
+    let restore = json!({"action":"automatic","revision":renamed["revision"]}).to_string();
+    let (status, final_rule, _) = http(address, "PATCH", &path, Some(&alice), &restore);
+    assert_eq!(status, 200, "{final_rule}");
+    assert_eq!(final_rule["expression"], "loved");
+    assert_eq!(final_rule["name"], "Manual renamed");
+    assert_eq!(final_rule["id"], id);
+    let (_, empty, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=EmptySnapshot",
+        Some(&alice),
+        r#"{"expression":"title:=NoSuchTrack","freeze":true,"create_only":true}"#,
+    );
+    assert_eq!(empty["member_count"], 0);
+    assert_eq!(
+        http(
+            address,
+            "PUT",
+            "/api/me/v1/collection?name=Invalid",
+            Some(&alice),
+            r#"{"expression":"title:","freeze":true,"create_only":true}"#
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        http(
+            address,
+            "GET",
+            "/api/me/v1/collection?name=Invalid",
+            Some(&alice),
+            ""
+        )
+        .0,
+        404
+    );
+    server.abort();
+}

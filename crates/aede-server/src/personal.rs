@@ -326,6 +326,8 @@ impl PlayRequest {
 #[serde(deny_unknown_fields)]
 struct CollectionRequest {
     #[serde(default)]
+    freeze: bool,
+    #[serde(default)]
     expression: String,
     kind: Option<String>,
     #[serde(default)]
@@ -875,23 +877,14 @@ async fn save_collection(
     }
     let input: CollectionRequest = json_body(request).await?;
     let expression = match input.kind.as_deref().unwrap_or("smart") {
-        "manual" if input.expression.is_empty() => {
+        "manual" if input.expression.is_empty() && !input.freeze => {
             aede_core::collections::ManualCollection::default()
                 .encode()
                 .map_err(invalid_query)?
         }
-        "smart"
-            if !input.expression.trim().is_empty()
-                && input.expression.len() <= 8192
-                && !input.expression.starts_with(aede_core::collections::PREFIX) =>
-        {
-            aede_core::query::parse(&input.expression).map_err(|failure| {
-                error(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_parameters",
-                    failure.to_string(),
-                )
-            })?;
+        "smart" => {
+            aede_core::collections::validate_smart_rule(&input.expression)
+                .map_err(|failure| error(StatusCode::BAD_REQUEST, "invalid_parameters", failure))?;
             input.expression
         }
         _ => {
@@ -905,7 +898,7 @@ async fn save_collection(
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         let now = clock::now_seconds();
-        locked_update(&data_dir, &state, &owner, |_, data| {
+        locked_update(&data_dir, &state, &owner, |catalog, data| {
             if input.create_only && data.collection(&owner.id, &query.name).is_some() {
                 return Err(error(
                     StatusCode::CONFLICT,
@@ -913,6 +906,16 @@ async fn save_collection(
                     "a collection already has this name",
                 ));
             }
+            let expression = if input.freeze {
+                let sources = inspection::held_sources(&data_dir)?;
+                let context =
+                    aede_core::query::Context::new(catalog, data, &owner.id).with_sources(&sources);
+                aede_core::collections::ManualCollection::freeze(&expression, &context)
+                    .and_then(|m| m.encode())
+                    .map_err(invalid_query)?
+            } else {
+                expression
+            };
             data.save_collection(&owner.id, &query.name, &expression, now)
                 .map_err(|_| unavailable())?;
             data.collection(&owner.id, &query.name)
