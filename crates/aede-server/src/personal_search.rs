@@ -3,7 +3,9 @@ use super::*;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Parameters {
-    expression: String,
+    expression: Option<String>,
+    collection_id: Option<String>,
+    revision: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
 }
@@ -18,15 +20,27 @@ async fn search(
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
     let input = parsed_query(input)?;
-    if input.expression.len() > 8192 {
-        return Err(invalid_query("search exceeds 8192 bytes"));
-    }
+    let parsed = match (&input.expression, &input.collection_id, &input.revision) {
+        (Some(expression), None, None) if expression.len() <= 8192 => {
+            Some(aede_core::query::parse(expression).map_err(|e| invalid_query(e.to_string()))?)
+        }
+        (None, Some(id), Some(revision))
+            if user::valid_collection_id(id)
+                && revision.len() == 32
+                && revision.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            None
+        }
+        _ => {
+            return Err(invalid_query(
+                "Choose an expression or a collection identity with its revision.",
+            ));
+        }
+    };
     let (offset, limit) = page_bounds(
         input.offset.map(|v| v.to_string()).as_deref(),
         input.limit.map(|v| v.to_string()).as_deref(),
     )?;
-    let parsed =
-        aede_core::query::parse(&input.expression).map_err(|e| invalid_query(e.to_string()))?;
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         let (_guard, catalog, data) = locked_personal(&state)?;
@@ -34,6 +48,28 @@ async fn search(
         let sources = inspection::held_sources(&data_dir)?;
         let context =
             aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
+        let parsed = match parsed {
+            Some(parsed) => parsed,
+            None => {
+                let id = input.collection_id.as_deref().ok_or_else(unavailable)?;
+                let saved = data.collection_by_id(&owner.id, id).ok_or_else(|| {
+                    error(
+                        StatusCode::NOT_FOUND,
+                        "collection_not_found",
+                        "Collection is unavailable.",
+                    )
+                })?;
+                if Some(saved.revision().as_str()) != input.revision.as_deref() {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "collection_changed",
+                        "The collection changed; restart its selection.",
+                    ));
+                }
+                aede_core::query::parse(&saved.expression)
+                    .map_err(|e| invalid_query(e.to_string()))?
+            }
+        };
         let rows = aede_core::query::run(&parsed, &context);
         owner.admit(
             &state,

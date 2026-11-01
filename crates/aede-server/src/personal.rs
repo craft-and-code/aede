@@ -19,6 +19,8 @@ use super::*;
 mod achievements;
 #[path = "personal_collection_duration.rs"]
 mod collection_duration;
+#[path = "personal_collection_members.rs"]
+mod collection_members;
 #[path = "personal_collections.rs"]
 mod collection_updates;
 #[path = "personal_listening.rs"]
@@ -78,6 +80,10 @@ pub(super) fn account_routes() -> Router<ApiState> {
         )
         .route("/api/me/v1/collections", get(collections))
         .route("/api/me/v1/collection/albums", get(collection_albums))
+        .route(
+            "/api/me/v1/collection/members",
+            get(collection_members::read),
+        )
         .route("/api/me/v1/annotations", get(annotations))
         .merge(search::routes())
         .merge(achievements::routes())
@@ -319,7 +325,9 @@ impl PlayRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CollectionRequest {
+    #[serde(default)]
     expression: String,
+    kind: Option<String>,
     #[serde(default)]
     create_only: bool,
 }
@@ -775,6 +783,11 @@ async fn reset_history(
 
 #[derive(Serialize)]
 struct CollectionView {
+    kind: &'static str,
+    revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member_count: Option<usize>,
+    can_restore_rule: bool,
     id: String,
     name: String,
     expression: String,
@@ -784,15 +797,30 @@ struct CollectionView {
     duration_ms: Option<u64>,
 }
 
-fn collection_view(collection: &user::Collection) -> CollectionView {
-    CollectionView {
+fn collection_view(collection: &user::Collection) -> Result<CollectionView, ApiError> {
+    let manual = collection
+        .expression
+        .starts_with(aede_core::collections::PREFIX)
+        .then(|| aede_core::collections::ManualCollection::decode(&collection.expression))
+        .transpose()
+        .map_err(|_| unavailable())?;
+    Ok(CollectionView {
+        kind: if manual.is_some() { "manual" } else { "smart" },
+        revision: collection.revision(),
+        member_count: manual.as_ref().map(|m| m.tracks.len()),
+        can_restore_rule: manual.as_ref().is_some_and(|m| m.rule.is_some()),
         id: collection.id.clone(),
         name: collection.name.clone(),
-        expression: collection.expression.clone(),
+        // Clients never parse the private definition or accidentally replay the retained rule.
+        expression: if manual.is_some() {
+            String::new()
+        } else {
+            collection.expression.clone()
+        },
         created_at: collection.created_at,
         updated_at: collection.updated_at,
         duration_ms: None,
-    }
+    })
 }
 
 async fn collection(
@@ -810,6 +838,7 @@ async fn collection(
         let prepared = query
             .find(&data, &owner.id)
             .map(collection_view)
+            .transpose()?
             .map(Json)
             .ok_or_else(|| {
                 error(
@@ -845,20 +874,34 @@ async fn save_collection(
         ));
     }
     let input: CollectionRequest = json_body(request).await?;
-    if input.expression.trim().is_empty() || input.expression.len() > 8192 {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "invalid_parameters",
-            "expression must contain 1 to 8192 bytes",
-        ));
-    }
-    aede_core::query::parse(&input.expression).map_err(|failure| {
-        error(
-            StatusCode::BAD_REQUEST,
-            "invalid_parameters",
-            failure.to_string(),
-        )
-    })?;
+    let expression = match input.kind.as_deref().unwrap_or("smart") {
+        "manual" if input.expression.is_empty() => {
+            aede_core::collections::ManualCollection::default()
+                .encode()
+                .map_err(invalid_query)?
+        }
+        "smart"
+            if !input.expression.trim().is_empty()
+                && input.expression.len() <= 8192
+                && !input.expression.starts_with(aede_core::collections::PREFIX) =>
+        {
+            aede_core::query::parse(&input.expression).map_err(|failure| {
+                error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_parameters",
+                    failure.to_string(),
+                )
+            })?;
+            input.expression
+        }
+        _ => {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "invalid_parameters",
+                "Choose an intelligent rule or an empty manual collection.",
+            ));
+        }
+    };
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         let now = clock::now_seconds();
@@ -870,10 +913,11 @@ async fn save_collection(
                     "a collection already has this name",
                 ));
             }
-            data.save_collection(&owner.id, &query.name, &input.expression, now)
+            data.save_collection(&owner.id, &query.name, &expression, now)
                 .map_err(|_| unavailable())?;
             data.collection(&owner.id, &query.name)
                 .map(collection_view)
+                .transpose()?
                 .ok_or_else(|| {
                     error(
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1001,7 +1045,7 @@ async fn collections(
             .iter()
             .filter(|collection| collection.owner == owner.id)
             .map(collection_view)
-            .collect();
+            .collect::<Result<_, _>>()?;
         items.sort_by(|left, right| {
             text::normalize(&left.name)
                 .cmp(&text::normalize(&right.name))
@@ -1016,10 +1060,13 @@ async fn collections(
             .skip(offset)
             .take(limit)
             .map(|mut row| {
-                row.duration_ms = collection_duration::duration(&context, &row.expression);
-                row
+                let definition = data
+                    .collection_by_id(&owner.id, &row.id)
+                    .ok_or_else(unavailable)?;
+                row.duration_ms = collection_duration::duration(&context, &definition.expression);
+                Ok(row)
             })
-            .collect();
+            .collect::<Result<_, ApiError>>()?;
         owner.admit(
             &state,
             Json(CollectionsResponse {
@@ -1124,3 +1171,7 @@ mod tests;
 #[cfg(test)]
 #[path = "personal_isolation_tests.rs"]
 mod isolation_tests;
+
+#[cfg(test)]
+#[path = "personal_manual_tests.rs"]
+mod manual_tests;

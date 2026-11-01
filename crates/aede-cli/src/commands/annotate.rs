@@ -1028,7 +1028,15 @@ pub fn collections(args: &Args) -> Res {
             // fail: the collection is shown, and said to be unreadable.
             Err(_) => "?".to_string(),
         };
-        t.push(vec![saved.name.clone(), count, saved.expression.clone()]);
+        let definition = if saved.expression.starts_with(aede_core::collections::PREFIX) {
+            match aede_core::collections::ManualCollection::decode(&saved.expression) {
+                Ok(manual) => format!("Manual ({} stored tracks)", manual.tracks.len()),
+                Err(_) => "Unreadable manual collection".to_string(),
+            }
+        } else {
+            saved.expression.clone()
+        };
+        t.push(vec![saved.name.clone(), count, definition]);
     }
     print!("{}", t.render());
     Ok(())

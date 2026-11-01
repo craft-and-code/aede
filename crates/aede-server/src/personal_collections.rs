@@ -5,6 +5,20 @@ use super::*;
 struct Rename {
     name: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Content {
+    action: String,
+    revision: String,
+    #[serde(default)]
+    references: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Edit {
+    Rename(Rename),
+    Content(Content),
+}
 pub(super) async fn rename(
     State(state): State<ApiState>,
     input: Result<Query<NameQuery>, QueryRejection>,
@@ -14,11 +28,48 @@ pub(super) async fn rename(
     owner.require_mutation()?;
     let query = parsed_query(input)?;
     query.validate()?;
-    let edit: Rename = json_body(request).await?;
-    validate_collection_name(&edit.name)?;
+    let edit: Edit = json_body(request).await?;
+    if let Edit::Rename(rename) = &edit {
+        validate_collection_name(&rename.name)?;
+    }
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
-        locked_update(&data_dir, &state, &owner, |_, data| {
+        locked_update(&data_dir, &state, &owner, |catalog, data| {
+            if let Edit::Content(edit) = &edit {
+                let held = query.find(data, &owner.id).cloned().ok_or_else(|| {
+                    error(
+                        StatusCode::NOT_FOUND,
+                        "collection_not_found",
+                        "Collection is unavailable.",
+                    )
+                })?;
+                if held.revision() != edit.revision {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "collection_changed",
+                        "The collection changed; refresh before editing.",
+                    ));
+                }
+                let sources = inspection::held_sources(&data_dir)?;
+                let context =
+                    aede_core::query::Context::new(catalog, data, &owner.id).with_sources(&sources);
+                let expression = aede_core::collections::edit_definition(
+                    &held.expression,
+                    &context,
+                    &edit.action,
+                    &edit.references,
+                )
+                .map_err(invalid_query)?;
+                data.save_collection(&owner.id, &held.name, &expression, clock::now_seconds())
+                    .map_err(|_| unavailable())?;
+                return Ok(Json(collection_view(
+                    data.collection_by_id(&owner.id, &held.id)
+                        .ok_or_else(unavailable)?,
+                )?));
+            }
+            let Edit::Rename(edit) = &edit else {
+                return Err(unavailable());
+            };
             let old = query
                 .find(data, &owner.id)
                 .ok_or_else(|| {
@@ -47,7 +98,7 @@ pub(super) async fn rename(
                 .ok_or_else(unavailable)?;
             row.name = edit.name.trim().to_owned();
             row.updated_at = clock::now_seconds();
-            Ok(Json(collection_view(row)))
+            Ok(Json(collection_view(row)?))
         })
     })?
     .await
