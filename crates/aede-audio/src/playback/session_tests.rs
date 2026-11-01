@@ -285,3 +285,81 @@ fn source_channel_empty_submissions_require_an_active_source_visit() {
         assert!(session.finish(1.).unwrap().samples.is_empty());
     }
 }
+
+#[test]
+fn trailing_empty_visits_do_not_change_multichannel_tail_gain() {
+    let run = |empty: bool, rate, protection: bool| {
+        let layout = crate::dsp::ChannelLayout::Mask(0x3f);
+        let mut pre = crate::dsp::multichannel::Profile::identity(layout).unwrap();
+        pre.enabled = true;
+        pre.channels[0].impulse = Some(std::sync::Arc::new(
+            Impulse::new(48000, 1, &[0.5, 0.25, 0.125]).unwrap(),
+        ));
+        let mut profile = PlaybackProfile::neutral();
+        profile.pre_downmix = Some(std::sync::Arc::new(pre));
+        if protection {
+            profile.effects.ceiling_db = Some(-1.);
+            profile.effects.equalizer.enabled = true;
+            profile.effects.equalizer.band_count = 1;
+            profile.effects.equalizer.bands[0] = crate::dsp::equalizer::Band::new(
+                crate::dsp::equalizer::FilterKind::Bell,
+                1000.,
+                6.,
+                1.,
+            )
+            .unwrap();
+        }
+        let mut session = PlaybackSession::new(
+            PcmFormat::with_layout(48000, layout).unwrap(),
+            rate,
+            profile,
+            1.,
+        )
+        .unwrap();
+        let mut source = vec![0.; 257 * 6];
+        source[256 * 6] = 0.4;
+        let mut output = Vec::new();
+        let mut tail = 0;
+        let mut collect = |b: PlaybackBlock<'_>| {
+            tail += b.tail_samples.len() / 2;
+            output.extend_from_slice(b.samples);
+        };
+        session
+            .begin_track(
+                0,
+                SourceGain::Unprocessed {
+                    gain_db: 0.,
+                    peak: Some(0.4),
+                },
+            )
+            .unwrap();
+        collect(session.push_source(&source, 1.).unwrap());
+        collect(session.end_track(1.).unwrap());
+        if empty {
+            session
+                .begin_track(
+                    1,
+                    SourceGain::Unprocessed {
+                        gain_db: -12.,
+                        peak: None,
+                    },
+                )
+                .unwrap();
+            collect(session.end_track(1.).unwrap());
+        }
+        collect(session.finish(1.).unwrap());
+        assert!(session.finish(1.).unwrap().samples.is_empty());
+        (output, tail)
+    };
+    for rate in [48000, 44100] {
+        for protection in [false, true] {
+            let original = run(false, rate, protection);
+            let empty = run(true, rate, protection);
+            assert_eq!(original.1, empty.1);
+            assert!(
+                original.0 == empty.0,
+                "empty visit changed the programme at {rate}, protection={protection}"
+            );
+        }
+    }
+}

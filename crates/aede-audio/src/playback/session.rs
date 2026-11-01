@@ -34,7 +34,8 @@ pub struct PlaybackSession {
     downmix: Option<StereoDownmixer>,
     pre: Option<crate::dsp::multichannel::Stage>,
     pre_source_active: bool,
-    pre_tail_token: Option<usize>,
+    pre_tail: Option<(usize, super::PreparedControls)>,
+    pre_last_controls: Option<super::PreparedControls>,
     scratch: Vec<f32>,
     visits: VecDeque<Visit>,
     finalizing: bool,
@@ -95,7 +96,8 @@ impl PlaybackSession {
             downmix,
             pre,
             pre_source_active: false,
-            pre_tail_token: None,
+            pre_tail: None,
+            pre_last_controls: None,
             scratch: Vec::new(),
             visits: VecDeque::new(),
             finalizing: false,
@@ -188,6 +190,9 @@ impl PlaybackSession {
                     .ok_or("Missing source stage.")?
                     .push(chunk)
                     .map_err(|e| e.to_string())?;
+                if !chunk.is_empty() {
+                    self.pre_last_controls = self.visits.back().map(|v| v.controls);
+                }
                 self.consume_pre(volume)?;
             }
         } else {
@@ -218,7 +223,7 @@ impl PlaybackSession {
             &mut self.post,
             block,
             volume,
-            self.pre_tail_token,
+            self.pre_tail,
             &mut self.tail_remaining,
         )?;
         Ok(())
@@ -296,13 +301,11 @@ impl PlaybackSession {
                 while self.visits.iter().any(|v| v.token == token) {
                     token = token.checked_sub(1).ok_or("No tail token.")?;
                 }
-                self.pre_tail_token = Some(token);
-                let gain = self
-                    .visits
-                    .back()
-                    .ok_or("Missing final source.")?
-                    .controls
-                    .gain_db;
+                let controls = self
+                    .pre_last_controls
+                    .ok_or("Missing final source controls.")?;
+                self.pre_tail = Some((token, controls));
+                let gain = controls.gain_db;
                 self.source
                     .begin_track(token, gain)
                     .map_err(|e| e.to_string())?;
@@ -313,7 +316,7 @@ impl PlaybackSession {
                     &mut self.post,
                     block,
                     volume,
-                    self.pre_tail_token,
+                    self.pre_tail,
                     &mut self.tail_remaining,
                 )?;
             }
@@ -324,7 +327,7 @@ impl PlaybackSession {
             &mut self.post,
             block,
             volume,
-            self.pre_tail_token,
+            self.pre_tail,
             &mut self.tail_remaining,
         )?;
         self.tail_remaining += self.post.finish()?;
@@ -444,11 +447,11 @@ fn submit(
     post: &mut PostProcessor,
     block: SessionBlock<'_>,
     volume: f32,
-    tail_token: Option<usize>,
+    tail_token: Option<(usize, super::PreparedControls)>,
     tail_remaining: &mut usize,
 ) -> Result<(), String> {
     for span in block.spans {
-        let is_tail = Some(span.token) == tail_token;
+        let is_tail = tail_token.is_some_and(|(token, _)| token == span.token);
         let token = if is_tail {
             visits.back().ok_or("Missing tail occurrence.")?.token
         } else {
@@ -470,7 +473,12 @@ fn submit(
             visit.sealed |= span.complete;
         }
         if !span.samples.is_empty() {
-            post.observe_source_controls(Some(visit.controls))?;
+            let controls = if is_tail {
+                tail_token.map(|(_, controls)| controls)
+            } else {
+                Some(visit.controls)
+            };
+            post.observe_source_controls(controls)?;
         }
         for frame in block.samples[span.samples.clone()].as_chunks::<2>().0 {
             post.push([frame[0], frame[1]], volume)?;
