@@ -1,5 +1,7 @@
 # Aède — Current state
 
+Personal track omissions now live in owner-scoped annotations and one shared album-selection policy. Private HTTP playback, CLI album/artist name playback and album-to-private-M3U expansion omit marked tracks while retaining explicit track play, existing lists and owner-neutral catalogue projections. Phémios presents the reversible slashed-circle control. See [annotations](../design/annotations.md#personal-track-omissions-from-albums).
+
 Source-channel editor operations now use the pinned output clock consistently with the rest of the shared DSP profile. A regression covers 7.1 setup, patch and replacement/removal with a different requested display clock. Apps remain unbuilt.
 
 The shared query codec now projects and compiles bounded graphical collection-rule documents without a second client parser. Authenticated `POST /api/me/v1/search/editor` (`query_editor_v1`) is read-only, including for auditors; actual collection updates retain the existing immutable ID, owner and revision-bound PATCH. Boolean grouping, scoped comparisons and complete navigation filters survive editing. See [collections](../design/manual-collections.md) and the [personal API](../server/personal.md#visual-rule-editing). Source checks passed; Apps and embedded engines remain unbuilt.

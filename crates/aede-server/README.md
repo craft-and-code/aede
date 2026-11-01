@@ -37,7 +37,8 @@ Account routes are additive and use the same error envelope as the catalog. The 
 | `/api/admin/v1/accounts/{username}/parental` | GET/PUT local administrator-owned policy; expected owner/revision required |
 | `/api/me/v1/parental` | GET current-owner rules, calendar and listening budgets |
 | `/api/me/v1/parental/lease` | POST owner-bound external radio/podcast reserve/renew/release |
-| `/api/me/v1/annotation` | GET/PUT own annotations by `ref` |
+| `/api/me/v1/annotation` | GET/PUT own annotations by `ref`, including track-only `album_hidden` |
+| `/api/me/v1/presentation/playback` | GET private album/artist/label expansion; optional `track` admits an explicit row within its album |
 | `/api/me/v1/history` | GET/POST/DELETE own history and counts |
 | `/api/me/v1/collection` | GET/PUT/PATCH/DELETE own intelligent or manual collection, with stable ID/revision content edits |
 | `/api/me/v1/collections` | GET own paginated collections |
@@ -224,7 +225,7 @@ Accepted jobs survive client disconnection and wait for the shared writer lock. 
 
 These transitional administrative routes always address `local`, accepting only an administrator session whose owner is `local` or the trusted installation token. Another administrator receives `403 forbidden` here and uses the identical selectors, bodies and response shapes at `/api/me/v1/{annotation,history,collection,collections}` for their own stable owner; their account/job administration is unchanged. Requests cannot choose an owner. Private values remain separate from catalog responses, and `user.json` keeps its existing format. Session checks are repeated under the data lock; personal workers are bounded and shared with inspection (`503 personal_busy` when occupied). The [personal contract](../../docs/server/personal.md#shared-failures-and-recovery) describes per-owner history retention and global storage budgets.
 
-`PUT /annotation?ref=<token>` accepts one or more of the following fields. Omitting a field leaves it unchanged; an explicit `null` removes `rating`, `note`, or all `tags`. `loved` must be a boolean. Rating is 1–5. Notes must contain non-whitespace text. Tags replace the complete set, are sorted in the response, and allow at most 100 unique non-empty entries of 256 bytes. A patch which leaves no favourite, rating, note or tag removes the stored annotation rather than keeping an empty record.
+`PUT /annotation?ref=<token>` accepts one or more of the following fields. Omitting a field leaves it unchanged; an explicit `null` removes `rating`, `note`, or all `tags`. `loved` must be a boolean. Track annotations also accept `album_hidden` as a boolean; null and non-track targets are refused. Rating is 1–5. Notes must contain non-whitespace text. Tags replace the complete set, are sorted in the response, and allow at most 100 unique non-empty entries of 256 bytes. A patch which leaves no favourite, album omission, rating, note or tag removes the stored annotation rather than keeping an empty record.
 
 ```json
 {
@@ -380,3 +381,5 @@ The `collection_identity` capability adds `id` to every collection view. GET/PAT
 `manual_collections_v1` adds explicit core-owned membership, empty manual creation and revision-bound freeze/restore/add/remove. Definitions, original rules and unavailable member references remain in the same protected personal store. See the [manual collection API](../../docs/server/personal.md#manual-collections) for metadata, bounds and exact ID/revision search.
 
 `collection_rule_edit_v1` adds atomic `freeze: true` creation and revision-bound name/rule PATCH. The same writer lock protects snapshot evaluation, validation and publication; no temporary rule or partial rename is saved. Name changes also retire captured revisions. See the [personal API](../../docs/server/personal.md#atomic-frozen-creation-and-rule-editing).
+
+`album_track_visibility` advertises the [private album-selection contract](../../docs/server/personal.md#track-visibility-during-album-playback). Public presentation playback remains owner-neutral; private album expansion omits marked tracks without changing existing playlists or explicit track play.

@@ -700,20 +700,20 @@ fn resolve_selection(
     let (releases, release_match) = catalog.find_releases(raw);
     let (tracks, track_match) = catalog.find_tracks(raw);
     if !artists.is_empty() && artist_match == TitleMatch::Exact {
-        return paths_for_artists(catalog, &artists, raw).map(PlaybackSelection::mixed);
+        return paths_for_artists(catalog, &artists, raw, args).map(PlaybackSelection::mixed);
     }
     if !releases.is_empty() && release_match == TitleMatch::Exact {
-        return paths_for_releases(catalog, releases.iter().map(|r| r.id).collect(), raw)
+        return paths_for_releases(catalog, releases.iter().map(|r| r.id).collect(), raw, args)
             .map(PlaybackSelection::album);
     }
     if !tracks.is_empty() && track_match == TitleMatch::Exact {
         return paths_for_tracks(catalog, &tracks).map(PlaybackSelection::mixed);
     }
     if !artists.is_empty() {
-        return paths_for_artists(catalog, &artists, raw).map(PlaybackSelection::mixed);
+        return paths_for_artists(catalog, &artists, raw, args).map(PlaybackSelection::mixed);
     }
     if !releases.is_empty() {
-        return paths_for_releases(catalog, releases.iter().map(|r| r.id).collect(), raw)
+        return paths_for_releases(catalog, releases.iter().map(|r| r.id).collect(), raw, args)
             .map(PlaybackSelection::album);
     }
     if !tracks.is_empty() {
@@ -866,13 +866,14 @@ fn paths_for_artists(
     catalog: &Catalog,
     artists: &[&aede_core::model::Artist],
     raw: &str,
+    args: Option<&Args>,
 ) -> Result<CatalogPaths, Box<dyn Error>> {
     if artists.len() > 1 {
         return Err(format!("\"{raw}\" matches several artists; use a fuller name").into());
     }
     if let Some(artist) = artists.first() {
         let ids = catalog.releases_as_album_artist(artist.id);
-        return paths_for_releases(catalog, ids, raw);
+        return paths_for_releases(catalog, ids, raw, args);
     }
     Err(format!("no artist matches \"{raw}\"").into())
 }
@@ -902,14 +903,28 @@ fn paths_for_releases(
     catalog: &Catalog,
     ids: Vec<Id>,
     name: &str,
+    args: Option<&Args>,
 ) -> Result<CatalogPaths, Box<dyn Error>> {
+    let data = args
+        .map(|args| super::user_data(args, catalog))
+        .transpose()?;
+    let policy = data
+        .as_ref()
+        .map(|data| user::AlbumSelection::new(data, LOCAL_USER));
     let ids = catalog.playback_release_order(ids);
     let mut paths = CatalogPaths::default();
     for id in ids {
         if let Some(release) = catalog.release(id) {
             for track_id in &release.track_ids {
                 let track = catalog.track(*track_id).ok_or("release track is missing")?;
-                paths.push(catalog, track)?;
+                let reference = EntityRef::of(catalog, EntityKind::Track, track.id)
+                    .ok_or("release track reference is missing")?;
+                if policy
+                    .as_ref()
+                    .is_none_or(|policy| policy.includes(&reference, None))
+                {
+                    paths.push(catalog, track)?;
+                }
             }
         }
     }

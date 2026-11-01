@@ -109,8 +109,17 @@ async fn save(
     spawn_personal(state.inspection_slots.clone(), move || {
         let (_guard, catalog, mut data) = locked_personal(&state)?;
         owner.recheck(&state)?;
-        let (album, tracks) =
+        let (album, mut tracks) =
             selection(&catalog, input.release.as_deref(), input.tracks.as_deref())?;
+        if album.is_some() {
+            let policy = user::AlbumSelection::new(&data, &owner.id);
+            tracks.retain(|track| policy.includes(track, None));
+            if tracks.is_empty() {
+                return Err(invalid_query(
+                    "all album tracks are hidden for this account",
+                ));
+            }
+        }
         let mut answer = save_selection(
             &catalog,
             &mut data,

@@ -773,3 +773,49 @@ fn non_utf8_audio_cannot_alias_a_personal_history_key() {
     assert!(!user::user_path(&root).exists());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn implicit_album_lookup_omits_personal_tracks_but_explicit_title_lookup_keeps_them() {
+    let root = std::env::temp_dir().join(format!("aede_play_hidden_{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let catalog = Catalog {
+        releases: vec![Release {
+            id: 0,
+            title: "Private album".into(),
+            key: "private album".into(),
+            track_ids: vec![0],
+            ..Default::default()
+        }],
+        tracks: vec![Track {
+            id: 0,
+            file_id: 0,
+            title: "Explicit track".into(),
+            release_id: Some(0),
+            ..Default::default()
+        }],
+        files: vec![AudioFile {
+            id: 0,
+            path: "/fictional/one.flac".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let target = user::EntityRef::of(&catalog, aede_core::model::EntityKind::Track, 0).unwrap();
+    let mut data = user::UserData::default();
+    data.entry(user::LOCAL_USER, &target, 1).album_hidden = true;
+    user::save(&data, &user::user_path(&root)).unwrap();
+    let args = Args::parse([
+        "play".into(),
+        "--data".into(),
+        root.to_str().unwrap().into(),
+    ]);
+    assert!(resolve("Private album", Some(&catalog), Some(&args)).is_err());
+    assert_eq!(
+        resolve("Explicit track", Some(&catalog), Some(&args))
+            .unwrap()
+            .paths
+            .len(),
+        1
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

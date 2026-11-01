@@ -38,6 +38,9 @@ mod query_editor;
 #[path = "personal_search.rs"]
 mod search;
 
+#[path = "personal_album_selection.rs"]
+mod album_selection;
+
 const MAX_BODY: usize = 16 * 1024;
 const MAX_TAGS: usize = 100;
 const MAX_TAG_BYTES: usize = 256;
@@ -87,6 +90,10 @@ pub(super) fn account_routes() -> Router<ApiState> {
             get(collection_members::read),
         )
         .route("/api/me/v1/annotations", get(annotations))
+        .route(
+            "/api/me/v1/presentation/playback",
+            get(album_selection::read),
+        )
         .merge(search::routes())
         .route(
             "/api/me/v1/search/editor",
@@ -238,6 +245,8 @@ struct AnnotationPatch {
     #[serde(default)]
     loved: Field<bool>,
     #[serde(default)]
+    album_hidden: Field<bool>,
+    #[serde(default)]
     rating: Field<u8>,
     #[serde(default)]
     note: Field<String>,
@@ -251,6 +260,7 @@ impl AnnotationPatch {
             self,
             Self {
                 loved: Field::Missing,
+                album_hidden: Field::Missing,
                 rating: Field::Missing,
                 note: Field::Missing,
                 tags: Field::Missing,
@@ -261,6 +271,9 @@ impl AnnotationPatch {
                 "invalid_parameters",
                 "provide at least one annotation field",
             ));
+        }
+        if matches!(self.album_hidden, Field::Value(None)) {
+            return Err(invalid_query("album_hidden must be true or false"));
         }
         if matches!(self.loved, Field::Value(None)) {
             return Err(error(
@@ -519,6 +532,8 @@ fn locked_update<T>(
 struct AnnotationView {
     reference: String,
     loved: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    album_hidden: bool,
     rating: Option<u8>,
     note: Option<String>,
     tags: Vec<String>,
@@ -536,6 +551,7 @@ fn annotation_view(annotation: &Annotation) -> AnnotationView {
     AnnotationView {
         reference: annotation.target.to_token(),
         loved: annotation.loved,
+        album_hidden: annotation.album_hidden,
         rating: annotation.rating,
         note: annotation.note.clone(),
         tags: annotation.tags.iter().cloned().collect(),
@@ -589,7 +605,14 @@ async fn update_annotation(
         let now = clock::now_seconds();
         let saved = locked_update(&data_dir, &state, &owner, |catalog, data| {
             let reference = canonical_target(catalog, &reference)?;
+            if !matches!(patch.album_hidden, Field::Missing) && reference.kind != EntityKind::Track
+            {
+                return Err(invalid_query("album_hidden applies only to tracks"));
+            }
             let entry = data.entry(&owner.id, &reference, now);
+            if let Field::Value(Some(hidden)) = patch.album_hidden {
+                entry.album_hidden = hidden;
+            }
             if let Field::Value(Some(loved)) = patch.loved {
                 entry.loved = loved;
             }

@@ -99,6 +99,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "advanced_search",
         "private_achievements",
         "album_listening",
+        "album_track_visibility",
         "queue_m3u",
         "grouped_m3u_exports",
         "library_m3u_files",
