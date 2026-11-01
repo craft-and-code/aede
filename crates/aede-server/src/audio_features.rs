@@ -97,6 +97,8 @@ fn sources(state: &ApiState) -> Result<(u64, Vec<SelectedSource>), String> {
                         )
                     })?;
                 Ok(playback_api::TrackSource {
+                    album: None,
+                    album_dsp: None,
                     image_member: None,
                     sacd: None,
                     reference: EntityRef::new(EntityKind::Track, file.path.clone()),

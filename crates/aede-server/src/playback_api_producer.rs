@@ -34,6 +34,7 @@ struct Output<'a> {
     interactive: bool,
     first_position_ms: u64,
     client_dsp: bool,
+    album_client: bool,
     assume_alac_layout: bool,
     dsd_pcm_rate: u32,
     pcm_peak: Option<f32>,
@@ -59,6 +60,9 @@ impl Output<'_> {
             self.sender,
             self.cancelled,
             ProducerEvent::Format(FormatFrame {
+                album_dsp: (self.album_client && self.client_dsp)
+                    .then(|| source.album_dsp.as_ref().map(|p| p.document()))
+                    .flatten(),
                 channel_mask: (format.channels() > 2)
                     .then(|| format.layout().mask())
                     .flatten(),
@@ -241,7 +245,22 @@ fn prepare_track(
             validate_source(source).map_err(ProducerStop::Failed)?;
         }
     }
-    let gain = output_gain_at_target(gain, settings.tone, settings.target_lufs)?;
+    let normalization_available = gain.is_some();
+    let gain = aede_core::playback::gain_plan::with_album_profile(
+        gain,
+        if settings.album_client {
+            None
+        } else {
+            source.album_dsp.as_deref()
+        },
+    );
+    // An intentional album offset is not evidence for a loudness target adjustment.
+    let target = if normalization_available {
+        settings.target_lufs
+    } else {
+        aede_audio::playback::TARGET_LUFS
+    };
+    let gain = output_gain_at_target(gain, settings.tone, target)?;
     Ok((track, gain))
 }
 
@@ -310,6 +329,7 @@ fn produce(
         interactive: settings.interactive,
         first_position_ms: 0,
         client_dsp: settings.client_dsp,
+        album_client: settings.album_client,
         assume_alac_layout: settings.assume_alac_layout,
         dsd_pcm_rate: settings.dsd_pcm_rate,
         pcm_peak: None,
@@ -425,6 +445,20 @@ fn produce(
             output.format(format, index, settings.queue)?;
             output_format = Some(format);
         }
+        let album_filter = if settings.album_client {
+            None
+        } else {
+            source
+                .album_dsp
+                .as_ref()
+                .map(|album| album.for_bus(track.source_format().layout(), track.format().layout()))
+                .transpose()
+                .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
+                .flatten()
+        };
+        session
+            .set_source_filter(album_filter)
+            .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
         session
             .begin_track(index, gain)
             .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;

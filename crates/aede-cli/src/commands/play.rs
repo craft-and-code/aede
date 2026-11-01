@@ -143,6 +143,16 @@ pub fn play(args: &Args) -> Res {
     {
         return Err("data-image members currently require ordinary native PCM playback".into());
     }
+    let album_dsp = if policy == PlaybackPolicy::Dsp {
+        if let Some(catalog) = &catalog {
+            let data = super::user_data(args, catalog)?;
+            user::AlbumDspBindings::new(&data, LOCAL_USER).track_sources(catalog)
+        } else {
+            Default::default()
+        }
+    } else {
+        Default::default()
+    };
     let normalization_mode = selection.normalization_mode(requested_normalization);
     let paths = selection.paths;
     let mut order = PlaybackOrder::new_sources(
@@ -204,6 +214,7 @@ pub fn play(args: &Args) -> Res {
             output,
             &history_send,
             session::SelectionSettings {
+                album_dsp,
                 profile,
                 normalization_mode,
                 tone,

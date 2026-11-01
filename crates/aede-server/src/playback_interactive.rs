@@ -289,6 +289,7 @@ async fn initial_state(
             current_occurrence: Some(1),
             position_ms: 0,
             settings: PlaybackSettings {
+                album_dsp: start.album_dsp != AlbumDelivery::Off,
                 dsd_pcm_rate: start.dsd_pcm_rate,
                 assume_alac_layout: start.assume_alac_layout,
                 normalize: start.normalize,
@@ -582,6 +583,13 @@ pub(super) async fn run(
     let mut final_worker = None;
     let mut completed = false;
     let mut actions = 0;
+    if start.resume {
+        start.album_dsp = if snapshot.settings.album_dsp {
+            AlbumDelivery::Server
+        } else {
+            AlbumDelivery::Off
+        };
+    }
     let mut seek_backup: Option<(PlaybackState, Option<u64>)> = None;
     while failure.is_none() {
         let Some(index) = selected_index(&snapshot) else {
@@ -590,13 +598,14 @@ pub(super) async fn run(
         };
         let entries = snapshot.entries[index..].to_vec();
         let references: Vec<_> = entries.iter().map(|entry| entry.track.clone()).collect();
-        let (sources, catalog) = match current_sources(&state, &references).await {
-            Ok(value) => value,
-            Err(error) => {
-                failure = Some(error);
-                break;
-            }
-        };
+        let (sources, catalog) =
+            match album_profiles::sources(&state, &references, &captured, &start).await {
+                Ok(value) => value,
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            };
         if !sources_match(&entries, &sources) {
             failure = Some(StreamFailure::SOURCE_CHANGED);
             break;
@@ -618,6 +627,7 @@ pub(super) async fn run(
             }
         };
         let mut settings = settings(catalog, state.data_dir.clone(), &start);
+        album_profiles::configure(&mut settings, &sources);
         settings.transport_epoch = number;
         settings.first_position_ms = snapshot.position_ms;
         settings.first_position_samples = position_samples;
@@ -739,7 +749,10 @@ pub(super) async fn run(
                     }
                 }
                 Control::Edit { revision, items } => {
-                    if start.client_dsp || start.integer_pcm {
+                    if start.client_dsp
+                        || start.album_dsp == AlbumDelivery::Client
+                        || start.integer_pcm
+                    {
                         failure = Some(StreamFailure::INVALID_CONTROL);
                         break;
                     }

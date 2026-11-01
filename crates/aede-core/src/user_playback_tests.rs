@@ -33,6 +33,7 @@ fn state(owner: &str, profile: &str) -> PlaybackState {
         settings: PlaybackSettings {
             dsd_pcm_rate: 88200,
             assume_alac_layout: false,
+            album_dsp: true,
             normalize: Mode::Album,
             sample_rate: Some(48_000),
             bass_db: 1.5,
@@ -468,5 +469,40 @@ fn saved_pcm_queues_round_trip_every_high_rate_admitted_by_the_server() {
             .expect("server-admitted PCM clock persists");
         let loaded = crate::user::from_json(&crate::user::to_json(&data)).unwrap();
         assert_eq!(loaded.playback_states, vec![checkpoint]);
+    }
+}
+
+#[test]
+fn album_correction_intent_defaults_off_and_rejects_malformed_checkpoint_values() {
+    let mut data = UserData::default();
+    data.set_playback_state(state("owner-one", "desktop"))
+        .unwrap();
+    let value = crate::user::to_json(&data);
+    assert!(
+        crate::user::from_json(&value).unwrap().playback_states[0]
+            .settings
+            .album_dsp
+    );
+    let row = to_json(&data.playback_states[0]);
+    let mut legacy = row.clone();
+    let Json::Obj(mut settings) = legacy.get("settings").unwrap().clone() else {
+        panic!("settings object");
+    };
+    settings.remove("album_dsp");
+    legacy.set("settings", Json::Obj(settings));
+    let mut document = value.clone();
+    document.set("playback_states", Json::Arr(vec![legacy]));
+    assert!(
+        !crate::user::from_json(&document).unwrap().playback_states[0]
+            .settings
+            .album_dsp
+    );
+    for invalid in [Json::Null, "true".into(), 1u64.into()] {
+        let mut malformed = row.clone();
+        let mut settings = malformed.get("settings").unwrap().clone();
+        settings.set("album_dsp", invalid);
+        malformed.set("settings", settings);
+        document.set("playback_states", Json::Arr(vec![malformed]));
+        assert!(crate::user::from_json(&document).is_err());
     }
 }

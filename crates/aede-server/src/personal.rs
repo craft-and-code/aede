@@ -247,6 +247,10 @@ struct AnnotationPatch {
     #[serde(default)]
     album_hidden: Field<bool>,
     #[serde(default)]
+    album_dsp: Field<String>,
+    #[serde(default)]
+    expected_album_dsp: Field<String>,
+    #[serde(default)]
     rating: Field<u8>,
     #[serde(default)]
     note: Field<String>,
@@ -261,6 +265,8 @@ impl AnnotationPatch {
             Self {
                 loved: Field::Missing,
                 album_hidden: Field::Missing,
+                album_dsp: Field::Missing,
+                expected_album_dsp: Field::Missing,
                 rating: Field::Missing,
                 note: Field::Missing,
                 tags: Field::Missing,
@@ -271,6 +277,21 @@ impl AnnotationPatch {
                 "invalid_parameters",
                 "provide at least one annotation field",
             ));
+        }
+        if matches!(self.album_dsp, Field::Missing)
+            != matches!(self.expected_album_dsp, Field::Missing)
+        {
+            return Err(invalid_query(
+                "album_dsp and expected_album_dsp must be supplied together",
+            ));
+        }
+        if let Field::Value(Some(document)) = &self.album_dsp {
+            user::AlbumProfile::parse(document).map_err(invalid_query)?;
+        }
+        if let Field::Value(Some(revision)) = &self.expected_album_dsp
+            && (revision.len() != 32 || !revision.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(invalid_query("invalid album DSP revision"));
         }
         if matches!(self.album_hidden, Field::Value(None)) {
             return Err(invalid_query("album_hidden must be true or false"));
@@ -534,6 +555,10 @@ struct AnnotationView {
     loved: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     album_hidden: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    album_dsp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    album_dsp_revision: Option<String>,
     rating: Option<u8>,
     note: Option<String>,
     tags: Vec<String>,
@@ -552,6 +577,8 @@ fn annotation_view(annotation: &Annotation) -> AnnotationView {
         reference: annotation.target.to_token(),
         loved: annotation.loved,
         album_hidden: annotation.album_hidden,
+        album_dsp: annotation.album_dsp.as_ref().map(|p| p.document()),
+        album_dsp_revision: user::album_dsp_revision(annotation.album_dsp.as_deref()),
         rating: annotation.rating,
         note: annotation.note.clone(),
         tags: annotation.tags.iter().cloned().collect(),
@@ -609,7 +636,33 @@ async fn update_annotation(
             {
                 return Err(invalid_query("album_hidden applies only to tracks"));
             }
+            if let Field::Value(expected) = &patch.expected_album_dsp {
+                if reference.kind != EntityKind::Release {
+                    return Err(invalid_query("album DSP applies only to releases"));
+                }
+                let actual = user::album_dsp_revision(
+                    data.find(&owner.id, &reference)
+                        .and_then(|a| a.album_dsp.as_deref()),
+                );
+                if &actual != expected {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "annotation_changed",
+                        "album DSP changed; reload before saving",
+                    ));
+                }
+            }
+            let album_dsp = match &patch.album_dsp {
+                Field::Value(Some(text)) => Some(Some(Arc::new(
+                    user::AlbumProfile::parse(text).map_err(invalid_query)?,
+                ))),
+                Field::Value(None) => Some(None),
+                Field::Missing => None,
+            };
             let entry = data.entry(&owner.id, &reference, now);
+            if let Some(album_dsp) = album_dsp {
+                entry.album_dsp = album_dsp;
+            }
             if let Field::Value(Some(hidden)) = patch.album_hidden {
                 entry.album_hidden = hidden;
             }
@@ -1207,3 +1260,7 @@ mod isolation_tests;
 #[cfg(test)]
 #[path = "personal_manual_tests.rs"]
 mod manual_tests;
+
+#[cfg(test)]
+#[path = "personal_album_dsp_tests.rs"]
+mod album_dsp_tests;

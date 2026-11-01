@@ -28,6 +28,23 @@ pub struct GainPlan {
     pub peak_label: &'static str,
 }
 
+/// Add the private album's intentional offset without changing any measured evidence.
+pub fn with_album_profile(
+    plan: Option<GainPlan>,
+    album: Option<&aede_audio::playback::AlbumProfile>,
+) -> Option<GainPlan> {
+    album.map_or(plan, |album| {
+        let mut plan = plan.unwrap_or(GainPlan {
+            gain_db: 0.,
+            source_peak: None,
+            label: "album DSP",
+            peak_label: "assumed full-scale peak",
+        });
+        plan.gain_db += album.preamp_db();
+        Some(plan)
+    })
+}
+
 fn metadata_plan(selection: normalization::Selection) -> GainPlan {
     let (label, peak_label) = match selection.source {
         Source::ReplayGainTrack => ("ReplayGain track", "ReplayGain peak"),

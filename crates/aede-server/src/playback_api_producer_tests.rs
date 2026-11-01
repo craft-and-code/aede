@@ -27,6 +27,7 @@ async fn producer_events_with_channels(
         .collect();
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
+        album_client: false,
         pre_downmix: pre.clone(),
         native_channels: false,
         integer_pcm: false,

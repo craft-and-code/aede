@@ -689,6 +689,8 @@ fn prepare_output_with<O: SessionOutput>(
 }
 
 pub(super) struct SelectionSettings<'a> {
+    pub(super) album_dsp:
+        std::collections::BTreeMap<String, std::sync::Arc<aede_audio::playback::AlbumProfile>>,
     pub(super) profile: Option<aede_audio::playback::PlaybackProfile>,
     pub(super) normalization_mode: NormalizationMode,
     pub(super) tone: ToneControls,
@@ -726,6 +728,7 @@ fn play_selection_with<O: SessionOutput>(
     settings: SelectionSettings<'_>,
 ) -> Res {
     let SelectionSettings {
+        album_dsp,
         profile,
         normalization_mode,
         tone,
@@ -842,11 +845,29 @@ fn play_selection_with<O: SessionOutput>(
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 let prepared = (|| -> Result<_, Box<dyn Error>> {
+                    let source_key = aede_core::model::Track {
+                        sacd: normalization.source_selection(index),
+                        image_member: normalization
+                            .source_member(index)
+                            .map(|entry| entry.path.clone()),
+                        ..Default::default()
+                    }
+                    .source_key(path.to_str().ok_or("invalid source path")?);
+                    let album = if exact {
+                        None
+                    } else {
+                        album_dsp.get(&source_key)
+                    };
                     let gain = if exact {
                         None
                     } else {
                         normalization.prepare(index)?
                     };
+                    let normalization_available = gain.is_some();
+                    let gain = aede_core::playback::gain_plan::with_album_profile(
+                        gain,
+                        album.map(AsRef::as_ref),
+                    );
                     let mut track = SourceTrack::open_catalogue(
                         path,
                         exact,
@@ -855,6 +876,9 @@ fn play_selection_with<O: SessionOutput>(
                         normalization.decode_options(),
                         normalization.dsd_rate(),
                     )?;
+                    if let Some(album) = album {
+                        album.validate_source(track.source_format())?;
+                    }
                     if !exact
                         && profile.as_ref().is_some_and(|p| {
                             track.source_format().channels() > 2
@@ -863,9 +887,9 @@ fn play_selection_with<O: SessionOutput>(
                     {
                         track.retain_source_channels()?;
                     }
-                    Ok((gain, track))
+                    Ok((gain, track, normalization_available))
                 })();
-                let (selected_gain, mut track) = match prepared {
+                let (selected_gain, mut track, normalization_available) = match prepared {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         // Preserve a preceding natural source's filter tail even
@@ -1111,16 +1135,36 @@ fn play_selection_with<O: SessionOutput>(
                 initial_seek_pending = false;
                 order.activated();
                 order.describe_transition(&labels);
+                let source_key = aede_core::model::Track {
+                    sacd: normalization.source_selection(index),
+                    image_member: normalization
+                        .source_member(index)
+                        .map(|entry| entry.path.clone()),
+                    ..Default::default()
+                }
+                .source_key(path.to_str().ok_or("invalid source path")?);
+                let album_filter = album_dsp
+                    .get(&source_key)
+                    .map(|album| album.for_bus(track.source_format().layout(), format.layout()))
+                    .transpose()?
+                    .flatten();
                 let session = processing
                     .as_mut()
                     .ok_or("PCM processing session is missing")?;
-                if profile.is_some() {
-                    session.begin_profile(
+                if let Some(profile) = &profile {
+                    session.begin_profile_filtered(
                         token,
                         selected_gain.map(|gain| gain.gain_db),
                         selected_gain.and_then(|gain| gain.source_peak),
+                        album_filter,
+                        if normalization_available {
+                            f64::from(aede_audio::playback::TARGET_LUFS)
+                        } else {
+                            f64::from(profile.render.target_lufs)
+                        },
                     )?;
                 } else {
+                    session.source_filter(album_filter)?;
                     session.begin_track(token, gain_db)?;
                 }
                 let mut source_frames = 0u64;

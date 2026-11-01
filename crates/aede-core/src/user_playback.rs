@@ -113,6 +113,8 @@ pub struct PlaybackEntry {
 /// Processing settings restored explicitly with a native-player profile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackSettings {
+    /// Explicit server-rendered album corrections, false for older checkpoints.
+    pub album_dsp: bool,
     /// Native DSD listening clock before device-rate conversion.
     pub dsd_pcm_rate: u32,
     /// Explicit assumption for missing ALAC multichannel roles, default false.
@@ -130,6 +132,7 @@ pub struct PlaybackSettings {
 impl Default for PlaybackSettings {
     fn default() -> Self {
         Self {
+            album_dsp: false,
             dsd_pcm_rate: 88200,
             assume_alac_layout: false,
             normalize: Mode::Track,
@@ -311,6 +314,9 @@ fn to_json(state: &PlaybackState) -> Json {
         row.set("current_occurrence", occurrence.into());
     }
     let mut settings = Json::obj();
+    if state.settings.album_dsp {
+        settings.set("album_dsp", true.into());
+    }
     settings.set("dsd_pcm_rate", state.settings.dsd_pcm_rate.into());
     if state.settings.assume_alac_layout {
         settings.set("assume_alac_layout", true.into());
@@ -439,6 +445,12 @@ pub(super) fn read_states(root: &Json) -> Result<Vec<PlaybackState>, StoreError>
             current_occurrence: optional_number(row, "current_occurrence")?,
             position_ms: required_number(row, "position_ms")?,
             settings: PlaybackSettings {
+                album_dsp: match settings.get("album_dsp") {
+                    None => false,
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or(StoreError::Invalid("malformed album DSP policy"))?,
+                },
                 dsd_pcm_rate: optional_u32(settings, "dsd_pcm_rate")?.unwrap_or(88200),
                 assume_alac_layout: match settings.get("assume_alac_layout") {
                     None => false,

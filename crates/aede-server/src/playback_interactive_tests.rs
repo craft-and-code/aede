@@ -743,6 +743,8 @@ fn invalid_future_edits_leave_queue_identity_and_next_occurrence_counter_unchang
 #[test]
 fn short_acknowledged_segments_accumulate_before_one_duration_rounding() {
     let source = TrackSource {
+        album: None,
+        album_dsp: None,
         image_member: None,
         sacd: None,
         reference: EntityRef::new(EntityKind::Track, "sample.wav"),

@@ -786,6 +786,8 @@ fn remote_sources_refuse_relative_paths_and_parent_traversal_before_opening() {
         let path = PathBuf::from("Cargo.toml");
         let metadata = std::fs::metadata(&path).unwrap();
         let relative = TrackSource {
+            album: None,
+            album_dsp: None,
             image_member: None,
             sacd: None,
             reference: EntityRef::new(EntityKind::Track, "Cargo.toml"),

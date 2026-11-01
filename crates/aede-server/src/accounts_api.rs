@@ -79,6 +79,7 @@ struct Login {
 
 #[derive(Serialize)]
 struct SessionView {
+    album_dsp_profiles: bool,
     token: String,
     token_type: &'static str,
     expires_at: u64,
@@ -148,6 +149,7 @@ async fn login(
         let view = scoped_account_view(&state, account)?;
         let (principal, expires_at) = auth::start_session(&state, &current, account)?;
         Ok(Json(SessionView {
+            album_dsp_profiles: true,
             token: auth::session_token(&principal).into(),
             token_type: "Bearer",
             expires_at,

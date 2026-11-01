@@ -28,6 +28,10 @@ use crate::text;
 #[path = "user_album_selection.rs"]
 mod album_selection;
 pub use album_selection::AlbumSelection;
+#[path = "user_album_dsp.rs"]
+mod album_dsp;
+pub use aede_audio::playback::AlbumProfile;
+pub use album_dsp::{AlbumDspBindings, album_dsp_revision};
 
 #[path = "user_collections.rs"]
 mod collections;
@@ -283,6 +287,8 @@ pub struct Annotation {
     pub loved: bool,
     /// Omit this track from implicit album selections; explicit track play remains allowed.
     pub album_hidden: bool,
+    /// Personal EQ/gain correction for this release only.
+    pub album_dsp: Option<std::sync::Arc<AlbumProfile>>,
     /// One to five stars, or nothing said.
     pub rating: Option<u8>,
     /// Free text, as long as the user cares to make it.
@@ -319,6 +325,7 @@ impl Annotation {
         // therefore visible, for having said nothing at all.
         !self.loved
             && !self.album_hidden
+            && self.album_dsp.is_none()
             && self.rating.is_none()
             && self.note.as_deref().is_none_or(|n| n.trim().is_empty())
             && self.tags.is_empty()
@@ -715,6 +722,9 @@ impl UserData {
         let target = self.entry(owner, to, now);
         target.loved = source.loved;
         target.album_hidden = to.kind == EntityKind::Track && source.album_hidden;
+        target.album_dsp = (to.kind == EntityKind::Release)
+            .then_some(source.album_dsp)
+            .flatten();
         target.rating = source.rating;
         target.note = source.note.clone();
         target.tags = source.tags;
@@ -959,6 +969,9 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
             }
             if a.album_hidden {
                 o.set("album_hidden", Json::Bool(true));
+            }
+            if let Some(profile) = &a.album_dsp {
+                o.set("album_dsp", profile.document().into());
             }
             if let Some(rating) = a.rating {
                 o.set("rating", u32::from(rating).into());
@@ -1216,6 +1229,19 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
                 Some(_) => {
                     return Err(crate::store::StoreError::Invalid(
                         "album_hidden must be a track-only boolean",
+                    ));
+                }
+            },
+            album_dsp: match row.get("album_dsp") {
+                None => None,
+                Some(crate::json::Json::Str(text)) if target.kind == EntityKind::Release => {
+                    Some(std::sync::Arc::new(AlbumProfile::parse(text).map_err(
+                        |_| crate::store::StoreError::Invalid("invalid album DSP profile"),
+                    )?))
+                }
+                Some(_) => {
+                    return Err(crate::store::StoreError::Invalid(
+                        "album DSP profile requires a release and a document string",
                     ));
                 }
             },

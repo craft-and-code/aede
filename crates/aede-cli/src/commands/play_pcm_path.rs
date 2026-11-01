@@ -253,21 +253,33 @@ impl Processing {
             )?,
         )))
     }
+    #[cfg(test)]
     pub(super) fn begin_profile(
         &mut self,
         token: usize,
         gain_db: Option<f32>,
         peak: Option<f32>,
     ) -> Result<(), Box<dyn Error>> {
-        let Self::Profiled(session) = self else {
-            return Err("Profile processing session is missing".into());
-        };
-        Ok(session.begin_reference_track(
+        self.begin_profile_filtered(
             token,
             gain_db,
             peak,
+            None,
             f64::from(aede_audio::playback::TARGET_LUFS),
-        )?)
+        )
+    }
+    pub(super) fn begin_profile_filtered(
+        &mut self,
+        token: usize,
+        gain_db: Option<f32>,
+        peak: Option<f32>,
+        filter: Option<aede_dsp::multichannel::Profile>,
+        reference_lufs: f64,
+    ) -> Result<(), Box<dyn Error>> {
+        let Self::Profiled(session) = self else {
+            return Err("Profile processing session is missing".into());
+        };
+        Ok(session.begin_reference_track_filtered(token, gain_db, peak, reference_lufs, filter)?)
     }
     pub(super) fn exact(
         input: IntegerPcmFormat,
@@ -308,6 +320,15 @@ impl Processing {
         }
     }
 
+    pub(super) fn source_filter(
+        &mut self,
+        profile: Option<aede_dsp::multichannel::Profile>,
+    ) -> Result<(), Box<dyn Error>> {
+        if let Self::Processed(session) = self {
+            session.set_source_filter(profile)?;
+        }
+        Ok(())
+    }
     pub(super) fn begin_track(&mut self, token: usize, gain_db: f32) -> Result<(), Box<dyn Error>> {
         match self {
             Self::Processed(session) => Ok(session.begin_track(token, gain_db)?),

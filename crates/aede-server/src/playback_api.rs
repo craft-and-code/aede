@@ -33,6 +33,9 @@ use tokio::sync::mpsc;
 
 use super::*;
 
+#[path = "playback_album_profiles.rs"]
+mod album_profiles;
+
 const MAX_CONTROL_MESSAGE_BYTES: usize = 4 * 1024;
 const MAX_QUEUE_TRACKS: usize = 64;
 const MAX_AUDIO_BYTES: usize = 32 * 1024;
@@ -87,6 +90,16 @@ async fn playback(
         }))
 }
 
+/// The source owner either renders the correction, or supplies it to an admitted client renderer.
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AlbumDelivery {
+    #[default]
+    Off,
+    Server,
+    Client,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum InitialFrame {
@@ -106,6 +119,8 @@ enum InitialFrame {
         interactive: bool,
         #[serde(default)]
         client_dsp: bool,
+        #[serde(default)]
+        album_dsp: AlbumDelivery,
         #[serde(default)]
         assume_alac_layout: bool,
         #[serde(default, deserialize_with = "non_null_field")]
@@ -178,6 +193,7 @@ struct Start {
     dsd_pcm_rate: u32,
     assume_alac_layout: bool,
     client_dsp: bool,
+    album_dsp: AlbumDelivery,
     references: Vec<EntityRef>,
     queue: bool,
     normalize: Mode,
@@ -202,6 +218,7 @@ impl Start {
             treble,
             interactive,
             client_dsp,
+            album_dsp,
             assume_alac_layout,
             dsd_pcm_rate,
             profile,
@@ -222,6 +239,7 @@ impl Start {
                 dsd_pcm_rate: 88200,
                 assume_alac_layout: false,
                 client_dsp: false,
+                album_dsp: AlbumDelivery::Off,
                 references: Vec::new(),
                 queue: true,
                 normalize: Mode::Track,
@@ -235,6 +253,11 @@ impl Start {
                 target_lufs: aede_audio::playback::TARGET_LUFS,
             });
         };
+        if album_dsp == AlbumDelivery::Client
+            && (!interactive || tracks.is_some() || sample_rate.is_some() || profile.is_some())
+        {
+            return Err(StreamFailure::INVALID_START);
+        }
         if (profile.is_some() && !interactive) || (client_dsp && profile.is_some()) {
             return Err(StreamFailure::INVALID_START);
         }
@@ -293,6 +316,7 @@ impl Start {
                 || sample_rate.is_some()
                 || bass != 0.0
                 || treble != 0.0
+                || album_dsp != AlbumDelivery::Off
                 || profile.is_some())
         {
             return Err(StreamFailure::INVALID_START);
@@ -317,6 +341,7 @@ impl Start {
                 || sample_rate.is_some()
                 || !tone.is_flat()
                 || client_dsp
+                || album_dsp != AlbumDelivery::Off
                 || assume_alac_layout
                 || dsd_pcm_rate.is_some()
                 || profile.is_some()
@@ -343,6 +368,7 @@ impl Start {
             dsd_pcm_rate: dsd_pcm_rate.unwrap_or(88200),
             assume_alac_layout,
             client_dsp,
+            album_dsp,
             references,
             queue,
             normalize: normalize.mode(),
@@ -358,6 +384,8 @@ impl Start {
 
 #[derive(Clone)]
 pub(super) struct TrackSource {
+    pub(super) album: Option<EntityRef>,
+    pub(super) album_dsp: Option<Arc<aede_audio::playback::AlbumProfile>>,
     pub(super) image_member: Option<aede_core::data_image::Entry>,
     pub(super) sacd: Option<aede_core::sacd::Selection>,
     pub(super) reference: EntityRef,
@@ -392,6 +420,10 @@ pub(super) fn source_from_catalog(
     let reference = EntityRef::of(catalog, EntityKind::Track, track_id)
         .ok_or(StreamFailure::TRACK_NOT_FOUND)?;
     Ok(TrackSource {
+        album: track
+            .release_id
+            .and_then(|id| EntityRef::of(catalog, EntityKind::Release, id)),
+        album_dsp: None,
         image_member: catalog
             .image_entry(track)
             .map(aede_core::data_image::Entry::for_playback)
@@ -566,6 +598,7 @@ struct ProducerSettings {
     dsd_pcm_rate: u32,
     assume_alac_layout: bool,
     client_dsp: bool,
+    album_client: bool,
     queue: bool,
     dsd_output: DsdOutput,
     interactive: bool,
@@ -589,6 +622,7 @@ fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) ->
         dsd_pcm_rate: start.dsd_pcm_rate,
         assume_alac_layout: start.assume_alac_layout,
         client_dsp: start.client_dsp,
+        album_client: start.album_dsp == AlbumDelivery::Client,
         queue: start.queue,
         dsd_output: start.dsd_output,
         interactive: start.interactive,
@@ -727,6 +761,8 @@ struct DsdFacts {
 
 #[derive(Serialize)]
 struct FormatFrame {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    album_dsp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     channel_mask: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2086,14 +2122,16 @@ async fn playback_stream(
         interactive::run(socket, state, captured, permit, shutdown, start).await;
         return;
     }
-    let (sources, catalog) = match current_sources(&state, &start.references).await {
-        Ok(sources) => sources,
-        Err(failure) => {
-            send_failure(&mut socket, failure, &mut shutdown).await;
-            return;
-        }
-    };
-    let settings = settings(catalog, state.data_dir.clone(), &start);
+    let (sources, catalog) =
+        match album_profiles::sources(&state, &start.references, &captured, &start).await {
+            Ok(sources) => sources,
+            Err(failure) => {
+                send_failure(&mut socket, failure, &mut shutdown).await;
+                return;
+            }
+        };
+    let mut settings = settings(catalog, state.data_dir.clone(), &start);
+    album_profiles::configure(&mut settings, &sources);
     let cancelled = std::sync::Arc::new(AtomicBool::new(false));
     let (mut receiver, mut worker) = spawn_producer(sources.clone(), settings, cancelled.clone());
     let mut timeline = ListeningTimeline::default();

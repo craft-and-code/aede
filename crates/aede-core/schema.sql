@@ -577,6 +577,7 @@ CREATE INDEX user_scrobble_owner_idx ON user_scrobble (owner, at_ms);
 -- Queue occurrence IDs distinguish intentional duplicate tracks and remain
 -- stable while entries are reordered. Completed queues have no current cursor.
 CREATE TABLE user_playback_state (
+    album_dsp INTEGER NOT NULL DEFAULT 0 CHECK (album_dsp IN (0, 1)),
     owner TEXT NOT NULL,
     profile TEXT NOT NULL,
     session_id TEXT NOT NULL,

@@ -3,6 +3,8 @@ use super::*;
 fn sources(count: usize) -> Vec<TrackSource> {
     vec![
         TrackSource {
+            album: None,
+            album_dsp: None,
             image_member: None,
             sacd: None,
             reference: EntityRef::new(EntityKind::Track, "sample"),

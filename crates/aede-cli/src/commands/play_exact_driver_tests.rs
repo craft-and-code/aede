@@ -198,6 +198,7 @@ pub(super) fn drive<O: SessionOutput>(
         sink,
         &sender,
         SelectionSettings {
+            album_dsp: Default::default(),
             profile: None,
             normalization_mode: NormalizationMode::Off,
             tone: ToneControls::FLAT,
@@ -333,6 +334,7 @@ fn strict_effect_conflicts_are_refused_before_opening_a_source_or_sink() {
             &mut sink,
             &sender,
             SelectionSettings {
+                album_dsp: Default::default(),
                 profile: None,
                 normalization_mode: mode,
                 tone,
@@ -458,6 +460,7 @@ fn the_same_driver_preserves_existing_processed_playback_and_history() {
         &mut sink,
         &sender,
         SelectionSettings {
+            album_dsp: Default::default(),
             profile: None,
             normalization_mode: NormalizationMode::Off,
             tone: ToneControls::FLAT,
@@ -623,6 +626,7 @@ fn assert_digest_failure<O: SessionOutput>(
         sink,
         &sender,
         SelectionSettings {
+            album_dsp: Default::default(),
             profile: None,
             normalization_mode,
             tone,
@@ -765,6 +769,7 @@ fn catalogue_sacd_selection_keeps_track_coordinates_through_cli_decode_and_histo
             &mut sink,
             &sender,
             SelectionSettings {
+                album_dsp: Default::default(),
                 profile: None,
                 normalization_mode: NormalizationMode::Off,
                 tone: ToneControls::FLAT,
@@ -857,6 +862,7 @@ fn catalogue_data_image_selection_decodes_only_the_named_member_and_keeps_its_hi
         &mut sink,
         &sender,
         SelectionSettings {
+            album_dsp: Default::default(),
             profile: None,
             normalization_mode: NormalizationMode::Off,
             tone: ToneControls::FLAT,
@@ -878,4 +884,50 @@ fn catalogue_data_image_selection_decodes_only_the_named_member_and_keeps_its_hi
     );
     assert!(history.selection.is_none());
     assert!(history.completed);
+}
+
+#[test]
+fn an_album_offset_without_loudness_evidence_is_independent_of_requested_target() {
+    let paths = vec![fixture("playback-stereo.flac")];
+    let mut correction = aede_audio::playback::PlaybackProfile::neutral();
+    correction.preamp = -6.;
+    let album =
+        std::sync::Arc::new(aede_audio::playback::AlbumProfile::from_profile(&correction).unwrap());
+    let render = |target| {
+        let options = crate::args::PlaybackOptions::default();
+        let mut profile = aede_audio::playback::PlaybackProfile::neutral();
+        profile.normalize = aede_audio::playback::Normalization::Album;
+        profile.render.target_lufs = target;
+        let mut normalization = ReadyNormalization::new(
+            &paths,
+            false,
+            None,
+            Path::new("unused-album-gain-cache"),
+            NormalizationMode::Off,
+        )
+        .unwrap();
+        let mut order =
+            PlaybackOrder::new_sources(&paths, &[None], &[None], None, &options).unwrap();
+        let (sender, _receiver) = mpsc::sync_channel(64);
+        let mut sink = ProcessedSink::default();
+        play_selection_with(
+            &paths,
+            None,
+            &mut normalization,
+            None,
+            &mut sink,
+            &sender,
+            SelectionSettings {
+                album_dsp: [(paths[0].to_str().unwrap().to_string(), album.clone())].into(),
+                profile: Some(profile),
+                normalization_mode: NormalizationMode::Off,
+                tone: ToneControls::FLAT,
+                order: &mut order,
+                options,
+            },
+        )
+        .unwrap();
+        sink.bytes
+    };
+    assert_eq!(render(-18.), render(-23.));
 }
