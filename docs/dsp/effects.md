@@ -1,19 +1,22 @@
 # Optional effects in native Phémios
 
-The shared Aède DSP implements these effects, exposed in Phémios Playback Settings. They are disabled by default and require a native application and Aède engine containing the reviewed changes. Their implementation does not settle future Premium pricing. The CLI and FlacCompagnon preview do not acquire these controls merely by sharing the library.
+Aède owns the shared profile, algorithms, presets and validation used by native Phémios and FlacCompagnon preview. The CLI loads the same document with `--dsp-profile FILE` or a saved profile with `--dsp-preset ID`. Optional effects require a profile enabling them and an application/engine containing the corresponding source changes; this does not update installed Apps or settle future Premium pricing.
 
 ## Available controls
 
 | Control | Behavior |
 | --- | --- |
-| Parametric equalizer | 1–32 selected bands, eight neutral bands by default. Bell/shelf/high-pass/low-pass/notch, individual bypass, frequency, gain where applicable and Q. Hidden bands are retained; active frequencies must remain below output Nyquist. |
+| Equalizer | 1–32 parametric bands, eight neutral bands initially, or graphic layouts with 10/15/31 bands. Linked or independent L/R, individual bypass and frequency/gain/Q controls. The common editor includes movable frequency/gain points and Q-width handles. Active frequencies must remain below output Nyquist. |
+| EQ level compensation | Optional fixed, stereo-linked estimate based on the filter response, bounded to ±12 dB. It is not programme loudness measurement; preventive gain and protection take priority. |
 | Preventive gain | Uses current source peak evidence from FlacCompagnon when available, with conservative reserves for tone, parametric equalization, impulse response and crossfeed. Missing evidence remains explicit. |
-| True-peak protection | Linked stereo gain, default ceiling −1 dBTP, adjustable from −24 to −0.1 dBTP. Uses 8× peak reconstruction, 5 ms preview and 100 ms release. This preview is separate from the transport ramp. |
+| True-peak protection | One linked gain across the admitted output bus, default ceiling −1 dBTP, adjustable from −24 to −0.1 dBTP. Uses 8× peak reconstruction, 5 ms preview and 100 ms release. This preview is separate from the transport ramp. |
 | WAV convolution | Local mono or independent stereo PCM/float impulse response, up to 1 MiB and 65,536 taps per channel after adaptation. Preserves its gain, leading delay and final tail; no automatic room measurement or normalization. |
-| Headphone crossfeed | Moderate filtered opposite-channel feed, adjustable from zero to full wet. Zero bypasses it exactly; this is not binaural/HRTF rendering. |
+| Headphone crossfeed | Stereo headphone feed with strength, cutoff, opposite-channel attenuation, direct compensation, 0–2,000 µs extra delay and 6/12/24 dB/octave slope. Light/reference/strong recipes are available; zero strength bypasses it exactly. It is not binaural/HRTF rendering or automatic headphone detection. |
 | Track overlap | Optional native DSP crossfade, 0–10 seconds. Zero retains natural compatible joins without overlap. |
 
-Choose DSP before activating these effects. Without-effects, original-bit DoP, Audio CD and HQPlayer retain their separate routes. Normalization, bass/treble and preamp are captured for each prepared visit; the advanced effect profile is captured when the native output opens. Restart playback explicitly to apply a changed advanced profile to the output.
+The common editor also searches/downloads prepared AutoEq profiles explicitly, imports local text and manages a shared local preset library with import/export. Guided room correction accepts imported REW/FRD magnitude or an explicit selected-speaker microphone capture, optional calibration and a preview before Apply. It designs relative-magnitude parametric EQ, not a measured room IR or phase correction. See the [shared correction contract](../design/room-correction.md).
+
+Choose DSP before activating these effects. Without-effects, original-bit DoP, Audio CD and HQPlayer retain their separate routes. Normalization, bass/treble and preamp are captured for each prepared visit; the advanced effect profile is captured when the native output opens. Compatible EQ/FIR/crossfeed changes use prepared live filter transitions; source controls, normalization, I/O and limiter configuration retain their captured ownership and require reopening when changed. Already queued PCM plays before an admitted update.
 
 Convolution and peak preview add bounded processing delay; they do not insert fake source frames. Compatible natural joins preserve processing history and programme EOF drains the impulse response tail. The source position does not advance through that tail.
 
@@ -37,4 +40,6 @@ The software checks include direct convolution references, independent peak meas
 
 ## Advanced crossfeed and DSP feedback
 
-The shared profile editor exposes cutoff, opposite-channel attenuation, linked/manual direct compensation and light/reference/strong recipes. Existing reference PCM and zero-strength bypass are preserved. IR inspection shows source/prepared clocks and taps, adaptation delay, retained silence, impulse envelope and actual magnitude response. Produced-PCM diagnostics show 100 ms exponential RMS, accumulated peaks, applied local gains, preventive attenuation, limiter reduction and software buffering/tail counters. They may lead listening by the device queue depth. Settings apply at the next output opening. See [the processing contract](../design/playback-effects.md#shared-advanced-controls-and-observations) and `aede presets inspect ID RATE`.
+The shared profile editor exposes cutoff, opposite-channel attenuation, linked/manual direct compensation and light/reference/strong recipes. Existing reference PCM and zero-strength bypass are preserved. IR inspection shows source/prepared clocks and taps, adaptation delay, retained silence, impulse envelope and actual magnitude response. Produced-PCM diagnostics show 100 ms exponential RMS, accumulated peaks, applied local gains, preventive attenuation, limiter reduction and software buffering/tail counters. They may lead listening by the device queue depth. Compatible filter edits use the shared prepared transition; incompatible settings apply at the next output opening. See [the processing contract](../design/playback-effects.md#shared-advanced-controls-and-observations) and `aede presets inspect ID RATE`.
+
+Native client routes can preserve known layouts through 7.1 or fall back to stereo. Crossfeed, active independent L/R output EQ and stereo output IR require a stereo DSP bus; individual speaker controls use the shared source-channel stage instead. A stereo programme on an eight-channel-only interface retains stereo effects and silent unused outputs. Hardware speaker order and acoustic acceptance remain pending.

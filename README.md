@@ -504,7 +504,7 @@ Complete guides to Aède's features and architecture:
 - [Lyrics Handling](docs/design/lyrics.md) — Lyrics ingestion and formatting
 - [Playback & Gapless Audio](docs/design/playback.md) — Precise sample-accurate playback
 - [Shared Audio Foundation](docs/design/shared-audio.md) — Common PCM primitives and the minimal FlacCompagnon player
-- [CLI Documentation Review](docs/coding/cli-documentation-review.md) — Source/contract audit over the latest 50 commits
+- [CLI Documentation Review](docs/coding/cli-documentation-review.md) — Dated source/contract audit over the 50-commit range recorded in that review
 - [Playback Improvements Plan](docs/design/playback-effects-roadmap.md) — Shared session integration, equalizer views, presets and integrity evidence
 - [Guided Room Correction](docs/design/room-correction.md) — Explicit microphone measurement, bounded correction preview and source-channel DSP before stereo downmix
 - [Optional Playback Effects](docs/design/playback-effects.md) — Preventive gain, true-peak protection, FIR convolution and headphone crossfeed
