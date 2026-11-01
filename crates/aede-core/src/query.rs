@@ -229,6 +229,7 @@ fn error(message: impl Into<String>) -> QueryError {
     }
 }
 
+pub mod editor;
 mod parsing;
 pub use parsing::parse;
 
