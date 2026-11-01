@@ -506,6 +506,7 @@ Complete guides to Aède's features and architecture:
 - [Shared Audio Foundation](docs/design/shared-audio.md) — Common PCM primitives and the minimal FlacCompagnon player
 - [CLI Documentation Review](docs/coding/cli-documentation-review.md) — Source/contract audit over the latest 50 commits
 - [Playback Improvements Plan](docs/design/playback-effects-roadmap.md) — Shared session integration, equalizer views, presets and integrity evidence
+- [Guided Room Correction](docs/design/room-correction.md) — Explicit microphone measurement, bounded correction preview and source-channel DSP before stereo downmix
 - [Optional Playback Effects](docs/design/playback-effects.md) — Preventive gain, true-peak protection, FIR convolution and headphone crossfeed
 - [SACD Catalogue Tracks](docs/design/sacd-catalogue.md) — Separate native tracks, source selections, cache identities and catalogue migration
 - [Data-image Audio Members](docs/design/data-images.md) — ISO 9660/UDF tracks, selected-member playback and individual original exports
