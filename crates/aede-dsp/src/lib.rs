@@ -31,6 +31,8 @@ mod rate_quality;
 pub use rate::{RateConverter, RateError};
 pub use rate_quality::ResamplingQuality;
 pub mod equalizer;
+pub mod multichannel;
+pub mod room;
 mod tone;
 pub use tone::ToneControls;
 

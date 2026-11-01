@@ -95,7 +95,7 @@ impl Pipeline {
             output_meter: super::diagnostics::Meter::new(rate),
         })
     }
-    pub(super) fn filters(rate: u32, profile: &Profile) -> Result<Self, Error> {
+    pub(crate) fn filters(rate: u32, profile: &Profile) -> Result<Self, Error> {
         let mut filters = profile.clone();
         filters.ceiling_db = None;
         let mut pipeline = Self::new(rate, &filters)?;
