@@ -213,3 +213,10 @@ Le GET `/api/me/v1/collection/members` pagine les membres, y compris indisponibl
 
 
 La capacité `collection_rule_edit_v1` ajoute `freeze: true` au PUT avec une règle intelligente : le résultat et la règle d'origine sont enregistrés ensemble, sans collection intermédiaire. Une sélection vide reste vide ; un échec ne crée rien. Le PATCH par identité accepte aussi `{name, expression, revision}` pour modifier le nom et la règle en une seule écriture. Omettre `expression` conserve le contenu, y compris manuel. Modifier directement la règle d'une collection manuelle est refusé : il faut d'abord la réactiver explicitement. La révision couvre également le nom pour refuser les modifications périmées après un renommage.
+
+
+## Modification graphique des règles
+
+`query_editor_v1` annonce `POST /api/me/v1/search/editor`. Un propriétaire authentifié courant, y compris un auditeur, transmet exactement `{ "expression": "genre:Jazz" }` ou `{ "document": { "version": 1, "root": … } }`, sans paramètres de requête. Cette opération en lecture seule utilise le parseur partagé du catalogue et ne modifie aucune collection. Elle renvoie `expression`, le `document` versionné, les `fields` canoniques avec leurs `operators`, et `browse_views`.
+
+Les nœuds conservent les groupes `and`/`or`, l’exclusion `not`, les conditions `term` avec champ/opérateur et valeur textuelle (ou bornes low/high), ainsi que tous les filtres d’un nœud racine `browse`. Les durées numériques sont exprimées en secondes comme dans la grammaire. Le codec refuse le contenu manuel, les champs inconnus, versions non prises en charge, changements ambigus et règles de navigation imbriquées sans supprimer de conditions. Limites : 64 Kio, 256 conditions et 32 niveaux ; la règle compilée reste limitée à 8192 octets et les limites HTTP ordinaires s’appliquent. Le client met à jour la même collection avec le PATCH nom/règle lié à sa révision. Inspecter ou compiler ne crée, ne fige et ne remplace aucune collection.

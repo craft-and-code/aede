@@ -33,6 +33,8 @@ mod missing;
 pub(crate) mod moods;
 #[path = "personal_preferences.rs"]
 mod preferences;
+#[path = "personal_query_editor.rs"]
+mod query_editor;
 #[path = "personal_search.rs"]
 mod search;
 
@@ -86,6 +88,10 @@ pub(super) fn account_routes() -> Router<ApiState> {
         )
         .route("/api/me/v1/annotations", get(annotations))
         .merge(search::routes())
+        .route(
+            "/api/me/v1/search/editor",
+            axum::routing::post(query_editor::edit),
+        )
         .merge(achievements::routes())
         .merge(listening::routes())
         .merge(preferences::routes())

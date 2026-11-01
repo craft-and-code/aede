@@ -111,6 +111,8 @@ For the browse lists, `sort=catalog` and `order=asc` are the defaults. Additiona
 
 The message is explanatory, not a stable code. Origins use `status: "known"` when at least one of country code or area is supplied; the other field may still be null. Attribution is `{source,source_id,fetched_at,confidence,match_score,trusted}`. Confidence is `identified` or `matched`; `match_score` is null for an identified lookup. Accepting a matched identity through the CLI can make it trusted without changing its original confidence or score. Untrusted matches and conflicting identities do not establish an origin. With neither country nor area available, or no fetch yet, the origin is explicitly unknown. A place may be a region rather than a country; `/countries` keeps official `iso_code` separate from `derived_initials`, which Aède derives for navigation.
 
+`POST /api/me/v1/search/editor` is the authenticated, read-only visual collection-rule codec (`query_editor_v1`); see the [personal API](../../docs/server/personal.md#visual-rule-editing). It inspects an expression or compiles an edited document without creating a collection.
+
 ### Diagnostics and search
 
 `/doctor` reads current catalog/conclusions and source claims under the shared data lock, including integrity results saved since the last scan. A busy writer returns `409 store_busy`. It reports findings without running checks or fixing anything. Each issue has `type,label,severity,detail,files,file_count,files_truncated`; `files` is a preview of at most 20 paths. The summary counts all matching issues before pagination.
