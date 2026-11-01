@@ -248,6 +248,17 @@ fn integer_seek_restarts_a_new_bound_epoch_without_certifying_the_discarded_pref
         }
         assert_eq!(actual, expected);
         assert!(receiver.verified());
+        loop {
+            match socket.next() {
+                ServerFrame::Text(v) if v["type"] == "recorded" => {
+                    assert!(v.get("epoch").is_none());
+                    receiver.context().validate_recorded(&v).unwrap();
+                    break;
+                }
+                ServerFrame::Text(v) => assert_ne!(v["type"], "error", "{v}"),
+                _ => panic!("closed before scoped history receipt"),
+            }
+        }
         drop(socket);
         server.abort();
     });

@@ -151,3 +151,27 @@ fn a_new_transfer_of_the_same_track_cannot_accept_an_older_transfers_packets() {
     assert!(rx.receive(&bytes).is_err());
     assert!(!rx.verified());
 }
+
+#[test]
+fn single_source_history_receipts_accept_the_real_epochless_reply_but_not_conflicting_metadata() {
+    let ctx = context(32);
+    let actual = serde_json::json!({"type":"recorded","ms_played":1760,"completed":false});
+    assert!(ctx.validate_recorded(&actual).is_ok());
+    let mut extended = actual.clone();
+    extended["epoch"] = json!(7);
+    extended["track"] = json!("track:example");
+    extended["index"] = json!(0);
+    assert!(ctx.validate_recorded(&extended).is_ok());
+    for (key, value) in [
+        ("epoch", json!(6)),
+        ("track", json!("track:other")),
+        ("index", json!(1)),
+        ("ms_played", json!(-1)),
+        ("completed", json!("true")),
+        ("type", json!("saved")),
+    ] {
+        let mut bad = extended.clone();
+        bad[key] = value;
+        assert!(ctx.validate_recorded(&bad).is_err(), "{key}");
+    }
+}

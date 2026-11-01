@@ -146,6 +146,25 @@ impl Context {
             format,
         })
     }
+    /// Validate the history receipt on this authenticated single-source socket.
+    /// Legacy Aède receipts have no epoch; data/EOF proof and native completion
+    /// must already be checked by the caller. This is not a transport/device proof.
+    pub fn validate_recorded(&self, value: &Value) -> Result<(), String> {
+        if value["type"] != "recorded"
+            || value["ms_played"].as_u64().is_none()
+            || value["completed"].as_bool().is_none()
+            || value
+                .get("epoch")
+                .is_some_and(|v| v.as_u64() != Some(self.epoch))
+            || value
+                .get("track")
+                .is_some_and(|v| v.as_str() != Some(self.track.as_str()))
+            || value.get("index").is_some_and(|v| v.as_u64() != Some(0))
+        {
+            return Err("Invalid single-source integer history receipt.".into());
+        }
+        Ok(())
+    }
     pub(super) fn canonical(&self) -> Vec<u8> {
         let mut bytes = b"aede.integer-pcm.v1\0".to_vec();
         bytes.extend(self.stream_id);
