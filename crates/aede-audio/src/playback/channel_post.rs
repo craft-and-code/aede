@@ -96,6 +96,7 @@ impl ChannelPost {
         if frame.len() != self.channels || self.finished {
             return Err("Invalid channel frame or finished DSP.".into());
         }
+        super::post::validate_input(frame, volume)?;
         for (index, pair) in self.pairs.iter_mut().enumerate() {
             pair.push(
                 [

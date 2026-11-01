@@ -81,12 +81,7 @@ impl PostProcessor {
         if self.finished {
             return Err("Playback output is already finalized.".into());
         }
-        if frame.iter().any(|value| !value.is_finite()) {
-            return Err("Invalid playback samples.".into());
-        }
-        if !volume.is_finite() || !(0. ..=1.).contains(&volume) {
-            return Err("Invalid playback volume.".into());
-        }
+        validate_input(&frame, volume)?;
         let target = f64::from(volume);
         if target != self.target {
             self.target = target;
@@ -172,6 +167,16 @@ impl PostProcessor {
             .ok_or("Invalid DSP frame count.")?;
         usize::try_from(tail).map_err(|_| "Invalid DSP frame count.".into())
     }
+}
+// Validate the entire active frame before any pair can advance its gain or filter state.
+pub(super) fn validate_input(frame: &[f32], volume: f32) -> Result<(), String> {
+    if frame.iter().any(|v| !v.is_finite() || v.abs() > 1e12) {
+        return Err("Invalid playback samples.".into());
+    }
+    if !volume.is_finite() || !(0. ..=1.).contains(&volume) {
+        return Err("Invalid playback volume.".into());
+    }
+    Ok(())
 }
 #[cfg(test)]
 #[path = "post_tests.rs"]

@@ -1,5 +1,13 @@
 use super::*;
 #[test]
+fn refused_pcm_budget_does_not_change_stereo_volume_or_frame_accounting() {
+    let mut post = PostProcessor::new(48000, Profile::default(), 1.).unwrap();
+    assert!(post.push([2e12, 0.], 0.25).is_err());
+    post.push([0.125, -0.25], 1.).unwrap();
+    assert_eq!(post.pop().unwrap(), [0.125, -0.25]);
+    assert_eq!(post.finish().unwrap(), 0);
+}
+#[test]
 fn post_mix_output_applies_volume_once_and_delivers_every_frame_after_lookahead() {
     let mut p = PostProcessor::new(
         48000,

@@ -40,6 +40,7 @@ impl FramePostProcessor {
         }
     }
     /// Apply volume once before final protection, outside the callback.
+    /// Invalid active-channel PCM/volume leaves state unchanged. Discard after a DSP processing failure.
     pub fn push(&mut self, frame: [f32; 8], volume: f32) -> Result<(), String> {
         self.0.push(&frame[..self.0.channels()], volume)
     }
@@ -91,3 +92,6 @@ impl FramePostProcessor {
         self.0.guarded_samples()
     }
 }
+#[cfg(test)]
+#[path = "frame_post_tests.rs"]
+mod tests;
