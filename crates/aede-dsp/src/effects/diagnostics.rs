@@ -16,6 +16,10 @@ pub struct DspDiagnostics {
     /// Processing quantum, not an inserted delay in the sample timeline.
     pub convolution_quantum_frames: usize,
     pub convolution_tail_frames: usize,
+    /// Additional causal crossfeed flush; not a global direct-path delay.
+    pub crossfeed_tail_frames: usize,
+    /// Fixed pink-response compensation, before convolution/crossfeed/protection.
+    pub equalizer_compensation_db: f32,
     pub volume: f32,
     pub source_gain_db: Option<f32>,
     pub preventive_headroom_db: Option<f32>,

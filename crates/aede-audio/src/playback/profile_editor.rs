@@ -128,6 +128,7 @@ impl PlaybackProfile {
                     &[
                         "crossfeed",
                         "crossfeed_config",
+                        "equalizer_compensation",
                         "true_peak",
                         "ceiling_db",
                         "impulse",
@@ -138,7 +139,16 @@ impl PlaybackProfile {
                 }
                 let mut patch = patch.clone();
                 if let Some(changes) = patch.get("crossfeed_config") {
-                    let changes = object(changes, &["cutoff_hz", "feed_db", "direct_db"])?;
+                    let changes = object(
+                        changes,
+                        &[
+                            "cutoff_hz",
+                            "feed_db",
+                            "direct_db",
+                            "delay_us",
+                            "slope_db_oct",
+                        ],
+                    )?;
                     let mut config = super::effects_json::value(self.effects.crossfeed_config);
                     for (key, value) in changes {
                         config[key] = value.clone();

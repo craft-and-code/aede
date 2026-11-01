@@ -49,6 +49,7 @@ fn source_conversion_and_tone_then_post_mix_effects_are_continuous_across_natura
         ceiling_db: Some(-1.),
         crossfeed: 0.5,
         crossfeed_config: Default::default(),
+        equalizer_compensation: false,
         impulse: Some(std::sync::Arc::new(
             Impulse::new(48000, 1, &[0.5, 0.25, 0.125]).unwrap(),
         )),

@@ -10,6 +10,8 @@ pub struct Profile {
     pub crossfeed_config: CrossfeedConfig,
     pub impulse: Option<Arc<Impulse>>,
     pub equalizer: EqualizerProfile,
+    /// Fixed response-based stereo level matching; retained separately from source normalization.
+    pub equalizer_compensation: bool,
 }
 impl Profile {
     /// Include the final protector’s explicit verification reserve in the fixed gain.
@@ -21,6 +23,10 @@ impl Profile {
             || self.crossfeed != 0.
             || self.impulse.is_some()
             || self.equalizer.active()
+    }
+    /// Stereo-linked fixed pink-response estimate, bounded to +/-12 dB; not programme loudness.
+    pub fn equalizer_compensation_db(&self, rate: u32) -> Result<f32, Error> {
+        super::eq_level::gain_db(&self.equalizer, rate, self.equalizer_compensation)
     }
     pub fn filter_bound(&self, rate: u32) -> Result<f64, Error> {
         let equalizer = self
@@ -34,13 +40,17 @@ impl Profile {
             .transpose()?
             .unwrap_or(1.)
             * self.crossfeed_config.peak_bound(rate, self.crossfeed)?
-            * equalizer)
+            * equalizer
+            * 10_f64.powf(f64::from(self.equalizer_compensation_db(rate)?) / 20.))
+        .map(|v| v.max(1.))
     }
 }
 /// Captured stereo processor outside device callbacks; finish drains all FIR and lookahead once.
 pub struct Pipeline {
     convolver: Option<Convolver>,
     equalizer: ParametricEqualizer,
+    eq_gain: f32,
+    crossfeed_tail: usize,
     equalized: Vec<[f32; 2]>,
     crossfeed: Crossfeed,
     limiter: Option<Limiter>,
@@ -61,12 +71,16 @@ impl Pipeline {
             .map(|p| p.at_rate(rate))
             .transpose()?;
         let tail = impulse.as_ref().map_or(0, |p| p.frames() - 1);
+        let crossfeed = Crossfeed::with_config(rate, profile.crossfeed, profile.crossfeed_config)?;
+        let crossfeed_tail = crossfeed.tail_frames();
         Ok(Self {
             equalizer: ParametricEqualizer::new(rate, 2, &profile.equalizer)
                 .map_err(|_| Error::InvalidProfile)?,
+            eq_gain: 10_f32.powf(profile.equalizer_compensation_db(rate)? / 20.),
+            crossfeed_tail,
             equalized: Vec::new(),
             convolver: impulse.map(Convolver::new),
-            crossfeed: Crossfeed::with_config(rate, profile.crossfeed, profile.crossfeed_config)?,
+            crossfeed,
             limiter: profile
                 .ceiling_db
                 .map(|v| Limiter::new(rate, v))
@@ -109,11 +123,13 @@ impl Pipeline {
                 1
             },
             convolution_tail_frames: self.tail,
+            crossfeed_tail_frames: self.crossfeed_tail,
+            equalizer_compensation_db: 20. * self.eq_gain.log10(),
             ..Default::default()
         }
     }
     pub fn tail_frames(&self) -> usize {
-        self.tail
+        self.tail + self.crossfeed_tail
     }
     pub fn guarded_samples(&self) -> u64 {
         self.guarded
@@ -134,6 +150,9 @@ impl Pipeline {
             self.equalizer
                 .process_interleaved(self.equalized.as_flattened_mut())
                 .map_err(|_| Error::InvalidPcm)?;
+            for value in self.equalized.iter_mut().flatten() {
+                *value *= self.eq_gain;
+            }
             &self.equalized
         } else {
             samples
@@ -155,6 +174,10 @@ impl Pipeline {
         self.finished = true;
         if let Some(c) = &mut self.convolver {
             self.output.extend_from_slice(c.finish()?);
+        }
+        if self.input_meter.snapshot().0 > 0 {
+            self.output
+                .resize(self.output.len() + self.crossfeed_tail, [0.; 2]);
         }
         self.post()?;
         if let Some(l) = &mut self.limiter {

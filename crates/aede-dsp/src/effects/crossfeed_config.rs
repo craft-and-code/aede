@@ -1,5 +1,7 @@
 //! Portable crossfeed controls, independent of UI, profile JSON and device ownership.
 use super::Error;
+pub const DELAY_US_LIMITS: [f64; 2] = [0., 2000.];
+pub const SLOPES_DB_OCT: [u8; 3] = [6, 12, 24];
 pub const CUTOFF_HZ_LIMITS: [f64; 2] = [300., 2000.];
 pub const FEED_DB_LIMITS: [f64; 2] = [3., 15.];
 pub const DIRECT_DB_LIMITS: [f64; 2] = [0.5, 3.];
@@ -7,6 +9,10 @@ pub const DIRECT_DB_LIMITS: [f64; 2] = [0.5, 3.];
 /// `None` links the direct shelf to feed attenuation; DC mono compensation is always applied.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CrossfeedConfig {
+    /// Additional opposite-ear delay in microseconds (0..=2000), with fractional-sample interpolation.
+    pub delay_us: f32,
+    /// Head-shadow low-pass slope: legacy 6 dB, Butterworth 12 or 24 dB/octave.
+    pub slope_db_oct: u8,
     pub cutoff_hz: f32,
     pub feed_db: f32,
     pub direct_db: Option<f32>,
@@ -14,6 +20,8 @@ pub struct CrossfeedConfig {
 impl Default for CrossfeedConfig {
     fn default() -> Self {
         Self {
+            delay_us: 0.,
+            slope_db_oct: 6,
             cutoff_hz: 700.,
             feed_db: 4.5,
             direct_db: None,
@@ -24,11 +32,15 @@ impl CrossfeedConfig {
     pub fn validate(&self) -> Result<(), Error> {
         for (value, bounds) in [
             (self.cutoff_hz, CUTOFF_HZ_LIMITS),
+            (self.delay_us, DELAY_US_LIMITS),
             (self.feed_db, FEED_DB_LIMITS),
         ] {
             if !value.is_finite() || !(bounds[0]..=bounds[1]).contains(&f64::from(value)) {
                 return Err(Error::InvalidProfile);
             }
+        }
+        if !SLOPES_DB_OCT.contains(&self.slope_db_oct) {
+            return Err(Error::InvalidProfile);
         }
         if self.direct_db.is_some_and(|v| {
             !v.is_finite() || !(DIRECT_DB_LIMITS[0]..=DIRECT_DB_LIMITS[1]).contains(&f64::from(v))
@@ -71,7 +83,12 @@ impl CrossfeedConfig {
     /// Conservative L-infinity bound of the actual dry/wet model.
     pub fn peak_bound(&self, rate: u32, strength: f32) -> Result<f64, Error> {
         self.validate_rate(rate, strength)?;
-        Ok(self.bound(strength))
+        let feed_bound = super::crossfeed_filter::bound(rate, self.cutoff_hz, self.slope_db_oct)?;
+        let (low, high, n) = self.parameters();
+        Ok(
+            (1. - f64::from(strength) + f64::from(strength) * n * (1. + high + low * feed_bound))
+                .max(1.),
+        )
     }
     pub(super) fn bound(&self, strength: f32) -> f64 {
         let (low, high, n) = self.parameters();
@@ -82,6 +99,8 @@ impl CrossfeedConfig {
         (
             "light",
             Self {
+                delay_us: 0.,
+                slope_db_oct: 6,
                 cutoff_hz: 650.,
                 feed_db: 9.5,
                 direct_db: None,
@@ -90,6 +109,8 @@ impl CrossfeedConfig {
         (
             "reference",
             Self {
+                delay_us: 0.,
+                slope_db_oct: 6,
                 cutoff_hz: 700.,
                 feed_db: 4.5,
                 direct_db: None,
@@ -98,6 +119,8 @@ impl CrossfeedConfig {
         (
             "strong",
             Self {
+                delay_us: 0.,
+                slope_db_oct: 6,
                 cutoff_hz: 700.,
                 feed_db: 3.,
                 direct_db: None,

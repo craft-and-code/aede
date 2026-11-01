@@ -146,3 +146,26 @@ fn pointer_q_width_is_shared_and_rejects_mixed_coordinate_requests() {
     mixed["position"]["x"] = json!(0.5);
     assert!(base.editor_operation(&mixed.to_string()).is_err());
 }
+
+#[test]
+fn common_effects_operations_preserve_attributed_autoeq_while_adding_timing_and_level_controls() {
+    let imported = PlaybackProfile::neutral()
+        .editor_operation(&request().to_string())
+        .unwrap();
+    let profile = PlaybackProfile::parse(&imported["profile"]).unwrap();
+    let changed=profile.editor_operation(&json!({"action":"effects_patch","sample_rate":48000,"settings":{"crossfeed_config":{"delay_us":325.5,"slope_db_oct":24},"equalizer_compensation":true}}).to_string()).unwrap();
+    let decoded = PlaybackProfile::parse(&changed["profile"]).unwrap();
+    assert_eq!(decoded.corrections, profile.corrections);
+    assert_eq!(decoded.preamp, profile.preamp);
+    assert_eq!(decoded.effects.crossfeed_config.delay_us, 325.5);
+    assert_eq!(decoded.effects.crossfeed_config.slope_db_oct, 24);
+    assert!(decoded.effects.equalizer_compensation);
+    let inspection = decoded.equalizer_view(48000).unwrap();
+    assert_eq!(inspection["effects"]["slopes_db_oct"], json!([6, 12, 24]));
+    assert!(
+        inspection["effects"]["equalizer_compensation_db"]
+            .as_f64()
+            .unwrap()
+            < 0.
+    );
+}

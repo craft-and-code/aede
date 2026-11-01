@@ -181,3 +181,25 @@ fn rms_window_uses_pcm_time_and_is_independent_of_packet_boundaries() {
     );
     assert_eq!(whole.diagnostics().input_peak, [0.25, 0.25]);
 }
+#[test]
+fn delayed_crossfeed_drains_the_last_opposite_ear_frame_once_and_not_for_an_empty_programme() {
+    let profile = Profile {
+        crossfeed: 1.,
+        crossfeed_config: CrossfeedConfig {
+            delay_us: 2000.,
+            slope_db_oct: 24,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut p = Pipeline::new(48000, &profile).unwrap();
+    assert!(p.finish().unwrap().is_empty());
+    let mut p = Pipeline::new(48000, &profile).unwrap();
+    let mut out = p.push(&[[0.25, 0.]]).unwrap().to_vec();
+    assert_eq!(out[0][1], 0.);
+    let tail = p.tail_frames();
+    out.extend_from_slice(p.finish().unwrap());
+    assert_eq!(out.len(), 1 + tail);
+    assert!(out[97..].iter().any(|f| f[1] != 0.));
+    assert!(p.finish().unwrap().is_empty());
+}

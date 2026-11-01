@@ -158,7 +158,30 @@ fn maximum_ir_preparation_and_steady_processing_remain_bounded() {
     assert!(live.history.len() <= HISTORY);
     assert!(live.output.iter().flatten().all(|v| v.is_finite()));
 }
-
+#[test]
+fn a_delayed_crossfeed_selected_before_eof_keeps_its_causal_tail_during_the_fade() {
+    for rate in [8000, 48000, 384000] {
+        let mut p = LivePipeline::new(rate, &Profile::default()).unwrap();
+        p.push(&[[0.; 2]; 64]).unwrap();
+        let next = Profile {
+            crossfeed: 1.,
+            crossfeed_config: super::super::CrossfeedConfig {
+                delay_us: 2000.,
+                slope_db_oct: 24,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let tail = Pipeline::new(rate, &next).unwrap().tail_frames();
+        p.transition_to(next).unwrap();
+        let mut out = p.push(&[[0.25, 0.]]).unwrap().to_vec();
+        out.extend_from_slice(p.finish().unwrap());
+        assert_eq!(out.len(), 1 + tail);
+        assert!(out.iter().any(|frame| frame[1] != 0.));
+        assert!(p.finish().unwrap().is_empty());
+        assert_eq!(p.diagnostics().input_frames, 65);
+    }
+}
 #[test]
 fn the_latest_coalesced_filter_target_is_not_lost_when_eof_arrives_mid_transition() {
     let mut p = LivePipeline::new(48000, &Profile::default()).unwrap();

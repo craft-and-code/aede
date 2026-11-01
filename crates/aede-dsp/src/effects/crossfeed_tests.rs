@@ -82,6 +82,7 @@ fn manual_crossfeed_rejects_an_active_shelf_above_the_actual_clock() {
         cutoff_hz: 2000.,
         feed_db: 3.,
         direct_db: Some(0.5),
+        ..Default::default()
     };
     assert!(Crossfeed::with_config(8000, 1., config).is_err());
     assert!(Crossfeed::with_config(8000, 0., config).is_ok());
@@ -89,4 +90,128 @@ fn manual_crossfeed_rejects_an_active_shelf_above_the_actual_clock() {
     let mut bad = config;
     bad.direct_db = Some(f32::NAN);
     assert!(Crossfeed::with_config(48000, 0., bad).is_err());
+}
+
+#[test]
+fn opposite_ear_delay_preserves_the_direct_path_and_is_independent_of_block_splits() {
+    for rate in [8000, 48000, 192000, 384000] {
+        for delay_us in [0., 250., 375.5, 2000.] {
+            for slope_db_oct in [6, 12, 24] {
+                let config = CrossfeedConfig {
+                    delay_us,
+                    slope_db_oct,
+                    ..Default::default()
+                };
+                let mut input = vec![[0.; 2]; rate as usize / 20];
+                input[0] = [0.25, 0.];
+                let mut reference = input.clone();
+                Crossfeed::with_config(
+                    rate,
+                    1.,
+                    CrossfeedConfig {
+                        slope_db_oct,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .process(&mut reference)
+                .unwrap();
+                let mut output = input.clone();
+                Crossfeed::with_config(rate, 1., config)
+                    .unwrap()
+                    .process(&mut output)
+                    .unwrap();
+                let shift = f64::from(delay_us) * f64::from(rate) / 1e6;
+                let whole = shift.floor() as usize;
+                let fraction = shift.fract();
+                for n in 0..output.len() {
+                    assert_eq!(output[n][0], reference[n][0]);
+                    let a = if n >= whole {
+                        f64::from(reference[n - whole][1])
+                    } else {
+                        0.
+                    };
+                    let b = if n > whole {
+                        f64::from(reference[n - whole - 1][1])
+                    } else {
+                        0.
+                    };
+                    assert!(
+                        (f64::from(output[n][1]) - a * (1. - fraction) - b * fraction).abs() < 2e-8
+                    );
+                }
+                let mut split = input;
+                let mut p = Crossfeed::with_config(rate, 1., config).unwrap();
+                for chunk in split.chunks_mut(17) {
+                    p.process(chunk).unwrap();
+                }
+                assert_eq!(output, split);
+            }
+        }
+    }
+}
+#[test]
+fn steeper_head_shadow_rejects_more_treble_and_respects_its_actual_impulse_bound() {
+    let rate = 96000;
+    let mut amplitudes = Vec::new();
+    for slope_db_oct in [6, 12, 24] {
+        let config = CrossfeedConfig {
+            slope_db_oct,
+            delay_us: 700.,
+            ..Default::default()
+        };
+        let bound = config.peak_bound(rate, 1.).unwrap();
+        let mut p = Crossfeed::with_config(rate, 1., config).unwrap();
+        let mut impulse = vec![[0.; 2]; rate as usize / 5];
+        impulse[0] = [1., 0.];
+        p.process(&mut impulse).unwrap();
+        let absolute: f64 = impulse
+            .iter()
+            .map(|f| f64::from(f[0].abs() + f[1].abs()))
+            .sum();
+        assert!(absolute <= bound + 1e-5);
+        let mut p = Crossfeed::with_config(
+            rate,
+            1.,
+            CrossfeedConfig {
+                delay_us: 0.,
+                ..config
+            },
+        )
+        .unwrap();
+        let mut sine: Vec<_> = (0..rate / 5)
+            .map(|n| {
+                [
+                    (std::f64::consts::TAU * 5600. * f64::from(n) / f64::from(rate)).sin() as f32
+                        * 0.1,
+                    0.,
+                ]
+            })
+            .collect();
+        p.process(&mut sine).unwrap();
+        amplitudes.push(
+            sine[sine.len() / 2..]
+                .iter()
+                .map(|f| f64::from(f[1]).powi(2))
+                .sum::<f64>(),
+        );
+    }
+    assert!(amplitudes[1] < amplitudes[0] / 10.);
+    assert!(amplitudes[2] < amplitudes[1] / 100.);
+    for bad in [
+        CrossfeedConfig {
+            delay_us: f32::NAN,
+            ..Default::default()
+        },
+        CrossfeedConfig {
+            delay_us: 2001.,
+            ..Default::default()
+        },
+        CrossfeedConfig {
+            slope_db_oct: 18,
+            ..Default::default()
+        },
+    ] {
+        assert!(Crossfeed::with_config(rate, 0., bad).is_err());
+    }
 }

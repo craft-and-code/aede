@@ -4,7 +4,7 @@ use biquad::Coefficients;
 // A stable second-order impulse obeys h[n] = -a1*h[n-1] - a2*h[n-2].
 // Sum absolute geometric envelopes of its real or conjugate pole residues.
 // This bounds sample-domain transients, unlike a frequency-response maximum.
-pub(super) fn l1_bound(c: Coefficients<f64>) -> Result<f64, Error> {
+pub(crate) fn l1_bound(c: Coefficients<f64>) -> Result<f64, Error> {
     let h0 = c.b0;
     let h1 = c.b1 - c.a1 * h0;
     let h2 = c.b2 - c.a1 * h1 - c.a2 * h0;

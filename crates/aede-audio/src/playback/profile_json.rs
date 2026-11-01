@@ -23,6 +23,7 @@ impl PlaybackProfile {
                 "ceiling_db",
                 "crossfeed",
                 "crossfeed_config",
+                "equalizer_compensation",
                 "equalizer",
                 "impulse",
                 "corrections",
@@ -41,6 +42,9 @@ impl PlaybackProfile {
         }
         if value.get("crossfeed_config").is_some() && value.get("version").is_none() {
             return Err("Advanced crossfeed requires a versioned profile.".into());
+        }
+        if value.get("equalizer_compensation").is_some() && value.get("version").is_none() {
+            return Err("EQ level compensation requires a versioned profile.".into());
         }
         let normalize = value["normalize"]
             .as_str()
@@ -96,6 +100,11 @@ impl PlaybackProfile {
             legacy,
             render: super::render_json::parse(value.get("render"))?,
             effects: crate::dsp::effects::Profile {
+                equalizer_compensation: value
+                    .get("equalizer_compensation")
+                    .map(|v| v.as_bool().ok_or("Invalid EQ level compensation."))
+                    .transpose()?
+                    .unwrap_or(false),
                 ceiling_db: enabled.then_some(ceiling),
                 crossfeed,
                 crossfeed_config: super::effects_json::config(value.get("crossfeed_config"))?,
@@ -136,6 +145,9 @@ impl PlaybackProfile {
         }
         if !patch.contains_key("crossfeed_config") {
             parsed.effects.crossfeed_config = self.effects.crossfeed_config;
+        }
+        if !patch.contains_key("equalizer_compensation") {
+            parsed.effects.equalizer_compensation = self.effects.equalizer_compensation;
         }
         if !patch.contains_key("impulse") {
             parsed.effects.impulse = self.effects.impulse.clone();
@@ -201,6 +213,11 @@ impl PlaybackProfile {
         if let Some(ceiling) = self.effects.ceiling_db {
             value["true_peak"] = json!(true);
             value["ceiling_db"] = json!(ceiling);
+        }
+        if self.effects.equalizer_compensation {
+            value["equalizer_compensation"] = json!(true);
+            value["version"] = json!(PROFILE_VERSION);
+            value["processing"] = json!(if self.legacy { "legacy" } else { "shared" });
         }
         if self.effects.crossfeed != 0. {
             value["crossfeed"] = json!(self.effects.crossfeed);

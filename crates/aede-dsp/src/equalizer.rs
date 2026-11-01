@@ -11,6 +11,7 @@ mod settings;
 pub(crate) use curve::display_frequencies;
 pub use curve::{ChannelResponse, FrequencyResponse};
 pub use editor::{PointDirection, PointEdit, PointHandle};
+pub(crate) use response::l1_bound as impulse_bound;
 pub use settings::{EqualizerProfile, GraphicGains, Mode};
 /// Bounded work per channel; stored bands beyond the selected count remain retained.
 pub const MAX_BANDS: usize = 32;

@@ -119,3 +119,40 @@ fn silent_diagnostics_are_nullable_db_values_without_json_infinity() {
     assert_eq!(value["limiter_latency_frames"], 304);
     assert_eq!(value["stage"], "produced_pcm");
 }
+#[test]
+fn delayed_crossfeed_and_eq_compensation_round_trip_and_survive_unrelated_legacy_patches() {
+    let mut profile = PlaybackProfile::neutral();
+    profile.effects.crossfeed = 0.6;
+    profile.effects.crossfeed_config.delay_us = 375.5;
+    profile.effects.crossfeed_config.slope_db_oct = 24;
+    profile.effects.equalizer_compensation = true;
+    let document = profile.document().unwrap();
+    let restored = PlaybackProfile::parse(&document).unwrap();
+    assert_eq!(restored, profile);
+    let patched = profile
+        .merge(&json!({"normalize":"off","bass":1,"treble":0,"preamp":0}))
+        .unwrap();
+    assert!(patched.effects.equalizer_compensation);
+    assert_eq!(
+        patched.effects.crossfeed_config,
+        profile.effects.crossfeed_config
+    );
+    let old=PlaybackProfile::parse(&json!({"version":1,"normalize":"off","bass":0,"treble":0,"preamp":0,"crossfeed_config":{"cutoff_hz":700,"feed_db":4.5,"direct_db":null}})).unwrap();
+    assert_eq!(old.effects.crossfeed_config.delay_us, 0.);
+    assert_eq!(old.effects.crossfeed_config.slope_db_oct, 6);
+    assert!(!old.effects.equalizer_compensation);
+    for (key, bad) in [
+        ("delay_us", json!(-1)),
+        ("delay_us", json!(2001)),
+        ("slope_db_oct", json!(18)),
+        ("slope_db_oct", json!(12.5)),
+        ("slope_db_oct", json!(268)),
+    ] {
+        let mut invalid = document.clone();
+        invalid["crossfeed_config"][key] = bad;
+        assert!(PlaybackProfile::parse(&invalid).is_err());
+    }
+    let mut invalid = document;
+    invalid["equalizer_compensation"] = json!(1);
+    assert!(PlaybackProfile::parse(&invalid).is_err());
+}

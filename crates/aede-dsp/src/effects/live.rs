@@ -1,7 +1,7 @@
 //! Frame-aligned prepared filter crossfades, with one final protector after the blend.
 use super::{DspDiagnostics, Error, Limiter, LimiterStats, Pipeline, Profile, diagnostics::Meter};
 use std::collections::VecDeque;
-const HISTORY: usize = 65_536 + 256;
+const HISTORY: usize = 131_072;
 struct Branch {
     filters: Pipeline,
     gain: f32,
@@ -263,7 +263,10 @@ impl LivePipeline {
                 .max(fade.next.filters.diagnostics().convolution_quantum_frames);
             d.convolution_tail_frames = d
                 .convolution_tail_frames
-                .max(fade.next.filters.tail_frames());
+                .max(fade.next.filters.diagnostics().convolution_tail_frames);
+            d.crossfeed_tail_frames = d
+                .crossfeed_tail_frames
+                .max(fade.next.filters.diagnostics().crossfeed_tail_frames);
         }
         d
     }

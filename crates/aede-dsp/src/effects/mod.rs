@@ -3,7 +3,9 @@ mod convolution;
 mod convolution_inspect;
 mod crossfeed;
 mod crossfeed_config;
+mod crossfeed_filter;
 mod diagnostics;
+mod eq_level;
 mod headroom;
 mod limiter;
 mod live;
@@ -12,7 +14,10 @@ mod pipeline;
 pub use convolution::{Convolver, Impulse};
 pub use convolution_inspect::ImpulseInspection;
 pub use crossfeed::Crossfeed;
-pub use crossfeed_config::{CUTOFF_HZ_LIMITS, CrossfeedConfig, DIRECT_DB_LIMITS, FEED_DB_LIMITS};
+pub use crossfeed_config::{
+    CUTOFF_HZ_LIMITS, CrossfeedConfig, DELAY_US_LIMITS, DIRECT_DB_LIMITS, FEED_DB_LIMITS,
+    SLOPES_DB_OCT,
+};
 pub use diagnostics::DspDiagnostics;
 pub use headroom::{Headroom, preventive_headroom};
 pub use limiter::{Limiter, LimiterStats, RESERVE_DB};
