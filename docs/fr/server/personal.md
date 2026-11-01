@@ -201,3 +201,12 @@ La remise à zéro de l’historique de ce compte efface ses preuves ; les troph
 ### Filtres dynamiques de pistes individuelles
 
 La capacité additive `dynamic_browse_tracks` accepte une expression `browse-v1:` dont la vue `view` vaut `tracks`. Elle utilise `mode`, les bornes inclusives `years`, l’initiale du titre `alphabet`, `includeUnknownYear` et la recherche `query`. Le booléen optionnel `reverse` est réservé à cette vue ; il inverse la sélection complète avant pagination. Les critères de pays ou de genre sont refusés pour cette vue. Une piste sans album a une année d’album inconnue ; une piste retenue n’ajoute pas les autres titres de son album. La recherche couvre titres, artiste principal, clés et valeurs des tags locaux et noms/rôles crédités. Les collections peuvent conserver cette même expression pour le compte authentifié ; les futures pistes correspondantes les rejoignent. Les anciennes vues et règles enregistrées restent inchangées.
+
+
+## Collections manuelles
+
+La capacité `manual_collections_v1` ajoute les collections manuelles. Les vues indiquent `kind` (`smart` ou `manual`), `revision`, `can_restore_rule` et, pour le mode manuel, `member_count`. L'expression publique manuelle est vide : les clients utilisent l'identité immuable et sa révision, sans recopier le codec ni réévaluer l'ancienne règle.
+
+Le `PUT /api/me/v1/collection?name=Soir` accepte `{ "kind": "manual", "create_only": true }`. Le PATCH par `id` accepte `action` (`freeze`, `automatic`, `add`, `remove`), la `revision` courante et, pour les ajouts/retraits, `references`. Figer conserve la règle d'origine ; la réactiver remplace les ajustements manuels après confirmation dans l'interface. Un album ajouté fournit ses pistes actuelles, sans ajouts automatiques futurs. Les références devenues indisponibles restent enregistrées et supprimables.
+
+Le GET `/api/me/v1/collection/members` pagine les membres, y compris indisponibles. Le GET `/api/me/v1/search` accepte alternativement `collection_id` et `revision` pour sélectionner les pistes exactes. Les modifications sont atomiques, privées au propriétaire et refusées en cas de révision périmée (`409 collection_changed`). Limites : 4096 pistes, 512 Kio par définition, 128 références par modification. Voir le [contrat complet](../../server/personal.md) et l'[étude UX](../../design/manual-collections.md).

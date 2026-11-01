@@ -39,9 +39,10 @@ Account routes are additive and use the same error envelope as the catalog. The 
 | `/api/me/v1/parental/lease` | POST owner-bound external radio/podcast reserve/renew/release |
 | `/api/me/v1/annotation` | GET/PUT own annotations by `ref` |
 | `/api/me/v1/history` | GET/POST/DELETE own history and counts |
-| `/api/me/v1/collection` | GET/PUT/DELETE own collection by `name` |
+| `/api/me/v1/collection` | GET/PUT/PATCH/DELETE own intelligent or manual collection, with stable ID/revision content edits |
 | `/api/me/v1/collections` | GET own paginated collections |
 | `/api/me/v1/collection/albums` | GET current-owner evaluated collection album references |
+| `/api/me/v1/collection/members` | GET bounded owner-private manual members, including unavailable references |
 | `/api/me/v1/playback` | GET WebSocket; user/admin session, processed f32le and consumption acknowledgements; one track, finite queue or optional interactive seek/edit/checkpoint resume |
 
 ## Read routes
@@ -373,3 +374,5 @@ All routes below require a named administrator and retain exact-login ownership.
 ### Stable collection selectors
 
 The `collection_identity` capability adds `id` to every collection view. GET/PATCH/DELETE collection and GET collection/albums accept exactly one owner-scoped `id` or compatible `name`; PUT continues by name. Persistent IDs survive renames, and deleted IDs never redirect to a recreated name. See [identity, format-3 migration and downgrade limits](../../docs/server/presentation.md#stable-collection-identity).
+
+`manual_collections_v1` adds explicit core-owned membership, empty manual creation and revision-bound freeze/restore/add/remove. Definitions, original rules and unavailable member references remain in the same protected personal store. See the [manual collection API](../../docs/server/personal.md#manual-collections) for metadata, bounds and exact ID/revision search.

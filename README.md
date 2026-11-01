@@ -567,3 +567,5 @@ These are preparation templates, not records of completed audits.
 Aède is open-source software released under the **Mozilla Public License v2.0**.
 
 Designed for collectors who view digital music not as disposable streams, but as an irreplaceable historical record requiring meticulous care, clear provenance, and persistent ownership.
+
+Manual and intelligent collections share one domain implementation. See the [manual collections UX assessment and shared contract](docs/design/manual-collections.md).

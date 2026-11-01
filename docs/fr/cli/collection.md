@@ -52,3 +52,5 @@ La sortie décrit l’opération ou les données choisies. Lire avertissements e
 [collections](collections.md), [query](query.md), [copy](copy.md), [play](play.md).
 
 Guide détaillé existant : [querying.md](../../querying.md).
+
+Une collection manuelle créée dans Phémios ou via l’API utilise le même moteur pour l’affichage, la lecture, la copie et l’export. Les pistes indisponibles ne sont pas remplacées. `--query` remplace explicitement la définition par une règle intelligente ; l’édition des membres se fait dans Phémios ou via l’API.

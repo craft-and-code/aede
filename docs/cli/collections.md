@@ -1,6 +1,6 @@
-# collections — List the saved dynamic collections
+# collections — List saved collections
 
-collections lists saved dynamic queries and the track count each expression selects now. It is an overview of definitions, not a separate static-playlist store. An empty list means no definitions were saved, and the command shows how to create one.
+collections lists saved intelligent rules and manual collections, with the track count each definition selects now. Intelligent rules are reevaluated; manual membership is explicit and unavailable tracks remain stored. The Query column summarizes manual membership rather than printing its encoded definition. An empty list means no definitions were saved, and the command shows how to create one.
 
 Open a definition with collection NAME, edit it by supplying --query, or remove it with --remove on that singular command. The plural collections takes no name, pagination or export format options. It never changes a definition or copies audio.
 

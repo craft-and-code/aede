@@ -52,3 +52,5 @@ Output describes the selected operation or catalog data. Read any per-item warni
 [collections](collections.md), [query](query.md), [copy](copy.md), [play](play.md).
 
 Detailed existing guide: [querying.md](../querying.md).
+
+Manual collections created through Phémios or the personal API use the same selection path for listing, playback, copy and export. Missing tracks are not substituted. `--query` deliberately replaces the saved definition with the supplied intelligent rule; membership editing remains available through the personal API and Phémios. See [manual collections](../design/manual-collections.md).

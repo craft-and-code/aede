@@ -34,3 +34,5 @@ La sortie décrit l’opération ou les données choisies. Lire avertissements e
 [collection](collection.md).
 
 Guide détaillé existant : [querying.md](../../querying.md).
+
+Les collections manuelles sont également listées, avec leur nombre de pistes enregistrées. Leur sélection utilise les mêmes références explicites que Phémios, sans réévaluation d’une ancienne règle.
