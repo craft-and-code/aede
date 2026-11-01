@@ -158,3 +158,30 @@ fn maximum_ir_preparation_and_steady_processing_remain_bounded() {
     assert!(live.history.len() <= HISTORY);
     assert!(live.output.iter().flatten().all(|v| v.is_finite()));
 }
+
+#[test]
+fn the_latest_coalesced_filter_target_is_not_lost_when_eof_arrives_mid_transition() {
+    let mut p = LivePipeline::new(48000, &Profile::default()).unwrap();
+    p.push(&[[0.; 2]; 64]).unwrap();
+    p.transition_to(Profile {
+        crossfeed: 0.5,
+        ..Default::default()
+    })
+    .unwrap();
+    p.push(&[[0.25, 0.]]).unwrap();
+    let mut ir = vec![0.; 256];
+    ir[255] = 0.25;
+    let latest = Profile {
+        impulse: Some(std::sync::Arc::new(
+            super::super::Impulse::new(48000, 1, &ir).unwrap(),
+        )),
+        ..Default::default()
+    };
+    let expected_tail = Pipeline::new(48000, &latest).unwrap().tail_frames();
+    p.transition_to(latest.clone()).unwrap();
+    let out = p.finish().unwrap().to_vec();
+    assert_eq!(out.len(), expected_tail);
+    assert!(out.iter().flatten().any(|value| *value != 0.));
+    assert_eq!(p.requested_profile(), &latest);
+    assert!(p.finish().unwrap().is_empty());
+}

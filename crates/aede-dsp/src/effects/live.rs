@@ -218,6 +218,16 @@ impl LivePipeline {
         }
         self.mixed.clear();
         self.collect(true);
+        // An update accepted during the fade still owns any future causal tail.
+        // Warm it against original input and skip already emitted frames, including
+        // the retired branch's tail; do not replay programme or invent source input.
+        if let Some(profile) = self.queued.take() {
+            self.begin(profile)?;
+            if let Some(fade) = &mut self.fade {
+                fade.next.finish()?;
+            }
+            self.collect(true);
+        }
         self.protect()?;
         if let Some(limiter) = &mut self.limiter {
             let tail = limiter.finish()?;
