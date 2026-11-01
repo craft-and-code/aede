@@ -85,3 +85,33 @@ fn invalid_input_cannot_be_replaced_by_a_successful_empty_eof() {
     assert!(!stream.snapshot().completed);
     stream.close().unwrap();
 }
+#[test]
+fn a_late_owner_failure_revokes_success_in_the_shared_snapshot() {
+    let fmt = IntegerPcmFormat::new(8000, ChannelLayout::STEREO, 32).unwrap();
+    let settings = Settings {
+        buffer_ms: 250,
+        prefill_ms: 2,
+    };
+    let record = Arc::new(super::super::test_support::Record::default());
+    let mut output = StreamOutput::with_factory(
+        fmt,
+        settings,
+        super::super::test_support::factory(record, settings),
+    )
+    .unwrap();
+    output.write(&[1, -1]).unwrap();
+    output.finish().unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while !output.poll_admitted(|| Ok(())).unwrap().completed {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        output
+            .poll_admitted(|| Err("owner retired".into()))
+            .is_err()
+    );
+    let snapshot = output.snapshot();
+    assert!(snapshot.error.is_some());
+    assert!(!snapshot.completed);
+}

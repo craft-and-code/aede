@@ -217,16 +217,21 @@ impl StreamOutput {
     }
     pub fn snapshot(&self) -> Snapshot {
         let q = self.producer.snapshot();
+        let error = self
+            .close_error
+            .clone()
+            .or_else(|| self.signals.error().map(label));
         Snapshot {
             supplied_frames: self.supplied,
             consumed_frames: self.signals.consumed.load(Ordering::Acquire),
             queued_frames: q.queued_frames,
             admitted: self.signals.admitted.load(Ordering::Acquire),
-            completed: self.signals.completed.load(Ordering::Acquire)
+            completed: error.is_none()
+                && self.signals.completed.load(Ordering::Acquire)
                 && self.sealed
                 && self.signals.consumed.load(Ordering::Acquire) == self.supplied,
             stopped: self.signals.stopped.load(Ordering::Acquire),
-            error: self.signals.error().map(label),
+            error,
         }
     }
     fn refuse<T>(&self, error: &str) -> Result<T, String> {
