@@ -1,5 +1,6 @@
+use super::super::api::AudioBuffer;
 use super::*;
-use crate::dop::{Carrier, coreaudio::api::AudioBuffer};
+use crate::dop::Carrier;
 use std::mem::{offset_of, size_of};
 
 #[test]

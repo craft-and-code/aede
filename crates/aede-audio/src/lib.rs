@@ -51,5 +51,19 @@ mod test_support;
 
 #[cfg(feature = "loudness")]
 pub mod loudness;
-#[cfg(any(feature = "output", feature = "loudness"))]
+#[cfg(any(feature = "output", feature = "loudness", feature = "integer-output"))]
 mod source_identity;
+
+#[cfg(feature = "integer-output")]
+pub mod integer_output;
+#[cfg(all(
+    feature = "dop-output",
+    any(
+        target_os = "macos",
+        target_os = "windows",
+        all(target_os = "linux", feature = "dop-alsa"),
+        feature = "integer-output",
+        test
+    )
+))]
+mod native_output;

@@ -111,3 +111,60 @@ fn physical_and_virtual_carriers_must_match_without_rate_or_storage_conversion()
     }
     assert!(plan(&[], &[ranged], target).is_err());
 }
+
+#[cfg(feature = "integer-output")]
+#[test]
+fn native_pcm_admission_keeps_source_rate_layout_and_sufficient_integer_precision() {
+    use crate::{dsp::ChannelLayout, format::IntegerPcmFormat};
+    for bits in [16, 24, 32] {
+        let source = IntegerPcmFormat::new(96000, ChannelLayout::STEREO, bits).unwrap();
+        let bytes = bits / 8;
+        let d = Description {
+            rate: 96000.,
+            id: u32::from_be_bytes(*b"lpcm"),
+            flags: SIGNED | PACKED | NON_MIXABLE,
+            bytes_per_packet: 2 * bytes,
+            frames_per_packet: 1,
+            bytes_per_frame: 2 * bytes,
+            channels: 2,
+            bits,
+            reserved: 0,
+        };
+        let range = Ranged {
+            format: d,
+            minimum: 96000.,
+            maximum: 96000.,
+        };
+        let plan = select(&[range], &[range], Target::Pcm(source)).unwrap();
+        let Encoding::Pcm(adapter) = plan.encoding else {
+            panic!("wrong transport")
+        };
+        assert_eq!(adapter.source_format(), source);
+        let mut bad = range;
+        bad.format.flags |= 1;
+        assert!(select(&[range], &[bad], Target::Pcm(source)).is_err());
+        let mut bad = range;
+        bad.format.channels = 1;
+        assert!(select(&[range], &[bad], Target::Pcm(source)).is_err());
+        let other = IntegerPcmFormat::new(48000, ChannelLayout::STEREO, bits).unwrap();
+        assert!(select(&[range], &[range], Target::Pcm(other)).is_err());
+    }
+    let src = IntegerPcmFormat::new(96000, ChannelLayout::STEREO, 32).unwrap();
+    let d = Description {
+        rate: 96000.,
+        id: u32::from_be_bytes(*b"lpcm"),
+        flags: SIGNED | PACKED | NON_MIXABLE,
+        bytes_per_packet: 6,
+        frames_per_packet: 1,
+        bytes_per_frame: 6,
+        channels: 2,
+        bits: 24,
+        reserved: 0,
+    };
+    let r = Ranged {
+        format: d,
+        minimum: 96000.,
+        maximum: 96000.,
+    };
+    assert!(select(&[r], &[r], Target::Pcm(src)).is_err());
+}

@@ -6,12 +6,9 @@ use super::{
     device::{self, Prepared},
 };
 use crate::dop::Payload;
+use crate::native_output::state::{Fault, Signals};
 use crate::{
-    dop::{
-        Format,
-        render::Renderer,
-        state::{Fault, Signals},
-    },
+    dop::{Format, render::Renderer as DopRenderer},
     queue::PcmConsumer,
 };
 use std::{
@@ -25,21 +22,71 @@ use std::{
     time::Duration,
 };
 
+pub(super) enum Renderer {
+    Dop(DopRenderer),
+    #[cfg(feature = "integer-output")]
+    Pcm(crate::integer_output::render::Renderer),
+}
+impl Renderer {
+    #[cfg(test)]
+    fn new(
+        input: PcmConsumer<Payload>,
+        format: Format,
+        carrier: crate::dop::Carrier,
+        signals: Arc<Signals>,
+    ) -> Self {
+        Self::Dop(DopRenderer::new(input, format, carrier, signals))
+    }
+    fn frame_bytes(&self) -> usize {
+        match self {
+            Self::Dop(r) => r.frame_bytes(),
+            #[cfg(feature = "integer-output")]
+            Self::Pcm(r) => r.frame_bytes(),
+        }
+    }
+    fn channels(&self) -> usize {
+        match self {
+            Self::Dop(r) => r.channels(),
+            #[cfg(feature = "integer-output")]
+            Self::Pcm(r) => r.channels(),
+        }
+    }
+    fn render(&mut self, out: &mut [u8]) {
+        match self {
+            Self::Dop(r) => r.render(out),
+            #[cfg(feature = "integer-output")]
+            Self::Pcm(r) => r.render(out),
+        }
+    }
+}
+impl From<DopRenderer> for Renderer {
+    fn from(r: DopRenderer) -> Self {
+        Self::Dop(r)
+    }
+}
 pub(super) struct Client {
     pub(super) signals: Arc<Signals>,
     busy: AtomicBool,
     renderer: UnsafeCell<Renderer>,
     frame_bytes: usize,
+    channels: usize,
     maximum_bytes: usize,
 }
 impl Client {
-    pub(super) fn new(renderer: Renderer, signals: Arc<Signals>, frame_limit: usize) -> Self {
+    pub(super) fn new(
+        renderer: impl Into<Renderer>,
+        signals: Arc<Signals>,
+        frame_limit: usize,
+    ) -> Self {
+        let renderer = renderer.into();
         let frame_bytes = renderer.frame_bytes();
+        let channels = renderer.channels();
         Self {
             signals,
             busy: AtomicBool::new(false),
             renderer: UnsafeCell::new(renderer),
             frame_bytes,
+            channels,
             maximum_bytes: frame_limit * frame_bytes,
         }
     }
@@ -133,7 +180,7 @@ unsafe fn render_client(client: &Client, output: *mut BufferList) -> i32 {
     }
     if buffer.data.is_null()
         || size > client.maximum_bytes
-        || buffer.channels != 2
+        || buffer.channels as usize != client.channels
         || !size.is_multiple_of(client.frame_bytes)
     {
         client.signals.fail(Fault::Buffer);
@@ -171,7 +218,7 @@ unsafe extern "C" fn changed(
     0
 }
 
-pub(in crate::dop) struct Session {
+pub(crate) struct Session {
     prepared: Option<Prepared>,
     context: Option<Context<'static>>,
     signals: Arc<Signals>,
@@ -187,15 +234,65 @@ impl Session {
         input: PcmConsumer<Payload>,
         signals: Arc<Signals>,
     ) -> Result<Self, String> {
+        Self::open_with(
+            uid,
+            super::format::Target::Dop(format),
+            signals.clone(),
+            |plan| {
+                #[cfg(feature = "integer-output")]
+                let carrier = match plan.encoding {
+                    super::format::Encoding::Dop(carrier) => carrier,
+                    #[cfg(feature = "integer-output")]
+                    super::format::Encoding::Pcm(_) => {
+                        return Err("mismatched native transport plan".into());
+                    }
+                };
+                #[cfg(not(feature = "integer-output"))]
+                let super::format::Encoding::Dop(carrier) = plan.encoding;
+                Ok(Renderer::Dop(DopRenderer::new(
+                    input, format, carrier, signals,
+                )))
+            },
+        )
+    }
+    #[cfg(feature = "integer-output")]
+    pub(crate) fn open_pcm(
+        uid: &str,
+        format: crate::format::IntegerPcmFormat,
+        input: PcmConsumer<i32>,
+        signals: Arc<Signals>,
+        reserve: usize,
+    ) -> Result<Self, String> {
+        Self::open_with(
+            uid,
+            super::format::Target::Pcm(format),
+            signals.clone(),
+            |plan| {
+                let super::format::Encoding::Pcm(adapter) = plan.encoding else {
+                    return Err("mismatched native transport plan".into());
+                };
+                Ok(Renderer::Pcm(crate::integer_output::render::Renderer::new(
+                    input, adapter, signals, reserve,
+                )))
+            },
+        )
+    }
+    fn open_with(
+        uid: &str,
+        target: super::format::Target,
+        signals: Arc<Signals>,
+        renderer: impl FnOnce(super::format::Plan) -> Result<Renderer, String>,
+    ) -> Result<Self, String> {
         let Prepared {
             lease,
             plan,
             frame_limit,
             tail,
             watched,
-        } = device::prepare(uid, format, &|| signals.current())?;
-        let renderer = Renderer::new(input, format, plan.carrier, signals.clone());
-        let client = Box::new(Client::new(renderer, signals.clone(), frame_limit));
+        } = device::prepare(uid, target, &|| signals.current())?;
+        let built = renderer(plan)
+            .map(|renderer| Box::new(Client::new(renderer, signals.clone(), frame_limit)));
+        let (lease, client) = lease.checked(built)?;
         let (lease, context) = lease.checked(Context::new(&REGISTRY, client))?;
         let prepared = Prepared {
             lease,

@@ -4,8 +4,7 @@
 #[path = "dop/alsa.rs"]
 mod alsa;
 #[cfg(all(feature = "dop-output", target_os = "macos"))]
-#[path = "dop/coreaudio/mod.rs"]
-mod coreaudio;
+use crate::native_output::coreaudio;
 #[cfg(all(
     feature = "dop-output",
     any(
@@ -15,8 +14,7 @@ mod coreaudio;
         test
     )
 ))]
-#[path = "dop/driver.rs"]
-mod driver;
+use crate::native_output::driver;
 #[cfg(all(
     feature = "dop-output",
     any(
@@ -59,7 +57,7 @@ mod push;
     )
 ))]
 #[path = "dop/render.rs"]
-mod render;
+pub(crate) mod render;
 #[cfg(all(
     feature = "dop-output",
     any(
@@ -69,8 +67,7 @@ mod render;
         test
     )
 ))]
-#[path = "dop/state.rs"]
-mod state;
+use crate::native_output::state;
 #[cfg(all(
     feature = "dop-output",
     any(

@@ -30,6 +30,8 @@ cargo test -p aede-audio --no-default-features --locked --offline
 cargo test -p aede-audio --no-default-features --features decode --locked --offline
 cargo test -p aede-audio --no-default-features --features loudness --locked --offline
 cargo test -p aede-audio --no-default-features --features integer-transport --locked --offline
+cargo clippy -p aede-audio --no-default-features --features integer-output --locked --offline -- -D warnings
+cargo clippy -p aede-audio --no-default-features --features dop-output --locked --offline -- -D warnings
 cargo test -p aede-dsp --no-default-features --locked --offline
 source_target="${CARGO_TARGET_DIR:-target}"
 python3 tools/accounts_terminal_tests.py --binary "$source_target/debug/aede"

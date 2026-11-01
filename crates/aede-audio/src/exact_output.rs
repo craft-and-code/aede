@@ -322,28 +322,54 @@ impl ExactPcmAdapter {
             .map_err(ExactOutputError::Allocation)?;
         encoded.clear();
         for &sample in samples {
-            match self.output.representation() {
-                ExactSampleRepresentation::Signed16Le => {
-                    encoded.extend_from_slice(&(sample as i16).to_le_bytes());
-                }
-                ExactSampleRepresentation::PackedSigned24Le => {
-                    let widened = sample << (24 - bits);
-                    encoded.extend_from_slice(&widened.to_le_bytes()[..3]);
-                }
-                ExactSampleRepresentation::Signed32Le => {
-                    encoded.extend_from_slice(&(sample << (32 - bits)).to_le_bytes());
-                }
-                ExactSampleRepresentation::Float32Le => {
-                    let normalized = sample as f32 / (1_u32 << (bits - 1)) as f32;
-                    encoded.extend_from_slice(&normalized.to_le_bytes());
-                }
-                ExactSampleRepresentation::Float64Le => {
-                    let normalized = f64::from(sample) / f64::from(1_u32 << (bits - 1));
-                    encoded.extend_from_slice(&normalized.to_le_bytes());
-                }
-            }
+            let value = self.sample_bytes(sample);
+            encoded.extend_from_slice(&value[..self.output.representation().bytes_per_sample()]);
         }
         Ok(frames)
+    }
+    /// Encode one complete frame into preallocated callback storage, without allocation.
+    /// Validation precedes every write; no source sample is modified.
+    pub fn write_frame(self, samples: &[i32], output: &mut [u8]) -> Result<(), ExactOutputError> {
+        let width = self.output.representation().bytes_per_sample();
+        if samples.len() != usize::from(self.source.channels())
+            || output.len() != samples.len() * width
+        {
+            return Err(ExactOutputError::IncompleteFrame);
+        }
+        for (index, &sample) in samples.iter().enumerate() {
+            if !self.source.contains(sample) {
+                return Err(ExactOutputError::SampleOutOfRange {
+                    index,
+                    sample,
+                    bits: self.source.bits_per_sample(),
+                });
+            }
+        }
+        for (&sample, out) in samples.iter().zip(output.chunks_exact_mut(width)) {
+            out.copy_from_slice(&self.sample_bytes(sample)[..width]);
+        }
+        Ok(())
+    }
+    fn sample_bytes(self, sample: i32) -> [u8; 8] {
+        let bits = self.source.bits_per_sample();
+        let mut out = [0; 8];
+        match self.output.representation() {
+            ExactSampleRepresentation::Signed16Le => {
+                out[..2].copy_from_slice(&(sample as i16).to_le_bytes())
+            }
+            ExactSampleRepresentation::PackedSigned24Le => {
+                out[..3].copy_from_slice(&(sample << (24 - bits)).to_le_bytes()[..3])
+            }
+            ExactSampleRepresentation::Signed32Le => {
+                out[..4].copy_from_slice(&(sample << (32 - bits)).to_le_bytes())
+            }
+            ExactSampleRepresentation::Float32Le => out[..4]
+                .copy_from_slice(&(sample as f32 / (1_u32 << (bits - 1)) as f32).to_le_bytes()),
+            ExactSampleRepresentation::Float64Le => out.copy_from_slice(
+                &(f64::from(sample) / f64::from(1_u32 << (bits - 1))).to_le_bytes(),
+            ),
+        }
+        out
     }
 }
 

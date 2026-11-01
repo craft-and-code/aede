@@ -1,10 +1,10 @@
 //! Explicit USB DAC selection and verified HAL lease. No default-device fallback.
 use super::{
     api::{self, Property},
-    format::{Description, Plan, Ranged, plan},
+    format::{Description, Plan, Ranged, Target, select},
     lease::{Backend, Lease},
 };
-use crate::dop::Format;
+
 use std::{
     sync::{Mutex, MutexGuard},
     time::Duration,
@@ -36,6 +36,7 @@ pub(super) struct HalDevice {
     pub device: u32,
     pub stream: u32,
     uid: String,
+    channels: usize,
 }
 pub(super) struct Prepared {
     pub lease: Lease<HalDevice>,
@@ -58,7 +59,7 @@ fn streams(device: u32, scope: u32) -> Result<Vec<u32>, String> {
 
 pub(super) fn prepare(
     uid: &str,
-    format: Format,
+    format: Target,
     current: &impl Fn() -> Result<(), String>,
 ) -> Result<Prepared, String> {
     let _guard = control_guard()?;
@@ -81,11 +82,12 @@ pub(super) fn prepare(
         device,
         stream: *stream,
         uid: uid.into(),
+        channels: format.channels(),
     };
     backend.health()?;
     let physical: Vec<Ranged> = api::list(*stream, Property::global(b"pfta"))?;
     let virtual_formats: Vec<Ranged> = api::list(*stream, Property::global(b"sfma"))?;
-    let plan = plan(&physical, &virtual_formats, format)?;
+    let plan = select(&physical, &virtual_formats, format)?;
     let pid = i32::try_from(std::process::id())
         .map_err(|_| "process ID is outside CoreAudio's PID type")?;
     let lease = Lease::acquire(backend, plan, pid, current)?;
@@ -101,12 +103,12 @@ pub(super) fn prepare(
             + u64::from(safety)
             + u64::from(device_latency)
             + u64::from(stream_latency);
-        if tail > u64::from(format.carrier_rate()) * 2 {
+        if tail > u64::from(format.rate()) * 2 {
             return Err("DoP hardware latency exceeds its bounded drain profile".into());
         }
         Ok((
             frames as usize,
-            Duration::from_secs_f64(tail as f64 / f64::from(format.carrier_rate())),
+            Duration::from_secs_f64(tail as f64 / f64::from(format.rate())),
         ))
     })();
     let (lease, (frame_limit, tail)) = lease.checked(geometry)?;
@@ -123,7 +125,7 @@ pub(super) fn prepare(
         (*stream, Property::global(b"sfmt")),
         (*stream, Property::global(b"schn")),
     ];
-    for element in 0..=2 {
+    for element in 0..=format.channels() as u32 {
         for selector in [b"volm", b"mute"] {
             let address = Property::output(selector, element);
             if api::has(device, address) {
@@ -183,12 +185,14 @@ impl Backend for HalDevice {
         {
             return Err("DoP requires a dedicated active output-only DAC stream".into());
         }
-        if api::list::<u32>(self.device, Property::output(b"dch2", 0))? != [1, 2] {
+        if self.channels == 2
+            && api::list::<u32>(self.device, Property::output(b"dch2", 0))? != [1, 2]
+        {
             return Err(
                 "DoP needs verified front-left/front-right hardware channel association".into(),
             );
         }
-        for element in 0..=2 {
+        for element in 0..=self.channels as u32 {
             let volume = Property::output(b"volm", element);
             if api::has(self.device, volume) && api::get::<f32>(self.device, volume)? != 1.0 {
                 return Err(
@@ -206,7 +210,7 @@ impl Backend for HalDevice {
 }
 
 /// Read-only inventory. A listed device is not a qualified DoP route.
-pub(in crate::dop) fn inventory() -> Result<Vec<(String, String)>, String> {
+pub(crate) fn inventory() -> Result<Vec<(String, String)>, String> {
     let mut result = Vec::new();
     for id in api::ids()? {
         if streams(id, api::OUTPUT)?.is_empty() {

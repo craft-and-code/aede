@@ -1,5 +1,6 @@
 use super::*;
-use crate::dop::{Carrier, Format, render::Renderer, state::Signals};
+use crate::dop::{Carrier, Format, render::Renderer};
+use crate::native_output::state::Signals;
 use std::sync::Arc;
 
 fn client(tag: u64) -> (Box<Client>, std::sync::Weak<Signals>) {

@@ -27,6 +27,7 @@ queue = ["dep:rtrb", "dsp"]
 device-events = ["dep:cpal"]
 output = ["decode", "queue", "device-events", "dop-output"]
 # Exclusive integer DoP on macOS/Windows; no CPAL requirement on musl.
+integer-output = ["dop-output"]
 dop-output = ["decode", "queue", "dep:windows"]
 # Explicit ALSA support also works for custom musl builds with libasound.
 dop-alsa = ["dop-output", "dep:alsa"]

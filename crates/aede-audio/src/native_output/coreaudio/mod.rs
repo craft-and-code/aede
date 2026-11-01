@@ -10,6 +10,6 @@ mod device;
 mod format;
 mod lease;
 #[cfg(target_os = "macos")]
-pub(super) use callback::Session;
+pub(crate) use callback::Session;
 #[cfg(target_os = "macos")]
-pub(super) use device::inventory;
+pub(crate) use device::inventory;

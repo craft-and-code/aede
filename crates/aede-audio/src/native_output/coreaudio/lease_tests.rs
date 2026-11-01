@@ -50,7 +50,7 @@ fn plan() -> Plan {
     Plan {
         physical: description(176400.0),
         virtual_format: description(176400.0),
-        carrier: crate::dop::Carrier::Packed24Le,
+        encoding: super::super::format::Encoding::Dop(crate::dop::Carrier::Packed24Le),
     }
 }
 impl Backend for Fake {

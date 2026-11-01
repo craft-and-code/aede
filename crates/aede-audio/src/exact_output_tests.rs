@@ -413,3 +413,21 @@ fn original_32_bit_endpoints_and_low_bits_survive_exact_integer_packing() {
     .unwrap();
     assert!(ExactPcmAdapter::new(format, narrow).is_err());
 }
+
+#[test]
+fn callback_frame_mapping_matches_bounded_block_mapping_without_partial_writes() {
+    for bits in [16, 24, 32] {
+        let layout = ChannelLayout::STEREO;
+        let a = adapter(bits, layout, ExactSampleRepresentation::Signed32Le, 32);
+        let full = 1_i64 << (bits - 1);
+        let source = [-full as i32, (full - 1) as i32];
+        let mut reference = Vec::new();
+        a.encode_block(&source, &mut reference).unwrap();
+        let mut frame = [0; 8];
+        a.write_frame(&source, &mut frame).unwrap();
+        assert_eq!(reference, frame);
+        let mut bad = [7; 7];
+        assert!(a.write_frame(&source, &mut bad).is_err());
+        assert_eq!(bad, [7; 7]);
+    }
+}

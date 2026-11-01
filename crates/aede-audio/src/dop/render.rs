@@ -6,7 +6,7 @@ use super::{
 use crate::queue::PcmConsumer;
 use std::sync::{Arc, atomic::Ordering};
 
-pub(super) struct Renderer {
+pub(crate) struct Renderer {
     input: PcmConsumer<Payload>,
     encoder: Encoder,
     signals: Arc<Signals>,
@@ -27,6 +27,9 @@ impl Renderer {
             channels: format.channels(),
             preamble: 32,
         }
+    }
+    pub fn channels(&self) -> usize {
+        self.channels
     }
     pub fn frame_bytes(&self) -> usize {
         self.encoder.frame_bytes()

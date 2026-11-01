@@ -1,8 +1,6 @@
 //! Control-thread ownership of a native output; source reads stay independent.
-use super::{
-    Format, Payload,
-    state::{Fault, Signals},
-};
+use super::state::{Fault, Signals};
+use crate::dop::{Format, Payload};
 use crate::queue::PcmConsumer;
 use std::{
     sync::{Arc, atomic::Ordering, mpsc::SyncSender},
@@ -10,7 +8,7 @@ use std::{
 };
 
 #[derive(Debug)]
-pub(super) enum ServiceError {
+pub(crate) enum ServiceError {
     Retired,
     Failed(String),
 }
@@ -40,7 +38,7 @@ impl From<&str> for ServiceError {
     }
 }
 
-pub(super) trait Driver {
+pub(crate) trait Driver {
     fn service(&mut self) -> Result<(), ServiceError> {
         Ok(())
     }
@@ -51,11 +49,9 @@ pub(super) trait Driver {
     fn tail(&self) -> Duration;
     fn close(&mut self) -> Result<(), String>;
 }
-pub(super) type Factory = Arc<
-    dyn Fn(Format, PcmConsumer<Payload>, Arc<Signals>) -> Result<Box<dyn Driver>, String>
-        + Send
-        + Sync,
->;
+pub(crate) type Factory = FactoryFor<Format, Payload>;
+pub(crate) type FactoryFor<F, S> =
+    Arc<dyn Fn(F, PcmConsumer<S>, Arc<Signals>) -> Result<Box<dyn Driver>, String> + Send + Sync>;
 
 /// Retirement inside a native query is a normal stop. Actual I/O errors and
 /// source/route faults still propagate, including faults racing cancellation.
@@ -70,10 +66,10 @@ fn service(driver: &mut dyn Driver, signals: &Signals) -> Result<bool, String> {
     }
 }
 
-pub(super) fn run(
-    factory: Factory,
-    format: Format,
-    input: PcmConsumer<Payload>,
+pub(crate) fn run<F: Copy, S: crate::queue::QueueSample>(
+    factory: FactoryFor<F, S>,
+    format: F,
+    input: PcmConsumer<S>,
     signals: Arc<Signals>,
     sender: SyncSender<Result<(), String>>,
 ) -> Result<(), String> {

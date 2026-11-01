@@ -6,7 +6,7 @@ use std::sync::{
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
-pub(super) enum Fault {
+pub(crate) enum Fault {
     Source = 1,
     Underrun,
     Buffer,
@@ -30,7 +30,7 @@ impl Fault {
     }
 }
 
-pub(super) struct Signals {
+pub(crate) struct Signals {
     pub cancel: AtomicBool,
     pub admitted: AtomicBool,
     pub paused: AtomicBool,

@@ -40,6 +40,10 @@ impl IntegerPcmFormat {
     }
 
     /// Source frames per second, without rate conversion.
+    /// Unmodified rate/layout metadata, independent of output-device admission.
+    pub fn pcm_format(self) -> PcmStreamFormat {
+        self.pcm
+    }
     pub fn sample_rate(self) -> u32 {
         self.pcm.sample_rate()
     }

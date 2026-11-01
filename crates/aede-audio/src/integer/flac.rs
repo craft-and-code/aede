@@ -150,6 +150,10 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
             },
         }
     }
+    pub(super) fn total_frames(&self) -> Option<u64> {
+        self.declared_frames
+    }
+
     pub fn md5_status(&self) -> FlacMd5Status {
         self.status
     }

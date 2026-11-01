@@ -73,6 +73,13 @@ impl IntegerFileDecoder {
     }
 
     /// Original rate, valid precision and channel association.
+    /// Declared complete source length; unknown FLAC lengths remain unknown.
+    pub fn total_frames(&self) -> Option<u64> {
+        match &self.source {
+            Source::Flac(f) => f.total_frames(),
+            Source::Wav(w) => Some(w.total_frames()),
+        }
+    }
     pub fn format(&self) -> IntegerPcmFormat {
         self.format
     }

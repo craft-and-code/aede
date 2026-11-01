@@ -21,6 +21,7 @@ pub(super) struct IntegerWavStream {
     file: File,
     format: PcmFormat,
     remaining: u64,
+    total_frames: u64,
     bytes: Vec<u8>,
     failure: Option<String>,
 }
@@ -116,6 +117,7 @@ impl IntegerWavStream {
             .map_err(decode_error)?;
         Ok(Self {
             file,
+            total_frames: remaining / u64::from(format.block_align),
             format,
             remaining,
             bytes: Vec::new(),
@@ -123,6 +125,9 @@ impl IntegerWavStream {
         })
     }
 
+    pub(super) fn total_frames(&self) -> u64 {
+        self.total_frames
+    }
     pub(super) fn sample_rate(&self) -> u32 {
         self.format.sample_rate
     }
