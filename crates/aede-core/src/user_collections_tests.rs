@@ -149,3 +149,13 @@ fn manual_membership_and_retained_rules_round_trip_without_changing_legacy_colle
         original.revision()
     );
 }
+
+#[test]
+fn collection_revisions_retire_name_edits_as_well_as_membership() {
+    let mut data = UserData::default();
+    data.save_collection(LOCAL_USER, "Before", "loved", 1)
+        .unwrap();
+    let previous = data.collections[0].revision();
+    data.collections[0].name = "After".into();
+    assert_ne!(previous, data.collections[0].revision());
+}

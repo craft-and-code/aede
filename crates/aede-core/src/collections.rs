@@ -69,10 +69,7 @@ impl ManualCollection {
             track_reference(&reference.to_token())?;
         }
         if let Some(rule) = &self.rule {
-            if rule.trim().is_empty() || rule.len() > 8192 || rule.starts_with(PREFIX) {
-                return Err("Invalid retained intelligent collection rule.".into());
-            }
-            query::parse(rule).map_err(|e| e.to_string())?;
+            validate_smart_rule(rule)?;
         }
         Ok(())
     }
@@ -95,9 +92,7 @@ impl ManualCollection {
     }
     /// Resolve the complete smart selection once, including attributed/private predicates.
     pub fn freeze(rule: &str, context: &query::Context<'_>) -> Result<Self, String> {
-        if rule.trim().is_empty() || rule.len() > 8192 || rule.starts_with(PREFIX) {
-            return Err("Only an intelligent collection can be frozen.".into());
-        }
+        validate_smart_rule(rule)?;
         let parsed = query::parse(rule).map_err(|e| e.to_string())?;
         let rows = query::run(&parsed, context);
         if rows.len() > MAX_TRACKS {
@@ -189,7 +184,8 @@ impl Collection {
         use md5::{Digest, Md5};
         let mut hash = Md5::new();
         hash.update(self.id.as_bytes());
-        hash.update([0]);
+        hash.update((self.name.len() as u64).to_le_bytes());
+        hash.update(self.name.as_bytes());
         hash.update(self.expression.as_bytes());
         format!("{:x}", hash.finalize())
     }
@@ -215,3 +211,25 @@ pub fn edit_definition(
         _ => Err("Invalid collection content operation.".into()),
     }
 }
+
+/// Validate a user-editable intelligent rule without accepting opaque manual membership.
+pub fn validate_smart_rule(rule: &str) -> Result<(), String> {
+    if rule.trim().is_empty() || rule.len() > 8192 || rule.starts_with(PREFIX) {
+        return Err("An intelligent rule must contain 1 to 8192 bytes.".into());
+    }
+    query::parse(rule).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Replace only an intelligent definition; manual membership requires explicit restoration first.
+pub fn replace_smart_rule(current: &str, replacement: &str) -> Result<String, String> {
+    if current.starts_with(PREFIX) {
+        return Err("Restore the original rule before editing a manual collection's rule.".into());
+    }
+    validate_smart_rule(replacement)?;
+    Ok(replacement.to_owned())
+}
+
+#[cfg(test)]
+#[path = "collections_tests.rs"]
+mod tests;
