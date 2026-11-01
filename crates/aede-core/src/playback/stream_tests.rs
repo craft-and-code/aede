@@ -446,3 +446,19 @@ fn pre_downmix_correction_retains_original_observations_and_drains_delay_once() 
     );
     assert!(track.set_source_channels(Some(&profile)).is_err());
 }
+
+#[test]
+fn retaining_source_channels_cannot_silently_replace_an_admitted_converter_format() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/channel_fixtures/surround-5_1.wav");
+    let mut track = PcmTrack::open_stereo(&path).unwrap();
+    let rate = if track.source_format().sample_rate() == 48000 {
+        44100
+    } else {
+        48000
+    };
+    track.set_output_rate(rate).unwrap();
+    let before = track.format();
+    assert!(track.retain_source_channels().is_err());
+    assert_eq!(track.format(), before);
+}

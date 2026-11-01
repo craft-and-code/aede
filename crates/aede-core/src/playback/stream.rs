@@ -91,8 +91,8 @@ pub struct PcmTrack {
 impl PcmTrack {
     /// Retain original channel order for the shared whole-session renderer.
     pub fn retain_source_channels(&mut self) -> Result<(), String> {
-        if self.started {
-            return Err("Source layout must be selected before reading.".into());
+        if self.started || self.resampler.is_some() {
+            return Err("Source layout must be selected before reading or rate conversion.".into());
         }
         self.downmix = None;
         self.format = self.source_format;
