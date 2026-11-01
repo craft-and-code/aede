@@ -111,3 +111,41 @@ fn format_three_requires_persisted_ids_and_old_writers_cannot_read_it() {
     // The previous reader accepts only 1/2, so the new writer's version is essential.
     assert!(!matches!(saved.field_u32("format_version").unwrap(), 1 | 2));
 }
+
+#[test]
+fn manual_membership_and_retained_rules_round_trip_without_changing_legacy_collections() {
+    let file = TemporaryUser::new();
+    let mut data = UserData::default();
+    data.save_collection(LOCAL_USER, "Smart", "genre:Jazz", 1)
+        .unwrap();
+    let manual = crate::collections::ManualCollection {
+        tracks: [EntityRef::new(
+            crate::model::EntityKind::Track,
+            "/missing/album/track.flac",
+        )]
+        .into(),
+        rule: Some("genre:Jazz".into()),
+    }
+    .encode()
+    .unwrap();
+    data.save_collection(LOCAL_USER, "Manual", &manual, 2)
+        .unwrap();
+    let original = data.collection(LOCAL_USER, "Manual").unwrap().clone();
+    save(&data, &file.path()).unwrap();
+    let restored = load(&file.path()).unwrap().unwrap();
+    assert_eq!(
+        restored.collection(LOCAL_USER, "Manual").unwrap(),
+        &original
+    );
+    assert_eq!(
+        restored.collection(LOCAL_USER, "Smart").unwrap().expression,
+        "genre:Jazz"
+    );
+    assert_eq!(
+        restored
+            .collection(LOCAL_USER, "Manual")
+            .unwrap()
+            .revision(),
+        original.revision()
+    );
+}

@@ -628,6 +628,8 @@ CREATE TABLE user_listening_count (
 
 -- Personal JSON format 3: old name-based rows receive deterministic migration IDs.
 -- IDs are not account credentials and never bypass owner-scoped resolution.
+-- expression holds a smart query or a versioned manual-v1 membership document.
+-- The retained smart rule is metadata; query evaluation uses the explicit track set.
 CREATE TABLE collection (
     id TEXT PRIMARY KEY,
     owner TEXT NOT NULL,

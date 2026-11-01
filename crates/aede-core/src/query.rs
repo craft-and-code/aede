@@ -33,6 +33,8 @@ use crate::user::{EntityRef, UserData};
 /// A parsed query, ready to be run against any catalog.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Query {
+    /// A fixed set of original track references, including temporarily unavailable members.
+    Manual(BTreeSet<EntityRef>),
     /// Versioned catalog browsing filters saved as a dynamic collection.
     Browse(Box<browse::Filter>),
     /// Matches everything, which is what an empty expression means.
@@ -352,6 +354,7 @@ fn is_flag(field: &Field) -> bool {
 /// `genre:metal rating` is rescoped only where rescoping means something.
 pub fn rescoped(query: &Query, scope: Scope) -> Query {
     match query {
+        Query::Manual(tracks) => Query::Manual(tracks.clone()),
         Query::Browse(filter) => Query::Browse(filter.clone()),
         Query::All => Query::All,
         Query::And(parts) => Query::And(parts.iter().map(|p| rescoped(p, scope)).collect()),
@@ -374,7 +377,7 @@ pub fn rescoped(query: &Query, scope: Scope) -> Query {
 /// track's own scope — the case where [`rescoped`] has anything to offer.
 pub fn asks_about_the_track_itself(query: &Query) -> bool {
     match query {
-        Query::Browse(_) => false,
+        Query::Manual(_) | Query::Browse(_) => false,
         Query::All => false,
         Query::And(parts) | Query::Or(parts) => parts.iter().any(asks_about_the_track_itself),
         Query::Not(inner) => asks_about_the_track_itself(inner),
@@ -446,7 +449,7 @@ pub fn unknown_values(query: &Query, context: &Context) -> Vec<(String, String)>
 
 fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, String)>) {
     match query {
-        Query::Browse(_) | Query::All => {}
+        Query::Manual(_) | Query::Browse(_) | Query::All => {}
         Query::And(parts) | Query::Or(parts) => {
             for part in parts {
                 collect_unknown(part, context, out);
@@ -665,6 +668,8 @@ pub fn run(query: &Query, context: &Context) -> Vec<Id> {
 /// Whether one track satisfies a query.
 pub fn matches(query: &Query, context: &Context, track: Id) -> bool {
     match query {
+        Query::Manual(tracks) => EntityRef::of(context.catalog, EntityKind::Track, track)
+            .is_some_and(|r| tracks.contains(&r)),
         Query::Browse(filter) => browse::tracks(filter, context).contains(&track),
         Query::All => true,
         Query::And(parts) => parts.iter().all(|p| matches(p, context, track)),

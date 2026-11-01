@@ -1189,3 +1189,95 @@ fn sourced_performer_ids_distinguish_namesakes_and_preserve_identity_fallbacks()
         }
     }
 }
+
+#[test]
+fn manual_collections_freeze_exact_tracks_and_keep_the_rule_for_restoration() {
+    let c = catalog();
+    let mut d = UserData::default();
+    let track = EntityRef::of(&c, EntityKind::Track, 0).unwrap();
+    d.entry(LOCAL_USER, &track, 1).loved = true;
+    let frozen =
+        crate::collections::ManualCollection::freeze("loved", &Context::new(&c, &d, LOCAL_USER))
+            .unwrap();
+    let document = frozen.encode().unwrap();
+    d.entry(LOCAL_USER, &track, 2).loved = false;
+    assert!(run(&parse("loved").unwrap(), &Context::new(&c, &d, LOCAL_USER)).is_empty());
+    assert_eq!(
+        run(
+            &parse(&document).unwrap(),
+            &Context::new(&c, &d, LOCAL_USER)
+        ),
+        [0]
+    );
+    assert_eq!(
+        crate::collections::ManualCollection::decode(&document)
+            .unwrap()
+            .rule
+            .as_deref(),
+        Some("loved")
+    );
+    assert!(
+        run(
+            &parse(&document).unwrap(),
+            &Context::new(&Catalog::default(), &d, LOCAL_USER)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        crate::collections::ManualCollection::decode(&document)
+            .unwrap()
+            .tracks
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn manual_collections_empty_add_remove_and_unavailable_members_never_expand_to_all_tracks() {
+    use crate::collections::ManualCollection;
+    let c = catalog();
+    let d = UserData::default();
+    let empty = ManualCollection::default();
+    assert!(
+        run(
+            &parse(&empty.encode().unwrap()).unwrap(),
+            &Context::new(&c, &d, LOCAL_USER)
+        )
+        .is_empty()
+    );
+    let release = EntityRef::of(&c, EntityKind::Release, c.tracks[0].release_id.unwrap())
+        .unwrap()
+        .to_token();
+    let first = empty.edit(&c, true, &[release.clone(), release]).unwrap();
+    assert_eq!(first.tracks.len(), 1);
+    let token = first.tracks.first().unwrap().to_token();
+    let unavailable = first.edit(&Catalog::default(), false, &[token]).unwrap();
+    assert!(unavailable.tracks.is_empty());
+    assert!(
+        first
+            .edit(&c, true, &["track:/not/in/catalog.flac".into()])
+            .is_err()
+    );
+    assert_eq!(first.tracks.len(), 1);
+}
+
+#[test]
+fn manual_collections_refuse_ambiguous_or_over_budget_documents() {
+    use crate::collections::{ManualCollection, PREFIX};
+    for text in [
+        r#"{"version":2,"tracks":[]}"#,
+        r#"{"version":1,"tracks":["artist:any"]}"#,
+        r#"{"version":1,"tracks":["track:"]}"#,
+        r#"{"version":1,"tracks":["track:/a","track:/a"]}"#,
+        r#"{"version":1,"tracks":[],"unknown":true}"#,
+    ] {
+        assert!(
+            ManualCollection::decode(&format!("{PREFIX}{text}")).is_err(),
+            "{text}"
+        );
+    }
+    let nested = serde_json::json!({"version":1,"tracks":[],"rule":ManualCollection::default().encode().unwrap()});
+    assert!(ManualCollection::decode(&format!("{PREFIX}{nested}")).is_err());
+    let big = serde_json::json!({"version":1,"tracks":(0..4097).map(|n|format!("track:/{n}")).collect::<Vec<_>>()});
+    assert!(ManualCollection::decode(&format!("{PREFIX}{big}")).is_err());
+}

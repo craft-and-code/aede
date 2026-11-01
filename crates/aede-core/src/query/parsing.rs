@@ -54,6 +54,11 @@ fn tokenize(input: &str) -> Result<Vec<String>, QueryError> {
 /// assert!(parse("title:Track AND").is_err());
 /// ```
 pub fn parse(input: &str) -> Result<Query, QueryError> {
+    if input.starts_with(crate::collections::PREFIX) {
+        return crate::collections::ManualCollection::decode(input)
+            .map(|m| Query::Manual(m.tracks))
+            .map_err(|message| QueryError { message });
+    }
     if let Some(value) = input.strip_prefix("browse-v1:") {
         return browse::parse(value).map(|filter| Query::Browse(Box::new(filter)));
     }

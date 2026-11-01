@@ -30,6 +30,10 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
     let mut ids = BTreeSet::new();
     let mut names = BTreeSet::new();
     for row in &data.collections {
+        if row.expression.starts_with(crate::collections::PREFIX) {
+            crate::collections::ManualCollection::decode(&row.expression)
+                .map_err(|_| StoreError::Invalid("invalid manual collection"))?;
+        }
         if !valid_collection_id(&row.id)
             || !ids.insert(&row.id)
             || !names.insert((&row.owner, text::normalize(&row.name)))

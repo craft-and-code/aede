@@ -1,0 +1,217 @@
+//! Explicit manual membership shared by all selection, playback, export and client adapters.
+//! The tagged definition lives in the existing expression field. Older engines refuse its
+//! unknown grammar instead of silently evaluating a retained rule or discarding membership.
+use crate::{
+    model::{Catalog, EntityKind},
+    query,
+    user::{Collection, EntityRef},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+/// Versioned storage discriminator, refused as unknown grammar by older engines.
+pub const PREFIX: &str = "manual-v1:";
+/// Bounded manual membership and playback selection.
+pub const MAX_TRACKS: usize = 4096;
+/// Complete definition including retained source rule.
+pub const MAX_DEFINITION_BYTES: usize = 512 * 1024;
+/// One atomic edit may expand this many selected albums/tracks.
+pub const MAX_EDIT_REFERENCES: usize = 128;
+
+/// A set of original catalogue references, never a positional ID or a playlist order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ManualCollection {
+    /// Stable original references, including missing members retained across scans.
+    pub tracks: BTreeSet<EntityRef>,
+    /// Retained smart rule permits an explicit return to automatic updates.
+    pub rule: Option<String>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    version: u8,
+    tracks: Vec<String>,
+    rule: Option<String>,
+}
+impl ManualCollection {
+    /// Decode and validate the reserved definition without resolving missing members.
+    pub fn decode(expression: &str) -> Result<Self, String> {
+        if expression.len() > MAX_DEFINITION_BYTES {
+            return Err("Manual collection exceeds its byte budget.".into());
+        }
+        let text = expression
+            .strip_prefix(PREFIX)
+            .ok_or("Not a manual collection.")?;
+        let doc: Document =
+            serde_json::from_str(text).map_err(|_| "Invalid manual collection document.")?;
+        if doc.version != 1 || doc.tracks.len() > MAX_TRACKS {
+            return Err("Unsupported or oversized manual collection.".into());
+        }
+        let mut tracks = BTreeSet::new();
+        for token in doc.tracks {
+            let reference = track_reference(&token)?;
+            if !tracks.insert(reference) {
+                return Err("Duplicate manual collection member.".into());
+            }
+        }
+        let result = Self {
+            tracks,
+            rule: doc.rule,
+        };
+        result.validate()?;
+        Ok(result)
+    }
+    fn validate(&self) -> Result<(), String> {
+        if self.tracks.len() > MAX_TRACKS {
+            return Err("Manual collection exceeds 4096 tracks; nothing was changed.".into());
+        }
+        for reference in &self.tracks {
+            track_reference(&reference.to_token())?;
+        }
+        if let Some(rule) = &self.rule {
+            if rule.trim().is_empty() || rule.len() > 8192 || rule.starts_with(PREFIX) {
+                return Err("Invalid retained intelligent collection rule.".into());
+            }
+            query::parse(rule).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    /// Canonical bounded storage; no client implements this codec.
+    pub fn encode(&self) -> Result<String, String> {
+        self.validate()?;
+        let doc = Document {
+            version: 1,
+            tracks: self.tracks.iter().map(EntityRef::to_token).collect(),
+            rule: self.rule.clone(),
+        };
+        let result = format!(
+            "{PREFIX}{}",
+            serde_json::to_string(&doc).map_err(|e| e.to_string())?
+        );
+        if result.len() > MAX_DEFINITION_BYTES {
+            return Err("Manual collection exceeds its byte budget.".into());
+        }
+        Ok(result)
+    }
+    /// Resolve the complete smart selection once, including attributed/private predicates.
+    pub fn freeze(rule: &str, context: &query::Context<'_>) -> Result<Self, String> {
+        if rule.trim().is_empty() || rule.len() > 8192 || rule.starts_with(PREFIX) {
+            return Err("Only an intelligent collection can be frozen.".into());
+        }
+        let parsed = query::parse(rule).map_err(|e| e.to_string())?;
+        let rows = query::run(&parsed, context);
+        if rows.len() > MAX_TRACKS {
+            return Err("Manual collection exceeds 4096 tracks; nothing was changed.".into());
+        }
+        let tracks = rows
+            .into_iter()
+            .map(|id| {
+                EntityRef::of(context.catalog, EntityKind::Track, id)
+                    .ok_or("Track identity unavailable.".to_string())
+            })
+            .collect::<Result<_, _>>()?;
+        let result = Self {
+            tracks,
+            rule: Some(rule.to_owned()),
+        };
+        result.encode()?;
+        Ok(result)
+    }
+    /// Snapshot added albums into their current tracks. Removed missing tracks remain addressable.
+    /// Validate the entire edit on a clone before publication, retaining unavailable old members.
+    pub fn edit(
+        &self,
+        catalog: &Catalog,
+        add: bool,
+        references: &[String],
+    ) -> Result<Self, String> {
+        if references.is_empty() || references.len() > MAX_EDIT_REFERENCES {
+            return Err("Select 1 to 128 album or track references.".into());
+        }
+        let mut result = self.clone();
+        for token in references {
+            let reference = EntityRef::parse_token(token)
+                .filter(|r| !r.key.is_empty())
+                .ok_or("Invalid collection reference.")?;
+            let tracks = match reference.kind {
+                EntityKind::Track => {
+                    track_reference(token)?;
+                    if add && reference.resolve(catalog).is_none() {
+                        return Err("Track is unavailable; refresh the catalogue.".into());
+                    }
+                    vec![reference]
+                }
+                EntityKind::Release => {
+                    let release = reference
+                        .resolve(catalog)
+                        .ok_or("Album is unavailable; refresh the catalogue.")?;
+                    let rows = catalog
+                        .tracks
+                        .iter()
+                        .filter(|t| t.release_id == Some(release))
+                        .map(|t| {
+                            EntityRef::of(catalog, EntityKind::Track, t.id)
+                                .ok_or("Track identity unavailable.".to_string())
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if rows.is_empty() {
+                        return Err("Album contains no admitted tracks.".into());
+                    }
+                    rows
+                }
+                _ => return Err("Manual collections accept albums and tracks only.".into()),
+            };
+            for track in tracks {
+                if add {
+                    result.tracks.insert(track);
+                } else {
+                    result.tracks.remove(&track);
+                }
+            }
+        }
+        result.encode()?;
+        Ok(result)
+    }
+}
+fn track_reference(token: &str) -> Result<EntityRef, String> {
+    EntityRef::parse_token(token)
+        .filter(|r| {
+            r.kind == EntityKind::Track
+                && !r.key.is_empty()
+                && r.key.len() <= 4096
+                && !r.key.contains('\0')
+        })
+        .ok_or_else(|| "Invalid manual track reference.".into())
+}
+impl Collection {
+    /// Opaque optimistic edit token, not authentication or a source-integrity checksum.
+    pub fn revision(&self) -> String {
+        use md5::{Digest, Md5};
+        let mut hash = Md5::new();
+        hash.update(self.id.as_bytes());
+        hash.update([0]);
+        hash.update(self.expression.as_bytes());
+        format!("{:x}", hash.finalize())
+    }
+}
+
+/// Prepare one complete definition edit; persistence and optimistic ownership remain with the host.
+pub fn edit_definition(
+    expression: &str,
+    context: &query::Context<'_>,
+    action: &str,
+    references: &[String],
+) -> Result<String, String> {
+    match action {
+        "freeze" if references.is_empty() => {
+            ManualCollection::freeze(expression, context)?.encode()
+        }
+        "automatic" if references.is_empty() => ManualCollection::decode(expression)?
+            .rule
+            .ok_or_else(|| "This manual collection has no retained intelligent rule.".into()),
+        "add" | "remove" => ManualCollection::decode(expression)?
+            .edit(context.catalog, action == "add", references)?
+            .encode(),
+        _ => Err("Invalid collection content operation.".into()),
+    }
+}

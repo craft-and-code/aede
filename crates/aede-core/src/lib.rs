@@ -32,6 +32,7 @@ pub mod lyrics_lookup;
 pub mod tags;
 pub mod text;
 
+pub mod collections;
 pub mod copy;
 pub mod coverart;
 pub mod credit_coverage;
