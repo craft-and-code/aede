@@ -104,7 +104,7 @@ Required existing `name` query; JSON `{ "name": "New name" }` changes only that 
 
 ## DELETE /api/admin/v1/collection
 
-Required `name`, no body. Deliberately removes that saved collection, leaving music and annotations untouched.
+Exactly one `name` or immutable `id`, no body. Deliberately removes that saved collection, leaving music and annotations untouched. Prefer the listed `id` when available: a rename or another collection reusing its former name must not redirect deletion to a different record. A missing ID gives `404 collection_not_found`; there is no fallback to name.
 
 ```sh
 curl -X DELETE 'http://127.0.0.1:8787/api/admin/v1/collection?name=Favourites' \
