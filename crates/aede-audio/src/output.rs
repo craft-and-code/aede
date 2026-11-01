@@ -188,7 +188,7 @@ impl MinimalPlayer {
                 gain.value(),
             )?
         } else {
-            worker::Converter::new(&decoder, rate, channels)?
+            worker::Converter::new(&decoder, rate, channels, gain.value())?
         };
         // The existing half-second Phémios budget, expressed in complete frames.
         let (producer, consumer) =

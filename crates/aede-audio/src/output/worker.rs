@@ -15,7 +15,12 @@ pub(super) struct Converter {
     programme: u64,
 }
 impl Converter {
-    pub fn new(decoder: &PcmStreamDecoder, rate: u32, channels: u16) -> Result<Self, String> {
+    pub fn new(
+        decoder: &PcmStreamDecoder,
+        rate: u32,
+        channels: u16,
+        volume: f32,
+    ) -> Result<Self, String> {
         if channels > 2 {
             return Self::profiled(
                 decoder,
@@ -26,7 +31,7 @@ impl Converter {
                     gain_db: 0.,
                     peak: None,
                 },
-                1.,
+                volume,
             );
         }
         let downmix = if decoder.channels > 2 && channels <= 2 {

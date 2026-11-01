@@ -140,7 +140,7 @@ fn final_worker_guard_full_scale_reaches_valid_i24_output() {
         let wave = Wave::new(&input, channels);
         let original = std::fs::read(&wave.0).unwrap();
         let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
-        let converter = worker::Converter::new(&decoder, 48_000, channels).unwrap();
+        let converter = worker::Converter::new(&decoder, 48_000, channels, 1.).unwrap();
         let (producer, mut consumer) = pcm_queue::<f32>(usize::from(channels), 2, false).unwrap();
         let signals = Signals::default();
         worker::produce(decoder, converter, producer, 0., &signals).unwrap();
