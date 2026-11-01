@@ -1,7 +1,7 @@
-//! Stereo-linked lookahead with precomputed attack patches and continuous release.
+//! Channel-linked lookahead with precomputed attack patches and continuous release.
 //! An independent output detector verifies the requested measured ceiling.
 use super::peak::HISTORY;
-use super::{Error, TruePeak, validate};
+use super::{Error, LinkedTruePeak, validate};
 use std::collections::VecDeque;
 /// Additional detection/verification reserve below the requested ceiling.
 pub const RESERVE_DB: f32 = 0.5;
@@ -24,10 +24,12 @@ impl Default for LimiterStats {
     }
 }
 /// Bounded lookahead; no programme-length storage or allocations per frame.
-pub struct Limiter {
-    detector: TruePeak,
-    verification: TruePeak,
-    delay: VecDeque<([f32; 2], f64)>,
+pub type Limiter = LinkedLimiter<2>;
+/// One gain envelope linked across all channels; unused padded channels remain silent.
+pub struct LinkedLimiter<const N: usize> {
+    detector: LinkedTruePeak<N>,
+    verification: LinkedTruePeak<N>,
+    delay: VecDeque<([f32; N], f64)>,
     lookahead: usize,
     latency: usize,
     ceiling: f64,
@@ -35,14 +37,15 @@ pub struct Limiter {
     release: f64,
     gain: f64,
     previous_target: f64,
-    output: Vec<[f32; 2]>,
+    output: Vec<[f32; N]>,
     finished: bool,
     stats: LimiterStats,
 }
-impl Limiter {
+impl<const N: usize> LinkedLimiter<N> {
     /// Five milliseconds of attack preview, 100 ms release and 0.5 dB internal verification reserve.
     pub fn new(rate: u32, ceiling_db: f32) -> Result<Self, Error> {
-        if !(8000..=384000).contains(&rate)
+        if !(1..=8).contains(&N)
+            || !(8000..=384000).contains(&rate)
             || !ceiling_db.is_finite()
             || !(-24. ..=-0.1).contains(&ceiling_db)
         {
@@ -51,8 +54,8 @@ impl Limiter {
         let lookahead = (rate as usize / 200).max(1);
         let latency = lookahead + HISTORY;
         Ok(Self {
-            detector: TruePeak::new(),
-            verification: TruePeak::new(),
+            detector: LinkedTruePeak::<N>::new(),
+            verification: LinkedTruePeak::<N>::new(),
             delay: VecDeque::with_capacity(latency + 1),
             lookahead,
             latency,
@@ -72,7 +75,7 @@ impl Limiter {
     pub fn stats(&self) -> LimiterStats {
         self.stats
     }
-    pub fn push(&mut self, samples: &[[f32; 2]]) -> Result<&[[f32; 2]], Error> {
+    pub fn push(&mut self, samples: &[[f32; N]]) -> Result<&[[f32; N]], Error> {
         if self.finished {
             return Err(Error::Finished);
         }
@@ -84,14 +87,14 @@ impl Limiter {
         self.update_stats();
         Ok(&self.output)
     }
-    pub fn finish(&mut self) -> Result<&[[f32; 2]], Error> {
+    pub fn finish(&mut self) -> Result<&[[f32; N]], Error> {
         self.output.clear();
         if self.finished {
             return Ok(&self.output);
         }
         self.finished = true;
         for _ in 0..self.latency {
-            self.frame([0.; 2])?;
+            self.frame([0.; N])?;
         }
         self.delay.clear();
         self.verification.finish()?;
@@ -99,7 +102,7 @@ impl Limiter {
         self.update_stats();
         Ok(&self.output)
     }
-    fn frame(&mut self, frame: [f32; 2]) -> Result<(), Error> {
+    fn frame(&mut self, frame: [f32; N]) -> Result<(), Error> {
         let peak = self.detector.push(frame)?;
         let target = if peak > self.working {
             self.working / peak

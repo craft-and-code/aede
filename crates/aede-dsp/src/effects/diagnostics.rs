@@ -4,6 +4,8 @@ use super::LimiterStats;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DspDiagnostics {
     pub sample_rate: u32,
+    /// Admitted output channel count; stereo RMS/peak arrays describe the front pair.
+    pub output_channels: u16,
     pub input_frames: u64,
     pub output_frames: u64,
     pub input_rms: [f32; 2],
@@ -29,7 +31,8 @@ pub struct DspDiagnostics {
     /// Extra attenuation required by a live target relative to source preparation.
     pub live_filter_headroom_db: f32,
 }
-pub(super) struct Meter {
+/// Exponential stereo meter used for front-channel observations after a shared protector.
+pub struct Meter {
     decay: f64,
     energy: [f64; 2],
     peak: [f32; 2],

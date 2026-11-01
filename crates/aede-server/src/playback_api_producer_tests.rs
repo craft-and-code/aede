@@ -28,6 +28,7 @@ async fn producer_events_with_channels(
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
         pre_downmix: pre.clone(),
+        native_channels: false,
         integer_pcm: false,
         transport_epoch: 0,
         pcm_window_ms: 1000,
@@ -472,5 +473,46 @@ fn remote_source_controls_process_original_channels_and_mark_the_causal_tail() {
         for (actual, source) in pcm[8..].iter().zip(block.samples) {
             assert!((actual + source * 10_f32.powf(-6. / 20.)).abs() < 1e-6);
         }
+    });
+}
+#[test]
+fn native_speaker_transport_keeps_all_eight_channels_and_refuses_ambiguous_requests() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let data: Vec<i16> = (0..257 * 8).map(|i| if i / 8 == 256 { (i % 8 + 1) as i16 * 1024 } else { 0 }).collect();
+        let mut wave = b"RIFF".to_vec();
+        wave.extend((60 + data.len() as u32 * 2).to_le_bytes());
+        wave.extend(b"WAVEfmt "); wave.extend(40_u32.to_le_bytes());
+        wave.extend(0xfffe_u16.to_le_bytes()); wave.extend(8_u16.to_le_bytes());
+        wave.extend(48000_u32.to_le_bytes()); wave.extend((48000_u32 * 16).to_le_bytes());
+        wave.extend(16_u16.to_le_bytes()); wave.extend(16_u16.to_le_bytes());
+        wave.extend(22_u16.to_le_bytes()); wave.extend(16_u16.to_le_bytes());
+        wave.extend(0x63f_u32.to_le_bytes()); wave.extend([1,0,0,0,0,0,16,0,128,0,0,170,0,56,155,113]);
+        wave.extend(b"data"); wave.extend((data.len() as u32 * 2).to_le_bytes());
+        wave.extend(data.iter().flat_map(|v| v.to_le_bytes()));
+        let path = fixture.0.data_dir.join("eight-source.wav");
+        std::fs::write(&path, wave).unwrap();
+        let (_, references) = crate::playback_test_support::install_native_fixture(&fixture, path, "eight.wav").await;
+        let good = serde_json::json!({"type":"start","track":references[0],"interactive":true,"normalize":"off","native_channels":true,"client_dsp":true});
+        for (key, value) in [("native_channels", serde_json::Value::Null), ("native_channels", serde_json::json!("true")), ("sample_rate", serde_json::json!(48000)), ("pcm_encoding", serde_json::json!("s32le_v1")), ("dsd_output", serde_json::json!("dop"))] {
+            let mut invalid = good.clone(); invalid[key] = value;
+            assert!(Start::parse(&invalid.to_string()).is_err());
+        }
+        let start = Start::parse(&good.to_string()).unwrap();
+        let (sources, catalog) = current_sources(&fixture.0, &start.references).await.unwrap();
+        let (mut receiver, worker) = spawn_producer(sources, settings(catalog, fixture.0.data_dir.clone(), &start), std::sync::Arc::new(AtomicBool::new(false)));
+        let mut samples = Vec::new(); let mut format_seen = false; let mut ended = false;
+        while let Some(event) = receiver.recv().await {
+            match event {
+                ProducerEvent::Format(format) => { assert_eq!(format.channels, 8); assert_eq!(format.channel_mask, Some(0x63f)); format_seen = true; }
+                ProducerEvent::Audio { bytes, frames } => { assert_eq!(bytes.len() as u64, frames * 8 * 4); samples.extend(bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b))); }
+                ProducerEvent::Eof { .. } => ended = true,
+                ProducerEvent::Error(error) => panic!("native PCM failed: {}", error.message),
+                _ => {}
+            }
+        }
+        worker.await.unwrap();
+        assert!(format_seen && ended);
+        assert_eq!(samples, data.iter().map(|v| f32::from(*v) / 32768.).collect::<Vec<_>>());
     });
 }

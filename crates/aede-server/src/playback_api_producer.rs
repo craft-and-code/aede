@@ -59,6 +59,9 @@ impl Output<'_> {
             self.sender,
             self.cancelled,
             ProducerEvent::Format(FormatFrame {
+                channel_mask: (format.channels() > 2)
+                    .then(|| format.layout().mask())
+                    .flatten(),
                 integer_pcm: None,
                 pcm_integrity: (!queue).then_some("sha256"),
                 normalization_reference_lufs: self.normalization_reference_lufs,
@@ -211,6 +214,16 @@ fn prepare_track(
     track
         .set_source_channels(settings.pre_downmix.as_deref())
         .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
+    if settings.native_channels {
+        if track.source_format().channels() > 8
+            || track.source_format().layout().ffmpeg_name().is_none()
+        {
+            return Err(ProducerStop::Failed(StreamFailure::PROCESSING_FAILED));
+        }
+        track
+            .retain_source_channels()
+            .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
+    }
     validate_source(source).map_err(ProducerStop::Failed)?;
     if settings.normalize == Mode::Album && index == 0 {
         // Album gain preparation can inspect every member of the exact queue

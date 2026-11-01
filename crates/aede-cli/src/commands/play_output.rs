@@ -228,11 +228,31 @@ mod native {
         let selected = resolve_output(request)?;
         let id = selected.id;
         let device = selected.device;
-        let mut configs = device
+        let all_configs: Vec<_> = device
             .supported_output_configs()
             .map_err(|error| format!("cannot query audio device: {error}"))?
-            .filter(|config| config.channels() == input.channels())
-            .collect::<Vec<_>>();
+            .collect();
+        let mut input = input;
+        let mut configs: Vec<_> = all_configs
+            .iter()
+            .copied()
+            .filter(|c| c.channels() == input.channels())
+            .collect();
+        if configs.is_empty() && input.channels() > 2 {
+            let layout = if all_configs.iter().any(|c| c.channels() == 8)
+                && input.layout().mask().is_some_and(|m| m & !0x63f == 0)
+            {
+                aede_dsp::ChannelLayout::Mask(0x63f)
+            } else {
+                aede_dsp::ChannelLayout::STEREO
+            };
+            input = PcmStreamFormat::with_layout(input.sample_rate(), layout)
+                .map_err(|e| e.to_string())?;
+            configs = all_configs
+                .into_iter()
+                .filter(|c| c.channels() == input.channels())
+                .collect();
+        }
         let ranges = configs
             .iter()
             .map(|config| {

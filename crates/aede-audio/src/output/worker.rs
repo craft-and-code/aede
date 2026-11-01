@@ -16,7 +16,20 @@ pub(super) struct Converter {
 }
 impl Converter {
     pub fn new(decoder: &PcmStreamDecoder, rate: u32, channels: u16) -> Result<Self, String> {
-        let downmix = if decoder.channels > 2 {
+        if channels > 2 {
+            return Self::profiled(
+                decoder,
+                rate,
+                channels,
+                crate::playback::PlaybackProfile::neutral(),
+                crate::playback::SourceGain::Unprocessed {
+                    gain_db: 0.,
+                    peak: None,
+                },
+                1.,
+            );
+        }
+        let downmix = if decoder.channels > 2 && channels <= 2 {
             let layout =
                 ChannelLayout::from_mask(decoder.channel_mask.ok_or("Missing speaker positions.")?)
                     .map_err(|e| e.to_string())?;
@@ -58,7 +71,24 @@ impl Converter {
             PcmFormat::new(decoder.sample_rate, decoder.channels as u16)
         }
         .map_err(|e| e.to_string())?;
-        let mut session = crate::playback::PlaybackSession::new(input, rate, profile, volume)?;
+        let output_layout = if channels > 2 {
+            if channels == input.channels() {
+                input.layout()
+            } else if channels == 8 {
+                ChannelLayout::Mask(0x63f)
+            } else {
+                return Err("Incompatible native speaker count.".into());
+            }
+        } else {
+            ChannelLayout::STEREO
+        };
+        let mut session = crate::playback::PlaybackSession::with_output_layout(
+            input,
+            rate,
+            output_layout,
+            profile,
+            volume,
+        )?;
         session.begin_track(0, gain)?;
         Ok(Self {
             input_channels: decoder.channels,
@@ -76,9 +106,11 @@ impl Converter {
             .as_mut()
             .ok_or("Playback session unavailable.")?;
         self.scratch.clear();
+        let output_channels = usize::from(session.output_format().channels());
         let mut collect = |block: crate::playback::PlaybackBlock<'_>| {
-            self.programme += (block.samples.len() - block.tail_samples.len()) as u64 / 2;
-            for frame in block.samples.as_chunks::<2>().0 {
+            self.programme +=
+                (block.samples.len() - block.tail_samples.len()) as u64 / output_channels as u64;
+            for frame in block.samples.chunks_exact(output_channels) {
                 if self.output_channels == 1 {
                     self.scratch.push((frame[0] + frame[1]) * 0.5);
                 } else {

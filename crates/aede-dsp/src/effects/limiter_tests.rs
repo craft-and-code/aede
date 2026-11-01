@@ -1,5 +1,39 @@
 use super::*;
 #[test]
+fn eight_channel_limiter_uses_one_gain_and_observes_every_speaker() {
+    let source: Vec<_> = (0..997)
+        .map(|n| {
+            std::array::from_fn::<_, 8, _>(|ch| {
+                let signal =
+                    if (200..300).contains(&n) { 3. } else { 0.1 } * (n as f32 * 0.2).sin();
+                signal * (ch + 1) as f32 / 8.
+            })
+        })
+        .collect();
+    let run = |size| {
+        let mut limiter = LinkedLimiter::<8>::new(48000, -1.).unwrap();
+        let mut output: Vec<[f32; 8]> = Vec::new();
+        for chunk in source.chunks(size) {
+            output.extend(limiter.push(chunk).unwrap());
+        }
+        output.extend(limiter.finish().unwrap());
+        assert_eq!(output.len(), source.len());
+        assert!(limiter.finish().unwrap().is_empty());
+        assert!(limiter.stats().maximum_reduction_db > 6.);
+        let mut peak = crate::effects::LinkedTruePeak::<8>::new();
+        for frame in &output {
+            peak.push(*frame).unwrap();
+            for (ch, value) in frame.iter().take(7).enumerate() {
+                assert!((*value - frame[7] * (ch + 1) as f32 / 8.).abs() < 1e-6);
+            }
+        }
+        assert!(peak.finish().unwrap() <= 10_f64.powf(-1. / 20.) + 1e-6);
+        output
+    };
+    assert_eq!(run(137), run(997));
+}
+use crate::effects::TruePeak;
+#[test]
 fn linked_limiter_keeps_frame_count_and_ceiling_across_block_boundaries() {
     for rate in [8000, 44100, 48000, 96000, 192000, 352800, 384000] {
         let input: Vec<_> = (0..3000)

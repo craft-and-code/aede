@@ -4,22 +4,24 @@ use crate::dsp::{
     session::{PcmSession, SessionBlock},
 };
 /// Source-attributed output, independent of accounts, devices and transport ACKs.
-pub struct Part {
+pub type Part = ChannelPart<2>;
+/// Attribution and complete PCM frames on a fixed-width bus.
+pub struct ChannelPart<const N: usize> {
     /// Caller-owned source occurrence identity.
     pub token: usize,
-    /// Complete stereo frames after source gain, rate and tone.
-    pub frames: Vec<[f32; 2]>,
+    /// Complete bus frames after source gain, rate and tone.
+    pub frames: Vec<[f32; N]>,
     /// Final source frame has left the converter; device consumption is separate.
     pub complete: bool,
 }
-fn parts(block: SessionBlock<'_>) -> Vec<Part> {
+fn parts<const N: usize>(block: SessionBlock<'_>) -> Vec<ChannelPart<N>> {
     block
         .spans
         .iter()
-        .map(|span| Part {
+        .map(|span| ChannelPart {
             token: span.token,
             frames: block.samples[span.samples.clone()]
-                .as_chunks::<2>()
+                .as_chunks::<N>()
                 .0
                 .to_vec(),
             complete: span.complete,
@@ -27,13 +29,15 @@ fn parts(block: SessionBlock<'_>) -> Vec<Part> {
         .collect()
 }
 /// Stateful stereo source processor shared by sequential and overlapping playback.
-pub struct SourceProcessor {
+pub type SourceProcessor = ChannelSourceProcessor<2>;
+/// One converter/gain/tone implementation for stereo and multichannel mixers.
+pub struct ChannelSourceProcessor<const N: usize> {
     rate: u32,
     quality: crate::dsp::ResamplingQuality,
     session: Option<PcmSession>,
     unclipped: bool,
 }
-impl SourceProcessor {
+impl<const N: usize> ChannelSourceProcessor<N> {
     /// Select a fixed device clock without opening any device.
     pub fn new(rate: u32) -> Self {
         Self::with_quality(rate, crate::dsp::ResamplingQuality::Standard)
@@ -53,7 +57,7 @@ impl SourceProcessor {
         rate: u32,
         tone: ToneControls,
         gain: f32,
-    ) -> Result<Vec<Part>, String> {
+    ) -> Result<Vec<ChannelPart<N>>, String> {
         self.begin_output(token, rate, tone, gain, false)
     }
     /// Begin a source visit; unclipped output is reserved for post-mix protection.
@@ -64,8 +68,8 @@ impl SourceProcessor {
         tone: ToneControls,
         gain: f32,
         unclipped: bool,
-    ) -> Result<Vec<Part>, String> {
-        let format = PcmFormat::new(rate, 2).map_err(|e| e.to_string())?;
+    ) -> Result<Vec<ChannelPart<N>>, String> {
+        let format = PcmFormat::new(rate, N as u16).map_err(|e| e.to_string())?;
         let mut output = Vec::new();
         if self
             .session
@@ -93,7 +97,7 @@ impl SourceProcessor {
         Ok(output)
     }
     /// Convert complete stereo source frames with their active visit gain.
-    pub fn push(&mut self, frames: &[[f32; 2]]) -> Result<Vec<Part>, String> {
+    pub fn push(&mut self, frames: &[[f32; N]]) -> Result<Vec<ChannelPart<N>>, String> {
         let samples: Vec<_> = frames.iter().flatten().copied().collect();
         self.session
             .as_mut()
@@ -103,7 +107,7 @@ impl SourceProcessor {
             .map_err(|e| e.to_string())
     }
     /// Seal a source visit without inventing a natural-join fade.
-    pub fn end(&mut self) -> Result<Vec<Part>, String> {
+    pub fn end(&mut self) -> Result<Vec<ChannelPart<N>>, String> {
         self.session
             .as_mut()
             .ok_or("PCM source processing unavailable.")?
@@ -112,7 +116,7 @@ impl SourceProcessor {
             .map_err(|e| e.to_string())
     }
     /// Drain converter latency and unique visit completions once.
-    pub fn finish(&mut self) -> Result<Vec<Part>, String> {
+    pub fn finish(&mut self) -> Result<Vec<ChannelPart<N>>, String> {
         let output = self
             .session
             .as_mut()

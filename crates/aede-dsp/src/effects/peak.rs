@@ -3,17 +3,19 @@ use super::Error;
 const PHASES: usize = 8;
 pub(super) const HISTORY: usize = 64;
 /// Oversampled stereo peak estimate, including stored sample peaks and finite tails.
-pub struct TruePeak {
+pub type TruePeak = LinkedTruePeak<2>;
+/// One linked detector for a fixed number of channels, using the same reconstruction kernel.
+pub struct LinkedTruePeak<const N: usize> {
     taps: [[f64; HISTORY]; PHASES],
-    delay: [[f64; HISTORY]; 2],
+    delay: [[f64; HISTORY]; N],
     peak: f64,
 }
-impl Default for TruePeak {
+impl<const N: usize> Default for LinkedTruePeak<N> {
     fn default() -> Self {
         Self::new()
     }
 }
-impl TruePeak {
+impl<const N: usize> LinkedTruePeak<N> {
     pub fn new() -> Self {
         let mut taps = [[0.; HISTORY]; PHASES];
         let length = PHASES * HISTORY;
@@ -36,12 +38,12 @@ impl TruePeak {
         }
         Self {
             taps,
-            delay: [[0.; HISTORY]; 2],
+            delay: [[0.; HISTORY]; N],
             peak: 0.,
         }
     }
     /// One frame returns the largest estimate resolved at this input instant.
-    pub fn push(&mut self, frame: [f32; 2]) -> Result<f64, Error> {
+    pub fn push(&mut self, frame: [f32; N]) -> Result<f64, Error> {
         super::validate(&[frame])?;
         let mut peak = 0_f64;
         for (ch, &value) in frame.iter().enumerate() {
@@ -59,7 +61,7 @@ impl TruePeak {
     /// Account for pending interpolation after a finite programme, not at natural joins.
     pub fn finish(&mut self) -> Result<f64, Error> {
         for _ in 0..HISTORY {
-            self.push([0.; 2])?;
+            self.push([0.; N])?;
         }
         Ok(self.peak)
     }

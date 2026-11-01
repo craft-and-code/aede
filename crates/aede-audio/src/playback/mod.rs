@@ -1,4 +1,5 @@
 //! Shared captured playback profiles and source/post-mix processing, without an application.
+mod channel_post;
 mod correction;
 mod post;
 mod profile;
@@ -13,13 +14,17 @@ mod autoeq;
 pub use autoeq::{AutoEqSettings, MAX_AUTOEQ_BYTES};
 mod session;
 mod source;
+mod speakers;
 pub use post::PostProcessor;
 pub use profile::{
     Normalization, PREAMP_DB_LIMITS, PROFILE_VERSION, PlaybackProfile, PreparedControls,
     SourceGain, SourceLevels, TARGET_LUFS,
 };
 pub use session::{PlaybackBlock, PlaybackSession};
-pub use source::{Part, SourceProcessor};
+pub use source::{ChannelPart, ChannelSourceProcessor, Part, SourceProcessor};
+pub use speakers::{SpeakerMapper, decode_bus_frames};
+mod frame_post;
+pub use frame_post::FramePostProcessor;
 
 #[cfg(feature = "profiles-json")]
 mod correction_json;

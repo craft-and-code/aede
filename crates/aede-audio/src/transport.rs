@@ -10,17 +10,19 @@ pub struct Reset {
     pub applied: AtomicU64,
     pub consumed: AtomicU64,
 }
-pub struct Transport {
+pub type Transport = ChannelTransport<2>;
+/// The same interruption ramp and reset ownership for any fixed PCM bus width.
+pub struct ChannelTransport<const N: usize> {
     pub reset: Arc<Reset>,
     length: u32,
     remaining: u32,
     rising: u32,
-    last: [f32; 2],
+    last: [f32; N],
     quiet: bool,
     played: bool,
     gate: crate::buffering::BufferGate,
 }
-impl Transport {
+impl<const N: usize> ChannelTransport<N> {
     /// Arm the configured fade for a newly opened PCM segment. Call only
     /// after an explicit transport action; natural track joins retain unity.
     pub fn fade_in(&mut self) {
@@ -52,7 +54,7 @@ impl Transport {
             },
             remaining: 0,
             rising: 0,
-            last: [0.; 2],
+            last: [0.; N],
             quiet: false,
             played: false,
             gate: crate::buffering::BufferGate::new((rate / 10).max(1) as usize),
@@ -74,7 +76,7 @@ impl Transport {
     pub fn starved(&mut self) {
         self.gate.starved();
     }
-    pub fn sample(&mut self, sample: Option<[f32; 2]>, paused: bool) -> [f32; 2] {
+    pub fn sample(&mut self, sample: Option<[f32; N]>, paused: bool) -> [f32; N] {
         if let Some(sample) = sample {
             if self.quiet && self.played {
                 self.rising = self.length;
@@ -103,10 +105,10 @@ impl Transport {
             self.last
                 .map(|value| value * self.remaining as f32 / self.length as f32)
         } else {
-            [0.; 2]
+            [0.; N]
         }
     }
-    pub fn flush(&mut self, ring: &mut Consumer<[f32; 2]>, consumed: &AtomicU64) -> bool {
+    pub fn flush(&mut self, ring: &mut Consumer<[f32; N]>, consumed: &AtomicU64) -> bool {
         let requested = self.reset.requested.load(Ordering::Acquire);
         if requested == self.reset.applied.load(Ordering::Relaxed)
             || !self.quiet
@@ -118,7 +120,7 @@ impl Transport {
         self.reset
             .consumed
             .store(consumed.swap(0, Ordering::Relaxed), Ordering::Relaxed);
-        self.last = [0.; 2];
+        self.last = [0.; N];
         self.gate.restart();
         self.reset.applied.store(requested, Ordering::Release);
         true

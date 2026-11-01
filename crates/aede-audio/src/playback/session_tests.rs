@@ -1,6 +1,128 @@
 use super::*;
 use crate::dsp::effects::{Impulse, Profile};
 #[test]
+fn eight_channel_output_keeps_speakers_and_drains_once() {
+    let layout = crate::dsp::ChannelLayout::Mask(0x63f);
+    let format = PcmFormat::with_layout(48000, layout).unwrap();
+    let mut profile = PlaybackProfile::neutral();
+    let mut pre = crate::dsp::multichannel::Profile::identity(layout).unwrap();
+    pre.enabled = true;
+    pre.channels[7].delay_ms = 1.;
+    profile.pre_downmix = Some(std::sync::Arc::new(pre));
+    let mut session =
+        PlaybackSession::with_output_layout(format, 48000, layout, profile, 1.).unwrap();
+    session
+        .begin_track(
+            0,
+            SourceGain::Unprocessed {
+                gain_db: 0.,
+                peak: None,
+            },
+        )
+        .unwrap();
+    let mut input = vec![0.; 8 * 100];
+    for (ch, sample) in input.iter_mut().take(8).enumerate() {
+        *sample = (ch + 1) as f32 / 100.;
+    }
+    let mut output = session.push_source(&input, 1.).unwrap().samples.to_vec();
+    output.extend(session.end_track(1.).unwrap().samples);
+    let final_block = session.finish(1.).unwrap();
+    let tail = final_block.tail_samples.len() / 8;
+    output.extend(final_block.samples);
+    assert_eq!(output.len() / 8 - tail, 100);
+    for ch in 0..7 {
+        assert_eq!(output[ch], input[ch]);
+    }
+    assert_eq!(output[7], 0.);
+    assert_eq!(output[48 * 8 + 7], input[7]);
+    assert!(session.finish(1.).unwrap().samples.is_empty());
+    assert_eq!(session.output_format(), format);
+}
+#[test]
+fn eight_channel_resampling_preserves_split_visits_and_final_source_gain() {
+    let render = |cuts: &[usize], empty: bool, rate| {
+        let layout = crate::dsp::ChannelLayout::Mask(0x63f);
+        let mut profile = PlaybackProfile::neutral();
+        profile.effects.ceiling_db = Some(-1.);
+        profile.effects.impulse = Some(std::sync::Arc::new(
+            Impulse::new(48000, 1, &[0.5, 0.25, 0.125]).unwrap(),
+        ));
+        let mut pre = crate::dsp::multichannel::Profile::identity(layout).unwrap();
+        pre.enabled = true;
+        pre.channels[7].delay_ms = 0.125;
+        profile.pre_downmix = Some(std::sync::Arc::new(pre));
+        let mut session = PlaybackSession::with_output_layout(
+            PcmFormat::with_layout(48000, layout).unwrap(),
+            rate,
+            layout,
+            profile,
+            1.,
+        )
+        .unwrap();
+        let source: Vec<_> = (0..257 * 8)
+            .map(|i| {
+                if i / 8 == 256 {
+                    (i % 8 + 1) as f32 / 100.
+                } else {
+                    0.
+                }
+            })
+            .collect();
+        let mut pcm = Vec::new();
+        let mut tails = 0;
+        let mut completed = Vec::new();
+        let mut at = 0;
+        let mut collect = |block: PlaybackBlock<'_>| {
+            pcm.extend_from_slice(block.samples);
+            tails += block.tail_samples.len() / 8;
+            completed.extend(block.spans.iter().filter(|s| s.complete).map(|s| s.token));
+        };
+        for (token, &end) in cuts.iter().enumerate() {
+            session
+                .begin_track(
+                    token,
+                    SourceGain::Unprocessed {
+                        gain_db: -3.,
+                        peak: Some(0.1),
+                    },
+                )
+                .unwrap();
+            collect(session.push_source(&source[at * 8..end * 8], 1.).unwrap());
+            collect(session.end_track(1.).unwrap());
+            at = end;
+        }
+        if empty {
+            session
+                .begin_track(
+                    cuts.len(),
+                    SourceGain::Unprocessed {
+                        gain_db: -12.,
+                        peak: None,
+                    },
+                )
+                .unwrap();
+            collect(session.end_track(1.).unwrap());
+        }
+        collect(session.finish(1.).unwrap());
+        assert!(session.finish(1.).unwrap().samples.is_empty());
+        assert_eq!(
+            pcm.len() / 8 - tails,
+            (257_usize * rate as usize).div_ceil(48000)
+        );
+        assert_eq!(
+            completed,
+            (0..cuts.len() + usize::from(empty)).collect::<Vec<_>>()
+        );
+        assert_eq!(session.diagnostics().output_channels, 8);
+        (pcm, tails)
+    };
+    for rate in [48000, 44100, 96000] {
+        let original = render(&[257], false, rate);
+        assert_eq!(original, render(&[17, 31, 257], false, rate));
+        assert_eq!(original, render(&[17, 31, 257], true, rate));
+    }
+}
+#[test]
 fn one_session_preserves_natural_join_samples_and_separates_tail_from_source_time() {
     let source: Vec<f32> = (0..2002).map(|n| 0.1 * (n as f32 * 0.13).sin()).collect();
     let render = |cuts: &[usize]| {

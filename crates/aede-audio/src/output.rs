@@ -166,8 +166,9 @@ impl MinimalPlayer {
             .default_output_device()
             .ok_or("No audio output device found.")?;
         let render = profile.as_ref().map(|(p, _)| p.render).unwrap_or_default();
-        let config = crate::device_events::pcm_configuration(
+        let config = crate::device_events::pcm_configuration_for_source(
             &device,
+            decoder.channels as u16,
             render.output_rate,
             render.output_rate.is_some(),
         )?;
@@ -201,7 +202,7 @@ impl MinimalPlayer {
         let signals = Arc::new(Signals::default());
         signals
             .processed
-            .store(profile.is_some(), Ordering::Release);
+            .store(profile.is_some() || channels > 2, Ordering::Release);
         let stream = render::build(&device, config, consumer, signals.clone(), gain.clone())?;
         current()?;
         let owned = signals.clone();

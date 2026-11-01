@@ -60,6 +60,7 @@ pub struct LivePipeline {
     inputs: u64,
     emitted: u64,
     guarded: u64,
+    raw: bool,
     output: Vec<[f32; 2]>,
     mixed: Vec<[f32; 2]>,
     finished: bool,
@@ -85,10 +86,18 @@ impl LivePipeline {
             inputs: 0,
             emitted: 0,
             guarded: 0,
+            raw: false,
             output: Vec::new(),
             mixed: Vec::new(),
             finished: false,
         })
+    }
+    /// Filters/transitions without protection, exclusively for a shared downstream protector.
+    pub fn filters(rate: u32, profile: &Profile) -> Result<Self, Error> {
+        let mut pipeline = Self::new(rate, profile)?;
+        pipeline.limiter = None;
+        pipeline.raw = true;
+        Ok(pipeline)
     }
     /// Latest admitted target, including a coalesced request behind an active fade.
     pub fn requested_profile(&self) -> &Profile {
@@ -165,7 +174,7 @@ impl LivePipeline {
         } else {
             self.output.extend_from_slice(&self.mixed);
             for value in self.output.iter_mut().flatten() {
-                if value.abs() > 1. {
+                if !self.raw && value.abs() > 1. {
                     self.guarded = self.guarded.saturating_add(1);
                     *value = value.clamp(-1., 1.);
                 }

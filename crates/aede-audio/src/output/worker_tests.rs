@@ -1,6 +1,56 @@
 use super::*;
 use crate::{queue::pcm_queue, test_support::Wave};
 #[test]
+fn native_eight_channel_preview_preserves_original_frames_and_excludes_filter_tail() {
+    let mut input = vec![0.; 257 * 8];
+    for (ch, sample) in input[256 * 8..].iter_mut().enumerate() {
+        *sample = (ch + 1) as f32 / 100.;
+    }
+    let wave = Wave::with_layout(&input, 0x63f);
+    for rate in [48000, 44100] {
+        let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+        assert_eq!(decoder.channel_mask, Some(0x63f));
+        let mut profile = crate::playback::PlaybackProfile::neutral();
+        profile.effects.impulse = Some(Arc::new(
+            crate::dsp::effects::Impulse::new(48000, 1, &[0.5, 0.25, 0.125]).unwrap(),
+        ));
+        profile.effects.ceiling_db = Some(-1.);
+        let converter = Converter::profiled(
+            &decoder,
+            rate,
+            8,
+            profile,
+            crate::playback::SourceGain::Unprocessed {
+                gain_db: 0.,
+                peak: None,
+            },
+            1.,
+        )
+        .unwrap();
+        let (producer, consumer) = pcm_queue(8, 4096, false).unwrap();
+        let signals = Signals::default();
+        produce(decoder, converter, producer, 0., &signals).unwrap();
+        assert!(consumer.input_closed());
+        let programme = (257_u64 * u64::from(rate)).div_ceil(48000);
+        assert_eq!(signals.programme_frames.load(Ordering::Acquire), programme);
+        assert!(consumer.available_frames() > programme as usize);
+        assert!(
+            signals
+                .diagnostics
+                .lock()
+                .unwrap()
+                .unwrap()
+                .limiter
+                .is_some()
+        );
+    }
+    let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+    let mut converter = Converter::new(&decoder, 48000, 8).unwrap();
+    assert_eq!(converter.adapt(&input, false).unwrap(), input);
+    let mut stereo = Converter::new(&decoder, 48000, 2).unwrap();
+    assert_eq!(stereo.adapt(&input, false).unwrap().len(), 257 * 2);
+}
+#[test]
 fn minimal_same_format_keeps_source_samples_without_normalization_or_eq() {
     let input = [0.001, -0.001, 0.5, -0.5];
     let wave = Wave::new(&input, 2);

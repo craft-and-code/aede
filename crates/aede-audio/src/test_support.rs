@@ -1,5 +1,21 @@
 pub(crate) struct Wave(pub(crate) std::path::PathBuf);
 impl Wave {
+    #[cfg(feature = "output")]
+    pub(crate) fn with_layout(samples: &[f32], mask: u32) -> Self {
+        let wave = Self::new(samples, mask.count_ones() as u16);
+        let original = std::fs::read(&wave.0).unwrap();
+        let mut bytes = original[..36].to_vec();
+        bytes[4..8].copy_from_slice(&(original.len() as u32 + 16).to_le_bytes());
+        bytes[16..20].copy_from_slice(&40_u32.to_le_bytes());
+        bytes[20..22].copy_from_slice(&0xfffe_u16.to_le_bytes());
+        bytes.extend(22_u16.to_le_bytes());
+        bytes.extend(32_u16.to_le_bytes());
+        bytes.extend(mask.to_le_bytes());
+        bytes.extend([3, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
+        bytes.extend(&original[36..]);
+        std::fs::write(&wave.0, bytes).unwrap();
+        wave
+    }
     pub(crate) fn new(samples: &[f32], channels: u16) -> Self {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

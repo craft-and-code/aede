@@ -40,6 +40,11 @@ impl PostProcessor {
             controls: None,
         })
     }
+    pub(super) fn filters(rate: u32, profile: Profile, volume: f32) -> Result<Self, String> {
+        let mut post = Self::new(rate, profile.clone(), volume)?;
+        post.pipeline = LivePipeline::filters(rate, &profile).map_err(|e| e.to_string())?;
+        Ok(post)
+    }
     /// Select the complete shared final stage, including a modern neutral profile.
     pub fn for_profile(
         rate: u32,

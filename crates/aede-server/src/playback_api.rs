@@ -119,6 +119,8 @@ enum InitialFrame {
         pcm_encoding: Option<String>,
         #[serde(default, deserialize_with = "non_null_field")]
         pre_downmix: Option<serde_json::Value>,
+        #[serde(default)]
+        native_channels: bool,
     },
     Resume {
         profile: String,
@@ -169,6 +171,7 @@ enum ClientFrame {
 
 struct Start {
     pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
+    native_channels: bool,
     integer_pcm: bool,
     target_lufs: f32,
     pcm_window_ms: u32,
@@ -206,6 +209,7 @@ impl Start {
             target_lufs,
             pcm_encoding,
             pre_downmix,
+            native_channels,
         } = initial
         else {
             let InitialFrame::Resume { profile } = initial else {
@@ -213,6 +217,7 @@ impl Start {
             };
             return Ok(Self {
                 pre_downmix: None,
+                native_channels: false,
                 integer_pcm: false,
                 dsd_pcm_rate: 88200,
                 assume_alac_layout: false,
@@ -319,7 +324,18 @@ impl Start {
         {
             return Err(StreamFailure::INVALID_START);
         }
+        if native_channels
+            && (!interactive
+                || queue
+                || pcm_encoding.is_some()
+                || dsd_output != DsdOutput::Pcm
+                || sample_rate.is_some()
+                || profile.is_some())
+        {
+            return Err(StreamFailure::INVALID_START);
+        }
         Ok(Self {
+            native_channels,
             pre_downmix,
             integer_pcm,
             target_lufs,
@@ -542,6 +558,7 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
 
 struct ProducerSettings {
     pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
+    native_channels: bool,
     integer_pcm: bool,
     transport_epoch: u64,
     target_lufs: f32,
@@ -564,6 +581,7 @@ struct ProducerSettings {
 fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) -> ProducerSettings {
     ProducerSettings {
         pre_downmix: start.pre_downmix.clone(),
+        native_channels: start.native_channels,
         integer_pcm: start.integer_pcm,
         transport_epoch: 0,
         target_lufs: start.target_lufs,
@@ -709,6 +727,8 @@ struct DsdFacts {
 
 #[derive(Serialize)]
 struct FormatFrame {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_mask: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     integer_pcm: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

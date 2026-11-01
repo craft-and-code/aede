@@ -36,6 +36,76 @@ pub fn pcm_configuration(
     };
     choose_pcm_clock(default, preferred, required || requested.is_none())
 }
+/// Prefer original-width/7.1 PCM, with ordinary stereo/mono fallback and no synthesized surround.
+/// Optional clocks may adapt to the device; explicit required clocks never fall back.
+pub fn pcm_configuration_for_source(
+    device: &cpal::Device,
+    source_channels: u16,
+    requested: Option<u32>,
+    required: bool,
+) -> Result<cpal::SupportedStreamConfig, String> {
+    use cpal::traits::DeviceTrait;
+    if !(1..=8).contains(&source_channels) {
+        return Err("Unsupported source channel count.".into());
+    }
+    if source_channels > 2 {
+        let default = device.default_output_config().map_err(|e| e.to_string())?;
+        let rate = requested.unwrap_or(default.sample_rate());
+        if !(8000..=384000).contains(&rate) {
+            return Err("Unsupported requested PCM clock.".into());
+        }
+        let configs: Vec<_> = device
+            .supported_output_configs()
+            .map_err(|e| e.to_string())?
+            .collect();
+        for clock in [
+            Some(rate),
+            (!required && rate != default.sample_rate()).then_some(default.sample_rate()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(config) = source_configuration(
+                configs.clone(),
+                source_channels,
+                clock,
+                default.sample_format(),
+            ) {
+                return Ok(config);
+            }
+            if let Some(config) =
+                source_configuration(configs.clone(), 8, clock, default.sample_format())
+            {
+                return Ok(config);
+            }
+        }
+    }
+    pcm_configuration(device, requested, required).or_else(|error| {
+        if source_channels <= 2 {
+            // Interfaces exposing only eight channels can still carry a front-only stereo source.
+            pcm_configuration_for_source(device, 8, requested, required).map_err(|_| error)
+        } else {
+            Err(error)
+        }
+    })
+}
+fn source_configuration(
+    configs: impl IntoIterator<Item = cpal::SupportedStreamConfigRange>,
+    channels: u16,
+    rate: u32,
+    preferred: cpal::SampleFormat,
+) -> Option<cpal::SupportedStreamConfig> {
+    configs
+        .into_iter()
+        .filter(|c| c.channels() == channels)
+        .filter_map(|c| c.try_with_sample_rate(rate))
+        .max_by_key(|c| {
+            (
+                c.sample_format() == preferred,
+                c.sample_format() == cpal::SampleFormat::F32,
+            )
+        })
+}
 /// Pure admission, also used by host conformance tests without opening hardware.
 pub fn choose_pcm_clock(
     default: cpal::SupportedStreamConfig,
@@ -52,3 +122,6 @@ pub fn choose_pcm_clock(
     }
     Ok(config)
 }
+#[cfg(test)]
+#[path = "device_events_tests.rs"]
+mod tests;

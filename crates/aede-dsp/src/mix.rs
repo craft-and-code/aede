@@ -1,5 +1,5 @@
 //! Convex two-voice mixing and bounded overlap; queue ownership stays with the caller.
-pub fn blend(a: [f32; 2], b: [f32; 2], frame: u64, total: u64) -> [f32; 2] {
+pub fn blend<const N: usize>(a: [f32; N], b: [f32; N], frame: u64, total: u64) -> [f32; N] {
     let gain = if total <= 1 {
         1.
     } else {

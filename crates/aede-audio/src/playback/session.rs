@@ -1,5 +1,5 @@
-//! Prepared stereo rendering with source attribution kept through filter/lookahead latency.
-use super::{PlaybackProfile, PostProcessor, SourceGain};
+//! Prepared speaker rendering with source attribution kept through filter/lookahead latency.
+use super::{PlaybackProfile, SourceGain};
 use crate::dsp::{
     PcmFormat, ProcessStats, StereoDownmixer,
     session::{PcmSession, SessionBlock, TrackSpan},
@@ -14,7 +14,7 @@ struct Visit {
 }
 /// Output samples, attribution and explicit causal tail; tails are not source/listening time.
 pub struct PlaybackBlock<'a> {
-    /// Complete stereo device-clock PCM after final protection.
+    /// Complete admitted-channel device-clock PCM after final protection.
     pub samples: &'a [f32],
     /// The same samples as f32le transport bytes.
     pub f32le: &'a [u8],
@@ -30,8 +30,9 @@ pub struct PlaybackSession {
     output: PcmFormat,
     profile: PlaybackProfile,
     source: PcmSession,
-    post: PostProcessor,
+    post: super::channel_post::ChannelPost,
     downmix: Option<StereoDownmixer>,
+    mapping: Option<super::SpeakerMapper>,
     pre: Option<crate::dsp::multichannel::Stage>,
     pre_source_active: bool,
     pre_tail: Option<(usize, super::PreparedControls)>,
@@ -53,6 +54,28 @@ impl PlaybackSession {
         profile: PlaybackProfile,
         volume: f32,
     ) -> Result<Self, String> {
+        Self::with_output_layout(
+            input,
+            rate,
+            crate::dsp::ChannelLayout::STEREO,
+            profile,
+            volume,
+        )
+    }
+    /// Preserve an admitted original speaker layout (up to 7.1), or explicitly downmix to stereo.
+    /// Stereo-only headphone/output corrections are refused for a multichannel speaker route.
+    pub fn with_output_layout(
+        input: PcmFormat,
+        rate: u32,
+        layout: crate::dsp::ChannelLayout,
+        profile: PlaybackProfile,
+        volume: f32,
+    ) -> Result<Self, String> {
+        if layout != crate::dsp::ChannelLayout::STEREO
+            && (!(3..=8).contains(&layout.channels()) || layout.ffmpeg_name().is_none())
+        {
+            return Err("Unsupported playback output speaker layout.".into());
+        }
         profile.validate()?;
         if profile
             .render
@@ -61,15 +84,16 @@ impl PlaybackSession {
         {
             return Err("The requested output clock was not admitted by the device.".into());
         }
-        let stereo = PcmFormat::new(input.sample_rate(), 2).map_err(|e| e.to_string())?;
-        let output = PcmFormat::new(rate, 2).map_err(|e| e.to_string())?;
+        let source_format =
+            PcmFormat::with_layout(input.sample_rate(), layout).map_err(|e| e.to_string())?;
+        let output = PcmFormat::with_layout(rate, layout).map_err(|e| e.to_string())?;
         let source = (if profile.requires_post() {
             PcmSession::unclipped_with_quality
         } else {
             PcmSession::with_quality
-        })(stereo, rate, profile.tone()?, profile.render.quality)
+        })(source_format, rate, profile.tone()?, profile.render.quality)
         .map_err(|e| e.to_string())?;
-        let downmix = (input.channels() > 2)
+        let downmix = (input.channels() > 2 && output.channels() == 2)
             .then(|| StereoDownmixer::new(input.layout()).map_err(|e| e.to_string()))
             .transpose()?;
         let pre = profile
@@ -86,7 +110,15 @@ impl PlaybackSession {
                 .map_err(|e| e.to_string())
             })
             .transpose()?;
-        let post = PostProcessor::new(rate, profile.effects.clone(), volume)?;
+        let mapping = (output.channels() > 2 && input.layout() != output.layout())
+            .then(|| super::SpeakerMapper::new(input.layout(), output.layout()))
+            .transpose()?;
+        let post = super::channel_post::ChannelPost::new(
+            rate,
+            usize::from(output.channels()),
+            profile.effects.clone(),
+            volume,
+        )?;
         Ok(Self {
             input,
             output,
@@ -94,6 +126,7 @@ impl PlaybackSession {
             source,
             post,
             downmix,
+            mapping,
             pre,
             pre_source_active: false,
             pre_tail: None,
@@ -136,7 +169,7 @@ impl PlaybackSession {
     pub fn input_format(&self) -> PcmFormat {
         self.input
     }
-    /// Stereo device-clock format; a mono device can explicitly average the protected channels.
+    /// Admitted device-clock speaker format; a mono device explicitly averages the protected front pair.
     pub fn output_format(&self) -> PcmFormat {
         self.output
     }
@@ -203,7 +236,15 @@ impl PlaybackSession {
     }
     fn submit_source(&mut self, samples: &[f32], volume: f32) -> Result<(), String> {
         self.scratch.clear();
-        if let Some(downmix) = &self.downmix {
+        if let Some(mapping) = &self.mapping {
+            for source in samples.chunks_exact(usize::from(self.input.channels())) {
+                let mut frame = [0.; 8];
+                frame[..source.len()].copy_from_slice(source);
+                self.scratch.extend_from_slice(
+                    &mapping.frame(frame)?[..usize::from(self.output.channels())],
+                );
+            }
+        } else if let Some(downmix) = &self.downmix {
             self.scratch
                 .resize(samples.len() / usize::from(self.input.channels()) * 2, 0.);
             downmix
@@ -221,6 +262,7 @@ impl PlaybackSession {
         submit(
             &mut self.visits,
             &mut self.post,
+            usize::from(self.output.channels()),
             block,
             volume,
             self.pre_tail,
@@ -254,6 +296,7 @@ impl PlaybackSession {
                 submit(
                     &mut self.visits,
                     &mut self.post,
+                    usize::from(self.output.channels()),
                     block,
                     volume,
                     None,
@@ -276,6 +319,7 @@ impl PlaybackSession {
             submit(
                 &mut self.visits,
                 &mut self.post,
+                usize::from(self.output.channels()),
                 block,
                 volume,
                 None,
@@ -314,6 +358,7 @@ impl PlaybackSession {
                 submit(
                     &mut self.visits,
                     &mut self.post,
+                    usize::from(self.output.channels()),
                     block,
                     volume,
                     self.pre_tail,
@@ -325,6 +370,7 @@ impl PlaybackSession {
         submit(
             &mut self.visits,
             &mut self.post,
+            usize::from(self.output.channels()),
             block,
             volume,
             self.pre_tail,
@@ -413,22 +459,30 @@ impl PlaybackSession {
                     complete: false,
                 });
             }
-            self.samples.extend_from_slice(&frame);
-            self.bytes
-                .extend(frame.into_iter().flat_map(f32::to_le_bytes));
+            self.samples
+                .extend_from_slice(&frame[..usize::from(self.output.channels())]);
+            self.bytes.extend(
+                frame[..usize::from(self.output.channels())]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes()),
+            );
             let span = self.spans.last_mut().ok_or("Missing playback span.")?;
-            span.samples.end += 2;
-            span.stats.sample_peak = span
-                .stats
-                .sample_peak
-                .max(frame[0].abs())
-                .max(frame[1].abs());
-            span.stats.overfull_samples += frame.iter().filter(|v| v.abs() > 1.).count();
+            span.samples.end += usize::from(self.output.channels());
+            span.stats.sample_peak = span.stats.sample_peak.max(
+                frame[..usize::from(self.output.channels())]
+                    .iter()
+                    .map(|v| v.abs())
+                    .fold(0., f32::max),
+            );
+            span.stats.overfull_samples += frame[..usize::from(self.output.channels())]
+                .iter()
+                .filter(|v| v.abs() > 1.)
+                .count();
             if tail {
                 if self.tail.is_empty() {
                     self.tail = at..at;
                 }
-                self.tail.end = at + 2;
+                self.tail.end = at + usize::from(self.output.channels());
             }
             self.complete_ready();
         }
@@ -444,7 +498,8 @@ fn validate_volume(volume: f32) -> Result<(), String> {
 }
 fn submit(
     visits: &mut VecDeque<Visit>,
-    post: &mut PostProcessor,
+    post: &mut super::channel_post::ChannelPost,
+    channels: usize,
     block: SessionBlock<'_>,
     volume: f32,
     tail_token: Option<(usize, super::PreparedControls)>,
@@ -463,12 +518,12 @@ fn submit(
             .ok_or("Unknown playback source occurrence.")?;
         if is_tail {
             *tail_remaining = tail_remaining
-                .checked_add(span.samples.len() / 2)
+                .checked_add(span.samples.len() / channels)
                 .ok_or("Tail overflow.")?;
         } else {
             visit.remaining = visit
                 .remaining
-                .checked_add((span.samples.len() / 2) as u64)
+                .checked_add((span.samples.len() / channels) as u64)
                 .ok_or("Playback frame count overflow.")?;
             visit.sealed |= span.complete;
         }
@@ -480,8 +535,8 @@ fn submit(
             };
             post.observe_source_controls(controls)?;
         }
-        for frame in block.samples[span.samples.clone()].as_chunks::<2>().0 {
-            post.push([frame[0], frame[1]], volume)?;
+        for frame in block.samples[span.samples.clone()].chunks_exact(channels) {
+            post.push(frame, volume)?;
         }
     }
     Ok(())

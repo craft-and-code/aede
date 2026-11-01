@@ -108,6 +108,7 @@ impl Pipeline {
         let (output_frames, output_rms, output_peak) = self.output_meter.snapshot();
         super::DspDiagnostics {
             sample_rate: self.rate,
+            output_channels: 2,
             input_frames,
             output_frames,
             input_rms,

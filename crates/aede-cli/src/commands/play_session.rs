@@ -855,10 +855,11 @@ fn play_selection_with<O: SessionOutput>(
                         normalization.decode_options(),
                         normalization.dsd_rate(),
                     )?;
-                    if profile
-                        .as_ref()
-                        .and_then(|p| p.pre_downmix.as_ref())
-                        .is_some_and(|p| p.enabled)
+                    if !exact
+                        && profile.as_ref().is_some_and(|p| {
+                            track.source_format().channels() > 2
+                                || p.pre_downmix.as_ref().is_some_and(|p| p.enabled)
+                        })
                     {
                         track.retain_source_channels()?;
                     }
@@ -996,7 +997,20 @@ fn play_selection_with<O: SessionOutput>(
                     let format = match prepare_output_with(
                         output,
                         match profile.as_ref().and_then(|p| p.render.output_rate) {
-                            Some(rate) => PcmFormat::new(rate, input_format.channels())?,
+                            Some(rate) => PcmFormat::with_layout(
+                                rate,
+                                if input_format.channels() == 1 && profile.is_some() {
+                                    aede_dsp::ChannelLayout::STEREO
+                                } else {
+                                    input_format.layout()
+                                },
+                            )?,
+                            None if input_format.channels() == 1 && profile.is_some() => {
+                                PcmFormat::with_layout(
+                                    input_format.sample_rate(),
+                                    aede_dsp::ChannelLayout::STEREO,
+                                )?
+                            }
                             None => input_format,
                         },
                         &mut playback_clock,
@@ -1008,7 +1022,7 @@ fn play_selection_with<O: SessionOutput>(
                         PreparedOutput::Interrupted(end) => return Ok(end),
                     };
                     processing = Some(if let Some(profile) = &profile {
-                        Processing::profiled(input_format, format.sample_rate(), profile.clone())?
+                        Processing::profiled_for_output(input_format, format, profile.clone())?
                     } else {
                         Processing::processed(input_format, format.sample_rate(), tone)?
                     });
@@ -1362,7 +1376,7 @@ fn describe_track(
         );
         return Ok(0.0);
     }
-    if track.source_format().channels() > 2 {
+    if track.source_format().channels() > 2 && format.channels() <= 2 {
         println!(
             "Channels: {} → stereo (LFE omitted, peak-safe downmix)",
             track.source_format().layout().name()

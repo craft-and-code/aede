@@ -59,7 +59,7 @@ pub struct PlaybackProfile {
     pub render: super::RenderSettings,
     /// Optional post-mix filters and protection.
     pub effects: effects::Profile,
-    /// Explicit source-channel operations, applied once before stereo fold-down.
+    /// Explicit source-channel operations, applied once before speaker mapping or stereo fold-down.
     pub pre_downmix: Option<std::sync::Arc<crate::dsp::multichannel::Profile>>,
     /// Source normalization scope; gain resolution stays with the source owner.
     pub normalize: Normalization,

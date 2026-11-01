@@ -228,6 +228,7 @@ impl Processing {
         )?)))
     }
 
+    #[cfg(test)]
     pub(super) fn profiled(
         input: PcmFormat,
         rate: u32,
@@ -235,6 +236,21 @@ impl Processing {
     ) -> Result<Self, Box<dyn Error>> {
         Ok(Self::Profiled(Box::new(
             aede_audio::playback::PlaybackSession::new(input, rate, profile, 1.)?,
+        )))
+    }
+    pub(super) fn profiled_for_output(
+        input: PcmFormat,
+        output: PcmFormat,
+        profile: aede_audio::playback::PlaybackProfile,
+    ) -> Result<Self, Box<dyn Error>> {
+        Ok(Self::Profiled(Box::new(
+            aede_audio::playback::PlaybackSession::with_output_layout(
+                input,
+                output.sample_rate(),
+                output.layout(),
+                profile,
+                1.,
+            )?,
         )))
     }
     pub(super) fn begin_profile(

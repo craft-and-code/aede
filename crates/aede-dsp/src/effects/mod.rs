@@ -18,11 +18,11 @@ pub use crossfeed_config::{
     CUTOFF_HZ_LIMITS, CrossfeedConfig, DELAY_US_LIMITS, DIRECT_DB_LIMITS, FEED_DB_LIMITS,
     SLOPES_DB_OCT,
 };
-pub use diagnostics::DspDiagnostics;
+pub use diagnostics::{DspDiagnostics, Meter as StereoMeter};
 pub use headroom::{Headroom, preventive_headroom};
-pub use limiter::{Limiter, LimiterStats, RESERVE_DB};
+pub use limiter::{Limiter, LimiterStats, LinkedLimiter, RESERVE_DB};
 pub use live::LivePipeline;
-pub use peak::TruePeak;
+pub use peak::{LinkedTruePeak, TruePeak};
 pub use pipeline::{Pipeline, Profile};
 /// Refused profile, malformed PCM or a numerical protection failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +47,7 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
-fn validate(samples: &[[f32; 2]]) -> Result<(), Error> {
+fn validate<const N: usize>(samples: &[[f32; N]]) -> Result<(), Error> {
     if samples
         .iter()
         .flatten()
