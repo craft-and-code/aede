@@ -1,5 +1,7 @@
 # Aède — Current state
 
+Final-output review now retains 64-bit dither without losing it in large-magnitude floating addition. Preview completion waits for the final predicted host deadline as well as queue exhaustion; the deadline/silence observer and its original tests are shared with Phémios. Unknown timing uses the existing ordinary 100 ms host allowance. See [output quantization and drain](../dsp/output.md#shared-final-pcm-quantization). Physical playback remains separately unqualified; Apps remain unbuilt.
+
 Final float-to-device PCM conversion now shares one `aede-dsp::OutputQuantizer` policy and `aede-audio::device_samples` CPAL mapper. CLI, native preview and client callbacks preserve representable plain PCM, dither processed/inexact integer PCM and retain exact digital-zero control/padding silence. Converter state survives callback boundaries and compatible joins; float, original integer and DoP paths keep their distinct contracts. See [final conversion](../dsp/output.md#shared-final-pcm-quantization). Source checks and client acceptance are recorded with the delivery; Apps remain unbuilt.
 
 The album shield’s full-decode worker now calls the shared FlacCompagnon analysis-core FLAC verifier directly, without selecting an external `flac` executable. The library owns native/Ogg/32-bit integrity admission; CLI/HTTP retain per-file success, missing-reference and failure results. See [the decode test](../cli/check.md#full-decode-test).
