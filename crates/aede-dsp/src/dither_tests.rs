@@ -62,3 +62,23 @@ fn wide_integer_endpoints_and_sub_lsb_values_remain_bounded_and_unbiased() {
     let mean = (0..100000).map(|_| q.i64(input) as f64).sum::<f64>() / 100000.;
     assert!((mean - 0.25).abs() < 0.01, "{mean}");
 }
+
+#[test]
+fn wide_integer_dither_is_not_erased_by_the_float_addition_at_large_amplitudes() {
+    for (sample, centre) in [(0.125, 1_i128 << 60), (-0.25, -(1_i128 << 61))] {
+        let mut q = TpdfQuantizer::new();
+        let mut sum = 0_i128;
+        let mut changed = 0;
+        for _ in 0..20000 {
+            let delta = i128::from(q.i64(sample)) - centre;
+            assert!((-1..=1).contains(&delta));
+            sum += delta;
+            changed += usize::from(delta != 0);
+        }
+        assert!((sum as f64 / 20000.).abs() < 0.02);
+        assert!(
+            (4000..6000).contains(&changed),
+            "changed samples: {changed}"
+        );
+    }
+}

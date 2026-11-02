@@ -78,9 +78,14 @@ impl TpdfQuantizer {
         }
         let scaled = f64::from(sample) * half_range as f64;
         let dither = self.uniform() - self.uniform();
-        (scaled + dither)
-            .round()
-            .clamp(-half_range as f64, (half_range - 1) as f64) as i128
+        // A large 64-bit grid value has no f64 room for an added one-LSB noise.
+        // Keep its integral part in i128 so the final dither is not rounded away.
+        let rounded = if bits == 64 && scaled.fract() == 0. {
+            scaled as i128 + dither.round() as i128
+        } else {
+            (scaled + dither).round() as i128
+        };
+        rounded.clamp(-half_range, half_range - 1)
     }
 
     fn uniform(&mut self) -> f64 {
