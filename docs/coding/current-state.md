@@ -1,5 +1,7 @@
 # Aède — Current state
 
+Final float-to-device PCM conversion now shares one `aede-dsp::OutputQuantizer` policy and `aede-audio::device_samples` CPAL mapper. CLI, native preview and client callbacks preserve representable plain PCM, dither processed/inexact integer PCM and retain exact digital-zero control/padding silence. Converter state survives callback boundaries and compatible joins; float, original integer and DoP paths keep their distinct contracts. See [final conversion](../dsp/output.md#shared-final-pcm-quantization). Source checks and client acceptance are recorded with the delivery; Apps remain unbuilt.
+
 The album shield’s full-decode worker now calls the shared FlacCompagnon analysis-core FLAC verifier directly, without selecting an external `flac` executable. The library owns native/Ogg/32-bit integrity admission; CLI/HTTP retain per-file success, missing-reference and failure results. See [the decode test](../cli/check.md#full-decode-test).
 
 Owner-private per-edition EQ/preamp corrections now use one shared SDK document/editor and continuous source filter, composed with the global listening profile. CLI DSP and explicitly negotiated network delivery reuse the same controls, with revision-bound annotation edits and original routes bypassed. See [album corrections](../design/annotations.md#personal-album-dsp-corrections). Versions remain unchanged.
