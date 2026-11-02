@@ -59,6 +59,7 @@ struct Signals {
     source: Mutex<Option<crate::integrity::SourceReport>>,
     driver_xruns: AtomicU64,
     latency: crate::latency::OutputLatency,
+    tail: crate::output_tail::Quiescence,
     effects: Mutex<filter_updates::FilterUpdates>,
 }
 impl Default for Signals {
@@ -77,8 +78,14 @@ impl Default for Signals {
             source: Mutex::new(None),
             driver_xruns: AtomicU64::new(0),
             latency: Default::default(),
+            tail: Default::default(),
             effects: Mutex::new(Default::default()),
         }
+    }
+}
+impl Signals {
+    fn playback_finished(&self, now: std::time::Duration) -> bool {
+        self.finished.load(Ordering::Acquire) && self.tail.ready(now)
     }
 }
 /// Device-clocked observation, polled outside the audio callback.
@@ -371,7 +378,7 @@ impl MinimalPlayer {
                     as f64
                     / self.rate as f64,
             level: f32::from_bits(self.signals.level.load(Ordering::Relaxed)),
-            finished: !failed && self.signals.finished.load(Ordering::Acquire),
+            finished: !failed && self.signals.playback_finished(self.signals.tail.elapsed()),
             error: if failed {
                 self.signals
                     .error

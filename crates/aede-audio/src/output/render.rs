@@ -55,6 +55,33 @@ fn render<T: DeviceSample>(
         signals.finished.store(true, Ordering::Release);
     }
 }
+struct CallbackTiming {
+    at: std::time::Duration,
+    delay: std::time::Duration,
+    buffer: std::time::Duration,
+}
+fn render_callback<T: DeviceSample>(
+    data: &mut [T],
+    ring: &mut PcmConsumer,
+    signals: &Signals,
+    gain: &Gain,
+    quantizer: &mut OutputQuantizer,
+    timing: CallbackTiming,
+) {
+    let before = ring.consumed_frames();
+    render(data, ring, signals, gain, quantizer);
+    let drained = signals.finished.load(Ordering::Acquire);
+    signals.tail.observe(
+        timing.at,
+        crate::output_tail::Rendered {
+            audio: ring.consumed_frames() != before,
+            silent_tail: drained,
+        },
+        drained,
+        timing.delay,
+        timing.buffer,
+    );
+}
 fn handle_output_error(kind: cpal::ErrorKind, signals: &Signals) {
     signals.latency.clear();
     if kind == cpal::ErrorKind::Xrun {
@@ -81,12 +108,25 @@ pub(super) fn build(
                 .build_output_stream(
                     config.config(),
                     move |data: &mut [$ty], info| {
+                        let callback_at = signals.tail.elapsed();
                         let at = info.timestamp();
-                        signals.latency.observe(
-                            at.playback.duration_since(at.callback),
-                            data.len() / usize::from(config.channels()),
+                        let delay = at.playback.duration_since(at.callback);
+                        let frames = data.len() / usize::from(config.channels());
+                        signals.latency.observe(delay, frames);
+                        render_callback(
+                            data,
+                            &mut ring,
+                            &signals,
+                            &gain,
+                            &mut quantizer,
+                            CallbackTiming {
+                                at: callback_at,
+                                delay,
+                                buffer: std::time::Duration::from_secs_f64(
+                                    frames as f64 / f64::from(config.sample_rate()),
+                                ),
+                            },
                         );
-                        render(data, &mut ring, &signals, &gain, &mut quantizer)
                     },
                     move |error| handle_output_error(error.kind(), &failed),
                     None,

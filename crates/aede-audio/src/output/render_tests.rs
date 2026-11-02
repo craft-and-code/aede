@@ -453,3 +453,81 @@ fn dithered_wide_output_keeps_unused_speakers_and_native_mute_exactly_silent() {
     assert_eq!(q.stats(), before);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 2);
 }
+
+#[test]
+fn natural_completion_waits_for_the_last_submitted_host_buffer() {
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    let (mut tx, mut rx) = pcm_queue::<f32>(2, 1, false).unwrap();
+    tx.write_samples(&[0.125, -0.125]).unwrap();
+    tx.close_input();
+    let signals = Signals::default();
+    signals.paused.store(false, Ordering::Release);
+    let mut data = [0_i16; 8];
+    render_callback(
+        &mut data,
+        &mut rx,
+        &signals,
+        &Gain::default(),
+        &mut OutputQuantizer::default(),
+        CallbackTiming {
+            at: ms(10),
+            delay: ms(20),
+            buffer: ms(5),
+        },
+    );
+    assert_eq!(data, [4096, -4096, 0, 0, 0, 0, 0, 0]);
+    assert!(
+        !signals.playback_finished(ms(34)),
+        "software EOF must not drop the queued final device block"
+    );
+    assert!(signals.playback_finished(ms(35)));
+}
+
+#[test]
+fn closing_after_the_last_pcm_callback_keeps_its_previous_playback_deadline() {
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    let (mut tx, mut rx) = pcm_queue::<f32>(2, 1, false).unwrap();
+    tx.write_samples(&[0.125, -0.125]).unwrap();
+    let signals = Signals::default();
+    signals.paused.store(false, Ordering::Release);
+    signals.processed.store(true, Ordering::Release);
+    let mut q = OutputQuantizer::default();
+    let mut data = [0_i16; 2];
+    render_callback(
+        &mut data,
+        &mut rx,
+        &signals,
+        &Gain::default(),
+        &mut q,
+        CallbackTiming {
+            at: ms(10),
+            delay: ms(20),
+            buffer: ms(5),
+        },
+    );
+    assert!(!signals.playback_finished(ms(100)));
+    let stats = q.stats();
+    tx.close_input();
+    render_callback(
+        &mut data,
+        &mut rx,
+        &signals,
+        &Gain::default(),
+        &mut q,
+        CallbackTiming {
+            at: ms(15),
+            delay: ms(200),
+            buffer: ms(5),
+        },
+    );
+    assert_eq!(data, [0; 2]);
+    assert_eq!(q.stats(), stats);
+    assert!(!signals.playback_finished(ms(34)));
+    assert!(
+        signals.playback_finished(ms(35)),
+        "silence must not keep moving the terminal deadline"
+    );
+    assert_eq!(signals.consumed.load(Ordering::Acquire), 1);
+}

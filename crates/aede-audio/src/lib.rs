@@ -31,6 +31,7 @@ pub mod integrity;
 pub mod latency;
 #[cfg(feature = "decode")]
 pub mod native;
+pub mod output_tail;
 #[cfg(feature = "decode")]
 pub mod pcm_wave;
 #[cfg(feature = "dsp")]
