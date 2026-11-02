@@ -1,19 +1,25 @@
 //! Callback-side rendering: preallocated queue, atomics and device conversion only.
 use super::*;
 use crate::queue::PcmConsumer;
-use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfig};
-fn render<T: SizedSample + FromSample<f32>>(
+use crate::{
+    device_samples::DeviceSample,
+    dsp::{OutputQuantizer, QuantizationMode},
+};
+use cpal::{SampleFormat, SupportedStreamConfig};
+fn render<T: DeviceSample>(
     data: &mut [T],
     ring: &mut PcmConsumer,
     signals: &Signals,
     gain: &Gain,
+    quantizer: &mut OutputQuantizer,
 ) {
     if signals.paused.load(Ordering::Acquire) || signals.failed.load(Ordering::Acquire) {
-        data.fill(T::from_sample(0.));
+        data.fill(T::EQUILIBRIUM);
         signals.level.store(0_f32.to_bits(), Ordering::Relaxed);
         return;
     }
-    let volume = if signals.processed.load(Ordering::Acquire) {
+    let processed = signals.processed.load(Ordering::Acquire);
+    let volume = if processed {
         // Post-mix volume has already been applied before protection; mute remains immediate.
         if gain.muted.load(Ordering::Relaxed) {
             0.
@@ -23,17 +29,16 @@ fn render<T: SizedSample + FromSample<f32>>(
     } else {
         gain.value()
     };
+    quantizer.set_mode(if processed {
+        QuantizationMode::Tpdf
+    } else {
+        QuantizationMode::PreserveExact
+    });
     let mut energy = 0_f64;
-    ring.render_mapped(data, T::from_sample(0.), |sample| {
+    ring.render_mapped(data, T::EQUILIBRIUM, |sample| {
         let value = sample * volume;
         energy += f64::from(value).powi(2);
-        // I24's unchecked float conversion cannot represent the guard's inclusive +1 endpoint.
-        let value = if T::FORMAT == SampleFormat::I24 {
-            value.min(8_388_607. / 8_388_608.)
-        } else {
-            value
-        };
-        T::from_sample(value)
+        T::from_pcm(value, quantizer)
     });
     // This meter includes output silence; clock counts only actual source consumption.
     let level = if data.is_empty() {
@@ -71,6 +76,7 @@ pub(super) fn build(
     macro_rules! build {
         ($ty:ty) => {{
             let failed = signals.clone();
+            let mut quantizer = OutputQuantizer::default();
             device
                 .build_output_stream(
                     config.config(),
@@ -80,7 +86,7 @@ pub(super) fn build(
                             at.playback.duration_since(at.callback),
                             data.len() / usize::from(config.channels()),
                         );
-                        render(data, &mut ring, &signals, &gain)
+                        render(data, &mut ring, &signals, &gain, &mut quantizer)
                     },
                     move |error| handle_output_error(error.kind(), &failed),
                     None,
@@ -97,6 +103,7 @@ pub(super) fn build(
         SampleFormat::U8 => build!(u8),
         SampleFormat::I24 => build!(cpal::I24),
         SampleFormat::I64 => build!(i64),
+        SampleFormat::U24 => build!(cpal::U24),
         SampleFormat::U16 => build!(u16),
         SampleFormat::U32 => build!(u32),
         SampleFormat::U64 => build!(u64),

@@ -16,6 +16,8 @@ pub mod session;
 pub use channels::{ChannelLayout, StereoDownmixer};
 mod dither;
 pub use dither::TpdfQuantizer;
+mod quantization;
+pub use quantization::{OutputQuantizer, QuantizationMode, QuantizationStats};
 mod spectrum;
 pub use spectrum::{SPECTRUM_BANDS, Spectrum};
 #[cfg(feature = "loudness")]

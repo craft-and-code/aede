@@ -132,9 +132,11 @@ fn without_effects_prefers_the_source_rate_before_sample_format() {
 fn integer_callback_dithers_audio_but_keeps_underrun_silence_exact() {
     let (mut producer, mut pending) = super::queue::pcm_queue::<f32>(1, 2, false).unwrap();
     assert_eq!(producer.write_samples(&[0.5, 0.0]).unwrap(), 2);
-    let mut quantizer = aede_dsp::TpdfQuantizer::new();
+    let mut quantizer = aede_dsp::OutputQuantizer::new(aede_dsp::QuantizationMode::Tpdf);
     let mut output = [0_i16; 4];
-    pending.render_mapped(&mut output, 0, |sample| quantizer.i16(sample));
+    pending.render_mapped(&mut output, 0, |sample| {
+        <i16 as aede_audio::device_samples::DeviceSample>::from_pcm(sample, &mut quantizer)
+    });
     assert!((16_383..=16_385).contains(&output[0]));
     assert_eq!(&output[2..], &[0, 0]);
     assert_eq!(producer.snapshot().consumed_frames, 2);

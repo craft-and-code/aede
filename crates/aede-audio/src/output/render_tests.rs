@@ -8,17 +8,35 @@ fn pause_consumes_no_pcm_and_gain_does_not_mutate_queued_source() {
     let signals = Signals::default();
     let gain = Gain::default();
     let mut out = [9_f32; 2];
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out, [0., 0.]);
     assert_eq!(tx.snapshot().consumed_frames, 0);
     gain.set_volume(0.5);
     signals.paused.store(false, Ordering::Release);
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out, [0.25, -0.25]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 1);
     assert!(!signals.finished.load(Ordering::Acquire));
     gain.set_muted(true);
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out, [0., 0.]);
     assert!(signals.finished.load(Ordering::Acquire));
     gain.set_muted(false);
@@ -32,7 +50,13 @@ fn device_failure_cannot_look_like_completion_or_consume_source() {
     signals.paused.store(false, Ordering::Release);
     signals.failed.store(true, Ordering::Release);
     let mut out = [9_f32; 2];
-    render(&mut out, &mut rx, &signals, &Gain::default());
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &Gain::default(),
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out, [0., 0.]);
     assert_eq!(tx.snapshot().consumed_frames, 0);
     assert!(!signals.finished.load(Ordering::Acquire));
@@ -46,7 +70,13 @@ fn starvation_does_not_advance_source_clock_and_invalid_volume_is_ignored() {
     gain.set_volume(f32::NAN);
     assert_eq!(gain.value(), 1.);
     let mut out = [9_f32; 6];
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out, [0.; 6]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 0);
     assert!(!signals.finished.load(Ordering::Acquire));
@@ -66,7 +96,13 @@ fn i24_full_scale_endpoints_saturate_in_mono_and_stereo() {
         let signals = Signals::default();
         signals.paused.store(false, Ordering::Release);
         let mut out = vec![cpal::I24::new(42).unwrap(); 6 * channels];
-        render(&mut out, &mut rx, &signals, &Gain::default());
+        render(
+            &mut out,
+            &mut rx,
+            &signals,
+            &Gain::default(),
+            &mut OutputQuantizer::default(),
+        );
         let raw: Vec<_> = out.iter().map(|sample| sample.inner()).collect();
         assert!(
             raw.iter()
@@ -99,29 +135,59 @@ fn i24_gain_mute_pause_and_eof_keep_the_source_clock_and_silence() {
     let signals = Signals::default();
     let gain = Gain::default();
     let mut out = [cpal::I24::new(42).unwrap(); 2];
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out.map(|sample| sample.inner()), [0, 0]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 0);
     assert!(!signals.finished.load(Ordering::Acquire));
     gain.set_volume(0.5);
     signals.paused.store(false, Ordering::Release);
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out.map(|sample| sample.inner()), [4_194_304, -4_194_304]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 1);
     assert!(!signals.finished.load(Ordering::Acquire));
     gain.set_volume(1.);
     gain.set_muted(true);
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out.map(|sample| sample.inner()), [0, 0]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 2);
     assert_eq!(f32::from_bits(signals.level.load(Ordering::Relaxed)), 0.);
     assert!(!signals.finished.load(Ordering::Acquire));
     gain.set_muted(false);
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out.map(|sample| sample.inner()), [8_388_607, -8_388_608]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 3);
     assert!(signals.finished.load(Ordering::Acquire));
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out.map(|sample| sample.inner()), [0, 0]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 3);
     assert_eq!(f32::from_bits(signals.level.load(Ordering::Relaxed)), 0.);
@@ -148,7 +214,13 @@ fn final_worker_guard_full_scale_reaches_valid_i24_output() {
         assert_eq!(consumer.available_frames(), 2);
         signals.paused.store(false, Ordering::Release);
         let mut out = vec![cpal::I24::new(42).unwrap(); 3 * usize::from(channels)];
-        render(&mut out, &mut consumer, &signals, &Gain::default());
+        render(
+            &mut out,
+            &mut consumer,
+            &signals,
+            &Gain::default(),
+            &mut OutputQuantizer::default(),
+        );
         let raw: Vec<_> = out.iter().map(|sample| sample.inner()).collect();
         let expected: Vec<_> = [8_388_607, -8_388_608, 0]
             .into_iter()
@@ -172,7 +244,13 @@ fn floating_output_preserves_positive_full_scale_and_adjacent_samples() {
             let signals = Signals::default();
             signals.paused.store(false, Ordering::Release);
             let mut out: [$sample; 4] = [9.; 4];
-            render(&mut out, &mut rx, &signals, &Gain::default());
+            render(
+                &mut out,
+                &mut rx,
+                &signals,
+                &Gain::default(),
+                &mut OutputQuantizer::default(),
+            );
             assert_eq!(out, $expected);
             assert_eq!(signals.consumed.load(Ordering::Acquire), 4);
             assert!(signals.finished.load(Ordering::Acquire));
@@ -192,7 +270,13 @@ fn native_integer_output_formats_keep_full_scale_and_digital_silence() {
             let signals = Signals::default();
             signals.paused.store(false, Ordering::Release);
             let mut out: [$sample; 4] = [9; 4];
-            render(&mut out, &mut rx, &signals, &Gain::default());
+            render(
+                &mut out,
+                &mut rx,
+                &signals,
+                &Gain::default(),
+                &mut OutputQuantizer::default(),
+            );
             assert_eq!(out, [<$sample>::MIN, $silence, <$sample>::MAX, $silence]);
             assert_eq!(signals.consumed.load(Ordering::Acquire), 3);
             assert!(signals.finished.load(Ordering::Acquire));
@@ -218,7 +302,13 @@ fn buffer_xrun_does_not_stop_queued_audio_or_reset_its_clock() {
     handle_output_error(cpal::ErrorKind::Xrun, &signals);
     assert!(!signals.failed.load(Ordering::Acquire));
     let mut output = [9_f32; 4];
-    render(&mut output, &mut consumer, &signals, &Gain::default());
+    render(
+        &mut output,
+        &mut consumer,
+        &signals,
+        &Gain::default(),
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(output, [0.25, -0.25, 0.5, -0.5]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 2);
     assert!(signals.finished.load(Ordering::Acquire));
@@ -241,7 +331,13 @@ fn unrecoverable_device_notifications_retire_preview_without_consuming_source() 
         handle_output_error(kind, &signals);
         handle_output_error(cpal::ErrorKind::Xrun, &signals);
         let mut output = [9_f32; 2];
-        render(&mut output, &mut consumer, &signals, &Gain::default());
+        render(
+            &mut output,
+            &mut consumer,
+            &signals,
+            &Gain::default(),
+            &mut OutputQuantizer::default(),
+        );
         assert_eq!(output, [0., 0.], "{kind:?}");
         assert_eq!(signals.consumed.load(Ordering::Acquire), 0, "{kind:?}");
         assert!(!signals.finished.load(Ordering::Acquire), "{kind:?}");
@@ -260,9 +356,100 @@ fn processed_queue_does_not_apply_volume_twice_and_native_mute_still_silences_im
     let gain = Gain::default();
     gain.set_volume(0.5);
     let mut out = [0.; 2];
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out, [0.25, -0.25]);
     gain.set_muted(true);
-    render(&mut out, &mut rx, &signals, &gain);
+    render(
+        &mut out,
+        &mut rx,
+        &signals,
+        &gain,
+        &mut OutputQuantizer::default(),
+    );
     assert_eq!(out, [0., 0.]);
+}
+
+#[test]
+fn sub_lsb_integer_preview_has_unbiased_dither_instead_of_a_dead_zone() {
+    let count = 30000;
+    let (mut tx, mut rx) = pcm_queue::<f32>(1, count, false).unwrap();
+    tx.write_samples(&vec![0.25 / 32768.; count]).unwrap();
+    tx.close_input();
+    let signals = Signals::default();
+    signals.paused.store(false, Ordering::Release);
+    let mut output = vec![0_i16; count];
+    render(
+        &mut output,
+        &mut rx,
+        &signals,
+        &Gain::default(),
+        &mut OutputQuantizer::default(),
+    );
+    let mean = output.iter().map(|&v| f64::from(v)).sum::<f64>() / count as f64;
+    assert!((mean - 0.25).abs() < 0.02, "quarter-LSB mean {mean}");
+    assert!(output.iter().any(|&v| v < 0));
+    assert!(output.iter().any(|&v| v > 0));
+}
+
+#[test]
+fn dithered_preview_is_identical_across_callback_splits_and_pause_inserts_no_noise() {
+    let input: Vec<_> = (0..3000).map(|n| (n as f32 * 0.13).sin() * 0.125).collect();
+    let run = |block: usize| {
+        let (mut tx, mut rx) = pcm_queue::<f32>(2, input.len() / 2, false).unwrap();
+        tx.write_samples(&input).unwrap();
+        tx.close_input();
+        let signals = Signals::default();
+        signals.processed.store(true, Ordering::Release);
+        let mut q = OutputQuantizer::default();
+        let gain = Gain::default();
+        let mut silence = [9_i16; 8];
+        render(&mut silence, &mut rx, &signals, &gain, &mut q);
+        assert_eq!(silence, [0; 8]);
+        assert_eq!(q.stats().quantized_samples, 0);
+        signals.paused.store(false, Ordering::Release);
+        let mut out = Vec::new();
+        while rx.available_frames() > 0 {
+            let mut data = vec![0; (block * 2).min(rx.available_frames() * 2)];
+            render(&mut data, &mut rx, &signals, &gain, &mut q);
+            out.extend(data);
+        }
+        let before = q.stats();
+        render(&mut silence, &mut rx, &signals, &gain, &mut q);
+        assert_eq!(silence, [0; 8]);
+        assert_eq!(q.stats(), before);
+        out
+    };
+    assert_eq!(run(137), run(500));
+}
+
+#[test]
+fn dithered_wide_output_keeps_unused_speakers_and_native_mute_exactly_silent() {
+    let (mut tx, mut rx) = pcm_queue::<f32>(8, 2, false).unwrap();
+    tx.write_samples(&[
+        0.125, -0.125, 0., 0., 0., 0., 0., 0., 0.125, -0.125, 0., 0., 0., 0., 0., 0.,
+    ])
+    .unwrap();
+    tx.close_input();
+    let signals = Signals::default();
+    signals.processed.store(true, Ordering::Release);
+    signals.paused.store(false, Ordering::Release);
+    let gain = Gain::default();
+    let mut q = OutputQuantizer::default();
+    let mut data = [0_i16; 8];
+    render(&mut data, &mut rx, &signals, &gain, &mut q);
+    assert!(data[0] > 0 && data[1] < 0);
+    assert_eq!(&data[2..], &[0; 6]);
+    assert_eq!(q.stats().quantized_samples, 2);
+    gain.set_muted(true);
+    let before = q.stats();
+    render(&mut data, &mut rx, &signals, &gain, &mut q);
+    assert_eq!(data, [0; 8]);
+    assert_eq!(q.stats(), before);
+    assert_eq!(signals.consumed.load(Ordering::Acquire), 2);
 }

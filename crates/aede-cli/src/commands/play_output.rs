@@ -440,53 +440,26 @@ mod native {
                     )
                 }};
             }
+            macro_rules! pcm_stream {
+                ($ty:ty) => {{
+                    let mut conversion =
+                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
+                    build_stream!($ty, <$ty as cpal::Sample>::EQUILIBRIUM, move |sample| {
+                        conversion.convert::<$ty>(sample)
+                    })
+                }};
+            }
             let stream = match sample_format {
-                SampleFormat::F32 => build_stream!(f32, 0.0, |sample| sample),
-                SampleFormat::F64 => build_stream!(f64, 0.0, |sample| f64::from(sample)),
-                SampleFormat::I8 => {
-                    let mut quantizer =
-                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
-                    build_stream!(i8, 0, move |sample| quantizer.i8(sample))
-                }
-                SampleFormat::I16 => {
-                    let mut quantizer =
-                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
-                    build_stream!(i16, 0, move |sample| quantizer.i16(sample))
-                }
-                SampleFormat::I24 => {
-                    let mut quantizer =
-                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
-                    build_stream!(cpal::I24, cpal::I24::from(0_i32), move |sample| {
-                        cpal::I24::from(quantizer.i24(sample))
-                    })
-                }
-                SampleFormat::I32 => {
-                    let mut quantizer =
-                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
-                    build_stream!(i32, 0, move |sample| quantizer.i32(sample))
-                }
-                SampleFormat::U8 => {
-                    let mut quantizer =
-                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
-                    build_stream!(u8, 1 << 7, move |sample| quantizer.u8(sample))
-                }
-                SampleFormat::U16 => {
-                    let mut quantizer =
-                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
-                    build_stream!(u16, 1 << 15, move |sample| quantizer.u16(sample))
-                }
-                SampleFormat::U24 => {
-                    let mut quantizer =
-                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
-                    build_stream!(cpal::U24, cpal::U24::from(8_388_608_i32), move |sample| {
-                        cpal::U24::from(quantizer.u24(sample) as i32)
-                    })
-                }
-                SampleFormat::U32 => {
-                    let mut quantizer =
-                        SampleConversion::new(without_effects, Arc::clone(&quantized_samples));
-                    build_stream!(u32, 1 << 31, move |sample| quantizer.u32(sample))
-                }
+                SampleFormat::F32 => pcm_stream!(f32),
+                SampleFormat::F64 => pcm_stream!(f64),
+                SampleFormat::I8 => pcm_stream!(i8),
+                SampleFormat::I16 => pcm_stream!(i16),
+                SampleFormat::I24 => pcm_stream!(cpal::I24),
+                SampleFormat::I32 => pcm_stream!(i32),
+                SampleFormat::U8 => pcm_stream!(u8),
+                SampleFormat::U16 => pcm_stream!(u16),
+                SampleFormat::U24 => pcm_stream!(cpal::U24),
+                SampleFormat::U32 => pcm_stream!(u32),
                 _ => return Err(format!("unsupported output sample format: {sample_format}")),
             }
             .map_err(|error| format!("cannot open audio device: {error}"))?;
