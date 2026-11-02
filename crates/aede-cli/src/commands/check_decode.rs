@@ -2,7 +2,6 @@
 use super::*;
 use aede_core::playback::decoder::{FileDecoder, FlacMd5Status};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 struct Verification {
     method: &'static str,
@@ -20,11 +19,7 @@ pub(super) fn run(catalog: &Catalog, scope: &[String], json: bool) -> Res {
         .filter(|file| super::super::in_scope(&file.path, scope))
         .map(|file| FileResult {
             path: &file.path,
-            outcome: verify(
-                Path::new(&file.path),
-                file.properties.codec == "flac",
-                Some(Path::new("flac")),
-            ),
+            outcome: verify(Path::new(&file.path), file.properties.codec == "flac"),
         });
     let failed = if json {
         write_json(&mut std::io::stdout().lock(), rows)?
@@ -103,41 +98,13 @@ fn structured(rows: &[FileResult<'_>]) -> aede_core::json::Json {
     report
 }
 
-fn verify(path: &Path, flac: bool, program: Option<&Path>) -> Result<Verification, String> {
+fn verify(path: &Path, flac: bool) -> Result<Verification, String> {
     let before = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !before.is_file() {
         return Err("source must be a regular file, not a link".into());
     }
-    let method = if flac && let Some(program) = program {
-        match external(program, path) {
-            Ok((status, _)) if status.success() => {
-                let status = FileDecoder::open(path)
-                    .map_err(|error| error.to_string())?
-                    .flac_md5_status();
-                let hash = match status {
-                    Some(FlacMd5Status::Pending | FlacMd5Status::Verified) => true,
-                    Some(FlacMd5Status::NoSignature) => false,
-                    _ => return Err("FLAC MD5 verification state is invalid".into()),
-                };
-                Verification {
-                    method: if hash {
-                        "flac -t"
-                    } else {
-                        "flac -t · decoded, no FLAC MD5"
-                    },
-                    hash,
-                }
-            }
-            Ok((_, diagnostic)) => {
-                return Err(if diagnostic.is_empty() {
-                    "flac -t rejected the complete stream".into()
-                } else {
-                    format!("flac -t rejected the complete stream:\n{diagnostic}")
-                });
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => native(path)?,
-            Err(error) => return Err(error.to_string()),
-        }
+    let method = if flac {
+        analysis_flac(path)?
     } else {
         native(path)?
     };
@@ -150,39 +117,25 @@ fn verify(path: &Path, flac: bool, program: Option<&Path>) -> Result<Verificatio
     }
     Ok(method)
 }
-// stdout is discarded, so draining this single pipe before wait cannot fill a second pipe.
-fn external(program: &Path, path: &Path) -> std::io::Result<(std::process::ExitStatus, String)> {
-    let mut child = Command::new(program)
-        .args(["--test", "--silent", "--"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let diagnostic = child.stderr.take().map(decode_diagnostic).transpose();
-    let status = child.wait()?;
-    Ok((status, diagnostic?.unwrap_or_default()))
-}
 
-// Retain a small prefix but consume all bytes; control escapes stay within the client limit.
-fn decode_diagnostic(mut input: impl std::io::Read) -> std::io::Result<String> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    input.by_ref().take(3000).read_to_end(&mut bytes)?;
-    let hidden = std::io::copy(&mut input, &mut std::io::sink())? > 0;
-    let mut text = ui::literal(String::from_utf8_lossy(&bytes).trim());
-    let truncated = hidden || text.len() > 3500;
-    if text.len() > 3500 {
-        let mut end = 3500;
-        while !text.is_char_boundary(end) {
-            end -= 1;
+// The analysis crate owns integrity-only policy; the CLI never selects an external verifier.
+fn analysis_flac(path: &Path) -> Result<Verification, String> {
+    use flaccompagnon_core::{FlacMd5Status, decode::verify_flac_md5};
+    match verify_flac_md5(path, true).map_err(|e| e.to_string())? {
+        FlacMd5Status::Match => Ok(Verification {
+            method: "FlacCompagnon · Rust · FLAC MD5 verified",
+            hash: true,
+        }),
+        FlacMd5Status::NoSignature => Ok(Verification {
+            method: "FlacCompagnon · Rust · decoded, no FLAC MD5",
+            hash: false,
+        }),
+        FlacMd5Status::Mismatch => {
+            Err("decoded FLAC audio does not match its STREAMINFO MD5".into())
         }
-        text.truncate(end);
+        FlacMd5Status::Error(error) => Err(error),
+        FlacMd5Status::Present => Err("FLAC MD5 verification did not complete".into()),
     }
-    if truncated {
-        text.push_str("\n[diagnostic truncated]");
-    }
-    Ok(text)
 }
 fn native(path: &Path) -> Result<Verification, String> {
     let mut decoder = FileDecoder::open(path).map_err(|e| e.to_string())?;

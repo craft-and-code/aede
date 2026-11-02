@@ -2,69 +2,78 @@ use super::*;
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/track.flac")
 }
+struct Source(PathBuf);
+impl Drop for Source {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+fn source(bytes: &[u8]) -> Source {
+    use std::io::Write;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "aede-analysis-integrity-{}-{}.flac",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
+    Source(path)
+}
 #[test]
-fn native_full_decode_and_missing_external_tool_verify_without_modifying_audio() {
+fn analysis_core_full_decode_verifies_without_modifying_audio() {
     let path = fixture();
     let before = std::fs::read(&path).unwrap();
-    assert_eq!(
-        verify(&path, true, None).unwrap().method,
-        "Rust · FLAC MD5 verified"
-    );
-    let missing = std::env::temp_dir().join("aede-no-such-flac-test-executable");
-    assert_eq!(
-        verify(&path, true, Some(&missing)).unwrap().method,
-        "Rust · FLAC MD5 verified"
-    );
+    let result = verify(&path, true).unwrap();
+    assert_eq!(result.method, "FlacCompagnon · Rust · FLAC MD5 verified");
+    assert!(result.hash);
     assert_eq!(std::fs::read(path).unwrap(), before);
 }
 #[test]
 fn malformed_sources_and_directories_never_get_a_complete_verdict() {
-    assert!(verify(Path::new(env!("CARGO_MANIFEST_DIR")), true, None).is_err());
-    assert!(verify(Path::new(file!()), true, None).is_err());
+    assert!(verify(Path::new(env!("CARGO_MANIFEST_DIR")), true).is_err());
+    assert!(verify(Path::new(file!()), true).is_err());
 }
-
-#[cfg(unix)]
 #[test]
-fn an_available_external_verifier_failure_never_retries_with_another_decoder() {
-    assert!(
-        verify(&fixture(), true, Some(Path::new("/usr/bin/false")))
-            .err()
-            .unwrap()
-            .contains("rejected")
-    );
+fn an_analysis_md5_mismatch_never_retries_with_another_decoder() {
+    let mut bytes = std::fs::read(fixture()).unwrap();
+    bytes[26] ^= 1;
+    let path = source(&bytes);
+    let error = verify(&path.0, true).err().unwrap();
+    assert!(error.contains("MD5"), "{error}");
+    assert_eq!(std::fs::read(&path.0).unwrap(), bytes);
 }
-
-#[cfg(unix)]
 #[test]
-fn external_success_without_a_reference_md5_is_not_a_verified_hash() {
-    use std::io::Write;
-    struct OwnedFile(PathBuf);
-    impl Drop for OwnedFile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let file = OwnedFile(std::env::temp_dir().join(format!(
-        "aede-decode-no-md5-{}-{}.flac",
-        std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-    )));
+fn successful_complete_decode_without_a_reference_md5_is_not_a_verified_hash() {
     let mut bytes = std::fs::read(fixture()).unwrap();
     bytes[26..42].fill(0);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&file.0)
-        .unwrap()
-        .write_all(&bytes)
-        .unwrap();
-    let external = verify(&file.0, true, Some(Path::new("/usr/bin/true"))).unwrap();
-    assert!(external.method.contains("no FLAC MD5"));
-    assert!(!external.hash);
-    assert!(!verify(&file.0, true, None).unwrap().hash);
-    assert_eq!(std::fs::read(&file.0).unwrap(), bytes);
+    let path = source(&bytes);
+    let result = verify(&path.0, true).unwrap();
+    assert!(!result.hash);
+    assert!(result.method.contains("no FLAC MD5"));
+    bytes.truncate(bytes.len() - 10);
+    std::fs::write(&path.0, &bytes).unwrap();
+    assert!(verify(&path.0, true).is_err());
 }
-
+#[test]
+fn a_truncated_audio_tail_is_a_failure_and_never_rewrites_the_source() {
+    let mut bytes = std::fs::read(fixture()).unwrap();
+    bytes.truncate(bytes.len() - 10);
+    let path = source(&bytes);
+    assert!(verify(&path.0, true).is_err());
+    assert_eq!(std::fs::read(&path.0).unwrap(), bytes);
+}
+#[test]
+fn non_flac_decoding_does_not_invent_a_reference_md5() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures");
+    let result = verify(&root.join("track.wav"), false).unwrap();
+    assert!(!result.hash);
+}
 #[test]
 fn structured_decode_results_preserve_distinct_verdicts_and_escape_exact_paths() {
     use aede_core::json::Json;
@@ -102,57 +111,6 @@ fn structured_decode_results_preserve_distinct_verdicts_and_escape_exact_paths()
     assert_eq!(
         files[2].get("message"),
         Some(&Json::Str("digest mismatch".into()))
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn failed_external_decode_retains_the_actual_diagnostic_without_retrying_or_writing_audio() {
-    use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
-    struct Program(PathBuf);
-    impl Drop for Program {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let program = Program(std::env::temp_dir().join(format!(
-        "aede-decode-diagnostic-{}-{nonce}",
-        std::process::id()
-    )));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&program.0)
-        .unwrap();
-    file.write_all(b"#!/bin/sh\nprintf 'ERROR: decoded MD5 signature mismatch\n' >&2\nexit 1\n")
-        .unwrap();
-    file.set_permissions(std::fs::Permissions::from_mode(0o700))
-        .unwrap();
-    drop(file);
-    let source = fixture();
-    let before = std::fs::read(&source).unwrap();
-    let error = verify(&source, true, Some(&program.0)).err().unwrap();
-    assert!(error.contains("decoded MD5 signature mismatch"), "{error}");
-    assert_eq!(std::fs::read(source).unwrap(), before);
-}
-
-#[test]
-fn decoder_diagnostics_are_bounded_utf8_plain_text_while_the_entire_pipe_is_drained() {
-    let mut bytes = std::io::Cursor::new("\u{1b}音\r".repeat(12000).into_bytes());
-    let text = decode_diagnostic(&mut bytes).unwrap();
-    assert_eq!(bytes.position(), bytes.get_ref().len() as u64);
-    assert!(text.len() < 4096);
-    assert!(!text.contains('\u{1b}'));
-    assert!(!text.contains('\r'));
-    assert!(text.ends_with("[diagnostic truncated]"));
-    assert_eq!(
-        decode_diagnostic(&b"ERROR: MD5 mismatch\n"[..]).unwrap(),
-        "ERROR: MD5 mismatch"
     );
 }
 
@@ -208,4 +166,22 @@ fn json_flushes_each_verified_file_before_starting_the_next_decode() {
         Some(1)
     );
     assert_eq!(parsed.get("files").unwrap().as_arr().unwrap().len(), 2);
+}
+
+#[test]
+fn shared_analysis_core_verifies_native_flac_at_every_supported_integer_precision() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/playback_fixtures/flac");
+    for name in [
+        "playback-stereo.flac",
+        "playback-real24.flac",
+        "playback32-mono.flac",
+        "playback32-stereo.flac",
+        "playback32-mid-side.flac",
+        "playback-ogg-flac.oga",
+    ] {
+        let result = verify(&root.join(name), true).unwrap();
+        assert!(result.hash, "{name}");
+        assert!(result.method.contains("FlacCompagnon"));
+    }
 }
