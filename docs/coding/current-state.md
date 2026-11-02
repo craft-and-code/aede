@@ -1,5 +1,7 @@
 # Aède — Current state
 
+The album shield’s full-decode worker now calls the shared FlacCompagnon analysis-core FLAC verifier directly, without selecting an external `flac` executable. The library owns native/Ogg/32-bit integrity admission; CLI/HTTP retain per-file success, missing-reference and failure results. See [the decode test](../cli/check.md#full-decode-test).
+
 Owner-private per-edition EQ/preamp corrections now use one shared SDK document/editor and continuous source filter, composed with the global listening profile. CLI DSP and explicitly negotiated network delivery reuse the same controls, with revision-bound annotation edits and original routes bypassed. See [album corrections](../design/annotations.md#personal-album-dsp-corrections). Versions remain unchanged.
 
 The macOS Phémios 0.3.1 development App was rebuilt with the local Aède SDK and engine from `638022f7`. Both source gates, the product frontend/native build, complete ad-hoc bundle signatures and the embedded engine build UUID comparison passed. This records software/bundle coherence, not physical audio acceptance; Aède desktop and FlacCompagnon Apps were not rebuilt.
