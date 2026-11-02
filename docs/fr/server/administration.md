@@ -25,7 +25,7 @@ La valeur est substituée localement. Aucun secret dans une URL, du JavaScript p
 
 ## Règles du corps de requête
 
-Pour JSON, envoyez `Content-Type: application/json` et un objet, pas un tableau/texte. Les noms utilisent `snake_case` ; champs inconnus et types incorrects produisent `400 invalid_body`. Corps limité à 16 Kio, reçu en une seconde maximum (`408 request_timeout` sinon). Un objet valide avec combinaisons/plages invalides produit `400 invalid_parameters`. Les opérations sans corps ne doivent pas recevoir d’objet JSON. En particulier, **scan sans corps** et **scan avec `{}`** choisissent volontairement deux modes différents.
+Pour JSON, envoyez `Content-Type: application/json` et un objet, pas un tableau/texte. Les noms utilisent `snake_case` ; champs inconnus et types incorrects produisent `400 invalid_body`. Corps limité à 16 Kio (64 Kio pour le [test de décodage d’album](jobs.md#post-apiadminv1check) et sa liste de fichiers terminés), reçu en une seconde maximum (`408 request_timeout` sinon). Un objet valide avec combinaisons/plages invalides produit `400 invalid_parameters`. Les opérations sans corps ne doivent pas recevoir d’objet JSON. En particulier, **scan sans corps** et **scan avec `{}`** choisissent volontairement deux modes différents.
 
 Les lectures n’ont pas de corps. Les routes de tâches refusent les paramètres ; les routes personnelles n’acceptent que les sélecteurs/pagination documentés. Les GET personnels/de tâches acceptent aussi HEAD avec les mêmes authentification/validation, sans corps de réponse.
 

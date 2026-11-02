@@ -1278,3 +1278,145 @@ fn exact_artist_summaries_cannot_silently_expand_into_other_passes_or_name_scope
         assert!(JobRequest::Fetch(row).validate().is_err());
     }
 }
+
+#[test]
+fn album_decode_resume_skips_only_current_edition_files_without_saving_verdicts() {
+    runtime().block_on(async {
+        let (sent, received) = std::sync::mpsc::channel();
+        let state = state(move |job, _| {
+            sent.send(job).unwrap();
+            Ok(JobOutput::default())
+        });
+        let (reference, paths) = {
+            let mut guard = state.catalog.write().await;
+            let catalog = guard.as_mut().unwrap();
+            catalog.files[0].path = std::env::temp_dir()
+                .join("aede-resume-check-01.flac")
+                .to_string_lossy()
+                .into_owned();
+            let mut file = catalog.files[0].clone();
+            file.id = 1;
+            file.path = std::env::temp_dir()
+                .join("aede-resume-check-02.flac")
+                .to_string_lossy()
+                .into_owned();
+            catalog.files.push(file);
+            let mut track = catalog.tracks[0].clone();
+            track.id = 1;
+            track.file_id = 1;
+            catalog.tracks.push(track);
+            catalog.releases[0].track_ids.push(1);
+            (
+                aede_core::user::EntityRef::of(catalog, aede_core::model::EntityKind::Release, 0)
+                    .unwrap()
+                    .to_token(),
+                catalog
+                    .files
+                    .iter()
+                    .map(|file| file.path.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let body = serde_json::json!({"release":reference, "skip_files":[paths[0]]}).to_string();
+        assert!(
+            check_route(
+                State(state.clone()),
+                request("POST", "/api/admin/v1/check", body)
+            )
+            .await
+            .is_ok()
+        );
+        let JobRequest::Check(check) = received.recv_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("exact check expected")
+        };
+        assert_eq!(check.files, paths[1..]);
+        for skip in [
+            vec!["/foreign.flac".into()],
+            vec![paths[0].clone(), paths[0].clone()],
+            paths.clone(),
+        ] {
+            let body = serde_json::json!({"release":reference, "skip_files":skip}).to_string();
+            assert!(
+                check_route(
+                    State(state.clone()),
+                    request("POST", "/api/admin/v1/check", body)
+                )
+                .await
+                .is_err()
+            );
+        }
+        assert!(received.try_recv().is_err());
+    });
+}
+
+#[test]
+fn album_decode_resume_accepts_a_bounded_long_completed_file_list() {
+    runtime().block_on(async {
+        let (sent, received) = std::sync::mpsc::channel();
+        let state = state(move |job, _| {
+            sent.send(job).unwrap();
+            Ok(JobOutput::default())
+        });
+        let (reference, paths) = {
+            let mut guard = state.catalog.write().await;
+            let catalog = guard.as_mut().unwrap();
+            let original_file = catalog.files[0].clone();
+            let original_track = catalog.tracks[0].clone();
+            catalog.files.clear();
+            catalog.tracks.clear();
+            catalog.releases[0].track_ids.clear();
+            for id in 0..24 {
+                let mut file = original_file.clone();
+                file.id = id;
+                file.path = std::env::temp_dir()
+                    .join(format!("aede-resume-{}-{id}.flac", "a".repeat(800)))
+                    .to_string_lossy()
+                    .into_owned();
+                let mut track = original_track.clone();
+                track.id = id;
+                track.file_id = id;
+                catalog.files.push(file);
+                catalog.tracks.push(track);
+                catalog.releases[0].track_ids.push(id);
+            }
+            (
+                aede_core::user::EntityRef::of(catalog, aede_core::model::EntityKind::Release, 0)
+                    .unwrap()
+                    .to_token(),
+                catalog
+                    .files
+                    .iter()
+                    .map(|file| file.path.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let body = serde_json::json!({"release":reference,"skip_files":paths[..23]}).to_string();
+        assert!(body.len() > MAX_BODY);
+        assert!(body.len() < 64 * 1024);
+        assert!(
+            check_route(
+                State(state.clone()),
+                request("POST", "/api/admin/v1/check", body)
+            )
+            .await
+            .is_ok()
+        );
+        let JobRequest::Check(check) = received.recv_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("exact remaining file expected")
+        };
+        assert_eq!(check.files, paths[23..]);
+    });
+}
+
+#[test]
+fn album_decode_resume_refuses_unbounded_completed_file_bodies() {
+    runtime().block_on(async {
+        let state = state(|_, _| panic!("oversized request must not start a decoder"));
+        let body = serde_json::json!({"release":"release:fixture","skip_files":["a".repeat(MAX_CHECK_BODY)]}).to_string();
+        let failure = check_route(State(state.clone()), request("POST", "/api/admin/v1/check", body)).await.unwrap_err();
+        assert_eq!(failure.code, "invalid_body");
+        assert!(state.jobs.data.lock().unwrap().tasks.is_empty());
+    });
+}

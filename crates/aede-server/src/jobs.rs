@@ -20,6 +20,8 @@ mod check_progress;
 pub use check_progress::CheckRequest;
 
 const MAX_BODY: usize = 16 * 1024;
+// A resumable check can carry paths from a bounded per-file progress report.
+const MAX_CHECK_BODY: usize = 64 * 1024;
 const MAX_ACTIVE: usize = 4;
 const MAX_RETAINED: usize = 64;
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -1183,6 +1185,8 @@ pub(super) fn enqueue_background(
 #[serde(deny_unknown_fields)]
 struct CheckSelection {
     release: String,
+    #[serde(default)]
+    skip_files: Vec<String>,
 }
 async fn check_route(
     State(state): State<ApiState>,
@@ -1193,7 +1197,7 @@ async fn check_route(
         .extensions()
         .get::<super::auth::Principal>()
         .cloned();
-    let selected: CheckSelection = decode(&body(request, MAX_BODY).await?)?;
+    let selected: CheckSelection = decode(&body(request, MAX_CHECK_BODY).await?)?;
     if selected.release.len() > super::MAX_REFERENCE_BYTES {
         return Err(super::invalid_query("release reference is too long"));
     }
@@ -1215,6 +1219,17 @@ async fn check_route(
                 files.push(file.path.clone());
             }
         }
+        // The caller owns transient progress; skips may only remove exact files
+        // from this edition and never authorize another filesystem path.
+        let skipped: std::collections::BTreeSet<_> = selected.skip_files.iter().collect();
+        if skipped.len() != selected.skip_files.len()
+            || skipped.len() > 1024
+            || skipped.iter().any(|path| !seen.contains(*path))
+            || (!skipped.is_empty() && skipped.len() == files.len())
+        {
+            return Err(super::invalid_query("invalid completed-file selection"));
+        }
+        files.retain(|path| !skipped.contains(path));
         if let Some(principal) = &principal {
             super::auth::recheck(state, principal)?;
         }

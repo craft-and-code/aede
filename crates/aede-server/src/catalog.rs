@@ -124,6 +124,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("album_decode_test");
         capabilities.push("album_decode_results");
         capabilities.push("album_decode_progress");
+        capabilities.push("album_decode_resume");
         if cfg!(feature = "fetch") {
             capabilities.push("fetch_discogs");
             capabilities.push("fetch_musicbrainz_first");

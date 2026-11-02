@@ -25,7 +25,7 @@ The value is expanded locally. Never place it in a URL, website JavaScript, repo
 
 ## Request-body rules
 
-For JSON, send `Content-Type: application/json` and an object, not an array/string. Supported field names use `snake_case`; unknown fields and wrong types give `400 invalid_body`. Bodies are limited to 16 KiB and must finish within one second (`408 request_timeout` on timeout). Valid JSON with invalid combinations/ranges gives `400 invalid_parameters`. Bodyless operations must not contain a JSON object. In particular, **no scan body** and **`{}` scan body** intentionally select different modes.
+For JSON, send `Content-Type: application/json` and an object, not an array/string. Supported field names use `snake_case`; unknown fields and wrong types give `400 invalid_body`. Bodies are limited to 16 KiB (64 KiB for the explicit [album decode check](jobs.md#post-apiadminv1check) with completed-file paths) and must finish within one second (`408 request_timeout` on timeout). Valid JSON with invalid combinations/ranges gives `400 invalid_parameters`. Bodyless operations must not contain a JSON object. In particular, **no scan body** and **`{}` scan body** intentionally select different modes.
 
 Reads use no body. Task routes accept no query parameters; personal routes only accept their documented selectors/pagination. GET personal/task routes also support HEAD with the same authentication and validation and no response body.
 
