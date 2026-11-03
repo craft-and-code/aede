@@ -6,6 +6,9 @@
 //! the output is not a terminal, so that `aede stats > file.txt` stays
 //! readable.
 
+#[path = "ui_spectrum.rs"]
+pub(crate) mod spectrum;
+
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
 

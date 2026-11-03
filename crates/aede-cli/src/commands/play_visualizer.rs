@@ -9,10 +9,8 @@ use aede_dsp::{PcmFormat, SPECTRUM_BANDS, Spectrum};
 use super::timeline::Position;
 use crate::ui;
 
-const HEIGHT: usize = 10;
+use crate::ui::spectrum::{HEIGHT, MAX_COLUMNS, rows as bar_rows};
 const POSITION_ROWS: usize = 2;
-const DISPLAY_BANDS: usize = 12;
-const MAX_COLUMNS: usize = 4096;
 const REFRESH: Duration = Duration::from_millis(50);
 const SIZE_REFRESH: Duration = Duration::from_secs(1);
 // Analysis stays on the producer thread; never add FFT work to the device callback.
@@ -258,65 +256,6 @@ fn clock_text(milliseconds: u64) -> String {
     } else {
         format!("{:02}:{:02}", seconds / 60, seconds % 60)
     }
-}
-
-fn bar_rows(
-    levels: &[f32; SPECTRUM_BANDS],
-    peaks: &[f32; SPECTRUM_BANDS],
-    columns: usize,
-    color: bool,
-) -> [String; HEIGHT] {
-    let columns = columns.clamp(1, MAX_COLUMNS);
-    // Leave room for two-cell segments and a gap; merge neighbouring frequency
-    // ranges on a narrow terminal rather than omitting the highest bands.
-    let shown = DISPLAY_BANDS.min((columns + 1) / 3).max(1);
-    let gap = usize::from(shown > 1);
-    let bar_columns = columns - gap * (shown - 1);
-    std::array::from_fn(|row| {
-        let from_bottom = HEIGHT - row - 1;
-        let mut line = String::with_capacity(columns * 3);
-        for index in 0..shown {
-            if index > 0 {
-                for _ in 0..gap {
-                    line.push(' ');
-                }
-            }
-            let first_band = index * SPECTRUM_BANDS / shown;
-            let next_band = (index + 1) * SPECTRUM_BANDS / shown;
-            let level = levels[first_band..next_band]
-                .iter()
-                .copied()
-                .fold(0.0_f32, f32::max);
-            let peak = peaks[first_band..next_band]
-                .iter()
-                .copied()
-                .fold(0.0_f32, f32::max);
-            let full = (level.clamp(0.0, 1.0) * HEIGHT as f32).round() as usize;
-            let marker = (peak.clamp(0.0, 1.0) * HEIGHT as f32) as usize;
-            let (symbol, code) = if from_bottom < full {
-                let code = if from_bottom >= 9 {
-                    "31"
-                } else if from_bottom >= 7 {
-                    "33"
-                } else {
-                    "32"
-                };
-                ('▆', code)
-            } else if peak > 0.0 && from_bottom == marker.min(HEIGHT - 1) {
-                ('▔', "0")
-            } else {
-                (' ', "0")
-            };
-            let width = (index + 1) * bar_columns / shown - index * bar_columns / shown;
-            let segment: String = std::iter::repeat_n(symbol, width).collect();
-            if symbol == ' ' {
-                line.push_str(&segment);
-            } else {
-                line.push_str(&ui::colorize_with_color(code, &segment, color));
-            }
-        }
-        line
-    })
 }
 
 pub(super) fn terminal_columns() -> usize {

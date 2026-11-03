@@ -1,4 +1,5 @@
-use super::{DISPLAY_BANDS, HEIGHT, MAX_COLUMNS, Peaks, Position, bar_rows, position_rows};
+use super::{HEIGHT, MAX_COLUMNS, Peaks, Position, bar_rows, position_rows};
+use crate::ui::spectrum::DISPLAY_BANDS;
 use aede_dsp::SPECTRUM_BANDS;
 use std::time::Duration;
 
@@ -172,18 +173,19 @@ fn unbounded_terminal_width_cannot_request_an_unbounded_frame() {
 }
 
 #[test]
-fn display_colors_follow_height_and_monochrome_keeps_the_same_segments() {
+fn display_uses_the_app_accent_and_monochrome_keeps_the_same_segments() {
     let levels = [1.0; SPECTRUM_BANDS];
     let peaks = [0.0; SPECTRUM_BANDS];
     let colored = bar_rows(&levels, &peaks, 79, true);
     let plain = bar_rows(&levels, &peaks, 79, false);
-    assert!(colored[0].contains("\x1b[31m"));
-    assert!(colored[1].contains("\x1b[33m"));
-    assert!(colored[2].contains("\x1b[33m"));
-    assert!(colored[3].contains("\x1b[32m"));
+    assert!(
+        colored
+            .iter()
+            .all(|row| row.contains("\x1b[38;2;216;243;106m"))
+    );
     assert!(plain.iter().all(|row| !row.contains('\x1b')));
     for (colored, plain) in colored.iter().zip(plain) {
-        let visible = ["\x1b[31m", "\x1b[33m", "\x1b[32m", "\x1b[0m"]
+        let visible = ["\x1b[38;2;216;243;106m", "\x1b[0m"]
             .iter()
             .fold(colored.clone(), |text, code| text.replace(code, ""));
         assert_eq!(visible, plain);
