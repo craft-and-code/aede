@@ -43,7 +43,7 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
     if data
         .counts
         .iter()
-        .any(|row| row.completed_count > row.count)
+        .any(|row| row.completed_count > row.count || !super::listening_totals::valid(row))
     {
         return Err(StoreError::Invalid(
             "completed listening count exceeds all-time count",

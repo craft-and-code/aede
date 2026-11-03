@@ -220,6 +220,8 @@ impl UserData {
                 track: event.track.clone(),
                 count: 1,
                 completed_count: 0,
+                native_ms: Some(0),
+                native_count: Some(0),
                 last_played: at,
             }),
         }

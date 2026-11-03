@@ -623,8 +623,52 @@ CREATE TABLE user_listening_count (
     track_reference TEXT NOT NULL,
     count INTEGER NOT NULL CHECK(count >= 0),
     completed_count INTEGER NOT NULL DEFAULT 0 CHECK(completed_count >= 0 AND completed_count <= count),
+    native_ms INTEGER CHECK(native_ms >= 0),
+    native_count INTEGER CHECK(native_count >= 0 AND native_count <= count),
     last_played INTEGER NOT NULL,
     PRIMARY KEY (owner, track_reference)
+) WITHOUT ROWID;
+
+-- Optional future native-history aggregates: at most 35 days of UTC 15-minute intervals per owner.
+CREATE TABLE user_native_listening_bucket (
+    owner TEXT NOT NULL,
+    start_at INTEGER NOT NULL CHECK(start_at >= 0 AND start_at % 900 = 0),
+    ms INTEGER NOT NULL CHECK(ms >= 0),
+    visits INTEGER NOT NULL CHECK(visits >= 0),
+    PRIMARY KEY (owner, start_at)
+) WITHOUT ROWID;
+
+CREATE TABLE user_native_listening_coverage (
+    owner TEXT PRIMARY KEY,
+    since INTEGER,
+    updated_at INTEGER NOT NULL,
+    CHECK(since IS NULL OR since <= updated_at)
+) WITHOUT ROWID;
+
+-- Radio/podcast observations are client declarations, separate from native music history.
+-- Durable totals survive expiry of the one-day retry journal; backup merges use maxima.
+CREATE TABLE user_external_listening_total (
+    owner TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('radio', 'podcast')),
+    key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL CHECK(duration_ms >= 0),
+    listens INTEGER NOT NULL CHECK(listens >= 0),
+    first_at INTEGER NOT NULL,
+    last_at INTEGER NOT NULL CHECK(last_at >= first_at),
+    PRIMARY KEY (owner, kind, key)
+) WITHOUT ROWID;
+
+CREATE TABLE user_external_listening_session (
+    owner TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('radio', 'podcast')),
+    key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL CHECK(duration_ms BETWEEN 0 AND 86400000),
+    PRIMARY KEY (owner, event_id)
 ) WITHOUT ROWID;
 
 -- Personal JSON format 3: old name-based rows receive deterministic migration IDs.
@@ -676,3 +720,39 @@ CREATE TABLE data_image_track_source (
     member_path TEXT NOT NULL,
     FOREIGN KEY(file_id, member_path) REFERENCES data_image_member(file_id, member_path)
 );
+
+-- Optional user.json.listen_later: no source-byte mutation or automatic relocation.
+-- Generation remains decimal text so nanosecond admission never loses JSON precision.
+CREATE TABLE user_listen_later (
+    owner TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    generation TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY(owner, reference)
+) WITHOUT ROWID;
+CREATE TABLE user_listen_later_track (
+    owner TEXT NOT NULL,
+    entry_reference TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    end_us INTEGER,
+    limited INTEGER NOT NULL CHECK(limited IN (0, 1)),
+    PRIMARY KEY(owner, entry_reference, reference),
+    FOREIGN KEY(owner, entry_reference) REFERENCES user_listen_later(owner, reference)
+) WITHOUT ROWID;
+CREATE TABLE user_listen_later_span (
+    owner TEXT NOT NULL,
+    entry_reference TEXT NOT NULL,
+    track_reference TEXT NOT NULL,
+    start_us INTEGER NOT NULL,
+    end_us INTEGER NOT NULL CHECK(end_us > start_us),
+    PRIMARY KEY(owner, entry_reference, track_reference, start_us),
+    FOREIGN KEY(owner, entry_reference, track_reference) REFERENCES user_listen_later_track(owner, entry_reference, reference)
+) WITHOUT ROWID;
+CREATE TABLE user_source_completion (
+    owner TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(owner, reference)
+) WITHOUT ROWID;

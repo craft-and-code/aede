@@ -140,15 +140,8 @@ fn image_transfer_admission_and_revocation_keep_bounded_consumer_lifetimes() {
         let fixture = Fixture::new();
         let (id, path) = pictures::install(&fixture, pictures::PNG).await;
         let identity = pictures::identity(&fixture, "alice").await;
-        let permits = (0..crate::MAX_PLAYBACKS)
-            .map(|_| {
-                fixture
-                    .0
-                    .playback_slots
-                    .clone()
-                    .try_acquire_owned()
-                    .unwrap()
-            })
+        let permits = (0..crate::MAX_ARTWORK_TRANSFERS)
+            .map(|_| fixture.0.artwork_slots.clone().try_acquire_owned().unwrap())
             .collect::<Vec<_>>();
         let busy = response(
             fixture.0.clone(),
@@ -167,8 +160,12 @@ fn image_transfer_admission_and_revocation_keep_bounded_consumer_lifetimes() {
         .await
         .unwrap();
         assert_eq!(
+            fixture.0.artwork_slots.available_permits(),
+            crate::MAX_ARTWORK_TRANSFERS - 1
+        );
+        assert_eq!(
             fixture.0.playback_slots.available_permits(),
-            crate::MAX_PLAYBACKS - 1
+            crate::MAX_PLAYBACKS
         );
         let mut accounts = fixture.accounts();
         accounts.revoke_api_key("alice", &identity.key_id).unwrap();
@@ -184,7 +181,7 @@ fn image_transfer_admission_and_revocation_keep_bounded_consumer_lifetimes() {
                 .is_err()
         );
         tokio::time::timeout(Duration::from_secs(2), async {
-            while fixture.0.playback_slots.available_permits() != crate::MAX_PLAYBACKS {
+            while fixture.0.artwork_slots.available_permits() != crate::MAX_ARTWORK_TRANSFERS {
                 tokio::task::yield_now().await;
             }
         })

@@ -1,0 +1,315 @@
+use super::*;
+#[path = "listen_later_test_support.rs"]
+mod fixtures;
+#[test]
+fn repeated_portions_never_fill_a_gap_but_successive_sessions_can_finish_a_track() {
+    let (catalog, first, _, _) = fixtures::library();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &first, true, 5_000_000_000).unwrap();
+    for _ in 0..2 {
+        observe(
+            &catalog,
+            &mut data,
+            "owner",
+            &first,
+            6_000_000_000,
+            &[[0, 500_000]],
+            None,
+        );
+    }
+    assert_eq!(data.listen_later[0].tracks[0].spans, vec![[0, 500_000]]);
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        7_000_000_000,
+        &[[750_000, 1_000_000]],
+        Some(1_000_000),
+    );
+    assert_eq!(data.listen_later.len(), 1);
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        8_000_000_000,
+        &[[500_000, 750_000]],
+        None,
+    );
+    assert!(data.listen_later.is_empty());
+}
+#[test]
+fn albums_require_every_track_and_other_owners_or_pre_addition_visits_do_not_count() {
+    let (catalog, first, second, album) = fixtures::library();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &album, true, 5_000_000_000).unwrap();
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        4_000_000_000,
+        &[[0, 1_000_000]],
+        Some(1_000_000),
+    );
+    observe(
+        &catalog,
+        &mut data,
+        "foreign",
+        &first,
+        6_000_000_000,
+        &[[0, 1_000_000]],
+        Some(1_000_000),
+    );
+    assert!(data.listen_later[0].tracks[0].spans.is_empty());
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        6_000_000_000,
+        &[[0, 1_000_000]],
+        Some(1_000_000),
+    );
+    assert_eq!(
+        project(&catalog, &data, "owner")["items"][0]["completed_tracks"],
+        1
+    );
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &second,
+        7_000_000_000,
+        &[[0, 1_000_000]],
+        Some(1_000_000),
+    );
+    assert!(data.listen_later.is_empty());
+}
+#[test]
+fn idempotent_additions_keep_progress_while_removal_and_readdition_start_fresh() {
+    let (catalog, first, _, _) = fixtures::library();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &first, true, 5_000_000_000).unwrap();
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        6_000_000_000,
+        &[[0, 500_000]],
+        None,
+    );
+    set(&catalog, &mut data, "owner", &first, true, 7_000_000_000).unwrap();
+    assert_eq!(data.listen_later.len(), 1);
+    assert!(!data.listen_later[0].tracks[0].spans.is_empty());
+    set(&catalog, &mut data, "owner", &first, false, 8_000_000_000).unwrap();
+    set(&catalog, &mut data, "owner", &first, true, 9_000_000_000).unwrap();
+    assert!(data.listen_later[0].tracks[0].spans.is_empty());
+}
+#[test]
+fn changed_source_bytes_retire_prior_coverage_and_exact_generation_survives_json() {
+    let (mut catalog, first, _, _) = fixtures::library();
+    let mut data = UserData::default();
+    set(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        true,
+        1_800_000_000_123_456_789,
+    )
+    .unwrap();
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        1_800_000_001_123_456_789,
+        &[[0, 500_000]],
+        None,
+    );
+    let json = crate::user::to_json(&data);
+    let mut restored = crate::user::from_json(&json).unwrap();
+    assert_eq!(restored.listen_later, data.listen_later);
+    let id = first.resolve(&catalog).unwrap();
+    let file = catalog.track(id).unwrap().file_id;
+    catalog.files[file as usize].mtime += 1;
+    observe(
+        &catalog,
+        &mut restored,
+        "owner",
+        &first,
+        u64::MAX,
+        &[[500_000, 1_000_000]],
+        Some(1_000_000),
+    );
+    assert_eq!(restored.listen_later.len(), 1);
+    assert_eq!(
+        restored.listen_later[0].tracks[0].spans,
+        vec![[500_000, 1_000_000]]
+    );
+}
+#[test]
+fn artist_selection_uses_owned_discography_and_can_be_removed_atomically() {
+    let (catalog, _, _, _) = fixtures::library();
+    let artist = EntityRef::of(&catalog, EntityKind::Artist, catalog.artists[0].id).unwrap();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &artist, true, 1).unwrap();
+    assert_eq!(data.listen_later.len(), 1);
+    assert_eq!(
+        project(&catalog, &data, "owner")["artists"][0]["selected"],
+        true
+    );
+    set(&catalog, &mut data, "owner", &artist, false, 2).unwrap();
+    assert!(data.listen_later.is_empty());
+}
+
+#[test]
+fn fragment_limits_remain_explicit_and_complete_evidence_survives_private_roundtrips_and_reset() {
+    let (catalog, first, _, _) = fixtures::library();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &first, true, 1).unwrap();
+    let spans: Vec<_> = (0..65).map(|i| [i * 10, i * 10 + 1]).collect();
+    observe(&catalog, &mut data, "owner", &first, 2, &spans, None);
+    assert!(data.listen_later[0].tracks[0].limited);
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        2,
+        &[[MAX_US, MAX_US + 1]],
+        None,
+    );
+    assert_eq!(
+        project(&catalog, &data, "owner")["items"][0]["progress_limited"],
+        true
+    );
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        2,
+        &[[0, 1000]],
+        Some(1000),
+    );
+    assert!(data.listen_later.is_empty());
+    let mut restored = crate::user::from_json(&crate::user::to_json(&data)).unwrap();
+    assert_eq!(completion_times(&catalog, &restored, "owner").len(), 1);
+    assert!(completion_times(&catalog, &restored, "foreign").is_empty());
+    restored.forget_history("owner");
+    assert!(completion_times(&catalog, &restored, "owner").is_empty());
+}
+
+#[test]
+fn newly_scanned_album_members_need_their_own_post_addition_evidence() {
+    let (mut catalog, first, second, album) = fixtures::library();
+    let second_id = second.resolve(&catalog).unwrap();
+    let album_id = album.resolve(&catalog).unwrap();
+    catalog.releases[album_id as usize]
+        .track_ids
+        .retain(|id| *id != second_id);
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &album, true, 1).unwrap();
+    catalog.releases[album_id as usize]
+        .track_ids
+        .push(second_id);
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        2,
+        &[[0, 1000]],
+        Some(1000),
+    );
+    assert_eq!(data.listen_later.len(), 1);
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &second,
+        2,
+        &[[0, 1000]],
+        Some(1000),
+    );
+    assert!(data.listen_later.is_empty());
+}
+
+#[test]
+fn artist_selection_includes_performing_collaborations_but_not_writing_only_albums() {
+    use crate::model;
+    let files = [
+        (
+            "/music/Own/01.flac",
+            vec![
+                ("album", "Own"),
+                ("artist", "Example"),
+                ("albumartist", "Example"),
+            ],
+        ),
+        (
+            "/music/Guest/01.flac",
+            vec![
+                ("album", "Guest"),
+                ("artist", "Example"),
+                ("albumartist", "Other"),
+            ],
+        ),
+        (
+            "/music/Written/01.flac",
+            vec![
+                ("album", "Written"),
+                ("artist", "Other"),
+                ("albumartist", "Other"),
+                ("composer", "Example"),
+            ],
+        ),
+    ]
+    .into_iter()
+    .map(|(path, tags)| model::tests::track(path, &tags, 1000))
+    .collect();
+    let catalog = model::build(files, vec!["/music".into()], 0, &[]);
+    let artist = catalog.find_artist("Example").unwrap();
+    let target = EntityRef::of(&catalog, EntityKind::Artist, artist.id).unwrap();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &target, true, 1).unwrap();
+    let projection = project(&catalog, &data, "owner");
+    let mut titles: Vec<_> = projection["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["title"].as_str().unwrap())
+        .collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["Guest", "Own"]);
+    assert!(
+        projection["artists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["reference"] == target.to_token() && row["selected"] == true)
+    );
+}
+
+#[test]
+fn replaying_a_completed_album_track_does_not_redate_its_completion_proof() {
+    let (catalog, first, _, album) = fixtures::library();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &album, true, 1).unwrap();
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        2,
+        &[[0, 1000]],
+        Some(1000),
+    );
+    data.listen_later.completed[0].at = 1;
+    observe(&catalog, &mut data, "owner", &first, 3, &[[0, 500]], None);
+    assert_eq!(data.listen_later.completed[0].at, 1);
+}

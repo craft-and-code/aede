@@ -1989,13 +1989,25 @@ impl ListenRecord {
                 outcome.failed = true;
                 continue;
             }
-            data.record_play(Play {
-                owner: principal.owner.clone(),
-                track: original.reference.clone(),
-                at: listen.started_at,
-                ms_played: listen.ms_played,
-                completed: listen.completed,
-            });
+            aede_core::listen_later::observe(
+                &catalog,
+                &mut data,
+                &principal.owner,
+                &original.reference,
+                listen.started_stamp,
+                &listen.heard,
+                listen.end_us,
+            );
+            if listen.ms_played > 0 {
+                data.record_play(Play {
+                    position_ms: Some(listen.position_ms),
+                    owner: principal.owner.clone(),
+                    track: original.reference.clone(),
+                    at: listen.started_at,
+                    ms_played: listen.ms_played,
+                    completed: listen.completed,
+                });
+            }
             outcome.saved.push(listen.index);
         }
         if !outcome.saved.is_empty() {
@@ -2155,7 +2167,7 @@ async fn playback_stream(
     // reserved until it actually exits.
     drop(receiver);
     let mut listens = if end.sample_rate.is_some() {
-        timeline.listens(end.acknowledged_frames, &sources)
+        timeline.coverage(end.acknowledged_frames, &sources)
     } else {
         Vec::new()
     };

@@ -28,6 +28,19 @@ pub fn playlist(args: &Args) -> Res {
             folders.entry(folder).or_default().extend(tracks);
         }
     }
+    let data = super::user_data(args, &catalog)?;
+    let selection = aede_core::user::AlbumSelection::new(&data, aede_core::user::LOCAL_USER);
+    for (folder, tracks) in &mut folders {
+        let had_tracks = !tracks.is_empty();
+        selection.retain_tracks(&catalog, tracks);
+        if had_tracks && tracks.is_empty() {
+            return Err(format!(
+                "all tracks in {} are unchecked; no playlists were written",
+                folder.display()
+            )
+            .into());
+        }
+    }
     let wanted = render_folders(&catalog, folders, style)?;
 
     println!("{}", ui::section("Playlists"));

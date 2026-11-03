@@ -1211,6 +1211,7 @@ fn track_listening_counts_are_visible_without_an_annotation() {
     let path = user::user_path(&sandbox.dir);
     let mut data = UserData::default();
     data.record_play(Play {
+        position_ms: None,
         owner: "another-owner".into(),
         track: reference.clone(),
         at: 1_700_000_000,

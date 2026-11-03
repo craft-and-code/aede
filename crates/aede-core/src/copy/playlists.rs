@@ -15,30 +15,7 @@ impl Plan {
     /// extensions, relative to each destination playlist. The generated
     /// selection follows the caller's track order.
     pub fn prepare_playlists(&mut self, catalog: &Catalog, tracks: &[Id]) -> Result<usize, String> {
-        let mapping: BTreeMap<String, PathBuf> = self
-            .items
-            .iter()
-            .filter(|item| {
-                item.kind == ItemKind::Audio && item.sacd.is_none() && item.image_member.is_none()
-            })
-            .map(|item| {
-                (
-                    path_key(&item.source.to_string_lossy()),
-                    item.relative.clone(),
-                )
-            })
-            .collect();
-        let mut omitted = 0;
-        for item in &mut self.items {
-            if item.kind == ItemKind::Audio || !is_playlist(&item.source) {
-                continue;
-            }
-            let text = crate::playlist::read_text(&item.source)?;
-            let (rendered, removed) = remap(&text, Some(&item.source), &item.relative, &mapping)?;
-            omitted += removed;
-            item.size = rendered.len() as u64;
-            item.contents = Some(rendered);
-        }
+        let omitted = self.remap_playlists()?;
         let mut root_names: BTreeSet<String> = self
             .items
             .iter()
@@ -85,6 +62,35 @@ impl Plan {
             convert: None,
             contents: Some(contents),
         });
+        Ok(omitted)
+    }
+    /// Rewrite copied M3U companions to the selected audio without adding another playlist.
+    /// Source files are untouched; narrowing is counted for the copy preview.
+    pub fn remap_playlists(&mut self) -> Result<usize, String> {
+        let mapping: BTreeMap<String, PathBuf> = self
+            .items
+            .iter()
+            .filter(|item| {
+                item.kind == ItemKind::Audio && item.sacd.is_none() && item.image_member.is_none()
+            })
+            .map(|item| {
+                (
+                    path_key(&item.source.to_string_lossy()),
+                    item.relative.clone(),
+                )
+            })
+            .collect();
+        let mut omitted = 0;
+        for item in &mut self.items {
+            if item.kind == ItemKind::Audio || !is_playlist(&item.source) {
+                continue;
+            }
+            let text = crate::playlist::read_text(&item.source)?;
+            let (rendered, removed) = remap(&text, Some(&item.source), &item.relative, &mapping)?;
+            omitted += removed;
+            item.size = rendered.len() as u64;
+            item.contents = Some(rendered);
+        }
         Ok(omitted)
     }
 }

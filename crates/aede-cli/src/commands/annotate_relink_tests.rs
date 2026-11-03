@@ -61,6 +61,7 @@ fn waiting_lists_history_only_and_relationship_references_for_one_owner() {
         .unwrap();
     let mut data = UserData::default();
     data.record_play(Play {
+        position_ms: None,
         owner: LOCAL_USER.into(),
         track: store.from.clone(),
         at: 1,

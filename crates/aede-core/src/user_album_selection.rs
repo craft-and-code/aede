@@ -1,6 +1,6 @@
-//! Personal omissions apply only when expanding albums, never to explicit tracks.
+//! Owner-private omissions for album expansion and bulk audio exports.
 use super::{EntityRef, UserData};
-use crate::model::EntityKind;
+use crate::model::{Catalog, EntityKind, Id};
 use std::collections::BTreeSet;
 
 /// One owner snapshot, indexed once for an entire multi-album selection.
@@ -24,6 +24,14 @@ impl AlbumSelection {
     /// An explicit row play is the only exception to an album omission.
     pub fn includes(&self, track: &EntityRef, explicit: Option<&EntityRef>) -> bool {
         explicit == Some(track) || !self.hidden.contains(track)
+    }
+    /// Narrow a bulk audio selection in place, preserving order and repeated occurrences.
+    /// Unknown IDs remain for the caller's ordinary catalogue validation to reject.
+    pub fn retain_tracks(&self, catalog: &Catalog, tracks: &mut Vec<Id>) {
+        tracks.retain(|id| {
+            EntityRef::of(catalog, EntityKind::Track, *id)
+                .is_none_or(|track| self.includes(&track, None))
+        });
     }
 }
 

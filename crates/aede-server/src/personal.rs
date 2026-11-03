@@ -23,6 +23,12 @@ mod collection_duration;
 mod collection_members;
 #[path = "personal_collections.rs"]
 mod collection_updates;
+#[path = "personal_external_listening.rs"]
+mod external_listening;
+#[path = "personal_home_statistics.rs"]
+mod home_statistics;
+#[path = "personal_listen_later.rs"]
+mod listen_later;
 #[path = "personal_listening.rs"]
 mod listening;
 #[path = "personal_m3u.rs"]
@@ -40,6 +46,8 @@ mod search;
 
 #[path = "personal_album_selection.rs"]
 mod album_selection;
+#[path = "personal_folders.rs"]
+mod folders;
 
 const MAX_BODY: usize = 16 * 1024;
 const MAX_TAGS: usize = 100;
@@ -101,9 +109,13 @@ pub(super) fn account_routes() -> Router<ApiState> {
         )
         .merge(achievements::routes())
         .merge(listening::routes())
+        .merge(home_statistics::routes())
+        .merge(listen_later::routes())
+        .merge(external_listening::routes())
         .merge(preferences::routes())
         .merge(moods::routes())
         .merge(m3u::routes())
+        .merge(folders::routes())
         .merge(missing::routes())
 }
 
@@ -116,18 +128,27 @@ fn spawn_personal<T: Send + 'static>(
     slots: Arc<Semaphore>,
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<tokio::task::JoinHandle<Result<T, ApiError>>, ApiError> {
-    let permit = slots.try_acquire_owned().map_err(|_| {
-        error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "personal_busy",
-            "personal data workers are busy; retry shortly",
-        )
-    })?;
-    Ok(tokio::task::spawn_blocking(move || {
+    let permit = slots.try_acquire_owned().map_err(|_| personal_busy())?;
+    Ok(spawn_personal_admitted(permit, work))
+}
+
+fn personal_busy() -> ApiError {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "personal_busy",
+        "personal data workers are busy; retry shortly",
+    )
+}
+
+fn spawn_personal_admitted<T: Send + 'static>(
+    permit: tokio::sync::OwnedSemaphorePermit,
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> tokio::task::JoinHandle<Result<T, ApiError>> {
+    tokio::task::spawn_blocking(move || {
         // Keep the slot until the blocking work finishes even if HTTP disconnects.
         let _permit = permit;
         work()
-    }))
+    })
 }
 
 impl PersonalOwner {
@@ -512,7 +533,9 @@ fn locked_personal_full(data_dir: &Path) -> Result<(StoreLock, Catalog, UserData
     Ok((guard, catalog, data))
 }
 
-fn locked_personal(state: &ApiState) -> Result<(StoreLock, Catalog, UserData), ApiError> {
+pub(super) fn locked_personal(
+    state: &ApiState,
+) -> Result<(StoreLock, Catalog, UserData), ApiError> {
     let (guard, catalog, data) = locked_personal_full(&state.data_dir)?;
     let visible = crate::parental::view_owned(state, catalog)?;
     Ok((guard, visible, data))
@@ -704,6 +727,8 @@ struct PlayView {
     completed: bool,
     play_count: u32,
     last_played: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position_ms: Option<u64>,
 }
 
 fn play_view(data: &UserData, play: &Play) -> PlayView {
@@ -719,6 +744,7 @@ fn play_view_with_count(play: &Play, count: Option<&user::PlayCount>) -> PlayVie
         track: play.track.to_token(),
         at: play.at,
         ms_played: play.ms_played,
+        position_ms: play.position_ms,
         completed: play.completed,
         play_count: count.map_or(0, |count| count.count),
         last_played: count.map_or(0, |count| count.last_played),
@@ -812,6 +838,7 @@ async fn record_history(
         locked_update(&data_dir, &state, &owner, |catalog, data| {
             let track = canonical_target(catalog, &track)?;
             let play = Play {
+                position_ms: None,
                 owner: owner.id.clone(),
                 track: track.clone(),
                 at,

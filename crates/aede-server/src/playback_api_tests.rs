@@ -167,6 +167,7 @@ fn websocket_streams_guarded_pcm_and_records_only_fully_acknowledged_eof() {
         let play = saved_play(&fixture).await;
         assert_eq!(play.track.to_token(), installed.reference);
         assert_eq!(play.ms_played, 2_000);
+        assert_eq!(play.position_ms, Some(2_000));
         assert!(play.completed);
         let history = user::load(&user::user_path(&fixture.0.data_dir))
             .expect("read history")

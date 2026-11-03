@@ -30,6 +30,7 @@ fn manual_relink_moves_one_owners_data_and_round_trips_undo() {
         data.entry(owner, &from, 1).note = Some(owner.into());
     }
     data.record_play(Play {
+        position_ms: None,
         owner: LOCAL_USER.into(),
         track: from.clone(),
         at: 1,
@@ -82,6 +83,7 @@ fn previews_do_not_change_data_and_undo_refuses_new_listens_or_source_records() 
     assert!(data.preview_undo_relink(LOCAL_USER, id).is_ok());
     assert_eq!(to_json(&data), before);
     data.record_play(Play {
+        position_ms: None,
         owner: LOCAL_USER.into(),
         track: to.clone(),
         at: 3,

@@ -1,0 +1,420 @@
+//! Owner-private listen-later snapshots and acknowledged, non-overlapping source coverage.
+use crate::{
+    model::{Catalog, EntityKind, Id},
+    user::{EntityRef, UserData},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+#[path = "listen_later_codec.rs"]
+pub(crate) mod codec;
+#[path = "listen_later_progress.rs"]
+mod progress;
+/// Pending selections and durable source-qualified completion proofs share one private store.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Store {
+    /// Pending explicit entries.
+    pub entries: Vec<Entry>,
+    /// Full-source proofs retained after a pending item leaves the list.
+    pub completed: Vec<Completion>,
+}
+/// Cumulative source coverage can establish completion without inventing a full individual visit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Completion {
+    /// Immutable private owner.
+    pub owner: String,
+    /// Canonical track placement.
+    pub reference: String,
+    /// Exact catalogue revision of the heard source.
+    pub revision: String,
+    /// Confirmation time, in Unix seconds.
+    pub at: u64,
+}
+impl std::ops::Deref for Store {
+    type Target = Vec<Entry>;
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+impl std::ops::DerefMut for Store {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.entries
+    }
+}
+/// A queued explicit track or edition; artist additions expand through the existing catalogue rules.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    /// Immutable private owner.
+    pub owner: String,
+    /// Canonical explicit track/edition reference.
+    pub reference: String,
+    /// Exact admission timestamp as decimal text, independent of JSON floating-point precision.
+    pub generation: String,
+    /// Display timestamp in Unix seconds.
+    pub added_at: u64,
+    /// Source-bound coverage, never inferred from elapsed duration.
+    pub tracks: Vec<TrackCoverage>,
+}
+/// One original source's conservative interval union.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackCoverage {
+    /// Canonical track placement.
+    pub reference: String,
+    /// Current catalogue file identity evidence, without reading source bytes.
+    pub revision: String,
+    /// Source-time microsecond ranges; overlapping/repeated passages are counted once.
+    pub spans: Vec<[u64; 2]>,
+    /// Source end confirmed by real decoder EOF and client consumption.
+    pub end_us: Option<u64>,
+    /// Fragment budget reached; retained evidence remains a lower bound.
+    pub limited: bool,
+}
+pub(crate) const MAX_ENTRIES: usize = 1024;
+pub(crate) const OWNER_ENTRIES: usize = 256;
+pub(crate) const MAX_TRACKS: usize = 16384;
+pub(crate) const MAX_SPANS: usize = 64;
+pub(crate) const MAX_US: u64 = 7 * 86400 * 1_000_000;
+pub(crate) fn invalid() -> &'static str {
+    "invalid listen-later data"
+}
+fn reference(raw: &str) -> Result<EntityRef, &'static str> {
+    if raw.len() > 16384 || raw.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    EntityRef::parse_token(raw).ok_or_else(invalid)
+}
+fn track(catalog: &Catalog, id: Id) -> Option<TrackCoverage> {
+    let track = catalog.track(id)?;
+    let file = catalog.file(track.file_id)?;
+    Some(TrackCoverage {
+        reference: EntityRef::of(catalog, EntityKind::Track, id)?.to_token(),
+        revision: format!(
+            "{}:{}:{}:{}",
+            file.size,
+            file.mtime,
+            catalog
+                .file_mtime_subseconds
+                .get(&file.path)
+                .copied()
+                .unwrap_or(0),
+            catalog
+                .file_metadata_revisions
+                .get(&file.path)
+                .copied()
+                .unwrap_or(0)
+        ),
+        spans: Vec::new(),
+        end_us: None,
+        limited: false,
+    })
+}
+fn members(catalog: &Catalog, target: &EntityRef) -> Result<Vec<TrackCoverage>, &'static str> {
+    let id = target
+        .resolve(catalog)
+        .ok_or("listen-later target unavailable")?;
+    let ids = match target.kind {
+        EntityKind::Track => vec![id],
+        EntityKind::Release => catalog.release(id).ok_or_else(invalid)?.track_ids.clone(),
+        _ => return Err(invalid()),
+    };
+    if ids.is_empty() || ids.len() > 4096 {
+        return Err("listen-later selection exceeds track limit");
+    }
+    ids.into_iter()
+        .map(|id| track(catalog, id).ok_or_else(invalid))
+        .collect()
+}
+/// Reuse principal albums and performing collaborations, excluding writing-only credits.
+pub fn artist_albums(catalog: &Catalog, id: Id) -> BTreeSet<Id> {
+    catalog
+        .releases_as_album_artist(id)
+        .into_iter()
+        .chain(catalog.guest_appearances(id))
+        .collect()
+}
+fn targets(catalog: &Catalog, target: &EntityRef) -> Result<Vec<EntityRef>, &'static str> {
+    if target.kind == EntityKind::Artist {
+        let id = target.resolve(catalog).ok_or("artist unavailable")?;
+        let albums = artist_albums(catalog, id);
+        if albums.is_empty() {
+            return Err("artist has no available albums");
+        }
+        albums
+            .into_iter()
+            .map(|id| EntityRef::of(catalog, EntityKind::Release, id).ok_or_else(invalid))
+            .collect()
+    } else if matches!(target.kind, EntityKind::Track | EntityKind::Release) {
+        Ok(vec![target.clone()])
+    } else {
+        Err(invalid())
+    }
+}
+/// Atomic, idempotent selection. Re-adding an existing item preserves its original progress.
+pub fn set(
+    catalog: &Catalog,
+    data: &mut UserData,
+    owner: &str,
+    target: &EntityRef,
+    selected: bool,
+    stamp: u64,
+) -> Result<(), &'static str> {
+    if owner.is_empty() || owner.len() > 256 || stamp == 0 {
+        return Err(invalid());
+    }
+    let refs = targets(catalog, target)?;
+    let keys: BTreeSet<_> = refs.iter().map(EntityRef::to_token).collect();
+    let mut next = data.listen_later.clone();
+    if !selected {
+        next.retain(|row| row.owner != owner || !keys.contains(&row.reference));
+    } else {
+        for target in refs {
+            let token = target.to_token();
+            if next
+                .iter()
+                .any(|row| row.owner == owner && row.reference == token)
+            {
+                continue;
+            }
+            next.push(Entry {
+                owner: owner.into(),
+                reference: token,
+                generation: stamp.to_string(),
+                added_at: stamp / 1_000_000_000,
+                tracks: members(catalog, &target)?,
+            });
+        }
+    }
+    codec::validate(&next).map_err(|_| "listen-later storage limit reached")?;
+    data.listen_later = next;
+    Ok(())
+}
+fn complete(track: &TrackCoverage) -> bool {
+    track.end_us.is_some_and(|end| {
+        end > 0
+            && track
+                .spans
+                .first()
+                .is_some_and(|span| span[0] == 0 && span[1] >= end)
+    })
+}
+/// Apply only validated native source intervals from visits admitted after the item's addition.
+/// Earlier in-flight visits are conservatively excluded rather than credited retrospectively.
+pub fn observe(
+    catalog: &Catalog,
+    data: &mut UserData,
+    owner: &str,
+    target: &EntityRef,
+    started_stamp: u64,
+    spans: &[[u64; 2]],
+    end_us: Option<u64>,
+) {
+    let Some(current) = target.resolve(catalog).and_then(|id| track(catalog, id)) else {
+        return;
+    };
+    let mut observed = false;
+    let mut completed_now = false;
+    let mut remaining =
+        MAX_TRACKS.saturating_sub(data.listen_later.iter().map(|row| row.tracks.len()).sum());
+    for entry in data
+        .listen_later
+        .iter_mut()
+        .filter(|row| row.owner == owner)
+    {
+        if !entry
+            .generation
+            .parse::<u64>()
+            .is_ok_and(|stamp| started_stamp >= stamp)
+        {
+            continue;
+        }
+        // Editions follow current catalogue membership. A newly scanned placement must
+        // acquire its own coverage; other tracks' retained evidence is never copied.
+        if !entry
+            .tracks
+            .iter()
+            .any(|saved| saved.reference == current.reference)
+            && remaining > 0
+            && entry.tracks.len() < 4096
+            && reference(&entry.reference)
+                .ok()
+                .and_then(|target| members(catalog, &target).ok())
+                .is_some_and(|tracks| tracks.iter().any(|row| row.reference == current.reference))
+        {
+            entry.tracks.push(current.clone());
+            remaining -= 1;
+        }
+        for saved in entry
+            .tracks
+            .iter_mut()
+            .filter(|row| row.reference == current.reference)
+        {
+            if saved.revision != current.revision {
+                *saved = current.clone();
+            }
+            let was_complete = complete(saved);
+            progress::observe(saved, spans, end_us);
+            completed_now |= !was_complete && complete(saved);
+            observed = true;
+        }
+    }
+    if !observed {
+        return;
+    }
+    let proofs: Vec<_> = data
+        .listen_later
+        .iter()
+        .filter(|entry| entry.owner == owner)
+        .flat_map(|entry| entry.tracks.iter())
+        .filter(|saved| {
+            completed_now
+                && saved.reference == current.reference
+                && saved.revision == current.revision
+                && complete(saved)
+        })
+        .map(|saved| Completion {
+            owner: owner.into(),
+            reference: saved.reference.clone(),
+            revision: saved.revision.clone(),
+            at: crate::clock::now_seconds(),
+        })
+        .collect();
+    for proof in proofs {
+        if let Some(previous) = data
+            .listen_later
+            .completed
+            .iter_mut()
+            .find(|known| known.owner == proof.owner && known.reference == proof.reference)
+        {
+            *previous = proof;
+        } else {
+            data.listen_later.completed.push(proof);
+        }
+    }
+    data.listen_later.retain(|entry| {
+        if entry.owner != owner {
+            return true;
+        }
+        let Ok(target) = reference(&entry.reference) else {
+            return true;
+        };
+        let Ok(current) = members(catalog, &target) else {
+            return true;
+        };
+        !current.iter().all(|track| {
+            entry.tracks.iter().any(|saved| {
+                saved.reference == track.reference
+                    && saved.revision == track.revision
+                    && complete(saved)
+            })
+        })
+    });
+}
+/// Read-only projection; no stale content, other owner's data or historical completion is credited.
+pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
+    let mut items = Vec::new();
+    let mut selected = BTreeSet::new();
+    for entry in data
+        .listen_later
+        .iter()
+        .filter(|entry| entry.owner == owner)
+    {
+        let target = reference(&entry.reference).ok();
+        let id = target.as_ref().and_then(|target| target.resolve(catalog));
+        let title = target
+            .as_ref()
+            .zip(id)
+            .and_then(|(target, id)| match target.kind {
+                EntityKind::Track => catalog.track(id).map(|track| track.title.clone()),
+                EntityKind::Release => catalog.release(id).map(|release| release.title.clone()),
+                _ => None,
+            });
+        let current = target
+            .as_ref()
+            .and_then(|target| members(catalog, target).ok());
+        let completed = current.as_ref().map_or(0, |tracks| {
+            tracks
+                .iter()
+                .filter(|track| {
+                    entry.tracks.iter().any(|saved| {
+                        saved.reference == track.reference
+                            && saved.revision == track.revision
+                            && complete(saved)
+                    })
+                })
+                .count()
+        });
+        selected.insert(entry.reference.clone());
+        items.push(json!({"reference":entry.reference,"title":title,"available":title.is_some(),"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":entry.tracks.iter().any(|track|track.limited)}));
+    }
+    items.sort_by(|a, b| {
+        b["added_at"]
+            .as_u64()
+            .cmp(&a["added_at"].as_u64())
+            .then_with(|| a["reference"].as_str().cmp(&b["reference"].as_str()))
+    });
+    let mut by_artist = BTreeMap::<Id, BTreeSet<Id>>::new();
+    for release in &catalog.releases {
+        if let Some(artist) = release.album_artist_id {
+            by_artist.entry(artist).or_default().insert(release.id);
+        }
+    }
+    for credit in &catalog.credits {
+        if !crate::model::is_performing_role(&credit.role) {
+            continue;
+        }
+        let release = match credit.entity_kind {
+            EntityKind::Release => Some(credit.entity_id),
+            EntityKind::Track => catalog
+                .track(credit.entity_id)
+                .and_then(|track| track.release_id),
+            _ => None,
+        };
+        if let Some(release) = release {
+            by_artist
+                .entry(credit.artist_id)
+                .or_default()
+                .insert(release);
+        }
+    }
+    let artists:Vec<_>=by_artist.into_iter().filter_map(|(id,albums)|{
+      let count=albums.iter().filter(|id|EntityRef::of(catalog,EntityKind::Release,**id).is_some_and(|r|selected.contains(&r.to_token()))).count();
+      (count>0).then(||EntityRef::of(catalog,EntityKind::Artist,id).map(|r|json!({"reference":r.to_token(),"selected":count==albums.len(),"partial":count<albums.len()}))).flatten()
+    }).collect();
+    json!({"version":1,"items":items,"artists":artists})
+}
+#[cfg(test)]
+#[path = "listen_later_tests.rs"]
+mod tests;
+
+/// Current source-qualified cumulative completion dates, indexed once per catalogue projection.
+pub fn completion_times(
+    catalog: &Catalog,
+    data: &UserData,
+    owner: &str,
+) -> BTreeMap<EntityRef, u64> {
+    let proofs: BTreeMap<_, _> = data
+        .listen_later
+        .completed
+        .iter()
+        .filter(|proof| proof.owner == owner)
+        .map(|proof| (proof.reference.as_str(), proof))
+        .collect();
+    catalog
+        .tracks
+        .iter()
+        .filter_map(|item| {
+            let current = track(catalog, item.id)?;
+            let proof = proofs.get(current.reference.as_str())?;
+            (proof.revision == current.revision)
+                .then(|| {
+                    EntityRef::parse_token(&current.reference)
+                        .map(|reference| (reference, proof.at))
+                })
+                .flatten()
+        })
+        .collect()
+}

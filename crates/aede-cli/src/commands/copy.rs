@@ -96,7 +96,7 @@ pub fn copy(args: &Args) -> Res {
     let omitted = if args.has("playlists") {
         plan.prepare_playlists(&catalog, &tracks)?
     } else {
-        0
+        plan.remap_playlists()?
     };
     for item in &plan.items {
         copy::validate_destination(&destination, &item.relative)?;
@@ -294,7 +294,10 @@ fn selection(
             format!("no {what} matches \"{value}\".\nRun \"aede {what}s\" for the list.").into(),
         );
     }
-    Ok(aede_core::query::run(&parsed, &context))
+    let mut tracks = aede_core::query::run(&parsed, &context);
+    aede_core::user::AlbumSelection::new(&data, aede_core::user::LOCAL_USER)
+        .retain_tracks(catalog, &mut tracks);
+    Ok(tracks)
 }
 
 /// What the copy is about to do, said before it does it.

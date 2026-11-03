@@ -939,10 +939,14 @@ pub fn refuse_output_without_a_format(args: &Args) -> Res {
 /// that the selection was reached through an album, an artist or a search is
 /// the caller's business, not the playlist's.
 fn play_list(catalog: &Catalog, tracks: &[Id], args: &Args) -> Res {
+    let data = user_data(args, catalog)?;
+    let mut tracks = tracks.to_vec();
+    aede_core::user::AlbumSelection::new(&data, aede_core::user::LOCAL_USER)
+        .retain_tracks(catalog, &mut tracks);
     if tracks.is_empty() {
         return Err("nothing to put in a playlist".into());
     }
-    export::emit(args, &export::m3u(catalog, tracks)?)
+    export::emit(args, &export::m3u(catalog, &tracks)?)
 }
 
 #[cfg(test)]

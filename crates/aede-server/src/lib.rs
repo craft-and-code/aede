@@ -71,6 +71,7 @@ const MAX_CONNECTIONS: usize = 64;
 const MAX_REMOTE_REQUESTS: usize = 2;
 const MAX_WEBSOCKETS: usize = 64;
 pub(crate) const MAX_PLAYBACKS: usize = 4;
+const MAX_ARTWORK_TRANSFERS: usize = 4;
 const MAX_WEBSOCKET_MESSAGE: usize = 1024;
 const WEBSOCKET_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 

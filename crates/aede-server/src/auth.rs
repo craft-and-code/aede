@@ -143,12 +143,18 @@ pub(super) fn load_accounts(state: &ApiState) -> Result<Option<Accounts>, ApiErr
 }
 
 pub(super) async fn current_accounts(state: &ApiState) -> Result<Option<Accounts>, ApiError> {
-    let permit = state
-        .auth
-        .read_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| busy())?;
+    // Cover/catalog bursts must not reject a simultaneous playback handshake.
+    // Waiting requests are bounded by transport admission; the read budget
+    // remains unchanged, and a disconnected request cancels its queued permit.
+    let mut shutdown = state.shutdown.subscribe();
+    let permit = tokio::select! {
+        biased;
+        _ = shutdown.recv() => return Err(busy()),
+        permit = tokio::time::timeout(
+            Duration::from_secs(2),
+            state.auth.read_slots.clone().acquire_owned(),
+        ) => permit.map_err(|_| busy())?.map_err(|_| busy())?,
+    };
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let _permit = permit;

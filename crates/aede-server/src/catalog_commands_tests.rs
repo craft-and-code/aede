@@ -7,6 +7,102 @@ use aede_core::model::{
 };
 use aede_core::sources::{ArtistFacts, ReviewDecision, SourceRecord, SourceReview};
 
+#[tokio::test]
+async fn playback_clock_preparation_rejects_ambiguous_headers_and_non_track_selectors() {
+    use tower::ServiceExt;
+    let app = routes().with_state(sample_state());
+    for (path, values) in [
+        ("/api/v1/track?ref=track:fixture", vec!["0"]),
+        ("/api/v1/track?ref=track:fixture", vec!["1", "1"]),
+        ("/api/v1/track?name=Example", vec!["1"]),
+        ("/api/v1/artist?name=Example", vec!["1"]),
+    ] {
+        let mut request = Request::builder().uri(path);
+        for value in values {
+            request = request.header("x-aede-playback-preparation", value);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let error: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(error["error"]["code"], "invalid_query");
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("playback preparation")
+        );
+    }
+}
+
+#[tokio::test]
+async fn playback_clock_metadata_waits_for_inspections_without_changing_detail() {
+    use tower::ServiceExt;
+    let state = sample_state();
+    let wanted = {
+        let catalog = state.catalog.read().await;
+        EntityRef::of(catalog.as_ref().unwrap(), EntityKind::Track, 0)
+            .unwrap()
+            .to_token()
+    };
+    let uri = format!("/api/v1/track?ref={}", encoded(&wanted));
+    let app = routes().with_state(state.clone());
+    let request = |prepare: bool| {
+        let mut request = Request::builder().uri(&uri);
+        if prepare {
+            request = request.header("x-aede-playback-preparation", "1");
+        }
+        request.body(axum::body::Body::empty()).unwrap()
+    };
+    let capacity = state.inspection_slots.available_permits();
+    let held = state
+        .inspection_slots
+        .clone()
+        .acquire_many_owned(capacity.try_into().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(request(false)).await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let mut pending = Box::pin(app.clone().oneshot(request(true)));
+    std::future::poll_fn(|cx| {
+        assert!(
+            pending.as_mut().poll(cx).is_pending(),
+            "explicit playback clock preparation must wait for admission"
+        );
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(held);
+    let response = pending.await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let prepared: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 100_000)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let response = app.oneshot(request(false)).await.unwrap();
+    let ordinary: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 100_000)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(prepared, ordinary);
+    assert_eq!(prepared["reference"], wanted);
+    assert_eq!(state.inspection_slots.available_permits(), capacity);
+}
+
 async fn fixture() -> ApiState {
     let mut state = sample_state();
     state.data_dir = std::env::temp_dir().join(format!(

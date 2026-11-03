@@ -484,3 +484,120 @@ fn image_member_conversion_preserves_pcm_and_cleans_failed_staging() {
     assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
     assert_eq!(std::fs::read(&source).unwrap(), image_bytes);
 }
+
+#[test]
+fn copy_and_cli_playlists_omit_unchecked_tracks_for_the_local_owner() {
+    use aede_core::{model::EntityKind, scan, store, user};
+    let sandbox = copy::TemporaryOutput::new(&std::env::temp_dir().join("omitted-copy")).unwrap();
+    let root = sandbox.path().parent().unwrap();
+    let music = root.join("Album");
+    let data_dir = root.join("data");
+    std::fs::create_dir_all(&music).unwrap();
+    for name in ["01.flac", "02.flac"] {
+        std::fs::write(
+            music.join(name),
+            include_bytes!("../../../aede-core/tests/fixtures/track.flac"),
+        )
+        .unwrap();
+    }
+    let (catalog, _) = scan::scan(
+        std::slice::from_ref(&music),
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    store::save(&catalog, &store::catalog_path(&data_dir)).unwrap();
+    let first = catalog.tracks[0].id;
+    let second = catalog.tracks[1].id;
+    let mut data = user::UserData::default();
+    data.entry(
+        user::LOCAL_USER,
+        &user::EntityRef::of(&catalog, EntityKind::Track, first).unwrap(),
+        1,
+    )
+    .album_hidden = true;
+    data.entry(
+        "other",
+        &user::EntityRef::of(&catalog, EntityKind::Track, second).unwrap(),
+        1,
+    )
+    .album_hidden = true;
+    user::save(&data, &user::user_path(&data_dir)).unwrap();
+    let directory = data_dir.to_str().unwrap();
+    let command = args(&["copy", "/out", "--data", directory]);
+    assert_eq!(selection(&command, &catalog).unwrap(), vec![second]);
+    let output = root.join("selection.m3u");
+    let command = args(&[
+        "query",
+        "--data",
+        directory,
+        "--m3u",
+        "--output",
+        output.to_str().unwrap(),
+    ]);
+    super::super::play_list(&catalog, &[first, second, second], &command).unwrap();
+    let text = std::fs::read_to_string(&output).unwrap();
+    let first_path = &catalog
+        .file(catalog.track(first).unwrap().file_id)
+        .unwrap()
+        .path;
+    let second_path = &catalog
+        .file(catalog.track(second).unwrap().file_id)
+        .unwrap()
+        .path;
+    assert!(!text.contains(first_path));
+    assert_eq!(
+        text.matches(second_path).count(),
+        2,
+        "visible explicit repeats stay ordered"
+    );
+    let command = args(&["playlist", "--data", directory]);
+    super::super::playlist::playlist(&command).unwrap();
+    let text = std::fs::read_to_string(music.join("Album.m3u")).unwrap();
+    assert!(!text.contains(Path::new(first_path).file_name().unwrap().to_str().unwrap()));
+    assert!(
+        text.contains(
+            Path::new(second_path)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+        )
+    );
+    data.entry(
+        user::LOCAL_USER,
+        &user::EntityRef::of(&catalog, EntityKind::Track, second).unwrap(),
+        2,
+    )
+    .album_hidden = true;
+    user::save(&data, &user::user_path(&data_dir)).unwrap();
+    assert!(
+        selection(&args(&["copy", "/out", "--data", directory]), &catalog)
+            .unwrap()
+            .is_empty()
+    );
+    std::fs::write(&output, "previous export").unwrap();
+    assert!(
+        super::super::play_list(
+            &catalog,
+            &[first, second],
+            &args(&[
+                "query",
+                "--data",
+                directory,
+                "--m3u",
+                "--output",
+                output.to_str().unwrap()
+            ])
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(output).unwrap(), "previous export");
+    let old_album_list = std::fs::read(music.join("Album.m3u")).unwrap();
+    assert!(super::super::playlist::playlist(&args(&["playlist", "--data", directory])).is_err());
+    assert_eq!(
+        std::fs::read(music.join("Album.m3u")).unwrap(),
+        old_album_list
+    );
+}

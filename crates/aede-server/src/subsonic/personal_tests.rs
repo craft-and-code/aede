@@ -556,6 +556,7 @@ fn scrobble_retention_never_erases_another_accounts_declarations_or_native_visit
     let track = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
     let mut data = UserData::default();
     data.record_play(user::Play {
+        position_ms: None,
         owner: alice.owner.clone(),
         track: track.clone(),
         at: 1,

@@ -35,9 +35,20 @@ pub use album_dsp::{AlbumDspBindings, album_dsp_revision};
 
 #[path = "user_collections.rs"]
 mod collections;
+/// Bounded, idempotent client-declared external listening and durable per-key totals.
+#[path = "user_external.rs"]
+pub mod external;
 #[path = "user_history.rs"]
 mod history;
+#[path = "user_listening_buckets.rs"]
+mod listening_buckets;
+#[path = "user_listening_totals.rs"]
+mod listening_totals;
 pub use collections::valid_collection_id;
+pub use external::{ExternalListen, ExternalTotal};
+pub use listening_buckets::{
+    INTERVAL as NATIVE_BUCKET_INTERVAL, LIMIT as NATIVE_BUCKET_LIMIT, NativeBucket, NativeCoverage,
+};
 #[path = "user_identity.rs"]
 mod identity;
 #[path = "user_preferences.rs"]
@@ -377,6 +388,8 @@ pub struct Play {
     pub at: u64,
     /// How much of it was actually heard.
     pub ms_played: u64,
+    /// Last consumed source position, independent of elapsed listening and unknown for legacy visits.
+    pub position_ms: Option<u64>,
     /// Whether it played to the end.
     ///
     /// A track skipped after eight seconds is evidence *against* it, and a
@@ -400,6 +413,10 @@ pub struct PlayCount {
     pub count: u32,
     /// All-time completed Play events; duration-less scrobbles never increment this.
     pub completed_count: u32,
+    /// Known native heard milliseconds, a lower bound when native_count is unknown.
+    pub native_ms: Option<u64>,
+    /// Native-event count only when its entire duration history is known; legacy is unknown.
+    pub native_count: Option<u32>,
     /// When it was last played.
     pub last_played: u64,
 }
@@ -506,6 +523,8 @@ pub struct SameArtist {
 /// Everything the user wrote, as it sits on disk.
 #[derive(Debug, Clone, Default)]
 pub struct UserData {
+    /// Pending owner-private listening selections and their source-bound coverage.
+    pub listen_later: crate::listen_later::Store,
     /// Optional owner-private application preferences; retained across scans and exports.
     pub client_preferences: Vec<ClientPreference>,
     /// One record per owner and target.
@@ -516,6 +535,14 @@ pub struct UserData {
     pub plays: Vec<Play>,
     /// All-time counts, which never forget.
     pub counts: Vec<PlayCount>,
+    /// Future native UTC intervals, bounded to 35 days independently of event retention.
+    pub native_buckets: Vec<NativeBucket>,
+    /// Receipt-time origin of continuous interval collection; unknown after reset/import conflicts.
+    pub native_coverage: Vec<NativeCoverage>,
+    /// Recent external event identities for bounded idempotent duration updates.
+    pub external_listens: Vec<ExternalListen>,
+    /// Durable radio/podcast totals; explicit client declarations, not native playback evidence.
+    pub external_totals: Vec<ExternalTotal>,
     /// Saved queries, by name.
     pub collections: Vec<Collection>,
     /// Private, ordered static playlists, including repeated/missing tracks.
@@ -754,14 +781,37 @@ impl UserData {
             // be guessing, so it is refused.
             return false;
         };
-        let completed = self.plays.remove(index).completed;
+        let removed = self.plays.remove(index);
+        self.listen_later
+            .completed
+            .retain(|proof| proof.owner != owner || proof.reference != track.to_token());
+        for entry in self
+            .listen_later
+            .iter_mut()
+            .filter(|entry| entry.owner == owner)
+        {
+            for coverage in entry
+                .tracks
+                .iter_mut()
+                .filter(|coverage| coverage.reference == track.to_token())
+            {
+                coverage.spans.clear();
+                coverage.end_us = None;
+                coverage.limited = false;
+            }
+        }
+
+        listening_buckets::undo(self, &removed, crate::clock::now_seconds());
         if let Some(counter) = self
             .counts
             .iter_mut()
             .find(|c| c.owner == owner && &c.track == track)
         {
             counter.count = counter.count.saturating_sub(1);
-            counter.completed_count = counter.completed_count.saturating_sub(u32::from(completed));
+            counter.completed_count = counter
+                .completed_count
+                .saturating_sub(u32::from(removed.completed));
+            listening_totals::undo(counter, &removed);
             // The last-played date now belongs to whatever play is newest of
             // those left, and to nothing at all when none is.
             counter.last_played = self
@@ -783,19 +833,36 @@ impl UserData {
         true
     }
 
-    /// Forgets everything an owner ever played.
+    /// Forgets an owner's native-play and client-scrobble history.
     ///
-    /// Native events, declared scrobbles and counters are cleared together.
+    /// Native events, declared scrobbles and counters are cleared together;
+    /// external radio/podcast declarations have their own separate lifetime.
     /// Returns how many events/declarations and how many counters went,
     /// because "your history is cleared" is a claim nobody
     /// can check and a number is.
     pub fn forget_history(&mut self, owner: &str) -> (usize, usize) {
+        self.listen_later
+            .completed
+            .retain(|proof| proof.owner != owner);
+        for entry in self
+            .listen_later
+            .iter_mut()
+            .filter(|entry| entry.owner == owner)
+        {
+            for coverage in &mut entry.tracks {
+                coverage.spans.clear();
+                coverage.end_us = None;
+                coverage.limited = false;
+            }
+        }
+
         let plays = self.plays.iter().filter(|p| p.owner == owner).count()
             + self.scrobbles.iter().filter(|p| p.owner == owner).count();
         let counts = self.counts.iter().filter(|c| c.owner == owner).count();
         self.plays.retain(|p| p.owner != owner);
         self.scrobbles.retain(|p| p.owner != owner);
         self.counts.retain(|c| c.owner != owner);
+        listening_buckets::reset(self, owner, crate::clock::now_seconds());
         (plays, counts)
     }
 
@@ -804,12 +871,14 @@ impl UserData {
     /// Both, always — see [`UserData::forget_last_play`] for why the two must
     /// never be written apart.
     pub fn record_play(&mut self, play: Play) {
+        listening_buckets::record(self, &play, crate::clock::now_seconds());
         match self
             .counts
             .iter_mut()
             .find(|c| c.owner == play.owner && c.track == play.track)
         {
             Some(counter) => {
+                listening_totals::record(counter, &play);
                 counter.count = counter.count.saturating_add(1);
                 counter.completed_count = counter
                     .completed_count
@@ -821,6 +890,8 @@ impl UserData {
                 track: play.track.clone(),
                 count: 1,
                 completed_count: u32::from(play.completed),
+                native_ms: Some(play.ms_played),
+                native_count: Some(1),
                 last_played: play.at,
             }),
         }
@@ -921,6 +992,9 @@ pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store:
     history::validate(data)?;
     playlists::validate(data)?;
     playback::validate(data)?;
+    external::validate(data)?;
+    crate::listen_later::codec::validate(&data.listen_later)?;
+    listening_buckets::validate(data)?;
     let text = to_json(data)
         .to_string_pretty_bounded(USER_MAX_BYTES)
         .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;
@@ -1044,6 +1118,9 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
             o.set("track", p.track.to_token().into());
             o.set("at", p.at.into());
             o.set("ms_played", p.ms_played.into());
+            if let Some(position) = p.position_ms {
+                o.set("position_ms", position.into());
+            }
             o.set("completed", Json::Bool(p.completed));
             o
         })
@@ -1059,6 +1136,7 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
             o.set("track", c.track.to_token().into());
             o.set("count", c.count.into());
             o.set("completed_count", c.completed_count.into());
+            listening_totals::write(c, &mut o);
             o.set("last_played", c.last_played.into());
             o
         })
@@ -1083,6 +1161,9 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
     playlists::write_tables(data, &mut root);
     playback::write_table(data, &mut root);
     preferences::write(data, &mut root);
+    external::write(data, &mut root);
+    crate::listen_later::codec::write(data, &mut root);
+    listening_buckets::write(data, &mut root);
 
     let set_aside: Vec<Json> = data
         .set_aside
@@ -1207,6 +1288,9 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
             .collect(),
         ..Default::default()
     };
+    (data.external_listens, data.external_totals) = external::read(value)?;
+    data.listen_later = crate::listen_later::codec::read(value)?;
+    (data.native_buckets, data.native_coverage) = listening_buckets::read(value)?;
 
     for row in value
         .get("annotations")
@@ -1308,6 +1392,15 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
             continue;
         };
         data.plays.push(Play {
+            position_ms: match row.get("position_ms") {
+                None | Some(crate::json::Json::Null) => None,
+                Some(value) => Some(
+                    value
+                        .as_u64()
+                        .filter(|value| *value <= 31_536_000_000)
+                        .ok_or(StoreError::Invalid("invalid play position"))?,
+                ),
+            },
             owner: read_owner(row)?,
             track,
             at: row.field_u64("at").unwrap_or(0),
@@ -1342,11 +1435,14 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
                 .unwrap_or(0)
                 .min(row.field_u32("count").unwrap_or(0)),
         };
+        let (native_ms, native_count) = listening_totals::read(row)?;
         data.counts.push(PlayCount {
             owner,
             track,
             count: row.field_u32("count").unwrap_or(0),
             completed_count,
+            native_ms,
+            native_count,
             last_played: row.field_u64("last_played").unwrap_or(0),
         });
     }
@@ -1401,6 +1497,9 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
     // undo operations use event time without changing counts or losing events.
     data.plays.sort_by_key(|play| play.at);
     history::validate(&data)?;
+    external::validate(&data)?;
+    crate::listen_later::codec::validate(&data.listen_later)?;
+    listening_buckets::validate(&data)?;
     Ok(data)
 }
 
@@ -1438,6 +1537,38 @@ pub struct Merge {
 /// never rewinds an existing device checkpoint, even if its timestamp is older.
 pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
     let mut report = Merge::default();
+    let previous_native_owners: BTreeSet<_> = into
+        .counts
+        .iter()
+        .map(|row| row.owner.clone())
+        .chain(into.native_coverage.iter().map(|row| row.owner.clone()))
+        .collect();
+    let mut changed_native_owners = BTreeSet::new();
+    let previous_native_tracks: BTreeSet<_> = into
+        .counts
+        .iter()
+        .map(|row| (row.owner.clone(), row.track.clone()))
+        .collect();
+    let mut changed_native_tracks = BTreeSet::new();
+    for proof in incoming.listen_later.completed {
+        if !into
+            .listen_later
+            .completed
+            .iter()
+            .any(|known| known.owner == proof.owner && known.reference == proof.reference)
+        {
+            into.listen_later.completed.push(proof);
+        }
+    }
+    for entry in incoming.listen_later.entries {
+        if !into
+            .listen_later
+            .iter()
+            .any(|known| known.owner == entry.owner && known.reference == entry.reference)
+        {
+            into.listen_later.push(entry);
+        }
+    }
     for entry in incoming.client_preferences {
         if !into
             .client_preferences
@@ -1449,6 +1580,12 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
     }
     playlists::merge(into, incoming.playlists, incoming.scrobbles, &mut report);
     playback::merge(into, incoming.playback_states, &mut report);
+    external::merge(
+        into,
+        incoming.external_listens,
+        incoming.external_totals,
+        &mut report,
+    );
 
     // These are evidence and an audit trail, not commands to replay. Preserve
     // local evidence on conflict; imported history never moves current data.
@@ -1548,7 +1685,21 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
         let copies = available.entry(play_key(&play)).or_default();
         if *copies > 0 {
             *copies -= 1;
+            if let Some(position) = play.position_ms
+                && let Some(existing) = into.plays.iter_mut().find(|existing| {
+                    existing.position_ms.is_none() && play_key(existing) == play_key(&play)
+                })
+            {
+                existing.position_ms = Some(position);
+            }
         } else {
+            if previous_native_owners.contains(&play.owner) {
+                changed_native_owners.insert(play.owner.clone());
+            }
+            let key = (play.owner.clone(), play.track.clone());
+            if previous_native_tracks.contains(&key) {
+                changed_native_tracks.insert(key);
+            }
             into.plays.push(play);
             report.plays += 1;
         }
@@ -1563,13 +1714,34 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
             .find(|c| c.owner == count.owner && c.track == count.track)
         {
             Some(existing) => {
+                if existing != &count {
+                    changed_native_owners.insert(count.owner.clone());
+                }
+                listening_totals::merge(existing, &count);
                 existing.count = existing.count.max(count.count);
                 existing.completed_count = existing.completed_count.max(count.completed_count);
                 existing.last_played = existing.last_played.max(count.last_played);
             }
-            None => into.counts.push(count),
+            None => {
+                if previous_native_owners.contains(&count.owner) && count.native_count != Some(0) {
+                    changed_native_owners.insert(count.owner.clone());
+                }
+                into.counts.push(count);
+            }
         }
     }
+
+    let received_at = crate::clock::now_seconds();
+    listening_totals::retire_imported(into, &changed_native_tracks);
+    for owner in changed_native_owners {
+        listening_buckets::invalidate(into, &owner, received_at);
+    }
+    listening_buckets::merge(
+        into,
+        incoming.native_buckets,
+        incoming.native_coverage,
+        received_at,
+    );
 
     collections::merge(into, incoming.collections, &mut report);
     // A decision has no versions to arbitrate: it was taken or it was not, so

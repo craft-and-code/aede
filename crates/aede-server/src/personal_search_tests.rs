@@ -2,6 +2,88 @@ use super::*;
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
 use serde_json::json;
+
+#[test]
+fn excluded_track_search_is_private_paged_and_reversible() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let token = EntityRef::of(&catalog, EntityKind::Track, 0)
+        .unwrap()
+        .to_token();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let target = format!(
+        "/api/me/v1/annotation?ref={}",
+        crate::test_support::encoded(&token)
+    );
+    let route = "/api/me/v1/search?expression=track.album_hidden:true&limit=1";
+    assert_eq!(http(address, "GET", route, None, "").0, 401);
+    assert_eq!(
+        http(
+            address,
+            "PUT",
+            &target,
+            Some(&alice),
+            r#"{"album_hidden":true}"#
+        )
+        .0,
+        200
+    );
+    let (status, page, headers) = http(address, "GET", route, Some(&alice), "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["reference"], token);
+    assert!(
+        headers
+            .to_ascii_lowercase()
+            .contains("cache-control: no-store")
+    );
+    let (_, next, _) = http(
+        address,
+        "GET",
+        &format!("{route}&offset=1"),
+        Some(&alice),
+        "",
+    );
+    assert_eq!(next["total"], 1);
+    assert!(next["items"].as_array().unwrap().is_empty());
+    assert_eq!(http(address, "GET", route, Some(&bob), "").1["total"], 0);
+    assert_eq!(
+        http(
+            address,
+            "GET",
+            "/api/v1/query?q=track.album_hidden:true",
+            Some(&alice),
+            ""
+        )
+        .0,
+        400
+    );
+    let status = http(address, "GET", "/api/v1/status", Some(&alice), "").1;
+    assert!(
+        status["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "album_track_visibility_query")
+    );
+    assert_eq!(
+        http(
+            address,
+            "PUT",
+            &target,
+            Some(&alice),
+            r#"{"album_hidden":false}"#
+        )
+        .0,
+        200
+    );
+    assert_eq!(http(address, "GET", route, Some(&alice), "").1["total"], 0);
+    server.abort();
+}
+
 #[test]
 fn advanced_search_retains_owner_scope_and_refuses_unknown_fields() {
     let runtime = test_runtime();

@@ -13,11 +13,12 @@ pub(super) async fn sources(
     {
         return Ok((sources, catalog));
     }
-    let permit = state
-        .inspection_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| StreamFailure::STATE_FAILED)?;
+    let permit = inspection::playback_read_slot(state)
+        .await
+        .map_err(|failure| match failure {
+            inspection::PlaybackReadFailure::Busy => StreamFailure::STATE_FAILED,
+            inspection::PlaybackReadFailure::Shutdown => StreamFailure::SERVER_SHUTDOWN,
+        })?;
     let state = state.clone();
     let principal = principal.clone();
     let bindings = tokio::task::spawn_blocking(move || {

@@ -126,7 +126,7 @@ pub(super) fn routes() -> Router<ApiState> {
 }
 
 fn detail_route(kind: EntityKind) -> MethodRouter<ApiState> {
-    get(move |state, query| detail(state, query, kind))
+    get(move |state, query, headers| detail(state, query, kind, headers))
 }
 
 fn browse_route(kind: EntityKind) -> MethodRouter<ApiState> {
@@ -410,9 +410,27 @@ async fn detail(
     State(state): State<ApiState>,
     query: Result<Query<SelectionQuery>, QueryRejection>,
     kind: EntityKind,
+    headers: HeaderMap,
 ) -> Result<Json<NavigationDetail>, ApiError> {
     let query = selection(query)?;
-    crate::inspection::inspect(state, move |state| {
+    let mut preparation = headers.get_all("x-aede-playback-preparation").iter();
+    let prepare = match preparation.next() {
+        None => false,
+        Some(value)
+            if value == "1"
+                && preparation.next().is_none()
+                && kind == EntityKind::Track
+                && query.reference.is_some() =>
+        {
+            true
+        }
+        _ => {
+            return Err(invalid_query(
+                "playback preparation requires one track ref and header value 1",
+            ));
+        }
+    };
+    let operation = move |state: &ApiState| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let requested = resolve_selection(catalog, &query, kind)?;
@@ -442,8 +460,15 @@ async fn detail(
                     .is_some()
             }),
         })
-    })
-    .await
+    };
+    if prepare {
+        let permit = crate::inspection::playback_read_slot(&state)
+            .await
+            .map_err(|_| crate::inspection::busy())?;
+        crate::inspection::inspect_admitted(state, permit, operation).await
+    } else {
+        crate::inspection::inspect(state, operation).await
+    }
 }
 
 async fn artist_from(

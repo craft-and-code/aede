@@ -100,6 +100,28 @@ pub(super) fn held_sources(data_dir: &Path) -> Result<sources::Sources, ApiError
         })
 }
 
+pub(super) enum PlaybackReadFailure {
+    Busy,
+    Shutdown,
+}
+
+/// Explicit playback preparation queues behind short navigation bursts.
+/// Keep the acquired permit in its worker, including after client cancellation.
+pub(super) async fn playback_read_slot(
+    state: &ApiState,
+) -> Result<tokio::sync::OwnedSemaphorePermit, PlaybackReadFailure> {
+    let mut shutdown = state.shutdown.subscribe();
+    tokio::select! {
+        biased;
+        _ = shutdown.recv() => Err(PlaybackReadFailure::Shutdown),
+        permit = tokio::time::timeout(
+            Duration::from_secs(2),
+            state.inspection_slots.clone().acquire_owned(),
+        ) => permit.map_err(|_| PlaybackReadFailure::Busy)?
+            .map_err(|_| PlaybackReadFailure::Busy),
+    }
+}
+
 /// CPU-bound graph inspection and local store reads never occupy a runtime
 /// worker. Keep the permit until the blocking work finishes, even if its HTTP
 /// client disconnects; dropping a handler must not bypass the admission limit.
@@ -112,13 +134,28 @@ where
         .inspection_slots
         .clone()
         .try_acquire_owned()
-        .map_err(|_| {
-            error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "inspection_busy",
-                "too many catalog inspections; retry later",
-            )
-        })?;
+        .map_err(|_| busy())?;
+    inspect_admitted(state, permit, operation).await
+}
+
+pub(super) fn busy() -> ApiError {
+    error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "inspection_busy",
+        "too many catalog inspections; retry later",
+    )
+}
+
+/// Run with the inspection permit acquired by the caller's admitted read.
+pub(super) async fn inspect_admitted<T, F>(
+    state: ApiState,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    operation: F,
+) -> Result<Json<T>, ApiError>
+where
+    T: Send + 'static,
+    F: FnOnce(&ApiState) -> Result<T, ApiError> + Send + 'static,
+{
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         operation(&state)
@@ -680,6 +717,7 @@ fn public_query(expression: &str) -> Result<query::Query, ApiError> {
                 query::Field::Rating(_)
                 | query::Field::Loved(_)
                 | query::Field::LovedAnywhere
+                | query::Field::AlbumHidden
                 | query::Field::Tag(_)
                 | query::Field::Note(_)
                 | query::Field::Played => {

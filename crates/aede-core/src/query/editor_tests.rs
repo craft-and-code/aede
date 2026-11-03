@@ -12,6 +12,7 @@ fn visual_documents_round_trip_every_condition_without_losing_scope_or_grouping(
         "-lossless",
         "\"\"",
         "tag album.tag artist.tag note album.note artist.note loved track.loved:false album.loved:true",
+        "track.album_hidden:true OR track.album_hidden:false",
         "samplerate:>=44100 bitrate:320 channels:2 duration:=0.001",
         "duration:3:45.123456789",
         "duration:=0.1234567890123456",

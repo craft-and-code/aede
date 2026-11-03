@@ -855,3 +855,102 @@ fn high_rate_pcm_sessions_can_be_checkpointed_and_resumed_without_changing_the_c
         }
     });
 }
+
+#[test]
+fn acknowledged_source_coverage_retires_listen_later_and_retains_completion_proof() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 4_000).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let body = serde_json::json!({"reference":installed.reference,"selected":true}).to_string();
+        assert_eq!(
+            crate::accounts_test_support::http(
+                address,
+                "POST",
+                "/api/me/v1/listen-later",
+                Some(&token),
+                &body
+            )
+            .0,
+            200
+        );
+        let mut socket = upgraded_socket(address, &token);
+        start(&mut socket, &[&installed.reference], None);
+        next_text(&mut socket, "queue");
+        next_text(&mut socket, "format");
+        finish(&mut socket, 0);
+        let (status, queue, _) = crate::accounts_test_support::http(
+            address,
+            "GET",
+            "/api/me/v1/listen-later",
+            Some(&token),
+            "",
+        );
+        assert_eq!(status, 200);
+        assert!(queue["items"].as_array().unwrap().is_empty(), "{queue}");
+        let data = private_data(&fixture);
+        assert_eq!(data.listen_later.completed.len(), 1);
+        server.abort();
+    });
+}
+
+#[test]
+fn separate_partial_sessions_complete_listen_later_without_inventing_a_complete_visit() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 8_000).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        assert_eq!(
+            http(
+                address,
+                "POST",
+                "/api/me/v1/listen-later",
+                Some(&token),
+                &serde_json::json!({"reference":installed.reference,"selected":true}).to_string()
+            )
+            .0,
+            200
+        );
+        let mut first = upgraded_socket(address, &token);
+        start(&mut first, &[&installed.reference], None);
+        next_text(&mut first, "queue");
+        next_text(&mut first, "format");
+        receive_audio(&mut first, 0, 4_000);
+        stopped(&mut first, 0, 4_000);
+        let data = private_data(&fixture);
+        assert_eq!(data.listen_later.len(), 1);
+        assert_eq!(data.listen_later[0].tracks[0].spans, vec![[0, 500_000]]);
+        let mut second = upgraded_socket(address, &token);
+        start(&mut second, &[&installed.reference], None);
+        next_text(&mut second, "queue");
+        next_text(&mut second, "format");
+        send(
+            &mut second,
+            serde_json::json!({"type":"seek","epoch":0,"frames":0,"position_ms":500}),
+        );
+        await_reset(&mut second, 1);
+        send(
+            &mut second,
+            serde_json::json!({"type":"reset_ack","epoch":1}),
+        );
+        assert_eq!(next_text(&mut second, "format")["position_ms"], 500);
+        finish(&mut second, 1);
+        let data = private_data(&fixture);
+        assert!(data.listen_later.is_empty());
+        assert_eq!(data.listen_later.completed.len(), 1);
+        assert_eq!(data.plays.len(), 2);
+        assert!(data.plays.iter().all(|play| !play.completed));
+        assert_eq!(
+            aede_core::listening::completed_albums(
+                fixture.0.catalog.read().await.as_ref().unwrap(),
+                &data,
+                &data.listen_later.completed[0].owner
+            )
+            .len(),
+            1
+        );
+        server.abort();
+    });
+}

@@ -13,6 +13,42 @@ use crate::sources::{
 use crate::user::{EntityRef, LOCAL_USER, Play, UserData};
 
 #[test]
+fn excluded_album_tracks_are_an_exact_owner_private_boolean_selection() {
+    let catalog = catalog();
+    let first = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let second = EntityRef::of(&catalog, EntityKind::Track, 1).unwrap();
+    let mut data = UserData::default();
+    data.entry(LOCAL_USER, &first, 0).album_hidden = true;
+    data.entry("other", &second, 0).album_hidden = true;
+    for (owner, hidden) in [(LOCAL_USER, vec![0]), ("other", vec![1]), ("new", vec![])] {
+        let context = Context::new(&catalog, &data, owner);
+        for expression in ["track.album_hidden", "track.album_hidden:true"] {
+            assert_eq!(run(&parse(expression).unwrap(), &context), hidden);
+        }
+        let included: Vec<_> = catalog
+            .tracks
+            .iter()
+            .map(|row| row.id)
+            .filter(|id| !hidden.contains(id))
+            .collect();
+        assert_eq!(
+            run(&parse("track.album_hidden:false").unwrap(), &context),
+            included
+        );
+        assert_eq!(
+            run(&parse("-track.album_hidden").unwrap(), &context),
+            included
+        );
+    }
+    assert!(parse("track.album_hidden:maybe").is_err());
+    assert!(parse("album.album_hidden:true").is_err());
+    assert!(parse("artist.album_hidden:true").is_err());
+    let query = parse("track.album_hidden:true").unwrap();
+    assert_eq!(rescoped(&query, Scope::Album), query);
+    assert_eq!(rescoped(&query, Scope::Artist), query);
+}
+
+#[test]
 fn attached_negations_keep_the_same_cursor_and_depth_as_separate_ones() {
     for (attached, expanded) in [
         ("-title:x title:y", "NOT title:x title:y"),
@@ -50,6 +86,8 @@ fn personal_queries_preserve_owner_scope_and_the_first_legacy_row() {
             track: target.clone(),
             count,
             completed_count: 0,
+            native_ms: None,
+            native_count: None,
             last_played: 0,
         });
     }
@@ -842,6 +880,7 @@ fn play_counts_answer_what_has_never_been_heard() {
     let mut d = UserData::default();
     let track = EntityRef::new(EntityKind::Track, "/m/Ozzy/Blizzard/01 Crazy Train.flac");
     d.record_play(Play {
+        position_ms: None,
         owner: LOCAL_USER.into(),
         track,
         at: 1,

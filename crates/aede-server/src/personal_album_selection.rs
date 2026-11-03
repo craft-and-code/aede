@@ -57,7 +57,12 @@ pub(super) async fn read(
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
     let query = parsed_query(input)?;
-    spawn_personal(state.inspection_slots.clone(), move || {
+    // Explicit Play must queue behind a short navigation burst rather than
+    // race successive inspections. Other personal operations retain admission.
+    let permit = inspection::playback_read_slot(&state)
+        .await
+        .map_err(|_| personal_busy())?;
+    spawn_personal_admitted(permit, move || {
         let (_guard, catalog, data) = locked_personal(&state)?;
         owner.admit(
             &state,
@@ -66,7 +71,7 @@ pub(super) async fn read(
                 "scanned_at": catalog.scanned_at,
             })),
         )
-    })?
+    })
     .await
     .map_err(|_| unavailable())?
 }

@@ -854,6 +854,7 @@ fn serve_with_owner_transport(
             remote_request_slots: Arc::new(Semaphore::new(MAX_REMOTE_REQUESTS)),
             websocket_slots: Arc::new(Semaphore::new(MAX_WEBSOCKETS)),
             playback_slots: Arc::new(Semaphore::new(MAX_PLAYBACKS)),
+            artwork_slots: Arc::new(Semaphore::new(MAX_ARTWORK_TRANSFERS)),
             player_profiles: Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new())),
             audio_features: Arc::new(crate::audio_features::FeatureState::default()),
             missing_covers: Arc::new(crate::missing_cover_cache::CoverService::default()),

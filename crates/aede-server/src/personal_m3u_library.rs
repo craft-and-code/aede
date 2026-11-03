@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 pub(super) fn publish_library(
     catalog: &Catalog,
     release_id: aede_core::model::Id,
+    policy: &user::AlbumSelection,
 ) -> Result<Vec<String>, ApiError> {
     let release = catalog.release(release_id).ok_or_else(unavailable)?;
     let folder = PathBuf::from(&release.folder);
@@ -26,6 +27,14 @@ pub(super) fn publish_library(
         {
             selected.entry(artist_folder).or_default().extend(tracks);
         }
+    }
+    // Explicit publication reflects the requesting owner's album checkboxes,
+    // including the discography generated alongside this album.
+    for tracks in selected.values_mut() {
+        tracks.retain(|id| {
+            EntityRef::of(catalog, EntityKind::Track, *id)
+                .is_some_and(|track| policy.includes(&track, None))
+        });
     }
     let planned = folders::render_folders(catalog, selected, Style::Extended)
         .map_err(|_| invalid_query("M3U cannot represent this selection"))?;

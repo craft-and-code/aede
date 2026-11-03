@@ -43,6 +43,7 @@ fn corrupt_private_successes_are_retained_and_partial_audio_is_not_completion() 
     let catalog = Catalog::default();
     let mut data = UserData::default();
     data.plays.push(crate::user::Play {
+        position_ms: None,
         owner: "alice".into(),
         track: EntityRef::new(EntityKind::Track, "/music/one.wav"),
         at: 1,
@@ -101,6 +102,7 @@ fn full_multidisc_album_and_principal_discography_require_every_owner_completed_
     };
     let mut data = UserData::default();
     let play = |owner: &str, id| crate::user::Play {
+        position_ms: None,
         owner: owner.into(),
         track: EntityRef::of(&catalog, EntityKind::Track, id).unwrap(),
         at: 1,

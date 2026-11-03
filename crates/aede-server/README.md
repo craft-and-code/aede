@@ -290,6 +290,9 @@ See [native presentation](../../docs/server/presentation.md) for complete contra
 | `GET /api/me/v1/m3u/{id}/playback` | Exact ordered current-owner playlist selection, refusing unresolved or ambiguous entries |
 | `GET /api/me/v1/m3u-files/{id}/playback` | Exact ordered catalogue selection from an admitted library M3U file |
 | `GET /api/me/v1/m3u-files` | Existing shared M3U/M3U8 files under watched roots, searched before pagination |
+| `GET /api/me/v1/folders` | Read-only watched-root browser, revision-bound child pages and explicit current-location resolution |
+| `GET /api/me/v1/folders/content` | Revision-bound original file chunks, up to 64 KiB each; ordinary folder authority and exclusions apply |
+| `POST /api/me/v1/folders/playback` | Canonical indexed playback selection for current folder/file selectors |
 | `GET /api/me/v1/m3u-files/{id}` | Exact UTF-8 content of a currently permitted library playlist file |
 | `POST /api/admin/v1/analyze` | Catalog-scoped asynchronous FlacCompagnon analysis |
 | `POST /api/admin/v1/spectrum` | Catalog-scoped asynchronous spectrogram generation |
@@ -355,7 +358,7 @@ See [personal contracts](../../docs/server/personal.md#account-presentation-pref
 | `POST /api/me/v1/exports/plan` | Explicit 1–200 distinct track references; portable relative paths/collision keys, size, source stamp and scan epoch; no writes |
 | `GET /api/me/v1/exports/original` | Exact selected original with required `ref` and `stamp`; bounded, revocable bearer-session transport; no history |
 
-Both routes require a user/administrator session and refuse supervised/auditor accounts. `original_exports` advertises support. `export_conversion_plans` additionally accepts optional `format` and returns codec-aware `output_components`/`output_key` for isolated staged copies; original retrieval identities are unchanged. A desktop destination path is never accepted. [Copy/export details](../../docs/copying.md#desktop-original-export).
+Both routes require a user/administrator session and refuse supervised/auditor accounts. `original_exports` advertises support. `export_track_visibility` adds opt-in current-owner omissions (`omit_hidden`) with a complete retained/skipped partition and per-original rechecks. `export_conversion_plans` additionally accepts optional `format` and returns codec-aware `output_components`/`output_key` for isolated staged copies; original retrieval identities are unchanged. A desktop destination path is never accepted. [Copy/export details](../../docs/copying.md#desktop-original-export).
 
 ### Authenticated network-player routes
 
@@ -383,3 +386,14 @@ The `collection_identity` capability adds `id` to every collection view. GET/PAT
 `collection_rule_edit_v1` adds atomic `freeze: true` creation and revision-bound name/rule PATCH. The same writer lock protects snapshot evaluation, validation and publication; no temporary rule or partial rename is saved. Name changes also retire captured revisions. See the [personal API](../../docs/server/personal.md#atomic-frozen-creation-and-rule-editing).
 
 `album_track_visibility` advertises the [private album-selection contract](../../docs/server/personal.md#track-visibility-during-album-playback). Public presentation playback remains owner-neutral; private album expansion omits marked tracks without changing existing playlists or explicit track play.
+
+## Personal Home and Listen later
+
+| Route | Contract |
+| --- | --- |
+| `GET /api/me/v1/home-statistics` | Private rankings, daily/lifetime known duration and inventories; `home_statistics_v1`, plus `home_statistics_v2` for common 5/10/25/50/100 windows and a separate latest compilation. |
+| `POST /api/me/v1/external-listening` | Idempotent radio/podcast declarations, separate from native completion evidence; `external_listening_v1`. |
+| `GET /api/me/v1/listen-later` | Account-private pending track/edition selections and partial/complete artist states; `listen_later_v1`. |
+| `POST /api/me/v1/listen-later` | Idempotent `{reference,selected}` selection; artist expansion and since-addition cumulative coverage belong to the core; auditors cannot mutate. |
+
+See [Home statistics](../../docs/design/home-statistics.md) and [Listen later](../../docs/design/listen-later.md) for exact request, compatible storage and bounded-evidence semantics.

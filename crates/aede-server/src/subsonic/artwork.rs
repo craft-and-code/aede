@@ -182,7 +182,7 @@ pub(super) async fn response(
         selected = super::inspect(state.clone(), move |catalog| source(catalog, &wanted)) => selected?,
     };
     let transfer = state
-        .playback_slots
+        .artwork_slots
         .clone()
         .try_acquire_owned()
         .map_err(|_| ProtocolError::new(0, "too many active media transfers; retry later"))?;

@@ -18,10 +18,11 @@ pub fn completed_tracks(data: &UserData, owner: &str) -> BTreeSet<EntityRef> {
         )
         .collect()
 }
-/// An edition is complete only when every catalogued placement has full-visit evidence.
+/// An edition is complete only when every placement has a full visit or current-source proof.
 /// Different sessions may contribute; empty releases, partial visits and scrobbles do not qualify.
 pub fn completed_albums(catalog: &Catalog, data: &UserData, owner: &str) -> BTreeSet<Id> {
-    let completed = completed_tracks(data, owner);
+    let mut completed = completed_tracks(data, owner);
+    completed.extend(crate::listen_later::completion_times(catalog, data, owner).into_keys());
     catalog
         .releases
         .iter()

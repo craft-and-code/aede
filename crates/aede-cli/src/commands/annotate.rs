@@ -799,6 +799,7 @@ pub fn played(args: &Args) -> Res {
     }
 
     data.record_play(Play {
+        position_ms: None,
         owner: owner(args),
         track: reference.clone(),
         at: clock::now_seconds(),

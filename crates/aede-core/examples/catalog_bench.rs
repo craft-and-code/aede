@@ -127,6 +127,8 @@ fn queries(count: usize) -> Result<(), Box<dyn Error>> {
             track: target,
             count: 3,
             completed_count: 0,
+            native_ms: None,
+            native_count: None,
             last_played: 1_700_000_000,
         });
     }

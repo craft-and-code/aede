@@ -1,6 +1,7 @@
 //! Explicit original-audio exports reuse the copy plan and revocable media transport.
 use crate::*;
 use aede_core::copy::{self, Extras, Recipe};
+use aede_core::user;
 use axum::http::HeaderMap;
 use serde_json::{Value, json};
 
@@ -25,6 +26,8 @@ pub(super) fn admit(state: &ApiState, principal: &auth::Principal) -> Result<(),
 struct Selection {
     references: Vec<String>,
     format: Option<String>,
+    #[serde(default)]
+    omit_hidden: bool,
 }
 
 fn track_reference(token: &str) -> Result<EntityRef, ApiError> {
@@ -52,16 +55,24 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
     let to_read = state.clone();
     let result = parental::blocking(&state, move || {
         admit(&to_read, &principal)?;
+        let personal = selection.omit_hidden.then(|| personal::locked_personal(&to_read)).transpose()?;
         let held = to_read.catalog.blocking_read();
-        let catalog = held.as_ref().ok_or_else(unavailable)?;
+        let catalog = personal.as_ref().map(|(_, catalog, _)| catalog).or(held.as_ref()).ok_or_else(unavailable)?;
+        let policy = personal.as_ref().map(|(_, _, data)| user::AlbumSelection::new(data, &principal.owner));
+        let mut omitted = Vec::new();
         let mut tracks = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for token in &selection.references {
             let reference = track_reference(token)?;
             let id = reference.resolve(catalog).ok_or_else(unavailable)?;
-            if target.is_some_and(|target| !matches!(target, copy::transcode::Target::Flac | copy::transcode::Target::Wav)) && catalog.track(id).is_some_and(|track| track.sacd.is_some()) { return Err(invalid_query("SACD tracks export as DFF or explicit PCM24 FLAC/WAV")); }
             if !seen.insert(id) { return Err(invalid_query("duplicate track reference")); }
-            tracks.push(id);
+            let canonical = EntityRef::of(catalog, EntityKind::Track, id).ok_or_else(unavailable)?;
+            if policy.as_ref().is_some_and(|policy| !policy.includes(&canonical, None)) {
+                omitted.push(token.clone());
+            } else {
+            if target.is_some_and(|target| !matches!(target, copy::transcode::Target::Flac | copy::transcode::Target::Wav)) && catalog.track(id).is_some_and(|track| track.sacd.is_some()) { return Err(invalid_query("SACD tracks export as DFF or explicit PCM24 FLAC/WAV")); }
+                tracks.push(id);
+            }
         }
         let recipe = Recipe {dsd_pcm_rate:Default::default(), extras: Extras::None, restrict_names: true, convert: None, quality: None };
         let plan = copy::plan(catalog, &tracks, &recipe);
@@ -70,6 +81,7 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
         }
         let mut rows = Vec::new();
         for token in selection.references {
+            if omitted.contains(&token) { continue; }
             let reference = track_reference(&token)?;
             let source = playback_api::source_from_catalog(catalog, &reference).map_err(|_| unavailable())?;
             let item = plan.items.iter().find(|item| item.source_key().as_deref() == Some(source.reference.key.as_str())).ok_or_else(unavailable)?;
@@ -82,7 +94,9 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
             rows.push(json!({"reference":token,"components":components,"key":key,"output_components":output_components,"output_key":output_key,"bytes":item.size,"stamp":crate::subsonic::media::source_stamp(&source)}));
         }
         admit(&to_read, &principal)?;
-        Ok(json!({"version":1,"scanned_at":catalog.scanned_at,"items":rows,"roots":catalog.roots}))
+        let mut answer = json!({"version":1,"scanned_at":catalog.scanned_at,"items":rows,"roots":catalog.roots});
+        if selection.omit_hidden { answer["omitted_references"] = json!(omitted); }
+        Ok(answer)
     }).await?;
     Ok(Json(result))
 }
@@ -93,6 +107,8 @@ struct Original {
     stamp: String,
     #[serde(rename = "ref")]
     reference: String,
+    #[serde(default)]
+    omit_hidden: bool,
 }
 async fn original(State(state): State<ApiState>, request: Request) -> Result<Response, ApiError> {
     let principal = auth::request_principal(&request)?;
@@ -102,7 +118,26 @@ async fn original(State(state): State<ApiState>, request: Request) -> Result<Res
     let headers: HeaderMap = request.headers().clone();
     let to_check = state.clone();
     let captured = principal.clone();
-    parental::blocking(&state, move || admit(&to_check, &captured)).await?;
+    let selected = reference.clone();
+    parental::blocking(&state, move || {
+        admit(&to_check, &captured)?;
+        if query.omit_hidden {
+            let (_guard, catalog, data) = personal::locked_personal(&to_check)?;
+            let canonical = selected
+                .resolve(&catalog)
+                .and_then(|id| EntityRef::of(&catalog, EntityKind::Track, id))
+                .ok_or_else(unavailable)?;
+            if !user::AlbumSelection::new(&data, &captured.owner).includes(&canonical, None) {
+                return Err(error(
+                    StatusCode::CONFLICT,
+                    "export_selection_changed",
+                    "the track is now unchecked; refresh the export preview",
+                ));
+            }
+        }
+        Ok(())
+    })
+    .await?;
     subsonic::media::response_for(
         state,
         subsonic::media::MediaIdentity::Session(principal),
@@ -124,3 +159,7 @@ async fn original(State(state): State<ApiState>, request: Request) -> Result<Res
 #[cfg(test)]
 #[path = "exports_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "exports_visibility_tests.rs"]
+mod visibility_tests;

@@ -1,7 +1,7 @@
 //! Native private M3U publication, using canonical playlist rendering and storage.
 use super::*;
 #[path = "personal_m3u_files.rs"]
-mod files;
+pub(super) mod files;
 #[path = "personal_m3u_library.rs"]
 mod library;
 #[path = "personal_m3u_playback.rs"]
@@ -111,14 +111,12 @@ async fn save(
         owner.recheck(&state)?;
         let (album, mut tracks) =
             selection(&catalog, input.release.as_deref(), input.tracks.as_deref())?;
-        if album.is_some() {
-            let policy = user::AlbumSelection::new(&data, &owner.id);
-            tracks.retain(|track| policy.includes(track, None));
-            if tracks.is_empty() {
-                return Err(invalid_query(
-                    "all album tracks are hidden for this account",
-                ));
-            }
+        let policy = user::AlbumSelection::new(&data, &owner.id);
+        tracks.retain(|track| policy.includes(track, None));
+        if tracks.is_empty() {
+            return Err(invalid_query(
+                "all selected tracks are hidden for this account",
+            ));
         }
         let mut answer = save_selection(
             &catalog,
@@ -134,6 +132,7 @@ async fn save(
             answer.library_files = publish_library(
                 &catalog,
                 album.ok_or_else(|| invalid_query("album required"))?,
+                &policy,
             )?;
         }
         owner.admit(&state, Json(answer))
@@ -363,3 +362,7 @@ async fn download(
 #[cfg(test)]
 #[path = "personal_m3u_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "personal_m3u_visibility_tests.rs"]
+mod visibility_tests;

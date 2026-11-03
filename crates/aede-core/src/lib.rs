@@ -42,10 +42,15 @@ pub mod doctor;
 pub mod fanarttv;
 pub mod ffmpeg;
 pub mod fingerprint;
+/// Scoped read-only library directory browsing.
+pub mod folders;
 pub mod graph;
+pub mod home_statistics;
 #[cfg(feature = "fetch")]
 pub mod http;
 mod image;
+/// Shared owner-private listen-later selections and acknowledged source coverage.
+pub mod listen_later;
 pub mod listening;
 pub mod missing;
 pub mod model;

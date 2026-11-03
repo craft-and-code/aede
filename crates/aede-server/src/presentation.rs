@@ -94,6 +94,7 @@ fn album_row(
         .into_iter()
         .map(|(artist, _)| artist.id)
         .collect();
+    let mut formats = BTreeSet::new();
     let mut search: Vec<_> = composers
         .get(&release.id)
         .into_iter()
@@ -112,6 +113,13 @@ fn album_row(
                     .map(|(artist, _)| artist.id),
             );
             if let Some(file) = catalog.file(track.file_id) {
+                let properties = &file.properties;
+                formats.insert((
+                    properties.container.clone(),
+                    properties.codec.clone(),
+                    properties.sample_rate,
+                    properties.bit_depth,
+                ));
                 for (name, values) in &file.tags {
                     search.push(name.clone());
                     search.extend(values.iter().cloned());
@@ -127,9 +135,12 @@ fn album_row(
         .iter()
         .map(|genre| genre.name.clone())
         .collect();
-    Ok(
-        json!({"reference":reference,"artist":release.album_artist_id.and_then(|id|crate::catalog::reference(catalog,EntityKind::Artist,id)),"title":release.title,"year":release.year,"compilation":release.is_compilation,"tags":genres,"composers":composers.get(&release.id).into_iter().flatten().map(|id|reference_of(catalog,EntityKind::Artist,*id).map(|reference|json!({"reference":reference}))).collect::<Result<Vec<_>,_>>()?,"contributors":contributors.into_iter().map(|id|reference_of(catalog,EntityKind::Artist,id)).collect::<Result<Vec<_>,_>>()?,"cover":crate::subsonic::artwork::candidate(release).is_some_and(|source|crate::subsonic::artwork::available(&source)),"track_count":release.track_ids.len(),"added_at":catalog.release_added_at(release.id),"search_fields":search}),
-    )
+    let audio_formats: Vec<_> = formats.into_iter().map(|(container, codec, rate, depth)| {
+        json!({"container":container,"codec":codec,"sample_rate":rate,"bit_depth":depth})
+    }).collect();
+    let mut row = json!({"reference":reference,"artist":release.album_artist_id.and_then(|id|crate::catalog::reference(catalog,EntityKind::Artist,id)),"title":release.title,"year":release.year,"compilation":release.is_compilation,"tags":genres,"composers":composers.get(&release.id).into_iter().flatten().map(|id|reference_of(catalog,EntityKind::Artist,*id).map(|reference|json!({"reference":reference}))).collect::<Result<Vec<_>,_>>()?,"contributors":contributors.into_iter().map(|id|reference_of(catalog,EntityKind::Artist,id)).collect::<Result<Vec<_>,_>>()?,"cover":crate::subsonic::artwork::candidate(release).is_some_and(|source|crate::subsonic::artwork::available(&source)),"track_count":release.track_ids.len(),"added_at":catalog.release_added_at(release.id),"search_fields":search});
+    row["audio_formats"] = audio_formats.into();
+    Ok(row)
 }
 async fn artists(
     State(state): State<ApiState>,
@@ -246,7 +257,10 @@ async fn playback_selection(
     query: Result<Query<PlaybackQuery>, QueryRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
-    inspection::inspect(state, move |state| {
+    let permit = inspection::playback_read_slot(&state)
+        .await
+        .map_err(|_| inspection::busy())?;
+    inspection::inspect_admitted(state, permit, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         Ok(json!({"items": playback_rows(catalog, &query.reference)?, "scanned_at": catalog.scanned_at}))

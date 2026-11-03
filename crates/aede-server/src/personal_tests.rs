@@ -1,6 +1,37 @@
 //! Behavioural tests for authenticated personal-data routes.
 
 use super::*;
+
+#[test]
+fn admitted_personal_workers_keep_their_read_budget_after_caller_cancellation() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let state = crate::test_support::sample_state();
+        let capacity = state.inspection_slots.available_permits();
+        let permit = inspection::playback_read_slot(&state)
+            .await
+            .unwrap_or_else(|_| panic!("admit fixture read"));
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let worker = spawn_personal_admitted(permit, move || {
+            started.send(()).unwrap();
+            let _ = held.recv();
+            Ok(())
+        });
+        ready.await.unwrap();
+        drop(worker);
+        let retained = state.inspection_slots.available_permits();
+        drop(release);
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+        assert_eq!(retained, capacity - 1);
+        assert_eq!(state.inspection_slots.available_permits(), capacity);
+    });
+}
+
 use axum::body::Body;
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -606,6 +637,7 @@ fn cli_and_server_listens_share_one_history_and_count() {
         let reference = EntityRef::parse_token(&token).unwrap();
         let mut data = UserData::default();
         data.record_play(Play {
+            position_ms: None,
             owner: LOCAL_USER.into(),
             track: reference.clone(),
             at: 100,
@@ -764,6 +796,7 @@ fn history_reset_requires_confirmation_and_preserves_other_owners_and_annotation
         let mut data = UserData::default();
         for owner in [LOCAL_USER, "other"] {
             data.record_play(Play {
+                position_ms: None,
                 owner: owner.into(),
                 track: reference.clone(),
                 at: 1,

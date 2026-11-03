@@ -45,15 +45,15 @@ pub(super) fn parameters(query: Parameters) -> Result<(usize, usize, Option<Stri
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Scope {
-    pub(super) roots: Vec<String>,
-    pub(super) excluded: Vec<String>,
-    scanned_at: u64,
+pub(in crate::personal) struct Scope {
+    pub(in crate::personal) roots: Vec<String>,
+    pub(in crate::personal) excluded: Vec<String>,
+    pub(in crate::personal) scanned_at: u64,
     canonical_paths: Vec<Option<PathBuf>>,
 }
 
 impl Scope {
-    pub(super) fn capture(state: &ApiState) -> Result<Self, ApiError> {
+    pub(in crate::personal) fn capture(state: &ApiState) -> Result<Self, ApiError> {
         let mut scope = {
             let catalog = state.catalog.blocking_read();
             let catalog = catalog.as_ref().ok_or_else(unavailable)?;
@@ -84,7 +84,11 @@ impl Scope {
         Ok(scope)
     }
 
-    pub(super) fn confirm(&self, state: &ApiState, owner: &PersonalOwner) -> Result<(), ApiError> {
+    pub(in crate::personal) fn confirm(
+        &self,
+        state: &ApiState,
+        owner: &PersonalOwner,
+    ) -> Result<(), ApiError> {
         if *self != Self::capture(state)? {
             return Err(failure(library_files::Error::Changed));
         }

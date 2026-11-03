@@ -500,6 +500,8 @@ fn accumulate(
                 .checked_add(frames)
                 .ok_or(StreamFailure::STREAM_FAILED)?;
             visit.listen.ms_played = frames_to_milliseconds(visit.frames, sample_rate);
+            visit.listen.heard.extend_from_slice(&listen.heard);
+            visit.listen.end_us = listen.end_us.or(visit.listen.end_us);
             visit.moved |= moved.contains(&id);
             // An edit restart continues one visit from its consumed cursor.
             visit.listen.completed = !visit.moved && listen.completed;
@@ -837,7 +839,9 @@ pub(super) async fn run(
     }
     let mut ordered_visits: Vec<_> = visits
         .values()
-        .filter(|visit| visit.listen.ms_played > 0)
+        .filter(|visit| {
+            visit.listen.ms_played > 0 || visit.listen.heard.iter().any(|span| span[1] > span[0])
+        })
         .collect();
     ordered_visits.sort_by_key(|visit| visit.order);
     let listens: Vec<_> = ordered_visits

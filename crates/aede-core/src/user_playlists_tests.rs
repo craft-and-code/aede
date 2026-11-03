@@ -85,6 +85,7 @@ fn native_history_removal_preserves_declared_listen_counts_and_last_time() {
     let song = track("/m/a.flac");
     let mut data = UserData::default();
     data.record_play(Play {
+        position_ms: None,
         owner: "alice".into(),
         track: song.clone(),
         at: 1,

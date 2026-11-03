@@ -2,6 +2,11 @@
 use super::*;
 use aede_core::accounts;
 use aede_core::parental::{LeaseGrant, Status};
+use std::{
+    io::ErrorKind,
+    thread,
+    time::{Duration, Instant},
+};
 
 pub(crate) fn routes() -> Router<ApiState> {
     Router::new()
@@ -79,6 +84,50 @@ impl LeaseResponse {
         }
     }
 }
+
+fn lease_shutdown(shutdown: &mut crate::shutdown::Receiver) -> Result<(), ApiError> {
+    if !matches!(
+        shutdown.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ) {
+        return Err(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "server_shutdown",
+            "server is shutting down",
+        ));
+    }
+    Ok(())
+}
+fn lease_lock(state: &ApiState) -> Result<StoreLock, ApiError> {
+    // A periodic statistics/profile writer must not immediately interrupt an
+    // otherwise permitted external stream. This worker remains admitted while
+    // waiting; the client's independent original grant deadline is unchanged.
+    let started = Instant::now();
+    let budget = Duration::from_secs(2);
+    let mut shutdown = state.shutdown.subscribe();
+    loop {
+        lease_shutdown(&mut shutdown)?;
+        match StoreLock::try_acquire(&state.data_dir) {
+            Ok(guard) => {
+                lease_shutdown(&mut shutdown)?;
+                return Ok(guard);
+            }
+            Err(failure) if failure.kind() == ErrorKind::WouldBlock => {
+                if started.elapsed() >= budget {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "store_busy",
+                        "Aède data is busy; retry shortly",
+                    ));
+                }
+                thread::sleep(
+                    Duration::from_millis(10).min(budget.saturating_sub(started.elapsed())),
+                );
+            }
+            Err(_) => return Err(unavailable()),
+        }
+    }
+}
 async fn lease(State(state): State<ApiState>, request: Request) -> Result<Response, ApiError> {
     personal::no_query(&request)?;
     let captured = auth::request_principal(&request)?;
@@ -93,7 +142,9 @@ async fn lease(State(state): State<ApiState>, request: Request) -> Result<Respon
     let for_work = state.clone();
     blocking(&state, move || {
         let state = for_work;
-        let _lock = lock(&state)?;
+        let mut shutdown = state.shutdown.subscribe();
+        let _lock = lease_lock(&state)?;
+        lease_shutdown(&mut shutdown)?;
         auth::recheck(&state, &captured)?;
         let mut data = load(&state)?;
         let now = aede_core::clock::now_seconds();
@@ -131,7 +182,9 @@ async fn lease(State(state): State<ApiState>, request: Request) -> Result<Respon
             }
         };
         auth::recheck(&state, &captured)?;
+        lease_shutdown(&mut shutdown)?;
         save(&state, &data)?;
+        lease_shutdown(&mut shutdown)?;
         Ok(match grant {
             Some(grant) => Json(LeaseResponse::new(grant)).into_response(),
             None => StatusCode::NO_CONTENT.into_response(),
@@ -139,3 +192,7 @@ async fn lease(State(state): State<ApiState>, request: Request) -> Result<Respon
     })
     .await
 }
+
+#[cfg(test)]
+#[path = "http_tests.rs"]
+mod tests;

@@ -3,6 +3,7 @@ use super::*;
 
 fn play(owner: &str, at: u64) -> Play {
     Play {
+        position_ms: None,
         owner: owner.into(),
         track: EntityRef::new(EntityKind::Track, "/music/01.flac"),
         at,
@@ -30,6 +31,8 @@ fn forgetting_one_listen_preserves_other_zero_counters_and_their_relink_undo() {
         track: from.clone(),
         count: 0,
         completed_count: 0,
+        native_ms: None,
+        native_count: None,
         last_played: 0,
     });
     data.counts.push(PlayCount {
@@ -37,6 +40,8 @@ fn forgetting_one_listen_preserves_other_zero_counters_and_their_relink_undo() {
         track: EntityRef::new(EntityKind::Track, "/unrelated/01.flac"),
         count: 0,
         completed_count: 0,
+        native_ms: None,
+        native_count: None,
         last_played: 0,
     });
     // Zero counters are valid persisted personal data, including as a
@@ -395,4 +400,21 @@ fn legacy_completed_visits_seed_counters_but_partial_visits_and_scrobbles_do_not
             .completed_count,
         0
     );
+}
+
+#[test]
+fn consumed_positions_round_trip_and_enrich_a_legacy_visit_without_counting_twice() {
+    let mut old = UserData::default();
+    let visit = play("alice", 100);
+    old.record_play(visit.clone());
+    let mut positioned = visit;
+    positioned.position_ms = Some(90100);
+    let mut incoming = UserData::default();
+    incoming.record_play(positioned);
+    let incoming = from_json(&to_json(&incoming)).unwrap();
+    assert_eq!(incoming.plays[0].position_ms, Some(90100));
+    merge(&mut old, incoming);
+    assert_eq!(old.plays.len(), 1);
+    assert_eq!(old.plays[0].position_ms, Some(90100));
+    assert_eq!(old.counts[0].count, 1);
 }

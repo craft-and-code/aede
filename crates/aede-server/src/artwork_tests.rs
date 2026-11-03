@@ -2,6 +2,56 @@ use super::*;
 use crate::test_support::sample_state;
 
 #[test]
+fn pending_cover_bodies_do_not_refuse_a_playback_handshake() {
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let folder = fixture.0.data_dir.join("Album");
+        std::fs::create_dir(&folder).unwrap();
+        let png = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+        let cover = folder.join("cover.png");
+        std::fs::write(&cover, png).unwrap();
+        let wanted = {
+            let mut guard = fixture.0.catalog.write().await;
+            let catalog = guard.as_mut().unwrap();
+            catalog.releases[0].folder = folder.to_string_lossy().into_owned();
+            catalog.releases[0].cover_path = Some(cover.to_string_lossy().into_owned());
+            reference(catalog, EntityKind::Release, 0).unwrap()
+        };
+        let accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let mut images = Vec::new();
+        // Slow consumers retain four image bodies after rendering is complete.
+        for _ in 0..4 {
+            let mut request = Request::new(axum::body::Body::empty());
+            request.extensions_mut().insert(principal.clone());
+            images.push(
+                read(
+                    State(fixture.0.clone()),
+                    Ok(Query(Parameters {
+                        reference: wanted.clone(),
+                        kind: "cover".into(),
+                        size: None,
+                    })),
+                    request,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let available = fixture.0.playback_slots.available_permits();
+        let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+        let (socket, response, _) =
+            crate::playback_test_support::upgrade(address, auth::session_token(&principal));
+        drop(socket);
+        drop(images);
+        server.abort();
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        assert_eq!(available, crate::MAX_PLAYBACKS);
+    });
+}
+
+#[test]
 fn cancelled_native_artwork_waiters_keep_transfer_admission_until_the_worker_finishes() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)
@@ -15,7 +65,7 @@ fn cancelled_native_artwork_waiters_keep_transfer_admission_until_the_worker_fin
             reference(catalog.as_ref().unwrap(), EntityKind::Release, 0).unwrap()
         };
         let inspection_capacity = state.inspection_slots.available_permits();
-        let transfer_capacity = state.playback_slots.available_permits();
+        let transfer_capacity = state.artwork_slots.available_permits();
         let (release, worker) = crate::test_support::hold_blocking_worker().await;
         let mut pending = Box::pin(read(
             State(state.clone()),
@@ -36,11 +86,11 @@ fn cancelled_native_artwork_waiters_keep_transfer_admission_until_the_worker_fin
             inspection_capacity - 1
         );
         drop(pending);
-        let retained = state.playback_slots.available_permits();
+        let retained = state.artwork_slots.available_permits();
         let remaining = (0..transfer_capacity - 1)
-            .map(|_| state.playback_slots.clone().try_acquire_owned().unwrap())
+            .map(|_| state.artwork_slots.clone().try_acquire_owned().unwrap())
             .collect::<Vec<_>>();
-        let excess = state.playback_slots.clone().try_acquire_owned();
+        let excess = state.artwork_slots.clone().try_acquire_owned();
         let admitted_excess = excess.is_ok();
         drop(excess);
         drop(remaining);
@@ -62,7 +112,7 @@ fn cancelled_native_artwork_waiters_keep_transfer_admission_until_the_worker_fin
             state.inspection_slots.available_permits(),
             inspection_capacity
         );
-        assert_eq!(state.playback_slots.available_permits(), transfer_capacity);
+        assert_eq!(state.artwork_slots.available_permits(), transfer_capacity);
     });
 }
 

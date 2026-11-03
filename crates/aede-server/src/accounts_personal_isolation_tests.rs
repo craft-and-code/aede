@@ -131,6 +131,7 @@ async fn accepted_history_writes_keep_other_owners_and_only_roll_the_writers_rec
     let reference = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
     let mut data = user::UserData::default();
     data.record_play(user::Play {
+        position_ms: None,
         owner: alice_owner.clone(),
         track: reference.clone(),
         at: 1,
@@ -139,6 +140,7 @@ async fn accepted_history_writes_keep_other_owners_and_only_roll_the_writers_rec
     });
     for at in 2..=user::HISTORY_LIMIT as u64 {
         data.record_play(user::Play {
+            position_ms: None,
             owner: bob_owner.clone(),
             track: reference.clone(),
             at,

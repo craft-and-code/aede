@@ -124,6 +124,7 @@ fn importing_tied_listens_preserves_distinct_events_and_multiplicity() {
     let mut incoming = UserData::default();
     for ms_played in [100, 100, 200] {
         incoming.record_play(Play {
+            position_ms: None,
             owner: LOCAL_USER.into(),
             track: track.clone(),
             at: 1,
@@ -163,6 +164,7 @@ fn late_plays_keep_the_newest_events_and_all_time_counts() {
     let mut data = UserData::default();
     let track = EntityRef::new(EntityKind::Track, "/m/a.flac");
     let play = |at| Play {
+        position_ms: None,
         owner: LOCAL_USER.into(),
         track: track.clone(),
         at,
@@ -190,6 +192,7 @@ fn legacy_history_is_read_chronologically_without_losing_tied_events() {
     let mut data = UserData::default();
     for (at, ms_played) in [(200, 1), (100, 2), (200, 3)] {
         data.record_play(Play {
+            position_ms: None,
             owner: LOCAL_USER.into(),
             track: track.clone(),
             at,
@@ -232,6 +235,7 @@ fn windows_references_and_personal_data_keep_native_paths_across_rebuilds() {
             data.entry(LOCAL_USER, target, 1).note = Some("keep me".into());
         }
         data.record_play(Play {
+            position_ms: None,
             owner: LOCAL_USER.into(),
             track: track.clone(),
             at: 1,
@@ -532,6 +536,7 @@ fn the_log_is_bounded_and_the_counters_are_not() {
     let track = EntityRef::new(EntityKind::Track, "/m/a.flac");
     for i in 0..(HISTORY_LIMIT as u64 + 40) {
         data.record_play(Play {
+            position_ms: None,
             owner: LOCAL_USER.into(),
             track: track.clone(),
             at: 1000 + i,
@@ -565,6 +570,7 @@ fn a_round_trip_through_the_file_changes_nothing() {
         a.tags.insert("to rip again".into());
     }
     data.record_play(Play {
+        position_ms: None,
         owner: LOCAL_USER.into(),
         track: EntityRef::new(EntityKind::Track, "/m/a: b.flac"),
         at: 99,
@@ -684,6 +690,7 @@ fn importing_the_same_backup_twice_changes_nothing() {
     let mut source = UserData::default();
     source.entry(LOCAL_USER, &track, 10).rating = Some(4);
     source.record_play(Play {
+        position_ms: None,
         owner: LOCAL_USER.into(),
         track: track.clone(),
         at: 999,

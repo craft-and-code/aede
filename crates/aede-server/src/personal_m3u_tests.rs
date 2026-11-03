@@ -250,7 +250,8 @@ fn explicit_library_publication_recreates_album_and_complete_artist_files() {
     catalog.releases.push(release);
     catalog.tracks.push(track);
     catalog.files.push(file);
-    let outputs = publish_library(&catalog, 0).unwrap();
+    let policy = user::AlbumSelection::new(&UserData::default(), "local");
+    let outputs = publish_library(&catalog, 0, &policy).unwrap();
     assert_eq!(outputs.len(), 2);
     let album_file = album.join("First.m3u");
     let artist_file = album.parent().unwrap().join("Artist.m3u");
@@ -264,14 +265,14 @@ fn explicit_library_publication_recreates_album_and_complete_artist_files() {
     assert!(artist_text.contains("Second/02.flac"));
     std::fs::remove_file(&album_file).unwrap();
     std::fs::remove_file(&artist_file).unwrap();
-    publish_library(&catalog, 0).unwrap();
+    publish_library(&catalog, 0, &policy).unwrap();
     assert_eq!(std::fs::read_to_string(&artist_file).unwrap(), artist_text);
     assert_eq!(
         std::fs::read(&catalog.files[0].path).unwrap(),
         b"unchanged audio fixture"
     );
     catalog.roots = vec![root.join("outside").to_string_lossy().into()];
-    assert!(publish_library(&catalog, 0).is_err());
+    assert!(publish_library(&catalog, 0, &policy).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
 

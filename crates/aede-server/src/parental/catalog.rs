@@ -157,7 +157,8 @@ pub(crate) fn finish(state: &ApiState) -> Result<(), ApiError> {
 
 pub(crate) fn route_allowed(state: &ApiState, path: &str) -> Result<(), ApiError> {
     if supervised(state)
-        && (path.starts_with("/api/me/v1/m3u-files")
+        && (path.starts_with("/api/me/v1/folders")
+            || path.starts_with("/api/me/v1/m3u-files")
             || matches!(
                 path,
                 "/api/v1/roots" | "/api/v1/doctor" | "/api/v1/events" | "/api/v1/activity"

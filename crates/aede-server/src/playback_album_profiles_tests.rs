@@ -1,4 +1,72 @@
 use super::*;
+
+#[test]
+fn admitted_playback_waits_for_album_profile_inspections_instead_of_refusing_a_burst() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let installed = crate::playback_test_support::install_wav(&fixture, 400).await;
+        let reference = EntityRef::parse_token(&installed.reference).unwrap();
+        let accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let _playback = fixture
+            .0
+            .playback_slots
+            .clone()
+            .try_acquire_owned()
+            .unwrap();
+        let inspection_capacity = fixture.0.inspection_slots.available_permits();
+        let inspections = fixture
+            .0
+            .inspection_slots
+            .clone()
+            .acquire_many_owned(inspection_capacity.try_into().unwrap())
+            .await
+            .unwrap();
+        let start = Start::parse(
+            &serde_json::json!({
+                "type":"start", "track": installed.reference, "interactive":true,
+                "normalize":"off", "album_dsp":"client",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let selected = [reference];
+        let mut pending = Box::pin(sources(&fixture.0, &selected, &principal, &start));
+        std::future::poll_fn(|cx| {
+            assert!(pending.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        // The sole blocking worker completes source preparation before this barrier.
+        // Polling afterwards isolates profile admission from that earlier async work.
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+        std::future::poll_fn(|cx| {
+            assert!(
+                pending.as_mut().poll(cx).is_pending(),
+                "profile loading must wait for inspection admission"
+            );
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(inspections);
+        let (sources, _) = pending
+            .await
+            .unwrap_or_else(|failure| panic!("admitted playback failed: {}", failure.code));
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].album_dsp.is_none());
+        assert_eq!(
+            fixture.0.inspection_slots.available_permits(),
+            inspection_capacity
+        );
+    });
+}
+
 #[tokio::test]
 async fn source_corrections_follow_the_current_owner_and_explicit_processing_intent() {
     let fixture = crate::accounts_test_support::Fixture::new();

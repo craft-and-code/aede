@@ -10,7 +10,10 @@ pub(super) async fn library(
     no_query(&request)?;
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
-    spawn_personal(state.inspection_slots.clone(), move || {
+    let permit = inspection::playback_read_slot(&state)
+        .await
+        .map_err(|_| personal_busy())?;
+    spawn_personal_admitted(permit, move || {
         let scope = files::Scope::capture(&state)?;
         let document = aede_core::playlist::files::read(&scope.roots, &scope.excluded, &id)
             .map_err(files::failure)?;
@@ -31,7 +34,7 @@ pub(super) async fn library(
         drop(guard);
         scope.confirm(&state, &owner)?;
         owner.admit(&state, Json(json!({"items":rows,"scanned_at":scanned_at})))
-    })?
+    })
     .await
     .map_err(|_| unavailable())?
 }
@@ -45,12 +48,15 @@ pub(super) async fn private(
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
     target_path(&state.data_dir, &owner.id, &id)?;
-    spawn_personal(state.inspection_slots.clone(), move || {
+    let permit = inspection::playback_read_slot(&state)
+        .await
+        .map_err(|_| personal_busy())?;
+    spawn_personal_admitted(permit, move || {
         let (_guard, catalog, data) = locked_personal(&state)?;
         owner.recheck(&state)?;
         let playlist = data.playlist(&owner.id, &id).ok_or_else(|| error(StatusCode::NOT_FOUND, "playlist_not_found", "no private playlist has this identity"))?;
         owner.admit(&state, Json(json!({"items":rows(&catalog,playlist.tracks.clone())?,"scanned_at":catalog.scanned_at})))
-    })?.await.map_err(|_| unavailable())?
+    }).await.map_err(|_| unavailable())?
 }
 
 fn rows(catalog: &Catalog, tracks: Vec<EntityRef>) -> Result<Vec<Value>, ApiError> {

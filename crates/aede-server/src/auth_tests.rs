@@ -2,6 +2,112 @@ use super::*;
 use crate::accounts_test_support::{Fixture, PASSWORD};
 
 #[test]
+fn credential_admission_waits_for_short_bursts_and_cancels_without_a_read() {
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let capacity = fixture.0.auth.read_slots.available_permits();
+        let held = fixture
+            .0
+            .auth
+            .read_slots
+            .clone()
+            .acquire_many_owned(capacity.try_into().unwrap())
+            .await
+            .unwrap();
+        let mut first = Box::pin(current_accounts(&fixture.0));
+        std::future::poll_fn(|cx| {
+            assert!(first.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        // A disconnected request must leave no queued account read behind.
+        drop(first);
+        let mut next = Box::pin(current_accounts(&fixture.0));
+        std::future::poll_fn(|cx| {
+            assert!(next.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(held);
+        assert!(next.await.unwrap().is_some());
+        assert_eq!(fixture.0.auth.read_slots.available_permits(), capacity);
+    });
+}
+
+#[test]
+fn queued_credentials_still_refuse_revocation_and_shutdown() {
+    crate::test_support::test_runtime().block_on(async {
+        for shutdown in [false, true] {
+            let fixture = Fixture::new();
+            let mut data = fixture.accounts();
+            let (session, _) =
+                start_session(&fixture.0, &data, data.find("alice").unwrap()).unwrap();
+            let capacity = fixture.0.auth.read_slots.available_permits();
+            let held = fixture
+                .0
+                .auth
+                .read_slots
+                .clone()
+                .acquire_many_owned(capacity.try_into().unwrap())
+                .await
+                .unwrap();
+            let mut request = Request::builder()
+                .uri("/api/me/v1/playback")
+                .header(header::AUTHORIZATION, format!("Bearer {}", session.token))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let mut admission = Box::pin(check_request(&fixture.0, &mut request));
+            std::future::poll_fn(|cx| {
+                assert!(admission.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            if shutdown {
+                fixture.0.shutdown.send(()).unwrap();
+            } else {
+                data.revoke("alice", 20).unwrap();
+                accounts::save(&data, &accounts::accounts_path(&fixture.0.data_dir)).unwrap();
+            }
+            // Both shutdown and a credential slot are ready when resumed.
+            drop(held);
+            let failure = admission.await.unwrap_err();
+            assert_eq!(
+                failure.code,
+                if shutdown {
+                    "authentication_busy"
+                } else {
+                    "unauthorized"
+                }
+            );
+            assert_eq!(fixture.0.auth.read_slots.available_permits(), capacity);
+        }
+    });
+}
+
+#[test]
+fn credential_admission_has_a_finite_queue_budget() {
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let capacity = fixture.0.auth.read_slots.available_permits();
+        let held = fixture
+            .0
+            .auth
+            .read_slots
+            .clone()
+            .acquire_many_owned(capacity.try_into().unwrap())
+            .await
+            .unwrap();
+        let failure = tokio::time::timeout(Duration::from_secs(3), current_accounts(&fixture.0))
+            .await
+            .expect("credential admission must remain bounded")
+            .unwrap_err();
+        assert_eq!(failure.code, "authentication_busy");
+        drop(held);
+        assert_eq!(fixture.0.auth.read_slots.available_permits(), capacity);
+    });
+}
+
+#[test]
 fn sessions_expire_by_idle_and_absolute_time_without_notification_refresh() {
     let fixture = Fixture::new();
     let data = fixture.accounts();

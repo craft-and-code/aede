@@ -981,6 +981,7 @@ fn record_play_selected(
     let user_path = user::user_path(&directory);
     let mut data = user::load(&user_path)?.unwrap_or_default();
     data.record_play(Play {
+        position_ms: None,
         owner: LOCAL_USER.to_string(),
         track: EntityRef::new(
             EntityKind::Track,

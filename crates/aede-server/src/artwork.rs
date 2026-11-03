@@ -190,7 +190,7 @@ async fn read(
             .is_some(),
     };
     let transfer = state
-        .playback_slots
+        .artwork_slots
         .clone()
         .try_acquire_owned()
         .map_err(|_| {

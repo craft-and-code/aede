@@ -352,3 +352,43 @@ fn adapted_line_break_names_and_titles_have_valid_selection_entries() {
         vec!["Album/First_Second.flac"]
     );
 }
+
+#[test]
+fn copied_companions_drop_unselected_audio_without_creating_another_playlist() {
+    let directory = crate::store_lock::test_support::Directory::new("copy_omitted_companion");
+    let audio = directory.path().join("01.flac");
+    let playlist = directory.path().join("Album.m3u");
+    let original = "#EXTM3U\n01.flac\n02.flac\n";
+    std::fs::write(&playlist, original).unwrap();
+    let mut plan = Plan {
+        items: vec![
+            Item {
+                image_member: None,
+                sacd: None,
+                source: audio,
+                relative: PathBuf::from("Album/01.flac"),
+                size: 10,
+                kind: ItemKind::Audio,
+                convert: None,
+                contents: None,
+            },
+            Item {
+                image_member: None,
+                sacd: None,
+                source: playlist.clone(),
+                relative: PathBuf::from("Album/Album.m3u"),
+                size: original.len() as u64,
+                kind: ItemKind::Other,
+                convert: None,
+                contents: None,
+            },
+        ],
+        ..Default::default()
+    };
+    assert_eq!(plan.remap_playlists().unwrap(), 1);
+    assert_eq!(plan.items.len(), 2);
+    let text = plan.items[1].contents.as_deref().unwrap();
+    assert!(text.contains("01.flac"));
+    assert!(!text.contains("02.flac"));
+    assert_eq!(std::fs::read_to_string(playlist).unwrap(), original);
+}

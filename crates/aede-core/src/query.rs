@@ -154,6 +154,8 @@ pub enum Field {
     Rating(Scope),
     /// A favourite, on the entity named by the scope.
     Loved(Scope),
+    /// The current owner's track omission from implicit album selections, without inheritance.
+    AlbumHidden,
     /// A favourite, wherever it was actually written: the track itself, or
     /// failing that its album, or failing that its artist.
     ///
@@ -272,6 +274,7 @@ const FIELD_NAMES: &[(&str, Field)] = &[
     ("track.loved", Field::Loved(Scope::Track)),
     ("album.loved", Field::Loved(Scope::Album)),
     ("artist.loved", Field::Loved(Scope::Artist)),
+    ("track.album_hidden", Field::AlbumHidden),
     ("tag", Field::Tag(Scope::Track)),
     ("album.tag", Field::Tag(Scope::Album)),
     ("artist.tag", Field::Tag(Scope::Artist)),
@@ -331,7 +334,11 @@ fn is_numeric(field: &Field) -> bool {
 fn is_flag(field: &Field) -> bool {
     matches!(
         field,
-        Field::Lossless | Field::Compilation | Field::Loved(_) | Field::LovedAnywhere
+        Field::Lossless
+            | Field::Compilation
+            | Field::Loved(_)
+            | Field::LovedAnywhere
+            | Field::AlbumHidden
     )
 }
 
@@ -785,6 +792,8 @@ fn flag_of(field: &Field, context: &Context, track: Id) -> bool {
         Field::Loved(scope) => annotation(*scope, context, track)
             .map(|a| a.loved)
             .unwrap_or(false),
+        Field::AlbumHidden => annotation(Scope::Track, context, track)
+            .is_some_and(|annotation| annotation.album_hidden),
         Field::LovedAnywhere => [Scope::Track, Scope::Album, Scope::Artist]
             .into_iter()
             .any(|scope| annotation(scope, context, track).is_some_and(|a| a.loved)),

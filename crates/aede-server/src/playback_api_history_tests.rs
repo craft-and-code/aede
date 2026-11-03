@@ -168,3 +168,29 @@ fn causal_channel_tail_drains_without_increasing_listening_time() {
     assert_eq!(complete[0].ms_played, 10);
     assert!(complete[0].completed);
 }
+
+#[test]
+fn a_resumed_visit_records_its_consumed_position_separately_from_time_heard() {
+    let sources = sources(1);
+    let mut timeline = ListeningTimeline::default();
+    timeline
+        .begin(
+            &TrackFrame {
+                kind: "track",
+                index: 0,
+                track: sources[0].reference.to_token(),
+                start_frame: 0,
+                duration_ms: Some(200000),
+                position_ms: Some(90000),
+            },
+            0,
+            8000,
+            None,
+            &sources,
+        )
+        .unwrap();
+    let listen = timeline.listens(800, &sources).remove(0);
+    assert_eq!(listen.ms_played, 100);
+    assert_eq!(listen.position_ms, 90100);
+    assert_eq!(timeline.cursor(800).unwrap().1, listen.position_ms);
+}

@@ -1,5 +1,39 @@
 use super::*;
 use crate::test_support::sample_state;
+
+#[tokio::test]
+async fn queued_public_play_waits_for_inspections_without_changing_rows() {
+    let state = sample_state();
+    let reference = {
+        let catalog = state.catalog.read().await;
+        reference_of(catalog.as_ref().unwrap(), EntityKind::Release, 0).unwrap()
+    };
+    let capacity = state.inspection_slots.available_permits();
+    let held = state
+        .inspection_slots
+        .clone()
+        .acquire_many_owned(capacity.try_into().unwrap())
+        .await
+        .unwrap();
+    let mut pending = Box::pin(playback_selection(
+        State(state.clone()),
+        Ok(Query(PlaybackQuery { reference })),
+    ));
+    std::future::poll_fn(|cx| {
+        assert!(pending.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(held);
+    assert!(
+        !pending.await.unwrap().0["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(state.inspection_slots.available_permits(), capacity);
+}
+
 #[test]
 fn analysis_coverage_partitions_retained_results_and_pages_albums_without_running_jobs() {
     let state = sample_state();
@@ -588,4 +622,44 @@ fn a_previous_artists_biography_is_not_shown_as_the_new_validated_identity() {
     assert_eq!(row["biography"], "");
     assert!(row["biography_credit"].is_null());
     assert_eq!(held, before);
+}
+
+#[test]
+fn album_presentation_retains_distinct_source_formats_without_filling_unknown_precision() {
+    let state = sample_state();
+    let mut catalog = state.catalog.blocking_read().clone().unwrap();
+    catalog.files[0].properties.codec = "flac".into();
+    catalog.files[0].properties.container = "flac".into();
+    catalog.files[0].properties.sample_rate = Some(44_100);
+    catalog.files[0].properties.bit_depth = Some(16);
+    for (id, rate, depth) in [
+        (1, Some(44_100), Some(16)),
+        (2, Some(96_000), Some(24)),
+        (3, None, None),
+    ] {
+        let mut file = catalog.files[0].clone();
+        file.id = id;
+        file.properties.sample_rate = rate;
+        file.properties.bit_depth = depth;
+        catalog.files.push(file);
+        let mut track = catalog.tracks[0].clone();
+        track.id = id;
+        track.file_id = id;
+        catalog.tracks.push(track);
+        catalog.releases[0].track_ids.push(id);
+    }
+    let row = album_row(
+        &catalog,
+        &catalog.releases[0],
+        &catalog.composers_by_release(),
+    )
+    .unwrap();
+    assert_eq!(
+        row["audio_formats"],
+        json!([
+            {"container":"flac","codec":"flac","sample_rate":null,"bit_depth":null},
+            {"container":"flac","codec":"flac","sample_rate":44100,"bit_depth":16},
+            {"container":"flac","codec":"flac","sample_rate":96000,"bit_depth":24}
+        ])
+    );
 }
