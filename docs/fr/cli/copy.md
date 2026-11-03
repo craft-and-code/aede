@@ -1,5 +1,7 @@
 # copy — Copier et convertir
 
+Les titres décochés de l’utilisateur local sont exclus des copies, y compris depuis une requête ou une collection. Une sélection entièrement décochée est refusée avant écriture. Les M3U copiés avec les fichiers ne conservent que les titres retenus, même sans `--playlists`, qui ajoute une liste de sélection. Les fichiers déjà présents à destination ne sont pas supprimés.
+
 copy prépare une destination distincte en conservant l’arborescence source. Sans --query ni --collection, toute la bibliothèque est choisie. La destination doit déjà exister et ne chevaucher aucune racine suivie, ni à l’intérieur ni au-dessus ; les sous-dossiers exclus dans une racine restent couverts par ce contrôle. Le dossier de base n’est jamais créé : un disque débranché ne devient pas silencieusement un dossier du disque interne.
 
 Commencer par --dry-run. Les copies simples existantes de même taille non nulle sont ignorées sans comparaison du contenu, même avec --verify ; les conversions existantes non vides aussi, sans validation complète. --replace les réécrit puis vérifie si --verify est fourni. Taille/existence ne prouvent pas leur identité. --extras cover copie seulement la pochette choisie, images toutes les images, all tous les fichiers annexes, none seulement l’audio. La détection adapte les noms refusés à destination ; --safe-names ou --raw-names remplacent ce choix.

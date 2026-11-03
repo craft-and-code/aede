@@ -1,5 +1,7 @@
 # copy — Copy a selection to a player, card, or other destination
 
+The local owner's unchecked album tracks are omitted from every copy selection, including queries and collections. An entirely unchecked selection refuses before any destination write. Copied M3U/M3U8 companions retain only selected audio and refer to its final destination names, even without `--playlists`; the flag additionally creates a selection playlist. Source files and existing destination files are not deleted when a track is unchecked.
+
 copy prepares a separate destination, preserving the source folder tree. Without --query or --collection it selects the whole library. The destination must already exist and have no overlap with any watched root (neither inside it, equal to it nor above it); excluded subfolders inside a watched root are still covered by that guard. Aède never creates the base destination, so an unplugged drive cannot silently become a new folder on the internal disk.
 
 Start with --dry-run. Existing plain copies with the expected nonzero size are skipped without content reread, even with --verify. Existing nonempty converted outputs are also skipped without full validation. --replace deliberately writes and verifies them again when --verify is supplied; size/existence alone does not prove identity. --extras cover copies the selected cover only, images all images, all all sidecars, and none only audio. A real transfer probes character restrictions safely. Preview creates no probe and uses conservative name adaptation; --safe-names or --raw-names override that choice.
@@ -28,7 +30,7 @@ Exactly one destination folder. Selection belongs in --query or --collection, no
 | `--extras none\|cover\|images\|all` | Choose sidecar content to copy: none, cover (default), images or all. Embedded artwork is already inside copied audio. |
 | `--dry-run` | Preview the work without making downloads or creating outputs. It can still validate tools and inputs. |
 | `--verify-existing` | Compare existing plain outputs with their source; converted outputs with a fresh encode using this recipe. Preserve/report mismatches unless --replace is supplied. |
-| `--playlists` | Generate a destination selection M3U8 and remap copied M3U/M3U8 companions to final filenames; omit and count unselected entries. |
+| `--playlists` | Additionally generate a destination selection M3U8; copied M3U companions are always remapped, with omitted entries counted. |
 | `--verify` | Read back destination files after copying. For new plain copies compare bytes with bounded memory; for conversion verify the encoded output and duration. |
 | `--safe-names` | Adapt filenames to destination restrictions, even if the automatic destination probe would keep them. |
 | `--raw-names` | Keep original characters; collision counters still apply. Refused with --safe-names; unsupported names may fail. |

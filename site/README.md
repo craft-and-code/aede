@@ -42,6 +42,15 @@ The inventory builds existing library/binary test harnesses offline, then lists 
 
 Commit statistics count only commits reachable from the captured local `HEAD`, including merges. Their public display uses the same strict rounded lower bound as TUs. A shallow checkout explicitly leaves the project total unavailable, as does absent or unreadable Git history. The build never fetches history; the Site workflow requests a complete checkout with `fetch-depth: 0`. Reused test inventories supply only TU data: source and commit metrics are always measured again.
 
+The sibling sites retain dated Markdown and JSON snapshots without requiring this checkout for their independent builds. An optional maintenance command reuses the same authored-source and complete-HEAD counting helpers (including `.js`, `.mjs` and `.cjs`):
+
+```sh
+python3 tools/publish-sibling-statistics.py --root ../phemios --project phemios
+python3 tools/publish-sibling-statistics.py --root ../FlacCompagnon --project flaccompagnon
+```
+
+The snapshot states its roots, timestamp and HEAD; source totals include local working-tree edits, while commit totals do not. It does not invent a successful-test count. Rebuild the sibling website from its retained sources after refreshing the snapshot. This command neither builds Apps nor fetches/pushes Git history.
+
 The publisher also includes the existing user-facing topic references without copying their text. When a reference has no French translation, its French navigation page explicitly labels the article as English and marks the article language accordingly. Engineering and design links continue to open the corresponding versioned repository source. Relative links between published Markdown sources are rewritten to the selected locale, with fragments preserved or mapped to corresponding translated headings.
 
 The DSP sample-rate guide distinguishes original DSD clocks, listening PCM and negotiated output; its native-effects guide separates command ramps, volume smoothing, limiter lookahead and bounded buffering.

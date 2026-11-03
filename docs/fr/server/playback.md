@@ -6,6 +6,10 @@ Les comptes supervisés suivent aussi les [règles parentales et réservations P
 
 Ce contrat vise les clients natifs. Le client possède sa sortie audio, son horloge et son compteur de consommation. Aède n’ouvre pas de périphérique audio sur le serveur, ne fournit pas d’interface de lecteur, n’accepte pas de chemin arbitraire et n’implémente pas Subsonic ici. Un WebSocket de navigateur ne permet pas de définir directement cet en-tête Bearer ; connexion et transport de navigateur restent à concevoir.
 
+La lecture PCM native et les transferts audio originaux partagent quatre places audio. Les images disposent de quatre places distinctes communes aux routes natives et Subsonic ; des pochettes en cours de transfert ne provoquent donc pas de `playback_busy`. Les sélections publiques/personnelles avant Play, y compris les listes M3U et les dossiers, ainsi que la préparation des profils DSP attendent jusqu’à deux secondes une place parmi les deux travailleurs d’inspection partagés. Ce délai borne l’admission, pas les accès au disque ; l’annulation retire une demande en attente et l’arrêt du serveur est prioritaire. Le permis reste détenu par un travailleur déjà lancé jusqu’à sa fin, même si le client se déconnecte. Les autres opérations personnelles conservent leur admission existante.
+
+La préparation native « sans traitement » peut demander la fréquence d’origine par `GET /api/v1/track?ref=...` avec exactement un en-tête `X-Aede-Playback-Preparation: 1`. Cette lecture rejoint la même admission FIFO de deux secondes pour les inspections ; les autres lectures de détail conservent leur admission ordinaire. L’indication exige une référence de piste exacte et conserve la même réponse JSON. Un sélecteur par nom, un autre type d’entité, une valeur différente ou un en-tête répété sont refusés. Un ancien moteur peut ignorer cette indication d’ordonnancement sans changer la forme des métadonnées.
+
 ## Démarrage et format
 
 Envoyez un objet JSON texte dans les dix secondes suivant le passage en WebSocket :

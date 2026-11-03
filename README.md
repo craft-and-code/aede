@@ -521,6 +521,8 @@ Complete guides to Aède's features and architecture:
 - [DSP Product Proposal](docs/design/dsp-product-proposal.md) — Free and Premium processing priorities and research sources
 - [Release Identification](docs/design/identification.md) — Matching releases to recordings
 - [Annotations Design](docs/design/annotations.md) — User metadata model
+- [Home Statistics](docs/design/home-statistics.md) — Private rankings, listening-time coverage and compilations
+- [Listen Later](docs/design/listen-later.md) — Private selections and acknowledged multi-session source coverage
 - [Library Paths](docs/design/paths.md) — Directory structure and organization
 - [Discogs Integration](docs/design/discogs.md) — Discogs source handling
 - [Interoperability](docs/design/interoperability.md) — Integration with other tools

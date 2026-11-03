@@ -54,7 +54,7 @@ curl 'http://127.0.0.1:8787/api/admin/v1/history?limit=20' \
   -H "Authorization: Bearer $AEDE_ADMIN_TOKEN"
 ```
 
-Returns HTTP 200 with a page; items contain `track,at,ms_played,completed,play_count,last_played`. Times `at`/`last_played` are Unix seconds; played duration is milliseconds. Counts describe the owner's all-time track total, not just this page. Each owner retains their newest 500 native events; another owner's listening never removes them. Events are ordered by date; equal-date events remain distinct, with the last received first. Per-track counts survive older events dropping from that owner's recent log.
+Returns HTTP 200 with a page; items contain `track,at,ms_played,completed,play_count,last_played`, plus optional `position_ms` for the last consumed source position. Missing positions remain unknown; heard duration must not be used as a resume cursor. Times `at`/`last_played` are Unix seconds; played duration is milliseconds. Counts describe the owner's all-time track total, not just this page. Each owner retains their newest 500 native events; another owner's listening never removes them. Events are ordered by date; equal-date events remain distinct, with the last received first. Per-track counts survive older events dropping from that owner's recent log.
 
 ### HEAD /api/admin/v1/history
 
@@ -145,6 +145,8 @@ Relation annotations, source review, check/analyze/fingerprint, copy, backup/res
 The M3U summary endpoint groups historical saves only when owner, exact name and ordered track references all agree. It exposes the newest matching playlist ID and a `duplicates` count; different names, orders, repeated track occurrences or owners remain distinct. All existing records and export files remain stored. Repeated publication already reuses an identical selection and recreates a missing export; the list view does not silently delete history. The `grouped_m3u_exports` capability advertises these summary semantics.
 
 `GET /api/me/v1/m3u` accepts `offset`, `limit` and optional `q`. Search normalizes names using the existing case/accent-insensitive catalog matching and filters all of the authenticated owner's grouped summaries before pagination. `q` must contain searchable text and fit within 2048 UTF-8 bytes. Support for this additional search parameter is advertised by `library_m3u_files`; clients talking to older servers must omit it. Private export IDs, publication and downloads keep their existing contracts.
+
+Explicit selection reads `GET /api/me/v1/m3u/{id}/playback` and `GET /api/me/v1/m3u-files/{id}/playback` also use [bounded playback admission](playback.md): a FIFO wait of at most two seconds for an inspection worker, queued-request cancellation and current authority checks before publication. They do not start audio or rewrite a playlist.
 
 ## M3U files already present in watched roots
 
@@ -242,7 +244,9 @@ Document nodes retain `and`/`or` children, `not` child, `term` field/operator an
 
 The `album_track_visibility` capability advertises `album_hidden` on track annotations and `GET /api/me/v1/presentation/playback`. Omitted false flags may be absent from responses. `PUT /api/me/v1/annotation?ref=track:...` accepts `{"album_hidden":true}` or `false`; null and non-track targets are refused. Writes require a mutable current account; reads remain private and use `Cache-Control: no-store`.
 
-Private playback expansion accepts `ref` (album, artist, label or explicit track) and optionally `track` for an explicit track within the selected album. Aède preserves original album positions while omitting hidden tracks. Explicit track selection always remains available. Album-to-private-M3U exports follow the same policy; explicit list contents and shared album-folder publication retain their separate contracts. See [personal annotations](../design/annotations.md#personal-track-omissions-from-albums).
+The additive `album_track_visibility_query` capability advertises `track.album_hidden:true` through the existing owner-private, paged `GET /api/me/v1/search`. This exact track predicate never inherits an album or artist annotation. False (including an absent legacy flag) selects included tracks. The public catalogue query API refuses this personal field. Re-inclusion uses the same annotation PUT; no second omission store is created.
+
+Private playback expansion accepts `ref` (album, artist, label or explicit track) and optionally `track` for an explicit track within the selected album. Aède preserves original album positions while omitting hidden tracks. Explicit track selection always remains available. Album-to-private-M3U exports follow the same policy; explicit list contents retain their stored occurrences. Explicit administrative album/artist-folder publication applies the requesting owner’s omissions to both generated files; existing files change only when publication is requested. See [personal annotations](../design/annotations.md#personal-track-omissions-from-albums).
 
 
 ## Personal album DSP bindings
@@ -250,3 +254,27 @@ Private playback expansion accepts `ref` (album, artist, label or explicit track
 `album_dsp_profiles` advertises the optional release annotation fields `album_dsp` (canonical document string) and `album_dsp_revision` (content revision). Both are omitted without a binding. Account login also includes the additive boolean `album_dsp_profiles` so native playback can retain capability intent without per-track discovery requests. Older clients ignore it; clients of older servers treat its absence as unsupported.
 
 Use the existing private annotation GET/PUT, with `album_dsp` and `expected_album_dsp` together. An initial association uses `expected_album_dsp: null`; replacement or removal echoes the last read revision. Invalid fields/controls or a non-release target are refused. Auditors remain read-only. Other annotation fields are preserved, and their edits preserve this binding. See [the shared correction contract](../design/annotations.md#personal-album-dsp-corrections).
+
+## Library folder browser
+
+The `library_folders_v1` capability provides authenticated, read-only metadata under current watched roots. `GET /api/me/v1/folders` returns `{roots:[{id,rootId,name}]}`. Add `id` and optional revision-bound `cursor` for `{location:{id,rootId,name,trail},entries,revision,nextCursor}`. Add `id` and `resolve=true` to explicitly resolve a current selector to `{id,path,root,directory}` for copy-location or a separately admitted local OS action. Selectors are opaque path selectors, not authorization tokens. Unknown query fields and nonempty GET bodies are refused.
+
+`POST /api/me/v1/folders/playback` accepts `{ids:[...]}` (1–200 entries within the existing personal body bound) and returns the canonical playback selection `{items,scanned_at}`. Selection uses currently indexed tracks only, deduplicates overlapping directories, retains selected-entry order and sorts each directory by catalogue filename. The shared album-omission policy applies to directory expansion; an explicitly selected file remains explicit playback. A selection exceeding 4096 tracks is refused rather than truncated. No decoder or file content is read while browsing. This explicit preparation uses the FIFO Play admission wait of at most two seconds; shutdown or revocation while queued cannot publish a selection.
+
+Child symlinks are visible but never followed. Current exclusions and Aède's complete private data directory are inaccessible, including under encompassing watched roots. Root aliases, session authority and catalogue generation are rechecked before publication; supervised accounts cannot use these filesystem routes. Listing is bounded to 20,000 immediate children and a cooperative three-second budget, with 200-entry revision-bound pages. Unknown sizes/timestamps are omitted. A denied child-directory read is marked `readable:false` in its parent; a later operating-system permission refusal returns HTTP 403 with code `library_folder_denied`, independently of account authentication and temporary unavailability. File access remains subject to filesystem errors and metadata-based TOCTOU limits; blocked filesystem syscalls are not forcibly interrupted. The server never executes an OS Open/Reveal operation and never treats a client-supplied path as authority.
+
+
+### Library file content
+
+`library_folder_content_v1` announces `GET /api/me/v1/folders/content?id=SELECTOR&offset=0`. Responses contain `{id,name,size,revision,offset,bytes,nextOffset}` with at most 64 KiB of exact original bytes. Subsequent offsets require the returned `revision`. A metadata/identity change refuses further chunks; this revision is not a cryptographic content digest. Empty files have an empty byte array and null nextOffset. The same authenticated roots, exclusions, private-data and supervised-account restrictions apply as for enumeration. Only regular files are read; no child link is followed. Browsing alone does not fetch content. Selecting an eligible file with preview enabled explicitly requests its preview. Aède never executes the file or embeds its text as HTML.
+
+
+## Owner-private Home statistics
+
+`GET /api/me/v1/home-statistics`, advertised by `home_statistics_v1` and additive `home_statistics_v2`, exposes bounded top albums/tracks/artists/genres, last and cumulatively completed albums, an owner-private inventory, seven civil-day buckets and distinct external-listening declarations. Unknown lifetime evidence remains null or a labelled lower bound; recent retained events never become an invented all-time duration. See [the shared Home statistics contract](../design/home-statistics.md) for request limits, IANA timezone/DST behavior, scopes, JSON fields and compatible cumulative evidence.
+
+`POST /api/me/v1/external-listening` (`external_listening_v1`) accepts an authenticated user's monotone radio/podcast session declarations separately from music history. It has no owner selector; retries cannot add the same duration twice. See [the bounded update contract](../design/home-statistics.md#external-listening-update) for payload, roles, expiry and retention limits.
+
+## Account-private Listen later
+
+`GET`/`POST /api/me/v1/listen-later` (`listen_later_v1`) share idempotent track/edition selections, principal and performing artist expansion, and since-addition source-coverage retirement. Mutations use `{reference,selected}`; auditors can only read, and no owner/query selector is accepted. [The core contract](../design/listen-later.md) specifies payloads, source identity, multi-session evidence, backup and bounds.

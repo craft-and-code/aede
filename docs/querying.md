@@ -40,6 +40,7 @@ The search engine explores the entirety of the catalog's relational structure. F
 | **Annotations**          |              |                               |                                            |
 | `rating`                 | Numeric      | Personal star rating (1–5)    | `rating:>=4`, `album.rating:5`             |
 | `loved`                  | Boolean      | Personal favorite status      | `loved`, `-loved`, `track.loved`           |
+| `track.album_hidden` | Boolean | Current owner’s omission from implicit album selections, without inheritance | `track.album_hidden:true`, `track.album_hidden:false` |
 | `tag`                    | Text         | User tag/label                | `tag:vinyl`, `album.tag:audiophile`        |
 | `note`                   | Text         | User Markdown note content    | `note:remaster`, `artist.note:concert`     |
 

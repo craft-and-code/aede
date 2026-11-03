@@ -225,7 +225,7 @@ for a `--data` with no value names both.
 An annotation is a statement; a play is an event. Append-only:
 
 ```rust
-struct Play { owner: UserRef, track: EntityRef, at: u64, ms_played: u64, completed: bool }
+struct Play { owner: UserRef, track: EntityRef, at: u64, ms_played: u64, position_ms: Option<u64>, completed: bool }
 ```
 
 The log itself should be **bounded** — the last few hundred events, shown as
@@ -292,9 +292,15 @@ to be right, which is why it is written down before anything is typed.
 
 `Annotation.album_hidden` is an optional track-only boolean, false when absent in an older store. A true value retains an otherwise empty annotation. Invalid values are refused rather than erased by a later write; exports, imports and conservative relocation retain the same owner and stable track identity. Copying annotations carries the flag only to another track.
 
-`user::AlbumSelection` indexes one owner's omitted references once per selection. Album, artist and label expansion omits those tracks, preserves original positions and does not change catalogue facts or another owner's selection. An explicitly selected track remains playable; a row Play may include that track as an exception in its album context. Existing queues and saved playlists retain their explicit occurrences. An album with every track omitted cannot start or create an empty album export. Direct file/folder selections and explicit track lists remain explicit selections.
+The canonical query field `track.album_hidden` exposes this flag only at the current owner's exact track scope, including its boolean inverse for absent legacy flags. The private paged search advertises this through `album_track_visibility_query`; public catalogue queries refuse personal omission state.
 
-The private `GET /api/me/v1/presentation/playback?ref=...` projection uses this policy. Optional `track=...` admits one explicit row play only when that track belongs to the selected release. The original public projection remains owner-neutral. Album-based private M3U creation applies the same policy; explicit track lists and previously retained lists are unchanged. Publishing a shared album-folder M3U remains a separate administrative operation over the complete album, without personal omissions. CLI artist/album name playback uses the local owner's same policy. No source audio, tags, scan counts, analysis inputs or album loudness measurements are modified by an omission.
+`user::AlbumSelection` indexes one owner's omitted references once per selection. Album, artist and label expansion omits those tracks, preserves original positions and does not change catalogue facts or another owner's selection. An explicitly selected track remains playable; a row Play may include that track as an exception in its album context. Existing queues and saved playlists retain their explicit occurrences. An album with every track omitted cannot start or create an empty album export. Direct CLI file/folder playback and explicitly started tracks remain explicit selections. The library folder-browser API treats directory expansion as implicit album selection and applies omissions; selecting an individual file remains explicit.
+
+The private `GET /api/me/v1/presentation/playback?ref=...` projection uses this policy. Optional `track=...` admits one explicit row play only when that track belongs to the selected release. The original public projection remains owner-neutral. New private M3U creation applies the same policy to album and explicit-track input; previously retained lists and their explicit playback remain unchanged. Explicit administrative publication of album/artist-folder M3Us applies the requesting owner’s same omission policy to both files. These shared files reflect that owner’s selection at publication time; another owner’s annotations are not applied. Existing files are not rewritten merely by toggling a checkbox. CLI artist/album name playback uses the local owner's same policy. No source audio, tags, scan counts, analysis inputs or album loudness measurements are modified by an omission.
+
+Bulk copy and all new CLI M3U output apply the same indexed policy for the local owner, including query/collection copies and album/artist playlist sidecars. Copied M3U companions are narrowed to the selected destination audio even without requesting an additional selection playlist. All-omitted exports refuse before writing; a CLI folder-playlist batch refuses an all-omitted folder rather than reporting an unchanged old file as updated.
+
+The additive `export_track_visibility` capability supports `omit_hidden: true` on original-export plans. It returns `omitted_references` alongside the ordered retained items, accounting for every requested reference. Phémios requires that capability for bulk copies and validates the complete partition instead of accepting an incomplete plan. Its per-original request also opts into the current owner's omission check; a track unchecked after preview refuses that download and requires a refreshed preview. Earlier completed destination files are retained. The legacy explicit-original API remains available for direct retrieval; this is a selection preference, not a new access-control boundary. Analyses, integrity checks, catalogue facts, source files and backups remain complete.
 
 
 ## Personal album DSP corrections
@@ -306,3 +312,10 @@ The correction composes with the listening profile in an explicit DSP route: sou
 CLI DSP playback resolves the local owner's binding using the catalogue's canonical source key, including selected image/SACD members. Private network playback resolves the authenticated owner's release, with explicit server/client delivery negotiation. Without-effects, original integer and DoP playback do not apply album corrections. Source samples used for integrity and loudness measurement remain unchanged. Public catalogue projections, other owners, audio files/tags and playlist contents never carry the personal correction.
 
 API updates compare the correction's content revision before changing any annotation field. This revision is an optimistic concurrency token, not a cryptographic integrity guarantee. Removing the correction preserves notes, favourites, tags and ratings; copying annotations carries it only to another release. Older stores omit the optional field. Malformed stored controls refuse loading rather than disappear on a subsequent save.
+
+
+## Consumed history positions
+
+Acknowledged network playback retains an optional `Play.position_ms`, derived from the same occurrence/source-clock cursor as interactive playback. It includes the original starting offset and excludes output tail padding; `ms_played` continues to count time actually consumed rather than infer a cursor after seeks. Missing legacy positions remain unknown, and client-declared/local records without a source cursor do not invent one. The optional JSON member is omitted when unknown, accepted without a format-version change and bounded to one year of milliseconds. Import can enrich an otherwise identical legacy visit without adding another play/count; existing known positions win conflicting supplemental evidence. Relinking, backups and owner-scoped retention preserve the field.
+
+Phémios uses this cursor for history-title playback through its existing initial-offset transport. Completed visits restart, while an old unknown cursor is explicitly labelled as starting from the beginning. No second timing ledger or analysis input is introduced.

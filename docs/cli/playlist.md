@@ -1,5 +1,7 @@
 # playlist — Write portable playlists in album and artist folders
 
+The local owner's unchecked tracks are omitted, as in selection exports using `--m3u`. If a requested folder contains only unchecked tracks, the batch refuses before writing instead of leaving an old playlist while claiming it was regenerated. Existing source audio and other owners' choices remain unchanged.
+
 playlist writes one portable .m3u in each selected album folder. Paths resolve relative to the playlist’s directory, so moving the album with its playlist preserves those links. A multi-disc release gets one playlist at the common album folder, with discs in order.
 
 By default #EXTINF lines carry titles and duration. --simple leaves paths only. --artists also writes a chronological discography playlist when albums share a real artist folder; it does not invent an artist folder or clutter a flat music root. --dry-run previews exactly those files without writing.

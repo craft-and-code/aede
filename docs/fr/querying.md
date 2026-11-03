@@ -44,6 +44,7 @@ La recherche parcourt la structure relationnelle du catalogue. Un préfixe préc
 | **Annotations** | | | |
 | `rating` | Nombre | Note personnelle en étoiles (1–5) | `rating:>=4`, `album.rating:5` |
 | `loved` | Booléen | Favori personnel | `loved`, `-loved`, `track.loved` |
+| `track.album_hidden` | Booléen | Exclusion personnelle d’une piste des sélections implicites d’album, sans héritage | `track.album_hidden:true`, `track.album_hidden:false` |
 | `tag` | Texte | Étiquette personnelle | `tag:vinyl`, `album.tag:audiophile` |
 | `note` | Texte | Texte de la note Markdown personnelle | `note:remaster`, `artist.note:concert` |
 

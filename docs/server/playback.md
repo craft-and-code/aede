@@ -6,6 +6,10 @@ Controlled accounts also follow [parental admission and short PCM reservations](
 
 This is a native client contract. The client owns its audio device, clock and consumption counter. Aède does not open a server audio device, supply a player UI, accept arbitrary file paths or implement Subsonic here. Browser WebSocket clients cannot set this bearer header directly; a browser login/transport design remains separate work.
 
+Native PCM playback and original-audio transfers share four audio slots. Artwork has four separate slots shared by native and Subsonic routes, so pending cover transfers do not cause `playback_busy`. Public/personal selections before Play, including M3U lists and folders, and DSP-profile preparation wait up to two seconds for one of the two shared inspection workers. This bounds admission, not filesystem I/O; cancellation removes a queued request and shutdown takes priority. An already-started worker retains its permit until it finishes even if its client disconnects. Other personal operations retain their existing admission.
+
+Native unprocessed playback can prepare its original device clock through `GET /api/v1/track?ref=...` with exactly one `X-Aede-Playback-Preparation: 1` header. This read joins the same two-second FIFO inspection admission; ordinary detail reads retain their existing admission. The hint requires an exact track reference and preserves the JSON response. A name selector, another entity kind, another value or duplicate headers are refused. Older engines may ignore this scheduling hint without changing the metadata shape.
+
 ## Start and format
 
 Send one text JSON object within ten seconds of the upgrade:

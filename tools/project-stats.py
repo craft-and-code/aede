@@ -24,7 +24,8 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parent.parent
 LANGUAGES = {
     ".rs": "Rust", ".py": "Python", ".sh": "Shell", ".bash": "Shell",
-    ".js": "JavaScript", ".ts": "TypeScript", ".tsx": "TypeScript",
+    ".js": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
+    ".ts": "TypeScript", ".tsx": "TypeScript",
     ".jsx": "JavaScript", ".css": "CSS", ".html": "HTML", ".sql": "SQL",
     ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++",
 }

@@ -1,4 +1,5 @@
-//! Single-file preview playback. No catalogue, normalization, EQ, queue or history.
+//! Single-file native preview with optional shared DSP profiles and bounded PCM buffering.
+//! Hosts supply source-gain evidence; catalogue selections and listening history stay outside.
 use crate::decode::PcmStreamDecoder;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::{

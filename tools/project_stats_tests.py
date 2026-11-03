@@ -41,6 +41,15 @@ class ProjectFixture:
 
 
 class SourceMetricTests(unittest.TestCase):
+    def test_javascript_module_extensions_are_counted_without_including_vendor_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ProjectFixture(directory)
+            fixture.write("tools/build.mjs", "// Authored module\nexport const build = 1;\n")
+            fixture.write("tools/check.cjs", "module.exports = 1;\n")
+            fixture.write("tools/vendor/imported.mjs", "Third party\n" * 100)
+            report = stats.collect(fixture.root)
+            self.assertEqual({"files": 2, "physical_lines": 3, "nonblank_lines": 3}, report["source"]["by_language"]["JavaScript"])
+
     def test_authored_sources_are_counted_by_crate_and_category_without_generated_files(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = ProjectFixture(directory)

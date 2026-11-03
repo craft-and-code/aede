@@ -1,26 +1,27 @@
 # Shared playback improvements
 
-Source status (2026-10-31): shared playback/profile/session, local-user presets, parametric and graphic 10/15/31-band EQ, independent L/R, analytical curves, frequency/gain point dragging, local AutoEq import and explicit cached catalogue access are implemented. Advanced crossfeed, rate-adapted IR inspection, produced-PCM feedback, configurable LUFS/output clock/resampling quality/buffering and scoped source/PCM/file integrity are implemented in the common DSP/profile boundary and canonical client UI. The [processing contract](playback-effects.md) describes exact semantics; installed Apps are not rebuilt in this series.
+Source status (2026-11-02): shared playback/profile/session, local-user presets, parametric and graphic 10/15/31-band EQ, independent L/R, analytical curves, frequency/gain/Q point editing, local AutoEq import and explicit cached catalogue access are implemented. Advanced crossfeed including delay/slope, rate-adapted IR inspection, guided relative-magnitude correction with optional microphone capture, produced-PCM feedback, configurable LUFS/output clock/resampling quality/buffering and scoped source/PCM/file integrity are implemented in the common DSP/profile boundary and canonical client UI. Shared native PCM supports conventional layouts through eight outputs, while the explicit original-integer route has an initial exclusive USB CoreAudio backend. Final device quantization/dither is shared across the CLI and clients. The [processing contract](playback-effects.md) describes exact semantics; source availability does not establish installed-App coherence or physical hardware qualification.
 
 | Area | Remaining work |
 | --- | --- |
 | Equalization | Q width gestures and compatible live transitions implemented; additional bundled recipes remain optional |
-| Crossfeed | Optional explicit delay only after separate phase/transient qualification |
-| Convolution | Compatible prepared IR transitions implemented; guided measurement/filter preparation remains future work |
+| Crossfeed | Delay and slope implemented; additional phase/transient and hardware qualification remains |
+| Convolution | Compatible prepared IR transitions and guided relative-magnitude PEQ import/capture implemented; multi-position and phase/IR correction remain future work |
 | DSP feedback | Driver callback/playback delay estimate implemented; physical/acoustic calibration remains separate |
-| Exact integer route | Shared 16/24/32-bit reader and authenticated integer transport implemented; shared exact player/native output pending; see [integer PCM route](integer-pcm-route.md). Physical output remains separate qualification. |
+| Exact integer route | Shared 16/24/32-bit reader, authenticated integer transport and exact player implemented, with an initial exclusive USB CoreAudio backend; see [integer PCM route](integer-pcm-route.md). Physical output remains separate qualification. |
 
 The following sections retain the design rationale and broader targets. Local-user preset ownership supersedes the initial account-private-storage proposal; a shared local library was selected explicitly.
 
 ## 1. Finish the shared playback contract first
 
-Aède already owns the filter mathematics in `aede-dsp` and progressive audio/device primitives in `aede-audio`. Sharing a dependency does not activate its optional operations. The CLI selects normalization and tone through its current PCM session; FlacCompagnon preview opens `MinimalPlayer` with volume/mute. The new `aede-audio::playback` profile/session contract now also owns Phémios’ reusable parsing, source attribution and final volume/filter queue. The CLI and FlacCompagnon use the same profile/session APIs. Source-only validation and immutable consumer pins are recorded in current-state documentation.
+Aède owns the filter mathematics in `aede-dsp` and progressive audio/device primitives in `aede-audio`. Sharing a dependency does not activate its optional operations. The `aede-audio::playback` profile/session contract owns reusable parsing, source attribution and final volume/filter sequencing. The CLI, Phémios and FlacCompagnon's profiled `MinimalPlayer` use these shared APIs; hosts supply catalogue/account evidence and lifecycle adapters. Source-only validation and immutable consumer pins are recorded in current-state documentation.
 
 | Responsibility | Target owner | Consumer responsibility |
 | --- | --- | --- |
 | Equalizer, crossfeed, convolution, peak detection/protection and response calculations | `aede-dsp` | Render returned values; do not implement filters or response curves again in JavaScript |
 | Versioned playback profile, output preparation, rate/tone/post-mix sequencing, latency/tail counters and discontinuity handling | `aede-audio` | One session adapter for local decoded input or remote PCM, device selection and transport events |
-| Catalogue evidence, normalization choice, account-private preset persistence and authorized source selections | `aede-core` | Supply selected identity/account; no copied catalogue or gain-selection rules |
+| Catalogue evidence, owner-private album corrections and authorized source selections | `aede-core` | Supply selected identity/account; no copied catalogue or gain-selection rules |
+| Shared local-user preset persistence and profile admission | `aede-presets` / `aede-audio` | Invoke the shared library and render canonical controls; no application-specific preset parser/store |
 | Authenticated profile/capability/preset delivery | `aede-server` | Existing connection and typed transport; no second effects-specific service |
 | Widgets, file picker, keyboard shortcuts and OS lifecycle | Each client | Present the common controls and errors; no DSP or preset parser per application |
 
@@ -99,7 +100,7 @@ This inventory describes implemented library/source capabilities, not a claim th
 
 | Capability | Implemented scope | Boundary / follow-up |
 | --- | --- | --- |
-| Shared execution | Typed versioned profile, source gain admission, continuous source processing and one post-mix protector | Native exact-player integration remains separate |
+| Shared execution | Typed versioned profile, source gain admission, continuous source processing and one post-mix protector | Original-integer playback shares a separate exact player and excludes modifying DSP |
 | Volume and transitions | Software volume/mute, controlled ramps, source mixing/crossfade, compatible 20 ms prepared EQ/FIR/crossfeed transitions | Source/clock/protection changes reopen; transitions add no duplicate final limiter |
 | Tone | Broad bass/treble controls | Parametric/graphic EQ supplies detailed correction |
 | Parametric EQ | 1–32 slots, eight by default; bell, low/high shelf, low/high pass and notch; linked or independent L/R | Frequency 10–96,000 Hz subject to clock/Nyquist admission, gain ±24 dB, Q 0.1–20 |
@@ -120,8 +121,8 @@ This inventory describes implemented library/source capabilities, not a claim th
 
 Priority order for further work:
 
-1. Complete exact native playback and digital-capture qualification. Add a repeatable objective quality/performance matrix: passband/stopband/phase, impulse position/tails, intersample limiting, clipping, quantization noise, CPU/memory, callback deadlines and bounded-load starvation. Publish measured cells and regressions instead of a market-ranking claim.
-2. Unify and expose final DSP quantization/dither consistently; qualify high-quality conversion, bypass identity and numerical/latency behavior at supported clocks. Add level-matched comparison controls and auditable diagnostics where they improve decisions.
+1. Qualify the implemented exact native playback route with digital captures. Add a repeatable objective quality/performance matrix: passband/stopband/phase, impulse position/tails, intersample limiting, clipping, quantization noise, CPU/memory, callback deadlines and bounded-load starvation. Publish measured cells and regressions instead of a market-ranking claim.
+2. Qualify the shared final DSP quantization/dither, high-quality conversion, bypass identity and numerical/latency behavior at supported clocks and physical destinations. Add level-matched comparison controls and auditable diagnostics where they improve decisions.
 3. Qualify the delivered source-channel routing/gain/polarity/delay/EQ/mono IR and native 7.1 routes on real devices. Add crossover/subwoofer management and any extended convolution matrix only after memory/CPU/latency budgets pass.
 4. Extend the delivered guided single-speaker magnitude import/capture and PEQ design to multi-position measurements or phase/IR correction only with explicit calibration, provenance and acoustic validation. Retain headroom, maximum boost and phase/latency constraints; prepared AutoEq does not claim personalized measurements.
 5. Consider dynamic EQ, compressor/multiband dynamics, additional limiter timing/character options and optional noise shaping only with a defined listening purpose and numerical/quality evidence. Spatial/headphone virtualization requires its own model/measurements. These are proposed capabilities, not current controls.
