@@ -1,7 +1,7 @@
 use super::*;
 use crate::{queue::pcm_queue, test_support::Wave};
 #[test]
-fn stereo_effects_on_an_eight_channel_device_match_a_stereo_device() {
+fn stereo_effects_on_wide_devices_match_a_stereo_device() {
     let input: Vec<_> = (0..64)
         .flat_map(|i| [0.1 * (i as f32 * 0.1).sin(), 0.05])
         .collect();
@@ -63,34 +63,33 @@ fn stereo_effects_on_an_eight_channel_device_match_a_stereo_device() {
         );
     }
     let stereo = render(2);
-    let wide = render(8);
-    assert_eq!(wide.len() / 8, stereo.len() / 2);
-    for (wide, stereo) in wide
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .zip(stereo.as_chunks::<2>().0)
-    {
-        assert_eq!(&wide[..2], stereo);
-        assert_eq!(&wide[2..], &[0.; 6]);
+    for channels in 3..=8 {
+        let wide = render(channels);
+        let channels = usize::from(channels);
+        assert_eq!(wide.len() / channels, stereo.len() / 2);
+        for (wide, stereo) in wide.chunks_exact(channels).zip(stereo.as_chunks::<2>().0) {
+            assert_eq!(&wide[..2], stereo);
+            assert!(wide[2..].iter().all(|&value| value == 0.));
+        }
     }
 }
 #[test]
 fn unprofiled_wide_preview_starts_at_the_requested_volume() {
-    for mask in [0x3_u32, 0x63f] {
+    for (mask, output_channels) in [(0x3_u32, 4), (0x3, 8), (0x63f, 8)] {
         let channels = mask.count_ones() as usize;
         let wave = Wave::with_layout(&vec![0.25; 64 * channels], mask);
         for volume in [0., 0.25, 1.] {
             let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
             let gain = Gain::default();
             gain.set_volume(volume);
-            let converter = Converter::new(&decoder, 48000, 8, gain.value()).unwrap();
-            let (producer, mut consumer) = pcm_queue(8, 256, false).unwrap();
+            let converter = Converter::new(&decoder, 48000, output_channels, gain.value()).unwrap();
+            let (producer, mut consumer) =
+                pcm_queue(usize::from(output_channels), 256, false).unwrap();
             produce_with_gain(decoder, converter, producer, 0., &Signals::default(), &gain)
                 .unwrap();
-            let mut output = [0.; 8];
+            let mut output = vec![0.; usize::from(output_channels)];
             consumer.render_mapped(&mut output, 0., |v| v);
-            let mut expected = [0.; 8];
+            let mut expected = vec![0.; usize::from(output_channels)];
             expected[..channels].fill(0.25 * volume);
             assert_eq!(
                 output, expected,

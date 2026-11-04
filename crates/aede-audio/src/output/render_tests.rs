@@ -430,28 +430,31 @@ fn dithered_preview_is_identical_across_callback_splits_and_pause_inserts_no_noi
 
 #[test]
 fn dithered_wide_output_keeps_unused_speakers_and_native_mute_exactly_silent() {
-    let (mut tx, mut rx) = pcm_queue::<f32>(8, 2, false).unwrap();
-    tx.write_samples(&[
-        0.125, -0.125, 0., 0., 0., 0., 0., 0., 0.125, -0.125, 0., 0., 0., 0., 0., 0.,
-    ])
-    .unwrap();
-    tx.close_input();
-    let signals = Signals::default();
-    signals.processed.store(true, Ordering::Release);
-    signals.paused.store(false, Ordering::Release);
-    let gain = Gain::default();
-    let mut q = OutputQuantizer::default();
-    let mut data = [0_i16; 8];
-    render(&mut data, &mut rx, &signals, &gain, &mut q);
-    assert!(data[0] > 0 && data[1] < 0);
-    assert_eq!(&data[2..], &[0; 6]);
-    assert_eq!(q.stats().quantized_samples, 2);
-    gain.set_muted(true);
-    let before = q.stats();
-    render(&mut data, &mut rx, &signals, &gain, &mut q);
-    assert_eq!(data, [0; 8]);
-    assert_eq!(q.stats(), before);
-    assert_eq!(signals.consumed.load(Ordering::Acquire), 2);
+    for channels in [4, 8] {
+        let (mut tx, mut rx) = pcm_queue::<f32>(channels, 2, false).unwrap();
+        let mut input = vec![0.; channels * 2];
+        for frame in input.chunks_exact_mut(channels) {
+            frame[..2].copy_from_slice(&[0.125, -0.125]);
+        }
+        tx.write_samples(&input).unwrap();
+        tx.close_input();
+        let signals = Signals::default();
+        signals.processed.store(true, Ordering::Release);
+        signals.paused.store(false, Ordering::Release);
+        let gain = Gain::default();
+        let mut q = OutputQuantizer::default();
+        let mut data = vec![0_i16; channels];
+        render(&mut data, &mut rx, &signals, &gain, &mut q);
+        assert!(data[0] > 0 && data[1] < 0);
+        assert!(data[2..].iter().all(|&value| value == 0));
+        assert_eq!(q.stats().quantized_samples, 2);
+        gain.set_muted(true);
+        let before = q.stats();
+        render(&mut data, &mut rx, &signals, &gain, &mut q);
+        assert!(data.iter().all(|&value| value == 0));
+        assert_eq!(q.stats(), before);
+        assert_eq!(signals.consumed.load(Ordering::Acquire), 2);
+    }
 }
 
 #[test]

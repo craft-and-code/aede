@@ -36,7 +36,8 @@ pub fn pcm_configuration(
     };
     choose_pcm_clock(default, preferred, required || requested.is_none())
 }
-/// Prefer original-width/7.1 PCM, with ordinary stereo/mono fallback and no synthesized surround.
+/// Prefer original-width/7.1 PCM, with stereo/mono fallback and no synthesized surround.
+/// Stereo may use the first pair of a wider interface; callers silence unused channels.
 /// Optional clocks may adapt to the device; explicit required clocks never fall back.
 pub fn pcm_configuration_for_source(
     device: &cpal::Device,
@@ -82,11 +83,43 @@ pub fn pcm_configuration_for_source(
     }
     pcm_configuration(device, requested, required).or_else(|error| {
         if source_channels <= 2 {
-            // Interfaces exposing only eight channels can still carry a front-only stereo source.
-            pcm_configuration_for_source(device, 8, requested, required).map_err(|_| error)
+            // A multi-output interface can carry stereo on its first pair without upmixing.
+            let default = device.default_output_config().map_err(|e| e.to_string())?;
+            let configs = device
+                .supported_output_configs()
+                .map_err(|e| e.to_string())?;
+            padded_stereo_configuration(default, configs, requested, required).ok_or(error)
         } else {
             Err(error)
         }
+    })
+}
+fn padded_stereo_configuration(
+    default: cpal::SupportedStreamConfig,
+    configs: impl IntoIterator<Item = cpal::SupportedStreamConfigRange>,
+    requested: Option<u32>,
+    required: bool,
+) -> Option<cpal::SupportedStreamConfig> {
+    let rate = requested.unwrap_or(default.sample_rate());
+    if !(8000..=384000).contains(&rate) {
+        return None;
+    }
+    let config = configs
+        .into_iter()
+        .filter(|c| (3..=8).contains(&c.channels()))
+        .filter_map(|c| c.try_with_sample_rate(rate))
+        .max_by_key(|c| {
+            (
+                std::cmp::Reverse(c.channels()),
+                c.sample_format() == default.sample_format(),
+                c.sample_format() == cpal::SampleFormat::F32,
+            )
+        });
+    config.or_else(|| {
+        (!required
+            && (3..=8).contains(&default.channels())
+            && (8000..=384000).contains(&default.sample_rate()))
+        .then_some(default)
     })
 }
 fn source_configuration(
