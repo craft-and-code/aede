@@ -11,7 +11,7 @@ fn admitted_personal_workers_keep_their_read_budget_after_caller_cancellation() 
         .unwrap();
     runtime.block_on(async {
         let state = crate::test_support::sample_state();
-        let capacity = state.inspection_slots.available_permits();
+        let capacity = state.playback_preparation_slots.available_permits();
         let permit = inspection::playback_read_slot(&state)
             .await
             .unwrap_or_else(|_| panic!("admit fixture read"));
@@ -24,11 +24,14 @@ fn admitted_personal_workers_keep_their_read_budget_after_caller_cancellation() 
         });
         ready.await.unwrap();
         drop(worker);
-        let retained = state.inspection_slots.available_permits();
+        let retained = state.playback_preparation_slots.available_permits();
         drop(release);
         tokio::task::spawn_blocking(|| ()).await.unwrap();
         assert_eq!(retained, capacity - 1);
-        assert_eq!(state.inspection_slots.available_permits(), capacity);
+        assert_eq!(
+            state.playback_preparation_slots.available_permits(),
+            capacity
+        );
     });
 }
 

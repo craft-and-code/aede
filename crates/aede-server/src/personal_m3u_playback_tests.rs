@@ -2,7 +2,7 @@ use super::*;
 use crate::accounts_test_support::{Fixture, http, login};
 
 #[tokio::test]
-async fn queued_playlist_play_waits_for_inspections_and_refuses_retired_owners() {
+async fn queued_playlist_play_waits_for_preparation_capacity_and_refuses_retired_owners() {
     for library_playlist in [true, false] {
         for revoke in [false, true] {
             let fixture = Fixture::new();
@@ -49,10 +49,10 @@ async fn queued_playlist_play_waits_for_inspections_and_refuses_retired_owners()
                 .body(axum::body::Body::empty())
                 .unwrap();
             request.extensions_mut().insert(principal);
-            let capacity = fixture.0.inspection_slots.available_permits();
+            let capacity = fixture.0.playback_preparation_slots.available_permits();
             let held = fixture
                 .0
-                .inspection_slots
+                .playback_preparation_slots
                 .clone()
                 .acquire_many_owned(capacity.try_into().unwrap())
                 .await
@@ -84,7 +84,10 @@ async fn queued_playlist_play_waits_for_inspections_and_refuses_retired_owners()
             } else {
                 assert_eq!(result.unwrap().0["items"].as_array().unwrap().len(), 1);
             }
-            assert_eq!(fixture.0.inspection_slots.available_permits(), capacity);
+            assert_eq!(
+                fixture.0.playback_preparation_slots.available_permits(),
+                capacity
+            );
         }
     }
 }

@@ -36,7 +36,8 @@ pub(super) async fn rename(
     owner.require_mutation()?;
     let query = parsed_query(input)?;
     query.validate()?;
-    let edit: Edit = json_body(request).await?;
+    let edit: Edit =
+        json_body_with_limit(request, aede_core::collections::MAX_DEFINITION_BYTES).await?;
     if let Edit::Rename(rename) = &edit {
         validate_collection_name(&rename.name)?;
     }

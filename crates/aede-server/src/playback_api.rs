@@ -70,10 +70,8 @@ async fn playback(
     // Playback creates private listening history, so the explicit read-only
     // role must be refused before the protocol is upgraded.
     auth::require_mutation(&principal)?;
-    let permit = state
-        .playback_slots
-        .clone()
-        .try_acquire_owned()
+    let permit = inspection::playback_slot(&state, state.playback_slots.clone())
+        .await
         .map_err(|_| {
             error(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -81,6 +79,23 @@ async fn playback(
                 "too many active playback streams; retry shortly",
             )
         })?;
+    // A replaced queue may wait for the preceding socket to retire. Credentials
+    // can change during that wait; no upgrade may adopt the stale login.
+    let accounts = auth::current_accounts(&state).await?.ok_or_else(|| {
+        error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "the session is no longer available",
+        )
+    })?;
+    let live = auth::principal(
+        &state,
+        &accounts,
+        auth::session_token(&principal),
+        false,
+        Instant::now(),
+    )?;
+    auth::require_mutation(&live)?;
     let shutdown = state.shutdown.subscribe();
     Ok(ws
         .max_message_size(aede_audio::playback::MAX_PROFILE_BYTES + MAX_CONTROL_MESSAGE_BYTES)
@@ -676,6 +691,14 @@ impl StreamFailure {
     const STATE_CONFLICT: Self = Self {
         code: "state_conflict",
         message: "another playback session owns this saved profile",
+    };
+    const ALBUM_PROFILE_BUSY: Self = Self {
+        code: "album_profile_busy",
+        message: "album DSP profiles remained busy; retry shortly",
+    };
+    const ALBUM_PROFILE_UNAVAILABLE: Self = Self {
+        code: "album_profile_unavailable",
+        message: "album DSP profiles could not be read; retain the private store and check server logs",
     };
     const INVALID_ACK: Self = Self {
         code: "invalid_ack",
@@ -1908,7 +1931,18 @@ fn lock_for_history(data_dir: &Path) -> Result<StoreLock, ApiError> {
     // A catalog watcher may briefly own the shared store lock immediately
     // after the stream ends. Keep the once-per-socket history record pending
     // for a short, bounded interval instead of silently losing a valid listen.
-    let deadline = Instant::now() + HISTORY_WRITE_TIMEOUT;
+    lock_for_playback(data_dir, HISTORY_WRITE_TIMEOUT).map_err(|failure| {
+        history_error(if failure.kind() == ErrorKind::WouldBlock {
+            StreamFailure::HISTORY_BUSY.message
+        } else {
+            StreamFailure::HISTORY_WRITE.message
+        })
+    })
+}
+
+/// A short personal-store writer must not immediately refuse playback preparation.
+pub(super) fn lock_for_playback(data_dir: &Path, wait: Duration) -> std::io::Result<StoreLock> {
+    let deadline = Instant::now() + wait;
     loop {
         match StoreLock::try_acquire(data_dir) {
             Ok(lock) => return Ok(lock),
@@ -1917,13 +1951,7 @@ fn lock_for_history(data_dir: &Path) -> Result<StoreLock, ApiError> {
             {
                 std::thread::sleep(Duration::from_millis(25));
             }
-            Err(failure) => {
-                return Err(history_error(if failure.kind() == ErrorKind::WouldBlock {
-                    StreamFailure::HISTORY_BUSY.message
-                } else {
-                    StreamFailure::HISTORY_WRITE.message
-                }));
-            }
+            Err(failure) => return Err(failure),
         }
     }
 }

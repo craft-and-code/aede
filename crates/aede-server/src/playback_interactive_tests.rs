@@ -172,6 +172,80 @@ fn private_data(fixture: &Fixture) -> UserData {
         .unwrap_or_default()
 }
 
+#[test]
+fn repeated_dsp_starts_and_stops_do_not_compete_with_background_inspections() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 24_000).await;
+        let album = {
+            let catalog = fixture.0.catalog.read().await;
+            EntityRef::of(catalog.as_ref().unwrap(), EntityKind::Release, 0)
+                .unwrap()
+                .to_token()
+        };
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        // Exercise the HTTPS router's admission, also used by the desktop
+        // loopback engine. TLS wrapping does not change these route policies.
+        let app = crate::routing::remote_router(
+            fixture.0.clone(),
+            crate::security::RemoteAuthority::parse(&address.to_string()).unwrap(),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let token = login(address, "alice");
+        let routed = fixture.0.remote_request_slots.try_acquire_many(2).unwrap();
+        // Complete-track waveforms and ordinary catalogue reads can retain
+        // these workers for much longer than the playback preparation deadline.
+        let background = fixture.0.inspection_slots.try_acquire_many(2).unwrap();
+        for visit in 0..12 {
+            let (status, selection, _) = http(
+                address,
+                "GET",
+                &format!(
+                    "/api/me/v1/presentation/playback?ref={}",
+                    crate::test_support::encoded(&album)
+                ),
+                Some(&token),
+                "",
+            );
+            assert_eq!(status, 200, "visit {visit}: {selection}");
+            assert_eq!(selection["items"][0]["reference"], installed.reference);
+            let mut socket = upgraded_socket(address, &token);
+            send(
+                &mut socket,
+                serde_json::json!({
+                    "type":"start", "track":installed.reference,
+                    "interactive":true, "normalize":"off", "client_dsp":true,
+                    "album_dsp":"client",
+                }),
+            );
+            assert_eq!(next_text(&mut socket, "queue")["epoch"], 0);
+            assert_eq!(next_text(&mut socket, "format")["sample_rate"], 8000);
+            assert!(first_audio(&mut socket, 0) >= 80);
+            let records = stopped(&mut socket, 0, 80);
+            assert_eq!(records.len(), 1, "visit {visit}");
+            assert_eq!(records[0]["ms_played"], 10);
+            assert_eq!(records[0]["completed"], false);
+            drop(socket);
+            tokio::time::timeout(Duration::from_secs(1), async {
+                while fixture.0.playback_slots.available_permits() != MAX_PLAYBACKS {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("a stopped visit must release its playback slot");
+        }
+        assert_eq!(private_data(&fixture).plays.len(), 12);
+        assert_eq!(fixture.0.inspection_slots.available_permits(), 0);
+        assert_eq!(fixture.0.remote_request_slots.available_permits(), 0);
+        drop(routed);
+        drop(background);
+        server.abort();
+    });
+}
+
 fn owner(fixture: &Fixture, name: &str) -> String {
     fixture.accounts().find(name).unwrap().id.clone()
 }

@@ -8,7 +8,7 @@ impl Drop for Music {
 }
 
 #[tokio::test]
-async fn queued_folder_play_waits_for_inspections_and_refuses_retired_owners() {
+async fn queued_folder_play_waits_for_preparation_capacity_and_refuses_retired_owners() {
     for revoke in [false, true] {
         let fixture = Fixture::new();
         let music = Music(fixture.0.data_dir.with_extension("music"));
@@ -37,10 +37,10 @@ async fn queued_folder_play_waits_for_inspections_and_refuses_retired_owners() {
             .body(axum::body::Body::from(json!({"ids":[root]}).to_string()))
             .unwrap();
         request.extensions_mut().insert(principal);
-        let capacity = fixture.0.inspection_slots.available_permits();
+        let capacity = fixture.0.playback_preparation_slots.available_permits();
         let held = fixture
             .0
-            .inspection_slots
+            .playback_preparation_slots
             .clone()
             .acquire_many_owned(capacity.try_into().unwrap())
             .await
@@ -66,7 +66,10 @@ async fn queued_folder_play_waits_for_inspections_and_refuses_retired_owners() {
         } else {
             assert!(!result.unwrap().0["items"].as_array().unwrap().is_empty());
         }
-        assert_eq!(fixture.0.inspection_slots.available_permits(), capacity);
+        assert_eq!(
+            fixture.0.playback_preparation_slots.available_permits(),
+            capacity
+        );
     }
 }
 

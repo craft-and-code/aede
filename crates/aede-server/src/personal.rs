@@ -409,29 +409,37 @@ pub(super) fn no_query(request: &Request) -> Result<(), ApiError> {
 }
 
 pub(super) async fn body(request: Request) -> Result<axum::body::Bytes, ApiError> {
-    tokio::time::timeout(
-        Duration::from_secs(1),
-        to_bytes(request.into_body(), MAX_BODY),
-    )
-    .await
-    .map_err(|_| {
-        error(
-            StatusCode::REQUEST_TIMEOUT,
-            "request_timeout",
-            "request body did not finish",
-        )
-    })?
-    .map_err(|_| {
-        error(
-            StatusCode::BAD_REQUEST,
-            "invalid_body",
-            "request body is malformed or too large",
-        )
-    })
+    body_with_limit(request, MAX_BODY).await
+}
+
+async fn body_with_limit(request: Request, limit: usize) -> Result<axum::body::Bytes, ApiError> {
+    tokio::time::timeout(Duration::from_secs(1), to_bytes(request.into_body(), limit))
+        .await
+        .map_err(|_| {
+            error(
+                StatusCode::REQUEST_TIMEOUT,
+                "request_timeout",
+                "request body did not finish",
+            )
+        })?
+        .map_err(|_| {
+            error(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                "request body is malformed or too large",
+            )
+        })
 }
 
 pub(super) async fn json_body<T: DeserializeOwned>(request: Request) -> Result<T, ApiError> {
-    let bytes = body(request).await?;
+    json_body_with_limit(request, MAX_BODY).await
+}
+
+async fn json_body_with_limit<T: DeserializeOwned>(
+    request: Request,
+    limit: usize,
+) -> Result<T, ApiError> {
+    let bytes = body_with_limit(request, limit).await?;
     if bytes
         .iter()
         .copied()
@@ -519,6 +527,13 @@ fn locked_personal_full(data_dir: &Path) -> Result<(StoreLock, Catalog, UserData
             )
         }
     })?;
+    load_locked_personal(data_dir, guard)
+}
+
+fn load_locked_personal(
+    data_dir: &Path,
+    guard: StoreLock,
+) -> Result<(StoreLock, Catalog, UserData), ApiError> {
     let catalog = store::load(&store::catalog_path(data_dir))
         .map_err(|failure| {
             eprintln!("API personal catalog read failed: {failure}");
@@ -537,6 +552,25 @@ pub(super) fn locked_personal(
     state: &ApiState,
 ) -> Result<(StoreLock, Catalog, UserData), ApiError> {
     let (guard, catalog, data) = locked_personal_full(&state.data_dir)?;
+    let visible = crate::parental::view_owned(state, catalog)?;
+    Ok((guard, visible, data))
+}
+
+fn locked_playback_personal(state: &ApiState) -> Result<(StoreLock, Catalog, UserData), ApiError> {
+    let guard = playback_api::lock_for_playback(&state.data_dir, Duration::from_secs(2)).map_err(
+        |failure| {
+            if failure.kind() == std::io::ErrorKind::WouldBlock {
+                personal_busy()
+            } else {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "store_error",
+                    "Aède data could not be locked for playback",
+                )
+            }
+        },
+    )?;
+    let (guard, catalog, data) = load_locked_personal(&state.data_dir, guard)?;
     let visible = crate::parental::view_owned(state, catalog)?;
     Ok((guard, visible, data))
 }

@@ -16,25 +16,37 @@ pub(super) async fn sources(
     let permit = inspection::playback_read_slot(state)
         .await
         .map_err(|failure| match failure {
-            inspection::PlaybackReadFailure::Busy => StreamFailure::STATE_FAILED,
+            inspection::PlaybackReadFailure::Busy => StreamFailure::ALBUM_PROFILE_BUSY,
             inspection::PlaybackReadFailure::Shutdown => StreamFailure::SERVER_SHUTDOWN,
         })?;
     let state = state.clone();
     let principal = principal.clone();
     let bindings = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let _guard = aede_core::store_lock::StoreLock::try_acquire(&state.data_dir)
-            .map_err(|_| StreamFailure::STATE_FAILED)?;
-        auth::recheck(&state, &principal).map_err(|_| StreamFailure::STATE_FAILED)?;
+        let _guard = lock_for_playback(&state.data_dir, AUTH_CHECK_TIMEOUT).map_err(|failure| {
+            if failure.kind() == ErrorKind::WouldBlock {
+                StreamFailure::ALBUM_PROFILE_BUSY
+            } else {
+                eprintln!("API album DSP profile lock failed: {failure}");
+                StreamFailure::ALBUM_PROFILE_UNAVAILABLE
+            }
+        })?;
+        if state.shutdown.subscribe().try_recv().is_ok() {
+            return Err(StreamFailure::SERVER_SHUTDOWN);
+        }
+        auth::recheck(&state, &principal).map_err(|_| StreamFailure::AUTHENTICATION_EXPIRED)?;
         let data = user::load(&user::user_path(&state.data_dir))
-            .map_err(|_| StreamFailure::STATE_FAILED)?
+            .map_err(|failure| {
+                eprintln!("API album DSP profile read failed: {failure}");
+                StreamFailure::ALBUM_PROFILE_UNAVAILABLE
+            })?
             .unwrap_or_default();
         let bindings = user::AlbumDspBindings::new(&data, &principal.owner);
-        auth::recheck(&state, &principal).map_err(|_| StreamFailure::STATE_FAILED)?;
+        auth::recheck(&state, &principal).map_err(|_| StreamFailure::AUTHENTICATION_EXPIRED)?;
         Ok::<_, StreamFailure>(bindings)
     })
     .await
-    .map_err(|_| StreamFailure::STATE_FAILED)??;
+    .map_err(|_| StreamFailure::ALBUM_PROFILE_UNAVAILABLE)??;
     for source in &mut sources {
         source.album_dsp = bindings.for_album(source.album.as_ref());
     }

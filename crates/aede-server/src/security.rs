@@ -179,14 +179,60 @@ pub(super) async fn enforce_origin(
     }
 }
 
-/// A remote request can drive synchronous catalog traversal. Limit it before
-/// routing, then run the route on one of the bounded blocking workers so it
-/// cannot occupy every Tokio worker or retain an unbounded async queue.
+/// These handlers already dispatch expensive work through reserved playback
+/// admission. Putting them behind ordinary HTTP work would let waveforms and
+/// navigation refuse Play before it reaches that admission, including on the
+/// desktop's loopback HTTPS engine. Keep this list limited to bounded handlers.
+fn independently_bounded_playback(request: &Request) -> bool {
+    let path = request.uri().path();
+    if request.method() == axum::http::Method::POST {
+        return path == "/api/me/v1/folders/playback";
+    }
+    if request.method() != axum::http::Method::GET {
+        return false;
+    }
+    match path {
+        "/api/me/v1/playback"
+        | "/api/me/v1/presentation/playback"
+        | "/api/v1/presentation/playback" => true,
+        "/api/v1/track" => {
+            let mut values = request
+                .headers()
+                .get_all("x-aede-playback-preparation")
+                .iter();
+            values.next().is_some_and(|value| value == "1") && values.next().is_none()
+        }
+        _ => ["/api/me/v1/m3u/", "/api/me/v1/m3u-files/"]
+            .iter()
+            .any(|prefix| {
+                path.strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_suffix("/playback"))
+                    .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+            }),
+    }
+}
+
+fn request_timeout() -> Response {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "request_timeout",
+        "the remote request did not finish in time",
+    )
+    .into_response()
+}
+
+/// Ordinary remote traversal uses bounded blocking workers. Playback handlers
+/// retain their own worker admission and the same HTTP response deadline.
 pub(super) async fn enforce_remote_request_budget(
     State(state): State<ApiState>,
     request: Request,
     next: Next,
 ) -> Response {
+    if independently_bounded_playback(&request) {
+        return tokio::time::timeout(Duration::from_secs(15), next.run(request))
+            .await
+            .unwrap_or_else(|_| request_timeout());
+    }
     let permit = match state.remote_request_slots.clone().try_acquire_owned() {
         Ok(permit) => permit,
         Err(_) => {
@@ -214,12 +260,7 @@ pub(super) async fn enforce_remote_request_budget(
             "the remote request could not be completed",
         )
         .into_response(),
-        Err(_) => error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "request_timeout",
-            "the remote request did not finish in time",
-        )
-        .into_response(),
+        Err(_) => request_timeout(),
     }
 }
 

@@ -105,10 +105,19 @@ pub(super) enum PlaybackReadFailure {
     Shutdown,
 }
 
-/// Explicit playback preparation queues behind short navigation bursts.
-/// Keep the acquired permit in its worker, including after client cancellation.
+/// Waveform decoding and navigation may occupy inspections for seconds. Keep
+/// explicit playback reads bounded independently so they cannot starve startup.
+/// The actual worker retains admission even after client cancellation.
 pub(super) async fn playback_read_slot(
     state: &ApiState,
+) -> Result<tokio::sync::OwnedSemaphorePermit, PlaybackReadFailure> {
+    playback_slot(state, state.playback_preparation_slots.clone()).await
+}
+
+/// Share bounded FIFO admission between playback preparation and socket replacement.
+pub(super) async fn playback_slot(
+    state: &ApiState,
+    slots: Arc<tokio::sync::Semaphore>,
 ) -> Result<tokio::sync::OwnedSemaphorePermit, PlaybackReadFailure> {
     let mut shutdown = state.shutdown.subscribe();
     tokio::select! {
@@ -116,7 +125,7 @@ pub(super) async fn playback_read_slot(
         _ = shutdown.recv() => Err(PlaybackReadFailure::Shutdown),
         permit = tokio::time::timeout(
             Duration::from_secs(2),
-            state.inspection_slots.clone().acquire_owned(),
+            slots.acquire_owned(),
         ) => permit.map_err(|_| PlaybackReadFailure::Busy)?
             .map_err(|_| PlaybackReadFailure::Busy),
     }

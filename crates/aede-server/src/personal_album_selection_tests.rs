@@ -1,7 +1,124 @@
 use super::*;
 
 #[tokio::test]
-async fn playback_selection_waits_for_short_inspection_bursts_and_cancels_its_waiter() {
+async fn a_playback_selection_waiting_for_the_store_rechecks_its_owner_shutdown_and_deadline() {
+    for ending in ["revoked", "shutdown", "busy", "corrupt"] {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let mut accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let reference = {
+            let catalog = fixture.0.catalog.read().await;
+            EntityRef::of(catalog.as_ref().unwrap(), EntityKind::Release, 0)
+                .unwrap()
+                .to_token()
+        };
+        let held = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+        let mut request = Request::builder()
+            .uri("/api/me/v1/presentation/playback")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        request.extensions_mut().insert(principal);
+        let mut pending = Box::pin(read(
+            State(fixture.0.clone()),
+            Ok(Query(SelectionQuery {
+                reference,
+                explicit: None,
+                disc: None,
+            })),
+            request,
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut pending)
+                .await
+                .is_err()
+        );
+        let path = user::user_path(&fixture.0.data_dir);
+        let result = if ending == "busy" {
+            let result = tokio::time::timeout(Duration::from_secs(3), pending)
+                .await
+                .unwrap();
+            drop(held);
+            result
+        } else {
+            match ending {
+                "revoked" => {
+                    accounts.revoke("alice", 20).unwrap();
+                    aede_core::accounts::save(
+                        &accounts,
+                        &aede_core::accounts::accounts_path(&fixture.0.data_dir),
+                    )
+                    .unwrap();
+                }
+                "shutdown" => {
+                    fixture.0.shutdown.send(()).unwrap();
+                }
+                "corrupt" => {
+                    std::fs::write(&path, b"retained malformed data").unwrap();
+                }
+                _ => unreachable!(),
+            }
+            drop(held);
+            pending.await
+        };
+        let failure = result.unwrap_err();
+        assert_eq!(
+            failure.code,
+            match ending {
+                "revoked" => "unauthorized",
+                "corrupt" => "user_unavailable",
+                _ => "personal_busy",
+            }
+        );
+        if ending == "corrupt" {
+            assert_eq!(std::fs::read(path).unwrap(), b"retained malformed data");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_play_waits_for_a_short_store_writer_before_resolving_its_selection() {
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let accounts = fixture.accounts();
+    let (principal, _) =
+        auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+    let reference = {
+        let catalog = fixture.0.catalog.read().await;
+        EntityRef::of(catalog.as_ref().unwrap(), EntityKind::Release, 0)
+            .unwrap()
+            .to_token()
+    };
+    let held = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+    let mut request = Request::builder()
+        .uri("/api/me/v1/presentation/playback")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    request.extensions_mut().insert(principal);
+    let mut pending = Box::pin(read(
+        State(fixture.0.clone()),
+        Ok(Query(SelectionQuery {
+            reference,
+            explicit: None,
+            disc: None,
+        })),
+        request,
+    ));
+    let early = tokio::time::timeout(Duration::from_millis(50), &mut pending).await;
+    let waited = early.is_err();
+    drop(held);
+    let result = match early {
+        Ok(result) => result,
+        Err(_) => pending.await,
+    };
+    assert!(
+        waited,
+        "an explicit Play must not immediately refuse a short writer"
+    );
+    assert!(!result.unwrap().0["items"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn playback_selection_waits_for_short_preparation_bursts_and_cancels_its_waiter() {
     let fixture = crate::accounts_test_support::Fixture::new();
     let accounts = fixture.accounts();
     let (principal, _) =
@@ -12,10 +129,10 @@ async fn playback_selection_waits_for_short_inspection_bursts_and_cancels_its_wa
             .unwrap()
             .to_token()
     };
-    let capacity = fixture.0.inspection_slots.available_permits();
+    let capacity = fixture.0.playback_preparation_slots.available_permits();
     let held = fixture
         .0
-        .inspection_slots
+        .playback_preparation_slots
         .clone()
         .acquire_many_owned(capacity.try_into().unwrap())
         .await
@@ -31,6 +148,7 @@ async fn playback_selection_waits_for_short_inspection_bursts_and_cancels_its_wa
             Ok(Query(SelectionQuery {
                 reference: album.clone(),
                 explicit: None,
+                disc: None,
             })),
             request,
         )
@@ -51,7 +169,10 @@ async fn playback_selection_waits_for_short_inspection_bursts_and_cancels_its_wa
     drop(held);
     let Json(result) = next.await.unwrap();
     assert!(!result["items"].as_array().unwrap().is_empty());
-    assert_eq!(fixture.0.inspection_slots.available_permits(), capacity);
+    assert_eq!(
+        fixture.0.playback_preparation_slots.available_permits(),
+        capacity
+    );
 }
 
 #[tokio::test]
@@ -67,10 +188,10 @@ async fn queued_playback_selection_respects_revocation_shutdown_and_its_deadline
                 .unwrap()
                 .to_token()
         };
-        let capacity = fixture.0.inspection_slots.available_permits();
+        let capacity = fixture.0.playback_preparation_slots.available_permits();
         let held = fixture
             .0
-            .inspection_slots
+            .playback_preparation_slots
             .clone()
             .acquire_many_owned(capacity.try_into().unwrap())
             .await
@@ -85,6 +206,7 @@ async fn queued_playback_selection_respects_revocation_shutdown_and_its_deadline
             Ok(Query(SelectionQuery {
                 reference: album,
                 explicit: None,
+                disc: None,
             })),
             request,
         ));
@@ -144,6 +266,7 @@ fn personal_album_expansion_keeps_positions_and_explicit_play_without_changing_p
     let mut query = SelectionQuery {
         reference: album.clone(),
         explicit: None,
+        disc: None,
     };
     let public = crate::presentation::playback_rows(&catalog, &album).unwrap();
     assert_eq!(
@@ -302,4 +425,59 @@ async fn omissions_are_private_role_checked_and_do_not_rewrite_existing_playlist
     .await
     .unwrap();
     server.abort();
+}
+
+#[test]
+fn selected_disc_keeps_album_positions_omissions_and_explicit_track_admission() {
+    let state = crate::test_support::sample_state();
+    let mut catalog = state.catalog.blocking_read().clone().unwrap();
+    let mut file = catalog.files[0].clone();
+    file.id = 1;
+    file.path = "/music/album/02.flac".into();
+    catalog.files.push(file);
+    let mut track = catalog.tracks[0].clone();
+    track.id = 1;
+    track.file_id = 1;
+    track.title = "Second disc".into();
+    catalog.tracks.push(track);
+    catalog.releases[0].track_ids.push(1);
+    let ids = catalog.releases[0].track_ids.clone();
+    assert!(ids.len() >= 2);
+    for track in &mut catalog.tracks {
+        if ids.contains(&track.id) {
+            track.disc_no = Some(if track.id == ids[0] { 1 } else { 2 });
+        }
+    }
+    let album = EntityRef::of(&catalog, EntityKind::Release, 0)
+        .unwrap()
+        .to_token();
+    let first = EntityRef::of(&catalog, EntityKind::Track, ids[0])
+        .unwrap()
+        .to_token();
+    let second = EntityRef::of(&catalog, EntityKind::Track, ids[1]).unwrap();
+    let mut data = UserData::default();
+    data.entry("alice", &second, 1).album_hidden = true;
+    let mut query = SelectionQuery {
+        reference: album.clone(),
+        explicit: None,
+        disc: Some(2),
+    };
+    let all = crate::presentation::playback_rows(&catalog, &album).unwrap();
+    let selected = rows(&catalog, &data, "alice", &query).unwrap();
+    assert!(
+        selected
+            .iter()
+            .all(|row| row["reference"] != first && row["reference"] != second.to_token())
+    );
+    assert_eq!(rows(&catalog, &data, "bob", &query).unwrap(), all[1..]);
+    query.explicit = Some(second.to_token());
+    assert_eq!(rows(&catalog, &data, "alice", &query).unwrap(), all[1..]);
+    query.explicit = Some(first.clone());
+    assert!(rows(&catalog, &data, "alice", &query).is_err());
+    query.explicit = None;
+    query.disc = Some(999);
+    assert!(rows(&catalog, &data, "alice", &query).is_err());
+    query.reference = first;
+    query.disc = Some(1);
+    assert!(rows(&catalog, &data, "alice", &query).is_err());
 }

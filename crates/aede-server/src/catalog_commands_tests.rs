@@ -44,7 +44,7 @@ async fn playback_clock_preparation_rejects_ambiguous_headers_and_non_track_sele
 }
 
 #[tokio::test]
-async fn playback_clock_metadata_waits_for_inspections_without_changing_detail() {
+async fn playback_clock_metadata_reserves_bounded_capacity_without_changing_detail() {
     use tower::ServiceExt;
     let state = sample_state();
     let wanted = {
@@ -73,6 +73,13 @@ async fn playback_clock_metadata_waits_for_inspections_without_changing_detail()
         app.clone().oneshot(request(false)).await.unwrap().status(),
         StatusCode::TOO_MANY_REQUESTS
     );
+    let preparation_capacity = state.playback_preparation_slots.available_permits();
+    let preparations = state
+        .playback_preparation_slots
+        .clone()
+        .acquire_many_owned(preparation_capacity.try_into().unwrap())
+        .await
+        .unwrap();
     let mut pending = Box::pin(app.clone().oneshot(request(true)));
     std::future::poll_fn(|cx| {
         assert!(
@@ -82,7 +89,7 @@ async fn playback_clock_metadata_waits_for_inspections_without_changing_detail()
         std::task::Poll::Ready(())
     })
     .await;
-    drop(held);
+    drop(preparations);
     let response = pending.await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let prepared: serde_json::Value = serde_json::from_slice(
@@ -91,6 +98,12 @@ async fn playback_clock_metadata_waits_for_inspections_without_changing_detail()
             .unwrap(),
     )
     .unwrap();
+    assert_eq!(state.inspection_slots.available_permits(), 0);
+    assert_eq!(
+        state.playback_preparation_slots.available_permits(),
+        preparation_capacity
+    );
+    drop(held);
     let response = app.oneshot(request(false)).await.unwrap();
     let ordinary: serde_json::Value = serde_json::from_slice(
         &axum::body::to_bytes(response.into_body(), 100_000)

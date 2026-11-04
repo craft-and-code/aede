@@ -1363,3 +1363,48 @@ fn explicit_source_channel_start_uses_the_sdk_codec_and_refuses_original_or_lega
     value["pre_downmix"]["matrix"][0] = serde_json::json!([1]);
     assert!(Start::parse(&value.to_string()).is_err());
 }
+
+#[tokio::test]
+async fn replacement_handshake_waits_for_retiring_audio_without_bypassing_its_budget() {
+    let fixture = Fixture::new();
+    let capacity = fixture.0.playback_slots.available_permits();
+    let held = fixture
+        .0
+        .playback_slots
+        .clone()
+        .acquire_many_owned(capacity as u32)
+        .await
+        .unwrap();
+    let mut cancelled = Box::pin(inspection::playback_slot(
+        &fixture.0,
+        fixture.0.playback_slots.clone(),
+    ));
+    std::future::poll_fn(|cx| {
+        assert!(cancelled.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(cancelled);
+    let mut pending = Box::pin(inspection::playback_slot(
+        &fixture.0,
+        fixture.0.playback_slots.clone(),
+    ));
+    std::future::poll_fn(|cx| {
+        assert!(pending.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(held);
+    let permit = pending
+        .await
+        .unwrap_or_else(|_| panic!("retirement must admit the replacement"));
+    assert_eq!(fixture.0.playback_slots.available_permits(), capacity - 1);
+    drop(permit);
+    let _shutdown = fixture.0.shutdown.subscribe();
+    fixture.0.shutdown.send(()).unwrap();
+    assert!(matches!(
+        inspection::playback_slot(&fixture.0, fixture.0.playback_slots.clone()).await,
+        Err(inspection::PlaybackReadFailure::Shutdown)
+    ));
+    assert_eq!(fixture.0.playback_slots.available_permits(), capacity);
+}

@@ -20,6 +20,7 @@ pub(super) fn routes() -> Router<ApiState> {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Parameters {
+    pub(super) artwork: Option<bool>,
     offset: Option<String>,
     limit: Option<String>,
     q: Option<String>,
@@ -103,6 +104,8 @@ struct Summary {
     filename: String,
     path: String,
     track_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artwork: Option<super::artwork::Artwork>,
 }
 impl From<library_files::File> for Summary {
     fn from(file: library_files::File) -> Self {
@@ -112,6 +115,7 @@ impl From<library_files::File> for Summary {
             filename: file.filename,
             path: file.path,
             track_count: None,
+            artwork: None,
         }
     }
 }
@@ -124,6 +128,31 @@ struct Listing {
     page: Page<Summary>,
     unavailable_roots: usize,
     unreadable_directories: usize,
+    issues: Vec<Issue>,
+}
+
+#[derive(Serialize)]
+struct Issue {
+    path: Option<String>,
+    kind: &'static str,
+    reason: &'static str,
+}
+impl From<library_files::Issue> for Issue {
+    fn from(issue: library_files::Issue) -> Self {
+        Self {
+            path: issue.path,
+            kind: if issue.root_unavailable {
+                "root_unavailable"
+            } else {
+                "path_unreadable"
+            },
+            reason: if issue.permission_denied {
+                "permission_denied"
+            } else {
+                "unavailable"
+            },
+        }
+    }
 }
 
 pub(super) fn failure(reason: library_files::Error) -> ApiError {
@@ -182,7 +211,11 @@ async fn list(
     empty_body(&body(request).await?)?;
     let query = parsed_query(input)?;
     let reference = query.reference.clone();
+    let include_artwork = query.artwork.unwrap_or(false);
     let (offset, limit, q) = parameters(query)?;
+    if include_artwork && limit > 50 {
+        return Err(invalid_query("artwork pages are limited to 50 M3U files"));
+    }
     let bytes = spawn_personal(state.inspection_slots.clone(), move || {
         let scope = Scope::capture(&state)?;
         let (roots, target) = match reference.as_deref() {
@@ -199,17 +232,35 @@ async fn list(
                     .is_none_or(|q| text::normalize(&file.path).contains(q))
         });
         let total = files.len();
-        let items = files
+        let mut items: Vec<Summary> = files
             .into_iter()
             .skip(offset)
             .take(limit)
             .map(Summary::from)
             .collect();
+        if include_artwork && !items.is_empty() {
+            let ids = items.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+            // Unknown or refused inspection means no artwork proof, never a guessed album.
+            if let Ok(documents) = library_files::read_batch(&roots, &scope.excluded, &ids) {
+                let catalog = state.catalog.blocking_read();
+                let catalog = catalog.as_ref().ok_or_else(unavailable)?;
+                let index = aede_core::playlist::selection::Index::new(catalog);
+                for (row, document) in items.iter_mut().zip(documents) {
+                    if let Ok(document) = document
+                        && let Some(parent) = Path::new(&document.file.path).parent()
+                        && let Ok(tracks) = index.resolve(&document.content, parent)
+                    {
+                        row.artwork = super::artwork::for_tracks(catalog, &tracks);
+                    }
+                }
+            }
+        }
         let answer = Listing {
             reference: reference.clone(),
             page: Page::new(items, total, offset, limit, scope.scanned_at),
             unavailable_roots: discovery.unavailable_roots,
             unreadable_directories: discovery.unreadable_directories,
+            issues: discovery.issues.into_iter().map(Issue::from).collect(),
         };
         let bytes = response::serialize(&answer)?;
         if let Some(reference) = reference.as_deref()

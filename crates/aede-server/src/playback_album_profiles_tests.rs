@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn admitted_playback_waits_for_album_profile_inspections_instead_of_refusing_a_burst() {
+fn admitted_playback_waits_for_album_profile_preparation_capacity_instead_of_refusing_a_burst() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)
         .enable_all()
@@ -20,12 +20,12 @@ fn admitted_playback_waits_for_album_profile_inspections_instead_of_refusing_a_b
             .clone()
             .try_acquire_owned()
             .unwrap();
-        let inspection_capacity = fixture.0.inspection_slots.available_permits();
-        let inspections = fixture
+        let preparation_capacity = fixture.0.playback_preparation_slots.available_permits();
+        let preparations = fixture
             .0
-            .inspection_slots
+            .playback_preparation_slots
             .clone()
-            .acquire_many_owned(inspection_capacity.try_into().unwrap())
+            .acquire_many_owned(preparation_capacity.try_into().unwrap())
             .await
             .unwrap();
         let start = Start::parse(
@@ -49,20 +49,20 @@ fn admitted_playback_waits_for_album_profile_inspections_instead_of_refusing_a_b
         std::future::poll_fn(|cx| {
             assert!(
                 pending.as_mut().poll(cx).is_pending(),
-                "profile loading must wait for inspection admission"
+                "profile loading must wait for preparation admission"
             );
             std::task::Poll::Ready(())
         })
         .await;
-        drop(inspections);
+        drop(preparations);
         let (sources, _) = pending
             .await
             .unwrap_or_else(|failure| panic!("admitted playback failed: {}", failure.code));
         assert_eq!(sources.len(), 1);
         assert!(sources[0].album_dsp.is_none());
         assert_eq!(
-            fixture.0.inspection_slots.available_permits(),
-            inspection_capacity
+            fixture.0.playback_preparation_slots.available_permits(),
+            preparation_capacity
         );
     });
 }
@@ -212,5 +212,90 @@ fn original_dsd_and_integer_routes_refuse_album_correction_intent() {
             .unwrap()
             .extend(route.as_object().unwrap().clone());
         assert!(Start::parse(&value.to_string()).is_err());
+    }
+}
+
+#[tokio::test]
+async fn album_profile_preparation_waits_for_a_short_personal_store_writer() {
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let installed = crate::playback_test_support::install_wav(&fixture, 400).await;
+    let reference = EntityRef::parse_token(&installed.reference).unwrap();
+    let accounts = fixture.accounts();
+    let (principal, _) =
+        auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+    let held = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+    let start = Start::parse(&serde_json::json!({"type":"start","track":installed.reference,"interactive":true,"normalize":"off","album_dsp":"client"}).to_string()).unwrap();
+    let selected = [reference];
+    let mut pending = Box::pin(sources(&fixture.0, &selected, &principal, &start));
+    let early = tokio::time::timeout(Duration::from_millis(150), pending.as_mut()).await;
+    drop(held);
+    assert!(
+        early.is_err(),
+        "a short store write must not immediately refuse DSP: {:?}",
+        early.err()
+    );
+    let (sources, _) = pending
+        .await
+        .unwrap_or_else(|e| panic!("DSP preparation failed: {}", e.code));
+    assert_eq!(sources.len(), 1);
+    assert!(sources[0].album_dsp.is_none());
+}
+
+#[tokio::test]
+async fn album_profile_preparation_reports_store_failures_without_checkpoint_diagnostics() {
+    for ending in ["busy", "corrupt", "revoked", "shutdown"] {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let installed = crate::playback_test_support::install_wav(&fixture, 400).await;
+        let reference = EntityRef::parse_token(&installed.reference).unwrap();
+        let mut accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let held = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+        let path = user::user_path(&fixture.0.data_dir);
+        if ending == "corrupt" {
+            std::fs::write(&path, b"retained malformed data").unwrap();
+        }
+        let start = Start::parse(&serde_json::json!({"type":"start","track":installed.reference,"interactive":true,"normalize":"off","album_dsp":"client"}).to_string()).unwrap();
+        let selected = [reference];
+        let mut pending = Box::pin(sources(&fixture.0, &selected, &principal, &start));
+        let result = if ending == "busy" {
+            let failure = tokio::time::timeout(Duration::from_secs(4), pending.as_mut())
+                .await
+                .unwrap();
+            drop(held);
+            failure
+        } else {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(150), pending.as_mut())
+                    .await
+                    .is_err()
+            );
+            if ending == "revoked" {
+                accounts.revoke("alice", 20).unwrap();
+                aede_core::accounts::save(
+                    &accounts,
+                    &aede_core::accounts::accounts_path(&fixture.0.data_dir),
+                )
+                .unwrap();
+            } else if ending == "shutdown" {
+                let _ = fixture.0.shutdown.send(());
+            }
+            drop(held);
+            pending.await
+        };
+        let failure = result.err().expect("preparation must refuse this state");
+        assert_eq!(
+            failure.code,
+            match ending {
+                "busy" => "album_profile_busy",
+                "corrupt" => "album_profile_unavailable",
+                "revoked" => "authentication_expired",
+                "shutdown" => "server_shutdown",
+                _ => unreachable!(),
+            }
+        );
+        if ending == "corrupt" {
+            assert_eq!(std::fs::read(path).unwrap(), b"retained malformed data");
+        }
     }
 }

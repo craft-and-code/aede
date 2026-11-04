@@ -90,6 +90,13 @@ async fn root_files_are_shared_authenticated_reads_with_search_before_pagination
             assert_eq!(status, 200, "{page}");
             assert_eq!(page["total"], 2);
             assert_eq!(page["unavailable_roots"], 1);
+            assert_eq!(page["issues"][0]["kind"], "root_unavailable");
+            assert!(
+                page["issues"][0]["path"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("missing")
+            );
             assert_eq!(page["items"][0]["filename"], "b.m3u8");
             let id = page["items"][0]["id"].as_str().unwrap();
             let (status, error, _) = http(

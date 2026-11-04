@@ -1,5 +1,7 @@
 //! Native private M3U publication, using canonical playlist rendering and storage.
 use super::*;
+#[path = "personal_m3u_artwork.rs"]
+mod artwork;
 #[path = "personal_m3u_files.rs"]
 pub(super) mod files;
 #[path = "personal_m3u_library.rs"]
@@ -263,7 +265,12 @@ async fn list(
 ) -> Result<Json<Page<Summary>>, ApiError> {
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
-    let (offset, limit, q) = files::parameters(parsed_query(input)?)?;
+    let query = parsed_query(input)?;
+    let include_artwork = query.artwork.unwrap_or(false);
+    let (offset, limit, q) = files::parameters(query)?;
+    if include_artwork && limit > 50 {
+        return Err(invalid_query("artwork pages are limited to 50 M3U files"));
+    }
     spawn_personal(state.inspection_slots.clone(), move || {
         let (_guard, catalog, data) = locked_personal(&state)?;
         owner.recheck(&state)?;
@@ -283,7 +290,26 @@ async fn list(
                     .is_none_or(|q| text::normalize(&row.name).contains(q))
             })
             .collect::<Vec<_>>();
-        let items = own.iter().skip(offset).take(limit).cloned().collect();
+        let index = include_artwork.then(|| aede_core::playlist::selection::Index::new(&catalog));
+        let items = own
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .cloned()
+            .map(|mut row| {
+                if include_artwork {
+                    row.artwork = data.playlist(&owner.id, &row.id).and_then(|playlist| {
+                        let tracks = playlist
+                            .tracks
+                            .iter()
+                            .map(|reference| index.as_ref()?.reference(reference))
+                            .collect::<Option<Vec<_>>>()?;
+                        artwork::for_tracks(&catalog, &tracks)
+                    });
+                }
+                row
+            })
+            .collect();
         owner.admit(
             &state,
             Json(Page::new(
@@ -304,6 +330,8 @@ struct Summary {
     name: String,
     track_count: usize,
     duplicates: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artwork: Option<artwork::Artwork>,
 }
 // Legacy repeated saves remain stored; only exact ordered selections with the same name share one row.
 fn unique_summaries(data: &UserData, owner: &str) -> Vec<Summary> {
@@ -328,6 +356,7 @@ fn unique_summaries(data: &UserData, owner: &str) -> Vec<Summary> {
                 name: playlist.name.clone(),
                 track_count: playlist.tracks.len(),
                 duplicates: 1,
+                artwork: None,
             });
         }
     }

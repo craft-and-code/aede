@@ -386,6 +386,117 @@ fn remote_https_refuses_work_when_the_admission_budget_is_full() {
 }
 
 #[test]
+fn https_playback_preparation_has_its_own_admission_without_exempting_other_work() {
+    test_support::test_runtime().block_on(async {
+        let certificate = CertificateFixture::new();
+        let fixture = accounts_test_support::Fixture::new();
+        let installed = install_wav(&fixture, 24_000).await;
+        let accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let token = auth::session_token(&principal);
+        let album = {
+            let catalog = fixture.0.catalog.read().await;
+            user::EntityRef::of(catalog.as_ref().unwrap(), EntityKind::Release, 0)
+                .unwrap()
+                .to_token()
+        };
+        let ordinary = fixture.0.remote_request_slots.try_acquire_many(2).unwrap();
+        let inspections = fixture.0.inspection_slots.try_acquire_many(2).unwrap();
+        let (address, server) = start_tls(fixture.0.clone(), &certificate).await;
+        let selection = format!(
+            "/api/me/v1/presentation/playback?ref={}",
+            test_support::encoded(&album)
+        );
+        let track = format!(
+            "/api/v1/track?ref={}",
+            test_support::encoded(&installed.reference)
+        );
+        for (method, path, headers, body, expected) in [
+            (
+                "GET",
+                track.as_str(),
+                "X-Aede-Playback-Preparation: 1\r\n",
+                "",
+                200,
+            ),
+            ("GET", selection.as_str(), "", "", 200),
+            ("GET", "/api/me/v1/m3u/invalid/playback", "", "", 400),
+            ("GET", "/api/me/v1/m3u-files/invalid/playback", "", "", 400),
+            (
+                "POST",
+                "/api/me/v1/folders/playback",
+                "",
+                r#"{"ids":[]}"#,
+                400,
+            ),
+            ("GET", "/api/v1/status", "", "", 503),
+            ("GET", track.as_str(), "", "", 503),
+            (
+                "GET",
+                track.as_str(),
+                "X-Aede-Playback-Preparation: 1\r\nX-Aede-Playback-Preparation: 1\r\n",
+                "",
+                503,
+            ),
+            ("HEAD", selection.as_str(), "", "", 503),
+            ("POST", selection.as_str(), "", "", 503),
+            ("GET", "/api/me/v1/m3u/invalid/extra/playback", "", "", 503),
+            (
+                "GET",
+                "/api/me/v1/folders",
+                "X-Aede-Playback-Preparation: 1\r\n",
+                "",
+                503,
+            ),
+        ] {
+            let message = request(
+                method,
+                path,
+                AUTHORITY,
+                None,
+                Some("application/json"),
+                body,
+            )
+            .replace(
+                "Connection: close",
+                &format!("Authorization: Bearer {token}\r\n{headers}Connection: close"),
+            );
+            let response = https_request(address, &certificate, &message).await;
+            assert!(
+                status(&response).starts_with(&format!("HTTP/1.1 {expected}")),
+                "{method} {path}: {response}"
+            );
+            if expected == 503 && method != "HEAD" {
+                assert!(response.contains("request_limit"), "{response}");
+            }
+        }
+        let preparations = fixture
+            .0
+            .playback_preparation_slots
+            .try_acquire_many(2)
+            .unwrap();
+        let message = request("GET", &selection, AUTHORITY, None, None, "").replace(
+            "Connection: close",
+            &format!("Authorization: Bearer {token}\r\nConnection: close"),
+        );
+        let response = https_request(address, &certificate, &message).await;
+        assert!(status(&response).starts_with("HTTP/1.1 503"), "{response}");
+        assert!(response.contains("personal_busy"), "{response}");
+        assert!(!response.contains("request_limit"));
+        drop(preparations);
+        drop(inspections);
+        drop(ordinary);
+        fixture.0.shutdown.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    });
+}
+
+#[test]
 fn remote_tls_playback_streams_acknowledged_pcm_and_records_the_listen() {
     let runtime = test_support::test_runtime();
     runtime.block_on(async {

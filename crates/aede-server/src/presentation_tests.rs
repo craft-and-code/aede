@@ -2,15 +2,15 @@ use super::*;
 use crate::test_support::sample_state;
 
 #[tokio::test]
-async fn queued_public_play_waits_for_inspections_without_changing_rows() {
+async fn queued_public_play_waits_for_preparation_capacity_without_changing_rows() {
     let state = sample_state();
     let reference = {
         let catalog = state.catalog.read().await;
         reference_of(catalog.as_ref().unwrap(), EntityKind::Release, 0).unwrap()
     };
-    let capacity = state.inspection_slots.available_permits();
+    let capacity = state.playback_preparation_slots.available_permits();
     let held = state
-        .inspection_slots
+        .playback_preparation_slots
         .clone()
         .acquire_many_owned(capacity.try_into().unwrap())
         .await
@@ -31,7 +31,10 @@ async fn queued_public_play_waits_for_inspections_without_changing_rows() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(state.inspection_slots.available_permits(), capacity);
+    assert_eq!(
+        state.playback_preparation_slots.available_permits(),
+        capacity
+    );
 }
 
 #[test]

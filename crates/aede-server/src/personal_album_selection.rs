@@ -9,6 +9,8 @@ pub(super) struct SelectionQuery {
     reference: String,
     #[serde(rename = "track")]
     explicit: Option<String>,
+    /// Zero selects tracks without a positive disc number.
+    disc: Option<u32>,
 }
 
 pub(super) fn rows(
@@ -18,6 +20,22 @@ pub(super) fn rows(
     query: &SelectionQuery,
 ) -> Result<Vec<Value>, ApiError> {
     let mut rows = crate::presentation::playback_rows(catalog, &query.reference)?;
+    if let Some(disc) = query.disc {
+        if !query.reference.starts_with("release:") {
+            return Err(invalid_query("disc requires an album selection"));
+        }
+        rows.retain(|row| {
+            row["reference"]
+                .as_str()
+                .and_then(EntityRef::parse_token)
+                .and_then(|reference| reference.resolve(catalog))
+                .and_then(|id| catalog.track(id))
+                .is_some_and(|track| track.disc_no.unwrap_or(0) == disc)
+        });
+        if rows.is_empty() {
+            return Err(invalid_query("the selected disc is not part of this album"));
+        }
+    }
     let explicit = query
         .explicit
         .as_deref()
@@ -57,13 +75,18 @@ pub(super) async fn read(
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
     let query = parsed_query(input)?;
-    // Explicit Play must queue behind a short navigation burst rather than
-    // race successive inspections. Other personal operations retain admission.
+    // Explicit Play shares reserved preparation capacity rather than competing
+    // with full-track visualization work. Other personal reads retain admission.
     let permit = inspection::playback_read_slot(&state)
         .await
         .map_err(|_| personal_busy())?;
+    let mut shutdown = state.shutdown.subscribe();
     spawn_personal_admitted(permit, move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
+        owner.admit(&state, ())?;
+        let (_guard, catalog, data) = locked_playback_personal(&state)?;
+        if shutdown.try_recv().is_ok() {
+            return Err(personal_busy());
+        }
         owner.admit(
             &state,
             Json(json!({

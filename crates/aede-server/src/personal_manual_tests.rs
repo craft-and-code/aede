@@ -231,3 +231,42 @@ fn frozen_creation_and_rule_edits_are_atomic_revision_bound_and_reversible() {
     );
     server.abort();
 }
+
+#[test]
+fn a_resolved_selection_is_one_bounded_atomic_manual_collection_edit() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let token = EntityRef::of(&catalog, EntityKind::Track, 0)
+        .unwrap()
+        .to_token();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let (_, empty, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=Snapshot",
+        Some(&alice),
+        r#"{"kind":"manual","create_only":true}"#,
+    );
+    let path = format!("/api/me/v1/collection?id={}", empty["id"].as_str().unwrap());
+    let body =
+        json!({"action":"add","revision":empty["revision"],"references":vec![token.clone();2048]})
+            .to_string();
+    assert!(body.len() > 16 * 1024);
+    let (status, saved, _) = http(address, "PATCH", &path, Some(&alice), &body);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["member_count"], 1);
+    let too_many =
+        json!({"action":"add","revision":saved["revision"],"references":vec![token;4097]})
+            .to_string();
+    assert_eq!(
+        http(address, "PATCH", &path, Some(&alice), &too_many).0,
+        400
+    );
+    assert_eq!(
+        http(address, "GET", &path, Some(&alice), "").1["revision"],
+        saved["revision"]
+    );
+    server.abort();
+}

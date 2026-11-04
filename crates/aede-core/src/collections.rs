@@ -15,8 +15,8 @@ pub const PREFIX: &str = "manual-v1:";
 pub const MAX_TRACKS: usize = 4096;
 /// Complete definition including retained source rule.
 pub const MAX_DEFINITION_BYTES: usize = 512 * 1024;
-/// One atomic edit may expand this many selected albums/tracks.
-pub const MAX_EDIT_REFERENCES: usize = 128;
+/// One atomic edit may contain this many references; album selectors are capped at 128.
+pub const MAX_EDIT_REFERENCES: usize = MAX_TRACKS;
 
 /// A set of original catalogue references, never a positional ID or a playlist order.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -121,9 +121,10 @@ impl ManualCollection {
         references: &[String],
     ) -> Result<Self, String> {
         if references.is_empty() || references.len() > MAX_EDIT_REFERENCES {
-            return Err("Select 1 to 128 album or track references.".into());
+            return Err("Select 1 to 4096 track references or up to 128 albums.".into());
         }
         let mut result = self.clone();
+        let mut albums = 0;
         for token in references {
             let reference = EntityRef::parse_token(token)
                 .filter(|r| !r.key.is_empty())
@@ -137,6 +138,10 @@ impl ManualCollection {
                     vec![reference]
                 }
                 EntityKind::Release => {
+                    albums += 1;
+                    if albums > 128 {
+                        return Err("Select up to 128 albums per edit.".into());
+                    }
                     let release = reference
                         .resolve(catalog)
                         .ok_or("Album is unavailable; refresh the catalogue.")?;
