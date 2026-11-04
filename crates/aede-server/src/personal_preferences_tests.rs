@@ -337,3 +337,39 @@ fn application_preferences_cannot_replace_reserved_engine_progress_or_another_ow
     assert_eq!(other_progress["unlocked"], 0);
     server.abort();
 }
+
+#[test]
+fn home_avatar_is_persisted_and_restored_after_server_restart_without_exposing_another_owner() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let avatar = format!("data:image/png;base64,{}", "AAAA".repeat(1500));
+        let home = serde_json::json!({"version":1,"layout":[],"limits":{"albums":10,"tracks":5,"artists":5},"avatarUrl":avatar});
+        let body = serde_json::json!({"values":{"phemios.home.v1":home}}).to_string();
+        let route = "/api/me/v1/preferences";
+        let (address, first) = crate::test_support::start_server(fixture.0.clone()).await;
+        let owner = login(address, "alice");
+        let user_path = user::user_path(&fixture.0.data_dir);
+        let before = std::fs::read(&user_path).ok();
+        let held = StoreLock::acquire(&fixture.0.data_dir).unwrap();
+        let conflict = http(address, "PATCH", route, Some(&owner), &body);
+        assert_eq!(conflict.0, 409);
+        assert_eq!(conflict.1["error"]["code"], "store_busy");
+        assert_eq!(std::fs::read(&user_path).ok(), before);
+        drop(held);
+        assert_eq!(http(address, "PATCH", route, Some(&owner), &body).0, 200);
+        first.abort();
+        let _ = first.await;
+        let saved = user::load(&user::user_path(&fixture.0.data_dir))
+            .unwrap()
+            .unwrap();
+        let stored = saved.client_preferences.iter().find(|row| row.key == "phemios.home.v1").unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&stored.value).unwrap(), home);
+        let (address, second) = crate::test_support::start_server(fixture.0.clone()).await;
+        let owner = login(address, "alice");
+        let other = login(address, "bob");
+        assert_eq!(http(address, "GET", route, Some(&owner), "").1["values"]["phemios.home.v1"], home);
+        assert!(http(address, "GET", route, Some(&other), "").1["values"].get("phemios.home.v1").is_none());
+        second.abort();
+    });
+}
