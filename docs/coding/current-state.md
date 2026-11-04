@@ -1,5 +1,9 @@
 # Aède — Current state
 
+Owned album pages now share a bounded publication-category classifier over local type tags and trusted cached edition/artist-discography evidence. EP/single types are explicit, source conflicts remain unknown and no missing publications or network requests are introduced. Phémios retains the optional category for artist filters and captions. See [presentation](../server/presentation.md). Apps and embedded engines remain unbuilt.
+
+The native album projection now supplies an additive present-disc count from one shared catalogue query. Dynamic `boxsets` collections reuse that count while retaining whole-edition track order and ordinary filters; Phémios uses the same facts for its Coffrets catalogue without opening per-album details. See [presentation](../server/presentation.md). Apps and embedded engines remain unbuilt.
+
 Album presentation now supplies deduplicated, deterministically ordered source format/rate/depth tuples through optional `audio_formats`, keeping mixed precision and unknown values distinct. Phémios retains this public projection in its existing snapshot rather than reading every album or duplicating source inspection. See [presentation](../server/presentation.md). Apps and embedded engines remain unbuilt.
 
 Account-private [Listen later](../design/listen-later.md) now shares artist/album/track selection, exact since-addition admission and acknowledged source-interval coverage across sessions. Pending entries retire only after full current-source coverage plus consumed EOF; durable source proofs feed the existing album-completion projection without inflating individual completed visits. `listen_later_v1` exposes authenticated idempotent reads/updates. Home adds a separate latest compilation and common 5/10/25/50/100 rank windows through `home_statistics_v2`. Apps and embedded engines remain unbuilt.
