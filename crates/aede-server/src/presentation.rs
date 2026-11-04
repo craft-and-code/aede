@@ -140,6 +140,7 @@ fn album_row(
     }).collect();
     let mut row = json!({"reference":reference,"artist":release.album_artist_id.and_then(|id|crate::catalog::reference(catalog,EntityKind::Artist,id)),"title":release.title,"year":release.year,"compilation":release.is_compilation,"tags":genres,"composers":composers.get(&release.id).into_iter().flatten().map(|id|reference_of(catalog,EntityKind::Artist,*id).map(|reference|json!({"reference":reference}))).collect::<Result<Vec<_>,_>>()?,"contributors":contributors.into_iter().map(|id|reference_of(catalog,EntityKind::Artist,id)).collect::<Result<Vec<_>,_>>()?,"cover":crate::subsonic::artwork::candidate(release).is_some_and(|source|crate::subsonic::artwork::available(&source)),"track_count":release.track_ids.len(),"added_at":catalog.release_added_at(release.id),"search_fields":search});
     row["audio_formats"] = audio_formats.into();
+    row["disc_count"] = catalog.release_disc_count(release.id).into();
     Ok(row)
 }
 async fn artists(
@@ -177,12 +178,22 @@ async fn albums(
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let composers = catalog.composers_by_release();
-        let items = catalog
-            .releases
-            .iter()
-            .skip(offset)
-            .take(limit)
-            .map(|release| album_row(catalog, release, &composers))
+        let sources = inspection::held_sources(&state.data_dir)?;
+        let selected: Vec<_> = catalog.releases.iter().skip(offset).take(limit).collect();
+        let ids: Vec<_> = selected.iter().map(|release| release.id).collect();
+        let categories = aede_core::release_types::categories_for_releases(catalog, &sources, &ids);
+        let items = selected
+            .into_iter()
+            .map(|release| {
+                let mut row = album_row(catalog, release, &composers)?;
+                row["release_category"] = categories
+                    .get(&release.id)
+                    .copied()
+                    .unwrap_or(aede_core::release_types::ReleaseCategory::Unknown)
+                    .as_str()
+                    .into();
+                Ok(row)
+            })
             .collect::<Result<_, _>>()?;
         Ok(Page::new(
             items,

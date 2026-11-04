@@ -583,3 +583,37 @@ fn release_added_date_uses_earliest_known_path_and_keeps_legacy_unknown() {
     catalog.file_added_at.clear();
     assert_eq!(catalog.release_added_at(release), None);
 }
+
+#[test]
+fn release_disc_count_uses_present_discs_without_inventing_gaps_or_declared_totals() {
+    let mut catalog = Catalog {
+        releases: vec![Release {
+            id: 0,
+            track_ids: vec![0, 1, 2],
+            ..Default::default()
+        }],
+        tracks: (0..3)
+            .map(|id| Track {
+                id,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    assert_eq!(catalog.release_disc_count(0), 1);
+    catalog.tracks[0].disc_no = Some(1);
+    catalog.tracks[1].disc_no = Some(1);
+    catalog.tracks[2].disc_no = Some(3);
+    assert_eq!(catalog.release_disc_count(0), 2);
+    for track in &mut catalog.tracks {
+        track.disc_no = Some(3);
+    }
+    assert_eq!(catalog.release_disc_count(0), 1);
+    catalog.tracks[0].disc_no = None;
+    assert_eq!(catalog.release_disc_count(0), 2);
+    catalog.tracks[0].disc_no = Some(0);
+    assert_eq!(catalog.release_disc_count(0), 2);
+    catalog.releases[0].track_ids.clear();
+    assert_eq!(catalog.release_disc_count(0), 0);
+    assert_eq!(catalog.release_disc_count(99), 0);
+}

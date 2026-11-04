@@ -21,6 +21,18 @@ use super::{
 };
 
 impl Catalog {
+    /// Count distinct discs actually present in one edition, treating unnumbered tracks as disc one.
+    /// Declared totals and gaps do not invent missing media; empty/unknown editions contain no discs.
+    pub fn release_disc_count(&self, id: Id) -> usize {
+        self.release(id)
+            .into_iter()
+            .flat_map(|release| &release.track_ids)
+            .filter_map(|id| self.track(*id))
+            .map(|track| track.disc_no.filter(|number| *number > 0).unwrap_or(1))
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
     /// Earliest known file entry date; any unknown placement keeps an existing edition undated.
     pub fn release_added_at(&self, id: Id) -> Option<u64> {
         let release = self.release(id)?;

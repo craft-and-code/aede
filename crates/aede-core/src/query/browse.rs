@@ -80,6 +80,7 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
         "tracks",
         "albums",
         "compilations",
+        "boxsets",
         "countries",
         "genres",
         "composers",
@@ -427,6 +428,9 @@ pub(super) fn tracks(f: &Filter, context: &Context) -> Vec<Id> {
             }
         }
         if f.view == "compilations" && !release.is_compilation {
+            continue;
+        }
+        if f.view == "boxsets" && c.release_disc_count(release.id) < 2 {
             continue;
         }
         if ["years", "both"].contains(&f.mode.as_str())

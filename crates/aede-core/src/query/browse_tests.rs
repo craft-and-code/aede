@@ -571,3 +571,46 @@ fn composer_collections_select_whole_editions_by_exact_credit_and_year() {
     f["composers"] = json!([]);
     assert!(parse(&f.to_string()).is_err());
 }
+
+#[test]
+fn boxsets_select_whole_multidisc_editions_including_compilations_and_keep_filters() {
+    let mut catalog = Catalog::default();
+    for (id, discs, compilation) in [
+        (0, vec![None], false),
+        (1, vec![Some(1), Some(2)], false),
+        (2, vec![Some(4)], false),
+        (3, vec![Some(1), Some(3)], true),
+    ] {
+        let mut release = Release {
+            id,
+            title: format!("Edition {id}"),
+            year: Some(1995 + id),
+            is_compilation: compilation,
+            ..Default::default()
+        };
+        for disc_no in discs {
+            let track_id = catalog.tracks.len() as Id;
+            catalog.tracks.push(Track {
+                id: track_id,
+                release_id: Some(id),
+                disc_no,
+                ..Default::default()
+            });
+            release.track_ids.push(track_id);
+        }
+        catalog.releases.push(release);
+    }
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, "owner");
+    let mut value = filters();
+    value["view"] = json!("boxsets");
+    assert_eq!(
+        tracks(&parse(&value.to_string()).unwrap(), &context),
+        vec![1, 2, 4, 5]
+    );
+    value["years"] = json!([1998, 2000]);
+    assert_eq!(
+        tracks(&parse(&value.to_string()).unwrap(), &context),
+        vec![4, 5]
+    );
+}

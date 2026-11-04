@@ -67,6 +67,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "dynamic_browse_label",
         "dynamic_browse_tracks",
         "dynamic_browse_composers",
+        "dynamic_browse_boxsets",
         "label_playback",
         "label_album_sort",
         "account_preferences",

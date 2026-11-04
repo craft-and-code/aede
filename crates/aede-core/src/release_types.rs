@@ -1,0 +1,225 @@
+//! Publication types for owned editions; never inferred from a title, duration or track count.
+use crate::model::{Catalog, EntityKind, Id};
+use crate::sources::{Facts, Sources};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A derived browsing category, distinct from the original retained type tags and claims.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ReleaseCategory {
+    /// A studio album.
+    Album,
+    /// An extended play.
+    Ep,
+    /// A single.
+    Single,
+    /// A live album.
+    Live,
+    /// A compilation.
+    Compilation,
+    /// A soundtrack.
+    Soundtrack,
+    /// A remix publication.
+    Remix,
+    /// A demo publication.
+    Demo,
+    /// A broadcast.
+    Broadcast,
+    /// An explicitly stated other publication type.
+    Other,
+    /// No supported type, or conflicting primary types.
+    Unknown,
+}
+impl ReleaseCategory {
+    /// Stable public projection value, independent of the interface language.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Album => "album",
+            Self::Ep => "ep",
+            Self::Single => "single",
+            Self::Live => "live",
+            Self::Compilation => "compilation",
+            Self::Soundtrack => "soundtrack",
+            Self::Remix => "remix",
+            Self::Demo => "demo",
+            Self::Broadcast => "broadcast",
+            Self::Other => "other",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+fn classify<'a>(values: impl IntoIterator<Item = &'a str>, compilation: bool) -> ReleaseCategory {
+    use ReleaseCategory::*;
+    let tokens: BTreeSet<_> = values
+        .into_iter()
+        .flat_map(|value| value.split([';', '/', '\\', ',']))
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect();
+    let primary: Vec<_> = ["album", "ep", "single", "broadcast", "other"]
+        .into_iter()
+        .filter(|value| tokens.contains(*value))
+        .collect();
+    if primary.len() > 1 {
+        return Unknown;
+    }
+    for (name, category) in [("ep", Ep), ("single", Single)] {
+        if tokens.contains(name) {
+            return category;
+        }
+    }
+    if compilation || tokens.contains("compilation") {
+        return Compilation;
+    }
+    for (name, category) in [
+        ("live", Live),
+        ("soundtrack", Soundtrack),
+        ("remix", Remix),
+        ("demo", Demo),
+        ("broadcast", Broadcast),
+        ("album", Album),
+        ("other", Other),
+    ] {
+        if tokens.contains(name) {
+            return category;
+        }
+    }
+    Unknown
+}
+type Claims = BTreeMap<Id, (u64, BTreeSet<ReleaseCategory>)>;
+fn claim(claims: &mut Claims, id: Id, fetched: u64, category: ReleaseCategory) {
+    let entry = claims
+        .entry(id)
+        .or_insert_with(|| (fetched, BTreeSet::new()));
+    if fetched > entry.0 {
+        *entry = (fetched, BTreeSet::new());
+    }
+    if fetched == entry.0 {
+        entry.1.insert(category);
+    }
+}
+/// Index selected owned edition categories once, using local tags before trusted cached source evidence.
+/// Exact release-group matches may supply a cached artist-discography type. Missing publications,
+/// rejected identities and title-only guesses never become owned catalogue rows.
+pub fn categories_for_releases(
+    catalog: &Catalog,
+    sources: &Sources,
+    ids: &[Id],
+) -> BTreeMap<Id, ReleaseCategory> {
+    let releases: Vec<_> = ids.iter().filter_map(|id| catalog.release(*id)).collect();
+    let selected: BTreeSet<_> = releases.iter().map(|release| release.id).collect();
+    let artists: BTreeSet<_> = releases
+        .iter()
+        .filter_map(|release| release.album_artist_id)
+        .collect();
+    let mut direct = Claims::new();
+    let mut groups = Claims::new();
+    let mut editions = BTreeMap::<_, Vec<_>>::new();
+    for release in &releases {
+        if let Some(group) = release.release_group_mbid.as_deref() {
+            editions.entry(group).or_default().push(release);
+        }
+    }
+    for record in &sources.records {
+        if !matches!(&record.facts, Facts::Release(_) | Facts::Artist(_)) {
+            continue;
+        }
+        let entity = record.entity();
+        match &record.facts {
+            Facts::Release(facts) if entity.kind == EntityKind::Release => {
+                if let Some(id) = entity.resolve(catalog).filter(|id| selected.contains(id)) {
+                    if !sources.is_trusted(catalog, record) {
+                        continue;
+                    }
+                    claim(
+                        &mut direct,
+                        id,
+                        record.fetched_at,
+                        classify(
+                            facts
+                                .primary_type
+                                .iter()
+                                .map(String::as_str)
+                                .chain(facts.secondary_types.iter().map(String::as_str)),
+                            false,
+                        ),
+                    );
+                }
+            }
+            Facts::Artist(facts) if entity.kind == EntityKind::Artist => {
+                let Some(artist) = entity.resolve(catalog).filter(|id| artists.contains(id)) else {
+                    continue;
+                };
+                if editions.is_empty() || !sources.is_trusted(catalog, record) {
+                    continue;
+                }
+                for known in &facts.discography {
+                    for release in editions.get(known.mbid.as_str()).into_iter().flatten() {
+                        if release.album_artist_id == Some(artist) {
+                            claim(
+                                &mut groups,
+                                release.id,
+                                record.fetched_at,
+                                classify(
+                                    known
+                                        .primary_type
+                                        .iter()
+                                        .map(String::as_str)
+                                        .chain(known.secondary_types.iter().map(String::as_str)),
+                                    false,
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    releases
+        .into_iter()
+        .map(|release| {
+            let local: Vec<_> = release
+                .track_ids
+                .iter()
+                .filter_map(|id| catalog.track(*id))
+                .filter_map(|track| catalog.file(track.file_id))
+                .flat_map(|file| {
+                    [
+                        "releasetype",
+                        "albumtype",
+                        "musicbrainz_albumtype",
+                        "musicbrainz_releasetype",
+                        "release_type",
+                        "release type",
+                        "album type",
+                        "musicbrainz album type",
+                        "musicbrainz release type",
+                        "musicbrainzalbumtype",
+                        "musicbrainzreleasetype",
+                        "musicbrainz_release_type",
+                    ]
+                    .into_iter()
+                    .filter_map(|key| file.tags.get(key))
+                    .flatten()
+                })
+                .map(String::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .collect();
+            let category = if !local.is_empty() || release.is_compilation {
+                classify(local, release.is_compilation)
+            } else {
+                direct
+                    .get(&release.id)
+                    .or_else(|| groups.get(&release.id))
+                    .filter(|(_, categories)| categories.len() == 1)
+                    .and_then(|(_, categories)| categories.first().copied())
+                    .unwrap_or(ReleaseCategory::Unknown)
+            };
+            (release.id, category)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "release_types_tests.rs"]
+mod tests;

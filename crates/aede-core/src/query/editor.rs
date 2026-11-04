@@ -31,7 +31,7 @@ pub fn compile(document: &Value) -> Result<Value, String> {
     inspect(&expression)
 }
 fn reply(expression: &str, document: Value) -> Value {
-    json!({"expression":expression,"document":document,"fields":terms::fields(),"browse_views":["artists","tracks","albums","compilations","countries","genres","composers","rated","favourites","tags","label"]})
+    json!({"expression":expression,"document":document,"fields":terms::fields(),"browse_views":["artists","tracks","albums","boxsets","compilations","countries","genres","composers","rated","favourites","tags","label"]})
 }
 fn validate_budget(document: &Value) -> Result<(), String> {
     let mut nodes = 4096;

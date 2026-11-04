@@ -663,3 +663,34 @@ fn album_presentation_retains_distinct_source_formats_without_filling_unknown_pr
         ])
     );
 }
+
+#[test]
+fn album_presentation_exposes_the_shared_present_disc_count() {
+    let state = sample_state();
+    let mut catalog = state.catalog.blocking_read().clone().unwrap();
+    let mut track = catalog.tracks[0].clone();
+    track.id = catalog.tracks.len() as Id;
+    track.disc_no = Some(3);
+    catalog.releases[0].track_ids.push(track.id);
+    catalog.tracks.push(track);
+    let row = album_row(
+        &catalog,
+        &catalog.releases[0],
+        &catalog.composers_by_release(),
+    )
+    .unwrap();
+    assert_eq!(row["disc_count"], json!(2));
+}
+
+#[tokio::test]
+async fn album_pages_expose_owned_local_publication_types_without_fetching_metadata() {
+    let state = sample_state();
+    state.catalog.write().await.as_mut().unwrap().files[0]
+        .tags
+        .insert("releasetype".into(), vec!["EP".into()]);
+    let page = albums(State(state), Ok(Query(Paging::default())))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(page.items[0]["release_category"], json!("ep"));
+}

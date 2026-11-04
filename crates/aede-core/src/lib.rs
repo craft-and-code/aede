@@ -60,6 +60,8 @@ pub mod places;
 pub mod playback;
 pub mod playlist;
 pub mod query;
+/// Read-only publication categories from local tags and trusted cached metadata.
+pub mod release_types;
 pub mod scan;
 pub mod sources;
 pub mod spectrum;
