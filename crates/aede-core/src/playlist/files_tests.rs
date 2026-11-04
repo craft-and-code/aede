@@ -180,4 +180,53 @@ fn revisiting_a_child_of_a_partially_readable_root_does_not_consume_another_file
     let found = found.unwrap();
     assert_eq!(found.files.len(), 1);
     assert_eq!(found.unreadable_directories, 1);
+    assert_eq!(found.issues.len(), 1);
+    assert_eq!(found.issues[0].path.as_deref(), blocked.to_str());
+    assert!(found.issues[0].permission_denied);
+    assert!(!found.issues[0].root_unavailable);
+}
+
+#[test]
+fn unavailable_paths_are_named_bounded_sorted_and_do_not_hide_total_errors() {
+    let fixture = Fixture::new();
+    let roots: Vec<String> = (0..40)
+        .rev()
+        .map(|index| {
+            fixture
+                .0
+                .join(format!("absent-{index:02}"))
+                .to_str()
+                .unwrap()
+                .into()
+        })
+        .collect();
+    let found = discover(&roots, &[]).unwrap();
+    assert_eq!(found.unavailable_roots, 40);
+    assert_eq!(found.issues.len(), 32);
+    assert!(
+        found
+            .issues
+            .windows(2)
+            .all(|rows| rows[0].path < rows[1].path)
+    );
+    assert!(
+        found
+            .issues
+            .iter()
+            .all(|issue| issue.root_unavailable && !issue.permission_denied)
+    );
+    assert!(
+        found.issues[0]
+            .path
+            .as_ref()
+            .unwrap()
+            .ends_with("absent-00")
+    );
+    assert!(
+        found.issues[31]
+            .path
+            .as_ref()
+            .unwrap()
+            .ends_with("absent-31")
+    );
 }

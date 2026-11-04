@@ -62,6 +62,69 @@ fn read_with_open(
     Ok(document)
 }
 
+/// Read at most 50 selected identities after one permitted-root discovery.
+/// Individual failures retain their position; aggregate bounds refuse the batch.
+/// Referenced entries stay inert. Total content is bounded to 16 MiB and three seconds.
+pub fn read_batch(
+    roots: &[String],
+    excluded: &[String],
+    ids: &[String],
+) -> Result<Vec<Result<Document, Error>>, Error> {
+    if ids.len() > 50 {
+        return Err(Error::TooLarge);
+    }
+    let scope = || {
+        roots
+            .iter()
+            .chain(excluded)
+            .map(|path| Path::new(path).canonicalize().ok())
+            .collect::<Vec<_>>()
+    };
+    let before = scope();
+    let started = Instant::now();
+    let mut files: BTreeMap<String, Vec<File>> = BTreeMap::new();
+    for file in discover(roots, excluded)?.files {
+        files.entry(file.id.clone()).or_default().push(file);
+    }
+    let mut bytes = 0usize;
+    let mut documents = Vec::with_capacity(ids.len());
+    for id in ids {
+        if started.elapsed() >= LIMITS.elapsed {
+            return Err(Error::Timeout);
+        }
+        let result = match files.get(id).map(Vec::as_slice) {
+            Some([file]) => {
+                // Charge even invalid text against the aggregate read budget.
+                let size = fs::symlink_metadata(&file.path)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                if size > 16 * 1024 * 1024 - bytes as u64 {
+                    return Err(Error::TooLarge);
+                }
+                let result = read_file(file.clone(), |path| fs::File::open(path));
+                bytes += result
+                    .as_ref()
+                    .map(|d| d.content.len())
+                    .unwrap_or(size as usize);
+                result
+            }
+            Some(_) => Err(Error::Changed),
+            None => Err(Error::NotFound),
+        };
+        if bytes > 16 * 1024 * 1024 {
+            return Err(Error::TooLarge);
+        }
+        documents.push(result);
+    }
+    if before != scope() {
+        return Err(Error::Changed);
+    }
+    if started.elapsed() >= LIMITS.elapsed {
+        return Err(Error::Timeout);
+    }
+    Ok(documents)
+}
+
 fn safe_path(path: &Path) -> Result<fs::Metadata, Error> {
     let metadata = fs::symlink_metadata(path).map_err(|_| Error::Unavailable)?;
     if !metadata.is_file()

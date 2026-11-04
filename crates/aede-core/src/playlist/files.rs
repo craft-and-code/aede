@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 mod metadata;
 use metadata::metadata;
 mod read;
-pub use read::{Document, read};
+pub use read::{Document, read, read_batch};
 
 /// A complete inspection refuses capacity/deadline limits instead of hiding files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +44,17 @@ pub struct File {
     pub path: String,
 }
 
+/// A bounded diagnostic names the affected permitted path when it is lossless UTF-8.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Issue {
+    /// Unknown when the path cannot be represented within 4096 UTF-8 bytes.
+    pub path: Option<String>,
+    /// A configured root could not be inspected, rather than a child path.
+    pub root_unavailable: bool,
+    /// The filesystem explicitly reported a permission denial; other failures remain unknown.
+    pub permission_denied: bool,
+}
+
 /// Sorted files plus explicit diagnostics for inaccessible parts of the roots.
 pub struct Discovery {
     /// Files in deterministic canonical path order.
@@ -52,6 +63,8 @@ pub struct Discovery {
     pub unavailable_roots: usize,
     /// Child directories or directory entries that could not be inspected.
     pub unreadable_directories: usize,
+    /// First 32 distinct diagnostics in path order; aggregate counts are never truncated.
+    pub issues: Vec<Issue>,
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +100,7 @@ impl Inspection {
                 files: Vec::new(),
                 unavailable_roots: 0,
                 unreadable_directories: 0,
+                issues: Vec::new(),
             },
             entries: 0,
             started: Instant::now(),
@@ -104,12 +118,38 @@ impl Inspection {
             inspection.check()?;
             match Path::new(root).canonicalize() {
                 Ok(root) if root.is_dir() => inspection.roots.push(root),
-                _ => inspection.result.unavailable_roots += 1,
+                Ok(_) => inspection.problem(Path::new(root), true, None),
+                Err(error) => inspection.problem(Path::new(root), true, Some(&error)),
             }
         }
         inspection.roots.sort();
         inspection.roots.dedup();
         Ok(inspection)
+    }
+
+    fn problem(&mut self, path: &Path, root: bool, error: Option<&std::io::Error>) {
+        if root {
+            self.result.unavailable_roots += 1;
+        } else {
+            self.result.unreadable_directories += 1;
+        }
+        // Excluded/private paths must never leak through a diagnostic side channel.
+        if self.excluded(path) {
+            return;
+        }
+        let issue = Issue {
+            path: path
+                .to_str()
+                .filter(|s| s.len() <= 4096 && !s.contains('\0'))
+                .map(str::to_owned),
+            root_unavailable: root,
+            permission_denied: error
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied),
+        };
+        if let Err(index) = self.result.issues.binary_search(&issue) {
+            self.result.issues.insert(index, issue);
+            self.result.issues.truncate(32);
+        }
     }
 
     fn check(&self) -> Result<(), Error> {
@@ -137,15 +177,15 @@ impl Inspection {
         // Root aliases are canonicalized once; no symlink beneath them is admitted.
         let directory_metadata = match fs::symlink_metadata(folder) {
             Ok(metadata) => metadata,
-            Err(_) => {
-                self.result.unreadable_directories += 1;
+            Err(error) => {
+                self.problem(folder, false, Some(&error));
                 return Ok(());
             }
         };
         let canonical = match folder.canonicalize() {
             Ok(canonical) => canonical,
-            Err(_) => {
-                self.result.unreadable_directories += 1;
+            Err(error) => {
+                self.problem(folder, false, Some(&error));
                 return Ok(());
             }
         };
@@ -157,8 +197,8 @@ impl Inspection {
         }
         let entries = match fs::read_dir(folder) {
             Ok(entries) => entries,
-            Err(_) => {
-                self.result.unreadable_directories += 1;
+            Err(error) => {
+                self.problem(folder, false, Some(&error));
                 return Ok(());
             }
         };
@@ -170,8 +210,8 @@ impl Inspection {
             }
             let entry = match entry {
                 Ok(entry) => entry,
-                Err(_) => {
-                    self.result.unreadable_directories += 1;
+                Err(error) => {
+                    self.problem(folder, false, Some(&error));
                     continue;
                 }
             };
@@ -181,8 +221,8 @@ impl Inspection {
             }
             let kind = match entry.file_type() {
                 Ok(kind) => kind,
-                Err(_) => {
-                    self.result.unreadable_directories += 1;
+                Err(error) => {
+                    self.problem(&path, false, Some(&error));
                     continue;
                 }
             };
@@ -192,8 +232,8 @@ impl Inspection {
             if kind.is_file() && playlist_path(&path) {
                 let canonical = match path.canonicalize() {
                     Ok(canonical) => canonical,
-                    Err(_) => {
-                        self.result.unreadable_directories += 1;
+                    Err(error) => {
+                        self.problem(&path, false, Some(&error));
                         continue;
                     }
                 };

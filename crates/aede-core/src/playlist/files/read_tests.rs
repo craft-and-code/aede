@@ -136,3 +136,43 @@ fn a_root_alias_changed_during_read_cannot_publish_content_from_the_previous_roo
     assert!(matches!(answer, Err(Error::Changed)));
     assert_eq!(fs::read(path).unwrap(), b"01.flac\n");
 }
+
+#[test]
+fn batch_read_preserves_order_and_text_and_keeps_individual_failures_separate() {
+    let fixture = Fixture::new();
+    let good = fixture.0.join("good.m3u");
+    let bad = fixture.0.join("bad.m3u");
+    let excluded = fixture.0.join("private");
+    fs::create_dir(&excluded).unwrap();
+    let hidden = excluded.join("hidden.m3u");
+    let text = "\u{feff}#EXTM3U\r\nhttps://example.invalid/not-fetched\r\n";
+    fs::write(&good, text).unwrap();
+    fs::write(&bad, [0xff]).unwrap();
+    fs::write(&hidden, text).unwrap();
+    let ids = [&good, &bad, &hidden].map(|path| metadata(path).unwrap().id);
+    let result = read_batch(&fixture.roots(), &[excluded.to_str().unwrap().into()], &ids).unwrap();
+    assert_eq!(result.len(), 3);
+    assert_eq!(result[0].as_ref().unwrap().content, text);
+    assert!(matches!(result[1], Err(Error::InvalidText)));
+    assert!(matches!(result[2], Err(Error::NotFound)));
+    assert!(matches!(
+        read_batch(&fixture.roots(), &[], &vec![ids[0].clone(); 51]),
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(fs::read(good).unwrap(), text.as_bytes());
+}
+
+#[test]
+fn invalid_content_still_consumes_the_aggregate_batch_budget() {
+    let fixture = Fixture::new();
+    let paths = ["one.m3u", "two.m3u", "three.m3u"].map(|name| fixture.0.join(name));
+    for path in &paths[..2] {
+        fs::File::create(path).unwrap().set_len(MAX_BYTES).unwrap();
+    }
+    fs::write(&paths[2], b"x").unwrap();
+    let ids = paths.map(|path| metadata(&path).unwrap().id);
+    assert!(matches!(
+        read_batch(&fixture.roots(), &[], &ids),
+        Err(Error::TooLarge)
+    ));
+}

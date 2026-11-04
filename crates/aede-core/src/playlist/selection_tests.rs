@@ -101,3 +101,24 @@ fn unknown_urls_empty_oversized_and_ambiguous_entries_fail_wholly() {
     c.tracks.push(other);
     assert!(resolve(&c, "one.flac", &parent).is_err());
 }
+
+#[test]
+fn indexed_private_references_refuse_unknown_kinds_and_ambiguous_placements() {
+    use crate::model::EntityKind;
+    use crate::user::EntityRef;
+    let mut c = catalog();
+    let reference = EntityRef::of(&c, EntityKind::Track, 0).unwrap();
+    assert_eq!(Index::new(&c).reference(&reference), Some(0));
+    assert_eq!(
+        Index::new(&c).reference(&EntityRef::new(EntityKind::Release, reference.key.clone())),
+        None
+    );
+    assert_eq!(
+        Index::new(&c).reference(&EntityRef::new(EntityKind::Track, "unknown")),
+        None
+    );
+    let mut duplicate = c.tracks[0].clone();
+    duplicate.id = 1;
+    c.tracks.push(duplicate);
+    assert_eq!(Index::new(&c).reference(&reference), None);
+}
