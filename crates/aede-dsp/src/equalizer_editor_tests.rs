@@ -227,6 +227,9 @@ fn unsupported_axes_indices_and_active_nyquist_fail_atomically() {
         .unwrap();
     assert!((f64::from(q.bands[0].q) - 2_f64.powf(1. / 120.)).abs() < 1e-6);
     p.enabled = true;
+    p.band_count = 8;
+    p.bands.resize(8, Band::default());
+    p.bands[7].frequency_hz = 12000.;
     p.bands[7].gain_db = 2.;
     assert!(
         p.edit_point(
@@ -315,4 +318,42 @@ fn width_handles_roundtrip_q_and_never_move_frequency_or_gain() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn vector_curve_points_add_and_follow_the_actual_sum_including_overlapping_filters() {
+    let mut profile = EqualizerProfile::default();
+    profile.bands[0] = Band::new(crate::equalizer::FilterKind::Bell, 447.2136, 3., 1.).unwrap();
+    let profile = profile.add_curve_point(48000, 0, 0.5, 0.375).unwrap();
+    assert!(profile.enabled);
+    assert_eq!(profile.band_count, 7);
+    let handles = profile.curve_handles(48000, 0).unwrap();
+    assert!((handles[6].y - 0.375).abs() < 1e-5);
+    let moved = profile
+        .edit_curve_point(
+            48000,
+            0,
+            6,
+            PointEdit::Position {
+                x: None,
+                y: Some(0.6),
+            },
+        )
+        .unwrap();
+    assert!((moved.curve_handles(48000, 0).unwrap()[6].y - 0.6).abs() < 1e-5);
+    assert!(moved.add_curve_point(48000, 0, f64::NAN, 0.5).is_err());
+    let mut full = moved;
+    full.band_count = 32;
+    full.bands.resize(32, Band::default());
+    assert!(full.add_curve_point(48000, 0, 0.5, 0.5).is_err());
+}
+
+#[test]
+fn curve_addition_refuses_inconsistent_public_band_storage_without_panicking() {
+    let profile = EqualizerProfile {
+        band_count: 4,
+        bands: vec![],
+        ..Default::default()
+    };
+    assert!(profile.add_curve_point(48000, 0, 0.5, 0.5).is_err());
 }

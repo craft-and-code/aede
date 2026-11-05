@@ -175,6 +175,12 @@ fn source_channel_edits_use_the_pinned_output_clock_like_other_dsp_edits() {
     let mut base = PlaybackProfile::neutral();
     base.render.output_rate = Some(96000);
     base.effects.equalizer.enabled = true;
+    base.effects.equalizer.band_count = 8;
+    base.effects
+        .equalizer
+        .bands
+        .resize(8, crate::dsp::equalizer::Band::default());
+    base.effects.equalizer.bands[7].frequency_hz = 12000.;
     base.effects.equalizer.bands[7].gain_db = 3.;
     let setup = json!({"action":"pre_setup","sample_rate":8000,"layout_mask":0x63f});
     let created = base.editor_operation(&setup.to_string()).unwrap();
@@ -193,4 +199,111 @@ fn source_channel_edits_use_the_pinned_output_clock_like_other_dsp_edits() {
             created["profile"]["equalizer"]
         );
     }
+}
+
+/// Regenerate the browser's recorded native interactions only when explicitly requested.
+#[test]
+fn aggregate_curve_editor_preserves_response_and_adds_bounded_points() {
+    use crate::dsp::equalizer::{Band, FilterKind};
+    let mut base = PlaybackProfile::neutral();
+    base.effects.equalizer.enabled = true;
+    base.effects.equalizer.band_count = 1;
+    base.effects.equalizer.bands = vec![Band::new(FilterKind::Bell, 1000., 3., 1.).unwrap()];
+    let add = json!({"action":"equalizer_add","sample_rate":48000,"channel":0,"x":0.5,"y":0.5});
+    let reply = base.editor_operation(&add.to_string()).unwrap();
+    assert_eq!(reply["profile"]["equalizer"]["band_count"], 2);
+    let added = PlaybackProfile::parse(&reply["profile"]).unwrap();
+    let point = json!({"action":"equalizer_curve_point","sample_rate":48000,"channel":0,"band":0,"key":"ArrowUp"});
+    let moved = base.editor_operation(&point.to_string()).unwrap();
+    assert_ne!(
+        moved["view"]["response"],
+        base.equalizer_view(48000).unwrap()["response"]
+    );
+    let mut knob = base.clone();
+    knob.effects.equalizer.bands[0].gain_db = 3.1;
+    let fixture = json!({"document":base.document().unwrap(),"view":base.equalizer_view(48000).unwrap(),"add":{"request":add,"reply":reply},"point":{"request":point,"reply":moved},"knob":{"document":knob.document().unwrap(),"view":knob.equalizer_view(48000).unwrap()}});
+    assert!(added.equalizer_view(48000).unwrap()["handles"][0][1]["curve_y"].is_number());
+    assert_eq!(base.effects.equalizer.band_count, 1);
+    if let Ok(path) = std::env::var("AEDE_EQ_CURVE_FIXTURE") {
+        std::fs::write(path, serde_json::to_vec(&fixture).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn equalizer_defaults_to_six_and_reset_keeps_other_dsp_controls() {
+    let mut base = PlaybackProfile::neutral();
+    assert_eq!(base.effects.equalizer.band_count, 6);
+    base.preamp = -3.;
+    base.effects.crossfeed = 0.3;
+    base.effects.equalizer.enabled = true;
+    base.effects.equalizer.bands[0].gain_db = 5.;
+    let reset = base
+        .editor_operation(r#"{"action":"equalizer_reset","sample_rate":48000}"#)
+        .unwrap();
+    let profile = PlaybackProfile::parse(&reset["profile"]).unwrap();
+    assert_eq!(profile.effects.equalizer, Default::default());
+    assert_eq!(profile.preamp, -3.);
+    assert_eq!(profile.effects.crossfeed, 0.3);
+    assert_eq!(base.effects.equalizer.bands[0].gain_db, 5.);
+    if let Ok(path) = std::env::var("AEDE_EQ_BANDS_FIXTURE") {
+        let remove_request =
+            json!({"action":"equalizer_remove","sample_rate":48000,"channel":0,"band":0});
+        let removed = base.editor_operation(&remove_request.to_string()).unwrap();
+        let reset_request = json!({"action":"equalizer_reset","sample_rate":48000});
+        let reset = PlaybackProfile::parse(&removed["profile"])
+            .unwrap()
+            .editor_operation(&reset_request.to_string())
+            .unwrap();
+        let add_request =
+            json!({"action":"equalizer_add","sample_rate":48000,"channel":0,"x":0.5,"y":0.5});
+        let added = PlaybackProfile::parse(&reset["profile"])
+            .unwrap()
+            .editor_operation(&add_request.to_string())
+            .unwrap();
+        let fixture = json!({"document":base.document().unwrap(),"view":base.equalizer_view(48000).unwrap(),"remove":{"request":remove_request,"reply":removed},"reset":{"request":reset_request,"reply":reset},"add":{"request":add_request,"reply":added}});
+        std::fs::write(path, serde_json::to_vec(&fixture).unwrap()).unwrap();
+    }
+}
+#[test]
+fn removing_a_band_keeps_retained_slots_and_the_other_channel() {
+    use crate::dsp::equalizer::{Band, EqualizerProfile};
+    let mut base = PlaybackProfile::neutral();
+    base.effects.equalizer = EqualizerProfile {
+        enabled: true,
+        band_count: 2,
+        bands: vec![Band::default(); 3],
+        channels_linked: false,
+        right: Some(Box::new(EqualizerProfile {
+            enabled: true,
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    base.effects.equalizer.bands[2].gain_db = 9.;
+    let next = base
+        .editor_operation(
+            r#"{"action":"equalizer_remove","sample_rate":48000,"channel":0,"band":0}"#,
+        )
+        .unwrap();
+    let next = PlaybackProfile::parse(&next["profile"]).unwrap();
+    assert_eq!(next.effects.equalizer.band_count, 1);
+    assert_eq!(next.effects.equalizer.bands.len(), 2);
+    assert_eq!(next.effects.equalizer.bands[1].gain_db, 9.);
+    assert_eq!(next.effects.equalizer.right, base.effects.equalizer.right);
+    assert!(
+        next.editor_operation(
+            r#"{"action":"equalizer_remove","sample_rate":48000,"channel":0,"band":0}"#
+        )
+        .is_err()
+    );
+    assert!(
+        base.editor_operation(
+            r#"{"action":"equalizer_remove","sample_rate":48000,"channel":0,"band":2}"#
+        )
+        .is_err()
+    );
+    assert!(
+        base.editor_operation(r#"{"action":"equalizer_reset","sample_rate":48000,"unknown":true}"#)
+            .is_err()
+    );
 }

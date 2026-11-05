@@ -193,6 +193,30 @@ impl PlaybackProfile {
         next.effects.filter_bound(rate).map_err(|e| e.to_string())?;
         Ok(Some(next.effects.clone()))
     }
+    /// Prepare only live tone/preamp edits against the captured source and filter headroom.
+    /// Clock, normalization, source routing and protection still require their ordinary lifecycle.
+    #[cfg(feature = "profiles-json")]
+    pub fn live_source_controls(
+        &self,
+        next: &Self,
+        rate: u32,
+        gain: SourceGain,
+        album: Option<&super::AlbumProfile>,
+    ) -> Result<Option<super::PreparedControls>, String> {
+        next.validate()?;
+        if self.pre_downmix != next.pre_downmix
+            || self.legacy != next.legacy
+            || self.normalize != next.normalize
+            || self.render != next.render
+        {
+            return Ok(None);
+        }
+        let mut profile = self.clone();
+        profile.bass = next.bass;
+        profile.treble = next.treble;
+        profile.preamp = next.preamp;
+        profile.prepare_album(rate, gain, album).map(Some)
+    }
     /// Original-bit routes reject every requested PCM operation before opening a device.
     pub fn require_original_bits(&self) -> Result<(), String> {
         self.validate()?;

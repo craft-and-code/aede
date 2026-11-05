@@ -129,3 +129,30 @@ fn live_filter_admission_keeps_source_clock_gain_and_protection_ownership() {
     next.render.buffer_ms = 2000;
     assert!(base.live_filters(&next, 48000).unwrap().is_none());
 }
+
+#[test]
+#[cfg(feature = "profiles-json")]
+fn live_broad_controls_keep_album_evidence_and_refuse_a_changed_source_lifecycle() {
+    let mut before = PlaybackProfile::neutral();
+    before.normalize = Normalization::Album;
+    let mut next = before.clone();
+    next.bass = 6.;
+    next.preamp = -3.;
+    let gain = SourceGain::AlreadyApplied { peak: Some(0.25) };
+    let prepared = before
+        .live_source_controls(&next, 48000, gain, None)
+        .unwrap()
+        .unwrap();
+    let expected = next.prepare(48000, gain).unwrap();
+    assert_eq!(prepared.tone, expected.tone);
+    assert_eq!(prepared.gain_db, expected.gain_db);
+    next.normalize = Normalization::Track;
+    assert!(
+        before
+            .live_source_controls(&next, 48000, gain, None)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(before.bass, 0.);
+    assert_eq!(before.preamp, 0.);
+}

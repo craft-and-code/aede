@@ -124,6 +124,19 @@ impl<const N: usize> ChannelSourceProcessor<N> {
             .map(parts)
             .map_err(|e| e.to_string())
     }
+    /// Apply shared, smoothed source controls on the worker; no decoder/device is reopened.
+    pub fn update_controls(
+        &mut self,
+        token: usize,
+        tone: ToneControls,
+        gain_db: f32,
+    ) -> Result<bool, String> {
+        self.session.as_mut().map_or(Ok(false), |session| {
+            session
+                .update_controls(token, tone, gain_db)
+                .map_err(|error| error.to_string())
+        })
+    }
     /// Seal a source visit without inventing a natural-join fade.
     pub fn end(&mut self) -> Result<Vec<ChannelPart<N>>, String> {
         self.session

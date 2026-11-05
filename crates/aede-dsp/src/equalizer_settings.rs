@@ -76,8 +76,8 @@ impl Default for EqualizerProfile {
     fn default() -> Self {
         Self {
             enabled: false,
-            band_count: 8,
-            bands: [31.25, 62.5, 125., 250., 500., 1000., 4000., 12000.]
+            band_count: 6,
+            bands: [31.25, 125., 500., 2000., 6000., 12000.]
                 .into_iter()
                 .map(|frequency_hz| Band {
                     frequency_hz,

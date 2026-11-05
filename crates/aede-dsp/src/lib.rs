@@ -33,6 +33,7 @@ mod rate_quality;
 pub use rate::{RateConverter, RateError};
 pub use rate_quality::ResamplingQuality;
 pub mod equalizer;
+mod live_tone;
 pub mod multichannel;
 pub mod room;
 mod tone;
@@ -195,8 +196,7 @@ pub struct Dsp {
     current_gain: f64,
     target_gain: f64,
     ramp_remaining: u64,
-    tone: Option<tone::ToneEq>,
-    tone_boost_scale: f64,
+    tone: live_tone::LiveTone,
 }
 
 impl Dsp {
@@ -207,8 +207,7 @@ impl Dsp {
             current_gain: 1.0,
             target_gain: 1.0,
             ramp_remaining: 0,
-            tone: None,
-            tone_boost_scale: 1.0,
+            tone: live_tone::LiveTone::default(),
         }
     }
 
@@ -221,14 +220,12 @@ impl Dsp {
     /// bypass; prepare this outside the audio callback. A new setting starts
     /// with cleared filter state.
     pub fn set_tone(&mut self, controls: ToneControls) -> Result<(), DspError> {
-        let tone = if controls.is_flat() {
-            None
-        } else {
-            Some(tone::ToneEq::new(self.format, controls)?)
-        };
-        self.tone_boost_scale = 10.0_f64.powf(-f64::from(controls.safe_preamp_db()) / 20.0);
-        self.tone = tone;
+        self.tone = live_tone::LiveTone::fixed(self.format, controls)?;
         Ok(())
+    }
+    /// Prepare a ten-millisecond, frame-aligned shelf transition outside the audio callback.
+    pub fn transition_tone(&mut self, controls: ToneControls) -> Result<(), DspError> {
+        self.tone.transition(self.format, controls)
     }
 
     /// Set a stream gain, typically chosen from loudness metadata.
@@ -279,8 +276,7 @@ impl Dsp {
             if !sample.is_finite() {
                 return Err(DspError::NonFiniteSample);
             }
-            if f64::from(sample.abs()) * maximum_gain * self.tone_boost_scale > f64::from(f32::MAX)
-            {
+            if f64::from(sample.abs()) * maximum_gain * self.tone.bound() > f64::from(f32::MAX) {
                 return Err(DspError::SampleOverflow);
             }
         }
@@ -297,9 +293,7 @@ impl Dsp {
             }
             for (channel, sample) in frame.iter_mut().enumerate() {
                 let mut processed = f64::from(*sample) * self.current_gain;
-                if let Some(tone) = &mut self.tone {
-                    processed = tone.run(channel, processed);
-                }
+                processed = self.tone.run(channel, processed);
                 if !processed.is_finite() || processed.abs() > f64::from(f32::MAX) {
                     return Err(DspError::SampleOverflow);
                 }
@@ -311,6 +305,7 @@ impl Dsp {
                     *sample = sample.clamp(-1.0, 1.0);
                 }
             }
+            self.tone.advance();
         }
         Ok(stats)
     }

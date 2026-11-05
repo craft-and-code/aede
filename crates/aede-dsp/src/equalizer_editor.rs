@@ -96,6 +96,159 @@ impl EqualizerProfile {
             .map(|(i, b)| handle(rate, i, b, mode))
             .collect()
     }
+    /// Place vector-style handles on the actual summed filter response, including bypass.
+    pub fn curve_handles(&self, rate: u32, channel: usize) -> Result<Vec<PointHandle>, Error> {
+        let mut handles = self.point_handles(rate, channel)?;
+        if !self.enabled {
+            for h in &mut handles {
+                h.y = 0.5;
+            }
+            return Ok(handles);
+        }
+        let bands = self.bands_for_channel(channel);
+        for h in &mut handles {
+            let frequency = 10. * (super::curve::display_upper_hz(rate)? / 10.).powf(h.x);
+            let gain = bands.iter().try_fold(0., |sum, band| {
+                super::curve::band_db(*band, rate, frequency).map(|value| sum + value)
+            })?;
+            h.y = ((24. - gain) / 48.).clamp(0., 1.);
+        }
+        Ok(handles)
+    }
+    /// Edit an aggregate response point. Bell/shelf centre gains share the streaming coefficients.
+    /// A direct curve gesture explicitly activates the master and selected band.
+    pub fn edit_curve_point(
+        &self,
+        rate: u32,
+        channel: usize,
+        index: usize,
+        edit: PointEdit,
+    ) -> Result<Self, Error> {
+        self.validate()?;
+        let mut next = self.clone();
+        next.enabled = true;
+        let target = if channel == 0 {
+            &mut next
+        } else {
+            next.right.as_deref_mut().ok_or(Error::InvalidProfile)?
+        };
+        if target.mode == Mode::Parametric {
+            target
+                .bands
+                .get_mut(index)
+                .ok_or(Error::InvalidProfile)?
+                .enabled = true;
+        }
+        if let PointEdit::Position { x, y: Some(y) } = edit {
+            if !y.is_finite() {
+                return Err(Error::InvalidProfile);
+            }
+            if let Some(x) = x {
+                next = next.edit_point(
+                    rate,
+                    channel,
+                    index,
+                    PointEdit::Position {
+                        x: Some(x),
+                        y: None,
+                    },
+                )?;
+            }
+            let bands = next.bands_for_channel(channel);
+            let band = *bands.get(index).ok_or(Error::InvalidProfile)?;
+            let other = bands
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != index)
+                .try_fold(0., |sum, (_, b)| {
+                    super::curve::band_db(*b, rate, f64::from(band.frequency_hz)).map(|v| sum + v)
+                })?;
+            let total = 24. - 48. * y.clamp(0., 1.);
+            let factor = if matches!(
+                band.kind,
+                super::FilterKind::LowShelf | super::FilterKind::HighShelf
+            ) {
+                2.
+            } else {
+                1.
+            };
+            let gain = ((total - other) * factor).clamp(GAIN_DB_LIMITS[0], GAIN_DB_LIMITS[1]);
+            next.edit_point(
+                rate,
+                channel,
+                index,
+                PointEdit::Position {
+                    x: None,
+                    y: Some((24. - gain) / 48.),
+                },
+            )
+        } else {
+            next.edit_point(rate, channel, index, edit)
+        }
+    }
+    /// Add one bounded parametric curve point, preserving hidden retained settings beyond it.
+    pub fn add_curve_point(
+        &self,
+        rate: u32,
+        channel: usize,
+        x: f64,
+        y: f64,
+    ) -> Result<Self, Error> {
+        self.validate()?;
+        if channel > 1 || (channel == 1 && self.channels_linked) {
+            return Err(Error::InvalidProfile);
+        }
+        let mut next = self.clone();
+        let target = if channel == 0 {
+            &mut next
+        } else {
+            next.right.as_deref_mut().ok_or(Error::InvalidProfile)?
+        };
+        if target.mode != Mode::Parametric || target.band_count >= super::MAX_BANDS {
+            return Err(Error::InvalidProfile);
+        }
+        let index = target.band_count;
+        if index == target.bands.len() {
+            target.bands.push(Band::default());
+        } else {
+            target.bands[index] = Band::default();
+        }
+        target.band_count += 1;
+        next.edit_curve_point(
+            rate,
+            channel,
+            index,
+            PointEdit::Position {
+                x: Some(x),
+                y: Some(y),
+            },
+        )
+    }
+    /// Remove a selected parametric band, retaining hidden slots and the other channel.
+    pub fn remove_curve_point(
+        &self,
+        rate: u32,
+        channel: usize,
+        index: usize,
+    ) -> Result<Self, Error> {
+        self.validate()?;
+        if channel > 1 || channel == 1 && self.channels_linked {
+            return Err(Error::InvalidProfile);
+        }
+        let mut next = self.clone();
+        let target = if channel == 0 {
+            &mut next
+        } else {
+            next.right.as_deref_mut().ok_or(Error::InvalidProfile)?
+        };
+        if target.mode != Mode::Parametric || target.band_count <= 1 || index >= target.band_count {
+            return Err(Error::InvalidProfile);
+        }
+        target.bands.remove(index);
+        target.band_count -= 1;
+        next.peak_bound(rate)?;
+        Ok(next)
+    }
     /// Edit a captured profile atomically. Linking, fixed graphic centres/Q and Nyquist are
     /// enforced here; renderers supply normalized input, never frequency/gain formulas.
     pub fn edit_point(

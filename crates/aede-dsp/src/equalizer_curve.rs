@@ -33,6 +33,28 @@ pub(crate) fn display_frequencies(rate: u32, points: usize) -> Result<Vec<f64>, 
         .map(|i| 10. * (upper / 10.).powf(i as f64 / (points - 1) as f64))
         .collect())
 }
+pub(super) fn band_db(band: super::Band, rate: u32, frequency: f64) -> Result<f64, Error> {
+    if band.identity() {
+        return Ok(0.);
+    }
+    response_db(band.coefficients(rate)?, rate, frequency)
+}
+fn response_db(c: biquad::Coefficients<f64>, rate: u32, frequency: f64) -> Result<f64, Error> {
+    let w = std::f64::consts::TAU * frequency / f64::from(rate);
+    let real = c.b0 + c.b1 * w.cos() + c.b2 * (2. * w).cos();
+    let imaginary = -c.b1 * w.sin() - c.b2 * (2. * w).sin();
+    let denominator = (1. + c.a1 * w.cos() + c.a2 * (2. * w).cos()).powi(2)
+        + (-c.a1 * w.sin() - c.a2 * (2. * w).sin()).powi(2);
+    let gain = 10.
+        * ((real * real + imaginary * imaginary) / denominator)
+            .max(1e-30)
+            .log10();
+    if gain.is_finite() {
+        Ok(gain)
+    } else {
+        Err(Error::InvalidProfile)
+    }
+}
 impl EqualizerProfile {
     /// Inspect the actual biquad transfer functions. This is preparation work, never a callback.
     /// Invalid active Nyquist combinations are refused exactly as they are during playback.
@@ -46,20 +68,9 @@ impl EqualizerProfile {
             for band in self.bands_for_channel(channel) {
                 let mut values = vec![0.; points];
                 if self.enabled && !band.identity() {
-                    let c = band.coefficients(rate)?;
+                    let coefficients = band.coefficients(rate)?;
                     for (i, &frequency) in frequencies_hz.iter().enumerate() {
-                        let w = std::f64::consts::TAU * frequency / f64::from(rate);
-                        let real = c.b0 + c.b1 * w.cos() + c.b2 * (2. * w).cos();
-                        let imaginary = -c.b1 * w.sin() - c.b2 * (2. * w).sin();
-                        let denominator = (1. + c.a1 * w.cos() + c.a2 * (2. * w).cos()).powi(2)
-                            + (-c.a1 * w.sin() - c.a2 * (2. * w).sin()).powi(2);
-                        let gain = 10.
-                            * ((real * real + imaginary * imaginary) / denominator)
-                                .max(1e-30)
-                                .log10();
-                        if !gain.is_finite() {
-                            return Err(Error::InvalidProfile);
-                        }
+                        let gain = response_db(coefficients, rate, frequency)?;
                         values[i] = gain;
                         sum_db[i] += gain;
                     }

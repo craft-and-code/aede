@@ -164,3 +164,24 @@ fn a_short_pair_can_flush_before_admitting_a_third_visit_without_losing_frames()
         vec![2]
     );
 }
+
+#[test]
+fn live_source_gain_preserves_frame_attribution_and_natural_completion_without_reopening() {
+    let mut source = SourceProcessor::new(48000);
+    source.begin(7, 48000, ToneControls::FLAT, 0.).unwrap();
+    let first = source.push(&[[0.1; 2]; 100]).unwrap();
+    assert_eq!(first.iter().map(|p| p.frames.len()).sum::<usize>(), 100);
+    assert!(source.update_controls(7, ToneControls::FLAT, -6.).unwrap());
+    let next = source.push(&[[0.1; 2]; 1000]).unwrap();
+    let frames = next
+        .iter()
+        .flat_map(|p| p.frames.iter())
+        .collect::<Vec<_>>();
+    assert!(frames[0][0] < 0.1 && frames[0][0] > 0.09);
+    assert!((frames.last().unwrap()[0] - 0.1 * 10_f32.powf(-6. / 20.)).abs() < 1e-6);
+    assert!(next.iter().all(|part| part.token == 7));
+    let mut end = source.end().unwrap();
+    end.extend(source.finish().unwrap());
+    assert_eq!(end.iter().filter(|p| p.complete).count(), 1);
+    assert!(!source.update_controls(7, ToneControls::FLAT, 0.).unwrap());
+}

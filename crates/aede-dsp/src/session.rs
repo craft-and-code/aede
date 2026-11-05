@@ -106,6 +106,8 @@ pub struct SessionBlock<'a> {
 struct PendingTrack {
     token: usize,
     gain_db: f32,
+    tone: ToneControls,
+    started: bool,
     end_frame: Option<u64>,
 }
 
@@ -115,7 +117,8 @@ struct PendingTrack {
 /// tracks share the converter, fractional frame accounting and tone-filter
 /// state. Gain is selected separately for each track after rate conversion.
 /// Output frame boundaries are `ceil(cumulative source frames × rate ratio)`.
-/// A discontinuity, format or tone change requires a new session.
+/// A discontinuity or format change requires a new session. Explicit live tone/gain
+/// updates retain each pending track’s target and transition without resetting the converter.
 ///
 /// Call `end_track` only after the source was completely decoded, then start
 /// the next compatible track or call `finish` once at the end of the group.
@@ -128,6 +131,7 @@ pub struct PcmSession {
     output: PcmFormat,
     tone: ToneControls,
     dsp: Dsp,
+    applied_gain: Option<f32>,
     guard: bool,
     converter: Option<RateConverter>,
     source_filter: Option<(crate::multichannel::Profile, crate::multichannel::Processor)>,
@@ -171,6 +175,7 @@ impl PcmSession {
             output,
             tone,
             dsp,
+            applied_gain: None,
             guard: true,
             converter,
             source_filter: None,
@@ -185,6 +190,42 @@ impl PcmSession {
         })
     }
 
+    /// Update a pending source's absolute gain and global shelves without reopening the converter.
+    /// Already emitted frames remain immutable; only a current front source starts a gain ramp.
+    pub fn update_controls(
+        &mut self,
+        token: usize,
+        tone: ToneControls,
+        gain_db: f32,
+    ) -> Result<bool, SessionError> {
+        let mut validation = Dsp::new(self.output);
+        validation.set_gain_db(gain_db, 0)?;
+        let Some(index) = self.tracks.iter().position(|track| track.token == token) else {
+            return Ok(false);
+        };
+        if self.finished {
+            return Ok(false);
+        }
+        if index == 0 {
+            if !self.tracks[0].started {
+                let initial = self.tracks[0].gain_db;
+                self.dsp.set_gain_db(initial, 0)?;
+                self.applied_gain = Some(initial);
+            }
+            if tone != self.tone {
+                self.dsp.transition_tone(tone)?;
+                self.tone = tone;
+            }
+            if self.applied_gain != Some(gain_db) {
+                self.dsp
+                    .set_gain_db(gain_db, u64::from(self.output.sample_rate() / 100).max(1))?;
+                self.applied_gain = Some(gain_db);
+            }
+        }
+        self.tracks[index].gain_db = gain_db;
+        self.tracks[index].tone = tone;
+        Ok(true)
+    }
     /// Leave finite float headroom for an explicitly configured downstream protector.
     /// The caller must apply a final guard/limiter before any device conversion.
     pub fn unclipped(
@@ -242,6 +283,8 @@ impl PcmSession {
         self.tracks.push_back(PendingTrack {
             token,
             gain_db,
+            tone: self.tone,
+            started: false,
             end_frame: None,
         });
         self.active = true;
@@ -383,7 +426,11 @@ impl PcmSession {
         let mut offset = 0;
         self.complete_ready_tracks(offset)?;
         while offset < self.samples.len() {
-            let track = self.tracks.front().ok_or(SessionError::OutputTimeline)?;
+            let track = self
+                .tracks
+                .front_mut()
+                .ok_or(SessionError::OutputTimeline)?;
+            track.started = true;
             let boundary = track.end_frame.unwrap_or(current_boundary);
             let available = boundary
                 .checked_sub(self.output_frames)
@@ -397,7 +444,14 @@ impl PcmSession {
             let token = track.token;
             let gain_db = track.gain_db;
             let sealed = track.end_frame.is_some();
-            self.dsp.set_gain_db(gain_db, 0)?;
+            if track.tone != self.tone {
+                self.dsp.transition_tone(track.tone)?;
+                self.tone = track.tone;
+            }
+            if self.applied_gain != Some(gain_db) {
+                self.dsp.set_gain_db(gain_db, 0)?;
+                self.applied_gain = Some(gain_db);
+            }
             let stats = if self.guard {
                 self.dsp
                     .process_for_output(&mut self.samples[offset..end])?
@@ -428,3 +482,6 @@ impl PcmSession {
         Ok(())
     }
 }
+#[cfg(test)]
+#[path = "session_live_tests.rs"]
+mod live_tests;

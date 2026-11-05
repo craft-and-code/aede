@@ -6,7 +6,7 @@ Aède owns the shared profile, algorithms, presets and validation used by native
 
 | Control | Behavior |
 | --- | --- |
-| Equalizer | 1–32 parametric bands, eight neutral bands initially, or graphic layouts with 10/15/31 bands. Linked or independent L/R, individual bypass and frequency/gain/Q controls. The common editor includes movable frequency/gain points and Q-width handles. Active frequencies must remain below output Nyquist. |
+| Equalizer | 1–32 parametric bands, six neutral bands initially, or graphic layouts with 10/15/31 bands. Linked or independent L/R, individual bypass and frequency/gain/Q controls. The common editor includes movable frequency/gain points and Q-width handles. Active frequencies must remain below output Nyquist. |
 | EQ level compensation | Optional fixed, stereo-linked estimate based on the filter response, bounded to ±12 dB. It is not programme loudness measurement; preventive gain and protection take priority. |
 | Preventive gain | Uses current source peak evidence from FlacCompagnon when available, with conservative reserves for tone, parametric equalization, impulse response and crossfeed. Missing evidence remains explicit. |
 | True-peak protection | One linked gain across the admitted output bus, default ceiling −1 dBTP, adjustable from −24 to −0.1 dBTP. Uses 8× peak reconstruction, 5 ms preview and 100 ms release. This preview is separate from the transport ramp. |

@@ -187,3 +187,22 @@ fn overflow_is_rejected_before_any_sample_is_changed() {
     assert_eq!(dsp.process(&mut samples), Err(DspError::SampleOverflow));
     assert_eq!(samples, [0.1, f32::MAX]);
 }
+
+#[test]
+fn live_tone_changes_are_frame_linked_smoothed_and_keep_the_last_queued_target() {
+    let mut dsp = Dsp::new(PcmFormat::new(48000, 2).unwrap());
+    let mut warm = vec![0.1; 2000];
+    dsp.process(&mut warm).unwrap();
+    dsp.transition_tone(ToneControls::new(6., 0.).unwrap())
+        .unwrap();
+    let mut first = vec![0.1; 2];
+    dsp.process(&mut first).unwrap();
+    assert!((first[0] - 0.1).abs() < 0.002);
+    assert_eq!(first[0], first[1]);
+    dsp.transition_tone(ToneControls::new(-6., 0.).unwrap())
+        .unwrap();
+    let mut rest = vec![0.1; 10000];
+    dsp.process(&mut rest).unwrap();
+    assert!(rest.iter().all(|v| v.is_finite()));
+    assert!((rest[9999] - 0.1 * 10_f32.powf(-6. / 20.)).abs() < 1e-5);
+}

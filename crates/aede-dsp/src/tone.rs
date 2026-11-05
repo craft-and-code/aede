@@ -12,8 +12,8 @@ const MAX_CORNER_FRACTION: f64 = 0.35;
 
 /// Optional broad tone controls, each limited to ±12 dB.
 ///
-/// Flat controls bypass both filters exactly. Replacing controls starts fresh
-/// filter state and should be done between streams, not mid-block.
+/// Flat controls bypass both filters exactly. Fixed replacement starts fresh state;
+/// Dsp::transition_tone prepares a short frame-linked crossfade for live editing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToneControls {
     bass_db: f32,

@@ -153,7 +153,7 @@ impl PlaybackProfile {
         }
         let channel = if matches!(
             value["action"].as_str(),
-            Some("effects_patch" | "crossfeed_preset" | "render_patch")
+            Some("effects_patch" | "crossfeed_preset" | "render_patch" | "equalizer_reset")
         ) {
             0
         } else {
@@ -260,7 +260,38 @@ impl PlaybackProfile {
                     flag(&value, "combine_impulse")?,
                 )?
             }
-            Some("equalizer_point") => {
+            Some("equalizer_reset") => {
+                object(&value, &["action", "sample_rate"])?;
+                let mut next = self.clone();
+                next.effects.equalizer = Default::default();
+                next
+            }
+            Some("equalizer_remove") => {
+                object(&value, &["action", "sample_rate", "channel", "band"])?;
+                let mut next = self.clone();
+                next.effects.equalizer = self
+                    .effects
+                    .equalizer
+                    .remove_curve_point(rate, channel, index(&value, "band")?)
+                    .map_err(|e| e.to_string())?;
+                next
+            }
+            Some("equalizer_add") => {
+                object(&value, &["action", "sample_rate", "channel", "x", "y"])?;
+                let mut next = self.clone();
+                next.effects.equalizer = self
+                    .effects
+                    .equalizer
+                    .add_curve_point(
+                        rate,
+                        channel,
+                        value["x"].as_f64().ok_or("Missing curve x.")?,
+                        value["y"].as_f64().ok_or("Missing curve y.")?,
+                    )
+                    .map_err(|e| e.to_string())?;
+                next
+            }
+            Some("equalizer_point" | "equalizer_curve_point") => {
                 object(
                     &value,
                     &[
@@ -297,11 +328,19 @@ impl PlaybackProfile {
                     }
                 };
                 let mut next = self.clone();
-                next.effects.equalizer = self
-                    .effects
-                    .equalizer
-                    .edit_point(rate, channel, index(&value, "band")?, edit)
-                    .map_err(|e| e.to_string())?;
+                next.effects.equalizer = if value["action"] == "equalizer_curve_point" {
+                    self.effects.equalizer.edit_curve_point(
+                        rate,
+                        channel,
+                        index(&value, "band")?,
+                        edit,
+                    )
+                } else {
+                    self.effects
+                        .equalizer
+                        .edit_point(rate, channel, index(&value, "band")?, edit)
+                }
+                .map_err(|e| e.to_string())?;
                 next
             }
             _ => return Err("Unsupported profile editor operation.".into()),
