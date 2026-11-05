@@ -91,6 +91,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "query_editor_v1",
         "label_logos",
         "album_track_pages",
+        "artist_track_pages",
         "track_catalog_pages",
         "catalog_added_dates",
         "missing_studio_albums",

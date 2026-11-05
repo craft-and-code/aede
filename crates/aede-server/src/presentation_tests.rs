@@ -294,7 +294,7 @@ fn complete_track_pages_search_tags_and_preserve_albumless_rows() {
         .tags
         .insert("mood".into(), vec!["Électricité".into()]);
     c.tracks[0].release_id = None;
-    let page = track_pages::listing(&c, None, 0, 50, Some("electricite")).unwrap();
+    let page = track_pages::listing(&c, None, 0, 50, Some("electricite"), None).unwrap();
     assert_eq!(page["total"], 1);
     assert!(page["items"][0]["release"].is_null());
     assert!(page["items"][0]["album_position"].is_null());
@@ -313,15 +313,15 @@ fn complete_track_pages_search_tags_and_preserve_albumless_rows() {
         source_id: None,
     });
     assert_eq!(
-        track_pages::listing(&c, None, 0, 50, Some("theremin")).unwrap()["total"],
+        track_pages::listing(&c, None, 0, 50, Some("theremin"), None).unwrap()["total"],
         1
     );
     c.credits[0].entity_kind = EntityKind::Release;
     assert_eq!(
-        track_pages::listing(&c, None, 0, 50, Some("theremin")).unwrap()["total"],
+        track_pages::listing(&c, None, 0, 50, Some("theremin"), None).unwrap()["total"],
         0
     );
-    let empty = track_pages::listing(&c, None, 0, 50, Some("missing-metadata")).unwrap();
+    let empty = track_pages::listing(&c, None, 0, 50, Some("missing-metadata"), None).unwrap();
     assert_eq!(empty["total"], 0);
 }
 #[test]
@@ -435,12 +435,12 @@ fn label_playback_starts_with_oldest_album_and_preserves_disc_positions() {
 fn track_pages_expose_lyrics_presence_without_lyrics_payloads() {
     let state = sample_state();
     let mut catalog = state.catalog.blocking_read().clone().unwrap();
-    let page = track_pages::listing(&catalog, None, 0, 50, None).unwrap();
+    let page = track_pages::listing(&catalog, None, 0, 50, None, None).unwrap();
     assert_eq!(page["items"][0]["lyrics_available"], false);
     catalog.files[0]
         .tags
         .insert("lyrics".into(), vec!["original control words".into()]);
-    let page = track_pages::listing(&catalog, None, 0, 50, None).unwrap();
+    let page = track_pages::listing(&catalog, None, 0, 50, None, None).unwrap();
     assert_eq!(page["items"][0]["lyrics_available"], true);
     assert!(page["items"][0].get("lyrics").is_none());
 }
@@ -696,4 +696,66 @@ async fn album_pages_expose_owned_local_publication_types_without_fetching_metad
         .unwrap()
         .0;
     assert_eq!(page.items[0]["release_category"], json!("ep"));
+}
+
+#[test]
+fn artist_track_pages_keep_exact_credits_and_original_album_positions() {
+    let state = sample_state();
+    let mut c = state.catalog.blocking_read().clone().unwrap();
+    for id in 1..3 {
+        let mut track = c.tracks[0].clone();
+        track.id = id;
+        c.tracks.push(track);
+        c.releases[0].track_ids.push(id);
+    }
+    c.credits.clear();
+    for (entity_kind, entity_id, role) in [
+        (EntityKind::Track, 1, "performer"),
+        (EntityKind::Track, 1, "composer"),
+        (EntityKind::Release, 0, "main"),
+    ] {
+        c.credits.push(aede_core::model::Credit {
+            artist_id: 0,
+            entity_kind,
+            entity_id,
+            role: role.into(),
+            source: "tags".into(),
+            attributes: Vec::new(),
+            credited_as: None,
+            began: None,
+            ended: None,
+            order: None,
+            source_id: None,
+        });
+    }
+    let album = reference_of(&c, EntityKind::Release, 0).unwrap();
+    let artist = reference_of(&c, EntityKind::Artist, 0).unwrap();
+    let result = track_pages::listing(&c, Some(&album), 0, 50, None, Some(&artist)).unwrap();
+    assert_eq!(result["total"], 1);
+    assert_eq!(
+        result["items"][0]["reference"],
+        reference_of(&c, EntityKind::Track, 1).unwrap()
+    );
+    assert_eq!(result["items"][0]["album_position"], 2);
+    assert_eq!(
+        track_pages::listing(&c, Some(&album), 1, 50, None, Some(&artist)).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        track_pages::listing(
+            &c,
+            Some(&album),
+            0,
+            50,
+            Some("no matching title"),
+            Some(&artist)
+        )
+        .unwrap()["total"],
+        0
+    );
+    assert!(track_pages::listing(&c, Some(&album), 0, 50, None, Some(&album)).is_err());
+    assert!(track_pages::listing(&c, Some(&album), 0, 50, None, Some("artist:absent")).is_err());
 }

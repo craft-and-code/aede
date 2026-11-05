@@ -7,6 +7,7 @@ pub(super) struct Parameters {
     #[serde(rename = "ref")]
     reference: Option<String>,
     q: Option<String>,
+    artist: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
 }
@@ -30,6 +31,7 @@ pub(super) async fn list(
             offset,
             limit,
             query.q.as_deref(),
+            query.artist.as_deref(),
         )
     })
     .await
@@ -41,7 +43,7 @@ pub(super) fn page(
     offset: usize,
     limit: usize,
 ) -> Result<Value, ApiError> {
-    listing(catalog, Some(token), offset, limit, None)
+    listing(catalog, Some(token), offset, limit, None, None)
 }
 fn searchable(
     c: &Catalog,
@@ -73,8 +75,9 @@ pub(super) fn listing(
     offset: usize,
     limit: usize,
     query: Option<&str>,
+    artist: Option<&str>,
 ) -> Result<Value, ApiError> {
-    let ids: Vec<_> = if let Some(token) = token {
+    let mut ids: Vec<_> = if let Some(token) = token {
         if token.len() > MAX_REFERENCE_BYTES {
             return Err(invalid_query("reference is too long"));
         }
@@ -83,6 +86,19 @@ pub(super) fn listing(
     } else {
         c.tracks.iter().map(|t| t.id).collect()
     };
+    if let Some(token) = artist {
+        if token.len() > MAX_REFERENCE_BYTES {
+            return Err(invalid_query("artist reference is too long"));
+        }
+        let artist = catalog::filter_reference(c, token, EntityKind::Artist)?;
+        let credited: std::collections::HashSet<_> = c
+            .credits
+            .iter()
+            .filter(|credit| credit.artist_id == artist && credit.entity_kind == EntityKind::Track)
+            .map(|credit| credit.entity_id)
+            .collect();
+        ids.retain(|id| credited.contains(id));
+    }
     let query = query
         .map(aede_core::text::normalize)
         .filter(|q| !q.is_empty());
