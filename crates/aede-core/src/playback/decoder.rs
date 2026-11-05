@@ -350,6 +350,27 @@ impl FileDecoder {
         Ok(count / channels)
     }
 
+    /// Interactive playback may skip native FLAC packets without decoding the prefix.
+    /// Other formats retain progressive pre-roll; integrity reports partial coverage.
+    pub(crate) fn skip_frames_for_playback(
+        &mut self,
+        frames: u64,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<SeekResult, Error> {
+        if cancelled() {
+            return Err(Error::SeekCancelled);
+        }
+        let origin = match &mut self.inner {
+            Source::Flac(source) => source.seek_frame(frames)?.unwrap_or(0),
+            _ => 0,
+        };
+        let result = self.skip_frames(frames - origin, cancelled)?;
+        Ok(SeekResult {
+            frames: origin + result.frames,
+            reached_eof: result.reached_eof,
+        })
+    }
+
     /// Discard up to `frames` complete source frames from the current position.
     ///
     /// This uses the ordinary decoder, preserving encoder-delay and end-trim

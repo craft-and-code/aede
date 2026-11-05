@@ -42,7 +42,7 @@ impl std::error::Error for Error {}
 pub enum FlacMd5Status {
     /// No nonzero reference signature.
     NoSignature,
-    /// Successful EOF has not been reached.
+    /// Whole-source verification has not completed (also retained after a direct suffix seek).
     Pending,
     /// Complete original PCM matches its signature.
     Verified,

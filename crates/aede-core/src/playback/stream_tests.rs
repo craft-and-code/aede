@@ -462,3 +462,53 @@ fn retaining_source_channels_cannot_silently_replace_an_admitted_converter_forma
     assert!(track.retain_source_channels().is_err());
     assert_eq!(track.format(), before);
 }
+
+#[test]
+fn interactive_flac_seek_decodes_only_the_target_packet_and_suffix_with_partial_evidence() {
+    let (_, full) = source_blocks(&fixture());
+    let expected: Vec<_> = full.into_iter().flatten().collect();
+    let mut track = PcmTrack::open(&fixture()).unwrap();
+    let result = track
+        .seek_for_playback(std::time::Duration::from_millis(350), || false)
+        .unwrap();
+    let frame = 350 * u64::from(track.source_format().sample_rate()) / 1000;
+    assert_eq!(result.frames, frame);
+    let before = track.integrity().unwrap();
+    assert!(before.decoded_frames < frame, "the prefix was not decoded");
+    let mut actual = Vec::new();
+    while let Some(block) = track.read_block(|_| Ok::<(), Infallible>(())).unwrap() {
+        actual.extend_from_slice(block.samples);
+    }
+    assert_eq!(actual, expected[frame as usize * 2..]);
+    let evidence = track.integrity().unwrap();
+    assert!(
+        !evidence.completed,
+        "a suffix cannot certify the complete file"
+    );
+    assert_eq!(
+        evidence.decoded_digest.verdict,
+        aede_audio::integrity::Verdict::Partial
+    );
+}
+
+#[test]
+fn direct_flac_seek_and_progressive_seek_initialize_the_same_resampled_suffix() {
+    let mut outputs = Vec::new();
+    for direct in [false, true] {
+        let mut track = PcmTrack::open(&fixture()).unwrap();
+        track.set_output_rate(48_000).unwrap();
+        let position = std::time::Duration::from_millis(350);
+        if direct {
+            track.seek_for_playback(position, || false).unwrap();
+        } else {
+            track.seek_from_start(position, || false).unwrap();
+        }
+        let mut output = Vec::new();
+        while let Some(block) = track.read_block(|_| Ok::<(), Infallible>(())).unwrap() {
+            output.extend_from_slice(block.samples);
+        }
+        outputs.push(output);
+    }
+    assert!(!outputs[0].is_empty());
+    assert_eq!(outputs[0], outputs[1]);
+}

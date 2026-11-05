@@ -298,6 +298,26 @@ impl PcmTrack {
         position: Duration,
         cancelled: impl FnMut() -> bool,
     ) -> Result<decoder::SeekResult, decoder::Error> {
+        self.seek_position(position, false, cancelled)
+    }
+
+    /// Interactive seek with packet-level native FLAC access. Exact in-packet
+    /// pre-roll preserves the requested source cursor; skipped prefixes remain
+    /// partial integrity evidence. Other codecs use their progressive path.
+    pub fn seek_for_playback(
+        &mut self,
+        position: Duration,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<decoder::SeekResult, decoder::Error> {
+        self.seek_position(position, true, cancelled)
+    }
+
+    fn seek_position(
+        &mut self,
+        position: Duration,
+        direct: bool,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<decoder::SeekResult, decoder::Error> {
         if self.started {
             return Err(decoder::Error::SeekAfterStart);
         }
@@ -306,7 +326,11 @@ impl PcmTrack {
             + u128::from(position.subsec_nanos()) * rate / 1_000_000_000;
         let frames = u64::try_from(frames).map_err(|_| decoder::Error::InvalidPosition)?;
         self.started = true;
-        let result = self.decoder.skip_frames(frames, cancelled)?;
+        let result = if direct {
+            self.decoder.skip_frames_for_playback(frames, cancelled)?
+        } else {
+            self.decoder.skip_frames(frames, cancelled)?
+        };
         self.ended = result.reached_eof;
         Ok(result)
     }

@@ -517,3 +517,27 @@ fn native_speaker_transport_keeps_all_eight_channels_and_refuses_ambiguous_reque
         assert_eq!(samples, data.iter().map(|v| f32::from(*v) / 32768.).collect::<Vec<_>>());
     });
 }
+
+#[test]
+fn interactive_native_flac_seek_keeps_a_suffix_md5_partial_instead_of_comparing_it_with_the_whole_file()
+ {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        install_wav(&fixture, 8).await;
+        let installed = additional_flac(&fixture, "suffix.flac", true).await;
+        let events = producer_events(&fixture, &[&installed.reference], 1500, true).await;
+        let mut audio = 0;
+        let mut ended = false;
+        for event in events {
+            match event {
+                ProducerEvent::Format(format) => assert_eq!(format.position_ms, Some(1500)),
+                ProducerEvent::Audio { bytes, .. } => audio += bytes.len(),
+                ProducerEvent::Eof { .. } => ended = true,
+                ProducerEvent::Error(error) => panic!("suffix failed: {}", error.code),
+                _ => {}
+            }
+        }
+        assert!(audio > 0);
+        assert!(ended);
+    });
+}

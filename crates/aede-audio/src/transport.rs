@@ -21,6 +21,7 @@ pub struct ChannelTransport<const N: usize> {
     quiet: bool,
     played: bool,
     gate: crate::buffering::BufferGate,
+    seek_reserve: usize,
 }
 impl<const N: usize> ChannelTransport<N> {
     /// Arm the configured fade for a newly opened PCM segment. Call only
@@ -58,6 +59,7 @@ impl<const N: usize> ChannelTransport<N> {
             quiet: false,
             played: false,
             gate: crate::buffering::BufferGate::new((rate / 10).max(1) as usize),
+            seek_reserve: (rate / 100).max(1) as usize,
         }
     }
     /// Keep 100 ms of scheduling reserve in the existing half-second ring.
@@ -121,7 +123,7 @@ impl<const N: usize> ChannelTransport<N> {
             .consumed
             .store(consumed.swap(0, Ordering::Relaxed), Ordering::Relaxed);
         self.last = [0.; N];
-        self.gate.restart();
+        self.gate.restart_after_seek(self.seek_reserve);
         self.reset.applied.store(requested, Ordering::Release);
         true
     }

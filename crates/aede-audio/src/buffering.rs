@@ -1,6 +1,7 @@
 //! One startup/recovery policy shared by sample queues and stereo transport transitions.
 pub(crate) struct BufferGate {
     reserve: usize,
+    seek_reserve: Option<usize>,
     buffering: bool,
     rebuffering: bool,
 }
@@ -8,6 +9,7 @@ impl BufferGate {
     pub fn new(reserve: usize) -> Self {
         Self {
             reserve,
+            seek_reserve: None,
             buffering: true,
             rebuffering: false,
         }
@@ -20,10 +22,12 @@ impl BufferGate {
         Ok(())
     }
     pub fn ready(&mut self, available: usize, finished: bool) -> bool {
-        if self.buffering && available < self.reserve && !finished {
+        let reserve = self.seek_reserve.unwrap_or(self.reserve).min(self.reserve);
+        if self.buffering && available < reserve && !finished {
             return false;
         }
         self.buffering = false;
+        self.seek_reserve = None;
         self.rebuffering = false;
         true
     }
@@ -31,10 +35,18 @@ impl BufferGate {
         self.rebuffering
     }
     pub fn starved(&mut self) {
+        self.seek_reserve = None;
         self.buffering = true;
         self.rebuffering = true;
     }
+    /// Only an acknowledged explicit reset gets a short first reserve.
+    /// Starvation always restores the configured full recovery margin.
+    pub fn restart_after_seek(&mut self, frames: usize) {
+        self.restart();
+        self.seek_reserve = Some(frames.max(1));
+    }
     pub fn restart(&mut self) {
+        self.seek_reserve = None;
         self.buffering = true;
         self.rebuffering = false;
     }

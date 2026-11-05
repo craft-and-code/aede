@@ -110,3 +110,32 @@ fn invalid_pcm_ramp_configuration_is_refused_before_rendering() {
         assert!(Transport::with_ramp_ms(48000, Arc::default(), ms).is_err());
     }
 }
+
+#[test]
+fn seek_resumes_after_ten_milliseconds_of_pcm_but_starvation_restores_the_full_reserve() {
+    for rate in [8000, 48000, 192000] {
+        let reset = Arc::new(Reset::default());
+        let mut transport = Transport::new(rate, reset.clone());
+        let full = rate as usize / 10;
+        let quick = rate as usize / 100;
+        assert!(!transport.ready(full - 1, false));
+        assert!(transport.ready(full, false));
+        let (_, mut consumer) = crate::ring::RingBuffer::<[f32; 2]>::new(full * 2);
+        let consumed = AtomicU64::new(23);
+        for _ in 0..=rate / 200 + 1 {
+            transport.sample(None, true);
+        }
+        reset.requested.store(1, Ordering::Release);
+        assert!(transport.flush(&mut consumer, &consumed));
+        assert_eq!(reset.consumed.load(Ordering::Relaxed), 23);
+        assert!(!transport.ready(quick - 1, false));
+        assert!(
+            transport.ready(quick, false),
+            "seek should not wait for the full startup reserve"
+        );
+        transport.starved();
+        assert!(transport.rebuffering());
+        assert!(!transport.ready(full - 1, false));
+        assert!(transport.ready(full, false));
+    }
+}

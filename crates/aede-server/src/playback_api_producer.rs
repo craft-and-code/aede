@@ -379,7 +379,7 @@ fn produce(
         };
         if index == 0 && settings.first_position_ms > 0 {
             let seek = track
-                .seek_from_start(Duration::from_millis(settings.first_position_ms), || {
+                .seek_for_playback(Duration::from_millis(settings.first_position_ms), || {
                     cancelled.load(AtomicOrdering::Acquire)
                 })
                 .map_err(|failure| match failure {

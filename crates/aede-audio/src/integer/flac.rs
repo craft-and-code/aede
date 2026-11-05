@@ -14,7 +14,7 @@ use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{CODEC_TYPE_FLAC, Decoder, DecoderOptions};
 use symphonia::core::conv::ConvertibleSample;
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::FormatReader;
+use symphonia::core::formats::{FormatReader, SeekMode, SeekTo};
 
 use super::{Error, FlacMd5Status};
 
@@ -28,6 +28,7 @@ pub struct FlacDecoder<S: ConvertibleSample> {
     buffer: Option<SampleBuffer<S>>,
     declared_frames: Option<u64>,
     decoded_frames: u64,
+    skipped_frames: u64,
     bits_per_sample: u32,
     native_container: bool,
     integer_output: bool,
@@ -97,6 +98,7 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
             buffer: None,
             declared_frames,
             decoded_frames: 0,
+            skipped_frames: 0,
             bits_per_sample,
             native_container,
             integer_output: false,
@@ -115,13 +117,16 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
 
     pub fn integrity(&self) -> crate::integrity::SourceReport {
         use crate::integrity::{DigestEvidence, SourceReport, Verdict};
-        let covered = self.finished || self.status == FlacMd5Status::Mismatch;
+        let partial = self.skipped_frames > 0;
+        let covered = !partial && (self.finished || self.status == FlacMd5Status::Mismatch);
         SourceReport {
             codec: "FLAC",
             scope: "audio_stream",
             decoded_frames: self.decoded_frames,
             completed: covered,
-            structure: if covered && self.declared_frames == Some(self.decoded_frames) {
+            structure: if partial && self.failure.is_none() {
+                Verdict::Partial
+            } else if covered && self.declared_frames == Some(self.decoded_frames) {
                 Verdict::Verified
             } else if covered && self.declared_frames.is_none() {
                 Verdict::Unsupported
@@ -130,7 +135,9 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
             } else {
                 Verdict::Pending
             },
-            container_checksum: if covered {
+            container_checksum: if partial {
+                Verdict::Partial
+            } else if covered {
                 Verdict::Verified
             } else if self.failure.is_some() {
                 Verdict::Partial
@@ -141,6 +148,7 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
                 algorithm: "md5",
                 verdict: match self.status {
                     FlacMd5Status::NoSignature => Verdict::MissingReference,
+                    FlacMd5Status::Pending if partial => Verdict::Partial,
                     FlacMd5Status::Pending => Verdict::Pending,
                     FlacMd5Status::Verified => Verdict::Verified,
                     FlacMd5Status::Mismatch => Verdict::Failed,
@@ -156,6 +164,50 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
 
     pub fn md5_status(&self) -> FlacMd5Status {
         self.status
+    }
+
+    /// Seek a fresh native FLAC reader to the packet containing `frame`.
+    /// Returns its source cursor; the caller discards the leading samples of that packet before resuming.
+    /// Ogg, unknown lengths and EOF retain progressive seeking. A skipped prefix
+    /// makes complete-stream MD5/CRC evidence partial, even after suffix EOF.
+    pub fn seek_frame(&mut self, frame: u64) -> Result<Option<u64>, Error> {
+        if self.decoded_frames != 0
+            || self.skipped_frames != 0
+            || self.finished
+            || self.failure.is_some()
+        {
+            return Err(decode_error("FLAC seek requires a fresh decoder"));
+        }
+        if frame == 0
+            || !self.native_container
+            || self.declared_frames.is_none_or(|total| frame >= total)
+        {
+            return Ok(None);
+        }
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let seek = self
+                .format
+                .seek(
+                    SeekMode::Accurate,
+                    SeekTo::TimeStamp {
+                        ts: frame,
+                        track_id: self.track_id,
+                    },
+                )
+                .map_err(decode_error)?;
+            if seek.track_id != self.track_id || seek.required_ts != frame || seek.actual_ts > frame
+            {
+                return Err(decode_error("FLAC seek returned an invalid source cursor"));
+            }
+            self.decoder.reset();
+            self.skipped_frames = seek.actual_ts;
+            Ok(Some(seek.actual_ts))
+        }))
+        .unwrap_or_else(|_| Err(decode_error("FLAC seek rejected malformed source data")));
+        if let Err(error) = &result {
+            self.failure = Some(error.to_string());
+        }
+        result
     }
 
     pub fn next_chunk(&mut self) -> Result<Option<Vec<S>>, Error> {
@@ -194,7 +246,7 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
         if packet.track_id() != self.track_id {
             return Err(decode_error("multiplexed FLAC playback is unsupported"));
         }
-        if self.native_container && packet.ts != self.decoded_frames {
+        if self.native_container && packet.ts != self.skipped_frames + self.decoded_frames {
             return Err(decode_error(
                 "FLAC frames are missing, repeated or out of order",
             ));
@@ -256,7 +308,7 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
             .ok_or(Error::InvalidFormat)?;
         if self
             .declared_frames
-            .is_some_and(|expected| self.decoded_frames > expected)
+            .is_some_and(|expected| self.skipped_frames + self.decoded_frames > expected)
         {
             return Err(decode_error("FLAC exceeds its declared source-frame count"));
         }
@@ -276,13 +328,13 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
     fn finish(&mut self) -> Result<Option<Vec<S>>, Error> {
         if self
             .declared_frames
-            .is_some_and(|expected| self.decoded_frames != expected)
+            .is_some_and(|expected| self.skipped_frames + self.decoded_frames != expected)
         {
             return Err(decode_error(
                 "FLAC ended before its declared source-frame count",
             ));
         }
-        if self.status == FlacMd5Status::Pending {
+        if self.status == FlacMd5Status::Pending && self.skipped_frames == 0 {
             match self.decoder.finalize().verify_ok {
                 Some(true) => self.status = FlacMd5Status::Verified,
                 Some(false) => {
@@ -363,3 +415,7 @@ fn frame_sample_rate(data: &[u8], stream_rate: u32) -> Option<u32> {
 fn decode_error(error: impl std::fmt::Display) -> Error {
     Error::Decode(error.to_string())
 }
+
+#[cfg(test)]
+#[path = "flac_seek_tests.rs"]
+mod seek_tests;

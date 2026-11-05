@@ -14,6 +14,9 @@ impl FlacStream {
             .map(|v| v.map(Self))
             .map_err(map_error)
     }
+    pub fn seek_frame(&mut self, frame: u64) -> Result<Option<u64>, Error> {
+        self.0.seek_frame(frame).map_err(map_error)
+    }
     pub fn next_chunk(&mut self) -> Result<Option<Vec<f32>>, Error> {
         self.0.next_chunk().map_err(map_error)
     }
