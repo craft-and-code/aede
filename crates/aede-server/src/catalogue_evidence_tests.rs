@@ -1,0 +1,154 @@
+use super::*;
+use crate::accounts_test_support::{Fixture, http, login};
+use crate::parental_test_support::{policy, save_policy};
+use crate::test_support::{encoded, start_server, test_runtime};
+use aede_core::model::Artist;
+use aede_core::sources::TrackFacts;
+
+#[test]
+fn catalogue_evidence_keeps_acoustic_claims_separate_and_edits_names_as_admin() {
+    let fixture = Fixture::new();
+    let (artist, track, expected, claim) = {
+        let mut guard = fixture.0.catalog.blocking_write();
+        let catalog = guard.as_mut().unwrap();
+        let artist = EntityRef::of(catalog, EntityKind::Artist, 0).unwrap();
+        let track = EntityRef::of(catalog, EntityKind::Track, 0).unwrap();
+        let expected = artist_display(catalog.artist(0).unwrap(), &artist, &Sources::default());
+        let file = &mut catalog.files[catalog.tracks[0].file_id as usize];
+        file.fingerprint = Some(aede_core::fingerprint::Fingerprint {
+            data: "AQID".into(),
+            seconds: 40,
+        });
+        let claim = SourceRecord {
+            key: track.key.clone(),
+            source: aede_core::acoustid::SOURCE.into(),
+            source_id: Some("11111111-1111-4111-8111-111111111111".into()),
+            fetched_at: file.mtime.saturating_sub(1),
+            confidence: Confidence::Matched(93),
+            facts: Facts::Track(TrackFacts {
+                title: Some("Another retained title".into()),
+                recording: Some("11111111-1111-4111-8111-111111111111".into()),
+                score: Some(93),
+                ..TrackFacts::default()
+            }),
+        };
+        store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        (artist.to_token(), track.to_token(), expected, claim)
+    };
+    let mut held = Sources::default();
+    held.set(claim);
+    sources::save(&held, &sources::sources_path(&fixture.0.data_dir)).unwrap();
+    let runtime = test_runtime();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    let user = login(address, "alice");
+    let track_detail = format!("/api/v1/track?ref={}", encoded(&track));
+    let track_provenance = format!("/api/v1/provenance?ref={}", encoded(&track));
+    let (status, detail, _) = http(address, "GET", &track_detail, Some(&user), "");
+    assert_eq!(status, 200, "{detail}");
+    assert_eq!(detail["acoustic_identity"]["fingerprint"]["data"], "AQID");
+    assert_eq!(detail["acoustic_identity"]["acoustid"]["score"], 93);
+    let (status, evidence, _) = http(address, "GET", &track_provenance, Some(&user), "");
+    assert_eq!(status, 200, "{evidence}");
+    assert_eq!(evidence["records"][0]["confidence"], "matched");
+    assert_eq!(evidence["records"][0]["trusted"], false);
+    assert_eq!(evidence["records"][0]["differences"][0]["field"], "title");
+    let write = json!({
+        "reference":artist,
+        "expected":expected,
+        "value":{"sort_name":"A carefully chosen sort name","aliases":["Fictional alias"]}
+    })
+    .to_string();
+    let route = "/api/admin/v1/artist-display";
+    assert_eq!(http(address, "PUT", route, Some(&user), &write).0, 403);
+    let (status, reply, _) = http(address, "PUT", route, Some(&admin), &write);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(http(address, "PUT", route, Some(&admin), &write).0, 409);
+    let artist_detail = format!("/api/v1/artist?ref={}", encoded(&artist));
+    let (_, artist_detail, _) = http(address, "GET", &artist_detail, Some(&user), "");
+    assert_eq!(artist_detail["sort_name"], "A carefully chosen sort name");
+    assert_eq!(artist_detail["aliases"][0], "Fictional alias");
+    let (_, result, _) = http(
+        address,
+        "GET",
+        "/api/me/v1/global-search?kind=artists&q=Fictional%20alias",
+        Some(&user),
+        "",
+    );
+    assert_eq!(result["groups"]["artists"]["total"], 1, "{result}");
+    server.abort();
+}
+
+#[test]
+fn provenance_withholds_provider_details_only_while_artist_filters_are_enabled() {
+    let fixture = Fixture::new();
+    let (track, blocked) = {
+        let mut guard = fixture.0.catalog.blocking_write();
+        let catalog = guard.as_mut().unwrap();
+        catalog.artists.push(Artist {
+            id: 1,
+            key: "blocked guest".into(),
+            name: "Blocked Guest".into(),
+            ..Artist::default()
+        });
+        catalog.files[0].fingerprint = Some(aede_core::fingerprint::Fingerprint {
+            data: "AQID".into(),
+            seconds: 40,
+        });
+        (
+            EntityRef::of(catalog, EntityKind::Track, 0).unwrap(),
+            EntityRef::of(catalog, EntityKind::Artist, 1)
+                .unwrap()
+                .to_token(),
+        )
+    };
+    let mut held = Sources::default();
+    held.set(SourceRecord {
+        key: track.key.clone(),
+        source: aede_core::acoustid::SOURCE.into(),
+        source_id: Some("11111111-1111-4111-8111-111111111111".into()),
+        fetched_at: 20,
+        confidence: Confidence::Matched(90),
+        facts: Facts::Track(TrackFacts {
+            title: Some("Recording featuring Blocked Guest".into()),
+            artists: vec!["Blocked Guest".into()],
+            ..TrackFacts::default()
+        }),
+    });
+    sources::save(&held, &sources::sources_path(&fixture.0.data_dir)).unwrap();
+
+    let runtime = test_runtime();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    let alice = login(address, "alice");
+    let route = format!("/api/v1/provenance?ref={}", encoded(&track.to_token()));
+    save_policy(address, &admin, "alice", policy(vec![]));
+    let (status, full, _) = http(address, "GET", &route, Some(&alice), "");
+    assert_eq!(status, 200, "{full}");
+    assert_eq!(full["records"][0]["facts"]["artists"][0], "Blocked Guest");
+
+    save_policy(address, &admin, "alice", policy(vec![&blocked]));
+    let (status, filtered, _) = http(address, "GET", &route, Some(&alice), "");
+    assert_eq!(status, 200, "{filtered}");
+    assert!(
+        !filtered.to_string().contains("Blocked Guest"),
+        "{filtered}"
+    );
+    let row = &filtered["records"][0];
+    assert_eq!(row["source"], aede_core::acoustid::SOURCE);
+    assert_eq!(row["score"], 90);
+    assert_eq!(row["details_withheld"], true);
+    assert_eq!(row["facts"], json!({}));
+    assert_eq!(row["differences"], json!([]));
+    assert_eq!(row["source_id"], Value::Null);
+    let detail_route = format!("/api/v1/track?ref={}", encoded(&track.to_token()));
+    let (status, detail, _) = http(address, "GET", &detail_route, Some(&alice), "");
+    assert_eq!(status, 200, "{detail}");
+    assert_eq!(detail["acoustic_identity"]["fingerprint"]["data"], "AQID");
+    assert_eq!(detail["acoustic_identity"]["acoustid"], Value::Null);
+    assert!(!detail.to_string().contains("Blocked Guest"), "{detail}");
+
+    let (_, unrestricted, _) = http(address, "GET", &route, Some(&admin), "");
+    assert_eq!(unrestricted, full);
+    server.abort();
+}

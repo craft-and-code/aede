@@ -818,6 +818,7 @@ fn a_round_trip_keeps_every_field() {
         fetched_at: 1_700_000_456,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
+            sort_name: Some("Example, Artist".into()),
             lookup_mbid: None,
             relationships_complete: true,
             area: Some("United States".to_string()),

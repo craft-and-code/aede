@@ -147,6 +147,22 @@ Personal store format 3 retains IDs across saves and backup merges. Formats 1/2 
 
 The additive `label_logos` capability exposes `logo` presence on `/api/v1/labels` rows and `/api/v1/label` details. `/api/v1/artwork?ref=<label-token>&kind=logo` serves only the existing JPEG/static PNG selected under the same confined `assets/labels/<MusicBrainz ID>/` destination as explicit Fanart.tv enrichment. Exact local tag IDs and identified/accepted MusicBrainz identities are eligible; name-only suggestions, rejected claims and path-shaped IDs are not. The ordinary media limits, descriptor checks, parental projection and final account admission apply. GET never requests Fanart.tv or writes a source image. Presence is a filesystem hint, not a promise that an image will remain readable; clients retain an unavailable fallback. Older servers omit `logo` and the capability.
 
+## Contributor portraits
+
+An explicit import without a filename follows the exact MusicBrainz artist’s Wikidata image statement. It returns JSON `null` when that identity has no linked compatible file. Manual imports keep accepting a chosen filename. The `portraits` fetch pass also checks trusted credited identities and members, and the task reports completed stages and processed contributor portraits. An ordinary detail read never calls a provider.
+
+The `portrait` field of a contributor or member participation card returned by `GET /api/v1/music` includes its MusicBrainz ID, the current attribution if present, and whether the engine supports imports. An administrator can submit a single Commons JPEG or PNG filename with `POST /api/admin/v1/contributor-portrait`, using `{"reference":"artist:mbid:…","filename":"Portrait.jpg"}`. The identity must be known in the catalogue or its retained credits or membership data.
+
+Aède saves the image, source, author and licence together in `assets/artists/<mbid>/commons-portrait` under its data directory. When Commons marks an image as public domain without a generic licence URL, the attribution links to the licensing section of that exact file. The first import is retained. Clients retrieve the image through `GET /api/v1/artwork?ref=…&kind=contributor-portrait` with the usual catalogue visibility checks. Viewing a card never contacts Commons.
+
+## Enrichment evidence and artist display names
+
+Use `GET /api/v1/provenance?ref=…` on a visible catalogue entity to inspect the latest stored answers per source. Each reports its observation date, confidence, review, trust and available differences, including linked identity conflicts. A response contains up to 32 observations and marks facts clipped to its display budget. Track details can include a retained file fingerprint and a separate AcoustID answer, including an old answer which no longer matches the current file revision. This excludes virtual tracks that do not own the complete audio file.
+
+With parental artist filtering active, provenance keeps the source, date and review metadata and sets `details_withheld`. Raw facts, identifiers and differences can mention blocked artists outside the visible graph, so Aède omits those values. Track details retain the local fingerprint and omit the external AcoustID answer under the same policy.
+
+An administrator can use `PUT /api/admin/v1/artist-display` with an exact `reference` and `expected` and `value` objects containing `sort_name` and `aliases`. Aède keeps these names as a manual source in its data directory, applies them in the native artist presentation and literal artist search, and refuses stale edits. This operation never retags audio or changes an artist identity.
+
 ## Original DSD playback capability
 
 The additive `dsd_original_playback` status capability advertises the authenticated original-word extension of the existing playback WebSocket. It is independent of the client's DoP device capability and leaves ordinary PCM requests unchanged. Native clients must check this capability before requesting original-bit transport from an engine that may predate it. See [the wire contract and exact source cursor](playback.md#original-dsd-words-for-native-dop-output).
@@ -160,3 +176,5 @@ Whole-image analysis reports, spectrograms, lyrics and acoustic descriptors are 
 The `sacd_pcm_export_plans` capability permits FLAC/WAV recipes for selected SACD tracks. Plans retain the checked original DFF payload and announce PCM destination names; the updated Aède conversion engine performs native filtered PCM24/88.2 kHz conversion by default on the client transfer path. The original-download endpoint remains DFF.
 
 For account-specific album omissions, use `GET /api/me/v1/presentation/playback?ref=...` when `album_track_visibility` is advertised. An optional `track=...` retains one explicit row play inside its album context. Public presentation remains owner-neutral. See [track visibility](personal.md#track-visibility-during-album-playback).
+
+The same edition object includes `credit_coverage` with counts of distinct recordings by audit status, the exact edition lookup status and the independent count of manual edition credits. These values use the same coverage rules as `aede credits` and never start an enrichment.

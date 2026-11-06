@@ -94,6 +94,22 @@ Le format personnel 3 conserve les identifiants dans les sauvegardes et fusions.
 
 La capacité additive `label_logos` expose la présence `logo` sur les lignes de `/api/v1/labels` et les détails de `/api/v1/label`. `/api/v1/artwork?ref=<référence-label>&kind=logo` sert uniquement le JPEG/PNG statique déjà enregistré dans le dossier protégé `assets/labels/<identifiant MusicBrainz>/`, comme l’enrichissement Fanart.tv explicite. Les identifiants locaux exacts et les identités MusicBrainz identifiées/acceptées sont admissibles ; les suggestions par nom, les sources rejetées et les identifiants prenant la forme d’un chemin ne le sont pas. Les limites d’images, les contrôles de fichiers, la projection parentale et la validation finale du compte restent applicables. Une lecture GET ne contacte jamais Fanart.tv et n’écrit aucune image source. La présence reste indicative : le client conserve une icône de remplacement si le fichier devient indisponible. Les anciens serveurs omettent ce champ et cette capacité.
 
+## Portraits des contributeurs
+
+Un import explicite sans nom de fichier suit l’image déclarée sur la fiche Wikidata de l’artiste MusicBrainz. Il renvoie `null` quand aucune image compatible n’est liée. Le téléchargement sur sélection manuelle reste disponible. La passe `portraits` traite aussi les contributeurs et membres identifiés par des crédits et relations fiables. La progression indique les étapes terminées et les portraits de contributeurs traités.
+
+Le champ `portrait` de la réponse à `GET /api/v1/music` indique l’identifiant MusicBrainz du contributeur ou du membre, l’attribution éventuelle et la disponibilité de l’import. Un administrateur peut soumettre le nom d’un fichier JPEG ou PNG de Commons à `POST /api/admin/v1/contributor-portrait` avec `{"reference":"artist:mbid:…","filename":"Portrait.jpg"}`. La personne doit être connue du catalogue, de ses crédits ou de ses relations d’appartenance à un groupe.
+
+Aède conserve l’image, sa source, son auteur et sa licence ensemble dans `assets/artists/<mbid>/commons-portrait`, sous son répertoire de données. Si Commons indique le domaine public sans fournir d’URL de licence générique, l’attribution renvoie aux conditions de réutilisation du fichier exact. Le premier import est conservé. Le client lit le portrait par `GET /api/v1/artwork?ref=…&kind=contributor-portrait`, avec les contrôles habituels de visibilité du catalogue. L’ouverture d’une fiche ne contacte jamais Commons.
+
+## Provenance et noms d’affichage des artistes
+
+`GET /api/v1/provenance?ref=…` expose les dernières réponses conservées, avec leur date, leur confiance, les validations et les écarts disponibles. Le serveur affiche au plus 32 réponses et signale les faits abrégés. La fiche Piste peut aussi fournir l’empreinte Chromaprint du fichier et la réponse AcoustID, séparément, avec une indication si cette réponse précède la version actuelle du fichier.
+
+Lorsque le contrôle parental filtre des artistes, la provenance conserve la source, la date et les informations de validation et signale `details_withheld`. Les faits bruts, identifiants et écarts peuvent citer des artistes bloqués hors du catalogue visible. Aède masque ces valeurs. La fiche Piste conserve l’empreinte locale et masque la réponse externe AcoustID selon la même règle.
+
+Un administrateur modifie le nom de tri et les alias avec `PUT /api/admin/v1/artist-display`. La requête contient la référence exacte et les valeurs `expected` et `value`, chacune avec `sort_name` et `aliases`. Les corrections restent dans le répertoire de données d’Aède et alimentent la présentation et la recherche littérale des artistes.
+
 ## Pistes des ISO SACD
 
 La capacité `sacd_catalogue_tracks` annonce les pistes séparées de la zone préférée d’un ISO, conservé comme un seul fichier physique en lecture seule. Chaque référence sélectionne une piste de sa table, avec son titre, son numéro, sa durée, sa forme d’onde et son identité pour les files PCM/DoP et l’historique. Un scan ordinaire remplace les anciennes entrées de programme complet. Les anciennes références personnelles restent historiques sans être attribuées à la première piste. Voir la [migration du catalogue](../../design/sacd-catalogue.md).
@@ -103,3 +119,5 @@ Les analyses, spectrogrammes, paroles et descripteurs acoustiques du programme c
 La capacité `sacd_pcm_export_plans` autorise les recettes FLAC/WAV des pistes SACD. Les plans conservent le DFF original contrôlé comme fichier intermédiaire et annoncent les noms PCM de destination ; le moteur de conversion Aède actualisé réalise la conversion native filtrée en PCM24/88,2 kHz côté transfert client. Le téléchargement original reste en DFF.
 
 Pour tenir compte des pistes masquées par le compte courant, utilisez `GET /api/me/v1/presentation/playback?ref=...` lorsque la capacité `album_track_visibility` est annoncée. Le paramètre facultatif `track=...` conserve la lecture explicite d’une ligne dans le contexte de son album. La présentation publique reste indépendante des préférences privées. Voir le [masquage des pistes](personal.md#track-visibility-during-album-playback).
+
+Le même objet édition peut inclure `credit_coverage` : le nombre d’enregistrements distincts dans chaque état, l’état de recherche de cette édition précise et le nombre de crédits d’édition ajoutés manuellement. Le calcul réutilise celui de `aede credits` et ne déclenche aucun enrichissement.

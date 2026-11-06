@@ -37,6 +37,7 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
         .merge(crate::parental::http::routes())
         .merge(subsonic::routes())
         .merge(catalog_commands::routes())
+        .merge(catalogue_evidence::routes(admin_enabled))
         .merge(inspection::routes())
         .merge(lyrics::routes())
         .merge(booklets::routes())
@@ -52,6 +53,10 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
             .merge(source_review::routes())
             .merge(network_audio::routes())
             .merge(personal::routes());
+        #[cfg(feature = "fetch")]
+        {
+            routes = routes.merge(contributor_portraits::routes());
+        }
     }
     routes
         .method_not_allowed_fallback(method_not_allowed)

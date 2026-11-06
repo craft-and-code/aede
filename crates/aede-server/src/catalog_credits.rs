@@ -183,3 +183,24 @@ pub(super) fn for_edition(
         "external_credits": external, "credit_status": credit_status,
     }))
 }
+
+pub(super) fn edition_with_coverage(
+    catalog: &Catalog,
+    sources: &Sources,
+    requested: &EntityRef,
+) -> Result<Value, ApiError> {
+    use aede_core::credit_coverage;
+    let mut row = for_edition(catalog, sources, requested)?;
+    let id = requested.resolve(catalog).ok_or_else(unavailable)?;
+    if let (Some(edition), Some(recordings)) = (
+        credit_coverage::edition(catalog, sources, id),
+        credit_coverage::release_recordings(catalog, sources, id),
+    ) {
+        row["credit_coverage"] = json!({
+            "recordings": recordings,
+            "edition_status": edition.status.as_str(),
+            "manual_edition_credits": edition.manual_credits,
+        });
+    }
+    Ok(row)
+}

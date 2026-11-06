@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use aede_core::credit_coverage::{
-    self, CreditStatus, EditionCreditCoverage, RecordingCreditCoverage,
+    self, CreditCounts, CreditStatus, EditionCreditCoverage, RecordingCreditCoverage,
 };
 use aede_core::json::Json;
 use aede_core::model::{Catalog, Id, Release};
@@ -13,54 +13,29 @@ use super::{Res, announce_window, load, navigation::shell_arg, sources_held};
 use crate::args::{Args, Window};
 use crate::ui::{self, Align, Table};
 
-#[derive(Default)]
-struct Counts {
-    credited: usize,
-    empty: usize,
-    waiting: usize,
-    untrusted: usize,
-    unidentified: usize,
-}
-
-impl Counts {
-    fn add(&mut self, status: CreditStatus) {
-        match status {
-            CreditStatus::Credited => self.credited += 1,
-            CreditStatus::Empty => self.empty += 1,
-            CreditStatus::Waiting => self.waiting += 1,
-            CreditStatus::Untrusted => self.untrusted += 1,
-            CreditStatus::Unidentified => self.unidentified += 1,
-        }
-    }
-
-    fn total(&self) -> usize {
-        self.credited + self.empty + self.waiting + self.untrusted + self.unidentified
-    }
-
-    fn json(&self) -> Json {
-        let mut object = Json::obj();
-        object.set("total", (self.total() as u64).into());
-        object.set("credited", (self.credited as u64).into());
-        object.set("empty", (self.empty as u64).into());
-        object.set("waiting", (self.waiting as u64).into());
-        object.set("untrusted", (self.untrusted as u64).into());
-        object.set("unidentified", (self.unidentified as u64).into());
-        object
-    }
+fn counts_json(counts: &CreditCounts) -> Json {
+    let mut object = Json::obj();
+    object.set("total", (counts.total as u64).into());
+    object.set("credited", (counts.credited as u64).into());
+    object.set("empty", (counts.empty as u64).into());
+    object.set("waiting", (counts.waiting as u64).into());
+    object.set("untrusted", (counts.untrusted as u64).into());
+    object.set("unidentified", (counts.unidentified as u64).into());
+    object
 }
 
 #[derive(Default)]
 struct EditionCounts {
-    lookup: Counts,
+    lookup: CreditCounts,
     with_manual_credits: usize,
 }
 
 impl EditionCounts {
     fn json(&self) -> Json {
-        let mut result = self.lookup.json();
+        let mut result = counts_json(&self.lookup);
         result.set(
             "identified",
-            ((self.lookup.total() - self.lookup.unidentified) as u64).into(),
+            ((self.lookup.total - self.lookup.unidentified) as u64).into(),
         );
         result.set(
             "queried",
@@ -98,8 +73,8 @@ fn album_recordings<'a>(
         .collect()
 }
 
-fn counts(rows: impl IntoIterator<Item = CreditStatus>) -> Counts {
-    let mut result = Counts::default();
+fn counts(rows: impl IntoIterator<Item = CreditStatus>) -> CreditCounts {
+    let mut result = CreditCounts::default();
     for status in rows {
         result.add(status);
     }
@@ -181,7 +156,7 @@ pub fn show_credits(args: &Args) -> Res {
     println!("{}", ui::section("MusicBrainz credit coverage"));
     println!(
         "  {} recordings · {} credited · {} queried empty · {} waiting · {} untrusted · {} without ID",
-        overall.total(),
+        overall.total,
         overall.credited,
         overall.empty,
         overall.waiting,
@@ -190,8 +165,8 @@ pub fn show_credits(args: &Args) -> Res {
     );
     println!(
         "  {} editions · {} identified · {} queried · {} credited · {} queried empty · {} waiting · {} untrusted · {} without ID · {} with manual credits",
-        overall_editions.lookup.total(),
-        overall_editions.lookup.total() - overall_editions.lookup.unidentified,
+        overall_editions.lookup.total,
+        overall_editions.lookup.total - overall_editions.lookup.unidentified,
         overall_editions.lookup.credited + overall_editions.lookup.empty,
         overall_editions.lookup.credited,
         overall_editions.lookup.empty,
@@ -232,7 +207,7 @@ pub fn show_credits(args: &Args) -> Res {
         let edition = editions.get(release.id as usize);
         table.push(vec![
             release.title.clone(),
-            tally.total().to_string(),
+            tally.total.to_string(),
             tally.credited.to_string(),
             tally.empty.to_string(),
             tally.waiting.to_string(),
@@ -265,7 +240,7 @@ fn show_album(
     println!("  {}", ui::dim(&ui::literal(&release.folder)));
     println!(
         "  {} recordings · {} credited · {} queried empty · {} waiting · {} untrusted · {} without ID",
-        tally.total(),
+        tally.total,
         tally.credited,
         tally.empty,
         tally.waiting,
@@ -347,7 +322,7 @@ fn album_json(
     result.set("album", release.title.clone().into());
     result.set("folder", release.folder.clone().into());
     result.set("musicbrainz_id", release.mbid.clone().into());
-    result.set("coverage", tally.json());
+    result.set("coverage", counts_json(&tally));
     if let Some(edition) = editions.get(release.id as usize) {
         let mut object = Json::obj();
         object.set("status", edition.status.as_str().into());
@@ -394,7 +369,7 @@ fn summary_json(
     let mut result = Json::obj();
     result.set(
         "recordings",
-        counts(coverage.iter().map(|row| row.status)).json(),
+        counts_json(&counts(coverage.iter().map(|row| row.status))),
     );
     result.set("editions", edition_counts(editions).json());
     result.set(

@@ -206,15 +206,21 @@ async fn read(
         inspection::inspect(for_worker, move |state| {
             let guard = state.catalog.blocking_read();
             let catalog = guard.as_ref().ok_or_else(unavailable)?;
-            let source = select(catalog, &state.data_dir, &parameters)?;
-            drop(guard);
-            let rendered = read_image(source, parameters.size).map_err(|_| {
-                error(
-                    StatusCode::CONFLICT,
-                    "artwork_changed",
-                    "artwork is unavailable, unsupported or changed",
-                )
-            })?;
+            let rendered = if parameters.kind == "contributor-portrait" {
+                let reference = EntityRef::parse_token(&parameters.reference)
+                    .ok_or_else(|| invalid_query("invalid artwork reference"))?;
+                contributor_portraits::read(state, catalog, &reference, parameters.size)?
+            } else {
+                let source = select(catalog, &state.data_dir, &parameters)?;
+                drop(guard);
+                read_image(source, parameters.size).map_err(|_| {
+                    error(
+                        StatusCode::CONFLICT,
+                        "artwork_changed",
+                        "artwork is unavailable, unsupported or changed",
+                    )
+                })?
+            };
             auth::confirm_access(state, &identity)?;
             // Cancellation/timeout drops the HTTP waiter, not this blocking
             // work. Keep both its transfer slot and its eventual response

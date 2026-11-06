@@ -84,9 +84,28 @@ impl Client {
     /// program that could not be bothered either. Build it with
     /// [`Client::identify`].
     pub fn new(user_agent: impl Into<String>, interval: Duration) -> Client {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .build();
+        Self::configured(user_agent, interval, true)
+    }
+
+    /// Read a fixed provider without following a redirect to another host.
+    pub(crate) fn without_redirects(user_agent: impl Into<String>) -> Client {
+        Self::configured(user_agent, Duration::ZERO, false)
+    }
+
+    fn configured(
+        user_agent: impl Into<String>,
+        interval: Duration,
+        follow_redirects: bool,
+    ) -> Client {
+        let config = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT));
+        let config = if follow_redirects {
+            config.build()
+        } else {
+            config
+                .timeout_global(Some(Duration::from_secs(12)))
+                .max_redirects(0)
+                .build()
+        };
         Client {
             agent: config.into(),
             user_agent: user_agent.into(),
@@ -126,6 +145,10 @@ impl Client {
     /// rather than relying on a dependency default; one extra byte detects
     /// oversized bodies even when the server omits their length.
     pub fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Error> {
+        self.get_bytes_limited(url, MAX_BODY)
+    }
+
+    pub(crate) fn get_bytes_limited(&mut self, url: &str, limit: u64) -> Result<Vec<u8>, Error> {
         self.wait_turn();
         let mut response = self
             .agent
@@ -133,7 +156,8 @@ impl Client {
             .header("User-Agent", &self.user_agent)
             .call()
             .map_err(from_ureq)?;
-        read_bytes_body(response.body_mut())
+        let reader = response.body_mut().with_config().limit(limit + 1).reader();
+        read_limited(reader, limit)
     }
 
     /// Sleeps until the next request is allowed.

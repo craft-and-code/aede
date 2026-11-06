@@ -338,6 +338,8 @@ fn album_projects_only_the_exact_edition_and_keeps_both_dates_distinct() {
             &format!("/api/v1/music?ref={}&offset=0", encoded(contributor)),
         );
         assert_eq!(appearances["participations"]["total"], 0);
+        assert_eq!(appearances["portrait"]["mbid"], EDITION_ARTIST);
+        assert!(appearances["portrait"]["attribution"].is_null());
         let foreign = json_response(address, &format!("/api/v1/album?ref={}", encoded(&other)));
         assert_eq!(
             foreign["edition"]["external_credits"],

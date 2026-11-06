@@ -88,6 +88,8 @@ pub use aede_devices as devices;
 mod analysis_report;
 mod artwork;
 mod audio_features;
+mod catalogue_evidence;
+mod contributor_portraits;
 mod errors;
 mod events;
 mod exports;

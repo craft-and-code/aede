@@ -23,6 +23,7 @@ pub mod backup;
 pub mod booklets;
 pub mod clock;
 pub mod conclusions;
+pub mod contributor_portrait;
 pub mod contributors;
 pub mod json;
 pub mod lrclib;

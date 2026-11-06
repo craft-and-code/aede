@@ -122,6 +122,14 @@ pub(super) fn supervised(state: &ApiState) -> bool {
         .as_ref()
         .is_some_and(|scope| scope.policy.enabled)
 }
+
+pub(super) fn filters_artists(state: &ApiState) -> bool {
+    state
+        .parental_scope
+        .as_ref()
+        .is_some_and(|scope| scope.policy.enabled && !scope.policy.blocked_artists.is_empty())
+}
+
 pub(super) fn media_status(
     state: &ApiState,
     owner: &str,

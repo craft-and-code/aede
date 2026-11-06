@@ -67,6 +67,12 @@ struct NavigationDetail {
     credit_contributions: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     track_versions: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    acoustic_identity: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artist_display_editable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    portrait: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -488,8 +494,54 @@ async fn detail(
             None
         };
         let id = requested.resolve(catalog).ok_or_else(unavailable)?;
+        let canonical = EntityRef::of(catalog, kind, id).ok_or_else(unavailable)?;
+        let mut entity = entity_detail(catalog, &requested)?;
+        if let (
+            EntityDetail::Artist {
+                sort_name, aliases, ..
+            },
+            Some(artist),
+            Some(sources),
+        ) = (&mut entity, catalog.artist(id), sources.as_ref())
+        {
+            let display = catalogue_evidence::artist_display(artist, &canonical, sources);
+            *sort_name = display.sort_name;
+            *aliases = display.aliases;
+        }
         Ok(NavigationDetail {
-            entity: entity_detail(catalog, &requested)?,
+            entity,
+            acoustic_identity: sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Track)
+                .and_then(|sources| {
+                    catalogue_evidence::acoustic(
+                        catalog,
+                        sources,
+                        &canonical,
+                        id,
+                        parental::filters_artists(state),
+                    )
+                }),
+            artist_display_editable: (kind == EntityKind::Artist).then_some(state.admin.is_some()),
+            portrait: sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Artist)
+                .and_then(|sources| {
+                    let artist = catalog.artist(id)?;
+                    let mbid = artist
+                        .mbid
+                        .as_deref()
+                        .filter(|id| aede_core::musicbrainz::valid_id(id))
+                        .or_else(|| {
+                            let record = sources.get(&canonical, sources::MUSICBRAINZ)?;
+                            sources
+                                .is_trusted(catalog, record)
+                                .then_some(record.source_id.as_deref())
+                                .flatten()
+                                .filter(|id| aede_core::musicbrainz::valid_id(id))
+                        })?;
+                    Some(contributor_portraits::descriptor(state, mbid))
+                }),
             track_credits: sources
                 .as_ref()
                 .filter(|_| kind == EntityKind::Track && !prepare)
@@ -498,7 +550,7 @@ async fn detail(
             edition: sources
                 .as_ref()
                 .filter(|_| kind == EntityKind::Release)
-                .map(|sources| credits::for_edition(catalog, sources, &requested))
+                .map(|sources| credits::edition_with_coverage(catalog, sources, &requested))
                 .transpose()?,
             origin: sources
                 .as_ref()

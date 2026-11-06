@@ -57,6 +57,7 @@ fn artist_row(
     let entity = EntityRef::of(catalog, EntityKind::Artist, artist.id).ok_or_else(unavailable)?;
     let origin = crate::catalog_commands::artist_origin(catalog, &entity, sources);
     let activity = crate::catalog_commands::artist_activity(catalog, &entity, sources);
+    let display = crate::catalogue_evidence::artist_display(artist, &entity, sources);
     let releases = related_releases(catalog, artist.id);
     let genres: BTreeSet<_> = releases
         .iter()
@@ -81,7 +82,7 @@ fn artist_row(
     };
     let relations:Vec<_>=catalog.neighbours_of_artist(artist.id).into_iter().map(|(other,weight,kind)|json!({"reference":reference(catalog,EntityKind::Artist,other.id),"name":other.name,"weight":weight,"kind":kind,"source":"tags"})).collect();
     Ok(
-        json!({"reference":entity.to_token(),"name":artist.name,"genre":genres.iter().cloned().collect::<Vec<_>>().join(" · "),"genres":genres,"country":origin.country_code.as_ref().or(origin.area.as_ref()),"country_code":origin.country_code,"origin":origin,"activity":activity,"biography":biography.map(|prose|prose.text.as_str()).unwrap_or(""),"biography_credit":biography.map(|prose|json!({"url":prose.url,"lang":prose.lang,"licence":prose.licence})),"artwork":false,"media":{"banner":media(Kind::Banner),"background":media(Kind::Background),"portrait":media(Kind::Artist),"logo":media(Kind::Logo)},"release_refs":releases.into_iter().map(|id|reference_of(catalog,EntityKind::Release,id)).collect::<Result<Vec<_>,_>>()?,"search_fields":[artist.sort_name,artist.mbid.as_deref().unwrap_or(""),artist.aliases.join(" ")],"relations":relations}),
+        json!({"reference":entity.to_token(),"name":artist.name,"sort_name":display.sort_name,"genre":genres.iter().cloned().collect::<Vec<_>>().join(" · "),"genres":genres,"country":origin.country_code.as_ref().or(origin.area.as_ref()),"country_code":origin.country_code,"origin":origin,"activity":activity,"biography":biography.map(|prose|prose.text.as_str()).unwrap_or(""),"biography_credit":biography.map(|prose|json!({"url":prose.url,"lang":prose.lang,"licence":prose.licence})),"artwork":false,"media":{"banner":media(Kind::Banner),"background":media(Kind::Background),"portrait":media(Kind::Artist),"logo":media(Kind::Logo)},"release_refs":releases.into_iter().map(|id|reference_of(catalog,EntityKind::Release,id)).collect::<Result<Vec<_>,_>>()?,"search_fields":[display.sort_name,artist.mbid.as_deref().unwrap_or(""),display.aliases.join(" ")],"relations":relations}),
     )
 }
 fn album_row(

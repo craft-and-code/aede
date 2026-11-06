@@ -5,7 +5,7 @@
 //! inflate the recording figures. Each local edition has its own lookup;
 //! manual edition corrections are counted without pretending it was queried.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Catalog, EntityKind, Id, Recording, Release};
 use crate::sources::{Facts, MUSICBRAINZ, ReviewDecision, Sources, trusted_with_identity};
@@ -75,6 +75,37 @@ impl CreditStatus {
             Self::Untrusted => "untrusted",
             Self::Empty => "empty",
             Self::Credited => "credited",
+        }
+    }
+}
+
+/// Counts by retained credit lookup state, independent of file placements.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct CreditCounts {
+    /// Number of classified identities.
+    pub total: usize,
+    /// Trusted completed lookups with credits.
+    pub credited: usize,
+    /// Trusted completed lookups without credits.
+    pub empty: usize,
+    /// Known identities still waiting for a completed answer.
+    pub waiting: usize,
+    /// Completed answers with unresolved trust.
+    pub untrusted: usize,
+    /// Identities without a usable identifier.
+    pub unidentified: usize,
+}
+
+impl CreditCounts {
+    /// Count one classified recording or edition.
+    pub fn add(&mut self, status: CreditStatus) {
+        self.total += 1;
+        match status {
+            CreditStatus::Credited => self.credited += 1,
+            CreditStatus::Empty => self.empty += 1,
+            CreditStatus::Waiting => self.waiting += 1,
+            CreditStatus::Untrusted => self.untrusted += 1,
+            CreditStatus::Unidentified => self.unidentified += 1,
         }
     }
 }
@@ -224,6 +255,23 @@ pub fn recordings(catalog: &Catalog, sources: &Sources) -> Vec<RecordingCreditCo
     recording_rows(catalog, sources, &catalog.recordings)
 }
 
+/// Coverage of distinct canonical recordings on one visible edition.
+pub fn release_recordings(catalog: &Catalog, sources: &Sources, id: Id) -> Option<CreditCounts> {
+    let mut seen = BTreeSet::new();
+    let recordings = catalog
+        .release(id)?
+        .track_ids
+        .iter()
+        .filter_map(|&id| catalog.track(id))
+        .filter(|track| seen.insert(track.recording_id))
+        .filter_map(|track| catalog.recording(track.recording_id));
+    let mut counts = CreditCounts::default();
+    for row in recording_rows(catalog, sources, recordings) {
+        counts.add(row.status);
+    }
+    Some(counts)
+}
+
 /// Classify one recording with the same receipt and trust policy as the catalogue audit.
 pub fn recording(catalog: &Catalog, sources: &Sources, id: Id) -> Option<RecordingCreditCoverage> {
     recording_rows(
@@ -235,10 +283,10 @@ pub fn recording(catalog: &Catalog, sources: &Sources, id: Id) -> Option<Recordi
     .next()
 }
 
-fn recording_rows(
+fn recording_rows<'a>(
     catalog: &Catalog,
     sources: &Sources,
-    recordings: &[Recording],
+    recordings: impl IntoIterator<Item = &'a Recording>,
 ) -> Vec<RecordingCreditCoverage> {
     let records_by_path: BTreeMap<&str, &crate::sources::SourceRecord> = sources
         .records
@@ -248,7 +296,7 @@ fn recording_rows(
         .collect();
     let reviews = reviews_by_claim(sources, EntityKind::Track);
     recordings
-        .iter()
+        .into_iter()
         .map(|recording| {
             let local_id = usable_id(recording.mbid.as_deref());
             let mut coverage = RecordingCreditCoverage {

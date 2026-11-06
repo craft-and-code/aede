@@ -82,6 +82,22 @@ fn credit() -> CreditLink {
     }
 }
 
+#[test]
+fn release_coverage_counts_distinct_recordings_instead_of_track_placements() {
+    let mut catalog = catalog();
+    catalog.releases.push(Release {
+        id: 0,
+        track_ids: vec![0, 1, 2],
+        ..Default::default()
+    });
+    let coverage = release_recordings(&catalog, &Sources::default(), 0).unwrap();
+    assert_eq!(coverage.total, 2);
+    assert_eq!(coverage.waiting, 1);
+    assert_eq!(coverage.unidentified, 1);
+    assert_eq!(coverage.credited, 0);
+    assert!(release_recordings(&catalog, &Sources::default(), 99).is_none());
+}
+
 fn source(path: &str, facts: TrackFacts) -> SourceRecord {
     SourceRecord {
         key: path.into(),

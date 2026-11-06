@@ -316,6 +316,7 @@ fn artist_facts(row: &Json) -> ArtistFacts {
             .and_then(Json::as_arr)
             .map(|a| a.iter().filter_map(|x| field(x, "name")).collect())
             .unwrap_or_default(),
+        sort_name: field(row, "sort-name"),
         wikidata: linked(row, "wikidata"),
         discogs: linked(row, "discogs"),
         // MusicBrainz spells this relationship "official homepage".

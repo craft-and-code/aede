@@ -32,6 +32,8 @@ pub const SOURCES_FILE: &str = "sources.json";
 
 /// The source name MusicBrainz records carry.
 pub const MUSICBRAINZ: &str = "musicbrainz";
+/// Names set by the catalogue administrator, independent of source audio tags.
+pub const ARTIST_DISPLAY: &str = "aede-artist-display";
 
 // --------------------------------------------------------------------------
 // How firmly a record is attached
@@ -274,6 +276,8 @@ pub struct ArtistFacts {
     pub genres: Vec<String>,
     /// Other names the same artist is known by.
     pub aliases: Vec<String>,
+    /// Optional spelling used for alphabetical ordering.
+    pub sort_name: Option<String>,
     /// Wikidata entity page, when the source links to one.
     ///
     /// The one link that leads somewhere else: Wikidata is how a real article
@@ -1303,7 +1307,27 @@ pub struct Sources {
     pub credit_exclusions: Vec<CreditExclusion>,
 }
 
+pub(crate) fn display_names(record: &SourceRecord) -> Option<(&str, &[String])> {
+    if record.source != ARTIST_DISPLAY {
+        return None;
+    }
+    let Facts::Artist(facts) = &record.facts else {
+        return None;
+    };
+    Some((facts.sort_name.as_deref()?, &facts.aliases))
+}
+
 impl Sources {
+    /// Administrator-entered names affect display and search, without changing artist identity.
+    pub fn artist_display<'a>(
+        &'a self,
+        reference: &EntityRef,
+        artist: &'a crate::model::Artist,
+    ) -> (&'a str, &'a [String]) {
+        self.get(reference, ARTIST_DISPLAY)
+            .and_then(display_names)
+            .unwrap_or((&artist.sort_name, &artist.aliases))
+    }
     /// What one source says about one entity, if it has said anything.
     pub fn get(&self, entity: &EntityRef, source: &str) -> Option<&SourceRecord> {
         self.records
@@ -2688,6 +2712,9 @@ pub fn to_json(sources: &Sources) -> Json {
                     facts.set("disambiguation", opt_str(&a.disambiguation));
                     facts.set("genres", strings(&a.genres));
                     facts.set("aliases", strings(&a.aliases));
+                    if let Some(name) = &a.sort_name {
+                        facts.set("sort_name", name.clone().into());
+                    }
                     facts.set("wikidata", opt_str(&a.wikidata));
                     facts.set("discogs", opt_str(&a.discogs));
                     facts.set("homepage", opt_str(&a.homepage));
@@ -3028,6 +3055,7 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                 aliases: facts
                     .map(|f| read_strings(f, "aliases"))
                     .unwrap_or_default(),
+                sort_name: facts.and_then(|f| f.field_str("sort_name")),
                 wikidata: facts.and_then(|f| f.field_str("wikidata")),
                 discogs: facts.and_then(|f| f.field_str("discogs")),
                 homepage: facts.and_then(|f| f.field_str("homepage")),

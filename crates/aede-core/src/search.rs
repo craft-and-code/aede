@@ -130,7 +130,13 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
     let mut artists: Vec<_> = catalog
         .artists
         .iter()
-        .filter(|a| has(&a.name) || has(&a.sort_name) || a.aliases.iter().any(|alias| has(alias)))
+        .filter(|a| {
+            let (sort, aliases) = context.artist_display.get(&a.id).map_or(
+                (a.sort_name.as_str(), a.aliases.as_slice()),
+                |(sort, aliases)| (sort.as_str(), aliases.as_slice()),
+            );
+            has(&a.name) || has(sort) || aliases.iter().any(|alias| has(alias))
+        })
         .map(|a| a.id)
         .collect();
     let releases: BTreeSet<_> = tracks

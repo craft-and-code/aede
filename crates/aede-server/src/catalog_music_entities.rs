@@ -46,7 +46,9 @@ pub(super) async fn detail(
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         if let Some(offset) = query.offset {
             let sources = crate::inspection::held_sources(&state.data_dir)?;
-            return member_participations::page(catalog, &sources, &requested, offset);
+            let mut value = member_participations::page(catalog, &sources, &requested, offset)?;
+            contributor_portraits::attach(state, &requested, &mut value);
+            return Ok(value);
         }
         if requested.kind == EntityKind::ReleaseGroup {
             return release_group(catalog, &requested);
@@ -55,7 +57,11 @@ pub(super) async fn detail(
         match requested.kind {
             EntityKind::Recording => recording(catalog, &sources, &requested),
             EntityKind::Work => work(catalog, &sources, &requested),
-            EntityKind::Artist => contributor(catalog, &sources, &requested),
+            EntityKind::Artist => {
+                let mut value = contributor(catalog, &sources, &requested)?;
+                contributor_portraits::attach(state, &requested, &mut value);
+                Ok(value)
+            }
             _ => Err(missing()),
         }
     })
@@ -412,4 +418,12 @@ fn member_name(catalog: &Catalog, sources: &Sources, mbid: &str) -> Option<Strin
         })
         .max_by_key(|link| link.fetched_at)
         .map(|link| link.membership.name)
+}
+
+pub(crate) fn known_contributor(catalog: &Catalog, sources: &Sources, mbid: &str) -> bool {
+    super::credit_artists::CreditArtists::new(catalog, sources)
+        .exact(mbid)
+        .is_some()
+        || aede_core::contributors::sourced_by_mbid(catalog, sources, mbid).is_some()
+        || member_name(catalog, sources, mbid).is_some()
 }

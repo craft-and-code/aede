@@ -559,6 +559,7 @@ pub struct Context<'a> {
     sourced: SourcedRelations,
     browse_claims: browse::Claims,
     local: indexes::LocalIndexes<'a>,
+    pub(crate) artist_display: std::collections::BTreeMap<Id, (String, Vec<String>)>,
 }
 
 impl<'a> Context<'a> {
@@ -571,6 +572,7 @@ impl<'a> Context<'a> {
             sourced: SourcedRelations::default(),
             browse_claims: browse::Claims::default(),
             local: indexes::LocalIndexes::new(catalog, data, owner),
+            artist_display: Default::default(),
         }
     }
 
@@ -580,6 +582,17 @@ impl<'a> Context<'a> {
     pub fn with_sources(mut self, sources: &crate::sources::Sources) -> Context<'a> {
         self.sourced = SourcedRelations::new(self.catalog, sources);
         self.browse_claims = browse::Claims::new(self.catalog, sources);
+        self.artist_display = sources
+            .records
+            .iter()
+            .filter_map(|record| {
+                let (name, aliases) = crate::sources::display_names(record)?;
+                Some((
+                    record.entity().resolve(self.catalog)?,
+                    (name.to_owned(), aliases.to_vec()),
+                ))
+            })
+            .collect();
         self
     }
 }
