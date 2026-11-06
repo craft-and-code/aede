@@ -191,6 +191,8 @@ pub enum JobRequest {
     Scan(ScanRequest),
     /// An explicitly requested online pass, or an offline `dry_run` preview.
     Fetch(FetchRequest),
+    /// Compute missing fingerprints locally without consulting a provider.
+    Fingerprint(CreditProgressSink),
     /// Explicit local acoustic analysis, with ordinary CLI persistence.
     Analyze(MediaJobRequest),
     /// Explicit local spectrogram generation, with ordinary CLI caching.
@@ -210,6 +212,7 @@ impl JobRequest {
             Self::Check(_) => "album_decode_test",
             Self::Scan(_) => "scan",
             Self::Fetch(_) => "identification",
+            Self::Fingerprint(_) => "fingerprint",
             Self::Analyze(_) => "analysis",
             Self::Spectrum(_) => "spectrum",
         }
@@ -290,6 +293,7 @@ impl JobRequest {
                     ));
                 }
             }
+            Self::Fingerprint(_) => {}
             Self::Fetch(fetch) => {
                 if let Some(reference) = &fetch.reference
                     && (reference.len() > 4096
@@ -501,7 +505,7 @@ impl RegistryData {
                 "whole-library generation excludes concurrent administrative work",
             ));
         }
-        if task_kind == "mood_features"
+        if matches!(task_kind, "mood_features" | "fingerprint")
             && self
                 .tasks
                 .values()
@@ -510,7 +514,11 @@ impl RegistryData {
             return Err(error(
                 StatusCode::CONFLICT,
                 "feature_task_active",
-                "acoustic extraction is already active",
+                if task_kind == "fingerprint" {
+                    "fingerprinting is already active"
+                } else {
+                    "acoustic extraction is already active"
+                },
             ));
         }
         if self.active >= MAX_ACTIVE {
@@ -753,6 +761,7 @@ fn registry_error() -> ApiError {
 pub(super) fn routes() -> Router<ApiState> {
     Router::new()
         .route("/api/admin/v1/fetch", post(fetch_route))
+        .route("/api/admin/v1/fingerprint", post(fingerprint_route))
         .route(
             "/api/admin/v1/mood-features",
             post(super::audio_features::start),
@@ -887,6 +896,22 @@ async fn fetch_route(
         }
     }
     enqueue(state, JobRequest::Fetch(fetch))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FingerprintInput {}
+
+async fn fingerprint_route(
+    State(state): State<ApiState>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let (_, bytes) = administrative_body(&state, request, MAX_BODY).await?;
+    let _: FingerprintInput = decode(&bytes)?;
+    enqueue(
+        state,
+        JobRequest::Fingerprint(CreditProgressSink::default()),
+    )
 }
 
 #[derive(Deserialize)]
@@ -1054,9 +1079,17 @@ async fn run_job(
     let kind = request.kind();
     let request = match request {
         JobRequest::Check(check) => JobRequest::Check(check_progress::bind(&state, task_id, check)),
-        JobRequest::Fetch(mut fetch) if fetch.reference.is_some() => {
-            fetch.credit_progress = credit_progress::bind(&state, task_id);
+        JobRequest::Fetch(mut fetch) => {
+            let phase = if fetch.reference.is_some() {
+                "credits"
+            } else {
+                "enrichment"
+            };
+            fetch.credit_progress = credit_progress::bind(&state, task_id, phase);
             JobRequest::Fetch(fetch)
+        }
+        JobRequest::Fingerprint(_) => {
+            JobRequest::Fingerprint(credit_progress::bind(&state, task_id, "fingerprint"))
         }
         other => other,
     };
@@ -1219,7 +1252,10 @@ pub(super) mod tests;
 
 #[path = "job_credit_progress.rs"]
 mod credit_progress;
-pub use credit_progress::{CREDIT_PROGRESS_PREFIX, CreditProgressSink};
+pub use credit_progress::{
+    CREDIT_PROGRESS_PREFIX, CreditProgressSink, FINGERPRINT_PROGRESS_PREFIX,
+    PORTRAIT_PROGRESS_PREFIX,
+};
 
 pub(super) fn progress(state: &ApiState, id: u64, value: NativeProgress) -> Result<(), String> {
     let mut data = state

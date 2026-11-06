@@ -298,6 +298,75 @@ fn parameterized_scans_and_fetches_use_the_typed_requests() {
 }
 
 #[test]
+fn fingerprint_task_only_accepts_empty_objects_and_reports_large_catalog_progress() {
+    runtime().block_on(async {
+        let state = state(|job, _| {
+            let JobRequest::Fingerprint(progress) = job else {
+                panic!("expected a local fingerprint task")
+            };
+            progress.report(0, 20_000, 0);
+            progress.report(19_999, 20_000, 2);
+            progress.report(19_998, 20_000, 2);
+            Ok(JobOutput::default())
+        });
+        let route = "/api/admin/v1/fingerprint";
+        for body in [r#"{"identify":true}"#, "[]", ""] {
+            let rejected = fingerprint_route(State(state.clone()), request("POST", route, body))
+                .await
+                .expect_err("reject nonempty or invalid input");
+            assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+        }
+        let accepted = fingerprint_route(State(state.clone()), request("POST", route, "{}"))
+            .await
+            .unwrap_or_else(|_| panic!("accepted fingerprint task"));
+        let id = accepted_id(accepted).await;
+        wait_for_jobs(&state).await;
+        let task = state.jobs.get(id).unwrap_or_else(|_| panic!("task status"));
+        assert_eq!(task.task_kind, "fingerprint");
+        assert_eq!(task.status, Status::Completed);
+        let progress = task.progress.expect("numeric progress");
+        assert_eq!(progress.phase, "fingerprint");
+        assert_eq!(
+            (progress.done, progress.total, progress.failed),
+            (19_999, 20_000, 2)
+        );
+    });
+}
+
+#[test]
+fn contributor_portrait_progress_accepts_large_batches_and_rejects_regressions() {
+    runtime().block_on(async {
+        let state = state(|job, _| {
+            let JobRequest::Fetch(fetch) = job else {
+                panic!("expected a portrait fetch");
+            };
+            assert!(fetch.portraits);
+            fetch.credit_progress.report_portraits(0, 20_000, 0);
+            fetch.credit_progress.report_portraits(19_999, 20_000, 2);
+            fetch.credit_progress.report_portraits(19_998, 20_000, 2);
+            fetch.credit_progress.report_portraits(20_001, 20_000, 2);
+            Ok(JobOutput::default())
+        });
+        let response = fetch_route(
+            State(state.clone()),
+            request("POST", "/api/admin/v1/fetch", r#"{"portraits":true}"#),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("accepted portrait fetch"));
+        let id = accepted_id(response).await;
+        wait_for_jobs(&state).await;
+        let task = state.jobs.get(id).unwrap_or_else(|_| panic!("task status"));
+        assert_eq!(task.status, Status::Completed);
+        let progress = task.progress.expect("numeric portrait progress");
+        assert_eq!(progress.phase, "portraits");
+        assert_eq!(
+            (progress.done, progress.total, progress.failed),
+            (19_999, 20_000, 2)
+        );
+    });
+}
+
+#[test]
 fn an_empty_json_scan_object_starts_an_asynchronous_watched_root_scan() {
     runtime().block_on(async {
         let state = state(|job, _| {
@@ -469,6 +538,7 @@ fn callback_failure_and_panic_finish_the_task_and_release_capacity() {
         let state = state(|request, _| match request {
             JobRequest::Scan(_)
             | JobRequest::Analyze(_)
+            | JobRequest::Fingerprint(_)
             | JobRequest::Spectrum(_)
             | JobRequest::Generate(_)
             | JobRequest::Check(_) => Err("mock failure".into()),

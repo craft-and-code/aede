@@ -3,10 +3,14 @@ use super::*;
 
 /// Reserved numeric worker record; never contains a title, path or credential.
 pub const CREDIT_PROGRESS_PREFIX: &str = "\x1eAEDE_CREDITS ";
+/// Reserved numeric contributor-portrait progress record.
+pub const PORTRAIT_PROGRESS_PREFIX: &str = "\x1eAEDE_PORTRAITS ";
+/// Reserved numeric local fingerprint progress record.
+pub const FINGERPRINT_PROGRESS_PREFIX: &str = "\x1eAEDE_FINGERPRINT ";
 
-type Publish = dyn Fn(usize, usize, usize) + Send + Sync;
+type Publish = dyn Fn(bool, usize, usize, usize) + Send + Sync;
 
-/// Optional process-local progress observer for an exact credit job.
+/// Optional process-local progress observer for an enrichment job.
 #[derive(Clone, Default)]
 pub struct CreditProgressSink(Option<Arc<Publish>>);
 
@@ -20,16 +24,28 @@ impl CreditProgressSink {
     /// Report finished lookups, total planned lookups and unsuccessful answers.
     pub fn report(&self, done: usize, total: usize, failed: usize) {
         if let Some(publish) = &self.0 {
-            publish(done, total, failed);
+            publish(false, done, total, failed);
+        }
+    }
+
+    /// Report finished contributor portrait checks within the current stage.
+    pub fn report_portraits(&self, done: usize, total: usize, failed: usize) {
+        if let Some(publish) = &self.0 {
+            publish(true, done, total, failed);
         }
     }
 }
 
-pub(super) fn bind(state: &ApiState, id: u64) -> CreditProgressSink {
+pub(super) fn bind(state: &ApiState, id: u64, default_phase: &'static str) -> CreditProgressSink {
     let registry = Arc::downgrade(&state.jobs);
     let events = state.events.clone();
-    CreditProgressSink(Some(Arc::new(move |done, total, failed| {
-        if failed > done || done > total || total > 16384 {
+    let exact = default_phase == "credits";
+    CreditProgressSink(Some(Arc::new(move |portraits, done, total, failed| {
+        if failed > done
+            || done > total
+            || (!portraits && default_phase != "fingerprint" && total > 16_384)
+            || (portraits && default_phase != "enrichment")
+        {
             return;
         }
         let Some(registry) = registry.upgrade() else {
@@ -41,19 +57,25 @@ pub(super) fn bind(state: &ApiState, id: u64) -> CreditProgressSink {
         let Some(task) = data.tasks.get_mut(&id) else {
             return;
         };
+        let phase = if portraits {
+            "portraits"
+        } else {
+            default_phase
+        };
         if task.status != Status::Running
-            || task.reference.is_none()
+            || task.reference.is_some() != exact
             || task.progress.as_ref().is_some_and(|old| {
-                old.total != total
-                    || old.done > done
-                    || old.failed > failed
-                    || old.analyzed > done - failed
+                old.phase == phase
+                    && (old.total != total
+                        || old.done > done
+                        || old.failed > failed
+                        || old.analyzed > done - failed)
             })
         {
             return;
         }
         task.progress = Some(NativeProgress {
-            phase: "credits",
+            phase,
             done,
             total,
             analyzed: done - failed,
@@ -65,7 +87,7 @@ pub(super) fn bind(state: &ApiState, id: u64) -> CreditProgressSink {
         let _ = events.send(CatalogEvent::TaskProgress {
             task_id: id,
             task_kind,
-            phase: "credits",
+            phase,
             done,
             total,
         });

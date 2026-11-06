@@ -29,6 +29,7 @@
 
 use aede_core::model::{Catalog, Id};
 use aede_core::{fingerprint, store};
+use aede_server::FINGERPRINT_PROGRESS_PREFIX;
 
 use super::Res;
 use crate::args::Args;
@@ -55,24 +56,39 @@ struct Survey {
 }
 
 pub fn fingerprint(args: &Args) -> Res {
+    let full = args.has("full");
+    let missing = args.has("missing");
+    if full && missing {
+        return Err("--full and --missing are mutually exclusive".into());
+    }
     let mut catalog = super::load(args)?;
     let scope = super::scope_of(args, &catalog)?;
     let wanted = super::fetch::names_given(args);
     if args.has("list") {
         return listed(&catalog, &scope, &wanted);
     }
-    let full = args.has("full");
-    let survey = survey(&catalog, &scope, &wanted, full);
+    let selection = if full {
+        Selection::Full
+    } else if missing {
+        Selection::Missing
+    } else {
+        Selection::Unidentified
+    };
+    let survey = survey(&catalog, &scope, &wanted, selection);
+    let total = survey.targets.len();
+    let delegated = std::env::var("AEDE_FINGERPRINT_PROGRESS").as_deref() == Ok("1");
 
     println!("{}", ui::section("Fingerprint"));
     skipped(&survey);
+    if delegated {
+        println!("{FINGERPRINT_PROGRESS_PREFIX}0 {total} 0");
+    }
     if survey.targets.is_empty() {
         println!("  {}", ui::dim("nothing to fingerprint"));
         return Ok(());
     }
 
-    // Named before the tool is looked for, because "no ffmpeg" is worth
-    // knowing even on a run that would have had nothing to do.
+    // A no-op run does not require a decoder.
     let Some(by) = fingerprint::find() else {
         return Err(fingerprint::missing().into());
     };
@@ -98,9 +114,14 @@ pub fn fingerprint(args: &Args) -> Res {
     }
 
     let (mut done, mut failed) = (0usize, 0usize);
+    // Bound progress records so large libraries leave room for the final
+    // summary in the worker's diagnostic capture.
+    let progress_step = total.div_ceil(1000);
     for (nth, target) in survey.targets.iter().enumerate() {
-        print!("\r  decoding: {}/{}", nth + 1, survey.targets.len());
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+        if !delegated {
+            print!("\r  decoding: {}/{}", nth + 1, total);
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
         match fingerprint::of(by, std::path::Path::new(&target.path), target.seconds) {
             Ok(print) => {
                 done += 1;
@@ -118,6 +139,10 @@ pub fn fingerprint(args: &Args) -> Res {
                 );
             }
         }
+        let processed = nth + 1;
+        if delegated && processed < total && processed.is_multiple_of(progress_step) {
+            println!("{FINGERPRINT_PROGRESS_PREFIX}{processed} {total} {failed}");
+        }
     }
     println!();
 
@@ -127,12 +152,18 @@ pub fn fingerprint(args: &Args) -> Res {
     if done > 0 {
         store::save(&catalog, &store::catalog_path(&super::data_dir(args)))?;
     }
+    if delegated {
+        println!("{FINGERPRINT_PROGRESS_PREFIX}{total} {total} {failed}");
+    }
     println!("{} {done} fingerprinted, {failed} failed", ui::green("→"));
     if done > 0 {
         println!(
             "  {}",
             ui::dim("aede fetch --identify asks AcoustID what they are")
         );
+    }
+    if delegated && failed > 0 {
+        return Err(format!("{failed} files could not be fingerprinted").into());
     }
     Ok(())
 }
@@ -223,7 +254,14 @@ fn listed(catalog: &Catalog, scope: &[String], wanted: &[String]) -> Res {
 /// `full` widens twice over: it takes files that already have a fingerprint,
 /// and files the tags already name. Those are two different reasons to skip,
 /// and one flag lifting both is what somebody means by "do it all".
-fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], full: bool) -> Survey {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Unidentified,
+    Missing,
+    Full,
+}
+
+fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Selection) -> Survey {
     // Index the canonical tag-derived recording identities once, rather than
     // scanning every track again for each file or duplicating tag spellings.
     let identified: std::collections::HashSet<Id> = catalog
@@ -256,7 +294,7 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], full: bool) ->
         if !super::fetch::reaches(wanted, &[title, artist, &file.path]) {
             continue;
         }
-        if file.fingerprint.is_some() && !full {
+        if file.fingerprint.is_some() && selection != Selection::Full {
             out.done += 1;
             continue;
         }
@@ -269,7 +307,7 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], full: bool) ->
         // service, check whether the identifier you want is already in hand.
         // `--full` lifts it, because a *wrong* recording identifier is the one
         // thing nothing else in this program can catch.
-        if !full && identified.contains(&file.id) {
+        if selection == Selection::Unidentified && identified.contains(&file.id) {
             out.already_identified += 1;
             continue;
         }
@@ -277,7 +315,7 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], full: bool) ->
         // need rescuing, and decoding it costs the same as decoding one that
         // does. ARTISTS is the explicit multi-value counterpart of ARTIST;
         // either can name the track without an acoustic lookup.
-        if !full
+        if selection == Selection::Unidentified
             && !title.trim().is_empty()
             && (!artist.trim().is_empty()
                 || file

@@ -158,7 +158,7 @@ pub(crate) fn command_page(command: &str) -> CommandPage {
             summary: "Write artwork already embedded in audio files beside the music.",
         },
         "fingerprint" => CommandPage {
-            usage: "aede fingerprint [folder…]",
+            usage: "aede fingerprint [--missing | --full] [folder…]",
             summary: "Compute acoustic fingerprints without using the network.",
         },
         "query" => CommandPage {
@@ -936,8 +936,9 @@ fn print_server_help() {
   and aede cancel remain Unix-only. See docs/design/paths.md.
 
 {}
-  AEDE_ADMIN_TOKEN enables POST /api/admin/v1/scan and POST /api/admin/v1/fetch,
-  plus authenticated local-owner annotations, history and smart collections.
+  AEDE_ADMIN_TOKEN enables POST /api/admin/v1/scan, POST /api/admin/v1/fetch,
+  and POST /api/admin/v1/fingerprint, plus authenticated local-owner
+  annotations, history and smart collections.
   Set a private secret of at least 32 ASCII characters before starting the
   server; an administrator account session can also authorize these routes.
   Send Authorization: Bearer <token>, never the secret in a URL or browser

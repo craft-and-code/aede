@@ -26,6 +26,7 @@ Restrictions facultatives par chemin de fichier ou dossier catalogué.
 | --- | --- |
 | `--list` | Lister les enregistrements ou décisions mémorisés au lieu du résumé/de l’opération habituelle. |
 | `--full` | Calculer tous les fichiers sélectionnés, y compris identifiés et déjà calculés. |
+| `--missing` | Calculer les empreintes manquantes des fichiers sélectionnés, y compris ceux déjà nommés ou identifiés. |
 | `--dry-run` | Afficher le travail prévu sans télécharger ni créer de résultats. Les outils et entrées peuvent être vérifiés. |
 
 La [référence des options](options.md) explique `--data`, `--no-color`, `--help`/`-h`, `--version`/`-v`/`-V`, valeurs et règles d’export/pagination. Elles ne rendent pas CSV/JSON ou pagination disponibles partout.

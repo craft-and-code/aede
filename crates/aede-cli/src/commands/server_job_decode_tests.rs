@@ -124,7 +124,7 @@ fn targeted_credit_progress_survives_partial_lines_and_bounded_diagnostics() {
     let mut reader = CreditLines::default();
     let mut observed = Vec::new();
     for chunk in input.chunks(7) {
-        reader.observe(chunk, |done, total, failed| {
+        reader.observe(chunk, marker, |done, total, failed| {
             observed.push((done, total, failed))
         });
     }

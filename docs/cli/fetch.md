@@ -60,7 +60,7 @@ An optional `--artist-ref REF` narrows `--summaries` alone to one exact local ar
 | `--credits` | Fetch recording, composition and exact-edition MusicBrainz credits and explicit work/part relationships using known IDs. |
 | `--credit-ref REF` | Restrict `--credits` to one exact track or edition; no positional targets or other passes. |
 | `--recordings` | Compatibility spelling of --credits; identical behavior. |
-| `--portraits` | Fetch an artist portrait through Wikidata first, then Fanart.tv when needed. |
+| `--portraits` | Fetch artist portraits through Wikidata first, with the existing Fanart.tv fallback. Also fetch attributed Commons images declared on Wikidata for exact credited people and group members. |
 | `--logos` | Fetch artist and identified-label logos from Fanart.tv; requires AEDE_FANARTTV_KEY. |
 | `--fanart` | Fetch supported Fanart.tv families in one metadata pass: logos, portrait, banner, background, album cover and cdART. Requires its API key. |
 | `--no-logo` | Exclude artist logos from --fanart. Requires --fanart. |

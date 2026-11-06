@@ -7,7 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use aede_server::{JobOutput, JobRequest};
+use aede_server::{
+    CREDIT_PROGRESS_PREFIX, FINGERPRINT_PROGRESS_PREFIX, JobOutput, JobRequest,
+    PORTRAIT_PROGRESS_PREFIX,
+};
 
 use super::super::secret_output::{redact, secret_variants};
 
@@ -81,6 +84,10 @@ fn arguments(request: &JobRequest) -> Vec<String> {
             }
             &media.targets
         }
+        JobRequest::Fingerprint(_) => {
+            args.extend(["fingerprint", "--missing"].map(String::from));
+            &[]
+        }
         JobRequest::Fetch(fetch) => {
             args.push("fetch".into());
             for (enabled, flag) in [
@@ -149,6 +156,12 @@ fn run_sequence(
     cancellation: &AtomicBool,
     mut execute_step: impl FnMut(JobRequest) -> Result<JobOutput, String>,
 ) -> Result<JobOutput, String> {
+    let enrichment = match &request {
+        JobRequest::Fetch(fetch) if fetch.reference.is_none() => {
+            Some(fetch.credit_progress.clone())
+        }
+        _ => None,
+    };
     if let JobRequest::Generate(plan) = &request {
         let unique: std::collections::BTreeSet<_> = plan.steps.iter().collect();
         if plan.roots.is_empty()
@@ -200,7 +213,11 @@ fn run_sequence(
         steps.push(request);
     }
     let mut output = JobOutput::default();
-    for step in steps {
+    let total = steps.len();
+    if let Some(progress) = &enrichment {
+        progress.report(0, total, 0);
+    }
+    for (index, step) in steps.into_iter().enumerate() {
         if cancellation.load(Ordering::Acquire) {
             if generation {
                 output.exit_code = 130;
@@ -209,6 +226,9 @@ fn run_sequence(
             return Err("administrative task cancelled before the next enrichment stage".into());
         }
         let next = execute_step(step)?;
+        if let Some(progress) = &enrichment {
+            progress.report(index + 1, total, usize::from(next.exit_code != 0));
+        }
         if next.exit_code != 0 || !generation {
             output.exit_code = next.exit_code;
         }
@@ -265,6 +285,7 @@ fn run_one(
         .env("AEDE_DELEGATED_DATA_DIR", data_dir)
         .env("NO_COLOR", "1")
         .env_remove("AEDE_ADMIN_TOKEN")
+        .env_remove("AEDE_FINGERPRINT_PROGRESS")
         .env_remove("AEDE_DELEGATED_STDIN_TTY")
         .env_remove("AEDE_DELEGATED_STDOUT_TTY")
         .stdin(Stdio::null())
@@ -276,14 +297,26 @@ fn run_one(
         .filter(|value| !value.is_empty())
         .collect();
     secrets.extend(service_environment(&mut command, &request));
-    let (check, credits) = match request {
+    let (check, progress) = match request {
         JobRequest::Check(check) => (Some(check), None),
-        JobRequest::Fetch(fetch) if fetch.reference.is_some() => {
-            (None, Some(fetch.credit_progress))
+        JobRequest::Fetch(fetch) => (
+            None,
+            Some((
+                if fetch.reference.is_some() {
+                    CREDIT_PROGRESS_PREFIX
+                } else {
+                    PORTRAIT_PROGRESS_PREFIX
+                },
+                fetch.credit_progress,
+            )),
+        ),
+        JobRequest::Fingerprint(sink) => {
+            command.env("AEDE_FINGERPRINT_PROGRESS", "1");
+            (None, Some((FINGERPRINT_PROGRESS_PREFIX, sink)))
         }
         _ => (None, None),
     };
-    execute_with_progress(command, cancellation, &secrets, check, credits)
+    execute_with_progress(command, cancellation, &secrets, check, progress)
 }
 
 /// Set only the two supported service variables for this child, preserving the parent environment.
@@ -319,7 +352,7 @@ fn execute_with_progress(
     cancellation: Arc<AtomicBool>,
     secrets: &[String],
     check: Option<aede_server::CheckRequest>,
-    credits: Option<aede_server::CreditProgressSink>,
+    progress: Option<(&'static str, aede_server::CreditProgressSink)>,
 ) -> Result<JobOutput, String> {
     if cancellation.load(Ordering::Acquire) {
         return Ok(JobOutput {
@@ -334,15 +367,19 @@ fn execute_with_progress(
     let stdout = child.stdout.take().ok_or("missing command stdout")?;
     let stderr = child.stderr.take().ok_or("missing command stderr")?;
     let progress_secrets = secrets.to_vec();
-    let credit_job = credits.is_some();
+    let prefix = progress.as_ref().map(|(prefix, _)| *prefix);
     let out = std::thread::spawn(move || {
         let mut snapshots = decode::Snapshots::new(check, progress_secrets);
         let mut credit_lines = decode::CreditLines::default();
         capture_observed(stdout, |bytes, truncated, chunk| {
             snapshots.observe(bytes, truncated);
-            if let Some(sink) = &credits {
-                credit_lines.observe(chunk, |done, total, failed| {
-                    sink.report(done, total, failed)
+            if let Some((prefix, sink)) = &progress {
+                credit_lines.observe(chunk, prefix, |done, total, failed| {
+                    if *prefix == PORTRAIT_PROGRESS_PREFIX {
+                        sink.report_portraits(done, total, failed)
+                    } else {
+                        sink.report(done, total, failed)
+                    }
                 });
             }
         })
@@ -373,10 +410,10 @@ fn execute_with_progress(
     let stderr = err.join().map_err(|_| "command error reader failed")??;
     let status = status?;
     let (mut stdout, stdout_truncated) = redact_capture(stdout, secrets);
-    if credit_job {
+    if let Some(prefix) = prefix {
         stdout = stdout
             .split_inclusive('\n')
-            .filter(|line| !line.starts_with(aede_server::CREDIT_PROGRESS_PREFIX))
+            .filter(|line| !line.starts_with(prefix))
             .collect();
     }
     let (stderr, stderr_truncated) = redact_capture(stderr, secrets);

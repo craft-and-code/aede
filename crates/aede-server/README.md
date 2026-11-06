@@ -154,6 +154,7 @@ Available to an administrator account session, or the optional `AEDE_ADMIN_TOKEN
 | `POST /api/admin/v1/scan` | No body. | Compatibility mode: synchronous rescan of watched roots; `200 {status:"completed",scanned_at,files}`. |
 | `POST /api/admin/v1/scan` | JSON object, including `{}`. | Asynchronous parameterized scan; `202 {task_id,status:"queued",status_url}`. |
 | `POST /api/admin/v1/fetch` | JSON object, including `{}`. | Asynchronous fetch with the same pass selection as the CLI; same 202 response. |
+| `POST /api/admin/v1/fingerprint` | Empty JSON object. | Compute missing Chromaprint fingerprints locally; same 202 response. |
 | `GET /api/admin/v1/tasks/{id}` | None. | Current task status and bounded result (also supports HEAD). |
 | `POST /api/admin/v1/tasks/{id}/cancel` | No body. | `202 {task_id,status:"cancel_requested",status_url}`. |
 | `GET /api/admin/v1/annotation?ref=<token>` | None. | The local owner's annotation, or `annotation: null` when nothing was written. |

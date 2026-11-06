@@ -481,6 +481,7 @@ const OPTIONS: &[&str] = &[
     "version",
     "decode-test",
     "full",
+    "missing",
     "follow-symlinks",
     "include-hidden",
     "exclude",
@@ -757,6 +758,11 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
         "full",
         &["scan", "check", "spectrum", "fetch", "fingerprint"],
         "ignore what was already done",
+    ),
+    (
+        "missing",
+        &["fingerprint"],
+        "compute all missing fingerprints",
     ),
     (
         "artist-ref",

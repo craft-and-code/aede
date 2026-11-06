@@ -35,6 +35,12 @@ curl -X POST 'http://127.0.0.1:8787/api/admin/v1/scan' \
 
 Returns HTTP 202, for example `{"task_id":1,"status":"queued","status_url":"/api/admin/v1/tasks/1"}`. **202 means accepted, not completed**. Save the ID/URL and poll. Invalid paths/combinations return `400 invalid_parameters`; malformed JSON/unknown fields return `400 invalid_body`; capacity gives `503 task_limit`.
 
+## POST /api/admin/v1/fingerprint
+
+Send `{}` as an administrator to compute missing Chromaprint fingerprints for catalogued files using `aede fingerprint --missing`. Aède needs `fpcalc` or FFmpeg with Chromaprint support on the server. This task keeps existing fingerprints and makes no AcoustID requests. The `fingerprint_job` capability advertises support.
+
+The HTTP 202 response returns a task ID. Task status uses `task_kind:"fingerprint"` and reports `progress.phase:"fingerprint"` with processed, total and failed file counts when available.
+
 ## POST /api/admin/v1/fetch
 
 Requires a JSON object. Fetch is the explicitly requested online step: it obtains attributed information without replacing local tags.

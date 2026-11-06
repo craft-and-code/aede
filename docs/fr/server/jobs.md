@@ -35,6 +35,12 @@ curl -X POST 'http://127.0.0.1:8787/api/admin/v1/scan' \
 
 Renvoie HTTP 202, par exemple `{"task_id":1,"status":"queued","status_url":"/api/admin/v1/tasks/1"}`. **202 signifie accepté, pas terminé**. Conservez ID/adresse et suivez la tâche. Chemin/combinaison invalide : `400 invalid_parameters` ; JSON/champ inconnu : `400 invalid_body` ; capacité : `503 task_limit`.
 
+## POST /api/admin/v1/fingerprint
+
+Envoyez `{}` avec un compte administrateur pour calculer les empreintes Chromaprint manquantes des fichiers catalogués via `aede fingerprint --missing`. Le serveur doit disposer de `fpcalc` ou de FFmpeg avec le support Chromaprint. La tâche conserve les empreintes existantes et n’interroge pas AcoustID. La capacité `fingerprint_job` signale sa disponibilité.
+
+La réponse HTTP 202 fournit un identifiant de tâche. Le suivi utilise `task_kind:"fingerprint"` et la phase `progress.phase:"fingerprint"` avec le nombre de fichiers traités, le total et le nombre d’échecs lorsqu’ils sont disponibles.
+
 ## POST /api/admin/v1/fetch
 
 Exige un objet JSON. Fetch est l’étape en ligne explicitement demandée : il obtient des informations attribuées sans remplacer les tags locaux.

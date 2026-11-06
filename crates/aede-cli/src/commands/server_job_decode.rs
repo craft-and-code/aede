@@ -78,12 +78,17 @@ pub(super) struct CreditLines {
 }
 
 impl CreditLines {
-    pub(super) fn observe(&mut self, chunk: &[u8], mut report: impl FnMut(usize, usize, usize)) {
+    pub(super) fn observe(
+        &mut self,
+        chunk: &[u8],
+        prefix: &str,
+        mut report: impl FnMut(usize, usize, usize),
+    ) {
         for &byte in chunk {
             match byte {
                 b'\n' => {
                     if !self.discarded
-                        && let Some((done, total, failed)) = credit_counts(&self.line)
+                        && let Some((done, total, failed)) = progress_counts(&self.line, prefix)
                     {
                         report(done, total, failed);
                     }
@@ -98,10 +103,8 @@ impl CreditLines {
     }
 }
 
-fn credit_counts(line: &[u8]) -> Option<(usize, usize, usize)> {
-    let text = std::str::from_utf8(line)
-        .ok()?
-        .strip_prefix(aede_server::CREDIT_PROGRESS_PREFIX)?;
+fn progress_counts(line: &[u8], prefix: &str) -> Option<(usize, usize, usize)> {
+    let text = std::str::from_utf8(line).ok()?.strip_prefix(prefix)?;
     let mut numbers = text.split_ascii_whitespace();
     let (done, total, failed) = (
         numbers.next()?.parse().ok()?,

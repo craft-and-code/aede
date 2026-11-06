@@ -133,6 +133,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("missing_album_covers");
     }
     if state.admin.is_some() {
+        capabilities.push("fingerprint_job");
         capabilities.push("mood_audio_extraction");
         capabilities.push("library_m3u_publication");
         capabilities.push("fetch_service_keys");

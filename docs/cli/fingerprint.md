@@ -26,6 +26,7 @@ Optional catalogued file or folder path restrictions.
 | --- | --- |
 | `--list` | List the individual stored records or decisions instead of the normal summary/operation. |
 | `--full` | Fingerprint all selected files, including named/identified files and stored fingerprints. |
+| `--missing` | Fingerprint all selected files that lack a stored fingerprint, including named and identified files. |
 | `--dry-run` | Preview the work without making downloads or creating outputs. It can still validate tools and inputs. |
 
 The shared [options reference](options.md) explains `--data`, `--no-color`, `--help`/`-h`, `--version`/`-v`/`-V`, option values and output/pagination rules. These shared presentation/data options do not make every command support CSV/JSON or pagination.

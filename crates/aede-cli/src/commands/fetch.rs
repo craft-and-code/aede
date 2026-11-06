@@ -796,6 +796,8 @@ fn second_passes(
                     asked.portrait_key.as_deref(),
                     asked,
                 )?;
+                #[cfg(feature = "fetch")]
+                super::portraits::run_contributors(catalog, held, data_dir, asked)?;
             }
             Pass::Logos => {
                 let catalog = catalog.expect("a catalog was loaded for it");

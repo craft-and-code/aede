@@ -119,8 +119,9 @@ mod tls;
 mod waveform;
 
 pub use jobs::{
-    CREDIT_PROGRESS_PREFIX, CheckRequest, CreditProgressSink, FetchRequest, GenerationRequest,
-    GenerationStep, JobOutput, JobRequest, MediaJobRequest, ScanRequest,
+    CREDIT_PROGRESS_PREFIX, CheckRequest, CreditProgressSink, FINGERPRINT_PROGRESS_PREFIX,
+    FetchRequest, GenerationRequest, GenerationStep, JobOutput, JobRequest, MediaJobRequest,
+    PORTRAIT_PROGRESS_PREFIX, ScanRequest,
 };
 
 use admin::*;

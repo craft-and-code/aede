@@ -65,7 +65,7 @@ fn only_the_files_the_tags_cannot_identify() {
         ("", "Miles Davis", 200_000),
         ("Blue in Green", "", 327_000),
     ]);
-    let found = survey(&catalog, &[], &[], false);
+    let found = survey(&catalog, &[], &[], Selection::Unidentified);
     assert_eq!(
         found.targets.len(),
         3,
@@ -74,7 +74,20 @@ fn only_the_files_the_tags_cannot_identify() {
     assert_eq!(found.named, 1);
 
     // `--full` lifts that, because "do it all" means all.
-    assert_eq!(survey(&catalog, &[], &[], true).targets.len(), 4);
+    assert_eq!(survey(&catalog, &[], &[], Selection::Full).targets.len(), 4);
+}
+
+#[test]
+fn missing_selects_identified_files_but_keeps_cached_fingerprints() {
+    let mut catalog = from_picard(&[("First", "Artist", 183_000), ("Second", "Artist", 200_000)]);
+    catalog.files[0].fingerprint = Some(aede_core::fingerprint::Fingerprint {
+        data: "AQAAcxUmUaEk".to_string(),
+        seconds: 183,
+    });
+    let found = survey(&catalog, &[], &[], Selection::Missing);
+    assert_eq!(found.done, 1);
+    assert_eq!(found.targets.len(), 1);
+    assert_eq!(found.targets[0].id, catalog.files[1].id);
 }
 
 #[test]
@@ -83,12 +96,16 @@ fn a_file_with_no_length_is_counted_rather_than_decoded() {
     // nothing knows would produce something that cannot be asked about — work
     // done for an answer that could never be sent.
     let catalog = library(&[("", "", 0)]);
-    let found = survey(&catalog, &[], &[], false);
+    let found = survey(&catalog, &[], &[], Selection::Unidentified);
     assert!(found.targets.is_empty());
     assert_eq!(found.no_length, 1);
     // And `--full` does not lift this one: it is not a preference, it is a
     // missing input.
-    assert!(survey(&catalog, &[], &[], true).targets.is_empty());
+    assert!(
+        survey(&catalog, &[], &[], Selection::Full)
+            .targets
+            .is_empty()
+    );
 }
 
 #[test]
@@ -100,12 +117,12 @@ fn a_file_already_fingerprinted_is_not_decoded_twice() {
         data: "AQAAcxUmUaEk".to_string(),
         seconds: 183,
     });
-    let found = survey(&catalog, &[], &[], false);
+    let found = survey(&catalog, &[], &[], Selection::Unidentified);
     assert!(found.targets.is_empty());
     assert_eq!(found.done, 1);
 
     assert_eq!(
-        survey(&catalog, &[], &[], true).targets.len(),
+        survey(&catalog, &[], &[], Selection::Full).targets.len(),
         1,
         "--full computes it again"
     );
@@ -114,7 +131,7 @@ fn a_file_already_fingerprinted_is_not_decoded_twice() {
 #[test]
 fn the_length_offered_is_whole_seconds_of_what_the_header_said() {
     let catalog = library(&[("", "", 183_400)]);
-    let found = survey(&catalog, &[], &[], false);
+    let found = survey(&catalog, &[], &[], Selection::Unidentified);
     assert_eq!(found.targets[0].seconds, 183, "truncated, never rounded up");
 }
 
@@ -126,7 +143,7 @@ fn a_duration_outside_the_lookup_range_is_not_wrapped() {
         ("", "", u64::MAX),
         ("", "", 999),
     ]);
-    let found = survey(&catalog, &[], &[], true);
+    let found = survey(&catalog, &[], &[], Selection::Full);
     assert_eq!(found.targets.len(), 1);
     assert_eq!(found.targets[0].seconds, u32::MAX);
     assert_eq!(found.no_length, 3);
@@ -138,11 +155,21 @@ fn a_folder_narrows_it_and_a_name_reaches_a_path() {
     // means "this folder" — and the path is one of the things a name is
     // matched against for exactly that reason.
     let catalog = library(&[("", "", 183_000), ("", "", 200_000)]);
-    let scoped = survey(&catalog, &["/music/folder1".to_string()], &[], false);
+    let scoped = survey(
+        &catalog,
+        &["/music/folder1".to_string()],
+        &[],
+        Selection::Unidentified,
+    );
     assert_eq!(scoped.targets.len(), 1);
     assert!(scoped.targets[0].path.contains("folder1"));
 
-    let named = survey(&catalog, &[], &["folder0".to_string()], false);
+    let named = survey(
+        &catalog,
+        &[],
+        &["folder0".to_string()],
+        Selection::Unidentified,
+    );
     assert_eq!(named.targets.len(), 1);
     assert!(named.targets[0].path.contains("folder0"));
 }
@@ -158,14 +185,14 @@ fn a_file_that_already_carries_a_recording_id_is_not_decoded_for_one() {
     // other rule would have picked this file up. The identifier is what saves
     // the work, on its own.
     let catalog = from_picard(&[("", "", 183_000)]);
-    let found = survey(&catalog, &[], &[], false);
+    let found = survey(&catalog, &[], &[], Selection::Unidentified);
     assert!(found.targets.is_empty());
     assert_eq!(found.already_identified, 1);
     assert_eq!(found.named, 0, "it is not the title that saved it");
 
     // `--full` lifts it, because a *wrong* recording identifier is the one
     // thing nothing else in this program can catch.
-    assert_eq!(survey(&catalog, &[], &[], true).targets.len(), 1);
+    assert_eq!(survey(&catalog, &[], &[], Selection::Full).targets.len(), 1);
 }
 
 #[test]
@@ -238,12 +265,20 @@ fn a_title_and_explicit_artists_do_not_need_default_acoustic_identification() {
         })
         .collect();
     let catalog = build(scanned, vec!["/music".into()], 1, &[]);
-    assert_eq!(survey(&catalog, &[], &[], false).named, 4);
-    assert_eq!(survey(&catalog, &[], &[], false).targets.len(), 4);
-    assert_eq!(survey(&catalog, &[], &[], true).targets.len(), cases.len());
+    assert_eq!(survey(&catalog, &[], &[], Selection::Unidentified).named, 4);
+    assert_eq!(
+        survey(&catalog, &[], &[], Selection::Unidentified)
+            .targets
+            .len(),
+        4
+    );
+    assert_eq!(
+        survey(&catalog, &[], &[], Selection::Full).targets.len(),
+        cases.len()
+    );
     for (folder, _, named) in cases {
         let scope = [format!("/music/{folder}")];
-        let found = survey(&catalog, &scope, &[], false);
+        let found = survey(&catalog, &scope, &[], Selection::Unidentified);
         assert_eq!(found.named, usize::from(*named), "{folder}");
         assert_eq!(found.targets.len(), usize::from(!*named), "{folder}");
     }
@@ -253,6 +288,14 @@ fn a_title_and_explicit_artists_do_not_need_default_acoustic_identification() {
     let mut files_only = catalog.clone();
     files_only.tracks.clear();
     files_only.credits.clear();
-    assert_eq!(survey(&files_only, &[], &[], false).named, 4);
-    assert_eq!(survey(&files_only, &[], &[], false).targets.len(), 4);
+    assert_eq!(
+        survey(&files_only, &[], &[], Selection::Unidentified).named,
+        4
+    );
+    assert_eq!(
+        survey(&files_only, &[], &[], Selection::Unidentified)
+            .targets
+            .len(),
+        4
+    );
 }

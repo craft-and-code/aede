@@ -49,6 +49,14 @@ fn unsafe_controls(text: &str) -> bool {
         .any(|character| character.is_control() && !matches!(character, '\n' | '\t'))
 }
 
+#[test]
+fn fingerprint_missing_and_full_are_distinct_cli_modes() {
+    let library = PersonalLibrary::new();
+    let result = run(&library.dir, &["fingerprint", "--missing", "--full"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("mutually exclusive"));
+}
+
 #[cfg(feature = "fetch")]
 #[test]
 fn exact_artist_summary_selectors_reach_the_handler_in_both_value_syntaxes() {

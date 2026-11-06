@@ -122,6 +122,118 @@ enum Outcome {
     },
 }
 
+/// Fetch attributed Commons portraits for credited identities without relying on a name search.
+#[cfg(feature = "fetch")]
+pub(super) fn run_contributors(
+    catalog: &Catalog,
+    held: &sources::Sources,
+    data_dir: &Path,
+    asked: &super::fetch::Asked,
+) -> Res {
+    use aede_core::{contributor_portrait as portraits, http::Client, musicbrainz};
+    let mut targets = std::collections::BTreeMap::new();
+    for artist in aede_core::contributors::sourced(catalog, held) {
+        if asked.scope.is_empty()
+            || artist
+                .release_ids
+                .iter()
+                .any(|&id| asked.scope.has_release(id))
+            || artist.recording_ids.iter().any(|&id| {
+                catalog
+                    .tracks_of_recording(id)
+                    .iter()
+                    .any(|&track| asked.scope.has_track(track))
+            })
+        {
+            targets.insert(artist.mbid, artist.name);
+        }
+    }
+    for link in held
+        .membership_links(catalog)
+        .into_iter()
+        .filter(|link| link.trusted)
+    {
+        if catalog
+            .artist(link.artist_id)
+            .is_some_and(|artist| asked.scope.has_artist(&artist.key))
+        {
+            targets
+                .entry(link.membership.mbid)
+                .or_insert(link.membership.name);
+        }
+    }
+    for artist in &catalog.artists {
+        if !asked.scope.has_artist(&artist.key)
+            || !catalog.releases_as_album_artist(artist.id).is_empty()
+        {
+            continue;
+        }
+        if let Some(mbid) = &artist.mbid {
+            targets
+                .entry(mbid.clone())
+                .or_insert_with(|| artist.name.clone());
+        }
+    }
+    targets.retain(|id, name| {
+        musicbrainz::valid_id(id)
+            && super::fetch::reaches(asked.names, &[name])
+            && portraits::attribution(data_dir, id).is_none()
+    });
+    if targets.is_empty() {
+        return Ok(());
+    }
+    println!("{}", ui::section("Attributed contributor portraits"));
+    if super::fetch::asked_nothing(asked, &targets.values().cloned().collect::<Vec<_>>()) {
+        return Ok(());
+    }
+    let mut client = Client::new(
+        Client::identify(
+            "Aede",
+            env!("CARGO_PKG_VERSION"),
+            env!("CARGO_PKG_REPOSITORY"),
+        ),
+        musicbrainz::REQUEST_INTERVAL,
+    );
+    let mut saved = 0;
+    let mut absent = 0;
+    let mut failed = 0;
+    let total = targets.len();
+    let report = |done, failed| {
+        if std::env::var_os("AEDE_DELEGATED_CHILD").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            println!(
+                "{}{done} {total} {failed}",
+                aede_server::PORTRAIT_PROGRESS_PREFIX
+            );
+        }
+    };
+    report(0, 0);
+    for (index, (mbid, name)) in targets.into_iter().enumerate() {
+        match portraits::discover_filename(&mut client, &mbid, None).and_then(|filename| {
+            filename
+                .map(|filename| portraits::Download::fetch(&filename)?.publish(data_dir, &mbid))
+                .transpose()
+        }) {
+            Ok(Some(written)) => saved += usize::from(written),
+            Ok(None) => absent += 1,
+            Err(error) => {
+                super::fetch::report_failed(&name, &error);
+                if error == aede_core::http::Error::Status(429).to_string()
+                    || error == aede_core::http::Error::RateLimited.to_string()
+                {
+                    return Err(error.into());
+                }
+                failed += 1;
+            }
+        }
+        report(index + 1, failed);
+    }
+    println!("  {saved} saved, {absent} without a linked portrait, {failed} failed");
+    if failed != 0 {
+        return Err(format!("{failed} contributor portrait lookups failed").into());
+    }
+    Ok(())
+}
+
 /// The pass.
 pub fn run(
     catalog: &Catalog,
