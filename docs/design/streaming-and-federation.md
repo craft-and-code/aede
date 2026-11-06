@@ -2,7 +2,7 @@
 
 ## Status and requested behavior
 
-Design proposal, not an implemented capability. The current Phémios adapter combines one managed local Aède with one remote Aède. Qobuz/TIDAL authentication, catalogue integration and playback are not implemented. Phémios exposes unavailable service entry points rather than collecting unusable credentials. The maintainer has no provider developer access yet.
+Design proposal, not an implemented capability. The current Phémios adapter combines one managed local Aède with one remote Aède. Qobuz/TIDAL authentication, catalogue integration and playback are not implemented. Phémios exposes unavailable service entry points rather than collecting unusable credentials. Application registration does not enable these adapters or establish playback approval.
 
 The requested destination is one browsable/searchable collection containing local albums, albums from several simultaneously connected Aède servers and explicitly saved streaming releases. Remote sources must not require switching the entire application account/session. Source audio and tags remain unchanged.
 
@@ -24,7 +24,7 @@ The requested destination is one browsable/searchable collection containing loca
 
 ## Provider access boundary
 
-TIDAL's documented authorization flow uses an application client ID, registered redirect URI and authorization code with PKCE. End-user sign-in belongs to the provider authorization page. API authorization alone does not establish permission or technical support for arbitrary PCM decoding, DSP, downloads, native integer output or offline playback; these capabilities must follow the approved SDK/provider contract.
+TIDAL's documented authorization flow uses an application client ID, registered redirect URI and authorization code with PKCE. Its documented user-token exchange supplies the client ID and per-login verifier without an application secret. Prefer that public native-client flow; a shipped desktop binary cannot keep one shared application secret confidential. User refresh tokens should use OS credential storage, partitioned by source/account and excluded from preferences, backups and diagnostics. If a client-credentials catalogue service requires an application secret, keep it on a maintainer-controlled server rather than embedding it in the distributed Aède binary. Local development can read a maintainer-entered secret from OS storage without exposing it to the assistant or frontend. These are design requirements; token storage and authentication are not implemented. End-user sign-in belongs to the provider authorization page. API authorization alone does not establish permission or technical support for arbitrary PCM decoding, DSP, downloads, native integer output or offline playback; these capabilities must follow the approved SDK/provider contract.
 
 Qobuz's published API terms require Qobuz-issued application credentials; partner access and current integration requirements must be confirmed with Qobuz. An ordinary subscriber account is insufficient. Do not borrow or extract another application's credentials. Provider secrets/tokens must stay out of frontend preferences, diagnostic exports and source control. The final credential storage/refresh flow depends on the granted provider access; this design does not prescribe an undocumented endpoint.
 
