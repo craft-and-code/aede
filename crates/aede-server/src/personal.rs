@@ -25,6 +25,8 @@ mod collection_members;
 mod collection_updates;
 #[path = "personal_external_listening.rs"]
 mod external_listening;
+#[path = "personal_global_search.rs"]
+mod global_search;
 #[path = "personal_home_statistics.rs"]
 mod home_statistics;
 #[path = "personal_listen_later.rs"]
@@ -103,6 +105,7 @@ pub(super) fn account_routes() -> Router<ApiState> {
             get(album_selection::read),
         )
         .merge(search::routes())
+        .merge(global_search::routes())
         .route(
             "/api/me/v1/search/editor",
             axum::routing::post(query_editor::edit),
@@ -928,6 +931,12 @@ async fn reset_history(
 
 #[derive(Serialize)]
 struct CollectionView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_refs: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    album_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    track_count: Option<usize>,
     kind: &'static str,
     revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -950,6 +959,9 @@ fn collection_view(collection: &user::Collection) -> Result<CollectionView, ApiE
         .transpose()
         .map_err(|_| unavailable())?;
     Ok(CollectionView {
+        release_refs: None,
+        album_count: None,
+        track_count: None,
         kind: if manual.is_some() { "manual" } else { "smart" },
         revision: collection.revision(),
         member_count: manual.as_ref().map(|m| m.tracks.len()),
@@ -1209,7 +1221,14 @@ async fn collections(
                 let definition = data
                     .collection_by_id(&owner.id, &row.id)
                     .ok_or_else(unavailable)?;
-                row.duration_ms = collection_duration::duration(&context, &definition.expression);
+                if let Some(summary) =
+                    collection_duration::summary(&context, &definition.expression)
+                {
+                    row.duration_ms = summary.duration_ms;
+                    row.release_refs = Some(summary.release_refs);
+                    row.album_count = Some(summary.album_count);
+                    row.track_count = Some(summary.track_count);
+                }
                 Ok(row)
             })
             .collect::<Result<_, ApiError>>()?;

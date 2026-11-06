@@ -85,6 +85,19 @@ fn track_projects_trusted_recording_and_work_credits_without_mutating_local_fact
         assert!(writer["reference"].is_null());
         assert_eq!(writer["work"]["title"], "Composition");
         assert_eq!(writer["fetched_at"], 20);
+        let relations = json_response(
+            address,
+            &format!("/api/v1/relations?ref={}", encoded(&wanted)),
+        );
+        let edges = relations["items"].as_array().unwrap();
+        assert!(edges.iter().any(|edge| {
+            edge["title"] == "Writer"
+                && edge["reason"] == "work_credits"
+                && edge["evidence"][0]["reference"] == writer["work"]["reference"]
+        }));
+        assert!(edges.iter().any(|edge| {
+            edge["reference"] == local_artist && edge["reason"] == "recording_credits"
+        }));
         assert_eq!(
             detail["credits"].as_array().unwrap().len(),
             original_counts.1
@@ -241,6 +254,7 @@ async fn corrupt_source_metadata_does_not_block_explicit_playback_clock_preparat
 #[test]
 fn album_projects_only_the_exact_edition_and_keeps_both_dates_distinct() {
     const EDITION: &str = "66666666-6666-4666-8666-666666666666";
+    const EDITION_ARTIST: &str = "99999999-9999-4999-8999-999999999999";
     test_runtime().block_on(async {
         let state = super::tests::fixture().await;
         let dir = state.data_dir.clone();
@@ -269,6 +283,7 @@ fn album_projects_only_the_exact_edition_and_keeps_both_dates_distinct() {
                 .unwrap()
                 .clone();
             producer.artist_name = "Edition producer".into();
+            producer.artist_mbid = EDITION_ARTIST.into();
             held.set(SourceRecord {
                 key: wanted.key.clone(),
                 source: sources::MUSICBRAINZ.into(),
@@ -305,6 +320,24 @@ fn album_projects_only_the_exact_edition_and_keeps_both_dates_distinct() {
         assert_eq!(edition["external_credits"].as_array().unwrap().len(), 1);
         assert_eq!(edition["external_credits"][0]["name"], "Edition producer");
         assert!(edition["external_credits"][0]["work"].is_null());
+        let contributor = edition["external_credits"][0]["contributor"]["reference"]
+            .as_str()
+            .unwrap();
+        let relations = json_response(
+            address,
+            &format!("/api/v1/relations?ref={}", encoded(contributor)),
+        );
+        let items = relations["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["reference"], wanted);
+        assert_eq!(items[0]["reason"], "edition_credits");
+        assert_eq!(items[0]["detail"], "producer");
+        assert_eq!(items[0]["source"], sources::MUSICBRAINZ);
+        let appearances = json_response(
+            address,
+            &format!("/api/v1/music?ref={}&offset=0", encoded(contributor)),
+        );
+        assert_eq!(appearances["participations"]["total"], 0);
         let foreign = json_response(address, &format!("/api/v1/album?ref={}", encoded(&other)));
         assert_eq!(
             foreign["edition"]["external_credits"],
@@ -450,6 +483,22 @@ fn artist_memberships_keep_distinct_periods_and_track_versions_keep_identity_and
             catalog.recordings[2].mbid = Some(LIVE.into());
             catalog.artists[0].mbid = Some(GROUP.into());
             catalog.artists[1].mbid = Some(PERFORMER.into());
+            for artist_id in [0, 1] {
+                catalog.credits.push(aede_core::model::Credit {
+                    artist_id,
+                    entity_kind: EntityKind::Track,
+                    entity_id: 0,
+                    role: "instrument".into(),
+                    credited_as: None,
+                    attributes: Vec::new(),
+                    began: None,
+                    ended: None,
+                    order: None,
+                    source: "tags".into(),
+                    source_id: None,
+                });
+            }
+            aede_core::model::rebuild_relations(catalog);
             catalog.files.push(AudioFile {
                 id: 3,
                 path: "/music/reissue/01.flac".into(),
@@ -593,6 +642,61 @@ fn artist_memberships_keep_distinct_periods_and_track_versions_keep_identity_and
         assert_eq!(visit["participations"]["total"], 2);
         assert_eq!(visit["participations"]["items"][0]["kind"], "album");
         assert_eq!(visit["participations"]["items"][1]["reference"], reissue);
+        let relations = |reference: &str| {
+            json_response(
+                address,
+                &format!("/api/v1/relations?ref={}", encoded(reference)),
+            )
+        };
+        let band_links = relations(&group);
+        let collaborators = band_links["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["reason"] == "collaborators" && row["reference"] == player)
+            .unwrap();
+        assert_eq!(collaborators["evidence"][0]["reference"], selected);
+        assert!(
+            band_links["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["reason"] == "members"
+                    && row["reference"] == member_ref
+                    && row["source"] == sources::MUSICBRAINZ
+                    && row["detail"].as_str().unwrap().contains("2000"))
+        );
+        assert!(
+            relations(member_ref)["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["reason"] == "complete_album")
+        );
+        let track_links = relations(&selected);
+        let member_links = relations(member_ref);
+        assert!(member_links["items"].as_array().unwrap().iter().any(|row| {
+            row["reason"] == "bands"
+                && row["reference"] == group
+                && row["source"] == sources::MUSICBRAINZ
+                && row["detail"].as_str().unwrap().contains("2000")
+        }));
+        assert!(
+            track_links["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["reason"] == "recording_credits"
+                    && row["reference"] == member_ref
+                    && row["source"] == sources::MUSICBRAINZ)
+        );
+        assert!(
+            track_links["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["reason"] == "same_recording" && row["reference"] == reissue)
+        );
         let url = format!("/api/v1/track?ref={}", encoded(&selected));
         let detail = json_response(address, &url);
         let versions = &detail["track_versions"];

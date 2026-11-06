@@ -7,6 +7,10 @@ const PREVIEW: usize = 100;
 
 #[path = "catalog_member_participations.rs"]
 mod member_participations;
+#[path = "catalog_relation_browser.rs"]
+pub(super) mod relations;
+#[path = "catalog_music_search.rs"]
+pub(crate) mod search;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -156,6 +160,7 @@ fn work(catalog: &Catalog, sources: &Sources, requested: &EntityRef) -> Result<V
     let title = titles
         .get(identity)
         .copied()
+        .or_else(|| parents.clone().next().map(|link| link.child_title.as_str()))
         .or_else(|| {
             children
                 .clone()
@@ -340,10 +345,7 @@ fn contributor(
     requested: &EntityRef,
 ) -> Result<Value, ApiError> {
     let mbid = requested.key.strip_prefix("mbid:").ok_or_else(missing)?;
-    let Some(artist) = aede_core::contributors::sourced(catalog, sources)
-        .into_iter()
-        .find(|artist| artist.mbid == mbid)
-    else {
+    let Some(artist) = aede_core::contributors::sourced_by_mbid(catalog, sources, mbid) else {
         let name = member_name(catalog, sources, mbid).ok_or_else(missing)?;
         return Ok(card(requested, &name, Some(mbid), vec![]));
     };

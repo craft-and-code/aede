@@ -76,10 +76,6 @@ impl<'a> CreditArtists<'a> {
         }
     }
 
-    pub(super) fn known(&self, mbid: &str) -> bool {
-        self.by_mbid.contains_key(mbid)
-    }
-
     /// An otherwise unbound name may match an existing credit in this exact
     /// placement/edition, using the same role and a unique name or initial.
     /// This is a display link only: it is never stored as a catalogue alias.

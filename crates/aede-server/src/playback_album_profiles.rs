@@ -25,7 +25,11 @@ pub(super) async fn sources(
         let _permit = permit;
         let _guard = lock_for_playback(&state.data_dir, AUTH_CHECK_TIMEOUT).map_err(|failure| {
             if failure.kind() == ErrorKind::WouldBlock {
-                StreamFailure::ALBUM_PROFILE_BUSY
+                if state.jobs.enrichment_running() {
+                    StreamFailure::ENRICHMENT_PLAYBACK_BUSY
+                } else {
+                    StreamFailure::ALBUM_PROFILE_BUSY
+                }
             } else {
                 eprintln!("API album DSP profile lock failed: {failure}");
                 StreamFailure::ALBUM_PROFILE_UNAVAILABLE

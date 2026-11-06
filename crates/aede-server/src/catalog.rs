@@ -100,7 +100,11 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "analysis_coverage_sort",
         "analysis_integrity",
         "advanced_search",
+        "global_search_v1",
+        "global_search_browse_v1",
         "member_participations",
+        "music_search_v1",
+        "music_relations_v1",
         "private_achievements",
         "album_listening",
         "home_statistics_v1",
@@ -143,6 +147,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
             capabilities.push("fetch_musicbrainz_first");
             capabilities.push("fetch_artist_summary_links");
             capabilities.push("fetch_track_lyrics");
+            capabilities.push("targeted_music_credits");
         }
     }
     Json(Status {

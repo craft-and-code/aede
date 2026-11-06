@@ -109,3 +109,24 @@ fn json_escaped_credentials_cannot_be_recovered_from_progress_or_final_capture()
         assert!(message.contains("[redacted]"));
     }
 }
+
+#[test]
+fn targeted_credit_progress_survives_partial_lines_and_bounded_diagnostics() {
+    let mut input = vec![b'x'; 70000];
+    input.extend_from_slice(b"\nnot a marker\n");
+    let marker = aede_server::CREDIT_PROGRESS_PREFIX;
+    input.extend_from_slice(
+        format!(
+            "{marker}0 2 0\n{marker}1 2 0\n{marker}2 2 1\n{marker}1 2 3 invalid\n{marker}3 3 0"
+        )
+        .as_bytes(),
+    );
+    let mut reader = CreditLines::default();
+    let mut observed = Vec::new();
+    for chunk in input.chunks(7) {
+        reader.observe(chunk, |done, total, failed| {
+            observed.push((done, total, failed))
+        });
+    }
+    assert_eq!(observed, [(0, 2, 0), (1, 2, 0), (2, 2, 1)]);
+}

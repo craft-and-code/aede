@@ -115,3 +115,13 @@ Returns `kind:"release_group",reference,title,mbid,releases`. Follow each refere
 Same entity resolution and status without JSON.
 
 Next: [Inspection and compatibility routes](inspection.md).
+
+## GET /api/v1/music
+
+Supply an exact `ref` of kind `recording`, `work`, `release_group`, or `artist:mbid:<UUID>` for a contributor retained only through trusted credits. The card contains a title, optional MBID, and bounded groups of linked tracks, recordings, works, parents, ordered movements or editions. Recordings may expose ISRC; work and recording cards expose eligible enriched credits. A parent known only through a trusted part-of-work relationship can be opened by its exact work MBID. No request fetches new provider data or adds an entity to the catalogue.
+
+## GET /api/v1/relations
+
+The `music_relations_v1` capability accepts one exact artist, album edition, track, recording, work, release-group or label reference. It returns `{reference,title,items,truncated}`. Each item carries a typed `reason`, its target `reference` and `title`, a short `detail`, nullable `source`, and a bounded `evidence` list. A collaboration carries up to three local tracks on which both artists have a performing credit. A work credit can point back to the work that supports it. Memberships retain periods and attributes from trusted claims. The catalogue and source policy used by the detail routes also applies here. Results are a neighbourhood preview; the largest groups and the visible graph need not include every neighbour. Opening a view performs no enrichment.
+
+A contributor identified only through MusicBrainz can follow a trusted membership back to its local band. Direct edition credits link to the exact edition and retain their source and role. The track participation page continues to group editions based on credited tracks.

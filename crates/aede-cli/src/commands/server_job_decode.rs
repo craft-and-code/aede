@@ -70,6 +70,47 @@ impl Snapshots {
         }
     }
 }
+/// Read only bounded complete numeric lines, even after diagnostic capture is full.
+#[derive(Default)]
+pub(super) struct CreditLines {
+    line: Vec<u8>,
+    discarded: bool,
+}
+
+impl CreditLines {
+    pub(super) fn observe(&mut self, chunk: &[u8], mut report: impl FnMut(usize, usize, usize)) {
+        for &byte in chunk {
+            match byte {
+                b'\n' => {
+                    if !self.discarded
+                        && let Some((done, total, failed)) = credit_counts(&self.line)
+                    {
+                        report(done, total, failed);
+                    }
+                    self.line.clear();
+                    self.discarded = false;
+                }
+                _ if self.line.len() == 128 => self.discarded = true,
+                _ if !self.discarded => self.line.push(byte),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn credit_counts(line: &[u8]) -> Option<(usize, usize, usize)> {
+    let text = std::str::from_utf8(line)
+        .ok()?
+        .strip_prefix(aede_server::CREDIT_PROGRESS_PREFIX)?;
+    let mut numbers = text.split_ascii_whitespace();
+    let (done, total, failed) = (
+        numbers.next()?.parse().ok()?,
+        numbers.next()?.parse().ok()?,
+        numbers.next()?.parse().ok()?,
+    );
+    numbers.next().is_none().then_some((done, total, failed))
+}
+
 #[cfg(test)]
 #[path = "server_job_decode_tests.rs"]
 mod tests;

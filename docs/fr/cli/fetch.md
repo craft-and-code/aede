@@ -6,6 +6,8 @@ Les réponses et images locales existantes sont réutilisées ; --full redemande
 
 Les identifiants MusicBrainz connus permettent des crédits précis d’enregistrement/œuvre/édition ; propositions approximatives et conflits restent des preuves séparées pour review. Les passes secondaires de discographie, résumés et images suivent seulement une identité exacte ou explicitement acceptée ; les propositions rejetées sont ignorées. Accepter une correspondance conserve son score initial. --credits et --recordings sont équivalents ; les demandes de crédits d’enregistrement correspondent aux noms d’artistes, aux titres d’albums et aux titres de pistes. --identify utilise les empreintes et AEDE_ACOUSTID_KEY ; --fanart/--logos exigent AEDE_FANARTTV_KEY. Garder les clés dans l’environnement, jamais une page publique ni URL.
 
+`aede fetch --credits --credit-ref REF --yes` limite l’enrichissement à une piste ou une édition précise. Une piste couvre son enregistrement et son œuvre ; une édition couvre aussi ses enregistrements identifiés. Les réponses terminées déjà conservées sont réutilisées.
+
 Les passes de pistes `--identify`, `--lyrics` et les crédits d’enregistrement correspondent au titre local de la piste, à son artiste principal ou au titre de son album. La sélection des crédits vérifie chaque placement local, même lorsqu’un même enregistrement porte des titres différents selon les parutions ; sa réponse terminée reste partagée par identité d’enregistrement. L’identification conserve aussi sa correspondance par chemin de fichier.
 
 Un identifiant de label fourni par une parution exige une source de parution fiable avant son utilisation comme recherche exacte par `--labels` ; sinon le label reste une recherche par nom. Le repli Discogs exige une identification MusicBrainz de label fiable, y compris sur la page de label en ligne ; seule une biographie Wikipedia fiable empêche ce repli. La réutilisation d’une URL de pochette en cache exige aussi une source d’image fiable. Une réponse Wikidata ou Wikipedia malformée compte comme un échec, en conservant biographie et attribution au lieu de mémoriser une absence ; une table de sitelinks vide ou un résumé vide valides restent des réponses terminées.
@@ -52,6 +54,7 @@ Zéro ou plusieurs dossiers existants ou noms. Citer les noms composés. Un chem
 | `--covers` | Récupérer les pochettes manquantes depuis Cover Art Archive ; les images locales ne sont jamais remplacées. |
 | `--identify` | Interroger AcoustID avec les empreintes mémorisées ; les calculer d’abord avec fingerprint. Nécessite AEDE_ACOUSTID_KEY. |
 | `--credits` | Récupérer les crédits MusicBrainz d’enregistrement, composition et édition exacte, ainsi que les relations œuvre/partie à partir des identifiants connus. |
+| `--credit-ref REF` | Limiter `--credits` à une piste ou une édition précise, sans cible positionnelle ni autre passe. |
 | `--recordings` | Ancienne écriture de --credits ; comportement identique. |
 | `--portraits` | Récupérer un portrait d’artiste via Wikidata, puis Fanart.tv si nécessaire. |
 | `--logos` | Récupérer les logos d’artistes et labels identifiés via Fanart.tv ; nécessite AEDE_FANARTTV_KEY. |

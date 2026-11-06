@@ -496,6 +496,7 @@ const OPTIONS: &[&str] = &[
     "template",
     "summaries",
     "artist-ref",
+    "credit-ref",
     "discogs",
     "discography",
     "covers",
@@ -761,6 +762,11 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
         "artist-ref",
         &["fetch"],
         "exact artist reference for a summaries-only pass",
+    ),
+    (
+        "credit-ref",
+        &["fetch"],
+        "exact track or edition reference for a credits-only pass",
     ),
     (
         "summaries",

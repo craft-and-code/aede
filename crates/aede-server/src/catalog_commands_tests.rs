@@ -521,6 +521,11 @@ fn artist_mbid_reference_aliases_retain_canonical_origin_attribution() {
             confidence: Confidence::Identified,
             facts: Facts::Artist(ArtistFacts {
                 country_code: Some("AU".into()),
+                active: Some(false),
+                kind: Some("Group".into()),
+                began: Some("1987".into()),
+                ended: Some("2018-06".into()),
+                homepage: Some("https://example.org/".into()),
                 ..Default::default()
             }),
         });
@@ -536,6 +541,15 @@ fn artist_mbid_reference_aliases_retain_canonical_origin_attribution() {
             assert_eq!(alias["origin"], named["origin"], "{route}");
             assert_eq!(alias["reference"], named["reference"]);
             assert_eq!(alias["origin"]["country_code"], "AU");
+            if route == "artist" {
+                assert_eq!(alias["activity"], named["activity"]);
+                assert_eq!(alias["activity"]["active"], false);
+                assert_eq!(alias["activity"]["kind"], "Group");
+                assert_eq!(alias["activity"]["began"], "1987");
+                assert_eq!(alias["activity"]["ended"], "2018-06");
+                assert_eq!(alias["activity"]["homepage"], "https://example.org/");
+                assert_eq!(alias["activity"]["source_id"], "artist-1");
+            }
         }
         assert_eq!(std::fs::read(sources::sources_path(&dir)).unwrap(), before);
         server.abort();

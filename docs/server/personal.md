@@ -187,12 +187,20 @@ The `aede-moods` crate matches explicit tag/genre evidence. A track inherits its
 
 `POST /api/me/v1/m3u` additionally accepts `{name,tracks:["track:…",…]}` instead of `release`. Exactly one selector is required. The nonempty ordered list is bounded at 4096 occurrences and by the existing 16 KiB body limit. Repeated tracks remain repeated; unknown tracks and mixed selectors are refused. Folder-sidecar publication still requires a release and administrator authorization. Status advertises `queue_m3u`.
 
+## Global search
+
+Capability `global_search_v1` advertises authenticated `GET /api/me/v1/global-search?q=…&kind=all&offset=0&limit=8`. It accepts literal text of 1–512 UTF-8 bytes without control characters, `kind` in `all/artists/albums/tracks/collections`, limit 1–50 and offset 0–1,000,000. Unknown query keys and nonempty bodies are refused. The current account, parental catalogue projection and ordinary bounded inspection admission apply; reads fetch no enrichment, audio or external provider data.
+
+The response is `{q,kind,scanned_at,catalog_revision,groups:{kind:{items,total,offset,limit}}}`. `all` includes each of the four groups, even when empty. Music items carry `{reference,title,detail,release}` using exact catalogue references; a nullable release supplies optional artwork. Collection items carry `{id,title,detail:"",release:null}` and belong only to the authenticated owner. Matching and deterministic ordering live in `aede-core`; punctuation is text, not a query expression. The catalogue revision identifies the current process projection, not a new persistent catalogue format. See [transverse search](../design/transverse-search.md).
+
+The additive `music_search_v1` capability admits `works`, `recordings` and `release_groups` as individual kinds. Pass `music=true` with `kind=all` to include these three pages alongside the four legacy groups. Works can include trusted retained work and movement identities. Recordings also match exact identifiers and ISRC. These results open musical entity cards and do not create collection rules.
+
 ## Opaque achievements
 
 `GET /api/me/v1/achievements` projects the current account's progress. `POST` with `{}` retains newly unlocked entries; `{ "advanced_search": true }` declares a successful client search action. Auditors may only read. `private_achievements` advertises support. Locked entries contain only an anonymous slot and null date; definitions remain engine-only. Unlock dates are monotonic and use retained private evidence, including confirmed completed visits. Reserved engine state is excluded from `/api/me/v1/preferences`. Unreadable records are retained; optional projection failure cannot reject a valid annotation or history write. Local and remote accounts have independent progress.
 
 
-Collection list windows also include `duration_ms` when every matching track has a known duration. The value evaluates the saved rule for the authenticated owner against the same locked catalog; only the requested page is measured. Unknown durations, invalid legacy rules and arithmetic overflow omit the value; a known empty selection is zero. No source files or annotations are changed.
+Collection list windows also include `duration_ms` when every matching track has a known duration. The same evaluation now supplies optional `track_count`, `album_count` and `release_refs` (up to four distinct exact editions) for cover mosaics. Only the requested page is evaluated, using the authenticated owner's rule and the same locked catalogue; no client-side rule matcher or second evaluation is needed. Unknown durations and arithmetic overflow omit duration alone; invalid legacy rules omit the summary. A known empty selection has zero counts/duration and no covers. No source files or annotations are changed.
 
 
 ### Opt-in audio features for atmospheres
@@ -286,3 +294,6 @@ Child symlinks are visible but never followed. Current exclusions and Aède's co
 ## Account-private Listen later
 
 `GET`/`POST /api/me/v1/listen-later` (`listen_later_v1`) share idempotent track/edition selections, principal and performing artist expansion, and since-addition source-coverage retirement. Mutations use `{reference,selected}`; auditors can only read, and no owner/query selector is accepted. [The core contract](../design/listen-later.md) specifies payloads, source identity, multi-session evidence, backup and bounds.
+
+
+With `global_search_browse_v1`, the same route accepts `q=browse-v1:{…}` or `q=aede:<expression>` and `kind=albums|tracks`. Evaluation shares the intelligent collection engine. The album projection lists each matching edition once. A literal search returns `collection_expressions` for All, Albums, Artists and Tracks. The saved rule can include matching tracks, all tracks of matched albums or the principal albums of matched artists. All combines these sets and deduplicates track placements. An existing rule returns its exact expression. Collections remain owned by the connected library.

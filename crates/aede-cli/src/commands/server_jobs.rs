@@ -117,6 +117,7 @@ fn arguments(request: &JobRequest) -> Vec<String> {
                 ("size", &fetch.size),
                 ("lang", &fetch.lang),
                 ("artist-ref", &fetch.artist),
+                ("credit-ref", &fetch.reference),
             ] {
                 if let Some(value) = value {
                     args.push(format!("--{name}={value}"));
@@ -275,11 +276,14 @@ fn run_one(
         .filter(|value| !value.is_empty())
         .collect();
     secrets.extend(service_environment(&mut command, &request));
-    let check = match request {
-        JobRequest::Check(check) => Some(check),
-        _ => None,
+    let (check, credits) = match request {
+        JobRequest::Check(check) => (Some(check), None),
+        JobRequest::Fetch(fetch) if fetch.reference.is_some() => {
+            (None, Some(fetch.credit_progress))
+        }
+        _ => (None, None),
     };
-    execute_with_progress(command, cancellation, &secrets, check)
+    execute_with_progress(command, cancellation, &secrets, check, credits)
 }
 
 /// Set only the two supported service variables for this child, preserving the parent environment.
@@ -307,7 +311,7 @@ fn execute(
     cancellation: Arc<AtomicBool>,
     secrets: &[String],
 ) -> Result<JobOutput, String> {
-    execute_with_progress(command, cancellation, secrets, None)
+    execute_with_progress(command, cancellation, secrets, None, None)
 }
 
 fn execute_with_progress(
@@ -315,6 +319,7 @@ fn execute_with_progress(
     cancellation: Arc<AtomicBool>,
     secrets: &[String],
     check: Option<aede_server::CheckRequest>,
+    credits: Option<aede_server::CreditProgressSink>,
 ) -> Result<JobOutput, String> {
     if cancellation.load(Ordering::Acquire) {
         return Ok(JobOutput {
@@ -329,10 +334,17 @@ fn execute_with_progress(
     let stdout = child.stdout.take().ok_or("missing command stdout")?;
     let stderr = child.stderr.take().ok_or("missing command stderr")?;
     let progress_secrets = secrets.to_vec();
+    let credit_job = credits.is_some();
     let out = std::thread::spawn(move || {
         let mut snapshots = decode::Snapshots::new(check, progress_secrets);
-        capture_observed(stdout, |bytes, truncated| {
-            snapshots.observe(bytes, truncated)
+        let mut credit_lines = decode::CreditLines::default();
+        capture_observed(stdout, |bytes, truncated, chunk| {
+            snapshots.observe(bytes, truncated);
+            if let Some(sink) = &credits {
+                credit_lines.observe(chunk, |done, total, failed| {
+                    sink.report(done, total, failed)
+                });
+            }
         })
     });
     let err = std::thread::spawn(move || capture(stderr));
@@ -360,7 +372,13 @@ fn execute_with_progress(
     let stdout = out.join().map_err(|_| "command output reader failed")??;
     let stderr = err.join().map_err(|_| "command error reader failed")??;
     let status = status?;
-    let (stdout, stdout_truncated) = redact_capture(stdout, secrets);
+    let (mut stdout, stdout_truncated) = redact_capture(stdout, secrets);
+    if credit_job {
+        stdout = stdout
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with(aede_server::CREDIT_PROGRESS_PREFIX))
+            .collect();
+    }
     let (stderr, stderr_truncated) = redact_capture(stderr, secrets);
     Ok(JobOutput {
         exit_code: if cancelled {
@@ -375,11 +393,11 @@ fn execute_with_progress(
 }
 
 fn capture(input: impl Read) -> Result<(Vec<u8>, bool), String> {
-    capture_observed(input, |_, _| {})
+    capture_observed(input, |_, _, _| {})
 }
 fn capture_observed(
     mut input: impl Read,
-    mut observe: impl FnMut(&[u8], bool),
+    mut observe: impl FnMut(&[u8], bool, &[u8]),
 ) -> Result<(Vec<u8>, bool), String> {
     let mut captured = Vec::new();
     let mut truncated = false;
@@ -391,7 +409,7 @@ fn capture_observed(
                 let keep = size.min(MAX_OUTPUT.saturating_sub(captured.len()));
                 captured.extend_from_slice(&buffer[..keep]);
                 truncated |= keep < size;
-                observe(&captured, truncated);
+                observe(&captured, truncated, &buffer[..size]);
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(error) => return Err(format!("cannot read command output: {error}")),

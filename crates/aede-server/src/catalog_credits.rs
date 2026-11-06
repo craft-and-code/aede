@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 #[derive(Serialize)]
 pub(super) struct TrackCredits {
-    external_credits: Vec<Value>,
+    pub(super) external_credits: Vec<Value>,
     credit_status: &'static str,
 }
 
@@ -84,7 +84,6 @@ pub(super) fn external_rows<'a>(
             .or_else(|| contextual.get(&credit.artist_mbid).copied())
             .and_then(|id| crate::catalog::reference(catalog, EntityKind::Artist, id));
         let contributor = (reference.is_none()
-            && !artists.known(&credit.artist_mbid)
             && aede_core::musicbrainz::valid_id(&credit.artist_mbid))
         .then(|| json!({"reference":format!("artist:mbid:{}", credit.artist_mbid)}));
         let row = json!({

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aede_core::{model::EntityKind, user::EntityRef};
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
@@ -13,7 +14,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiError, ApiState, CatalogEvent, error, refresh_catalog, require_admin, store};
+use super::{
+    ApiError, ApiState, CatalogEvent, error, invalid_query, refresh_catalog, require_admin, store,
+    unavailable,
+};
 
 #[path = "job_check_progress.rs"]
 mod check_progress;
@@ -59,6 +63,11 @@ pub struct ScanRequest {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FetchRequest {
+    /// Exact track or edition reference for a credits-only request.
+    pub reference: Option<String>,
+    /// Internal progress sink bound by the admitted task, never read from HTTP.
+    #[serde(skip)]
+    pub credit_progress: CreditProgressSink,
     /// Optional client-owned keys, confined to the existing trusted admin endpoint.
     pub service_keys: Option<super::FetchServiceKeys>,
     /// Up to 64 nonempty names or server-folder paths, 4096 bytes each, no NUL.
@@ -282,6 +291,38 @@ impl JobRequest {
                 }
             }
             Self::Fetch(fetch) => {
+                if let Some(reference) = &fetch.reference
+                    && (reference.len() > 4096
+                        || reference.contains('\0')
+                        || !EntityRef::parse_token(reference).is_some_and(|entity| {
+                            matches!(entity.kind, EntityKind::Track | EntityKind::Release)
+                                && !entity.key.trim().is_empty()
+                        })
+                        || !fetch.credits
+                        || fetch.artist.is_some()
+                        || !fetch.targets.is_empty()
+                        || [
+                            fetch.musicbrainz,
+                            fetch.summaries,
+                            fetch.discography,
+                            fetch.covers,
+                            fetch.lyrics,
+                            fetch.identify,
+                            fetch.recordings,
+                            fetch.portraits,
+                            fetch.logos,
+                            fetch.labels,
+                            fetch.discogs,
+                            fetch.fanart,
+                        ]
+                        .into_iter()
+                        .any(|v| v)
+                        || fetch.lang.is_some())
+                {
+                    return Err(invalid(
+                        "reference requires one exact track or edition and the credits pass alone",
+                    ));
+                }
                 if let Some(reference) = &fetch.artist
                     && (reference.len() > 4096
                         || reference.contains('\0')
@@ -427,6 +468,8 @@ pub(super) struct NativeProgress {
 struct Task {
     task_id: u64,
     task_kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<String>,
     status: Status,
     cancel_requested: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -506,6 +549,14 @@ impl Drop for SynchronousScanReservation {
 }
 
 impl JobRegistry {
+    pub(super) fn enrichment_running(&self) -> bool {
+        self.data.lock().is_ok_and(|data| {
+            data.tasks
+                .values()
+                .any(|task| task.task_kind == "identification" && task.status == Status::Running)
+        })
+    }
+
     pub(super) fn force_stop(&self) -> Result<(), ApiError> {
         let mut data = self.data.lock().map_err(|_| registry_error())?;
         for task in data
@@ -532,7 +583,29 @@ impl JobRegistry {
     }
 
     fn insert(&self, task_id: u64, task_kind: &'static str) -> Result<Arc<AtomicBool>, ApiError> {
+        self.insert_target(task_id, task_kind, None)
+    }
+
+    fn insert_target(
+        &self,
+        task_id: u64,
+        task_kind: &'static str,
+        reference: Option<String>,
+    ) -> Result<Arc<AtomicBool>, ApiError> {
         let mut data = self.data.lock().map_err(|_| registry_error())?;
+        if task_kind == "identification"
+            && data.tasks.values().any(|task| {
+                task.task_kind == task_kind
+                    && !task.status.is_terminal()
+                    && (reference.is_some() || task.reference.is_some())
+            })
+        {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "enrichment_task_active",
+                "another enrichment task is already active on this library",
+            ));
+        }
         data.admit(task_kind)?;
         if data.tasks.len() >= MAX_RETAINED
             && let Some(oldest) = data
@@ -549,6 +622,7 @@ impl JobRegistry {
             Task {
                 task_id,
                 task_kind,
+                reference,
                 status: Status::Queued,
                 cancel_requested: false,
                 progress: None,
@@ -782,8 +856,37 @@ async fn fetch_route(
     State(state): State<ApiState>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    let (_, bytes) = administrative_body(&state, request, MAX_BODY).await?;
-    enqueue(state, JobRequest::Fetch(decode(&bytes)?))
+    let (parts, bytes) = administrative_body(&state, request, MAX_BODY).await?;
+    let mut fetch: FetchRequest = decode(&bytes)?;
+    if let Some(raw) = &fetch.reference {
+        JobRequest::Fetch(fetch.clone()).validate()?;
+        let requested =
+            EntityRef::parse_token(raw).ok_or_else(|| invalid_query("invalid reference"))?;
+        fetch.reference = Some(
+            super::inspection::inspect(state.clone(), move |state| {
+                let guard = state.catalog.blocking_read();
+                let catalog = guard.as_ref().ok_or_else(unavailable)?;
+                if aede_core::credit_coverage::targeted_credits(catalog, &requested).is_none() {
+                    return Err(error(
+                        StatusCode::BAD_REQUEST,
+                        "credit_identity_unavailable",
+                        "the selected track or edition has no usable MusicBrainz identity",
+                    ));
+                }
+                requested
+                    .resolve(catalog)
+                    .and_then(|id| EntityRef::of(catalog, requested.kind, id))
+                    .map(|reference| reference.to_token())
+                    .ok_or_else(unavailable)
+            })
+            .await?
+            .0,
+        );
+        if let Some(principal) = parts.extensions.get::<super::auth::Principal>() {
+            super::auth::recheck(&state, principal)?;
+        }
+    }
+    enqueue(state, JobRequest::Fetch(fetch))
 }
 
 #[derive(Deserialize)]
@@ -924,7 +1027,11 @@ fn enqueue(state: ApiState, request: JobRequest) -> Result<Response, ApiError> {
     let run = admin.job.clone();
     let task_id = state.next_task_id.fetch_add(1, Ordering::Relaxed);
     let kind = request.kind();
-    let cancellation = state.jobs.insert(task_id, kind)?;
+    let reference = match &request {
+        JobRequest::Fetch(fetch) => fetch.reference.clone(),
+        _ => None,
+    };
+    let cancellation = state.jobs.insert_target(task_id, kind, reference)?;
     tokio::spawn(run_job(state, task_id, request, cancellation, run));
     Ok((
         StatusCode::ACCEPTED,
@@ -947,6 +1054,10 @@ async fn run_job(
     let kind = request.kind();
     let request = match request {
         JobRequest::Check(check) => JobRequest::Check(check_progress::bind(&state, task_id, check)),
+        JobRequest::Fetch(mut fetch) if fetch.reference.is_some() => {
+            fetch.credit_progress = credit_progress::bind(&state, task_id);
+            JobRequest::Fetch(fetch)
+        }
         other => other,
     };
     let (outcome, _scan_guard) = if state.jobs.running(task_id).is_err() {
@@ -1104,7 +1215,11 @@ pub(super) async fn wait_for_jobs(state: &ApiState) {
 
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
-mod tests;
+pub(super) mod tests;
+
+#[path = "job_credit_progress.rs"]
+mod credit_progress;
+pub use credit_progress::{CREDIT_PROGRESS_PREFIX, CreditProgressSink};
 
 pub(super) fn progress(state: &ApiState, id: u64, value: NativeProgress) -> Result<(), String> {
     let mut data = state

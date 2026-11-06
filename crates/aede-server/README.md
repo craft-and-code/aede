@@ -397,3 +397,5 @@ The `collection_identity` capability adds `id` to every collection view. GET/PAT
 | `POST /api/me/v1/listen-later` | Idempotent `{reference,selected}` selection; artist expansion and since-addition cumulative coverage belong to the core; auditors cannot mutate. |
 
 See [Home statistics](../../docs/design/home-statistics.md) and [Listen later](../../docs/design/listen-later.md) for exact request, compatible storage and bounded-evidence semantics.
+
+The [musical entity cards](../../docs/server/graph.md) use `/api/v1/music`. The [relation explorer](../../docs/server/graph.md#get-apiv1relations) uses `/api/v1/relations` to read a bounded neighbourhood and its evidence. The [authenticated global search](../../docs/server/personal.md#global-search) uses `/api/me/v1/global-search`.

@@ -142,6 +142,7 @@ const VALUED_WORD: &[&str] = &[
     "undo",
     "artist-id",
     "artist-ref",
+    "credit-ref",
     "normalize",
     "dsp-profile",
     "dsp-preset",

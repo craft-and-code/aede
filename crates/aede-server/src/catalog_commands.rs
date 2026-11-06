@@ -13,7 +13,7 @@ use super::*;
 mod credit_artists;
 
 #[path = "catalog_music_entities.rs"]
-mod music_entities;
+pub(super) mod music_entities;
 
 #[path = "catalog_music_links.rs"]
 mod music_links;
@@ -51,6 +51,8 @@ struct NavigationDetail {
     entity: EntityDetail,
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<ArtistOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     biography: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,6 +129,7 @@ pub(super) fn routes() -> Router<ApiState> {
     Router::new()
         .route("/api/v1/albums", get(albums))
         .route("/api/v1/music", get(music_entities::detail))
+        .route("/api/v1/relations", get(music_entities::relations::detail))
         .route("/api/v1/album", detail_route(EntityKind::Release))
         .route("/api/v1/track", detail_route(EntityKind::Track))
         .route("/api/v1/artist", detail_route(EntityKind::Artist))
@@ -408,6 +411,24 @@ pub(super) fn artist_origin(
     origin
 }
 
+/// Project the source's explicit life-span answer; no missing date or local release implies activity.
+pub(super) fn artist_activity(
+    catalog: &Catalog,
+    requested: &EntityRef,
+    sources: &Sources,
+) -> Option<serde_json::Value> {
+    let record = sources.get(requested, sources::MUSICBRAINZ)?;
+    if !sources.is_trusted(catalog, record) {
+        return None;
+    }
+    let Facts::Artist(facts) = &record.facts else {
+        return None;
+    };
+    Some(
+        serde_json::json!({"active":facts.active,"kind":facts.kind,"began":facts.began,"ended":facts.ended,"homepage":facts.homepage,"source":record.source,"source_id":record.source_id,"fetched_at":record.fetched_at}),
+    )
+}
+
 fn label_biography(
     catalog: &Catalog,
     requested: &EntityRef,
@@ -483,6 +504,10 @@ async fn detail(
                 .as_ref()
                 .filter(|_| kind == EntityKind::Artist)
                 .map(|sources| artist_origin(catalog, &requested, sources)),
+            activity: sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Artist)
+                .and_then(|sources| artist_activity(catalog, &requested, sources)),
             biography: sources
                 .as_ref()
                 .filter(|_| kind == EntityKind::Label)

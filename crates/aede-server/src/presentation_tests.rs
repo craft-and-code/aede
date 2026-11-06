@@ -234,6 +234,7 @@ fn album_track_pages_preserve_four_discs_without_loading_analysis_payloads() {
         catalog.files.push(aede_core::model::AudioFile {
             id,
             path: format!("/music/edition/disc-{disc}/{id}.flac"),
+            size: 1000,
             ..Default::default()
         });
         catalog.releases[0].track_ids.push(id);
@@ -242,6 +243,15 @@ fn album_track_pages_preserve_four_discs_without_loading_analysis_payloads() {
     let first = track_pages::page(&catalog, &reference, 0, 40).unwrap();
     let second = track_pages::page(&catalog, &reference, 40, 200).unwrap();
     assert_eq!(first["total"], 85);
+    assert_eq!(first["storage"]["total_bytes"], 85_000);
+    assert_eq!(first["storage"], second["storage"]);
+    assert!(
+        first["storage"]["discs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["disc"] == 2 && row["bytes"] == 22_000)
+    );
     assert_eq!(first["items"].as_array().unwrap().len(), 40);
     assert_eq!(second["items"].as_array().unwrap().len(), 45);
     assert_eq!(first["items"][22]["disc_no"], 2);
@@ -758,4 +768,54 @@ fn artist_track_pages_keep_exact_credits_and_original_album_positions() {
     );
     assert!(track_pages::listing(&c, Some(&album), 0, 50, None, Some(&album)).is_err());
     assert!(track_pages::listing(&c, Some(&album), 0, 50, None, Some("artist:absent")).is_err());
+}
+
+#[test]
+fn artist_activity_keeps_explicit_false_unknown_and_trusted_identity_distinct() {
+    let state = sample_state();
+    let mut catalog = state.catalog.blocking_read().clone().unwrap();
+    let mut sources = Sources::default();
+    let id = "11111111-1111-4111-8111-111111111111";
+    catalog.artists[0].mbid = Some(id.into());
+    for active in [Some(true), Some(false), None] {
+        sources.set(aede_core::sources::SourceRecord {
+            key: catalog.artists[0].key.clone(),
+            source: aede_core::sources::MUSICBRAINZ.into(),
+            source_id: Some(id.into()),
+            fetched_at: 123,
+            confidence: aede_core::sources::Confidence::Identified,
+            facts: Facts::Artist(aede_core::sources::ArtistFacts {
+                active,
+                began: Some("1987-03".into()),
+                ended: active.is_none().then(|| "1999".into()),
+                homepage: Some("https://example.org/".into()),
+                kind: Some("Group".into()),
+                ..Default::default()
+            }),
+        });
+        let row = artist_row(&catalog, &sources, &state.data_dir, &catalog.artists[0]).unwrap();
+        assert_eq!(row["activity"]["active"], json!(active));
+        assert_eq!(row["activity"]["kind"], "Group");
+        assert_eq!(row["activity"]["began"], "1987-03");
+        assert_eq!(
+            row["activity"]["ended"],
+            json!(active.is_none().then_some("1999"))
+        );
+        assert_eq!(row["activity"]["homepage"], "https://example.org/");
+        assert_eq!(row["activity"]["source"], "musicbrainz");
+        assert_eq!(row["activity"]["source_id"], id);
+    }
+    catalog.artists[0].mbid = Some("22222222-2222-4222-8222-222222222222".into());
+    let row = artist_row(&catalog, &sources, &state.data_dir, &catalog.artists[0]).unwrap();
+    assert!(row["activity"].is_null());
+    assert!(
+        artist_row(
+            &catalog,
+            &Sources::default(),
+            &state.data_dir,
+            &catalog.artists[0]
+        )
+        .unwrap()["activity"]
+            .is_null()
+    );
 }

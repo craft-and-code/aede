@@ -696,6 +696,10 @@ impl StreamFailure {
         code: "album_profile_busy",
         message: "album DSP profiles remained busy; retry shortly",
     };
+    const ENRICHMENT_PLAYBACK_BUSY: Self = Self {
+        code: "enrichment_playback_busy",
+        message: "enrichment is running for this library; wait until it finishes before starting playback",
+    };
     const ALBUM_PROFILE_UNAVAILABLE: Self = Self {
         code: "album_profile_unavailable",
         message: "album DSP profiles could not be read; retain the private store and check server logs",

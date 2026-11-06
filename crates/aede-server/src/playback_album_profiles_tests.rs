@@ -243,7 +243,7 @@ async fn album_profile_preparation_waits_for_a_short_personal_store_writer() {
 
 #[tokio::test]
 async fn album_profile_preparation_reports_store_failures_without_checkpoint_diagnostics() {
-    for ending in ["busy", "corrupt", "revoked", "shutdown"] {
+    for ending in ["busy", "enrichment", "corrupt", "revoked", "shutdown"] {
         let fixture = crate::accounts_test_support::Fixture::new();
         let installed = crate::playback_test_support::install_wav(&fixture, 400).await;
         let reference = EntityRef::parse_token(&installed.reference).unwrap();
@@ -258,7 +258,10 @@ async fn album_profile_preparation_reports_store_failures_without_checkpoint_dia
         let start = Start::parse(&serde_json::json!({"type":"start","track":installed.reference,"interactive":true,"normalize":"off","album_dsp":"client"}).to_string()).unwrap();
         let selected = [reference];
         let mut pending = Box::pin(sources(&fixture.0, &selected, &principal, &start));
-        let result = if ending == "busy" {
+        if ending == "enrichment" {
+            crate::jobs::tests::mark_running_enrichment(&fixture.0);
+        }
+        let result = if matches!(ending, "busy" | "enrichment") {
             let failure = tokio::time::timeout(Duration::from_secs(4), pending.as_mut())
                 .await
                 .unwrap();
@@ -288,6 +291,7 @@ async fn album_profile_preparation_reports_store_failures_without_checkpoint_dia
             failure.code,
             match ending {
                 "busy" => "album_profile_busy",
+                "enrichment" => "enrichment_playback_busy",
                 "corrupt" => "album_profile_unavailable",
                 "revoked" => "authentication_expired",
                 "shutdown" => "server_shutdown",

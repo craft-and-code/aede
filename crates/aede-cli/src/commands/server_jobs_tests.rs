@@ -69,6 +69,8 @@ fn failed_or_cancelled_identification_does_not_start_secondary_work() {
 #[test]
 fn every_fetch_option_reaches_the_existing_parser_without_option_injection() {
     let job = JobRequest::Fetch(FetchRequest {
+        reference: None,
+        credit_progress: Default::default(),
         service_keys: None,
         artist: None,
         musicbrainz: false,

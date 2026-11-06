@@ -3255,3 +3255,113 @@ fn a_valid_mbid_artist_reference_fetches_the_same_biography_as_its_catalogue_key
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn targeted_credits_never_expand_to_homonymous_tracks_or_another_edition() {
+    let dir = sandbox("targeted_music_credits");
+    let ids = [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    ];
+    let edition = "44444444-4444-4444-8444-444444444444";
+    let second = "55555555-5555-4555-8555-555555555555";
+    let files = ids
+        .iter()
+        .enumerate()
+        .map(|(index, mbid)| {
+            let mut tags = RawTags::default();
+            for (key, value) in [
+                ("artist", "Example Band"),
+                ("album", "Same Title"),
+                ("title", "Same Song"),
+                ("musicbrainz_recordingid", *mbid),
+                (
+                    "musicbrainz_albumid",
+                    if index < 2 { edition } else { second },
+                ),
+            ] {
+                tags.insert(key, value);
+            }
+            ScannedFile {
+                path: format!(
+                    "/music/{}/{index}.flac",
+                    if index < 2 { "first" } else { "second" }
+                ),
+                size: 1,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let catalog = build(files, vec!["/music".into()], 1, &[]);
+    aede_core::store::save(&catalog, &aede_core::store::catalog_path(&dir)).unwrap();
+    let release = catalog
+        .releases
+        .iter()
+        .find(|row| row.mbid.as_deref() == Some(edition))
+        .unwrap();
+    let first = release
+        .track_ids
+        .iter()
+        .copied()
+        .find(|&id| {
+            catalog
+                .track(id)
+                .and_then(|track| catalog.recording(track.recording_id))
+                .and_then(|recording| recording.mbid.as_deref())
+                == Some(ids[0])
+        })
+        .unwrap();
+    let track_ref = EntityRef::of(&catalog, EntityKind::Track, first)
+        .unwrap()
+        .to_token();
+    let release_ref = EntityRef::of(&catalog, EntityKind::Release, release.id)
+        .unwrap()
+        .to_token();
+    let mut transport = Canned {
+        answers: vec![Ok(format!(r#"{{"id":"{}","relations":[]}}"#, ids[0]))],
+        asked: Vec::new(),
+    };
+    run_with(
+        &args(&dir, &["--credits", &format!("--credit-ref={track_ref}")]),
+        &mut transport,
+        &NO_WAIT,
+    )
+    .unwrap();
+    assert_eq!(transport.asked.len(), 1);
+    assert!(transport.asked[0].contains(&format!("/recording/{}?", ids[0])));
+    let mut transport = Canned {
+        answers: vec![
+            Ok(format!(r#"{{"id":"{}","relations":[]}}"#, ids[1])),
+            Ok(format!(
+                r#"{{"id":"{edition}","title":"Same Title","relations":[]}}"#
+            )),
+        ],
+        asked: Vec::new(),
+    };
+    run_with(
+        &args(&dir, &["--credits", &format!("--credit-ref={release_ref}")]),
+        &mut transport,
+        &NO_WAIT,
+    )
+    .unwrap();
+    assert_eq!(transport.asked.len(), 2);
+    assert!(transport.asked[0].contains(&format!("/recording/{}?", ids[1])));
+    assert!(transport.asked[1].contains(&format!("/release/{edition}?")));
+    let mut reused = Canned {
+        answers: vec![],
+        asked: vec![],
+    };
+    run_with(
+        &args(&dir, &["--credits", &format!("--credit-ref={release_ref}")]),
+        &mut reused,
+        &NO_WAIT,
+    )
+    .unwrap();
+    assert!(reused.asked.is_empty());
+}

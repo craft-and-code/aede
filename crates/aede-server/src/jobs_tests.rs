@@ -1,4 +1,12 @@
 use super::*;
+
+pub(crate) fn mark_running_enrichment(state: &ApiState) {
+    state
+        .jobs
+        .insert(1, JobRequest::Fetch(FetchRequest::default()).kind())
+        .unwrap();
+    state.jobs.running(1).unwrap();
+}
 use crate::Admin;
 use std::io::{Read, Write};
 use std::sync::atomic::AtomicUsize;
@@ -1418,5 +1426,71 @@ fn album_decode_resume_refuses_unbounded_completed_file_bodies() {
         let failure = check_route(State(state.clone()), request("POST", "/api/admin/v1/check", body)).await.unwrap_err();
         assert_eq!(failure.code, "invalid_body");
         assert!(state.jobs.data.lock().unwrap().tasks.is_empty());
+    });
+}
+
+#[test]
+fn exact_credit_tasks_retain_scope_and_publish_only_monotone_finished_lookups() {
+    runtime().block_on(async {
+        let (published, seen) = std::sync::mpsc::channel();
+        let state = state(move |request, _| {
+            let JobRequest::Fetch(fetch) = request else {
+                panic!("expected fetch")
+            };
+            assert!(fetch.credits && fetch.targets.is_empty());
+            assert!(fetch.reference.as_deref().unwrap().starts_with("track:"));
+            fetch.credit_progress.report(0, 2, 0);
+            fetch.credit_progress.report(1, 2, 0);
+            fetch.credit_progress.report(0, 2, 0);
+            fetch.credit_progress.report(1, 3, 0);
+            fetch.credit_progress.report(2, 2, 1);
+            fetch.credit_progress.report(3, 2, 1);
+            published.send(()).unwrap();
+            Ok(JobOutput::default())
+        });
+        let reference = {
+            let mut guard = state.catalog.write().await;
+            let catalogue = guard.as_mut().unwrap();
+            catalogue.recordings[0].mbid = Some("11111111-1111-4111-8111-111111111111".into());
+            EntityRef::of(catalogue, EntityKind::Track, 0)
+                .unwrap()
+                .to_token()
+        };
+        let invalid =
+            serde_json::json!({"reference":reference,"credits":true,"targets":["Same Song"]});
+        let rejected = fetch_route(
+            State(state.clone()),
+            request("POST", "/api/admin/v1/fetch", invalid.to_string()),
+        )
+        .await;
+        assert_eq!(rejected.err().unwrap().status, StatusCode::BAD_REQUEST);
+        let input = serde_json::json!({"reference":reference,"credits":true,"yes":true});
+        let reply = fetch_route(
+            State(state.clone()),
+            request("POST", "/api/admin/v1/fetch", input.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status(), StatusCode::ACCEPTED);
+        let accepted: serde_json::Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), MAX_BODY).await.unwrap()).unwrap();
+        let id = accepted["task_id"].as_u64().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), wait_for_jobs(&state))
+            .await
+            .unwrap();
+        seen.try_recv().unwrap();
+        let task = state.jobs.get(id).unwrap();
+        assert_eq!(task.reference.as_deref(), Some(reference.as_str()));
+        assert_eq!(task.status, Status::Completed);
+        let progress = task.progress.unwrap();
+        assert_eq!(
+            (
+                progress.phase,
+                progress.done,
+                progress.total,
+                progress.failed
+            ),
+            ("credits", 2, 2, 1)
+        );
     });
 }

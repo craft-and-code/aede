@@ -269,3 +269,8 @@ Les événements d’écoute peuvent exposer `position_ms`, la dernière positio
 `GET`/`POST /api/me/v1/listen-later` (`listen_later_v1`) partagent les sélections privées de pistes/albums et les albums principaux ou collaborations interprétées d’un artiste. Le corps `{reference,selected}` rend les relances idempotentes ; le propriétaire vient uniquement du compte et les auditeurs ne peuvent pas modifier la liste. Le retrait automatique exige toutes les portions audio depuis l’ajout, éventuellement sur plusieurs sessions, et une vraie fin de source acquittée. Les anciennes écoutes et les sauts ne remplissent pas les portions manquantes. Voir [le contrat du cœur](../../design/listen-later.md) pour la conservation, les limites et les changements de source.
 
 Les classements `home_statistics_v2` acceptent tous 5, 10, 25, 50 et 100 résultats (20 reste compatible). `last_compilation` distingue la dernière compilation du dernier album hors compilation.
+
+
+## Recherche globale et collections
+
+`GET /api/me/v1/global-search` propose la recherche texte et accepte une règle Aède explicite sous la forme `q=browse-v1:{…}` ou `q=aede:<expression>` avec `kind=albums|tracks`. La capacité `global_search_browse_v1` signale cette extension. Une recherche texte renvoie les règles pour Tout, Albums, Artistes ou Pistes. Tout combine les titres correspondants et les albums complets associés, sans doublonner les pistes. La règle reste liée au compte de la bibliothèque sélectionnée.

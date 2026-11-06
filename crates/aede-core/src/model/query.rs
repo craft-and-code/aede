@@ -20,7 +20,31 @@ use super::{
     ReleaseGroup, Track, Work, is_performing_role,
 };
 
+#[cfg(test)]
+#[path = "query_storage_tests.rs"]
+mod storage_tests;
+
 impl Catalog {
+    /// Physical bytes of distinct source files for an edition or one normalized disc.
+    /// Shared images count once; missing files and overflow remain unknown.
+    /// `None` selects all discs; `Some(None)` selects unnumbered/zero disc positions.
+    pub fn release_source_bytes(&self, id: Id, disc: Option<Option<u32>>) -> Option<u64> {
+        let release = self.release(id)?;
+        let mut seen = BTreeSet::new();
+        let mut bytes = 0_u64;
+        for id in &release.track_ids {
+            let track = self.track(*id)?;
+            let number = track.disc_no.filter(|number| *number > 0);
+            if disc.is_some_and(|selected| selected != number) {
+                continue;
+            }
+            if seen.insert(track.file_id) {
+                bytes = bytes.checked_add(self.file_of_track(track)?.size)?;
+            }
+        }
+        Some(bytes)
+    }
+
     /// Count distinct discs actually present in one edition, treating unnumbered tracks as disc one.
     /// Declared totals and gaps do not invent missing media; empty/unknown editions contain no discs.
     pub fn release_disc_count(&self, id: Id) -> usize {
@@ -464,19 +488,45 @@ impl Catalog {
     /// on demand rather than stored: the `credit` table already holds the
     /// answer, and a second copy is a second thing that can fall out of step.
     pub fn tracks_in_common(&self, a: Id, b: Id) -> Vec<Id> {
-        let performing_on = |artist: Id| -> BTreeSet<Id> {
-            self.credits
-                .iter()
-                .filter(|c| {
-                    c.entity_kind == EntityKind::Track
-                        && c.artist_id == artist
-                        && is_performing_role(&c.role)
-                })
-                .map(|c| c.entity_id)
-                .collect()
+        self.shared_track_previews(a, [b], usize::MAX)
+            .remove(&b)
+            .unwrap_or_default()
+    }
+
+    /// Preview shared performing credits in catalogue order in two credit-table passes.
+    pub fn shared_track_previews(
+        &self,
+        artist: Id,
+        neighbours: impl IntoIterator<Item = Id>,
+        limit: usize,
+    ) -> BTreeMap<Id, Vec<Id>> {
+        let neighbours: BTreeSet<_> = neighbours.into_iter().collect();
+        if neighbours.is_empty() || limit == 0 {
+            return BTreeMap::new();
+        }
+        let performances = || {
+            self.credits.iter().filter(|credit| {
+                credit.entity_kind == EntityKind::Track && is_performing_role(&credit.role)
+            })
         };
-        let (left, right) = (performing_on(a), performing_on(b));
-        left.intersection(&right).copied().collect()
+        let held: BTreeSet<_> = performances()
+            .filter(|credit| credit.artist_id == artist)
+            .map(|credit| credit.entity_id)
+            .collect();
+        let mut shared = BTreeMap::<_, BTreeSet<_>>::new();
+        for credit in performances() {
+            if neighbours.contains(&credit.artist_id) && held.contains(&credit.entity_id) {
+                let tracks = shared.entry(credit.artist_id).or_default();
+                tracks.insert(credit.entity_id);
+                if tracks.len() > limit {
+                    tracks.pop_last();
+                }
+            }
+        }
+        shared
+            .into_iter()
+            .map(|(artist, tracks)| (artist, tracks.into_iter().collect()))
+            .collect()
     }
 
     /// Releases tied to this one by a relation of the given kind.

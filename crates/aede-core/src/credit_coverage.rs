@@ -11,6 +11,46 @@ use crate::model::{Catalog, EntityKind, Id, Recording, Release};
 use crate::sources::{Facts, MUSICBRAINZ, ReviewDecision, Sources, trusted_with_identity};
 use crate::user::EntityRef;
 
+/// Exact local scopes for explicit MusicBrainz credit requests.
+pub struct CreditTargets {
+    /// Track placements with a usable recording identifier.
+    pub tracks: Vec<Id>,
+    /// The selected edition, if it has its own usable identifier.
+    pub edition: Option<Id>,
+}
+
+/// Resolve one track or edition without falling back to a name or a directory.
+pub fn targeted_credits(catalog: &Catalog, reference: &EntityRef) -> Option<CreditTargets> {
+    let id = reference.resolve(catalog)?;
+    let (tracks, edition) = match reference.kind {
+        EntityKind::Track => (std::slice::from_ref(&id), None),
+        EntityKind::Release => {
+            let release = catalog.release(id)?;
+            (
+                release.track_ids.as_slice(),
+                release
+                    .mbid
+                    .as_deref()
+                    .filter(|mbid| crate::musicbrainz::valid_id(mbid))
+                    .map(|_| id),
+            )
+        }
+        _ => return None,
+    };
+    let tracks: Vec<_> = tracks
+        .iter()
+        .copied()
+        .filter(|&track| {
+            catalog
+                .track(track)
+                .and_then(|row| catalog.recording(row.recording_id))
+                .and_then(|recording| recording.mbid.as_deref())
+                .is_some_and(crate::musicbrainz::valid_id)
+        })
+        .collect();
+    (!tracks.is_empty() || edition.is_some()).then_some(CreditTargets { tracks, edition })
+}
+
 /// What is known about a recording or edition's external credits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreditStatus {
@@ -95,8 +135,7 @@ fn edition_rows(
         .map(|record| ((record.key.as_str(), record.source.as_str()), record))
         .collect();
     let reviews = reviews_by_claim(sources, EntityKind::Release);
-    catalog
-        .releases
+    releases
         .iter()
         .map(|release| {
             let local_id = usable_id(release.mbid.as_deref());
@@ -208,8 +247,7 @@ fn recording_rows(
         .map(|record| (record.key.as_str(), record))
         .collect();
     let reviews = reviews_by_claim(sources, EntityKind::Track);
-    catalog
-        .recordings
+    recordings
         .iter()
         .map(|recording| {
             let local_id = usable_id(recording.mbid.as_deref());

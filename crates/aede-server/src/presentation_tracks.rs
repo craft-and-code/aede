@@ -130,7 +130,22 @@ pub(super) fn listing(
             })
         })
         .collect();
-    render_rows(c, &rows, offset, limit)
+    let mut page = render_rows(c, &rows, offset, limit)?;
+    if let Some(token) = token {
+        let id = catalog::filter_reference(c, token, EntityKind::Release)?;
+        let release = c.release(id).ok_or_else(unavailable)?;
+        let discs: std::collections::BTreeSet<_> = release
+            .track_ids
+            .iter()
+            .filter_map(|id| c.track(*id))
+            .map(|track| track.disc_no.filter(|n| *n > 0))
+            .collect();
+        page["storage"] = json!({
+            "total_bytes":c.release_source_bytes(id,None),
+            "discs":discs.into_iter().map(|disc|json!({"disc":disc,"bytes":c.release_source_bytes(id,Some(disc))})).collect::<Vec<_>>()
+        });
+    }
+    Ok(page)
 }
 
 pub(crate) fn render_rows(

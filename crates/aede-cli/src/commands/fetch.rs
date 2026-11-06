@@ -829,8 +829,40 @@ fn second_passes(
             }
             Pass::Credits => {
                 let catalog = catalog.expect("a catalog was loaded for it");
-                if rich_credits(catalog, transport, backoff, held, path, asked, args)? {
-                    edition_credits(catalog, transport, backoff, held, path, asked, args)?;
+                let recordings = recording_credit_targets(catalog, held, asked);
+                let editions = edition_credit_targets(catalog, held, asked);
+                let total = recordings.len() + editions.len();
+                if args.has("credit-ref") && total > 16384 {
+                    return Err("the targeted credit selection exceeds 16384 lookups".into());
+                }
+                let mut progress = CreditProgress {
+                    enabled: args.has("credit-ref")
+                        && !asked.dry_run
+                        && std::env::var_os("AEDE_DELEGATED_CHILD").as_deref()
+                            == Some(std::ffi::OsStr::new("1")),
+                    total,
+                    done: 0,
+                    failed: 0,
+                };
+                progress.emit();
+                if rich_credits(
+                    recordings,
+                    transport,
+                    backoff,
+                    held,
+                    path,
+                    args,
+                    &mut progress,
+                )? {
+                    edition_credits(
+                        editions,
+                        transport,
+                        backoff,
+                        held,
+                        path,
+                        args,
+                        &mut progress,
+                    )?;
                 }
             }
         }
@@ -896,18 +928,43 @@ pub(super) fn lookup_selector<'a>(
         .or(Some(canonical))
 }
 
+struct CreditProgress {
+    enabled: bool,
+    total: usize,
+    done: usize,
+    failed: usize,
+}
+
+impl CreditProgress {
+    fn emit(&self) {
+        if self.enabled {
+            println!(
+                "{}{} {} {}",
+                aede_server::CREDIT_PROGRESS_PREFIX,
+                self.done,
+                self.total,
+                self.failed
+            );
+        }
+    }
+
+    fn advance(&mut self, failed: bool) {
+        self.done += 1;
+        self.failed += usize::from(failed);
+        self.emit();
+    }
+}
+
 /// Retrieves MusicBrainz recording credits, work relationships and work
 /// credits for recordings local tags already identify. No title search is
 /// offered: without a recording MBID there is no safe question to ask.
-fn rich_credits(
-    catalog: &Catalog,
-    transport: &mut dyn Ask,
-    backoff: &[std::time::Duration],
-    held: &mut sources::Sources,
-    path: &std::path::Path,
+type CreditLookup<'a> = (EntityRef, &'a str, &'a str);
+
+fn recording_credit_targets<'a>(
+    catalog: &'a Catalog,
+    held: &sources::Sources,
     asked: &Asked,
-    args: &Args,
-) -> Result<bool, Box<dyn std::error::Error>> {
+) -> Vec<CreditLookup<'a>> {
     // A recording lookup can be stored under any one of its placements.
     // Completion is a receipt; source trust still governs how credits are used.
     let completed: BTreeSet<_> = held
@@ -960,22 +1017,32 @@ fn rich_credits(
         };
         if !asked.again
             && recording.track_ids.iter().any(|&id| {
-                catalog
-                    .track(id)
-                    .and_then(|track| catalog.file(track.file_id))
-                    .is_some_and(|file| completed.contains(&(file.path.as_str(), mbid)))
+                EntityRef::of(catalog, EntityKind::Track, id)
+                    .is_some_and(|reference| completed.contains(&(reference.key.as_str(), mbid)))
             })
         {
             continue;
         }
         targets.push((entity, recording.title.as_str(), mbid));
     }
+    targets
+}
+
+fn rich_credits(
+    targets: Vec<CreditLookup<'_>>,
+    transport: &mut dyn Ask,
+    backoff: &[std::time::Duration],
+    held: &mut sources::Sources,
+    path: &std::path::Path,
+    args: &Args,
+    progress: &mut CreditProgress,
+) -> Result<bool, Box<dyn std::error::Error>> {
     println!("{}", ui::section("Recording and work credits"));
     if targets.is_empty() {
         println!("  {}", ui::dim("no identified recording is waiting"));
         return Ok(true);
     }
-    if asked.dry_run {
+    if args.has("dry-run") {
         for (_, title, _) in &targets {
             println!("  {}", ui::dim(title));
         }
@@ -995,8 +1062,11 @@ fn rich_credits(
     }
     let (mut stored, mut refused, mut failed) = (0, 0, 0);
     for (index, (entity, title, mbid)) in targets.into_iter().enumerate() {
-        print!("\r  asking: {}/{}", index + 1, total);
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let before = refused + failed;
+        if !progress.enabled {
+            print!("\r  asking: {}/{}", index + 1, total);
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
         let url = format!(
             "{}/recording/{mbid}?fmt=json&inc={}",
             musicbrainz::WEB_SERVICE,
@@ -1059,6 +1129,7 @@ fn rich_credits(
                 report_failed(title, &error);
             }
         }
+        progress.advance(refused + failed > before);
     }
     println!();
     println!(
@@ -1070,16 +1141,12 @@ fn rich_credits(
 
 /// Fetches relationships attached to precise editions, separately from
 /// recording/work credits. A release group cannot safely stand in for one.
-fn edition_credits(
-    catalog: &Catalog,
-    transport: &mut dyn Ask,
-    backoff: &[std::time::Duration],
-    held: &mut sources::Sources,
-    path: &std::path::Path,
+fn edition_credit_targets<'a>(
+    catalog: &'a Catalog,
+    held: &sources::Sources,
     asked: &Asked,
-    args: &Args,
-) -> Res {
-    let targets: Vec<_> = catalog
+) -> Vec<CreditLookup<'a>> {
+    catalog
         .releases
         .iter()
         .filter_map(|release| {
@@ -1109,13 +1176,24 @@ fn edition_credits(
             }
             Some((entity, release.title.as_str(), mbid))
         })
-        .collect();
+        .collect()
+}
+
+fn edition_credits(
+    targets: Vec<CreditLookup<'_>>,
+    transport: &mut dyn Ask,
+    backoff: &[std::time::Duration],
+    held: &mut sources::Sources,
+    path: &std::path::Path,
+    args: &Args,
+    progress: &mut CreditProgress,
+) -> Res {
     println!("{}", ui::section("Edition credits"));
     if targets.is_empty() {
         println!("  {}", ui::dim("no identified edition is waiting"));
         return Ok(());
     }
-    if asked.dry_run {
+    if args.has("dry-run") {
         for (_, title, _) in &targets {
             println!("  {}", ui::dim(title));
         }
@@ -1135,8 +1213,11 @@ fn edition_credits(
     }
     let (mut stored, mut refused, mut failed) = (0, 0, 0);
     for (index, (entity, title, mbid)) in targets.into_iter().enumerate() {
-        print!("\r  asking: {}/{}", index + 1, total);
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let before = refused + failed;
+        if !progress.enabled {
+            print!("\r  asking: {}/{}", index + 1, total);
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
         let url = format!(
             "{}/release/{mbid}?fmt=json&inc={}",
             musicbrainz::WEB_SERVICE,
@@ -1206,6 +1287,7 @@ fn edition_credits(
                 report_failed(title, &error);
             }
         }
+        progress.advance(refused + failed > before);
     }
     println!();
     println!(
@@ -1324,6 +1406,25 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
             .ok_or("artist reference is absent or ambiguous in this catalog")?;
         scope.holds = Some(Held {
             artists: [artist_key].into_iter().collect(),
+            ..Default::default()
+        });
+    }
+    if args.has("credit-ref") {
+        if passes.len() != 1
+            || !matches!(passes[0], Pass::Credits)
+            || args.has("artist-ref")
+            || !folders.is_empty()
+            || !wanted.is_empty()
+        {
+            return Err("--credit-ref requires --credits alone, without names or folders".into());
+        }
+        let selection = args.value("credit-ref").and_then(EntityRef::parse_token)
+            .and_then(|reference| catalog.as_ref().and_then(|catalog|
+                aede_core::credit_coverage::targeted_credits(catalog, &reference)))
+            .ok_or("--credit-ref requires an exact track or edition with a usable MusicBrainz identity")?;
+        scope.holds = Some(Held {
+            tracks: selection.tracks.into_iter().collect(),
+            releases: selection.edition.into_iter().collect(),
             ..Default::default()
         });
     }

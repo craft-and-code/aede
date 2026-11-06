@@ -70,6 +70,13 @@ fn curated_front_bytes_do_not_depend_on_an_archive_json_index() {
             .is_some()
     );
     assert!(cached(&fixture.0.data_dir, GROUP).unwrap().is_some());
+    // A new service instance must reuse persisted artwork without any network client.
+    assert!(
+        CoverService::default()
+            .fetch(&fixture.0.data_dir, GROUP)
+            .unwrap()
+            .is_some()
+    );
 }
 #[test]
 fn missing_covers_cache_validated_images_and_refuse_invalid_targets_without_touching_music() {

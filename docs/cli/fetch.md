@@ -8,6 +8,8 @@ A completed Discogs label batch with unavailable profiles reports a final partia
 
 Known MusicBrainz identifiers support precise recording/work/edition credits; fuzzy name proposals and conflicting identities remain separate evidence for review. Secondary discography, summary and artwork passes follow only exact or explicitly accepted identities; rejected proposals are skipped. Accepting a match preserves its original confidence score. --credits and --recordings are aliases, and recording requests match artist names, album titles and track titles. --identify uses stored acoustic fingerprints and AEDE_ACOUSTID_KEY; --fanart/--logos require AEDE_FANARTTV_KEY. Put service keys in the process environment, never a public page or URL.
 
+`aede fetch --credits --credit-ref REF --yes` limits the pass to an exact track or edition reference. A track selects its recording and work; an edition selects its own release and identified recordings in that edition. Do not combine this option with a name, path, or other pass. Reused completed answers need no requests.
+
 Track passes `--identify`, `--lyrics` and recording credits match the local track title, its main artist or its album title. Recording-credit selection checks each local placement, including when the same recording has different titles on different releases; its completed lookup remains shared by recording identity. Identification also retains its file-path name matching.
 
 A label ID learned from a release requires a trusted release claim before `--labels` can use it as an exact lookup; otherwise the label remains a name search. The Discogs fallback requires a trusted MusicBrainz label claim, including on the online label page; only a trusted Wikipedia biography suppresses that fallback. A cached front-cover URL also requires a trusted artwork claim before reuse. A malformed Wikidata or Wikipedia response counts as a failed request, preserving any biography and its credit rather than caching an empty answer; a valid empty sitelinks table or summary remains a completed absence.
@@ -56,6 +58,7 @@ An optional `--artist-ref REF` narrows `--summaries` alone to one exact local ar
 | `--covers` | Fetch missing front covers from Cover Art Archive; local images are never replaced. |
 | `--identify` | Ask AcoustID about stored fingerprints; first compute them with fingerprint. Requires AEDE_ACOUSTID_KEY. |
 | `--credits` | Fetch recording, composition and exact-edition MusicBrainz credits and explicit work/part relationships using known IDs. |
+| `--credit-ref REF` | Restrict `--credits` to one exact track or edition; no positional targets or other passes. |
 | `--recordings` | Compatibility spelling of --credits; identical behavior. |
 | `--portraits` | Fetch an artist portrait through Wikidata first, then Fanart.tv when needed. |
 | `--logos` | Fetch artist and identified-label logos from Fanart.tv; requires AEDE_FANARTTV_KEY. |
