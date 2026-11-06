@@ -36,8 +36,14 @@ body.guide-document[data-section="cli"] { --guide-accent:#d8f36a; }
 .guide-document #guide-nav details { margin-bottom:22px; padding-bottom:18px; border-bottom:1px solid var(--guide-border); }
 .guide-document #guide-nav summary { display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding:5px 9px 10px; list-style:none; font-size:14px; font-weight:600; color:var(--guide-text); }
 .guide-document #guide-nav summary::-webkit-details-marker { display:none; }
-.guide-document #guide-nav summary span { font-size:17px; transition:transform .16s; }
-.guide-document #guide-nav details:not([open]) summary span { transform:rotate(-90deg); }
+.guide-nav-chevron {
+  flex:none;
+  width:16px;
+  height:16px;
+  transform-origin:center;
+  transition:transform .16s ease-out;
+}
+.guide-document #guide-nav details[open] > summary > .guide-nav-chevron { transform:rotate(90deg); }
 .guide-document #guide-nav ul { padding:0; margin:0; list-style:none; }
 .guide-document #guide-nav a { display:block; padding:6px 9px; border-radius:6px; color:var(--guide-muted); font-size:14px; line-height:1.45; }
 .guide-document #guide-nav a:hover { color:var(--guide-text); background:var(--guide-panel); text-decoration:none; }

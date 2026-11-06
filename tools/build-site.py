@@ -410,11 +410,17 @@ def sidebar(pages: list[dict], language: str, output: str, current="") -> str:
             label = f'<p class="guide-nav-subtitle">{COMMAND_LABELS[language].get(group, esc(group))}</p>' if group else ""
             groups.append(f'<div class="guide-nav-bucket" data-nav-bucket>{label}<ul>{"".join(links)}</ul></div>')
         open_attribute = " open" if not current or any(p["slug"] == current for p in relevant) or section == "manual" else ""
-        sections.append(f'<details data-nav-section="{section}"{open_attribute}><summary>{title}<span aria-hidden="true">⌄</span></summary>{"".join(groups)}</details>')
+        sections.append(
+            f'<details data-nav-section="{section}"{open_attribute}><summary>{title}'
+            '<svg class="guide-nav-chevron" aria-hidden="true" viewBox="0 0 16 16" fill="none" '
+            'stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'
+            '<path d="m6 4 4 4-4 4"/></svg>'
+            f'</summary>{"".join(groups)}</details>'
+        )
     placeholder = "Chercher une commande ou un sujet" if language == "fr" else "Find a command or topic"
     home = relative(output, f"docs/{language}/index.html")
     rust = relative(output, "docs/rust/aede_core/index.html")
-    return f'<a class="guide-docs-home" href="{esc(home)}">{"Toute la documentation" if language == "fr" else "All documentation"}</a><label class="guide-search">{placeholder}<input type="search" placeholder="{placeholder}" aria-controls="guide-nav"></label><p class="guide-search-status" role="status"></p><nav id="guide-nav" aria-label="Documentation">{"".join(sections)}<a class="guide-rustdoc" href="{esc(rust)}">RustDoc ↗</a></nav>'
+    return f'<a class="guide-docs-home" href="{esc(home)}">{"Toute la documentation" if language == "fr" else "All documentation"}</a><label class="guide-search">{placeholder}<input type="search" placeholder="{placeholder}" aria-controls="guide-nav"></label><p class="guide-search-status" role="status"></p><nav id="guide-nav" aria-label="Documentation">{"".join(sections)}<a class="guide-rustdoc" href="{esc(rust)}">RustDoc →</a></nav>'
 
 
 def social_metadata(language, base_url=BASE_URL):
@@ -472,7 +478,7 @@ def document_shell(page: dict, language: str, content: Rendered, pages: list[dic
 <div class="guide-layout"><aside class="guide-sidebar" id="guide-sidebar" aria-label="{"Navigation de la documentation" if language == "fr" else "Documentation navigation"}">{sidebar(pages, language, output, slug)}</aside>
 <main class="guide-main" id="main"><p class="guide-eyebrow">{esc(section)}</p><h1 id="{esc(content.title_id)}">{esc(title)}</h1><p class="guide-description">{esc(description)}</p>{notice}{explainer}<article class="guide-prose"{body_lang}>{content.html}</article>{prev_next}<footer class="guide-source">{source_link}<p>{source_note}</p></footer></main>
 <aside class="guide-toc"><p>{"Sur cette page" if language == "fr" else "On this page"}</p><nav aria-label="{"Sommaire" if language == "fr" else "Contents"}"><ul>{toc_links}</ul></nav></aside></div>
-<footer class="guide-footer"><img class="guide-footer-logo" src="{esc(relative(output, 'assets/wordmark.svg'))}" alt="aède."> <a href="https://craft-and-code.github.io/FlacCompagnon/">FlacCompagnon ↗</a><a href="{REPOSITORY}">GitHub ↗</a>{privacy_footer}</footer></body></html>'''
+<footer class="guide-footer"><img class="guide-footer-logo" src="{esc(relative(output, 'assets/wordmark.svg'))}" alt="aède."> <a href="https://craft-and-code.github.io/FlacCompagnon/">FlacCompagnon</a><a href="{REPOSITORY}">GitHub</a>{privacy_footer}</footer></body></html>'''
 
 
 def overview(pages: list[dict], language: str) -> Rendered:

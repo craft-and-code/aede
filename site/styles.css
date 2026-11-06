@@ -328,3 +328,21 @@ html{scroll-behavior:smooth;scroll-padding-top:var(--ae-header-height,100px);bac
 /* All live wordmarks use the documentation reference outlines. */
 #aede-motion-concepts .ae-logo { display:inline-flex; align-items:center; font-weight:600; }
 #aede-motion-concepts .ae-wordmark { display:block; width:auto; height:1em; max-width:none; }
+
+a:where([href^="https://" i], [href^="http://" i]):not(:has(svg, img, picture))::after {
+  content: "";
+  display: inline-block;
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  margin-inline-start: 0.45em;
+  vertical-align: -0.125em;
+  background: currentColor;
+  mask: url("assets/external-link.svg") center / contain no-repeat;
+}
+#aede-motion-concepts :is(.ae-header nav a, .ae-text-link)::after {
+  margin-inline-start: 0;
+}
+#aede-motion-concepts .ae-text-link:where([href^="https://"], [href^="http://"]) {
+  column-gap: 0.45em;
+}
