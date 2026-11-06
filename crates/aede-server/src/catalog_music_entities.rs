@@ -1,0 +1,413 @@
+//! Read-only cards for canonical recordings, works, release groups and sourced people.
+use super::*;
+use aede_core::sources::{SourcedWorkLink, SourcedWorkParentLink};
+use serde_json::{Value, json};
+
+const PREVIEW: usize = 100;
+
+#[path = "catalog_member_participations.rs"]
+mod member_participations;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MusicQuery {
+    #[serde(rename = "ref")]
+    reference: String,
+    offset: Option<usize>,
+}
+
+pub(super) async fn detail(
+    State(state): State<ApiState>,
+    query: Result<Query<MusicQuery>, QueryRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let Query(query) = query.map_err(|rejection| invalid_query(rejection.body_text()))?;
+    bounded_text(&query.reference, "ref", MAX_REFERENCE_BYTES)?;
+    let requested = EntityRef::parse_token(&query.reference)
+        .filter(|entity| {
+            if query.offset.is_some() {
+                return entity.kind == EntityKind::Artist;
+            }
+            matches!(
+                entity.kind,
+                EntityKind::Recording | EntityKind::Work | EntityKind::ReleaseGroup
+            ) || (entity.kind == EntityKind::Artist
+                && entity
+                    .key
+                    .strip_prefix("mbid:")
+                    .is_some_and(aede_core::musicbrainz::valid_id))
+        })
+        .ok_or_else(|| invalid_query("provide a reference for the requested music view"))?;
+    crate::inspection::inspect(state, move |state| {
+        let guard = state.catalog.blocking_read();
+        let catalog = guard.as_ref().ok_or_else(unavailable)?;
+        if let Some(offset) = query.offset {
+            let sources = crate::inspection::held_sources(&state.data_dir)?;
+            return member_participations::page(catalog, &sources, &requested, offset);
+        }
+        if requested.kind == EntityKind::ReleaseGroup {
+            return release_group(catalog, &requested);
+        }
+        let sources = crate::inspection::held_sources(&state.data_dir)?;
+        match requested.kind {
+            EntityKind::Recording => recording(catalog, &sources, &requested),
+            EntityKind::Work => work(catalog, &sources, &requested),
+            EntityKind::Artist => contributor(catalog, &sources, &requested),
+            _ => Err(missing()),
+        }
+    })
+    .await
+}
+
+fn missing() -> ApiError {
+    error(
+        StatusCode::NOT_FOUND,
+        "music_entity_not_found",
+        "no matching musical entity in this catalogue",
+    )
+}
+
+fn card(reference: &EntityRef, title: &str, mbid: Option<&str>, groups: Vec<Value>) -> Value {
+    json!({"reference": reference.to_token(), "title":title, "mbid":mbid, "groups":groups})
+}
+
+fn group(kind: &str, mut rows: Vec<Value>) -> Value {
+    let total = rows.len();
+    rows.truncate(PREVIEW);
+    json!({"kind":kind,"items":rows,"total":total})
+}
+
+fn row(reference: &EntityRef, title: &str, detail: String) -> Value {
+    json!({"reference":reference.to_token(),"title":title,"detail":detail})
+}
+
+fn named(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<Value> {
+    let reference = EntityRef::of(catalog, kind, id)?;
+    let title = entity_name(catalog, kind, id)?;
+    let details = match kind {
+        EntityKind::Track => catalog
+            .track(id)?
+            .release_id
+            .and_then(|id| catalog.release(id))
+            .map(|release| release.title.clone())
+            .unwrap_or_default(),
+        EntityKind::Release => {
+            let release = catalog.release(id)?;
+            [&release.date, &release.media, &release.catalog_number]
+                .into_iter()
+                .filter_map(|value| value.as_deref())
+                .filter(|value| !value.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        }
+        EntityKind::Recording => catalog.recording(id)?.isrc.clone().unwrap_or_default(),
+        _ => String::new(),
+    };
+    Some(row(&reference, title, details))
+}
+
+fn work_row(mbid: &str, title: &str) -> Value {
+    row(
+        &EntityRef {
+            kind: EntityKind::Work,
+            key: mbid.into(),
+        },
+        title,
+        String::new(),
+    )
+}
+
+fn work_titles<'a>(
+    catalog: &'a Catalog,
+    links: &'a [SourcedWorkLink],
+) -> BTreeMap<&'a str, &'a str> {
+    let mut titles: BTreeMap<_, _> = links
+        .iter()
+        .filter(|link| link.trusted)
+        .map(|link| (link.work.mbid.as_str(), link.work.title.as_str()))
+        .collect();
+    titles.extend(
+        catalog
+            .works
+            .iter()
+            .map(|work| (work.mbid.as_str(), work.title.as_str())),
+    );
+    titles
+}
+
+fn recordings(catalog: &Catalog, ids: impl Iterator<Item = Id>) -> Vec<Value> {
+    ids.collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|id| named(catalog, EntityKind::Recording, id))
+        .collect()
+}
+
+fn work(catalog: &Catalog, sources: &Sources, requested: &EntityRef) -> Result<Value, ApiError> {
+    let links = sources.work_links(catalog);
+    let family = sources.work_parent_links(catalog);
+    let titles = work_titles(catalog, &links);
+    let direct = requested.resolve(catalog).and_then(|id| catalog.work(id));
+    let identity = requested.key.as_str();
+    let parents = family
+        .iter()
+        .filter(|link| link.trusted && link.child_mbid == identity);
+    let children = family
+        .iter()
+        .filter(|link| link.trusted && link.parent.mbid == identity);
+    let title = titles
+        .get(identity)
+        .copied()
+        .or_else(|| {
+            children
+                .clone()
+                .next()
+                .map(|link| link.parent.title.as_str())
+        })
+        .ok_or_else(missing)?;
+    let parent_rows: BTreeMap<_, _> = parents
+        .map(|link| (&link.parent.mbid, &link.parent.title))
+        .collect();
+    let movement_rows = movements(children);
+    let recordings = recordings(
+        catalog,
+        direct
+            .into_iter()
+            .flat_map(|work| work.recording_ids.iter().copied())
+            .chain(
+                links
+                    .iter()
+                    .filter(|link| link.trusted && link.work.mbid == identity)
+                    .map(|link| link.recording_id),
+            ),
+    );
+    let mut value = card(
+        requested,
+        title,
+        Some(identity),
+        vec![
+            group(
+                "parents",
+                parent_rows
+                    .into_iter()
+                    .map(|(id, title)| work_row(id, title))
+                    .collect(),
+            ),
+            group("movements", movement_rows),
+            group("recordings", recordings),
+        ],
+    );
+    value["external_credits"] = json!(credit_rows(
+        catalog,
+        sources,
+        requested.kind,
+        direct.map(|work| work.id),
+        |link| link.work.as_ref().is_some_and(|work| work.mbid == identity)
+    ));
+    Ok(value)
+}
+
+fn movements<'a>(links: impl Iterator<Item = &'a SourcedWorkParentLink>) -> Vec<Value> {
+    let mut children = BTreeMap::new();
+    for link in links {
+        let key = link.parent.order.unwrap_or(u32::MAX);
+        let entry = children
+            .entry(&link.child_mbid)
+            .or_insert((key, &link.child_title));
+        if key < entry.0 {
+            *entry = (key, &link.child_title);
+        }
+    }
+    let mut children: Vec<_> = children.into_iter().collect();
+    children.sort_by_key(|(id, (order, title))| (*order, *title, *id));
+    children
+        .into_iter()
+        .map(|(id, (_, title))| work_row(id, title))
+        .collect()
+}
+
+fn recording(
+    catalog: &Catalog,
+    sources: &Sources,
+    requested: &EntityRef,
+) -> Result<Value, ApiError> {
+    let recording = requested
+        .resolve(catalog)
+        .and_then(|id| catalog.recording(id))
+        .ok_or_else(missing)?;
+    let links = sources.work_links(catalog);
+    let mut works: BTreeMap<_, _> = links
+        .iter()
+        .filter(|link| link.trusted && link.recording_id == recording.id)
+        .map(|link| (link.work.mbid.as_str(), link.work.title.as_str()))
+        .collect();
+    works.extend(
+        recording
+            .work_ids
+            .iter()
+            .filter_map(|&id| catalog.work(id))
+            .map(|work| (work.mbid.as_str(), work.title.as_str())),
+    );
+    let mut value = card(
+        requested,
+        &recording.title,
+        recording.mbid.as_deref(),
+        vec![
+            group(
+                "tracks",
+                recording
+                    .track_ids
+                    .iter()
+                    .filter_map(|&id| named(catalog, EntityKind::Track, id))
+                    .collect(),
+            ),
+            group(
+                "works",
+                works
+                    .into_iter()
+                    .map(|(id, title)| work_row(id, title))
+                    .collect(),
+            ),
+        ],
+    );
+    value["isrc"] = json!(recording.isrc);
+    value["external_credits"] = json!(credit_rows(
+        catalog,
+        sources,
+        requested.kind,
+        Some(recording.id),
+        |link| link.work.is_none() && link.recording_id == recording.id
+    ));
+    Ok(value)
+}
+
+fn credit_rows(
+    catalog: &Catalog,
+    sources: &Sources,
+    kind: EntityKind,
+    id: Option<Id>,
+    accepts: impl Fn(&sources::SourcedCreditLink) -> bool,
+) -> Vec<Value> {
+    let links = sources.credit_links(catalog);
+    super::credits::external_rows(
+        catalog,
+        sources,
+        kind,
+        id,
+        links
+            .iter()
+            .filter(|link| link.trusted && !link.excluded && accepts(link))
+            .map(|link| {
+                (
+                    &link.credit,
+                    link.source.as_str(),
+                    link.fetched_at,
+                    link.work.as_ref(),
+                )
+            }),
+    )
+    .into_iter()
+    .take(PREVIEW)
+    .collect()
+}
+
+fn release_group(catalog: &Catalog, requested: &EntityRef) -> Result<Value, ApiError> {
+    let release = requested
+        .resolve(catalog)
+        .and_then(|id| catalog.release_group(id))
+        .ok_or_else(missing)?;
+    let mut releases: Vec<_> = release
+        .release_ids
+        .iter()
+        .filter_map(|&id| catalog.release(id))
+        .collect();
+    releases.sort_by_key(|release| (release.date.is_none(), release.date.as_deref(), release.id));
+    Ok(card(
+        requested,
+        &release.title,
+        Some(&release.mbid),
+        vec![group(
+            "editions",
+            releases
+                .into_iter()
+                .filter_map(|release| named(catalog, EntityKind::Release, release.id))
+                .collect(),
+        )],
+    ))
+}
+
+fn contributor(
+    catalog: &Catalog,
+    sources: &Sources,
+    requested: &EntityRef,
+) -> Result<Value, ApiError> {
+    let mbid = requested.key.strip_prefix("mbid:").ok_or_else(missing)?;
+    let Some(artist) = aede_core::contributors::sourced(catalog, sources)
+        .into_iter()
+        .find(|artist| artist.mbid == mbid)
+    else {
+        let name = member_name(catalog, sources, mbid).ok_or_else(missing)?;
+        return Ok(card(requested, &name, Some(mbid), vec![]));
+    };
+    let mut editions: BTreeSet<_> = artist.release_ids.into_iter().collect();
+    for &recording in &artist.recording_ids {
+        editions.extend(
+            catalog
+                .tracks_of_recording(recording)
+                .into_iter()
+                .filter_map(|track| catalog.track(track)?.release_id),
+        );
+    }
+    let links = sources.work_links(catalog);
+    let works = work_titles(catalog, &links);
+    let mut value = card(
+        requested,
+        &artist.name,
+        Some(&artist.mbid),
+        vec![
+            group(
+                "recordings",
+                recordings(catalog, artist.recording_ids.into_iter()),
+            ),
+            group(
+                "works",
+                artist
+                    .work_mbids
+                    .iter()
+                    .filter_map(|id| works.get(id.as_str()).map(|title| work_row(id, title)))
+                    .collect(),
+            ),
+            group(
+                "editions",
+                editions
+                    .into_iter()
+                    .filter_map(|id| named(catalog, EntityKind::Release, id))
+                    .collect(),
+            ),
+        ],
+    );
+    let mut roles: BTreeSet<_> = sources
+        .credit_links(catalog)
+        .into_iter()
+        .filter(|link| link.trusted && !link.excluded && link.credit.artist_mbid == mbid)
+        .map(|link| link.credit.role)
+        .collect();
+    roles.extend(
+        sources
+            .edition_credit_links(catalog)
+            .into_iter()
+            .filter(|link| link.trusted && !link.excluded && link.credit.artist_mbid == mbid)
+            .map(|link| link.credit.role),
+    );
+    value["roles"] = json!(roles);
+    Ok(value)
+}
+
+fn member_name(catalog: &Catalog, sources: &Sources, mbid: &str) -> Option<String> {
+    sources
+        .membership_links(catalog)
+        .into_iter()
+        .filter(|link| {
+            link.trusted && link.source == sources::MUSICBRAINZ && link.membership.mbid == mbid
+        })
+        .max_by_key(|link| link.fetched_at)
+        .map(|link| link.membership.name)
+}

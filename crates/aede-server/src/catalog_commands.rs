@@ -9,6 +9,18 @@ use axum::routing::MethodRouter;
 
 use super::*;
 
+#[path = "catalog_credit_artists.rs"]
+mod credit_artists;
+
+#[path = "catalog_music_entities.rs"]
+mod music_entities;
+
+#[path = "catalog_music_links.rs"]
+mod music_links;
+
+#[path = "catalog_credits.rs"]
+mod credits;
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SelectionQuery {
@@ -43,6 +55,16 @@ struct NavigationDetail {
     biography: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     logo: Option<bool>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    track_credits: Option<credits::TrackCredits>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edition: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memberships: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credit_contributions: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    track_versions: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -104,6 +126,7 @@ enum BrowseItem {
 pub(super) fn routes() -> Router<ApiState> {
     Router::new()
         .route("/api/v1/albums", get(albums))
+        .route("/api/v1/music", get(music_entities::detail))
         .route("/api/v1/album", detail_route(EntityKind::Release))
         .route("/api/v1/track", detail_route(EntityKind::Track))
         .route("/api/v1/artist", detail_route(EntityKind::Artist))
@@ -434,13 +457,28 @@ async fn detail(
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let requested = resolve_selection(catalog, &query, kind)?;
-        let sources = if matches!(kind, EntityKind::Artist | EntityKind::Label) {
+        let sources = if matches!(
+            kind,
+            EntityKind::Artist | EntityKind::Label | EntityKind::Release
+        ) || (kind == EntityKind::Track && !prepare)
+        {
             Some(crate::inspection::held_sources(&state.data_dir)?)
         } else {
             None
         };
+        let id = requested.resolve(catalog).ok_or_else(unavailable)?;
         Ok(NavigationDetail {
             entity: entity_detail(catalog, &requested)?,
+            track_credits: sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Track && !prepare)
+                .map(|sources| credits::for_track(catalog, sources, &requested))
+                .transpose()?,
+            edition: sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Release)
+                .map(|sources| credits::for_edition(catalog, sources, &requested))
+                .transpose()?,
             origin: sources
                 .as_ref()
                 .filter(|_| kind == EntityKind::Artist)
@@ -449,6 +487,19 @@ async fn detail(
                 .as_ref()
                 .filter(|_| kind == EntityKind::Label)
                 .and_then(|sources| label_biography(catalog, &requested, sources)),
+            memberships: sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Artist)
+                .map(|sources| music_links::memberships(catalog, sources, id)),
+            credit_contributions: sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Artist)
+                .map(|sources| music_links::contributions(catalog, sources, id)),
+            track_versions: sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Track && !prepare)
+                .map(|sources| music_links::versions(catalog, sources, id))
+                .transpose()?,
             logo: (kind == EntityKind::Label).then(|| {
                 sources
                     .as_ref()
@@ -863,3 +914,7 @@ fn browse_page(
 #[cfg(test)]
 #[path = "catalog_commands_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "catalog_credit_tests.rs"]
+mod credit_tests;

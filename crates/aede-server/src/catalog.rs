@@ -100,6 +100,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "analysis_coverage_sort",
         "analysis_integrity",
         "advanced_search",
+        "member_participations",
         "private_achievements",
         "album_listening",
         "home_statistics_v1",
@@ -433,6 +434,38 @@ pub(super) async fn entity(
     .await
 }
 
+pub(super) fn local_credits(
+    catalog: &Catalog,
+    kind: EntityKind,
+    id: Id,
+) -> Result<Vec<serde_json::Value>, ApiError> {
+    catalog
+        .credits
+        .iter()
+        .filter(|credit| credit.entity_kind == kind && credit.entity_id == id)
+        .map(|credit| {
+            let artist = catalog.artist(credit.artist_id).ok_or_else(unavailable)?;
+            Ok(serde_json::json!({
+                "reference": reference(catalog, EntityKind::Artist, artist.id),
+                "name": artist.name,
+                "role": credit.role,
+                "credited_as": credit.credited_as,
+                "attributes": credit.attributes.iter().map(|attribute| serde_json::json!({
+                    "id": attribute.id,
+                    "name": attribute.name,
+                    "value": attribute.value,
+                    "credited_as": attribute.credited_as,
+                })).collect::<Vec<_>>(),
+                "began": credit.began,
+                "ended": credit.ended,
+                "order": credit.order,
+                "source": credit.source,
+                "source_id": credit.source_id,
+            }))
+        })
+        .collect::<Result<Vec<_>, ApiError>>()
+}
+
 pub(super) fn entity_detail(
     catalog: &Catalog,
     requested: &EntityRef,
@@ -518,21 +551,20 @@ pub(super) fn entity_detail(
                 track_no: track.track_no,
                 properties: serde_json::json!({"codec":file.properties.codec,"container":file.properties.container,"sample_rate":file.properties.sample_rate,"bit_depth":file.properties.bit_depth,"channels":file.properties.channels,"bitrate_kbps":file.properties.bitrate_kbps,"lossless":file.properties.lossless,"dsd":aede_core::tags::dsd::capabilities(&file.properties)}),
                 tags: file.tags.clone(),
-                credits: catalog.credits.iter().filter(|credit| credit.entity_kind == EntityKind::Track && credit.entity_id == id).map(|credit| {
-                    let artist = catalog.artist(credit.artist_id).ok_or_else(unavailable)?;
-                    Ok(serde_json::json!({"reference":reference(catalog,EntityKind::Artist,artist.id),"name":artist.name,"role":credit.role,"source":credit.source}))
-                }).collect::<Result<Vec<_>, ApiError>>()?,
+                credits: local_credits(catalog, EntityKind::Track, id)?,
                 path: file.path.clone(),
                 image_member: track.image_member.clone(),
                 size: catalog.image_entry(track).map_or(file.size, |e| e.size),
                 analyses,
-                lyrics_available: track.sacd.is_none() && aede_core::lyrics::has_source(
-                    Path::new(&file.path),
-                    file.first_tag("lyrics"),
-                    file.lyrics_path.as_deref().map(Path::new),
-                ),
-                spectrum_available: track.sacd.is_none() && track.image_member.is_none() && aede_core::spectrum::picture_for(Path::new(&file.path))
-                    .is_file(),
+                lyrics_available: track.sacd.is_none()
+                    && aede_core::lyrics::has_source(
+                        Path::new(&file.path),
+                        file.first_tag("lyrics"),
+                        file.lyrics_path.as_deref().map(Path::new),
+                    ),
+                spectrum_available: track.sacd.is_none()
+                    && track.image_member.is_none()
+                    && aede_core::spectrum::picture_for(Path::new(&file.path)).is_file(),
             }
         }
         EntityKind::Recording => {

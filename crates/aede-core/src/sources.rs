@@ -1730,8 +1730,25 @@ impl Sources {
         &self,
         catalog: &crate::model::Catalog,
     ) -> Vec<SourcedEditionCreditLink> {
+        self.project_edition_credits(catalog, self.records.iter())
+    }
+
+    /// Project the current edition's own retained evidence without walking other editions.
+    pub fn edition_credit_links_for(
+        &self,
+        catalog: &crate::model::Catalog,
+        edition: &EntityRef,
+    ) -> Vec<SourcedEditionCreditLink> {
+        self.project_edition_credits(catalog, self.about(edition))
+    }
+
+    fn project_edition_credits<'a>(
+        &self,
+        catalog: &crate::model::Catalog,
+        records: impl Iterator<Item = &'a SourceRecord>,
+    ) -> Vec<SourcedEditionCreditLink> {
         let mut links = Vec::new();
-        for record in &self.records {
+        for record in records {
             let Facts::Release(facts) = &record.facts else {
                 continue;
             };

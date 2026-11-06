@@ -105,27 +105,44 @@ async fn playback_clock_metadata_reserves_bounded_capacity_without_changing_deta
     );
     drop(held);
     let response = app.oneshot(request(false)).await.unwrap();
-    let ordinary: serde_json::Value = serde_json::from_slice(
+    let mut ordinary: serde_json::Value = serde_json::from_slice(
         &axum::body::to_bytes(response.into_body(), 100_000)
             .await
             .unwrap(),
     )
     .unwrap();
+    assert_eq!(
+        ordinary.as_object_mut().unwrap().remove("external_credits"),
+        Some(serde_json::json!([]))
+    );
+    let coverage = ordinary
+        .as_object_mut()
+        .unwrap()
+        .remove("credit_status")
+        .unwrap();
+    assert!(matches!(
+        coverage.as_str(),
+        Some("waiting" | "unidentified")
+    ));
+    assert!(prepared.get("credit_status").is_none());
+    assert!(
+        prepared.get("external_credits").is_none(),
+        "clock preparation does not load source evidence"
+    );
+    assert!(prepared.get("track_versions").is_none());
+    assert_eq!(
+        ordinary.as_object_mut().unwrap().remove("track_versions"),
+        Some(
+            serde_json::json!({"same_recording":{"items":[],"total":0},"same_work":{"items":[],"total":0}})
+        ),
+    );
     assert_eq!(prepared, ordinary);
     assert_eq!(prepared["reference"], wanted);
     assert_eq!(state.inspection_slots.available_permits(), capacity);
 }
 
-async fn fixture() -> ApiState {
-    let mut state = sample_state();
-    state.data_dir = std::env::temp_dir().join(format!(
-        "aede_navigation_{}_{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+pub(super) async fn fixture() -> ApiState {
+    let state = sample_state();
     {
         let mut guard = state.catalog.write().await;
         let catalog = guard.as_mut().unwrap();
@@ -223,6 +240,53 @@ async fn fixture() -> ApiState {
 
 fn response_json(response: &str) -> serde_json::Value {
     serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+#[test]
+fn track_detail_preserves_credit_instruments_and_attribution() {
+    runtime().block_on(async {
+        let state = fixture().await;
+        {
+            let mut guard = state.catalog.write().await;
+            let catalog = guard.as_mut().unwrap();
+            catalog.credits.push(aede_core::model::Credit {
+                artist_id: catalog.artists[0].id,
+                entity_kind: EntityKind::Track,
+                entity_id: catalog.tracks[0].id,
+                role: "instrument".into(),
+                credited_as: Some("Guest musician".into()),
+                attributes: vec![aede_core::model::CreditAttribute {
+                    id: Some("keyboard-id".into()),
+                    name: "keyboard".into(),
+                    value: None,
+                    credited_as: Some("electric piano".into()),
+                }],
+                began: Some("1991".into()),
+                ended: None,
+                order: Some(2),
+                source: "tags".into(),
+                source_id: None,
+            });
+        }
+        let (address, server) = start(state).await;
+        let detail = json_response(address, "/api/v1/track?name=Hells%20Bells");
+        let credit = detail["credits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|credit| credit["role"] == "instrument")
+            .unwrap();
+        assert_eq!(credit["attributes"][0]["name"], "keyboard");
+        assert_eq!(credit["attributes"][0]["credited_as"], "electric piano");
+        assert_eq!(credit["attributes"][0]["id"], "keyboard-id");
+        assert!(credit["attributes"][0]["value"].is_null());
+        assert_eq!(credit["credited_as"], "Guest musician");
+        assert_eq!(credit["began"], "1991");
+        assert_eq!(credit["order"], 2);
+        assert_eq!(credit["source"], "tags");
+        assert!(credit["source_id"].is_null());
+        server.abort();
+    });
 }
 
 #[test]

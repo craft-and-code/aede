@@ -43,6 +43,24 @@ pub fn sourced(catalog: &Catalog, sources: &Sources) -> Vec<SourcedContributor> 
         .iter()
         .filter_map(|artist| artist.mbid.as_deref())
         .collect();
+    collect(catalog, sources, |mbid| !local_mbids.contains(mbid))
+}
+
+/// Read the trusted credits of one external identity independently of local
+/// artists, which may carry conflicting claims to the same MBID.
+pub fn sourced_by_mbid(
+    catalog: &Catalog,
+    sources: &Sources,
+    mbid: &str,
+) -> Option<SourcedContributor> {
+    collect(catalog, sources, |id| id == mbid).pop()
+}
+
+fn collect(
+    catalog: &Catalog,
+    sources: &Sources,
+    include: impl Fn(&str) -> bool,
+) -> Vec<SourcedContributor> {
     let mut grouped: BTreeMap<String, Builder> = BTreeMap::new();
     for link in sources
         .credit_links(catalog)
@@ -50,7 +68,7 @@ pub fn sourced(catalog: &Catalog, sources: &Sources) -> Vec<SourcedContributor> 
         .filter(|link| link.trusted)
     {
         let mbid = link.credit.artist_mbid.trim();
-        if mbid.is_empty() || local_mbids.contains(mbid) {
+        if mbid.is_empty() || !include(mbid) {
             continue;
         }
         let name = link.credit.artist_name.trim();
@@ -90,7 +108,7 @@ pub fn sourced(catalog: &Catalog, sources: &Sources) -> Vec<SourcedContributor> 
         .filter(|link| link.trusted)
     {
         let mbid = link.credit.artist_mbid.trim();
-        if mbid.is_empty() || local_mbids.contains(mbid) {
+        if mbid.is_empty() || !include(mbid) {
             continue;
         }
         let name = link.credit.artist_name.trim();

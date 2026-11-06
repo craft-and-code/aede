@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::{Catalog, EntityKind, Id};
+use crate::model::{Catalog, EntityKind, Id, Recording, Release};
 use crate::sources::{Facts, MUSICBRAINZ, ReviewDecision, Sources, trusted_with_identity};
 use crate::user::EntityRef;
 
@@ -73,6 +73,21 @@ pub struct EditionCreditCoverage {
 /// describe the retained answers; excluding an individual relationship does
 /// not erase the evidence that an external lookup was completed.
 pub fn editions(catalog: &Catalog, sources: &Sources) -> Vec<EditionCreditCoverage> {
+    edition_rows(catalog, sources, &catalog.releases)
+}
+
+/// Coverage for one edition, without building rows for the rest of the library.
+pub fn edition(catalog: &Catalog, sources: &Sources, id: Id) -> Option<EditionCreditCoverage> {
+    edition_rows(catalog, sources, std::slice::from_ref(catalog.release(id)?))
+        .into_iter()
+        .next()
+}
+
+fn edition_rows(
+    catalog: &Catalog,
+    sources: &Sources,
+    releases: &[Release],
+) -> Vec<EditionCreditCoverage> {
     let records: BTreeMap<_, _> = sources
         .records
         .iter()
@@ -167,6 +182,25 @@ fn reviews_by_claim(
 
 /// Classify every canonical recording, including those without an MBID.
 pub fn recordings(catalog: &Catalog, sources: &Sources) -> Vec<RecordingCreditCoverage> {
+    recording_rows(catalog, sources, &catalog.recordings)
+}
+
+/// Classify one recording with the same receipt and trust policy as the catalogue audit.
+pub fn recording(catalog: &Catalog, sources: &Sources, id: Id) -> Option<RecordingCreditCoverage> {
+    recording_rows(
+        catalog,
+        sources,
+        std::slice::from_ref(catalog.recording(id)?),
+    )
+    .into_iter()
+    .next()
+}
+
+fn recording_rows(
+    catalog: &Catalog,
+    sources: &Sources,
+    recordings: &[Recording],
+) -> Vec<RecordingCreditCoverage> {
     let records_by_path: BTreeMap<&str, &crate::sources::SourceRecord> = sources
         .records
         .iter()
