@@ -62,6 +62,10 @@ pub fn parse(input: &str) -> Result<Query, QueryError> {
     if let Some(value) = input.strip_prefix("browse-v1:") {
         return browse::parse(value).map(|filter| Query::Browse(Box::new(filter)));
     }
+    parse_conditions(input)
+}
+
+pub(super) fn parse_conditions(input: &str) -> Result<Query, QueryError> {
     let words = tokenize(input)?;
     if words.is_empty() {
         return Ok(Query::All);
@@ -191,6 +195,15 @@ fn parse_term(word: &str) -> Result<Term, QueryError> {
             test: Test::Contains(word.to_string()),
         });
     };
+    if name == "*" {
+        if value.is_empty() {
+            return Err(error("a field needs something after the colon"));
+        }
+        return Ok(Term {
+            field: Field::Anything,
+            test: Test::Contains(value.to_string()),
+        });
+    }
     let Some(field) = field_named(name) else {
         return Err(error(format!(
             "\"{name}\" is not a field.\nFields: {}",

@@ -1,5 +1,5 @@
 //! Versioned dynamic browsing collections; audio and catalog identities remain unchanged.
-use super::{Context, QueryError, error};
+use super::{Context, Query, QueryError, error, matches, parsing::parse_conditions};
 use crate::model::{Catalog, EntityKind, Id};
 use crate::sources::{Facts, Sources};
 use crate::user::EntityRef;
@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Filter {
     view: String,
+    search_scope: Option<crate::search::CollectionScope>,
     reverse: bool,
     mode: String,
     years: [u64; 2],
@@ -22,6 +23,7 @@ pub struct Filter {
     tags: Vec<String>,
     label: Option<EntityRef>,
     composers: Vec<EntityRef>,
+    pub(super) criteria: Option<Query>,
 }
 /// Parse the bounded JSON payload following `browse-v1:`. Unknown keys are errors.
 pub fn parse(input: &str) -> Result<Filter, QueryError> {
@@ -35,6 +37,7 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
     if o.keys().any(|k| {
         ![
             "view",
+            "result",
             "reverse",
             "mode",
             "years",
@@ -48,6 +51,7 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
             "tags",
             "label",
             "composers",
+            "criteria",
         ]
         .contains(&k.as_str())
     }) {
@@ -77,6 +81,7 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
     let mode = string("mode")?;
     if ![
         "artists",
+        "search",
         "tracks",
         "albums",
         "compilations",
@@ -226,6 +231,26 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
     if query.len() > 2048 {
         return Err(error("browse search exceeds 2048 bytes"));
     }
+    let search_scope = if view == "search" {
+        if mode != "none"
+            || !countries.is_empty()
+            || !genres.is_empty()
+            || query.trim().is_empty()
+            || query.len() > 512
+        {
+            return Err(error(
+                "search collections require literal text and no extra facets",
+            ));
+        }
+        Some(
+            serde_json::from_value(v["result"].clone())
+                .map_err(|_| error("invalid search result scope"))?,
+        )
+    } else if o.contains_key("result") {
+        return Err(error("result requires the search view"));
+    } else {
+        None
+    };
     if view == "tracks" && (!countries.is_empty() || !genres.is_empty()) {
         return Err(error(
             "track filters do not support country or genre facets",
@@ -233,6 +258,7 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
     }
     Ok(Filter {
         view,
+        search_scope,
         reverse,
         mode,
         years: interval("years", 9999)?,
@@ -247,6 +273,16 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
         tags,
         label,
         composers,
+        criteria: v
+            .get("criteria")
+            .map(|value| {
+                let text = value
+                    .as_str()
+                    .filter(|text| !text.trim().is_empty())
+                    .ok_or_else(|| error("invalid browse criteria"))?;
+                parse_conditions(text)
+            })
+            .transpose()?,
     })
 }
 #[derive(Default)]
@@ -318,9 +354,20 @@ fn annotation(context: &Context, kind: EntityKind, id: Id) -> String {
         })
         .unwrap_or_default()
 }
-/// Evaluate once per collection; each matching edition contributes its complete track order.
+/// Retain the navigation order while applying any extra track conditions.
 pub(super) fn tracks(f: &Filter, context: &Context) -> Vec<Id> {
+    let mut tracks = navigation_tracks(f, context);
+    if let Some(criteria) = &f.criteria {
+        tracks.retain(|track| matches(criteria, context, *track));
+    }
+    tracks
+}
+
+fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
     let c = context.catalog;
+    if let Some(scope) = f.search_scope {
+        return crate::search::collection_tracks(context, &f.query, scope);
+    }
     if f.view == "tracks" {
         return track_selection(f, context);
     }

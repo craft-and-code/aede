@@ -15,6 +15,8 @@ aede query "lossless:false size:>50000000" # big, and not lossless
 
 The search engine explores the entirety of the catalog's relational structure. Fields can be prefixed to target specific structural levels (`album.`, `artist.`, `track.`) or inferred from the execution context.
 
+Use `*:"AC:DC"` or `*:"OR"` to search across fields without interpreting a colon or a keyword as query syntax. Text matching uses the same normalization as ordinary free text.
+
 | Field                    | Type         | Description                   | Examples                                   |
 | :----------------------- | :----------- | :---------------------------- | :----------------------------------------- |
 | `title`                  | Text         | Track title                   | `title:Interstellar`                       |

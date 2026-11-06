@@ -63,6 +63,7 @@ pub mod query;
 /// Read-only publication categories from local tags and trusted cached metadata.
 pub mod release_types;
 pub mod scan;
+pub mod search;
 pub mod sources;
 pub mod spectrum;
 pub mod stats;

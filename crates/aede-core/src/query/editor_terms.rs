@@ -68,6 +68,7 @@ pub(super) fn project(term: &Term) -> Result<Value, String> {
     }
     Ok(result)
 }
+
 fn quoted(text: &str) -> String {
     // Use the less frequent delimiter so valid existing titles do not expand past the rule budget.
     let (quote, other) = if text.matches('"').count() > text.matches('\'').count() {
@@ -133,7 +134,10 @@ pub(super) fn emit(value: &Value) -> Result<String, String> {
     };
     super::keys(value, &allowed)?;
     let expression = if field == Field::Anything {
-        suffix
+        if operator != "contains" {
+            return Err("Free text requires the contains comparison.".into());
+        }
+        format!("*:{suffix}")
     } else if operator == "set" && !is_flag(&field) {
         field_name.to_owned()
     } else {

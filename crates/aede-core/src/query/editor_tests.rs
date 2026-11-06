@@ -45,6 +45,34 @@ fn browse_documents_retain_every_original_filter_and_manual_membership_is_refuse
         .is_err()
     );
 }
+
+#[test]
+fn new_conditions_keep_the_original_browse_filters_through_editing_and_removal() {
+    let rule = r#"browse-v1:{"view":"albums","mode":"years","years":[1990,2020],"alphabet":[1,20],"includeUnknownYear":false,"query":"live"}"#;
+    let mut document = inspect(rule).unwrap()["document"].clone();
+    let original_filters = document["root"]["filters"].clone();
+    let criteria = json!({"kind":"or","children":[
+        {"kind":"term","field":"genre","operator":"contains","value":"Jazz"},
+        {"kind":"not","child":{"kind":"term","field":"label","operator":"contains","value":"Example"}}
+    ]});
+    document["root"]["criteria"] = criteria.clone();
+    let compiled = compile(&document).unwrap();
+    assert_eq!(compiled["document"]["root"]["filters"], original_filters);
+    assert_eq!(compiled["document"]["root"]["criteria"], criteria);
+    assert!(
+        compiled["expression"]
+            .as_str()
+            .unwrap()
+            .contains("criteria")
+    );
+
+    document["root"]["criteria"] = Value::Null;
+    let reverted = compile(&document).unwrap();
+    assert_eq!(
+        parse(reverted["expression"].as_str().unwrap()).unwrap(),
+        parse(rule).unwrap()
+    );
+}
 #[test]
 fn invalid_or_ambiguous_visual_documents_are_not_silently_simplified() {
     for node in [
@@ -54,6 +82,22 @@ fn invalid_or_ambiguous_visual_documents_are_not_silently_simplified() {
         serde_json::json!({"kind":"term","field":"title","operator":"contains","value":"x","unknown":true}),
     ] {
         assert!(compile(&serde_json::json!({"version":1,"root":node})).is_err());
+    }
+}
+
+#[test]
+fn free_text_conditions_keep_literal_colons_keywords_and_prefixes() {
+    for text in ["AC:DC", "OR", "rating", "-live", "=live", "(live)"] {
+        let condition = json!({"kind":"term","field":"*","operator":"contains","value":text});
+        let compiled = compile(&json!({"version":1,"root":condition})).unwrap();
+        assert_eq!(compiled["document"]["root"], condition);
+        assert_eq!(
+            parse(compiled["expression"].as_str().unwrap()).unwrap(),
+            Query::Term(Term {
+                field: Field::Anything,
+                test: Test::Contains(text.into()),
+            })
+        );
     }
 }
 

@@ -77,6 +77,58 @@ fn malformed_filters_and_unknown_fields_are_refused() {
 }
 
 #[test]
+fn extra_conditions_intersect_the_browsing_selection_in_its_original_order() {
+    let c = Catalog {
+        releases: vec![
+            Release {
+                id: 0,
+                year: Some(1995),
+                track_ids: vec![2, 1, 0],
+                ..Default::default()
+            },
+            Release {
+                id: 1,
+                year: Some(2005),
+                track_ids: vec![3],
+                ..Default::default()
+            },
+        ],
+        tracks: ["First", "Excluded", "Third", "First"]
+            .into_iter()
+            .enumerate()
+            .map(|(id, title)| Track {
+                id: id as Id,
+                title: title.into(),
+                release_id: Some(if id == 3 { 1 } else { 0 }),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let d = UserData::default();
+    let context = Context::new(&c, &d, "owner");
+    let mut v = filters();
+    let original = tracks(&parse(&v.to_string()).unwrap(), &context);
+    assert_eq!(original.len(), 3);
+    v["criteria"] = json!("title:First OR title:Third");
+    assert_eq!(
+        tracks(&parse(&v.to_string()).unwrap(), &context),
+        original
+            .into_iter()
+            .filter(|id| *id != 1)
+            .collect::<Vec<_>>()
+    );
+    for invalid in [
+        json!(7),
+        json!(""),
+        json!(format!("browse-v1:{}", filters())),
+    ] {
+        v["criteria"] = invalid;
+        assert!(parse(&v.to_string()).is_err());
+    }
+}
+
+#[test]
 fn multiple_genres_are_a_bounded_union_and_legacy_genre_remains_supported() {
     let mut value = filters();
     value["genres"] = json!(["Metal", "Rock"]);
