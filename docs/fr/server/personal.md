@@ -274,3 +274,17 @@ Les classements `home_statistics_v2` acceptent tous 5, 10, 25, 50 et 100 résult
 ## Recherche globale et collections
 
 `GET /api/me/v1/global-search` propose la recherche texte et accepte une règle Aède explicite sous la forme `q=browse-v1:{…}` ou `q=aede:<expression>` avec `kind=albums|tracks`. La capacité `global_search_browse_v1` signale cette extension. Une recherche texte renvoie les règles pour Tout, Albums, Artistes ou Pistes. Tout combine les titres correspondants et les albums complets associés, sans doublonner les pistes. La règle reste liée au compte de la bibliothèque sélectionnée.
+
+## Notes et étiquettes des relations
+
+`GET /api/me/v1/relation-annotations?ref=ENTITÉ&offset=0` renvoie par pages de 50 les liens exacts de cette fiche et les annotations du compte connecté. Pour une piste, la page inclut aussi les liens de l’enregistrement correspondant. Chaque lien reprend l’identifiant stable de la CLI Aède. La capacité `relation_annotations_v1` signale cette API.
+
+`PUT /api/me/v1/relation-annotations?ref=ENTITÉ&id=ID` compare `expected` au contenu enregistré avant d’appliquer `value`. Les deux objets contiennent `note` et `tags`. `{note:null,tags:[]}` représente une annotation absente ou supprimée. Un changement intervenu depuis la lecture renvoie 409. Les auditeurs disposent uniquement de la lecture. Aucun accès à un fournisseur externe n’est déclenché.
+
+Le propriétaire d’un compte non supervisé peut omettre `ref` pour modifier ou supprimer une de ses annotations enregistrées par identifiant exact, y compris si le lien n’est plus disponible. Cette forme ne crée pas d’annotation.
+
+`relation_annotation_index_v1` annonce le même GET sans `ref`. Il liste uniquement les annotations enregistrées du compte connecté, par modification la plus récente, avec `reference: null`. Chaque ligne indique avec `available` si le lien est encore disponible. En mode supervisé, les liens dont la visibilité ne peut pas être confirmée sont omis.
+
+## Images des dossiers d’un artiste
+
+`GET /api/me/v1/folders/artist-images?ref=ARTISTE` (`artist_folder_images_v1`) part des dossiers des éditions principales de l’artiste. Le dossier parent commun est utilisé s’il se trouve sous une racine surveillée et ne contient pas d’édition cataloguée d’un autre artiste. La réponse `{reference,entries,partial}` contient au plus 200 sélecteurs d’images. Les exclusions, les liens symboliques et les restrictions de compte suivent les règles de la vue Dossiers. Les images de plus de 8 Mio et les dossiers inaccessibles peuvent rendre la liste partielle. Seul le contenu des images sélectionnées est lu par l’API des dossiers.

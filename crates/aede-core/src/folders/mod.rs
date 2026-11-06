@@ -8,7 +8,7 @@ use std::{
 mod content;
 mod listing;
 pub use content::Chunk;
-pub use listing::Page;
+pub use listing::{Entry, Page};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// A refused selector/read is never interpreted as an empty directory.
 pub enum Error {
@@ -125,6 +125,12 @@ impl Scope {
     /// Root labels contain no recursive inspection or discovered private data.
     pub fn roots(&self) -> Vec<Location> {
         self.roots.iter().map(|r| r.location.clone()).collect()
+    }
+    /// Match a watched root by its configured or canonical spelling, including nested roots.
+    pub fn is_watched_root(&self, path: &Path) -> bool {
+        self.roots
+            .iter()
+            .any(|root| root.original == path || root.canonical.as_deref() == Some(path))
     }
     fn root(&self, id: &str) -> Result<(&Root, PathBuf), Error> {
         let root = self

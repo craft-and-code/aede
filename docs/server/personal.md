@@ -189,6 +189,7 @@ The `aede-moods` crate matches explicit tag/genre evidence. A track inherits its
 
 ## Global search
 
+
 Capability `global_search_v1` advertises authenticated `GET /api/me/v1/global-search?q=…&kind=all&offset=0&limit=8`. It accepts literal text of 1–512 UTF-8 bytes without control characters, `kind` in `all/artists/albums/tracks/collections`, limit 1–50 and offset 0–1,000,000. Unknown query keys and nonempty bodies are refused. The current account, parental catalogue projection and ordinary bounded inspection admission apply; reads fetch no enrichment, audio or external provider data.
 
 The response is `{q,kind,scanned_at,catalog_revision,groups:{kind:{items,total,offset,limit}}}`. `all` includes each of the four groups, even when empty. Music items carry `{reference,title,detail,release}` using exact catalogue references; a nullable release supplies optional artwork. Collection items carry `{id,title,detail:"",release:null}` and belong only to the authenticated owner. Matching and deterministic ordering live in `aede-core`; punctuation is text, not a query expression. The catalogue revision identifies the current process projection, not a new persistent catalogue format. See [transverse search](../design/transverse-search.md).
@@ -297,3 +298,17 @@ Child symlinks are visible but never followed. Current exclusions and Aède's co
 
 
 With `global_search_browse_v1`, the same route accepts `q=browse-v1:{…}` or `q=aede:<expression>` and `kind=albums|tracks`. Evaluation shares the intelligent collection engine. The album projection lists each matching edition once. A literal search returns `collection_expressions` for All, Albums, Artists and Tracks. The saved rule can include matching tracks, all tracks of matched albums or the principal albums of matched artists. All combines these sets and deduplicates track placements. An existing rule returns its exact expression. Collections remain owned by the connected library.
+
+## Personal relationship annotations
+
+`relation_annotations_v1` advertises authenticated `GET /api/me/v1/relation-annotations?ref=ENTITY&offset=0`. It returns a 50-row page of trusted, non-excluded exact graph edges incident to the focus, including the canonical recording when focused on a track. An edge contains its full 16-hex CLI `id`, type, provenance, endpoints, optional dates and the current owner's `annotation` (`{note,tags}` or null). Inferred summaries without a canonical edge do not acquire a second ID.
+
+`PUT /api/me/v1/relation-annotations?ref=ENTITY&id=ID` accepts `{expected:{note,tags},value:{note,tags}}` and returns `{id,annotation}`. Use `{note:null,tags:[]}` for an absent or cleared annotation. A stale expected value returns 409. The shared catalogue visibility, writer lock and account authorization apply. An auditor can only read. The endpoint reuses CLI annotations and never mutates the graph or requests external information.
+
+Unsupervised owners can also omit `ref` to edit or remove one of their own saved annotations by its exact ID, including an annotation whose catalogue link is no longer available. This form cannot create annotations.
+
+`relation_annotation_index_v1` advertises the same GET without `ref`. This returns only the authenticated owner's saved annotations, most recently changed first, with `reference: null`. Each row has an `available` flag for its current graph edge. Unavailable saved edges remain readable for the owner and are omitted under supervision when their visibility cannot be confirmed.
+
+## Artist folder images
+
+`artist_folder_images_v1` advertises authenticated `GET /api/me/v1/folders/artist-images?ref=ARTIST`. The server derives the folders from the artist's principal local editions. It uses the common artist parent only when it is below a watched root and the catalogue does not place another artist's edition there. Otherwise it starts at the artist's own edition folders. The existing folder scope handles exclusions, child symlinks, private data and supervised accounts. The response `{reference,entries,partial}` lists up to 200 opaque image entries using the folder metadata shape. Large images beyond 8 MiB, unavailable directories and traversal bounds can produce a partial result. The existing folder content route reads selected images. Browsing does not fetch external artwork.

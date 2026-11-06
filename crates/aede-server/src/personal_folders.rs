@@ -2,6 +2,8 @@
 use super::*;
 use aede_core::folders;
 use serde_json::{Value, json};
+#[path = "personal_artist_images.rs"]
+mod artist_images;
 #[path = "personal_folder_content.rs"]
 mod content;
 pub(super) fn routes() -> Router<ApiState> {
@@ -9,6 +11,7 @@ pub(super) fn routes() -> Router<ApiState> {
         .route("/api/me/v1/folders", get(read))
         .route("/api/me/v1/folders/playback", axum::routing::post(playback))
         .merge(content::routes())
+        .merge(artist_images::routes())
 }
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -401,3 +401,7 @@ The `collection_identity` capability adds `id` to every collection view. GET/PAT
 See [Home statistics](../../docs/design/home-statistics.md) and [Listen later](../../docs/design/listen-later.md) for exact request, compatible storage and bounded-evidence semantics.
 
 The [musical entity cards](../../docs/server/graph.md) use `/api/v1/music`. The [relation explorer](../../docs/server/graph.md#get-apiv1relations) uses `/api/v1/relations` to read a bounded neighbourhood and its evidence. The [authenticated global search](../../docs/server/personal.md#global-search) uses `/api/me/v1/global-search`.
+
+`GET` and `PUT` on `/api/me/v1/relation-annotations` list exact graph edges and update the authenticated owner's notes and tags using the same stable IDs as the CLI.
+
+`GET /api/me/v1/folders/artist-images` lists raster images in the local catalogue folders of an exact artist for an on-demand slideshow.
