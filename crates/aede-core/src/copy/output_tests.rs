@@ -213,3 +213,33 @@ fn filesystem_preflight_refuses_unicode_aliases_outside_the_portable_vocabulary(
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+#[ignore = "requires AEDE_TEST_COPY_MOUNT and explicit disposable writes on that mount"]
+fn explicit_replacement_works_on_a_requested_mount_without_changing_other_files() {
+    let base =
+        PathBuf::from(std::env::var_os("AEDE_TEST_COPY_MOUNT").expect("explicit test mount"));
+    let probe = TemporaryOutput::new(&base.join(".aede-publication-probe")).unwrap();
+    let untouched = probe.directory.join("unrelated");
+    let destination = probe.directory.join("output.flac");
+    std::fs::write(&untouched, b"preserved unrelated data").unwrap();
+    std::fs::write(&destination, b"old disposable output").unwrap();
+    let temporary = TemporaryOutput::new(&destination).unwrap();
+    std::fs::write(temporary.path(), b"new complete output").unwrap();
+    assert!(temporary.publish_new().is_err());
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        b"old disposable output"
+    );
+    let temporary = TemporaryOutput::new(&destination).unwrap();
+    std::fs::write(temporary.path(), b"new complete output").unwrap();
+    temporary.publish().unwrap();
+    assert_eq!(std::fs::read(&destination).unwrap(), b"new complete output");
+    assert_eq!(
+        std::fs::read(&untouched).unwrap(),
+        b"preserved unrelated data"
+    );
+    let directory = probe.directory.clone();
+    drop(probe);
+    assert!(!directory.exists());
+}
