@@ -6,6 +6,9 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+mod music;
+pub use music::{MusicalMatch, musical};
+
 /// Stable catalogue identities; paging and transport remain adapter responsibilities.
 #[derive(Default)]
 pub struct Matches {
@@ -29,12 +32,21 @@ mod tests;
 pub enum CollectionScope {
     /// Include all matching tracks, complete matching albums and artists' albums.
     All,
+    /// Include All plus local tracks linked to matching canonical musical entities.
+    Music,
     /// Include the complete local albums of each matching principal artist.
     Artists,
     /// Include every track in each matching album.
     Albums,
     /// Include only matching tracks.
     Tracks,
+    /// Include local tracks of identified matching compositions and their movements.
+    Works,
+    /// Include local occurrences of matching recorded performances.
+    Recordings,
+    /// Include all local editions of matching release groups.
+    #[serde(rename = "release_groups")]
+    ReleaseGroups,
 }
 
 /// Retain the result set as a dynamic rule, using the same catalogue matcher.
@@ -55,6 +67,30 @@ pub(crate) fn collection_tracks(
     value: &str,
     scope: CollectionScope,
 ) -> Vec<Id> {
+    if scope == CollectionScope::Music {
+        let mut seen = BTreeSet::new();
+        return [
+            CollectionScope::All,
+            CollectionScope::Works,
+            CollectionScope::Recordings,
+            CollectionScope::ReleaseGroups,
+        ]
+        .into_iter()
+        .flat_map(|scope| collection_tracks(context, value, scope))
+        .filter(|id| seen.insert(*id))
+        .collect();
+    }
+    if matches!(
+        scope,
+        CollectionScope::Works | CollectionScope::Recordings | CollectionScope::ReleaseGroups
+    ) {
+        return musical(context, value, scope)
+            .into_iter()
+            .flat_map(|row| row.track_ids)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+    }
     let matches = catalogue(context, value);
     if scope == CollectionScope::Tracks {
         return matches.tracks;

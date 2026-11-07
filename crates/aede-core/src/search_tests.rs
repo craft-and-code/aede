@@ -103,3 +103,114 @@ fn collection_scopes_expand_complete_albums_without_repeating_tracks() {
     assert_eq!(titles("Signal Ensemble", CollectionScope::Artists).len(), 3);
     assert_eq!(titles("Signal", CollectionScope::All).len(), 3);
 }
+
+#[test]
+fn music_collections_share_exact_identity_matching_without_inventing_local_works() {
+    let catalog = model::build(
+        [
+            ("one", "An identified work", "work-1"),
+            ("two", "An identified work", "work-1"),
+            ("three", "An identified work", ""),
+        ]
+        .into_iter()
+        .map(|(title, work, mbid)| {
+            model::tests::track(
+                &format!("/music/edition/{title}.flac"),
+                &[
+                    ("title", title),
+                    ("album", "An edition"),
+                    ("artist", "An ensemble"),
+                    ("grouping", work),
+                    ("musicbrainz_workid", mbid),
+                    ("musicbrainz_releasegroupid", "group-1"),
+                    ("isrc", "EXABC2600001"),
+                ],
+                1000,
+            )
+        })
+        .collect(),
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, "listener");
+    for (query, scope, count) in [
+        ("An identified work", CollectionScope::Works, 2),
+        ("WORK-1", CollectionScope::Works, 2),
+        ("EXABC2600001", CollectionScope::Recordings, 3),
+        ("An edition", CollectionScope::ReleaseGroups, 3),
+        ("title:one", CollectionScope::Recordings, 0),
+    ] {
+        let expression = collection_expression(query, scope).unwrap();
+        let tracks = query::run(&query::parse(&expression).unwrap(), &context);
+        assert_eq!(tracks.len(), count, "{query}");
+        let expected: BTreeSet<_> = musical(&context, query, scope)
+            .into_iter()
+            .flat_map(|hit| hit.track_ids)
+            .collect();
+        assert_eq!(tracks.into_iter().collect::<BTreeSet<_>>(), expected);
+    }
+}
+
+#[test]
+fn music_work_results_and_collections_admit_only_trusted_sourced_links_and_parents() {
+    use crate::sources::{
+        Confidence, Facts, MUSICBRAINZ, SourceRecord, Sources, TrackFacts, WorkLink, WorkParentLink,
+    };
+    let catalog = model::build(
+        vec![model::tests::track(
+            "/music/edition/one.flac",
+            &[
+                ("title", "A movement"),
+                ("album", "Edition"),
+                ("artist", "Ensemble"),
+                ("musicbrainz_recordingid", "recording-1"),
+            ],
+            1000,
+        )],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let data = UserData::default();
+    let reference = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let mut sources = Sources::default();
+    let mut record = SourceRecord {
+        key: reference.key,
+        source: MUSICBRAINZ.into(),
+        source_id: Some("recording-1".into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Track(TrackFacts {
+            recording: Some("recording-1".into()),
+            works: vec![WorkLink {
+                mbid: "work-1".into(),
+                title: "Movement work".into(),
+                parents: vec![WorkParentLink {
+                    mbid: "parent-1".into(),
+                    title: "Complete suite".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+    };
+    sources.set(record.clone());
+    let context = Context::new(&catalog, &data, "listener").with_sources(&sources);
+    for title in ["Movement work", "Complete suite"] {
+        let hits = musical(&context, title, CollectionScope::Works);
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].release.is_some());
+        assert_eq!(
+            collection_tracks(&context, title, CollectionScope::Works),
+            vec![0]
+        );
+    }
+    record.confidence = Confidence::Matched(70);
+    sources.set(record);
+    let uncertain = Context::new(&catalog, &data, "listener").with_sources(&sources);
+    assert!(musical(&uncertain, "Complete suite", CollectionScope::Works).is_empty());
+    assert!(collection_tracks(&uncertain, "Movement work", CollectionScope::Works).is_empty());
+}

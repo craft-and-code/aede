@@ -563,6 +563,22 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
+    pub(crate) fn searchable_work_links(&self) -> impl Iterator<Item = (Id, &str, &str)> {
+        self.sourced
+            .works
+            .iter()
+            .flat_map(|(id, works)| {
+                works
+                    .iter()
+                    .map(move |work| (*id, work.mbid.as_str(), work.title.as_str()))
+            })
+            .chain(self.sourced.work_parents.iter().flat_map(|(id, parents)| {
+                parents
+                    .iter()
+                    .map(move |parent| (*id, parent.mbid.as_str(), parent.title.as_str()))
+            }))
+    }
+
     /// Creates a query context over local tags and user data.
     pub fn new(catalog: &'a Catalog, data: &'a UserData, owner: &'a str) -> Context<'a> {
         Context {
