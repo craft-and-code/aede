@@ -737,6 +737,7 @@ fn media_jobs_resolve_catalog_references_and_refuse_arbitrary_paths() {
             assert!(response.is_err());
         }
         let media = MediaJobRequest {
+            track: None,
             targets: vec!["/music/album".into()],
             force: false,
             threads: Some(65),

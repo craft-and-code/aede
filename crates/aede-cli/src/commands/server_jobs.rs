@@ -76,7 +76,9 @@ fn arguments(request: &JobRequest) -> Vec<String> {
                 args.push(if spectrum { "--full" } else { "--force" }.into());
             }
             if !spectrum {
-                args.push("--json-layout=album".into());
+                if media.track.is_none() {
+                    args.push("--json-layout=album".into());
+                }
                 args.push("--show-results".into());
             }
             if let Some(threads) = media.threads {

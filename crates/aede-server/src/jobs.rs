@@ -136,8 +136,10 @@ pub struct FetchRequest {
 /// Catalog-resolved local media work; HTTP accepts release references instead of paths.
 #[derive(Clone, Debug)]
 pub struct MediaJobRequest {
-    /// Exact catalog folders resolved by the server before admission.
+    /// Exact catalog paths resolved by the server before admission.
     pub targets: Vec<String>,
+    /// Exact track reference for one-file analysis; suppresses album report writes.
+    pub track: Option<String>,
     /// Explicitly repeat cached work (force analysis, full spectrum redraw).
     pub force: bool,
     /// Bounded worker concurrency, zero selecting the ordinary automatic policy.
@@ -147,7 +149,8 @@ pub struct MediaJobRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MediaSelection {
-    release: String,
+    release: Option<String>,
+    track: Option<String>,
     #[serde(default)]
     force: bool,
     threads: Option<usize>,
@@ -1006,23 +1009,37 @@ async fn media_route(
         .cloned();
     let bytes = body(request, MAX_BODY).await?;
     let selected: MediaSelection = decode(&bytes)?;
-    if selected.release.len() > super::MAX_REFERENCE_BYTES {
-        return Err(super::invalid_query("release reference is too long"));
+    let (reference, kind) = match (selected.release.as_ref(), selected.track.as_ref()) {
+        (Some(reference), None) => (reference.clone(), EntityKind::Release),
+        (None, Some(reference)) if !spectrum => (reference.clone(), EntityKind::Track),
+        _ => {
+            return Err(super::invalid_query(
+                "select exactly one supported media reference",
+            ));
+        }
+    };
+    if reference.len() > super::MAX_REFERENCE_BYTES {
+        return Err(super::invalid_query("media reference is too long"));
     }
     let request = super::inspection::inspect(state.clone(), move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(super::unavailable)?;
-        let id = super::catalog::filter_reference(
-            catalog,
-            &selected.release,
-            aede_core::model::EntityKind::Release,
-        )?;
-        let release = catalog.release(id).ok_or_else(super::unavailable)?;
+        let id = super::catalog::filter_reference(catalog, &reference, kind)?;
+        let path = if kind == EntityKind::Track {
+            catalog
+                .track(id)
+                .and_then(|track| catalog.file(track.file_id))
+                .map(|file| &file.path)
+        } else {
+            catalog.release(id).map(|release| &release.folder)
+        }
+        .ok_or_else(super::unavailable)?;
         if let Some(principal) = principal.as_ref() {
             super::auth::recheck(state, principal)?;
         }
         Ok(MediaJobRequest {
-            targets: vec![release.folder.clone()],
+            targets: vec![path.clone()],
+            track: selected.track,
             force: selected.force,
             threads: selected.threads,
         })
@@ -1054,6 +1071,7 @@ fn enqueue(state: ApiState, request: JobRequest) -> Result<Response, ApiError> {
     let kind = request.kind();
     let reference = match &request {
         JobRequest::Fetch(fetch) => fetch.reference.clone(),
+        JobRequest::Analyze(media) => media.track.clone(),
         _ => None,
     };
     let cancellation = state.jobs.insert_target(task_id, kind, reference)?;

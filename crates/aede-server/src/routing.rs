@@ -50,6 +50,10 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
     if admin_enabled {
         routes = routes
             .route("/api/admin/v1/scan", post(jobs::scan_route))
+            .route(
+                "/api/admin/v1/analysis/import",
+                post(analysis_upload::import),
+            )
             .merge(jobs::routes())
             .merge(source_review::routes())
             .merge(network_audio::routes())

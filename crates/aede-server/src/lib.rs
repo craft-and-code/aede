@@ -86,6 +86,7 @@ mod landing;
 /// This reexport preserves the original Rust API without duplicating it.
 pub use aede_devices as devices;
 mod analysis_report;
+mod analysis_upload;
 mod artwork;
 mod audio_features;
 mod catalogue_evidence;

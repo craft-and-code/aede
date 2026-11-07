@@ -258,6 +258,7 @@ fn cancelled_execution_returns_130_and_preserves_prior_output() {
 #[test]
 fn media_jobs_keep_catalog_folder_in_one_literal_argument() {
     let media = aede_server::MediaJobRequest {
+        track: None,
         targets: vec!["/music/album with spaces".into()],
         force: true,
         threads: Some(2),
@@ -274,6 +275,21 @@ fn media_jobs_keep_catalog_folder_in_one_literal_argument() {
             "--",
             "/music/album with spaces"
         ]
+    );
+    let track = aede_server::MediaJobRequest {
+        track: Some("track:sample".into()),
+        targets: vec!["/music/album/one.flac".into()],
+        ..media.clone()
+    };
+    let exact = arguments(&JobRequest::Analyze(track));
+    assert!(
+        !exact
+            .iter()
+            .any(|argument| argument.starts_with("--json-layout"))
+    );
+    assert_eq!(
+        exact.last().map(String::as_str),
+        Some("/music/album/one.flac")
     );
     let spectrum = arguments(&JobRequest::Spectrum(media));
     assert_eq!(

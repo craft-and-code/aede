@@ -298,6 +298,7 @@ See [native presentation](../../docs/server/presentation.md) for complete contra
 | `GET /api/me/v1/folders/content` | Revision-bound original file chunks, up to 64 KiB each; ordinary folder authority and exclusions apply |
 | `POST /api/me/v1/folders/playback` | Canonical indexed playback selection for current folder/file selectors |
 | `GET /api/me/v1/m3u-files/{id}` | Exact UTF-8 content of a currently permitted library playlist file |
+| `POST /api/admin/v1/analysis/import` | Attach a FlacCompagnon JSON report to the catalogue |
 | `POST /api/admin/v1/analyze` | Catalog-scoped asynchronous FlacCompagnon analysis |
 | `POST /api/admin/v1/spectrum` | Catalog-scoped asynchronous spectrogram generation |
 

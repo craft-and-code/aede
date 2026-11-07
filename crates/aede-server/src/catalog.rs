@@ -141,6 +141,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("administrative_tasks_list");
         capabilities.push("source_review");
         capabilities.push("subsonic_keys_v1");
+        capabilities.push("analysis_import_v1");
+        capabilities.push("track_analysis_v1");
         capabilities.push("network_audio_upnp");
         capabilities.push("network_audio_profiles");
         capabilities.push("library_generations");

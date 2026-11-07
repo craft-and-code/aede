@@ -22,6 +22,8 @@ Chaque entrée exportée contient aussi la date exacte de la mesure conservée, 
 
 L’authentification de lecture et l’admission bornée existantes s’appliquent ; le compte est revérifié avant réponse. JSON `no-store` et `nosniff`. Seul `ref` est accepté, pour piste ou album, jamais un chemin. Limites : 2048 pistes et 16 Mio. Entité/analyse absente : 404 ; résultat périmé, ancienne donnée sans entrée source complète ou schéma non pris en charge : 409 ; sélection trop volumineuse : 413. Un album auquel il manque des analyses est refusé comme incomplet. Importer un rapport complet plus récent ou lancer explicitement une analyse permet de compléter les données. Les entrées d’erreur conservées restent celles de la source ; aucune mesure n’est inventée. La validité emploie la règle existante taille/date du catalogue, sans vérification supplémentaire du fichier sur disque.
 
+Un administrateur peut envoyer un rapport JSON FlacCompagnon existant dans le champ texte `report` sur `POST /api/admin/v1/analysis/import`. Le rapport est limité à 16 Mio et doit contenir au moins un chemin de fichier. Aède réutilise les règles d’association de la CLI et conserve les conclusions sans modifier les fichiers audio ni leurs étiquettes. Un sélecteur exact `track` sur `POST /api/admin/v1/analyze` analyse le fichier de cette piste sans remplacer les rapports d’album.
+
 ## Couverture des crédits
 
 `GET /api/v1/credit-audit` compte séparément les enregistrements canoniques et les éditions locales. Le filtre facultatif `status` sélectionne les éditions selon leur propre état ou celui de l’un de leurs enregistrements. Les totaux restent limités au catalogue visible et indépendants du filtre et de la pagination. Cette consultation utilise les données déjà enregistrées.
