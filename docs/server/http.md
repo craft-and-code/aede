@@ -95,3 +95,5 @@ Never embed a secret in a web page or URL. Legacy administrative-token requests 
 | Stream processed audio and acknowledge playback | [Audio contract](playback.md). |
 
 The [versioned API contract](../api.md) specifies compatibility and exact field types; these guides explain how to use the implemented interface.
+
+See [EAC extraction logs and current-file verification](eac.md) for the optional album evidence panel and explicit cancellable checks.

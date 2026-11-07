@@ -1,0 +1,11 @@
+# Journaux EAC et vérification des fichiers actuels
+
+La capacité facultative `eac_verification_v1` ajoute `GET /api/v1/analysis/eac?ref=RELEASE` et `POST /api/admin/v1/analysis/eac`, réservé aux administrateurs, avec `{"ref":"RELEASE"}`. Seuls les journaux EAC reconnus, adjacents aux fichiers de l’album dans les dossiers surveillés, sont proposés. Sans journal reconnu, aucun volet n’est affiché. L’ouverture de la fiche ne décode pas l’audio et ne contacte aucune base externe. Les journaux bruts restent masqués pour les comptes soumis au filtrage parental des artistes : leur texte libre ne peut pas être filtré sûrement selon le catalogue visible.
+
+Le seul analyseur et les calculs sont dans le crate Analyse de FlacCompagnon. Aède sélectionne les sources, applique les autorisations et conserve les résultats ; Phémios les présente. Les titres exclus de la lecture restent inclus dans ce contrôle. Les déclarations historiques EAC, AccurateRip et CTDB sont séparées du CRC PCM actuel, du MD5 audio FLAC et des empreintes MD5/SHA-256 des fichiers. La somme facultative du journal EAC est signalée comme présente mais non validée, sans garantie d’authenticité.
+
+Le lancement explicite utilise les tâches annulables existantes et leur progression réelle par piste. Les fichiers, journaux, époques du catalogue et autorisations sont contrôlés ; une annulation ou une modification empêche la publication de résultats incomplets. Une tâche terminée signifie que le contrôle est terminé, pas que toutes les comparaisons sont positives. Un résultat périmé reste distinct d’un fichier endommagé.
+
+Les empreintes initiales restent la référence lors des contrôles suivants. Une modification des étiquettes ou de la pochette intégrée change potentiellement les empreintes du fichier sans changer l’audio. La première observation ne certifie pas le CD original. Ces observations dérivées résident dans le dossier `eac` des données du moteur ; les supprimer efface ces références. La sauvegarde portable des six magasins ne les inclut pas.
+
+Voir le [contrat complet et ses limites](../../server/eac.md). Aucun contrôle physique de disque, nouvelle interrogation des bases ni reconstruction d’App n’est impliqué.

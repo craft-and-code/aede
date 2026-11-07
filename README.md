@@ -93,16 +93,16 @@ Downloadable archives are prepared as drafts by the [Release workflow](.github/w
 git clone https://github.com/craft-and-code/aede.git
 cd aede
 
-# Select the latest published FlacCompagnon Core, verify and build Aede
+# Verify the selected shared Analyse source and build Aede
 bash tools/build.sh
 
 # Install the verified binary using the same locked dependencies
 cargo install --path crates/aede-cli --locked --offline
 ```
 
-`tools/build.sh` queries FlacCompagnon's latest published stable GitHub release, updates the shared `flaccompagnon-core` tag and its exact revision in `Cargo.lock`, fetches dependencies, then runs Aède's full verification and release build. It requires internet access and stops if release discovery or dependency resolution fails; it never silently falls back to an older release. Draft releases and prereleases are excluded. The selected version is printed before compilation.
+The workspace pins the shared FlacCompagnon Analyse/spectrogram source to reviewed Git revision `84a8737c4407ec3fff95f31385eaa04932d76ff2`. `tools/build.sh` preserves that exact selection, fetches its locked dependencies and runs the full verification/build gate. No sibling checkout or copied parser is required. See [EAC evidence](docs/server/eac.md). When publishing coordinated changes, make the FlacCompagnon commits available remotely before publishing the Aède pin.
 
-To update just the dependency, run `python3 tools/update-flaccompagnon.py`. Keep the resulting `Cargo.toml` and `Cargo.lock` changes together. Ordinary `cargo build --release --locked --offline` and `tools/check.sh` keep using that recorded revision without discovering a newer release. CI and release archives also retain their checked-in lockfile.
+Dependency updates are explicit maintenance: `python3 tools/update-flaccompagnon.py` selects the latest published stable release. Use it only when that release contains the APIs required by Aède; the new EAC API is not in earlier published revisions. Keep `Cargo.toml` and `Cargo.lock` together. Ordinary builds/checks and release archives retain their recorded revision without discovering or downgrading to another release.
 
 ---
 
@@ -476,6 +476,7 @@ Complete guides to Aède's features and architecture:
 - [Local API](docs/api.md) — HTTP/JSON endpoints, catalog change events and task activity
 - [Compatible Aède](docs/server/compatible-aede.md) — Client profiles, integration requirements and acceptance checks for native and Subsonic readers
 - [Parental controls](docs/server/parental.md) — Account artist visibility, schedules and shared music/radio/podcast listening budgets
+- [Library administration](docs/server/library-tools.md) — Shared credit corrections, artist filing, backups, exports and preview-bound imports
 - [Accounts and sessions](docs/server/accounts.md) — Local authentication, roles and private personal data; [CLI management](docs/cli/accounts.md)
 - [Missing studio albums](docs/server/missing-albums.md) — Cached discography gaps and reversible owner-private decisions
 - [Account design](docs/design/accounts.md) — Stable owners, credential policy, session limits and backup compatibility

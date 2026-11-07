@@ -184,3 +184,5 @@ The `sacd_pcm_export_plans` capability permits FLAC/WAV recipes for selected SAC
 For account-specific album omissions, use `GET /api/me/v1/presentation/playback?ref=...` when `album_track_visibility` is advertised. An optional `track=...` retains one explicit row play inside its album context. Public presentation remains owner-neutral. See [track visibility](personal.md#track-visibility-during-album-playback).
 
 The same edition object includes `credit_coverage` with counts of distinct recordings by audit status, the exact edition lookup status and the independent count of manual edition credits. These values use the same coverage rules as `aede credits` and never start an enrichment.
+
+See [EAC extraction logs and current-file verification](eac.md) for the optional album evidence panel and explicit cancellable checks.

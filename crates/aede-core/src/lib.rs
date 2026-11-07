@@ -93,3 +93,6 @@ pub mod sacd;
 #[cfg(test)]
 #[path = "playback/decoder_vorbis_fixtures.rs"]
 pub(crate) mod vorbis_test_fixtures;
+
+/// Shared EAC analysis with catalogue-admitted sources and retained explicit checks.
+pub mod rip_eac;

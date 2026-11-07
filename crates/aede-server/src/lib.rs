@@ -100,6 +100,7 @@ mod inspection;
 mod jobs;
 mod library_tools;
 mod missing_cover_cache;
+mod rip_eac;
 pub use fetch_service_keys::FetchServiceKeys;
 mod booklets;
 mod lyrics;
