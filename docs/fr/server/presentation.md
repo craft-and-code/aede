@@ -22,6 +22,10 @@ Chaque entrée exportée contient aussi la date exacte de la mesure conservée, 
 
 L’authentification de lecture et l’admission bornée existantes s’appliquent ; le compte est revérifié avant réponse. JSON `no-store` et `nosniff`. Seul `ref` est accepté, pour piste ou album, jamais un chemin. Limites : 2048 pistes et 16 Mio. Entité/analyse absente : 404 ; résultat périmé, ancienne donnée sans entrée source complète ou schéma non pris en charge : 409 ; sélection trop volumineuse : 413. Un album auquel il manque des analyses est refusé comme incomplet. Importer un rapport complet plus récent ou lancer explicitement une analyse permet de compléter les données. Les entrées d’erreur conservées restent celles de la source ; aucune mesure n’est inventée. La validité emploie la règle existante taille/date du catalogue, sans vérification supplémentaire du fichier sur disque.
 
+## Couverture des crédits
+
+`GET /api/v1/credit-audit` compte séparément les enregistrements canoniques et les éditions locales. Le filtre facultatif `status` sélectionne les éditions selon leur propre état ou celui de l’un de leurs enregistrements. Les totaux restent limités au catalogue visible et indépendants du filtre et de la pagination. Cette consultation utilise les données déjà enregistrées.
+
 ## Collections dynamiques depuis les filtres
 
 Une collection peut conserver une expression `browse-v1:` suivie d’un objet JSON versionné : `view` (`artists`, `albums`, `compilations`, `countries`, `genres`), `mode` (`none`, `years`, `alphabet`, `both`), bornes inclusives `years` et `alphabet`, `includeUnknownYear`, `query`, et éventuellement `countries` (union des origines attribuées, null pour les origines inconnues) et `genre`. Les initiales vont de #=0 à Z=26. Une réglette masquée ne filtre pas. Les vues artistes appliquent les initiales aux artistes principaux ; les vues albums les appliquent aux titres. Les albums retenus contribuent toutes leurs pistes.

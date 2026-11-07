@@ -90,6 +90,7 @@ mod artwork;
 mod audio_features;
 mod catalogue_evidence;
 mod contributor_portraits;
+mod credit_audit;
 mod errors;
 mod events;
 mod exports;

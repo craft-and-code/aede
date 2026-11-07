@@ -255,6 +255,21 @@ pub fn recordings(catalog: &Catalog, sources: &Sources) -> Vec<RecordingCreditCo
     recording_rows(catalog, sources, &catalog.recordings)
 }
 
+/// Reuse a catalog-wide classification to select distinct recordings of one edition.
+pub fn recordings_on_release<'a>(
+    catalog: &'a Catalog,
+    release: &'a crate::model::Release,
+    coverage: &'a [RecordingCreditCoverage],
+) -> impl Iterator<Item = &'a RecordingCreditCoverage> + 'a {
+    let mut seen = BTreeSet::new();
+    release
+        .track_ids
+        .iter()
+        .filter_map(move |&id| catalog.track(id))
+        .filter(move |track| seen.insert(track.recording_id))
+        .filter_map(move |track| coverage.get(track.recording_id as usize))
+}
+
 /// Coverage of distinct canonical recordings on one visible edition.
 pub fn release_recordings(catalog: &Catalog, sources: &Sources, id: Id) -> Option<CreditCounts> {
     let mut seen = BTreeSet::new();

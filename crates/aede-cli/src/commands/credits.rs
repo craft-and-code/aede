@@ -1,6 +1,5 @@
 //! Coverage of externally sourced recording, work and edition credits.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use aede_core::credit_coverage::{
@@ -56,21 +55,6 @@ fn edition_counts(rows: &[EditionCreditCoverage]) -> EditionCounts {
         result.with_manual_credits += usize::from(row.manual_credits > 0);
     }
     result
-}
-
-fn album_recordings<'a>(
-    catalog: &Catalog,
-    release: &Release,
-    coverage: &'a [RecordingCreditCoverage],
-) -> Vec<&'a RecordingCreditCoverage> {
-    let mut seen = BTreeSet::new();
-    release
-        .track_ids
-        .iter()
-        .filter_map(|&track_id| catalog.track(track_id))
-        .filter(|track| seen.insert(track.recording_id))
-        .filter_map(|track| coverage.get(track.recording_id as usize))
-        .collect()
 }
 
 fn counts(rows: impl IntoIterator<Item = CreditStatus>) -> CreditCounts {
@@ -200,8 +184,7 @@ pub fn show_credits(args: &Args) -> Res {
         .take(window.limit)
     {
         let tally = counts(
-            album_recordings(&catalog, release, &coverage)
-                .iter()
+            credit_coverage::recordings_on_release(&catalog, release, &coverage)
                 .map(|row| row.status),
         );
         let edition = editions.get(release.id as usize);
@@ -233,7 +216,7 @@ fn show_album(
     editions: &[EditionCreditCoverage],
     window: Window,
 ) {
-    let rows = album_recordings(catalog, release, coverage);
+    let rows: Vec<_> = credit_coverage::recordings_on_release(catalog, release, coverage).collect();
     let tally = counts(rows.iter().map(|row| row.status));
     let edition = editions.get(release.id as usize);
     println!("{}", ui::section(&release.title));
@@ -316,7 +299,7 @@ fn album_json(
     editions: &[EditionCreditCoverage],
     detail_window: Option<Window>,
 ) -> Json {
-    let rows = album_recordings(catalog, release, coverage);
+    let rows: Vec<_> = credit_coverage::recordings_on_release(catalog, release, coverage).collect();
     let tally = counts(rows.iter().map(|row| row.status));
     let mut result = Json::obj();
     result.set("album", release.title.clone().into());

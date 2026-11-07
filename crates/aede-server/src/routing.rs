@@ -38,6 +38,7 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
         .merge(subsonic::routes())
         .merge(catalog_commands::routes())
         .merge(catalogue_evidence::routes(admin_enabled))
+        .route("/api/v1/credit-audit", get(credit_audit::read))
         .merge(inspection::routes())
         .merge(lyrics::routes())
         .merge(booklets::routes())

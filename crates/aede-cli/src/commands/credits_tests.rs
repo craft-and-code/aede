@@ -34,7 +34,8 @@ fn an_album_counts_a_repeated_recording_only_once() {
         recording_credits: 0,
         work_credits: 0,
     }];
-    let rows = album_recordings(&catalog, &release, &coverage);
+    let rows: Vec<_> =
+        credit_coverage::recordings_on_release(&catalog, &release, &coverage).collect();
     assert_eq!(rows.len(), 1);
     assert_eq!(counts(rows.into_iter().map(|row| row.status)).waiting, 1);
 }

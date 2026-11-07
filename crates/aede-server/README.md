@@ -79,6 +79,7 @@ A **page** is `{items,total,offset,limit,scanned_at}`. Pagination defaults to `o
 | `/release-group` | Exactly one of `ref` or `name`; no pagination. | One album identity and its local editions. |
 | `/releases` | `q`, `artist` (stable reference), `year`, `sort`, `order`. | Original v1 album listing, preserved unchanged. |
 | `/entities` | `ref` only; no pagination. | Original v1 generic entity detail, preserved unchanged. |
+| `/credit-audit` | `status` optionally filters by edition or recording credit status. | Paged editions and catalogue-wide counts for recordings and editions. |
 | `/doctor` | `severity=error|warning|info`. | Paged diagnostics, summary, unverified-file and pending-analysis counts. |
 | `/stats` | None. | Library metrics; pagination applies independently to every breakdown/top table. |
 | `/roots` | None. | Page of watched/excluded/unwatched folders and whole-library totals. |
