@@ -108,108 +108,30 @@ fn state(
     spelling: &str,
     filed_as: &str,
 ) -> Res {
-    let (from, to) = (text::normalize(spelling), text::normalize(filed_as));
-    if from.is_empty() || to.is_empty() {
-        return Err("a spelling with no letters in it names nobody".into());
-    }
-    if from == to {
-        return Err(format!(
-            "\"{spelling}\" and \"{filed_as}\" are already one name here — \
-             the shelf matches on {from}"
-        )
-        .into());
-    }
-
-    // Both sides are looked up, and neither has to exist. A spelling the shelf
-    // has never held is not a mistake: it is what a merge stated *before* the
-    // folder holding it is scanned looks like, and refusing it would make the
-    // order of two commands matter for no reason. What is worth saying is which
-    // of the two the shelf does not know, so a typo is visible at once.
-    let known = |key: &str| {
-        if let Some(artist) = catalog.artists.iter().find(|a| a.key == key) {
-            return Ok(Some(artist));
-        }
-        let mut matched = catalog
-            .artists
-            .iter()
-            .filter(|artist| artist.aliases.iter().any(|alias| alias == key));
-        let found = matched.next();
-        if matched.next().is_some() {
-            return Err(format!(
-                "artist spelling \"{key}\" is ambiguous; name its exact canonical spelling"
-            ));
-        }
-        Ok(found)
-    };
-    let (left, right) = (known(&from)?, known(&to)?);
-
-    // The one refusal. Two identifiers are two people, said so by the only
-    // authority on the question, and a statement to the contrary belongs on
-    // MusicBrainz rather than in a file on this disk.
-    if let (Some(one), Some(other)) = (left, right)
-        && let (Some(a), Some(b)) = (&one.mbid, &other.mbid)
-        && a != b
-    {
-        return Err(format!(
-            "MusicBrainz says these are two people, so they were not merged:\n\
-             \t{} · musicbrainz {a}\n\
-             \t{} · musicbrainz {b}\n\
-             If that is wrong, it is wrong at the source — correcting it there \
-             fixes it for everybody, and a later fetch brings the correction back.",
-            one.name, other.name
-        )
-        .into());
-    }
-
-    let existing = data
-        .same_artist
-        .iter_mut()
-        .find(|m| m.owner == user::LOCAL_USER && m.spelling == from);
-    match existing {
-        Some(already) if already.filed_as == to => {
-            println!("{}", ui::section("Merge"));
-            println!("  {}", ui::dim(&format!("{from} → {to} was already said")));
-            return Ok(());
-        }
-        // One spelling gives way to one artist. Saying it again with another
-        // destination is a correction, not a second statement, and keeping
-        // both would leave the shelf to arbitrate between them.
-        Some(already) => {
-            let was = already.filed_as.clone();
-            already.filed_as = to.clone();
-            already.created_at = aede_core::clock::now_seconds();
-            user::save(data, path)?;
-            println!("{}", ui::section("Merge"));
-            println!("  {} {from} → {to}", ui::green("→"));
-            println!("  {}", ui::dim(&format!("it used to be filed under {was}")));
-            println!("  {}", ui::dim(RESCAN));
-            return Ok(());
-        }
-        None => {}
-    }
-
-    data.same_artist.push(SameArtist {
-        owner: user::LOCAL_USER.to_string(),
-        spelling: from.clone(),
-        filed_as: to.clone(),
-        created_at: aede_core::clock::now_seconds(),
-    });
-    user::save(data, path)?;
-
+    let change = aede_core::artist_merge::set(catalog, data, spelling, filed_as)?;
+    let (from, to) = (&change.from, &change.to);
     println!("{}", ui::section("Merge"));
-    println!("  {} {from} → {to}", ui::green("→"));
-    for (key, found, typed) in [(&from, left, spelling), (&to, right, filed_as)] {
-        if found.is_none() {
-            println!(
-                "  {}",
-                ui::yellow(&format!(
-                    "no artist called {key} on the shelf — \"{typed}\" may be a typo, \
-                     or a folder that has not been scanned yet"
-                ))
-            );
-        }
+    if !change.changed {
+        println!("  {}", ui::dim(&format!("{from} → {to} was already said")));
+        return Ok(());
     }
-    println!("  {}", ui::dim(NOTHING_TOUCHED));
+    user::save(data, path)?;
+    println!("  {} {from} → {to}", ui::green("→"));
+    if let Some(was) = change.previous {
+        println!("  {}", ui::dim(&format!("it used to be filed under {was}")));
+    } else {
+        for (key, typed) in [(from, spelling), (to, filed_as)] {
+            if change.missing.contains(key) {
+                println!(
+                    "  {}",
+                    ui::yellow(&format!(
+                        "no artist called {key} on the shelf — \"{typed}\" may be a typo, or a folder that has not been scanned yet"
+                    ))
+                );
+            }
+        }
+        println!("  {}", ui::dim(NOTHING_TOUCHED));
+    }
     println!("  {}", ui::dim(RESCAN));
     Ok(())
 }

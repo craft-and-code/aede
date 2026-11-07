@@ -20,8 +20,10 @@
 //! cannot read still restores the notes, because losing irreplaceable data
 //! in order to protect the rebuildable one would be the wrong trade twice over.
 
+#[cfg(test)]
+use aede_core::backup::part;
 use aede_core::backup::{self, Backup, Part};
-use aede_core::{accounts, clock, conclusions, parental, sources, store, user};
+use aede_core::{accounts, conclusions, parental, sources, store, user};
 
 use super::Res;
 use crate::args::Args;
@@ -72,30 +74,7 @@ pub fn backup(args: &Args) -> Res {
     // Read straight off the disk rather than through the loaders that refuse a
     // missing catalog: a data folder with notes and no catalog is a perfectly
     // ordinary thing to want backed up.
-    let catalog = part(store::load_catalog_only(&store::catalog_path(&data)));
-    let gathered = match part(conclusions::load(&conclusions::conclusions_path(&data))) {
-        Part::Empty => catalog
-            .held()
-            .map(conclusions::Conclusions::from_catalog)
-            .filter(|legacy| !legacy.files.is_empty() || !legacy.analyses.is_empty())
-            .map(Part::Held)
-            .unwrap_or(Part::Empty),
-        other => other,
-    };
-    let made = Backup {
-        made_at: clock::now_seconds(),
-        made_by: env!("CARGO_PKG_VERSION").to_string(),
-        catalog,
-        conclusions: gathered,
-        user: part(user::load(&user::user_path(&data))),
-        sources: part(sources::load_all(&sources::sources_path(&data))),
-        accounts: part(accounts::load(&accounts::accounts_path(&data))),
-        parental: match parental::ParentalStore::load_optional(&parental::path(&data)) {
-            Ok(Some(value)) => Part::Held(value),
-            Ok(None) => Part::Empty,
-            Err(error) => Part::Unreadable(error),
-        },
-    };
+    let made = aede_core::backup::capture(&data);
 
     // The same store summary a restore prints, from the same function, so the two
     // commands describe one store in one set of words. Written twice, they
@@ -193,35 +172,7 @@ pub fn restore(args: &Args) -> Res {
         return Err("nothing was restored".into());
     }
 
-    // Prepare the fresh epoch before replacing any store. Restoring credentials
-    // must never make an old bearer session valid again, even in a running server.
-    let restored_accounts = held
-        .accounts
-        .held()
-        .map(|original| {
-            let mut accounts = original.clone();
-            accounts.revoke_all().map(|()| accounts)
-        })
-        .transpose()?;
-
-    if let Some(catalog) = held.catalog.held() {
-        store::save_catalog_only(catalog, &store::catalog_path(&data))?;
-    }
-    if let Some(gathered) = held.conclusions.held() {
-        conclusions::save(gathered, &conclusions::conclusions_path(&data))?;
-    }
-    if let Some(data_of_user) = held.user.held() {
-        user::save(data_of_user, &user::user_path(&data))?;
-    }
-    if let Some(layer) = held.sources.held() {
-        sources::save(layer, &sources::sources_path(&data))?;
-    }
-    if let Some(accounts) = restored_accounts.as_ref() {
-        accounts::save(accounts, &accounts::accounts_path(&data))?;
-    }
-    if let Some(parental) = held.parental.held() {
-        parental.save(&parental::path(&data))?;
-    }
+    aede_core::backup::restore_to(&held, &data)?;
     println!(
         "{} {} restored",
         ui::green("→"),
@@ -404,22 +355,6 @@ fn state<T>(part: &Part<T>, of: impl Fn(&T) -> String, nothing: &str) -> Doing {
         // somebody must be told about now rather than discover at the moment
         // they most need the file.
         Part::Unreadable(why) => Doing::Skip(format!("{} {}", ui::red("×"), ui::literal(why))),
-    }
-}
-
-/// A store read from disk, as a part of a backup.
-///
-/// A store that is not there is [`Part::Empty`] and not an error: a data folder
-/// with notes and no catalog is ordinary, and refusing to back it up because of
-/// the missing half would refuse the half that matters.
-fn part<T>(read: Result<Option<T>, store::StoreError>) -> Part<T> {
-    match read {
-        Ok(Some(store)) => Part::Held(store),
-        Ok(None) => Part::Empty,
-        // Kept rather than fatal, and for the reason the whole file is split
-        // into independent parts: an unreadable catalog must not stop the notes being
-        // saved. It is reported, so nobody discovers it at restore time.
-        Err(why) => Part::Unreadable(why.to_string()),
     }
 }
 

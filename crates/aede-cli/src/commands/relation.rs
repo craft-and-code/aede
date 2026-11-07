@@ -364,99 +364,7 @@ fn print_edge(edge: &GraphEdge, annotation: Option<&RelationAnnotation>) {
 }
 
 /// JSON representation shared by relation listings and the complete graph export.
-pub fn edge_json(edge: &GraphEdge, annotation: Option<&RelationAnnotation>) -> Json {
-    let mut row = Json::obj();
-    row.set("id", edge.reference.id().into());
-    row.set("source", edge.reference.source.to_token().into());
-    row.set("source_name", edge.source_name.clone().into());
-    row.set("relation", edge.reference.kind.clone().into());
-    row.set("target", edge.reference.target.to_token().into());
-    row.set("target_name", edge.target_name.clone().into());
-    row.set("provenance", edge.reference.provenance.clone().into());
-    row.set(
-        "source_id",
-        edge.reference
-            .source_id
-            .clone()
-            .map(Json::Str)
-            .unwrap_or(Json::Null),
-    );
-    row.set("weight", edge.weight.into());
-    row.set("trusted", Json::Bool(edge.trusted));
-    row.set("excluded", Json::Bool(edge.excluded));
-    row.set(
-        "confidence",
-        edge.confidence
-            .map(|confidence| match confidence {
-                aede_core::sources::Confidence::Identified => "identified".into(),
-                aede_core::sources::Confidence::Matched(score) => format!("matched:{score}"),
-            })
-            .map(Json::Str)
-            .unwrap_or(Json::Null),
-    );
-    row.set(
-        "review",
-        edge.review
-            .map(|review| match review {
-                aede_core::sources::ReviewDecision::Accepted => "accepted",
-                aede_core::sources::ReviewDecision::Rejected => "rejected",
-            })
-            .map(|value| value.into())
-            .unwrap_or(Json::Null),
-    );
-    row.set(
-        "fetched_at",
-        edge.fetched_at.map(Json::from).unwrap_or(Json::Null),
-    );
-    row.set(
-        "relationship_type_id",
-        edge.relationship_type_id
-            .clone()
-            .map(Json::Str)
-            .unwrap_or(Json::Null),
-    );
-    row.set(
-        "direction",
-        edge.direction.clone().map(Json::Str).unwrap_or(Json::Null),
-    );
-    row.set(
-        "credited_as",
-        edge.credited_as
-            .clone()
-            .map(Json::Str)
-            .unwrap_or(Json::Null),
-    );
-    row.set(
-        "attributes",
-        Json::Arr(edge.attributes.iter().map(attribute_json).collect()),
-    );
-    row.set(
-        "began",
-        edge.began.clone().map(Json::Str).unwrap_or(Json::Null),
-    );
-    row.set(
-        "ended",
-        edge.ended.clone().map(Json::Str).unwrap_or(Json::Null),
-    );
-    row.set("over", edge.over.map(Json::Bool).unwrap_or(Json::Null));
-    row.set("order", edge.order.map(Json::from).unwrap_or(Json::Null));
-    if let Some(annotation) = annotation {
-        let mut personal = Json::obj();
-        personal.set(
-            "note",
-            annotation.note.clone().map(Json::Str).unwrap_or(Json::Null),
-        );
-        personal.set(
-            "tags",
-            Json::Arr(annotation.tags.iter().cloned().map(Json::Str).collect()),
-        );
-        personal.set("updated_at", annotation.updated_at.into());
-        row.set("annotation", personal);
-    } else {
-        row.set("annotation", Json::Null);
-    }
-    row
-}
+pub use aede_core::catalog_export::edge_json;
 
 fn attribute_text(attribute: &aede_core::model::CreditAttribute) -> String {
     match (&attribute.value, &attribute.credited_as) {
@@ -467,28 +375,6 @@ fn attribute_text(attribute: &aede_core::model::CreditAttribute) -> String {
         (None, Some(credited_as)) => format!("{} (as {credited_as})", attribute.name),
         (None, None) => attribute.name.clone(),
     }
-}
-
-fn attribute_json(attribute: &aede_core::model::CreditAttribute) -> Json {
-    let mut row = Json::obj();
-    row.set(
-        "id",
-        attribute.id.clone().map(Json::Str).unwrap_or(Json::Null),
-    );
-    row.set("name", attribute.name.clone().into());
-    row.set(
-        "value",
-        attribute.value.clone().map(Json::Str).unwrap_or(Json::Null),
-    );
-    row.set(
-        "credited_as",
-        attribute
-            .credited_as
-            .clone()
-            .map(Json::Str)
-            .unwrap_or(Json::Null),
-    );
-    row
 }
 
 #[cfg(test)]

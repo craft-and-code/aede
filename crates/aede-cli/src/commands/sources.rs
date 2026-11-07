@@ -16,7 +16,9 @@
 //! twice.
 
 use aede_core::model::{Catalog, EntityKind, Id};
-use aede_core::sources::{self, Confidence, Facts, LabelFacts, SourceRecord, Sources, Verdict};
+#[cfg(test)]
+use aede_core::sources::Confidence;
+use aede_core::sources::{self, Facts, LabelFacts, SourceRecord, Sources, Verdict};
 use aede_core::user::EntityRef;
 
 use super::{Res, data_dir, load};
@@ -356,19 +358,7 @@ fn import(args: &Args, path: &std::path::Path) -> Res {
     let incoming = sources::from_json(&value)?;
 
     let mut held = sources::load_all(path)?.unwrap_or_default();
-    let (mut updated, mut added) = (0usize, 0usize);
-    for record in incoming.records {
-        match held.set(record) {
-            true => updated += 1,
-            false => added += 1,
-        }
-    }
-    for review in incoming.reviews {
-        held.set_review(review);
-    }
-    for decision in incoming.credit_exclusions {
-        held.exclude_credit(decision.relation, decision.excluded_at);
-    }
+    let (added, updated, _) = aede_core::portable_rules::merge_sources(&mut held, incoming);
     sources::save(&held, path)?;
 
     println!("{}", ui::section("Imported"));
@@ -420,45 +410,13 @@ fn export(args: &Args, path: &std::path::Path) -> Res {
 fn template(args: &Args) -> Res {
     let catalog = load(args)?;
     let source = args.value("source").unwrap_or(sources::MUSICBRAINZ);
-    let now = aede_core::clock::now_seconds();
-
     let wanted: Vec<String> = args
         .positionals
         .iter()
         .map(|name| aede_core::text::normalize(name))
         .filter(|name| !name.is_empty())
         .collect();
-    let matches = |name: &str| -> bool {
-        let key = aede_core::text::normalize(name);
-        wanted.is_empty() || wanted.iter().any(|w| key.contains(w.as_str()))
-    };
-
-    let mut out = Sources::default();
-    let blank = |key: String, facts: Facts| SourceRecord {
-        key,
-        source: source.to_string(),
-        source_id: None,
-        fetched_at: now,
-        confidence: Confidence::Identified,
-        facts,
-    };
-    for artist in &catalog.artists {
-        if !matches(&artist.name) {
-            continue;
-        }
-        if let Some(entity) = EntityRef::of(&catalog, EntityKind::Artist, artist.id) {
-            out.set(blank(entity.key, Facts::Artist(Default::default())));
-        }
-    }
-    for release in &catalog.releases {
-        if !matches(&release.title) {
-            continue;
-        }
-        if let Some(entity) = EntityRef::of(&catalog, EntityKind::Release, release.id) {
-            out.set(blank(entity.key, Facts::Release(Default::default())));
-        }
-    }
-
+    let out = aede_core::portable_rules::source_template(&catalog, source, &wanted);
     if out.records.is_empty() {
         return Err(match wanted.is_empty() {
             true => "this catalog holds nothing to write a template for".to_string(),

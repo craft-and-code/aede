@@ -1263,7 +1263,9 @@ impl SourceRecord {
     /// Local identifier in this claim's MusicBrainz namespace, without deciding trust.
     /// Release editions and release groups must never be compared across namespaces.
     pub fn local_musicbrainz_id<'a>(&self, catalog: &'a crate::model::Catalog) -> Option<&'a str> {
-        if self.source != MUSICBRAINZ {
+        if self.source != MUSICBRAINZ
+            && !(self.source == crate::acoustid::SOURCE && matches!(self.facts, Facts::Track(_)))
+        {
             return None;
         }
         local_musicbrainz_id(catalog, self)
@@ -1581,7 +1583,7 @@ impl Sources {
         {
             return Vec::new();
         }
-        let recordings = recordings_by_path(catalog);
+        let recordings = recordings_by_source_key(catalog);
         self.records
             .iter()
             .filter_map(|record| {
@@ -1666,7 +1668,7 @@ impl Sources {
         {
             return links;
         }
-        let recordings = recordings_by_path(catalog);
+        let recordings = recordings_by_source_key(catalog);
         let mut sourced_works = Vec::new();
         for record in &self.records {
             let Facts::Track(facts) = &record.facts else {
@@ -2098,13 +2100,13 @@ fn local_musicbrainz_id<'a>(
     }
 }
 
-fn recordings_by_path(catalog: &crate::model::Catalog) -> BTreeMap<&str, Id> {
+fn recordings_by_source_key(catalog: &crate::model::Catalog) -> BTreeMap<String, Id> {
     catalog
         .tracks
         .iter()
         .filter_map(|track| {
             Some((
-                catalog.file(track.file_id)?.path.as_str(),
+                track.source_key(&catalog.file(track.file_id)?.path),
                 track.recording_id,
             ))
         })

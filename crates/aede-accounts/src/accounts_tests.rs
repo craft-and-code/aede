@@ -282,3 +282,57 @@ fn administration_no_ops_keep_credentials_unchanged_with_unused_timestamps() {
         );
     }
 }
+
+#[test]
+fn restoring_a_managed_installation_keeps_its_live_secret_and_restores_other_accounts() {
+    let current = Accounts::bootstrap("phemios-local", PASSWORD, 10).unwrap();
+    let mut incoming = Accounts::bootstrap("foreign", "another valid secret", 20).unwrap();
+    incoming
+        .create("listener", "another valid secret", Role::User, 21)
+        .unwrap();
+    incoming
+        .preserve_local_administrator(&current, "phemios-local")
+        .unwrap();
+    assert!(incoming.authenticate("phemios-local", PASSWORD).is_some());
+    assert!(
+        incoming
+            .authenticate("foreign", "another valid secret")
+            .is_none()
+    );
+    assert!(
+        incoming
+            .authenticate("listener", "another valid secret")
+            .is_some()
+    );
+    assert_eq!(incoming.all().len(), 2);
+    assert!(
+        incoming
+            .preserve_local_administrator(&current, "missing")
+            .is_err()
+    );
+}
+
+#[test]
+fn managed_restore_purges_keys_of_a_removed_same_name_account() {
+    let current = Accounts::bootstrap("phemios-local", PASSWORD, 10).unwrap();
+    let mut incoming = accounts();
+    incoming
+        .create("phemios-local", PASSWORD, Role::User, 20)
+        .unwrap();
+    incoming.create("other", PASSWORD, Role::User, 20).unwrap();
+    incoming
+        .create_api_key("phemios-local", "old client", 21)
+        .unwrap();
+    let (_, retained) = incoming
+        .create_api_key("other", "unrelated client", 21)
+        .unwrap();
+    incoming
+        .preserve_local_administrator(&current, "phemios-local")
+        .unwrap();
+    assert!(
+        from_json(&to_json(&incoming)).is_ok(),
+        "removed owners must not leave orphaned keys"
+    );
+    assert!(incoming.api_keys("phemios-local").unwrap().is_empty());
+    assert!(incoming.authenticate_api_key(&retained).is_some());
+}

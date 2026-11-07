@@ -355,3 +355,140 @@ fn read_document(input: &mut impl Read, expected: u64) -> Result<String, StoreEr
 #[cfg(test)]
 #[path = "backup_tests.rs"]
 mod tests;
+
+/// Capture all six stores independently. Unreadable stores remain explicit and their original bytes are untouched.
+pub fn capture(data: &Path) -> Backup {
+    let catalog = part(crate::store::load_catalog_only(
+        &crate::store::catalog_path(data),
+    ));
+    let conclusions = match part(crate::conclusions::load(
+        &crate::conclusions::conclusions_path(data),
+    )) {
+        Part::Empty => catalog
+            .held()
+            .map(Conclusions::from_catalog)
+            .filter(|c| !c.files.is_empty() || !c.analyses.is_empty())
+            .map(Part::Held)
+            .unwrap_or(Part::Empty),
+        other => other,
+    };
+    Backup {
+        made_at: crate::clock::now_seconds(),
+        made_by: env!("CARGO_PKG_VERSION").into(),
+        catalog,
+        conclusions,
+        user: part(crate::user::load(&crate::user::user_path(data))),
+        sources: part(crate::sources::load_all(&crate::sources::sources_path(
+            data,
+        ))),
+        accounts: part(crate::accounts::load(&crate::accounts::accounts_path(data))),
+        parental: match crate::parental::ParentalStore::load_optional(&crate::parental::path(data))
+        {
+            Ok(Some(value)) => Part::Held(value),
+            Ok(None) => Part::Empty,
+            Err(error) => Part::Unreadable(error),
+        },
+    }
+}
+/// Validate every held store destination before any publication. Missing/unreadable backup parts preserve current stores.
+pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let data = data.canonicalize()?;
+    for (name, present, private) in [
+        (
+            crate::store::catalog_path(&data),
+            held.catalog.held().is_some(),
+            false,
+        ),
+        (
+            crate::conclusions::conclusions_path(&data),
+            held.conclusions.held().is_some(),
+            false,
+        ),
+        (
+            crate::user::user_path(&data),
+            held.user.held().is_some(),
+            false,
+        ),
+        (
+            crate::sources::sources_path(&data),
+            held.sources.held().is_some(),
+            false,
+        ),
+        (
+            crate::accounts::accounts_path(&data),
+            held.accounts.held().is_some(),
+            true,
+        ),
+        (
+            crate::parental::path(&data),
+            held.parental.held().is_some(),
+            true,
+        ),
+    ] {
+        if !present {
+            continue;
+        }
+        if private {
+            crate::accounts::check_private_file(&name)?;
+        }
+        crate::copy::validate_destination(
+            &data,
+            Path::new(
+                name.file_name()
+                    .ok_or("store destination has no file name")?,
+            ),
+        )?;
+    }
+    Ok(())
+}
+/// Restore readable parts under the caller's writer lock. Saves are individually atomic, not one six-file transaction.
+/// Restoring credentials rotates their epoch before any store is written and invalidates old sessions.
+pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::error::Error>> {
+    preflight(held, data)?;
+    let accounts = held
+        .accounts
+        .held()
+        .map(|original| {
+            let mut accounts = original.clone();
+            accounts.revoke_all().map(|()| accounts)
+        })
+        .transpose()?;
+    let mut count = 0;
+    if let Some(c) = held.catalog.held() {
+        crate::store::save_catalog_only(c, &crate::store::catalog_path(data))?;
+        count += 1;
+    }
+    if let Some(c) = held.conclusions.held() {
+        crate::conclusions::save(c, &crate::conclusions::conclusions_path(data))?;
+        count += 1;
+    }
+    if let Some(c) = held.user.held() {
+        crate::user::save(c, &crate::user::user_path(data))?;
+        count += 1;
+    }
+    if let Some(c) = held.sources.held() {
+        crate::sources::save(c, &crate::sources::sources_path(data))?;
+        count += 1;
+    }
+    if let Some(c) = accounts.as_ref() {
+        crate::accounts::save(c, &crate::accounts::accounts_path(data))?;
+        count += 1;
+    }
+    if let Some(c) = held.parental.held() {
+        c.save(&crate::parental::path(data))?;
+        count += 1;
+    }
+    if count == 0 {
+        return Err("nothing in this backup can be restored by this build".into());
+    }
+    Ok(count)
+}
+
+/// Preserve absent and unreadable stores as distinct backup parts.
+pub fn part<T>(result: Result<Option<T>, StoreError>) -> Part<T> {
+    match result {
+        Ok(Some(value)) => Part::Held(value),
+        Ok(None) => Part::Empty,
+        Err(error) => Part::Unreadable(error.to_string()),
+    }
+}

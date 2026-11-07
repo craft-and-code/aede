@@ -4,14 +4,11 @@
 //! the small set of human decisions that can be replayed on another catalog
 //! without copying listening history or re-fetched biographies and artwork.
 
-use aede_core::json::Json;
 use aede_core::{sources, user};
 
 use super::{Res, data_dir};
 use crate::args::Args;
 use crate::ui::{self, Table};
-
-const RULES_FORMAT_VERSION: u32 = 1;
 
 /// Lists, exports, or imports reproducible personal rules.
 pub fn rules(args: &Args) -> Res {
@@ -35,43 +32,7 @@ pub fn rules(args: &Args) -> Res {
             .map_err(|error| format!("cannot read \"{path}\": {error}"))?;
         let root = aede_core::json::parse(&text)
             .map_err(|error| format!("\"{path}\" is not JSON: {error}"))?;
-        if root.field_str("format").as_deref() != Some("aede-rules") {
-            return Err("this is not an Aède rules bundle".into());
-        }
-        let version = root.field_u32("format_version").unwrap_or(0);
-        if version != RULES_FORMAT_VERSION {
-            return Err(format!(
-                "rules format version {version} is not supported; expected {RULES_FORMAT_VERSION}"
-            )
-            .into());
-        }
-        let incoming_user = user::from_json(
-            root.get("user")
-                .ok_or_else(|| "rules bundle has no user document".to_string())?,
-        )?;
-        let incoming_sources = sources::from_json(
-            root.get("sources")
-                .ok_or_else(|| "rules bundle has no sources document".to_string())?,
-        )?;
-        if !incoming_user.annotations.is_empty()
-            || !incoming_user.plays.is_empty()
-            || !incoming_user.counts.is_empty()
-            || !incoming_user.client_preferences.is_empty()
-            || !incoming_user.playlists.is_empty()
-            || !incoming_user.scrobbles.is_empty()
-            || !incoming_user.playback_states.is_empty()
-            || !incoming_user.track_identities.is_empty()
-            || !incoming_user.relinks.is_empty()
-        {
-            return Err("a rules bundle may contain relation notes, collections, set-aside releases, and artist filing rules; use notes or backup for other personal data".into());
-        }
-        if incoming_sources
-            .records
-            .iter()
-            .any(|record| record.source != "manual")
-        {
-            return Err("a rules bundle may contain only manual source records; use sources --import for external evidence".into());
-        }
+        let (incoming_user, incoming_sources) = aede_core::portable_rules::parse(&root)?;
         // Check both stores before the first write. This avoids applying half
         // a bundle when an existing destination is a link or special file.
         std::fs::create_dir_all(&directory)?;
@@ -81,19 +42,9 @@ pub fn rules(args: &Args) -> Res {
         }
 
         let report = user::merge(&mut personal, incoming_user);
-        let mut source_changes = 0usize;
-        for record in incoming_sources.records {
-            evidence.set(record);
-            source_changes += 1;
-        }
-        for review in incoming_sources.reviews {
-            evidence.set_review(review);
-            source_changes += 1;
-        }
-        for decision in incoming_sources.credit_exclusions {
-            evidence.exclude_credit(decision.relation, decision.excluded_at);
-            source_changes += 1;
-        }
+        let (added, updated, decisions) =
+            aede_core::portable_rules::merge_sources(&mut evidence, incoming_sources);
+        let source_changes = added + updated + decisions;
         user::save(&personal, &user_path)?;
         sources::save(&evidence, &sources_path)?;
         println!(
@@ -112,29 +63,7 @@ pub fn rules(args: &Args) -> Res {
 }
 
 fn export(args: &Args, personal: &user::UserData, evidence: &sources::Sources) -> Res {
-    let portable_user = user::UserData {
-        relation_annotations: personal.relation_annotations.clone(),
-        collections: personal.collections.clone(),
-        set_aside: personal.set_aside.clone(),
-        same_artist: personal.same_artist.clone(),
-        ..Default::default()
-    };
-    let portable_sources = sources::Sources {
-        records: evidence
-            .records
-            .iter()
-            .filter(|record| record.source == "manual")
-            .cloned()
-            .collect(),
-        reviews: evidence.reviews.clone(),
-        credit_exclusions: evidence.credit_exclusions.clone(),
-    };
-    let mut root = Json::obj();
-    root.set("format", "aede-rules".into());
-    root.set("format_version", RULES_FORMAT_VERSION.into());
-    root.set("exported_at", aede_core::clock::now_seconds().into());
-    root.set("user", user::to_json(&portable_user));
-    root.set("sources", sources::to_json(&portable_sources));
+    let root = aede_core::portable_rules::to_json(personal, evidence);
     super::export::emit(args, &root.to_string_pretty())
 }
 

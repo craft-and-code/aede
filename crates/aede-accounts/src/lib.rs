@@ -135,6 +135,36 @@ impl Accounts {
         })
     }
 
+    /// Keep the OS-managed first administrator usable during an explicitly reviewed desktop restore.
+    /// Other restored accounts remain unchanged; old API keys for all replaced principals are discarded.
+    pub fn preserve_local_administrator(
+        &mut self,
+        current: &Accounts,
+        username: &str,
+    ) -> Result<(), String> {
+        let account = current
+            .find(username)
+            .filter(|a| a.id == LOCAL_OWNER && a.enabled && a.role == Role::Administrator)
+            .ok_or("no managed local administrator can be preserved")?
+            .clone();
+        let replaced: Vec<_> = self
+            .records
+            .iter()
+            .filter(|a| a.id == account.id || a.username == account.username)
+            .map(|a| a.id.clone())
+            .collect();
+        self.records
+            .retain(|a| a.id != account.id && a.username != account.username);
+        if self.records.len() >= MAX_ACCOUNTS {
+            return Err("account capacity reached".into());
+        }
+        for owner in replaced {
+            self.purge_api_keys(&owner);
+        }
+        self.records.insert(0, account);
+        Ok(())
+    }
+
     /// Account metadata in creation order; verifiers remain private.
     pub fn all(&self) -> &[Account] {
         &self.records
