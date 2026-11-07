@@ -428,3 +428,40 @@ fn dynamic_collections_and_confirmed_history_reset_are_owner_scoped() {
         server.abort();
     });
 }
+
+#[test]
+fn connection_probes_confirm_the_account_without_reading_the_catalog() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let expected = http(address, "GET", "/api/auth/v1/session", Some(&token), "").1;
+        // A lightweight connection test must not acquire the catalogue lock or decode audio.
+        let catalog = fixture.0.catalog.write().await;
+        for _ in 0..8 {
+            let (status, body, headers) =
+                http(address, "GET", "/api/auth/v1/session", Some(&token), "");
+            assert_eq!(status, 200);
+            assert_eq!(body, expected);
+            assert_eq!(body["enabled"], true);
+            assert!(body["id"].as_str().is_some_and(|id| !id.is_empty()));
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("cache-control: no-store")
+            );
+            assert!(body.to_string().len() < 2048);
+            assert!(body.get("token").is_none());
+        }
+        drop(catalog);
+        assert_eq!(
+            http(address, "DELETE", "/api/auth/v1/session", Some(&token), "").0,
+            204
+        );
+        assert_eq!(
+            http(address, "GET", "/api/auth/v1/session", Some(&token), "").0,
+            401
+        );
+        server.abort();
+    });
+}
