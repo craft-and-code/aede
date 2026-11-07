@@ -232,3 +232,89 @@ fn recording_and_label_reviews_include_local_ids_and_retire_changed_local_identi
         );
     }
 }
+
+#[test]
+fn acoustid_proposals_can_be_reviewed_with_the_same_exact_revision_guards() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let key = {
+            let guard = fixture.0.catalog.read().await;
+            EntityRef::of(guard.as_ref().unwrap(), EntityKind::Track, 0)
+                .unwrap()
+                .key
+        };
+        let mut held = Sources::default();
+        held.set(SourceRecord {
+            key,
+            source: "acoustid".into(),
+            source_id: Some("77777777-7777-4777-8777-777777777777".into()),
+            fetched_at: 1,
+            confidence: Confidence::Matched(80),
+            facts: Facts::Track(sources::TrackFacts {
+                title: Some("Proposed performance".into()),
+                ..Default::default()
+            }),
+        });
+        sources::save(&held, &sources::sources_path(&fixture.0.data_dir)).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "operator");
+        let page = http(
+            address,
+            "GET",
+            "/api/admin/v1/source-review",
+            Some(&token),
+            "",
+        )
+        .1;
+        assert_eq!(page["total"], 1);
+        let row = &page["items"][0];
+        assert_eq!(row["provider"], "acoustid");
+        assert_eq!(
+            row["url"],
+            "https://musicbrainz.org/recording/77777777-7777-4777-8777-777777777777"
+        );
+        let edit =
+            serde_json::json!({"id":row["id"],"revision":row["revision"],"decision":"accept"});
+        assert_eq!(
+            http(
+                address,
+                "PATCH",
+                "/api/admin/v1/source-review",
+                Some(&token),
+                &edit.to_string()
+            )
+            .0,
+            200
+        );
+        server.abort();
+    });
+}
+
+#[test]
+fn acoustid_review_displays_local_recording_identity_and_retires_changed_tags() {
+    let state = crate::test_support::sample_state();
+    let mut catalog = state.catalog.blocking_read().as_ref().unwrap().clone();
+    let recording = catalog.tracks[0].recording_id as usize;
+    catalog.recordings[recording].mbid = Some("11111111-1111-4111-8111-111111111111".into());
+    let entity = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let mut held = Sources::default();
+    held.set(SourceRecord {
+        key: entity.key,
+        source: aede_core::acoustid::SOURCE.into(),
+        source_id: Some("22222222-2222-4222-8222-222222222222".into()),
+        fetched_at: 1,
+        confidence: Confidence::Matched(80),
+        facts: Facts::Track(sources::TrackFacts::default()),
+    });
+    let item = held.review_items(&catalog).remove(0);
+    let before = view(&catalog, &held, &item).unwrap();
+    assert_eq!(
+        before.local_mbid.as_deref(),
+        Some("11111111-1111-4111-8111-111111111111")
+    );
+    catalog.recordings[recording].mbid = Some("33333333-3333-4333-8333-333333333333".into());
+    assert_ne!(
+        before.revision,
+        view(&catalog, &held, &item).unwrap().revision
+    );
+}

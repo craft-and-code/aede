@@ -140,6 +140,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("fetch_service_keys");
         capabilities.push("administrative_tasks_list");
         capabilities.push("source_review");
+        capabilities.push("source_review_acoustid");
+        capabilities.push("library_tools_v1");
         capabilities.push("subsonic_keys_v1");
         capabilities.push("analysis_import_v1");
         capabilities.push("track_analysis_v1");

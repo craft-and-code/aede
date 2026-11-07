@@ -493,10 +493,19 @@ struct Task {
 struct RegistryData {
     tasks: BTreeMap<u64, Task>,
     active: usize,
+    maintenance: bool,
 }
 
 impl RegistryData {
     fn admit(&mut self, task_kind: &'static str) -> Result<(), ApiError> {
+        if self.maintenance {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "library_restore_busy",
+                "library restoration is active",
+            ));
+        }
+
         if (task_kind.starts_with("library_generation") && self.active > 0)
             || self.tasks.values().any(|task| {
                 task.task_kind.starts_with("library_generation") && !task.status.is_terminal()
@@ -508,7 +517,7 @@ impl RegistryData {
                 "whole-library generation excludes concurrent administrative work",
             ));
         }
-        if matches!(task_kind, "mood_features" | "fingerprint")
+        if matches!(task_kind, "mood_features" | "fingerprint" | "eac_verify")
             && self
                 .tasks
                 .values()
@@ -559,7 +568,29 @@ impl Drop for SynchronousScanReservation {
     }
 }
 
+pub(super) struct MaintenanceReservation(Arc<JobRegistry>);
+impl Drop for MaintenanceReservation {
+    fn drop(&mut self) {
+        if let Ok(mut data) = self.0.data.lock() {
+            data.maintenance = false;
+        }
+    }
+}
 impl JobRegistry {
+    pub(super) fn reserve_maintenance(
+        self: &Arc<Self>,
+    ) -> Result<MaintenanceReservation, ApiError> {
+        let mut data = self.data.lock().map_err(|_| registry_error())?;
+        if data.active != 0 || data.maintenance {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "library_restore_busy",
+                "stop administrative work before restoring",
+            ));
+        }
+        data.maintenance = true;
+        Ok(MaintenanceReservation(self.clone()))
+    }
     pub(super) fn enrichment_running(&self) -> bool {
         self.data.lock().is_ok_and(|data| {
             data.tasks
@@ -1282,11 +1313,12 @@ pub(super) fn progress(state: &ApiState, id: u64, value: NativeProgress) -> Resu
         .lock()
         .map_err(|_| "feature task state unavailable")?;
     let task = data.tasks.get_mut(&id).ok_or("feature task disappeared")?;
+    let kind = task.task_kind;
     task.progress = Some(value.clone());
     drop(data);
     let _ = state.events.send(CatalogEvent::TaskProgress {
         task_id: id,
-        task_kind: "mood_features",
+        task_kind: kind,
         phase: value.phase,
         done: value.done,
         total: value.total,
@@ -1298,11 +1330,24 @@ pub(super) fn enqueue_background(
     state: ApiState,
     run: impl FnOnce(ApiState, Arc<AtomicBool>, u64) -> Result<JobOutput, String> + Send + 'static,
 ) -> Result<Response, ApiError> {
+    enqueue_named_background(state, "mood_features", None, run)
+}
+
+pub(super) fn enqueue_named_background(
+    state: ApiState,
+    kind: &'static str,
+    reference: Option<String>,
+    run: impl FnOnce(ApiState, Arc<AtomicBool>, u64) -> Result<JobOutput, String> + Send + 'static,
+) -> Result<Response, ApiError> {
     if state.admin.is_none() {
         return Err(registry_error());
     }
     let id = state.next_task_id.fetch_add(1, Ordering::Relaxed);
-    let cancel = state.jobs.insert(id, "mood_features")?;
+    let cancel = if reference.is_some() {
+        state.jobs.insert_target(id, kind, reference)?
+    } else {
+        state.jobs.insert(id, kind)?
+    };
     let worker = state.clone();
     tokio::spawn(async move {
         let result = tokio::task::spawn_blocking(move || {
@@ -1312,7 +1357,7 @@ pub(super) fn enqueue_background(
                 .map_err(|_| "feature task could not start")?;
             let _ = worker.events.send(CatalogEvent::TaskStarted {
                 task_id: id,
-                task_kind: "mood_features",
+                task_kind: kind,
             });
             run(worker, cancel, id)
         })
@@ -1322,7 +1367,7 @@ pub(super) fn enqueue_background(
             Ok(task) if task.status == Status::Completed => {
                 let _ = state.events.send(CatalogEvent::TaskCompleted {
                     task_id: id,
-                    task_kind: "mood_features",
+                    task_kind: kind,
                     scanned_at: None,
                 });
             }
@@ -1330,9 +1375,9 @@ pub(super) fn enqueue_background(
                 if let Some(failure) = task.error {
                     let _ = state.events.send(CatalogEvent::TaskFailed {
                         task_id: id,
-                        task_kind: "mood_features",
+                        task_kind: kind,
                         code: failure.code,
-                        message: "acoustic task stopped; inspect its authenticated result".into(),
+                        message: "background task stopped; inspect its authenticated result".into(),
                     });
                 }
             }

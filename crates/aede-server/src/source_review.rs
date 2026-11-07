@@ -23,6 +23,7 @@ struct Item {
     reference: String,
     name: String,
     kind: &'static str,
+    provider: String,
     source_id: Option<String>,
     url: Option<String>,
     score: Option<u8>,
@@ -85,6 +86,10 @@ fn view(catalog: &Catalog, held: &Sources, item: &ReviewItem) -> Result<Item, Ap
             add("type", &facts.primary_type);
             add("date", &facts.first_released);
         }
+        Facts::Track(facts) => {
+            add("title", &facts.title);
+            add("album", &facts.album);
+        }
         _ => {}
     }
     Ok(Item {
@@ -93,6 +98,7 @@ fn view(catalog: &Catalog, held: &Sources, item: &ReviewItem) -> Result<Item, Ap
         reference: item.entity.to_token(),
         name,
         kind: item.entity.kind.as_str(),
+        provider: item.source.clone(),
         source_id: item.source_id.clone(),
         url,
         local_mbid,
@@ -144,7 +150,7 @@ async fn list(
             .review_items(catalog)
             .into_iter()
             .filter(|item| {
-                item.source == sources::MUSICBRAINZ
+                matches!(item.source.as_str(), sources::MUSICBRAINZ | "acoustid")
                     && item.entity.resolve(catalog).is_some()
                     && (params.all || item.decision.is_none())
                     && (wanted.is_empty()
@@ -211,7 +217,7 @@ async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<
             .into_iter()
             .find(|item| {
                 item.id == input.id
-                    && item.source == sources::MUSICBRAINZ
+                    && matches!(item.source.as_str(), sources::MUSICBRAINZ | "acoustid")
                     && item.entity.resolve(&catalog).is_some()
             })
             .ok_or_else(|| {

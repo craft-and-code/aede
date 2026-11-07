@@ -1,0 +1,37 @@
+# Administration de la bibliothèque
+
+La capacité optionnelle `library_tools_v1` expose les opérations existantes de la CLI et du cœur Aède. L’administration doit être activée ; utilisateurs ordinaires et auditeurs reçoivent 403. En HTTPS, un compte administrateur nommé et toujours autorisé est nécessaire. Aucun parcours de fiche ne lance de téléchargement ni de modification des fichiers audio.
+
+| Route | Opération |
+| --- | --- |
+| `GET /api/admin/v1/library-tools/credits` | Crédits d’un `ref` exact d’enregistrement, œuvre ou édition ; `offset` facultatif. Réponse `{reference,revision,total,offset,size:200,items}`. |
+| `POST /api/admin/v1/library-tools/credits` | `action:add`, `reference`, `artist`, `role`, `artist_mbid` et `instrument` facultatifs, dernière `revision` ; ou `action:exclude`, `id` complet, `excluded` booléen et `revision`. |
+| `GET /api/admin/v1/library-tools/artist-merges` | Révision et règles `{spelling,filed_as,pending_scan}`. |
+| `POST /api/admin/v1/library-tools/artist-merges` | `action:set`, `spelling`, `filed_as`, `revision` ; ou `action:remove`, `spelling`, `revision`. |
+| `GET /api/admin/v1/library-tools/documents` | `kind` choisi ci-dessous ; renvoie `{filename,document}`. |
+| `POST /api/admin/v1/library-tools/documents` | `kind`, texte `document`, `apply:false` par défaut : aperçu sans écriture avec `revision,document_revision,summary,applied,reconnect_required`. |
+| Même POST pour appliquer | Document identique, `apply:true`, les deux révisions et le même choix de conservation de l’accès local. |
+
+Les corrections de crédits utilisent `aede-core::credit_edit`, également appelé par la CLI. Une exclusion conserve la source ; `excluded:false` rétablit le crédit. Les crédits lus dans les tags ne sont pas modifiables ici. Les pistes contenues dans une image utilisent leur sélection exacte plutôt que le chemin commun du conteneur ; une identification ultérieure ne duplique pas le crédit conservé. Le regroupement de variantes utilise `aede-core::artist_merge`, refuse deux identités MusicBrainz connues différentes et prend effet au prochain scan explicite. Ces règles communes à l’installation sont distinctes des alias d’affichage.
+
+## Documents et consentement
+
+Les formats sont `backup` (archive complète `.aede`), `catalog` (structure JSON), `graph` (graphe JSON attribué et données privées du seul compte demandeur), `albums` et `tracks` (CSV brut), `sources` (faits retenus), `rules` (décisions portables) et `source_template` (modèle de faits manuels artistes/éditions). Seuls `backup`, `sources` et `rules` peuvent être importés. Les CSV contiennent les valeurs originales ; si nécessaire, importez leurs cellules comme texte dans un tableur.
+
+L’import des sources fusionne les faits et décisions par la fonction commune à la CLI. Les règles comprennent les faits manuels, décisions de correspondance et d’exclusion, annotations de liens, collections, éditions écartées et choix de classement des artistes. Elles excluent l’historique d’écoute et les préférences d’interface. Les éléments privés importés sont rattachés au compte destinataire ; les choix communs de classement gardent le propriétaire utilisé par le scan. Aucun tag de fichier audio n’est modifié.
+
+La taille du document original est limitée à 64 Mio ; l’enveloppe JSON possède aussi une borne et un délai de réception de 30 secondes. Les révisions lient le format, le choix de conservation de l’administrateur géré et les magasins concernés. Ce sont des contrôles de concurrence, pas des signatures ou des secrets. Un aperçu de sources ou de règles tient compte des données concernées ; une écoute sans rapport ne l’invalide pas. Une restauration complète surveille les six magasins : après une modification, il faut refaire l’aperçu. Une révision périmée renvoie 409 `library_tools_changed`, un contenu refusé 400 `library_tools_refused`, un défaut de stockage 500 `library_tools_unavailable`.
+
+Phémios utilise des dialogues natifs et conserve le texte immuable côté natif. Les archives, chemins et vérificateurs de mots de passe ne transitent pas dans le WebView ; son interface générique refuse cette route. L’interface reçoit seulement un résumé borné et un ticket opaque. Le consentement est lié à la source, à la connexion exacte et au document choisi, expire après quinze minutes et se consomme une seule fois. Annuler retire cet aperçu. Les exports refusent les noms des magasins actifs. Une archive importée doit être un fichier ordinaire privé sous Unix.
+
+## Restauration
+
+L’archive complète contient catalogue, analyses, données personnelles, sources, comptes et contrôle parental. Les images et fichiers audio doivent être sauvegardés séparément. Les parties absentes ou illisibles préservent les données actuelles. Les destinations sont vérifiées avant l’écriture. La restauration refuse lecture PCM/DSD, lecture réseau, scan ou tâche active avec 409 `library_restore_busy` ; il faut les arrêter.
+
+Les publications sont atomiques fichier par fichier, sans transaction globale sur les six magasins. Une interruption peut nécessiter de terminer la restauration. Cette limite s’applique également à l’import de règles sur deux magasins.
+
+Restaurer les comptes révoque les clés restaurées et renouvelle l’époque des sessions : les clients doivent se reconnecter. `preserve_local_admin:true` est réservé à l’administrateur exact `phemios-local`. Il conserve son accès géré par cette installation pour permettre le redémarrage du moteur local, restaure les autres comptes fournis et l’indique dans `managed_principal_preserved`. Les anciens jetons de session ne sont pas conservés.
+
+## AcoustID
+
+La capacité `source_review_acoustid` ajoute les propositions AcoustID à la consultation et aux décisions accepter/refuser/annuler existantes, avec les mêmes révisions exactes. `provider:acoustid` distingue leur origine. Leur lien vise l’enregistrement MusicBrainz proposé ; aucune adresse AcoustID n’est inventée. Ni calcul d’empreinte ni recherche externe ne sont déclenchés : ces opérations gardent leurs tâches explicites.

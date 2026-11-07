@@ -55,6 +55,7 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
                 post(analysis_upload::import),
             )
             .merge(jobs::routes())
+            .merge(library_tools::routes())
             .merge(source_review::routes())
             .merge(network_audio::routes())
             .merge(personal::routes());

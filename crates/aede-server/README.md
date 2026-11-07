@@ -250,7 +250,7 @@ Every personal read and write obtains the same data-directory lock as the CLI an
 
 ## Deliberately not exposed yet
 
-The native HTTP routes leave static-playlist creation/export, relation annotations, arbitrary file inspection, check/analyze/fingerprint, copy, backup/restore, reset, merge and generic command execution to other interfaces. The [Subsonic adapter](../../docs/server/subsonic.md) exposes private persistent static playlists and verified sidecar artwork under its compatibility contract. Aède's `playlist` CLI command generates an M3U from a current selection, while native collection routes retain query collections. CLI availability does not imply an HTTP route. Native prose/artwork delivery still needs a defined contract; local lyrics use `/lyrics`, and native audio uses the documented PCM WebSocket. CLI-only arguments such as `--json`, `--csv`, `--output`, personal filters and unsupported presentation switches are rejected by HTTP.
+The native HTTP routes leave static-playlist creation/export, relation annotations, arbitrary file inspection, check/analyze/fingerprint, copy, reset and generic command execution to other interfaces. The [Subsonic adapter](../../docs/server/subsonic.md) exposes private persistent static playlists and verified sidecar artwork under its compatibility contract. Aède's `playlist` CLI command generates an M3U from a current selection, while native collection routes retain query collections. CLI availability does not imply an HTTP route. Native prose/artwork delivery still needs a defined contract; local lyrics use `/lyrics`, and native audio uses the documented PCM WebSocket. CLI-only arguments such as `--json`, `--csv`, `--output`, personal filters and unsupported presentation switches are rejected by HTTP.
 
 ## Code layout
 
@@ -410,3 +410,15 @@ The [musical entity cards](../../docs/server/graph.md) use `/api/v1/music`. The 
 `GET` and `PUT` on `/api/me/v1/relation-annotations` list exact graph edges and update the authenticated owner's notes and tags using the same stable IDs as the CLI.
 
 `GET /api/me/v1/folders/artist-images` lists raster images in the local catalogue folders of an exact artist for an on-demand slideshow.
+
+### Shared library administration
+
+The optional `library_tools_v1` capability exposes explicit administrator maintenance through the shared core. See [ownership, preview consent and restoration limits](../../docs/server/library-tools.md).
+
+| Route | Purpose |
+| --- | --- |
+| `/api/admin/v1/library-tools/credits` | GET paged exact-scope credits; POST add, exclude or restore |
+| `/api/admin/v1/library-tools/artist-merges` | GET shared filing choices; POST set or remove a rule for the next scan |
+| `/api/admin/v1/library-tools/documents` | GET bounded document export; POST no-write preview or explicitly confirmed import/restore |
+
+These routes are not a generic CLI executor. Full archives stay in native client transfers; restoring accounts invalidates sessions. The `source_review_acoustid` capability also includes AcoustID proposals in the existing review workflow.

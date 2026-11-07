@@ -22,7 +22,7 @@ impl Drop for CancellationGuard {
         self.0.store(true, Ordering::Release);
     }
 }
-struct Run {
+pub(super) struct Run {
     id: u64,
     owner: String,
     cancelled: Arc<AtomicBool>,
@@ -30,6 +30,23 @@ struct Run {
     last_seen: Instant,
 }
 impl NetworkAudio {
+    pub(super) fn maintenance_ready(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, Option<Run>>, ApiError> {
+        let held = self.run.lock().map_err(|_| unavailable())?;
+        if held
+            .as_ref()
+            .is_some_and(|run| matches!(run.status, "running" | "stopping"))
+        {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "library_restore_busy",
+                "stop network playback before restoring",
+            ));
+        }
+        Ok(held)
+    }
+
     fn expired(&self, id: u64) -> bool {
         self.run
             .lock()
@@ -235,6 +252,13 @@ async fn play(
             "select 1 to 64 catalog tracks and one UPnP device",
         ));
     }
+    // Keep source selection and session admission on one side of any complete restore.
+    let _reload = tokio::select! {
+        biased;
+        _ = shutdown.recv() => return Err(shutting_down()),
+        gate = state.reload_gate.lock() => gate,
+    };
+    auth::recheck(&state, &principal)?;
     let options = input
         .options()
         .map_err(|_| super::invalid_query("invalid network device options"))?;

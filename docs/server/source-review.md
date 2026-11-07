@@ -1,14 +1,15 @@
-# MusicBrainz identity review
+# MusicBrainz and AcoustID identity review
 
 This is an explicit administrator operation on the common catalogue, equivalent to the CLI `review` command. It never retags or modifies source audio. It does not expose personal annotations or accept an owner argument. `source_review` in `/api/v1/status` advertises the routes when administration is configured; they use the existing HTTP/HTTPS administrative authentication and same-origin rules. Users, auditors and anonymous callers cannot read or change this review queue.
 
 ## GET /api/admin/v1/source-review
 
-Lists stored MusicBrainz claims attached to the current catalogue that require or retain a human review. No external service is contacted. Query fields are `offset`, `limit` (the ordinary catalogue page bounds), `q` (normalized local-name substring, at most 1024 bytes), and `all` (boolean, false by default). Unknown parameters are errors. The default excludes accepted/rejected claims; `all=true` includes them. Orphaned claims and other providers remain stored but are not listed here.
+Lists stored MusicBrainz claims and AcoustID track proposals attached to the current catalogue that require or retain a human review. No external service is contacted. Query fields are `offset`, `limit` (the ordinary catalogue page bounds), `q` (normalized local-name substring, at most 1024 bytes), and `all` (boolean, false by default). Unknown parameters are errors. The default excludes accepted/rejected claims; `all=true` includes them. Orphaned claims and unsupported providers remain stored but are not listed here. `source_review_acoustid` advertises AcoustID support.
 
 The response contains `items,total,offset,limit`. Each item contains:
 
 - `id`: the full review selector, not a prefix.
+- `provider`: `musicbrainz` or `acoustid`; AcoustID proposals link to the proposed MusicBrainz recording.
 - `revision`: an opaque optimistic content stamp; it is not a credential.
 - `reference,name,kind`: the current local catalogue entity.
 - `source_id,url`: the proposed MusicBrainz identifier and an official HTTPS entity link, or null when no valid link can be constructed. A URL is never copied from arbitrary stored source content.
@@ -44,3 +45,5 @@ Clients requesting summaries should send their current UI language as `lang`. It
 Wikipedia artist and label facts optionally retain `summary_languages`, the ordered language preference of a successfully completed lookup, including a fallback or a genuine empty answer. An old extract already in the preferred language remains usable without a request. A legacy extract in another language, or an old empty answer without this context, cannot suppress an explicit enrichment in the preferred language. A confirmed fallback/absence is reused only for the same preference; `full` still explicitly retries. This field is additive and older source stores remain readable. Unreadable present context is refused without rewriting the store.
 
 Network errors, malformed responses and wrong-language summary responses retain the prior attributed biography and stay retryable. Existing rejected claims remain rejected; a language change alone never bypasses that decision. Label biographies prefer trusted Wikipedia prose; the Discogs profile is retained as an original-language fallback. Browsing or changing the client language performs no provider request: already retained text stays visible with its actual language until explicit enrichment completes and the client synchronizes. The common source layer retains one current Wikipedia answer per entity; it is not a simultaneous per-client translation store.
+
+For AcoustID track proposals, `local_mbid` is the recording identifier already read from the current local track, just as for MusicBrainz. Changing it invalidates the exact review revision; a decision based on the previous identifier must be reviewed again. This comparison neither promotes a proposal to a tag nor changes its confidence.

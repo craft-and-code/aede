@@ -72,7 +72,7 @@ Native Player v1 MUST provide an owner-private view of the current [personal fea
 | P3  | Saved query collections MUST remain expressions evaluated for the current owner. They MUST NOT be relabelled as ordered static playlists. Native collection edits/deletion must use their documented methods and report failure without claiming a successful save.                  |
 | P4  | The client MUST handle busy stores/workers without replacing server data from an obsolete cache. Optimistic UI edits must reconcile with the returned result or visibly revert/report an uncertain outcome. Native v1 provides no client merge/revision token for competing editors. |
 
-Native v1 does not expose static-playlist persistence. A combined client MAY add private ordered playlists through the adapter; repeated track entries and their order must survive a round trip. A missing track must not silently disappear from a saved playlist. Native relation annotations and source-review decisions remain CLI-only.
+Native v1 does not expose static-playlist persistence. A combined client MAY add private ordered playlists through the adapter; repeated track entries and their order must survive a round trip. A missing track must not silently disappear from a saved playlist. Optional relation-annotation and source-review capabilities now expose those existing core decisions. The optional administrator [library tools](library-tools.md) also expose credit corrections, filing rules and preview-bound document maintenance. Clients must negotiate each capability.
 
 ## Native PCM playback and accurate history
 

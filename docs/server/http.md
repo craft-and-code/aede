@@ -89,6 +89,7 @@ Never embed a secret in a web page or URL. Legacy administrative-token requests 
 | Catalog notifications and task lifecycle | [WebSocket streams](events.md). |
 | Enable the optional token boundary | [Administration](administration.md). |
 | Submit/follow/cancel scan or fetch | [HTTP jobs](jobs.md). |
+| Administrator credits, filing rules, backups and exports | [Library administration](library-tools.md). |
 | Owner annotations, history and collections | [Personal routes](personal.md). |
 | Configure an authenticated remote listener | [HTTPS](remote.md). |
 | Stream processed audio and acknowledge playback | [Audio contract](playback.md). |

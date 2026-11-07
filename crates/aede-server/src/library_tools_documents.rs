@@ -1,0 +1,348 @@
+//! Bounded administrator document transfer, with preview-bound explicit application.
+use super::*;
+use aede_core::{backup, conclusions, portable_rules};
+const MAX_DOCUMENT: usize = 64 * 1024 * 1024;
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Backup,
+    Catalog,
+    Graph,
+    Albums,
+    Tracks,
+    Sources,
+    Rules,
+    SourceTemplate,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    kind: Kind,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Upload {
+    kind: Kind,
+    document: String,
+    #[serde(default)]
+    apply: bool,
+    revision: Option<String>,
+    document_revision: Option<String>,
+    #[serde(default)]
+    preserve_local_admin: bool,
+}
+pub(super) fn routes() -> Router<ApiState> {
+    Router::new().route(
+        "/api/admin/v1/library-tools/documents",
+        get(export).post(import),
+    )
+}
+async fn upload(request: Request) -> Result<Upload, ApiError> {
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(30),
+        axum::body::to_bytes(request.into_body(), 2 * MAX_DOCUMENT + 1024),
+    )
+    .await
+    .map_err(|_| refused("document upload timed out"))?
+    .map_err(|_| refused("document upload exceeds 64 MiB"))?;
+    let input: Upload =
+        serde_json::from_slice(&bytes).map_err(|_| refused("invalid document upload"))?;
+    if input.document.len() > MAX_DOCUMENT {
+        return Err(refused("document exceeds 64 MiB"));
+    }
+    Ok(input)
+}
+fn export_document(
+    state: &ApiState,
+    access: &Access,
+    kind: Kind,
+) -> Result<(String, &'static str), ApiError> {
+    if matches!(kind, Kind::Backup) {
+        let _guard = lock(state)?;
+        confirm(state, access)?;
+        let backup = backup::capture(&state.data_dir);
+        if backup.is_empty() {
+            return Err(refused("nothing to back up"));
+        }
+        return Ok((
+            backup::to_json(&backup).to_string_pretty(),
+            "aede-backup.aede",
+        ));
+    }
+    let held = held(state, access)?;
+    let (document, name) = match kind {
+        Kind::Catalog => (
+            store::to_json(&held.catalog).to_string_pretty(),
+            "aede-catalog.json",
+        ),
+        Kind::Graph => {
+            let gathered = conclusions::load(&conclusions::conclusions_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .unwrap_or_else(|| conclusions::Conclusions::from_catalog(&held.catalog));
+            let personal =
+                aede_core::catalog_export::personal_for_owner(&held.personal, &access.owner);
+            (
+                aede_core::catalog_export::graph_document(
+                    &held.catalog,
+                    &held.sources,
+                    &personal,
+                    &gathered,
+                    &access.owner,
+                )
+                .to_string_pretty(),
+                "aede-graph.json",
+            )
+        }
+        Kind::Albums => {
+            let ids = held
+                .catalog
+                .releases
+                .iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>();
+            let (header, rows) = aede_core::catalog_export::album_rows(&held.catalog, &ids);
+            (
+                aede_core::catalog_export::csv(&header, &rows, ','),
+                "aede-albums.csv",
+            )
+        }
+        Kind::Tracks => {
+            let ids = held.catalog.tracks.iter().map(|r| r.id).collect::<Vec<_>>();
+            let (header, rows) = aede_core::catalog_export::track_rows(&held.catalog, &ids);
+            (
+                aede_core::catalog_export::csv(&header, &rows, ','),
+                "aede-tracks.csv",
+            )
+        }
+        Kind::Sources => (
+            sources::to_json(&held.sources).to_string_pretty(),
+            "aede-sources.json",
+        ),
+        Kind::Rules => (
+            portable_rules::to_json(
+                &portable_rules::for_owner(&held.personal, &access.owner),
+                &held.sources,
+            )
+            .to_string_pretty(),
+            "aede-rules.json",
+        ),
+        Kind::SourceTemplate => (
+            sources::to_json(&portable_rules::source_template(
+                &held.catalog,
+                "manual",
+                &[],
+            ))
+            .to_string_pretty(),
+            "aede-manual-sources.json",
+        ),
+        Kind::Backup => return Err(storage()),
+    };
+    confirm(state, access)?;
+    Ok((document, name))
+}
+async fn export(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
+    let access = access(&state, &request)?;
+    let Query(selection) = Query::<Selection>::try_from_uri(request.uri())
+        .map_err(|_| refused("invalid export kind"))?;
+    personal::empty_body(&personal::body(request).await?)?;
+    inspection::inspect(state, move |state| {
+        let (document, filename) = export_document(state, &access, selection.kind)?;
+        if document.len() > MAX_DOCUMENT {
+            return Err(refused("export exceeds 64 MiB"));
+        }
+        Ok(value!({"document":document,"filename":filename}))
+    })
+    .await
+}
+fn preview(held: &backup::Backup) -> Value {
+    fn part<T>(part: &backup::Part<T>) -> &'static str {
+        match part {
+            backup::Part::Held(_) => "replace",
+            backup::Part::Empty => "preserve",
+            backup::Part::Unreadable(_) => "unreadable_preserved",
+        }
+    }
+    value!({"catalog":part(&held.catalog),"conclusions":part(&held.conclusions),"personal":part(&held.user),"sources":part(&held.sources),"accounts":part(&held.accounts),"parental":part(&held.parental),"made_at":held.made_at})
+}
+fn preview_revision(
+    current: &backup::Backup,
+    input: &Upload,
+    state: &ApiState,
+    access: &Access,
+) -> Result<String, ApiError> {
+    let mut stable = backup::to_json(current);
+    stable.set("made_at", 0u32.into());
+    let affected = match input.kind {
+        Kind::Sources => stable.get("sources").cloned().unwrap_or(json::Json::Null),
+        Kind::Rules => {
+            let personal = user::load(&user::user_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .unwrap_or_default();
+            let mut choices = portable_rules::to_json(
+                &portable_rules::for_owner(&personal, &access.owner),
+                &Sources::default(),
+            );
+            choices.set("exported_at", 0u32.into());
+            choices.set(
+                "sources",
+                stable.get("sources").cloned().unwrap_or(json::Json::Null),
+            );
+            choices
+        }
+        _ => stable,
+    };
+    Ok(stamp(&format!(
+        "{:?}|{}|{}",
+        input.kind,
+        input.preserve_local_admin,
+        affected.to_string_compact()
+    )))
+}
+fn restore(
+    state: &ApiState,
+    access: &Access,
+    input: &Upload,
+    parsed: &json::Json,
+    current: &backup::Backup,
+) -> Result<(Value, bool), ApiError> {
+    let mut incoming = backup::from_json(parsed).map_err(|_| refused("invalid Aède backup"))?;
+    if incoming.is_empty() {
+        return Err(refused("nothing can be restored"));
+    }
+    let mut summary = preview(&incoming);
+    if input.preserve_local_admin {
+        let actor = access
+            .identity
+            .session
+            .as_ref()
+            .ok_or_else(auth::unauthorized)?;
+        if actor.username != "phemios-local" || actor.owner != user::LOCAL_USER {
+            return Err(refused(
+                "managed principal preservation requires its exact local administrator",
+            ));
+        }
+        if let Some(accounts) = incoming.accounts.held() {
+            let mut accounts = accounts.clone();
+            accounts
+                .preserve_local_administrator(
+                    current.accounts.held().ok_or_else(storage)?,
+                    "phemios-local",
+                )
+                .map_err(refused)?;
+            incoming.accounts = backup::Part::Held(accounts);
+            summary["managed_principal_preserved"] = value!(true);
+        }
+    }
+    backup::preflight(&incoming, &state.data_dir)
+        .map_err(|_| refused("restore destination is unavailable or unsafe"))?;
+    if !input.apply {
+        return Ok((summary, false));
+    }
+    let _maintenance = state.jobs.reserve_maintenance()?;
+    if state.scan_activity.is_running() {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "library_restore_busy",
+            "a scan is active",
+        ));
+    }
+    let _audio = state
+        .playback_slots
+        .clone()
+        .try_acquire_many_owned(MAX_PLAYBACKS as u32)
+        .map_err(|_| {
+            error(
+                StatusCode::CONFLICT,
+                "library_restore_busy",
+                "stop playback before restoring",
+            )
+        })?;
+    let _network = state.network_audio.maintenance_ready()?;
+    confirm(state, access)?;
+    backup::restore_to(&incoming, &state.data_dir).map_err(|_| storage())?;
+    let restored = store::load(&store::catalog_path(&state.data_dir)).map_err(|_| storage())?;
+    let scanned_at = restored.as_ref().map(|c| c.scanned_at);
+    *state.catalog.blocking_write() = restored;
+    state.parental.invalidate();
+    *state.loaded_stamp.blocking_write() =
+        runtime::storage_stamp(&store::catalog_path(&state.data_dir));
+    let _ = state
+        .events
+        .send(CatalogEvent::CatalogChanged { scanned_at });
+    Ok((summary, incoming.accounts.held().is_some()))
+}
+fn import_sources(
+    state: &ApiState,
+    access: &Access,
+    parsed: &json::Json,
+    apply: bool,
+) -> Result<Value, ApiError> {
+    let mut evidence = sources::load_all(&sources::sources_path(&state.data_dir))
+        .map_err(|_| storage())?
+        .unwrap_or_default();
+    let incoming = sources::from_json(parsed).map_err(|_| refused("invalid sources document"))?;
+    let count = incoming.records.len();
+    let (added, updated, decisions) = portable_rules::merge_sources(&mut evidence, incoming);
+    if apply {
+        confirm(state, access)?;
+        sources::save(&evidence, &sources::sources_path(&state.data_dir)).map_err(|_| storage())?;
+    }
+    Ok(value!({"records":count,"added":added,"updated":updated,"decisions":decisions}))
+}
+fn import_rules(
+    state: &ApiState,
+    access: &Access,
+    parsed: &json::Json,
+    apply: bool,
+) -> Result<Value, ApiError> {
+    let mut personal = user::load(&user::user_path(&state.data_dir))
+        .map_err(|_| storage())?
+        .unwrap_or_default();
+    let mut evidence = sources::load_all(&sources::sources_path(&state.data_dir))
+        .map_err(|_| storage())?
+        .unwrap_or_default();
+    let (mut incoming, source) = portable_rules::parse(parsed).map_err(refused)?;
+    portable_rules::reown(&mut incoming, &access.owner);
+    // Installation-wide filing statements retain the legacy owner used by scan.
+    for rule in &mut incoming.same_artist {
+        rule.owner = user::LOCAL_USER.into();
+    }
+    let report = user::merge(&mut personal, incoming);
+    let (added, updated, decisions) = portable_rules::merge_sources(&mut evidence, source);
+    if apply {
+        let base = state.data_dir.canonicalize().map_err(|_| storage())?;
+        for name in [user::USER_FILE, sources::SOURCES_FILE] {
+            aede_core::copy::validate_destination(&base, Path::new(name)).map_err(|_| storage())?;
+        }
+        confirm(state, access)?;
+        user::save(&personal, &user::user_path(&state.data_dir)).map_err(|_| storage())?;
+        sources::save(&evidence, &sources::sources_path(&state.data_dir)).map_err(|_| storage())?;
+    }
+    Ok(
+        value!({"added":report.added,"updated":report.updated,"kept":report.kept,"source_changes":added+updated+decisions,"scan_required":true}),
+    )
+}
+async fn import(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
+    let access = access(&state, &request)?;
+    personal::no_query(&request)?;
+    let input = upload(request).await?;
+    let reload = state.reload_gate.clone().lock_owned().await;
+    inspection::inspect(state, move |state| {
+        let _reload = reload;
+        let _guard = lock(state)?;
+        confirm(state, &access)?;
+        let current = backup::capture(&state.data_dir);
+        let revision = preview_revision(&current, &input, state, &access)?;
+        let document_revision = stamp(&input.document);
+        if input.apply && (input.revision.as_deref() != Some(&revision) || input.document_revision.as_deref() != Some(&document_revision)) { return Err(changed()); }
+        let parsed = parse(&input.document)?;
+        let (summary, reconnect_required) = match input.kind {
+            Kind::Backup => restore(state, &access, &input, &parsed, &current)?,
+            Kind::Sources => (import_sources(state, &access, &parsed, input.apply)?, false),
+            Kind::Rules => (import_rules(state, &access, &parsed, input.apply)?, false),
+            _ => return Err(refused("this format cannot be imported")),
+        };
+        if input.apply { state.parental.invalidate(); } else { confirm(state, &access)?; }
+        Ok(value!({"revision":revision,"document_revision":document_revision,"summary":summary,"applied":input.apply,"reconnect_required":reconnect_required}))
+    }).await
+}

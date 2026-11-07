@@ -98,6 +98,7 @@ mod exports;
 mod fetch_service_keys;
 mod inspection;
 mod jobs;
+mod library_tools;
 mod missing_cover_cache;
 pub use fetch_service_keys::FetchServiceKeys;
 mod booklets;

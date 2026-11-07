@@ -1,15 +1,16 @@
-# Valider les correspondances MusicBrainz
+# Valider les correspondances MusicBrainz et AcoustID
 
 Cette opération administrateur utilise les mêmes décisions persistantes que `aede review`. Elle concerne le catalogue commun et ne modifie ni les fichiers audio, ni leurs tags, ni les annotations personnelles. La capacité `source_review` annonce les routes lorsque l’administration est configurée. Les règles d’authentification HTTP/HTTPS et d’origine existantes s’appliquent ; utilisateurs ordinaires, auditeurs et invités n’ont pas accès à ces opérations.
 
 ## GET /api/admin/v1/source-review
 
-Consulte les propositions MusicBrainz stockées et rattachées au catalogue courant, sans requête externe. Paramètres : `offset`, `limit` (bornes habituelles du catalogue), `q` (recherche normalisée dans le nom local, 1024 octets maximum) et `all` (booléen, false par défaut). Les paramètres inconnus sont refusés. `all=true` inclut les décisions déjà acceptées/refusées. Les propositions orphelines et autres fournisseurs restent conservés mais ne figurent pas ici.
+Consulte les propositions MusicBrainz et AcoustID stockées et rattachées au catalogue courant, sans requête externe. Paramètres : `offset`, `limit` (bornes habituelles du catalogue), `q` (recherche normalisée dans le nom local, 1024 octets maximum) et `all` (booléen, false par défaut). Les paramètres inconnus sont refusés. `all=true` inclut les décisions déjà acceptées/refusées. Les propositions orphelines et les fournisseurs non pris en charge restent conservés mais ne figurent pas ici. La capacité `source_review_acoustid` annonce la prise en charge des propositions AcoustID.
 
 La réponse contient `items,total,offset,limit`. Chaque élément expose :
 
 - `id` : sélecteur complet, sans abréviation ; `revision` : empreinte opaque de concurrence, pas un secret.
 - `reference,name,kind` : identité locale ; `local_mbid` : identifiant local dans le même espace MusicBrainz que la proposition, si disponible (artiste, édition ou groupe de parutions, enregistrement, label). Il participe aussi à la révision, même pour une proposition approximative.
+- `provider` : `musicbrainz` ou `acoustid` ; pour AcoustID, le lien vise l’enregistrement MusicBrainz proposé.
 - `source_id,url` : proposition MusicBrainz et lien HTTPS officiel, ou null si le lien ne peut pas être construit de manière sûre.
 - `score` : score original de recherche, ou null ; `decision` : null, `accepted` ou `rejected`.
 - `details` : paires `[champ,valeur]` bornées, par exemple type, région, pays, dates et précision. Les faits externes restent distincts du nom local.
@@ -43,3 +44,5 @@ Les faits Wikipédia d’un artiste ou d’un label peuvent conserver `summary_l
 Une erreur réseau, une réponse malformée ou un résumé renvoyé dans une langue différente de celle de l’article demandé conserve la biographie précédente et permet une nouvelle tentative. Les rejets explicites restent applicables. Les biographies de labels privilégient le texte Wikipédia de confiance ; le profil Discogs reste conservé comme repli dans sa langue d’origine.
 
 La navigation et le changement de langue du client ne déclenchent aucune requête fournisseur. Le texte conservé reste visible avec sa langue réelle jusqu’à la fin d’un enrichissement explicite et de la synchronisation. La couche commune conserve une seule réponse Wikipédia courante par entité, et non un magasin de traductions simultanées par client.
+
+Pour une proposition AcoustID de piste, `local_mbid` indique l’identifiant d’enregistrement déjà lu dans la piste locale, comme pour MusicBrainz. S’il change, l’ancienne révision de décision est refusée. Cette comparaison ne transforme pas la proposition en tag et ne modifie pas sa confiance.

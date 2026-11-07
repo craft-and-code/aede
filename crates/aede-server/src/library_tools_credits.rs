@@ -1,0 +1,125 @@
+use super::*;
+use aede_core::{credit_edit, graph};
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    #[serde(rename = "ref")]
+    reference: String,
+    #[serde(default)]
+    offset: usize,
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Edit {
+    Add {
+        #[serde(rename = "reference")]
+        scope: String,
+        artist: String,
+        #[serde(default)]
+        artist_mbid: String,
+        role: String,
+        instrument: Option<String>,
+        revision: String,
+    },
+    Exclude {
+        id: String,
+        excluded: bool,
+        revision: String,
+    },
+}
+pub(super) fn routes() -> Router<ApiState> {
+    Router::new().route("/api/admin/v1/library-tools/credits", get(list).post(edit))
+}
+async fn list(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
+    let access = access(&state, &request)?;
+    let Query(selection) = Query::<Selection>::try_from_uri(request.uri())
+        .map_err(|_| refused("expected one credit scope"))?;
+    text(&selection.reference, MAX_REFERENCE_BYTES)?;
+    let target = EntityRef::parse_token(&selection.reference)
+        .filter(|r| {
+            matches!(
+                r.kind,
+                EntityKind::Recording | EntityKind::Work | EntityKind::Release
+            )
+        })
+        .ok_or_else(|| refused("invalid credit scope"))?;
+    personal::empty_body(&personal::body(request).await?)?;
+    inspection::inspect(state, move |state| {
+        let held = held(state, &access)?;
+        // Graph credit targets use EntityRef::of. Resolve the requested alias once,
+        // rather than resolving every graph endpoint against the whole catalogue.
+        let canonical = target.resolve(&held.catalog)
+            .and_then(|id| EntityRef::of(&held.catalog, target.kind, id))
+            .unwrap_or_else(|| target.clone());
+        let edges: Vec<_> = graph::edges(&held.catalog, &held.sources).into_iter()
+            .filter(|edge| edge.reference.kind.starts_with("credit:")
+                && (edge.reference.target == target || edge.reference.target == canonical))
+            .collect();
+        let items = edges.iter().skip(selection.offset).take(200).map(|edge| {
+            value!({"id":edge.reference.id(),"artist":edge.source_name,
+                "role":edge.reference.kind.trim_start_matches("credit:"),
+                "source":edge.reference.provenance,"excluded":edge.excluded,"trusted":edge.trusted,
+                "attributes":edge.attributes.iter().map(|a|a.name.clone()).collect::<Vec<_>>()})
+        }).collect::<Vec<_>>();
+        confirm(state, &access)?;
+        Ok(value!({"reference":selection.reference,"revision":revision(&held),"total":edges.len(),"offset":selection.offset,"size":200,"items":items}))
+    }).await
+}
+async fn edit(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
+    let access = access(&state, &request)?;
+    personal::no_query(&request)?;
+    let edit: Edit = personal::json_body(request).await?;
+    inspection::inspect(state, move |state| {
+        let mut held = held(state, &access)?;
+        let id = match edit {
+            Edit::Add {
+                scope,
+                artist,
+                artist_mbid,
+                role,
+                instrument,
+                revision,
+            } => {
+                checked_revision(&held, &revision)?;
+                text(&scope, MAX_REFERENCE_BYTES)?;
+                text(&artist, 512)?;
+                text(&role, 128)?;
+                if !artist_mbid.is_empty() && !aede_core::musicbrainz::valid_id(&artist_mbid) {
+                    return Err(refused("invalid artist MBID"));
+                }
+                if let Some(value) = &instrument {
+                    text(value, 512)?;
+                }
+                credit_edit::add(
+                    &held.catalog,
+                    &mut held.sources,
+                    &scope,
+                    &artist,
+                    &artist_mbid,
+                    &role,
+                    instrument.as_deref(),
+                )
+                .map_err(refused)?
+            }
+            Edit::Exclude {
+                id,
+                excluded,
+                revision,
+            } => {
+                checked_revision(&held, &revision)?;
+                if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(refused("use the full credit ID"));
+                }
+                credit_edit::exclude(&held.catalog, &mut held.sources, &id, excluded)
+                    .map_err(refused)?;
+                id
+            }
+        };
+        confirm(state, &access)?;
+        sources::save(&held.sources, &sources::sources_path(&state.data_dir))
+            .map_err(|_| storage())?;
+        state.parental.invalidate();
+        Ok(value!({"id":id,"saved":true}))
+    })
+    .await
+}
