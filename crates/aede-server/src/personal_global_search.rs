@@ -46,17 +46,30 @@ async fn search(
         }
         None
     };
+    use crate::catalog_commands::music_entities::search as music;
     use aede_core::search::CollectionScope;
     let collection_expressions: std::collections::BTreeMap<_, _> =
         if let Some(expression) = expression {
             [(kind.clone(), expression.to_owned())]
                 .into_iter()
                 .collect()
-        } else if matches!(kind.as_str(), "works" | "recordings" | "release_groups") {
+        } else if let Some(scope) = music::scope(&kind) {
+            aede_core::search::collection_expression(&input.q, scope)
+                .map(|expression| ("tracks".to_owned(), expression))
+                .into_iter()
+                .collect()
+        } else if kind == "collections" {
             Default::default()
         } else {
             [
-                ("all", CollectionScope::All),
+                (
+                    "all",
+                    if kind == "all" && input.music == Some(true) {
+                        CollectionScope::Music
+                    } else {
+                        CollectionScope::All
+                    },
+                ),
                 ("artists", CollectionScope::Artists),
                 ("albums", CollectionScope::Albums),
                 ("tracks", CollectionScope::Tracks),
@@ -68,7 +81,6 @@ async fn search(
             })
             .collect()
         };
-    use crate::catalog_commands::music_entities::search as music;
     if !["all", "artists", "albums", "tracks", "collections"].contains(&kind.as_str())
         && !music::KINDS.contains(&kind.as_str())
     {
@@ -107,7 +119,7 @@ async fn search(
         let mut groups = serde_json::Map::new();
         for category in music::KINDS {
             if kind == category || (kind == "all" && input.music == Some(true)) {
-                let rows = music::items(&catalog, &sources, category, &input.q);
+                let rows = music::items(&context, category, &input.q);
                 let total = rows.len();
                 groups.insert(
                     category.into(),

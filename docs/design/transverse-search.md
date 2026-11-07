@@ -16,6 +16,8 @@ Show a bounded All preview grouped as Artists, Albums, Tracks, Collections/playl
 
 The provider gateway may remain a client-native boundary for radio/podcasts already owned there. Catalogue semantics, music source identity and future streaming account/playback rules belong to Aède and must not be reimplemented in each App. No provider credentials, search tokens or private result bodies belong in exported diagnostics.
 
+Canonical work/recording/release-group matching and local track expansion share `aede-core::search::musical`. Individual musical searches return an opaque collection rule for their complete result set, not just the current page. Phémios offers the existing intelligent/frozen creation dialog beside Refresh in its search header. Each connected origin retains its own account-bound action and rule; a collection never silently mixes private accounts. Radio, podcast and M3U provider searches do not acquire a catalogue-rule conversion through this change.
+
 ## Acceptance
 
 Core and real-HTTP regressions cover literal punctuation, aliases, graph fields, private annotation/collection isolation, authentication, pagination and malformed requests. Client tests cover per-origin offsets, source identities, partial progress, retired scopes, bounded routes and private cache replacement. Storybook exercises the actual global header and grouped renderer, duplicate titles across sources and exact Play callbacks. Provider live availability, installed native wiring and physical sound remain separate from source/fixture checks; no App rebuild is implied.

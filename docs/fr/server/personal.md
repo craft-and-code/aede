@@ -273,7 +273,9 @@ Les classements `home_statistics_v2` acceptent tous 5, 10, 25, 50 et 100 résult
 
 ## Recherche globale et collections
 
-`GET /api/me/v1/global-search` propose la recherche texte et accepte une règle Aède explicite sous la forme `q=browse-v1:{…}` ou `q=aede:<expression>` avec `kind=albums|tracks`. La capacité `global_search_browse_v1` signale cette extension. Une recherche texte renvoie les règles pour Tout, Albums, Artistes ou Pistes. Tout combine les titres correspondants et les albums complets associés, sans doublonner les pistes. La règle reste liée au compte de la bibliothèque sélectionnée.
+`GET /api/me/v1/global-search` propose la recherche texte et accepte une règle Aède explicite sous la forme `q=browse-v1:{…}` ou `q=aede:<expression>` avec `kind=albums|tracks`. La capacité `global_search_browse_v1` signale cette extension. Une recherche texte renvoie les règles pour Tout, Albums, Artistes ou Pistes. Tout combine les titres correspondants et les albums complets associés, sans doublonner les pistes. La règle reste liée au compte de la bibliothèque sélectionnée. Avec `music=true`, la règle Tout conserve également les résultats reconnus uniquement par une identité d’œuvre, d’enregistrement ou de groupe d’éditions (`result=music`). Les recherches de noms de collections ne proposent pas de règle musicale sans rapport avec leur contenu.
+
+Les recherches individuelles d’œuvres, d’enregistrements et de groupes d’éditions renvoient aussi une règle opaque dans `collection_expressions.tracks`. Le moteur partagé développe les pistes locales liées aux identités trouvées, sur tous les résultats et indépendamment de la pagination. Les œuvres incluent leurs liens et mouvements explicitement fiables, les enregistrements leurs occurrences et les groupes leurs éditions locales. Les pochettes réutilisent une édition visible déjà liée ; aucune image ni donnée externe n’est téléchargée par la recherche. Voir le [modèle de recherche partagé](../../design/transverse-search.md).
 
 ## Notes et étiquettes des relations
 

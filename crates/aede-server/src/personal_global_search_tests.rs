@@ -1,5 +1,6 @@
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{encoded, start_server, test_runtime};
+use crate::{EntityKind, EntityRef};
 #[test]
 fn global_search_is_literal_owner_scoped_paged_and_read_only() {
     let runtime = test_runtime();
@@ -28,6 +29,12 @@ fn global_search_is_literal_owner_scoped_paged_and_read_only() {
     let result = &musical["groups"]["recordings"]["items"][0];
     let reference = result["reference"].as_str().unwrap();
     assert!(reference.starts_with("recording:"));
+    assert_eq!(
+        result["release"],
+        EntityRef::of(&catalog, EntityKind::Release, 0)
+            .unwrap()
+            .to_token()
+    );
     for group in ["works", "recordings", "release_groups"] {
         assert!(musical["groups"][group].is_object());
     }
@@ -146,5 +153,131 @@ fn browse_search_accepts_a_saved_rule_and_returns_literal_collection_choices() {
         assert_eq!(status, 200, "{projected}");
         assert_eq!(projected["groups"]["tracks"]["total"], evaluated.len());
     }
+    server.abort();
+}
+
+#[test]
+fn musical_search_collections_include_linked_tracks_beyond_the_displayed_page() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    for (kind, query) in [
+        ("works", catalog.works[0].title.as_str()),
+        ("recordings", catalog.recordings[0].title.as_str()),
+        ("release_groups", catalog.release_groups[0].title.as_str()),
+    ] {
+        let (status, page, _) = http(
+            address,
+            "GET",
+            &format!(
+                "/api/me/v1/global-search?q={}&kind={kind}&offset=1&limit=1",
+                encoded(query)
+            ),
+            Some(&alice),
+            "",
+        );
+        assert_eq!(status, 200, "{page}");
+        let expression = page["collection_expressions"]["tracks"]
+            .as_str()
+            .expect(kind);
+        let rule = aede_core::query::parse(expression).unwrap();
+        let data = aede_core::user::UserData::default();
+        let tracks = aede_core::query::run(
+            &rule,
+            &aede_core::query::Context::new(&catalog, &data, "alice"),
+        );
+        assert!(!tracks.is_empty(), "{kind}");
+        assert!(page["groups"][kind]["items"].as_array().unwrap().is_empty());
+        aede_core::collections::validate_smart_rule(expression).unwrap();
+    }
+    server.abort();
+}
+
+#[test]
+fn all_music_collection_keeps_canonical_only_hits_without_changing_legacy_all() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    for (kind, entity) in [
+        ("recordings", EntityKind::Recording),
+        ("release_groups", EntityKind::ReleaseGroup),
+    ] {
+        let query = EntityRef::of(&catalog, entity, 0).unwrap().key;
+        for extended in [false, true] {
+            let (status, reply, _) = http(
+                address,
+                "GET",
+                &format!(
+                    "/api/me/v1/global-search?q={}&music={extended}",
+                    encoded(&query)
+                ),
+                Some(&alice),
+                "",
+            );
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["groups"]["tracks"]["total"], 0);
+            if extended {
+                assert_eq!(reply["groups"][kind]["total"], 1);
+            }
+            let expression = reply["collection_expressions"]["all"].as_str().unwrap();
+            let data = aede_core::user::UserData::default();
+            let tracks = aede_core::query::run(
+                &aede_core::query::parse(expression).unwrap(),
+                &aede_core::query::Context::new(&catalog, &data, "alice"),
+            );
+            assert_eq!(!tracks.is_empty(), extended, "{kind}: {expression}");
+            let body = serde_json::json!({"expression":expression, "create_only":true}).to_string();
+            assert_eq!(
+                http(
+                    address,
+                    "PUT",
+                    &format!("/api/me/v1/collection?name={kind}-{extended}"),
+                    Some(&alice),
+                    &body
+                )
+                .0,
+                200
+            );
+        }
+    }
+    server.abort();
+}
+
+#[test]
+fn collection_name_results_do_not_offer_unrelated_literal_music_rules() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    assert_eq!(
+        http(
+            address,
+            "PUT",
+            "/api/me/v1/collection?name=Private%20selection",
+            Some(&alice),
+            r#"{"expression":"title:example"}"#
+        )
+        .0,
+        200
+    );
+    let (status, reply, _) = http(
+        address,
+        "GET",
+        "/api/me/v1/global-search?q=Private&kind=collections",
+        Some(&alice),
+        "",
+    );
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["groups"]["collections"]["total"], 1);
+    assert!(
+        reply["collection_expressions"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
     server.abort();
 }
