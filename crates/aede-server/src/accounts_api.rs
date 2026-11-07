@@ -4,12 +4,15 @@ use aede_core::accounts::{self, Account, Accounts, Role};
 use axum::extract::{Path as PathParameter, rejection::PathRejection};
 
 use super::*;
+#[path = "account_keys.rs"]
+mod keys;
 #[path = "parental_accounts.rs"]
 mod parental;
 
 pub(super) fn routes() -> Router<ApiState> {
     remote_routes()
         .merge(parental::routes())
+        .merge(keys::routes())
         .route(
             "/api/admin/v1/accounts",
             get(list_accounts).post(create_account),

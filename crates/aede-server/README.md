@@ -34,6 +34,8 @@ Account routes are additive and use the same error envelope as the catalog. The 
 | `/api/admin/v1/accounts` | GET account metadata; POST create; administrator required |
 | `/api/admin/v1/accounts/{username}` | GET metadata; PATCH name/role/status/password; administrator required |
 | `/api/admin/v1/accounts/{username}/sessions` | DELETE all sessions; administrator required |
+| `/api/admin/v1/accounts/{username}/subsonic` | GET key metadata; POST issues an application key; administrator required |
+| `/api/admin/v1/accounts/{username}/subsonic/{id}` | DELETE a single application key; administrator required |
 | `/api/admin/v1/accounts/{username}/parental` | GET/PUT local administrator-owned policy; expected owner/revision required |
 | `/api/me/v1/parental` | GET current-owner rules, calendar and listening budgets |
 | `/api/me/v1/parental/lease` | POST owner-bound external radio/podcast reserve/renew/release |
