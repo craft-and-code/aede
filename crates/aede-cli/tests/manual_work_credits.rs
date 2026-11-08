@@ -185,7 +185,7 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
             "--add",
             &scope,
             "--artist=Manual Writer",
-            "--artist-id=writer-id",
+            "--artist-id=90000000-0000-4000-8000-000000000001",
             "--role=composer",
         ],
         true,
@@ -197,7 +197,10 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
         "First Song",
         "Sourced Work Song",
     ];
-    assert_eq!(library.titles("composer:writer-id"), expected);
+    assert_eq!(
+        library.titles("composer:90000000-0000-4000-8000-000000000001"),
+        expected
+    );
     assert_eq!(library.titles(&format!("work:{WORK}")), expected);
 
     for args in [vec!["recording", "recording-two"], vec!["album", "Album B"]] {
@@ -210,7 +213,9 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
         .as_arr()
         .unwrap()
         .iter()
-        .find(|row| row.field_str("artist_mbid").as_deref() == Some("writer-id"))
+        .find(|row| {
+            row.field_str("artist_mbid").as_deref() == Some("90000000-0000-4000-8000-000000000001")
+        })
         .unwrap();
     assert_eq!(credit.field_str("scope").as_deref(), Some("work"));
     assert_eq!(
@@ -220,11 +225,19 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
     );
     assert!(
         library
-            .text(&["artist", "writer-id"], false)
+            .text(&["artist", "90000000-0000-4000-8000-000000000001"], false)
             .contains("3 credited local recordings")
     );
-    let selected =
-        json::parse(&library.text(&["artist", "writer-id", "--json", "--all"], false)).unwrap();
+    let selected = json::parse(&library.text(
+        &[
+            "artist",
+            "90000000-0000-4000-8000-000000000001",
+            "--json",
+            "--all",
+        ],
+        false,
+    ))
+    .unwrap();
     assert_eq!(selected.as_arr().unwrap().len(), 4);
 
     // Recording and edition corrections retain their narrower scopes.
@@ -234,7 +247,7 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
             "--add",
             "recording:recording-one",
             "--artist=Manual Producer",
-            "--artist-id=producer-id",
+            "--artist-id=90000000-0000-4000-8000-000000000002",
             "--role=producer",
         ],
         true,
@@ -245,16 +258,19 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
             "--add",
             "release:edition-1",
             "--artist=Manual Engineer",
-            "--artist-id=engineer-id",
+            "--artist-id=90000000-0000-4000-8000-000000000003",
             "--role=engineer",
         ],
         true,
     );
     assert_eq!(
-        library.titles("producer:producer-id"),
+        library.titles("producer:90000000-0000-4000-8000-000000000002"),
         ["First Song", "First Song"]
     );
-    assert_eq!(library.titles("engineer:engineer-id"), ["Second Song"]);
+    assert_eq!(
+        library.titles("engineer:90000000-0000-4000-8000-000000000003"),
+        ["Second Song"]
+    );
     let before_duplicate = library.snapshot();
     assert!(
         !library
@@ -264,7 +280,7 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
                     "--add",
                     &scope,
                     "--artist=Manual Writer",
-                    "--artist-id=writer-id",
+                    "--artist-id=90000000-0000-4000-8000-000000000001",
                     "--role=composer"
                 ],
                 true
@@ -312,13 +328,28 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
         .unwrap()
         .id;
     library.text(&["review", "--accept", &pending], true);
-    assert_eq!(library.titles("composer:writer-id").len(), 5);
+    assert_eq!(
+        library
+            .titles("composer:90000000-0000-4000-8000-000000000001")
+            .len(),
+        5
+    );
     library.text(&["review", "--reject", &pending], true);
-    assert_eq!(library.titles("composer:writer-id"), expected);
+    assert_eq!(
+        library.titles("composer:90000000-0000-4000-8000-000000000001"),
+        expected
+    );
     library.text(&["credit", "--exclude", &credit_id], true);
     assert!(
         !library
-            .run(&["query", "composer:writer-id", "--json"], false)
+            .run(
+                &[
+                    "query",
+                    "composer:90000000-0000-4000-8000-000000000001",
+                    "--json"
+                ],
+                false
+            )
             .status
             .success()
     );
@@ -345,7 +376,10 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
         false,
     );
     library.text(&["credit", "--undo", &credit_id], true);
-    assert_eq!(library.titles("composer:writer-id"), expected);
+    assert_eq!(
+        library.titles("composer:90000000-0000-4000-8000-000000000001"),
+        expected
+    );
     for (command, path) in [
         ("sources", sources_path.as_path()),
         ("rules", rules_path.as_path()),
@@ -353,12 +387,22 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
         library.text(&[command, "--import", path.to_str().unwrap()], true);
         assert!(
             !library
-                .run(&["query", "composer:writer-id", "--json"], false)
+                .run(
+                    &[
+                        "query",
+                        "composer:90000000-0000-4000-8000-000000000001",
+                        "--json"
+                    ],
+                    false
+                )
                 .status
                 .success()
         );
         library.text(&["credit", "--undo", &credit_id], true);
-        assert_eq!(library.titles("composer:writer-id"), expected);
+        assert_eq!(
+            library.titles("composer:90000000-0000-4000-8000-000000000001"),
+            expected
+        );
     }
     let final_graph = json::parse(&library.text(&["export", "--graph"], false)).unwrap();
     let final_edge = final_graph
@@ -878,7 +922,7 @@ fn an_attached_manual_credit_cannot_be_duplicated_after_its_representative_chang
             "--add",
             &scope,
             "--artist=A Writer",
-            "--artist-id=writer-id",
+            "--artist-id=90000000-0000-4000-8000-000000000001",
             "--role=composer",
         ];
         let notice = library.text(&add, true);
@@ -890,7 +934,13 @@ fn an_attached_manual_credit_cannot_be_duplicated_after_its_representative_chang
             original_sources,
             "a new representative does not move the retained observation"
         );
-        assert_eq!(library.titles("composer:writer-id").len(), 2, "{kind}");
+        assert_eq!(
+            library
+                .titles("composer:90000000-0000-4000-8000-000000000001")
+                .len(),
+            2,
+            "{kind}"
+        );
         let before = library.snapshot();
         let duplicate = library.run(&add, true);
         assert!(
@@ -921,12 +971,17 @@ fn an_attached_manual_credit_cannot_be_duplicated_after_its_representative_chang
         assert_eq!(excluded_credit.field_optional_bool("excluded"), Some(true));
         assert_eq!(excluded_credit.field_optional_bool("trusted"), Some(false));
         library.text(&["credit", "--undo", id], true);
-        assert_eq!(library.titles("composer:writer-id").len(), 2);
+        assert_eq!(
+            library
+                .titles("composer:90000000-0000-4000-8000-000000000001")
+                .len(),
+            2
+        );
 
         for extra in [
             "--role=producer",
             "--instrument=piano",
-            "--artist-id=another-writer",
+            "--artist-id=90000000-0000-4000-8000-000000000006",
         ] {
             let mut different = add.to_vec();
             if extra.starts_with("--role=") {
@@ -953,7 +1008,12 @@ fn an_attached_manual_credit_cannot_be_duplicated_after_its_representative_chang
         // An unresolved old host remains waiting evidence. It cannot block
         // an explicit correction on a performance that is still available.
         store::save(&catalog(&["A"]), &store::catalog_path(&library.data())).unwrap();
-        assert_eq!(library.titles("composer:writer-id").len(), 1);
+        assert_eq!(
+            library
+                .titles("composer:90000000-0000-4000-8000-000000000001")
+                .len(),
+            1
+        );
         library.text(&add, true);
         let held = sources::load_all(&sources::sources_path(&library.data()))
             .unwrap()
@@ -1039,7 +1099,7 @@ fn adding_an_edition_credit_cannot_retarget_retained_credits_to_another_edition(
                     "--add",
                     &scope,
                     "--artist=A Contributor",
-                    "--artist-id=contributor-id",
+                    "--artist-id=90000000-0000-4000-8000-000000000004",
                     &format!("--role={role}"),
                 ],
                 true,
@@ -1047,7 +1107,10 @@ fn adding_an_edition_credit_cannot_retarget_retained_credits_to_another_edition(
         };
         let first = add("producer");
         assert!(first.status.success(), "{first:?}");
-        assert_eq!(library.titles("producer:contributor-id"), ["A Song"]);
+        assert_eq!(
+            library.titles("producer:90000000-0000-4000-8000-000000000004"),
+            ["A Song"]
+        );
         let retained = std::fs::read(sources::sources_path(&library.data())).unwrap();
         store::save(&catalog(current), &store::catalog_path(&library.data())).unwrap();
         assert_eq!(
@@ -1068,8 +1131,14 @@ fn adding_an_edition_credit_cannot_retarget_retained_credits_to_another_edition(
             "{original:?} -> {current:?}: {second:?}"
         );
         if allowed {
-            assert_eq!(library.titles("producer:contributor-id"), ["A Song"]);
-            assert_eq!(library.titles("engineer:contributor-id"), ["A Song"]);
+            assert_eq!(
+                library.titles("producer:90000000-0000-4000-8000-000000000004"),
+                ["A Song"]
+            );
+            assert_eq!(
+                library.titles("engineer:90000000-0000-4000-8000-000000000004"),
+                ["A Song"]
+            );
         } else {
             assert_eq!(
                 library.snapshot(),
@@ -1271,7 +1340,7 @@ fn an_attached_manual_credit_cannot_be_duplicated_when_a_recording_gains_an_iden
                 (
                     identified_scope.as_str(),
                     "composer",
-                    Some("another-writer"),
+                    Some("90000000-0000-4000-8000-000000000006"),
                     None,
                 ),
                 (
@@ -1389,7 +1458,10 @@ fn manual_recording_credits_keep_their_known_performance_when_file_identity_chan
                     ("albumartist", "Local Player"),
                     ("album", "One Album"),
                     ("title", "One Song"),
-                    ("musicbrainz_artistid", "player-id"),
+                    (
+                        "musicbrainz_artistid",
+                        "90000000-0000-4000-8000-000000000005",
+                    ),
                     ("musicbrainz_workid", WORK),
                     ("work", "One Work"),
                 ] {
@@ -1437,7 +1509,7 @@ fn manual_recording_credits_keep_their_known_performance_when_file_identity_chan
                     "--add",
                     &format!("work:{WORK}"),
                     "--artist=Work Writer",
-                    "--artist-id=writer-id",
+                    "--artist-id=90000000-0000-4000-8000-000000000001",
                     "--role=composer",
                 ],
                 true,
@@ -1448,7 +1520,7 @@ fn manual_recording_credits_keep_their_known_performance_when_file_identity_chan
                     "--add",
                     &scope(&initial),
                     "--artist=Local Player",
-                    "--artist-id=player-id",
+                    "--artist-id=90000000-0000-4000-8000-000000000005",
                     "--role=producer",
                 ],
                 true,
@@ -1469,7 +1541,10 @@ fn manual_recording_credits_keep_their_known_performance_when_file_identity_chan
                 sources::save(&held, &path).unwrap();
             }
             assert_eq!(library.titles("producer:Local Player"), ["One Song"]);
-            assert_eq!(library.titles("composer:writer-id"), ["One Song"]);
+            assert_eq!(
+                library.titles("composer:90000000-0000-4000-8000-000000000001"),
+                ["One Song"]
+            );
             let retained = std::fs::read(sources::sources_path(&library.data())).unwrap();
             let changed = catalog(current);
             store::save(&changed, &store::catalog_path(&library.data())).unwrap();
@@ -1493,7 +1568,10 @@ fn manual_recording_credits_keep_their_known_performance_when_file_identity_chan
                 library.titles("producer:Local Player"),
                 if allowed { vec!["One Song"] } else { vec![] }
             );
-            assert_eq!(library.titles("composer:writer-id"), ["One Song"]);
+            assert_eq!(
+                library.titles("composer:90000000-0000-4000-8000-000000000001"),
+                ["One Song"]
+            );
             assert_eq!(
                 std::fs::read(sources::sources_path(&library.data())).unwrap(),
                 retained,
@@ -1518,7 +1596,7 @@ fn manual_recording_credits_keep_their_known_performance_when_file_identity_chan
                     "--add",
                     &scope(&changed),
                     "--artist=Local Player",
-                    "--artist-id=player-id",
+                    "--artist-id=90000000-0000-4000-8000-000000000005",
                     "--role=engineer",
                 ],
                 true,

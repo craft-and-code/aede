@@ -2004,7 +2004,7 @@ fn manual_credit_can_be_added_excluded_restored_and_exported() {
         "--add",
         &scope,
         "--artist=Test Producer",
-        "--artist-id=test-producer-id",
+        "--artist-id=11111111-1111-4111-8111-111111111111",
         "--role=producer",
         "--instrument=studio",
     ]);
@@ -2035,7 +2035,7 @@ fn manual_credit_can_be_added_excluded_restored_and_exported() {
     assert!(ok, "rules export: {err}");
     let exported = std::fs::read_to_string(&rules).unwrap();
     assert!(exported.contains("credit_exclusions"));
-    assert!(exported.contains("test-producer-id"));
+    assert!(exported.contains("11111111-1111-4111-8111-111111111111"));
     let (out, err, ok) = sandbox.run(&["credit", &format!("--undo={id}")]);
     assert!(ok, "undo: {out}\n{err}");
     let (out, err, ok) = sandbox.run(&["rules", &format!("--import={}", rules.display())]);
@@ -2124,7 +2124,7 @@ fn edition_credit_is_visible_on_album_and_artist_without_becoming_a_recording_cr
         "--add",
         &scope,
         "--artist=Edition Engineer",
-        "--artist-id=edition-engineer-id",
+        "--artist-id=22222222-2222-4222-8222-222222222222",
         "--role=engineer",
     ]);
     assert!(ok, "credit: {out}\n{err}");
@@ -2132,7 +2132,7 @@ fn edition_credit_is_visible_on_album_and_artist_without_becoming_a_recording_cr
     assert!(ok, "album: {err}");
     assert!(out.contains("Edition credits from sources"), "album: {out}");
     assert!(out.contains("Edition Engineer"), "album: {out}");
-    let (out, err, ok) = sandbox.run(&["artist", "edition-engineer-id"]);
+    let (out, err, ok) = sandbox.run(&["artist", "22222222-2222-4222-8222-222222222222"]);
     assert!(ok, "artist: {err}");
     assert!(
         out.contains(&release.title),

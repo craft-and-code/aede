@@ -26,6 +26,10 @@ enum Edit {
         excluded: bool,
         revision: String,
     },
+    Remove {
+        id: String,
+        revision: String,
+    },
 }
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/admin/v1/library-tools/credits", get(list).post(edit))
@@ -59,6 +63,7 @@ async fn list(State(state): State<ApiState>, request: Request) -> Result<Json<Va
             value!({"id":edge.reference.id(),"artist":edge.source_name,
                 "role":edge.reference.kind.trim_start_matches("credit:"),
                 "source":edge.reference.provenance,"excluded":edge.excluded,"trusted":edge.trusted,
+                "removable":credit_edit::removable(&edge.reference),
                 "attributes":edge.attributes.iter().map(|a|a.name.clone()).collect::<Vec<_>>()})
         }).collect::<Vec<_>>();
         confirm(state, &access)?;
@@ -84,9 +89,13 @@ async fn edit(State(state): State<ApiState>, request: Request) -> Result<Json<Va
                 text(&scope, MAX_REFERENCE_BYTES)?;
                 text(&artist, 512)?;
                 text(&role, 128)?;
-                if !artist_mbid.is_empty() && !aede_core::musicbrainz::valid_id(&artist_mbid) {
-                    return Err(refused("invalid artist MBID"));
-                }
+                let artist_mbid = credit_edit::artist_mbid(&artist_mbid).map_err(|_| {
+                    error(
+                        StatusCode::BAD_REQUEST,
+                        "credit_artist_mbid_invalid",
+                        "expected an artist UUID or MusicBrainz artist page URL",
+                    )
+                })?;
                 if let Some(value) = &instrument {
                     text(value, 512)?;
                 }
@@ -112,6 +121,14 @@ async fn edit(State(state): State<ApiState>, request: Request) -> Result<Json<Va
                 }
                 credit_edit::exclude(&held.catalog, &mut held.sources, &id, excluded)
                     .map_err(refused)?;
+                id
+            }
+            Edit::Remove { id, revision } => {
+                checked_revision(&held, &revision)?;
+                if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(refused("use the full credit ID"));
+                }
+                credit_edit::remove(&held.catalog, &mut held.sources, &id).map_err(refused)?;
                 id
             }
         };

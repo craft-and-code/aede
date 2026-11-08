@@ -133,7 +133,7 @@ fn work_pages_preserve_accepted_match_scores_and_each_sources_provenance() {
             "--add",
             &format!("work:{WORK}"),
             "--artist=Manual Composer",
-            "--artist-id=manual-composer-id",
+            "--artist-id=90000000-0000-4000-8000-000000000007",
             "--role=composer",
         ]);
         let mixed = read(&["work", WORK], true);

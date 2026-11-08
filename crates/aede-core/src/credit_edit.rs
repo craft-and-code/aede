@@ -1,4 +1,4 @@
-//! Shared reversible sourced-credit corrections; source audio and local tag truth remain untouched.
+//! Shared sourced-credit corrections; source audio and local tag truth remain untouched.
 
 use crate::graph::{self, RelationRef};
 use crate::model::{Catalog, EntityKind, Id};
@@ -9,6 +9,21 @@ use crate::user::EntityRef;
 use crate::{clock, text};
 
 const MANUAL: &str = "manual";
+
+/// Accept an optional UUID or MusicBrainz artist page, without making an online identity claim.
+pub fn artist_mbid(input: &str) -> Result<String, String> {
+    let input = input.trim();
+    let id = input
+        .strip_prefix("https://musicbrainz.org/artist/")
+        .or_else(|| input.strip_prefix("http://musicbrainz.org/artist/"))
+        .map(|id| id.trim_end_matches('/'))
+        .unwrap_or(input);
+    if input.is_empty() || crate::musicbrainz::valid_id(id) {
+        Ok(id.to_ascii_lowercase())
+    } else {
+        Err("expected an artist MusicBrainz UUID or artist page URL".into())
+    }
+}
 
 enum Scope {
     Recording(Id),
@@ -31,7 +46,7 @@ pub fn add(
     instrument: Option<&str>,
 ) -> Result<String, String> {
     let artist_name = artist_name.trim();
-    let artist_mbid = artist_mbid.trim();
+    let artist_mbid = self::artist_mbid(artist_mbid)?;
     let role = role.trim().to_ascii_lowercase().replace([' ', '-'], "_");
     let instrument = instrument.map(str::trim).filter(|value| !value.is_empty());
     if artist_name.is_empty() {
@@ -207,6 +222,85 @@ pub fn exclude(
     } else if !held.restore_credit_in(catalog, &edge.reference) {
         return Err("this credit has no exclusion to undo".into());
     }
+    Ok(())
+}
+
+/// Only the owner's manual assertions may be erased; provider evidence stays reversible.
+pub fn removable(reference: &RelationRef) -> bool {
+    reference.kind.starts_with("credit:") && reference.provenance == MANUAL
+}
+
+/// Erase one exact manual relationship, including its exclusion, without touching other scopes.
+pub fn remove(
+    catalog: &Catalog,
+    held: &mut sources::Sources,
+    selector: &str,
+) -> Result<(), String> {
+    let edge = graph::select(&graph::edges(catalog, held), selector)?;
+    if !removable(&edge.reference) {
+        return Err("only a manual credit can be permanently removed".into());
+    }
+    for record in held.records.iter_mut().filter(|r| r.source == MANUAL) {
+        let candidate = |credit: &CreditLink| {
+            credit.relation_id == edge.reference.source_id
+                && Some(credit.role.as_str()) == edge.reference.kind.strip_prefix("credit:")
+        };
+        let contains_candidate = match &record.facts {
+            Facts::Track(facts) => facts
+                .credits
+                .iter()
+                .chain(facts.works.iter().flat_map(|work| &work.credits))
+                .any(candidate),
+            Facts::Release(facts) => facts.credits.iter().any(candidate),
+            _ => false,
+        };
+        if !contains_candidate {
+            continue;
+        }
+        // Project through the same scope/identity policy as graph reads. A raw relation ID
+        // alone is insufficient: imported observations can reuse it in another scope.
+        let observation = sources::Sources {
+            records: vec![record.clone()],
+            ..Default::default()
+        };
+        let matches = |reference: Option<RelationRef>| {
+            reference.is_some_and(|r| graph::same_credit_relation(catalog, &edge.reference, &r))
+        };
+        let recording = observation
+            .credit_links(catalog)
+            .into_iter()
+            .filter(|link| matches(graph::credit_reference(catalog, link)))
+            .collect::<Vec<_>>();
+        let editions = observation
+            .edition_credit_links(catalog)
+            .into_iter()
+            .filter(|link| matches(graph::edition_credit_reference(catalog, link)))
+            .collect::<Vec<_>>();
+        match &mut record.facts {
+            Facts::Track(facts) => {
+                facts.credits.retain(|credit| {
+                    !recording
+                        .iter()
+                        .any(|link| link.work.is_none() && link.credit == *credit)
+                });
+                for work in &mut facts.works {
+                    work.credits.retain(|credit| {
+                        !recording.iter().any(|link| {
+                            link.work
+                                .as_ref()
+                                .is_some_and(|scope| scope.mbid == work.mbid)
+                                && link.credit == *credit
+                        })
+                    });
+                }
+            }
+            Facts::Release(facts) => facts
+                .credits
+                .retain(|credit| !editions.iter().any(|link| link.credit == *credit)),
+            _ => {}
+        }
+    }
+    held.restore_credit_in(catalog, &edge.reference);
     Ok(())
 }
 

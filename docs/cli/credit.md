@@ -4,6 +4,8 @@ credit stores an explicit attributed manual credit or excludes/restores one exac
 
 Choose exactly one action. --add takes one positional scope recording:ID, work:ID or release:ID and requires --artist and --role. A work must be linked to a local recording; an edition must exist locally. --artist-id and --instrument qualify the statement. The same exact manual credit cannot be added twice. Recording/work duplicate checks follow the currently attached musical scope across file placements, so adding an earlier representative does not allow another copy. Excluded credits remain present and are restored with `--undo`; editions retain their exact local scope.
 
+`--artist-id` accepts an artist UUID or an `https://musicbrainz.org/artist/UUID` page URL. Surrounding whitespace and a trailing URL slash are accepted; the stored UUID is lowercase. Invalid shapes and URLs of other entity types are refused. This is offline syntax validation, not a check of the person's identity or the identifier's existence. Omit the option for an unidentified person.
+
 Adding a recording MBID later does not allow a second copy of a CLI credit originally targeted through a still-present local file. Its original relationship ID and exclusion remain intact. This check follows only current placement aliases; it does not infer older MBIDs or collapse arbitrary imported manual relationship IDs.
 
 A `work:ID` credit concerns the composition and reaches all local recordings linked to that exact work MBID by tags or trusted evidence. It remains one attributed claim, with its original host and reversible exclusion; equal titles under different IDs do not extend its scope. A `recording:ID` or `release:ID` credit stays limited to that performance or edition.
