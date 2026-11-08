@@ -138,6 +138,7 @@ pub fn restore(args: &Args) -> Res {
         sources::sources_path(&data),
         accounts::accounts_path(&data),
         parental::path(&data),
+        aede_core::integrity_store::path(&data),
     ];
     preflight_restore(&held, &path, &data, &into)?;
     let mut writing = 0usize;
@@ -192,7 +193,7 @@ fn preflight_restore(
     held: &Backup,
     archive: &std::path::Path,
     data: &std::path::Path,
-    into: &[std::path::PathBuf; 6],
+    into: &[std::path::PathBuf; 7],
 ) -> Res {
     let data = data.canonicalize()?;
     let archive = archive.canonicalize()?;
@@ -203,6 +204,7 @@ fn preflight_restore(
         held.sources.held().is_some(),
         held.accounts.held().is_some(),
         held.parental.held().is_some(),
+        held.integrity.held().is_some(),
     ];
     if held.accounts.held().is_some() {
         accounts::check_private_file(&accounts::accounts_path(&data))?;
@@ -307,15 +309,15 @@ impl Doing {
     }
 }
 
-/// The six stores of a backup, named and described, in a fixed order.
+/// The seven stores of a backup, named and described, in a fixed order.
 ///
 /// **One function for both commands.** `backup` and `restore` talk about the
-/// same six things, and two lists of wording would have drifted the first
+/// same seven things, and two lists of wording would have drifted the first
 /// time a field was added to one of them — the same reason the role vocabulary
 /// is one table read in both directions. Only the words for "there is none"
 /// differ, because they mean different things on the way out and on the way in,
 /// so that one is passed in.
-fn summarise(held: &Backup, nothing: &str) -> [(&'static str, Doing); 6] {
+fn summarise(held: &Backup, nothing: &str) -> [(&'static str, Doing); 7] {
     [
         ("catalog", state(&held.catalog, catalog_of, nothing)),
         (
@@ -340,6 +342,21 @@ fn summarise(held: &Backup, nothing: &str) -> [(&'static str, Doing); 6] {
             state(
                 &held.parental,
                 |_| "policies and listening usage".into(),
+                nothing,
+            ),
+        ),
+        (
+            "integrity references",
+            state(
+                &held.integrity,
+                |value| match aede_core::integrity_store::from_json(value) {
+                    Ok(store) => format!(
+                        "{} tracked files, {} rip reference sets",
+                        store.files.len(),
+                        store.rip_references.len()
+                    ),
+                    Err(_) => "unreadable references".into(),
+                },
                 nothing,
             ),
         ),

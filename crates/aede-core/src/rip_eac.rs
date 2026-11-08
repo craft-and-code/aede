@@ -12,7 +12,6 @@ use std::{
     hash::{Hash, Hasher},
     io::Read,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
 
 /// Captured catalogue scope, including excluded-from-playback tracks.
@@ -35,8 +34,80 @@ pub struct Entry {
     pub log: eac::Log,
     /// Explicit current-file observations, absent before verification.
     pub checks: Vec<eac::FileCheck>,
+    /// Whole-CD coverage derived from exact original TOC, never rounded catalogue durations.
+    #[serde(default)]
+    pub coverage: Vec<Coverage>,
     /// Recognized but unreadable/unsupported original journal; never a clean extraction.
     pub error: Option<String>,
+}
+/// Independent current-file coverage for one original disc/session.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Coverage {
+    /// Session index.
+    pub session: usize,
+    /// Number of original TOC tracks, not just extracted tracks.
+    pub tracks: usize,
+    /// Matched, fully compared original PCM files.
+    pub compared: usize,
+    /// matched, different, partial, unsupported or unchecked.
+    pub status: String,
+    /// Original track numbers without a current comparable file.
+    pub missing: Vec<u32>,
+}
+fn coverage(log: &eac::Log, checks: &[eac::FileCheck]) -> Vec<Coverage> {
+    log.sessions
+        .iter()
+        .enumerate()
+        .map(|(session, s)| {
+            let valid = !s.range
+                && !s.toc.is_empty()
+                && s.toc.len() <= 99
+                && s.toc
+                    .iter()
+                    .enumerate()
+                    .all(|(i, t)| t.number as usize == i + 1 && t.frames().is_some())
+                && s.toc
+                    .windows(2)
+                    .all(|pair| pair[0].end_sector.checked_add(1) == Some(pair[1].start_sector));
+            let rows: Vec<_> = checks.iter().filter(|c| c.session == session).collect();
+            let compared = rows
+                .iter()
+                .filter(|c| matches!(c.audio_crc, eac::Status::Match | eac::Status::Mismatch))
+                .count();
+            let missing = s
+                .toc
+                .iter()
+                .filter(|t| {
+                    !rows.iter().any(|c| {
+                        c.track == t.number
+                            && matches!(c.audio_crc, eac::Status::Match | eac::Status::Mismatch)
+                    })
+                })
+                .map(|t| t.number)
+                .collect::<Vec<_>>();
+            let status = if !valid {
+                "unsupported"
+            } else if rows.is_empty() {
+                "unchecked"
+            } else if !missing.is_empty() || s.tracks.len() != s.toc.len() {
+                "partial"
+            } else if rows
+                .iter()
+                .any(|c| !matches!(c.audio_crc, eac::Status::Match))
+            {
+                "different"
+            } else {
+                "matched"
+            };
+            Coverage {
+                session,
+                tracks: s.toc.len(),
+                compared,
+                status: status.into(),
+                missing,
+            }
+        })
+        .collect()
 }
 /// Shared album response. An empty journal list should not produce a UI section.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -56,30 +127,72 @@ struct Saved {
     stamps: Vec<String>,
     report: Report,
 }
+/// Collect only original references, not bulky original log text, for portable backups.
+pub(crate) fn references(
+    data: &Path,
+) -> Result<BTreeMap<String, BTreeMap<String, eac_digest::FileDigest>>, String> {
+    let directory = data.join("eac");
+    let metadata = match fs::symlink_metadata(&directory) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e.to_string()),
+        Ok(m) => m,
+    };
+    if !metadata.is_dir() {
+        return Err("EAC evidence folder is not an ordinary directory".into());
+    }
+    let mut result = BTreeMap::<String, BTreeMap<String, eac_digest::FileDigest>>::new();
+    for (index, entry) in fs::read_dir(&directory)
+        .map_err(|e| e.to_string())?
+        .enumerate()
+    {
+        if index >= 50_000 {
+            return Err("too many retained rip observations".into());
+        }
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let Some(stem) = path.file_stem().and_then(|v| v.to_str()) else {
+            continue;
+        };
+        if path.extension().is_none_or(|v| v != "json")
+            || stem.len() != 32
+            || !stem.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        crate::tags::bytes::open_regular(&path)
+            .map_err(|e| e.to_string())?
+            .take(16 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err("retained rip observation exceeds 16 MiB".into());
+        }
+        let saved: Saved =
+            serde_json::from_slice(&bytes).map_err(|_| "unreadable retained rip reference")?;
+        if saved.version != 1 {
+            return Err("unsupported retained rip reference version".into());
+        }
+        let tracks = result.entry(saved.report.reference).or_default();
+        for check in saved.report.logs.into_iter().flat_map(|entry| entry.checks) {
+            if let (Some(id), Some(digest)) = (check.id, check.reference_digest) {
+                if tracks.get(&id).is_some_and(|held| held != &digest) {
+                    return Err("conflicting retained rip references".into());
+                }
+                tracks.insert(id, digest);
+            }
+        }
+    }
+    result.retain(|_, tracks| !tracks.is_empty());
+    Ok(result)
+}
+use flaccompagnon_core::hash as eac_digest;
 fn key(value: impl Hash) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     value.hash(&mut h);
     format!("{:016x}", h.finish())
 }
-fn stamp(path: &Path) -> Result<String, String> {
-    let m = fs::symlink_metadata(path).map_err(|_| "EAC source unavailable")?;
-    if !m.is_file() {
-        return Err("EAC source must be a regular file".into());
-    }
-    let modified = m
-        .modified()
-        .map_err(|e| e.to_string())?
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    let identity = {
-        use std::os::unix::fs::MetadataExt;
-        format!("{}:{}:{}:{}", m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
-    };
-    #[cfg(not(unix))]
-    let identity = format!("{:?}", m.created().ok());
-    Ok(key((path, m.len(), modified, identity)))
-}
+use crate::integrity_sources::stamp;
 impl Source {
     /// Capture every physical album source, without applying personal playback exclusions.
     pub fn new(catalog: &Catalog, release: &Release) -> Result<Self, String> {
@@ -118,19 +231,7 @@ impl Source {
         })
     }
     fn allowed(&self, path: &Path) -> bool {
-        let Ok(canonical) = path.canonicalize() else {
-            return false;
-        };
-        self.roots.iter().any(|p| {
-            Path::new(p)
-                .canonicalize()
-                .is_ok_and(|r| canonical.starts_with(r))
-        }) && !self.excluded.iter().any(|p| {
-            path.starts_with(p)
-                || Path::new(p)
-                    .canonicalize()
-                    .is_ok_and(|r| canonical.starts_with(r))
-        })
+        crate::integrity_sources::allowed(path, &self.roots, &self.excluded)
     }
     fn discover(&self) -> Result<Vec<(PathBuf, Entry)>, String> {
         let mut found = BTreeMap::new();
@@ -207,6 +308,7 @@ impl Source {
                                 name: entry.file_name().to_string_lossy().into_owned(),
                                 log,
                                 checks: vec![],
+                                coverage: vec![],
                                 error,
                             },
                         ),
@@ -222,7 +324,37 @@ impl Source {
             md5::Md5::digest(self.reference.as_bytes())
         ))
     }
-    fn saved(&self, data: &Path) -> Result<Option<Saved>, String> {
+    fn baselines(
+        &self,
+        references: &crate::integrity_store::Store,
+    ) -> Result<BTreeMap<String, eac_digest::FileDigest>, String> {
+        let mut held = references
+            .rip_references
+            .get(&self.reference)
+            .cloned()
+            .unwrap_or_default();
+        for (id, path, virtual_track) in &self.files {
+            if *virtual_track {
+                continue;
+            }
+            if let Some(digest) = references
+                .files
+                .get(path.to_string_lossy().as_ref())
+                .and_then(|s| s.reference.as_ref())
+            {
+                if held.get(id).is_some_and(|old| old != digest) {
+                    return Err("conflicting file and rip integrity references".into());
+                }
+                held.entry(id.clone()).or_insert_with(|| digest.clone());
+            }
+        }
+        Ok(held)
+    }
+    fn saved(
+        &self,
+        data: &Path,
+        references: &crate::integrity_store::Store,
+    ) -> Result<Option<Saved>, String> {
         let path = self.cache(data);
         if !path.try_exists().map_err(|e| e.to_string())? {
             return Ok(None);
@@ -239,6 +371,16 @@ impl Source {
         let saved: Saved = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         if saved.version != 1 || saved.report.reference != self.reference {
             return Ok(None);
+        }
+        let baselines = self.baselines(references)?;
+        for check in saved.report.logs.iter().flat_map(|e| &e.checks) {
+            if let (Some(id), Some(digest)) = (&check.id, &check.reference_digest) {
+                match baselines.get(id) {
+                    Some(current) if current != digest => return Ok(None),
+                    None if references.legacy_captured => return Ok(None),
+                    _ => {}
+                }
+            }
         }
         Ok(Some(saved))
     }
@@ -265,13 +407,19 @@ impl Source {
     /// Inspect adjacent journals and cached results without decoding audio or changing files.
     pub fn inspect(&self, data: &Path) -> Result<Report, String> {
         let logs = self.discover()?;
-        let saved = self.saved(data)?;
         let mut report = Report {
             reference: self.reference.clone(),
             logs: logs.iter().map(|(_, e)| e.clone()).collect(),
             checked_at: None,
             current: false,
         };
+        if report.logs.is_empty() {
+            return Ok(report);
+        }
+        let references = crate::integrity_store::load(data)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let saved = self.saved(data, &references)?;
         if let Some(saved) = saved {
             report.current = self.stamps(&logs).is_ok_and(|now| now == saved.stamps)
                 && saved
@@ -297,6 +445,9 @@ impl Source {
         cancelled: &dyn Fn() -> bool,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Report, String> {
+        if cancelled() {
+            return Err("EAC verification cancelled".into());
+        }
         let logs = self.discover()?;
         if logs.iter().any(|(_, entry)| entry.error.is_some()) {
             return Err("an EAC journal is unreadable; no complete check was published".into());
@@ -305,14 +456,22 @@ impl Source {
             return Err("no EAC journal is available".into());
         }
         let stamps = self.stamps(&logs)?;
-        let old = self.saved(data)?;
-        let baselines: BTreeMap<_, _> = old
+        let references = crate::integrity_store::load(data)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let old = self.saved(data, &references)?;
+        let retained_baselines = self.baselines(&references)?;
+        let mut baselines = retained_baselines.clone();
+        let local_baselines: BTreeMap<_, _> = old
             .as_ref()
             .into_iter()
             .flat_map(|s| &s.report.logs)
             .flat_map(|e| &e.checks)
             .filter_map(|c| Some((c.id.clone()?, c.reference_digest.clone()?)))
             .collect();
+        for (id, digest) in local_baselines {
+            baselines.entry(id).or_insert(digest);
+        }
         let total: usize = logs
             .iter()
             .flat_map(|(_, e)| &e.log.sessions)
@@ -344,6 +503,7 @@ impl Source {
             entry.checks = eac::verify(&entry.log, &candidates, cancelled, &mut |n, _| {
                 progress(done + n, total)
             })?;
+            entry.coverage = coverage(&entry.log, &entry.checks);
             done += entry
                 .log
                 .sessions
@@ -355,6 +515,39 @@ impl Source {
         if cancelled() || stamps != self.stamps(&logs)? {
             return Err("EAC source changed or check cancelled".into());
         }
+        // References must survive cache eviction and travel with the main backup.
+        // The lock protects only publication, never audio decoding.
+        let guard = crate::integrity_run::lock(data)?;
+        if cancelled() {
+            return Err("EAC verification cancelled".into());
+        }
+        let mut references = crate::integrity_store::load(data)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| references.clone());
+        if self.baselines(&references)? != retained_baselines {
+            return Err("EAC integrity references changed; retry verification".into());
+        }
+        let tracks = references
+            .rip_references
+            .entry(self.reference.clone())
+            .or_default();
+        for check in report.logs.iter_mut().flat_map(|entry| &mut entry.checks) {
+            if let (Some(id), Some(digest)) = (&check.id, &check.reference_digest) {
+                let existed = tracks.contains_key(id);
+                let held = tracks.entry(id.clone()).or_insert_with(|| digest.clone());
+                check.reference_digest = Some(held.clone());
+                if let Some(actual) = &check.file_digest
+                    && existed
+                {
+                    check.baseline = if actual == held {
+                        eac::Status::Match
+                    } else {
+                        eac::Status::Mismatch
+                    };
+                }
+            }
+        }
+        crate::integrity_store::save(&references, data).map_err(|e| e.to_string())?;
         let directory = data.join("eac");
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         let bytes = serde_json::to_vec(&Saved {
@@ -367,6 +560,7 @@ impl Source {
             return Err("EAC result exceeds 16 MiB".into());
         }
         crate::atomic_file::write(&self.cache(data), &bytes).map_err(|e| e.to_string())?;
+        drop(guard);
         Ok(report)
     }
 }

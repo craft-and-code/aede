@@ -10,6 +10,8 @@ Version 4 can also restore administrator-owned parental policies and listening u
 
 The catalog is the snapshot taken on the backup date. Run scan afterward to reconcile added/removed music, with all original roots reachable. Restore cannot recover missing audio because audio is not in the bundle. An unreadable bundle or one with no supported restorable store is refused.
 
+Version 5 includes original file integrity references (MD5/SHA-256), last observations and resumable checkpoints. Older archives preserve an absent integrity store. Unreadable references refuse an incomplete backup; restoration refuses an active global check. An initial observation does not certify the original CD rip.
+
 ## Syntax and arguments
 
 ```text

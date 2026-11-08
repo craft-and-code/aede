@@ -373,6 +373,7 @@ fn personal_store_saves_checkpoints_atomically_and_backup_restores_the_nested_st
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let data = crate::user::load(&path).unwrap().unwrap();
     let backup = crate::backup::Backup {
+        integrity: Default::default(),
         made_at: 30,
         made_by: "test".into(),
         catalog: crate::backup::Part::Empty,

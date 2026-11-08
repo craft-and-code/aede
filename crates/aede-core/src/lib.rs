@@ -94,5 +94,13 @@ pub mod sacd;
 #[path = "playback/decoder_vorbis_fixtures.rs"]
 pub(crate) mod vorbis_test_fixtures;
 
+/// Explicit checkpointed file-integrity work, shared by native clients and administration.
+pub mod integrity_duplicates;
+pub mod integrity_run;
+/// Catalogue-scoped physical file selection for retained integrity checks.
+pub mod integrity_sources;
+/// Portable references and resumable observations of complete physical source files.
+pub mod integrity_store;
+pub mod maintenance;
 /// Shared EAC analysis with catalogue-admitted sources and retained explicit checks.
 pub mod rip_eac;

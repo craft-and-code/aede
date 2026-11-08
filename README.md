@@ -100,7 +100,7 @@ bash tools/build.sh
 cargo install --path crates/aede-cli --locked --offline
 ```
 
-The workspace pins the shared FlacCompagnon Analyse/spectrogram source to reviewed Git revision `84a8737c4407ec3fff95f31385eaa04932d76ff2`. `tools/build.sh` preserves that exact selection, fetches its locked dependencies and runs the full verification/build gate. No sibling checkout or copied parser is required. See [EAC evidence](docs/server/eac.md). When publishing coordinated changes, make the FlacCompagnon commits available remotely before publishing the Aède pin.
+The workspace pins the shared FlacCompagnon Analyse/spectrogram source to reviewed Git revision `af44806cf486efd4a148c986c6c5d0ad52696250`. `tools/build.sh` preserves that exact selection, fetches its locked dependencies and runs the full verification/build gate. No sibling checkout or copied parser is required. See [EAC evidence](docs/server/eac.md). When publishing coordinated changes, make the FlacCompagnon commits available remotely before publishing the Aède pin.
 
 Dependency updates are explicit maintenance: `python3 tools/update-flaccompagnon.py` selects the latest published stable release. Use it only when that release contains the APIs required by Aède; the new EAC API is not in earlier published revisions. Keep `Cargo.toml` and `Cargo.lock` together. Ordinary builds/checks and release archives retain their recorded revision without discovering or downgrading to another release.
 

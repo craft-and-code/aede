@@ -15,6 +15,8 @@ Le fichier ne contient ni audio original, ni images, paroles annexes ou autres f
 
 La version 4 inclut aussi les règles parentales et les compteurs d’écoute privés. Restaurer une ancienne sauvegarde préserve le magasin parental existant. Ces règles appartiennent aux administrateurs ; un import ordinaire des préférences Phémios ne peut pas les modifier. Une sauvegarde contenant ces données exige les mêmes permissions privées que les identifiants des comptes.
 
+La version 5 ajoute les références d’intégrité originales (MD5/SHA-256), les dernières observations et les points de reprise. Les anciennes sauvegardes préservent ce magasin lorsqu’il est absent. Une référence illisible empêche une sauvegarde incomplète ; une restauration est refusée pendant un contrôle global en cours. Les observations initiales ne certifient pas le rip du CD.
+
 ## Syntaxe et arguments
 
 ```text

@@ -240,6 +240,7 @@ fn corrupt_backup_credentials_leave_personal_data_recoverable_and_source_bytes_i
         ..Default::default()
     };
     let backup = Backup {
+        integrity: Default::default(),
         made_at: 30,
         made_by: "test".into(),
         catalog: Part::Empty,

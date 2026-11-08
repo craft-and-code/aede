@@ -756,3 +756,36 @@ CREATE TABLE user_source_completion (
     at INTEGER NOT NULL,
     PRIMARY KEY(owner, reference)
 ) WITHOUT ROWID;
+
+-- Independently versioned integrity.json (v1), included in portable backup v5.
+-- A physical path can outlive its current catalogue entry. Metadata stamps are
+-- local freshness hints, not portable cryptographic proof. First references
+-- are immutable observations, not authenticated original-disc certificates.
+CREATE TABLE integrity_state (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    legacy_captured INTEGER NOT NULL CHECK (legacy_captured IN (0, 1))
+); -- once retained/restored, legacy derived EAC caches cannot replace references
+CREATE TABLE integrity_file (
+    path TEXT PRIMARY KEY,
+    reference_digest_json TEXT, -- original MD5, CRC32, SHA-256; never adopted after mismatch
+    reference_at INTEGER,
+    observation_json TEXT NOT NULL -- last run/time/status/digest/source stamp/optional exact PCM
+);
+CREATE TABLE integrity_rip_reference (
+    edition_ref TEXT NOT NULL,
+    track_ref TEXT NOT NULL,
+    digest_json TEXT NOT NULL,
+    PRIMARY KEY (edition_ref, track_ref)
+) WITHOUT ROWID;
+CREATE TABLE integrity_run (
+    id INTEGER PRIMARY KEY,
+    selection TEXT NOT NULL,
+    audio INTEGER NOT NULL,
+    only_missing INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    done INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    cancelled INTEGER NOT NULL,
+    counts_json TEXT NOT NULL
+); -- latest 32 summaries; file/rip references are not pruned with run history

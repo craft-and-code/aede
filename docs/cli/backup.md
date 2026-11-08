@@ -15,6 +15,8 @@ The bundle contains no original audio, artwork, lyrics sidecars or other derivat
 
 Version 4 also includes private parental policies and listening usage. Restoring an older bundle preserves the existing parental store. These rules are administrator-owned; ordinary Phémios preference imports cannot alter them. A bundle containing parental data requires the same private permissions as account credentials.
 
+Version 5 includes original file integrity references (MD5/SHA-256), last observations and resumable checkpoints. Older archives preserve an absent integrity store. Unreadable references refuse an incomplete backup; restoration refuses an active global check. An initial observation does not certify the original CD rip.
+
 ## Syntax and arguments
 
 ```text

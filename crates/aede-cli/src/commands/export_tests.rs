@@ -7,11 +7,14 @@ use test_support::Outputs;
 #[test]
 fn an_export_cannot_replace_active_stores_or_writer_locks() {
     let fixture = Outputs::new();
+    std::fs::create_dir(fixture.directory.join(".integrity-work")).unwrap();
     for name in [
         "catalog.json",
         "user.json",
         "sources.json",
         "conclusions.json",
+        "integrity.json",
+        ".integrity-work/.aede.lock",
         ".aede.lock",
         ".aede-server.lock",
     ] {

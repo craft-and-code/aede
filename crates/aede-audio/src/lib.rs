@@ -28,6 +28,8 @@ pub mod integer;
 #[cfg(feature = "integer-transport")]
 pub mod integer_transport;
 pub mod integrity;
+#[cfg(all(feature = "decode", feature = "dsp", feature = "integrity-sha256"))]
+pub mod integrity_pcm;
 pub mod latency;
 #[cfg(feature = "decode")]
 pub mod native;

@@ -174,6 +174,7 @@ fn both_commands_describe_one_store_in_one_set_of_words() {
     // differ, because they mean different things on the way out and on the way
     // in.
     let held = Backup {
+        integrity: Default::default(),
         made_at: 1,
         made_by: "0.3.0".to_string(),
         catalog: Part::Empty,
@@ -195,13 +196,14 @@ fn both_commands_describe_one_store_in_one_set_of_words() {
             "what you said",
             "what sources said",
             "accounts",
-            "parental controls"
+            "parental controls",
+            "integrity references"
         ]
     );
     assert_eq!(
         names,
         back.iter().map(|(name, _)| *name).collect::<Vec<&str>>(),
-        "the same three, in the same order"
+        "the same stores, in the same order"
     );
 
     match (&out[2].1, &back[2].1) {

@@ -40,6 +40,7 @@ impl Fixture {
     fn bundle(&self, path: &Path) {
         backup::write(
             &Backup {
+                integrity: Default::default(),
                 made_at: 42,
                 made_by: "audit".into(),
                 catalog: Part::Held(model::build(

@@ -1,4 +1,35 @@
 use super::*;
+#[path = "rip_eac_test_support.rs"]
+mod fixtures;
+#[test]
+fn first_rip_hash_is_not_verified_and_reference_survives_cache_eviction() {
+    let (directory, source, mut wav) = fixtures::reference_fixture("retained");
+    let path = directory.join("track.wav");
+    let first = source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    assert!(matches!(
+        first.logs[0].checks[0].baseline,
+        eac::Status::Unknown
+    ));
+    let reference = first.logs[0].checks[0].reference_digest.clone().unwrap();
+    fs::remove_dir_all(directory.join("eac")).unwrap();
+    // Changing metadata/extra container bytes does not authorize a replacement baseline.
+    wav.extend(b"metadata change");
+    fs::write(&path, &wav).unwrap();
+    let next = source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    assert!(matches!(
+        next.logs[0].checks[0].baseline,
+        eac::Status::Mismatch
+    ));
+    assert_eq!(
+        next.logs[0].checks[0].reference_digest.as_ref(),
+        Some(&reference)
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
 #[test]
 fn current_evidence_expires_when_any_album_file_changes_and_exclusions_do_not_remove_files() {
     let dir = std::env::temp_dir().join(format!("aede-eac-{}", crate::clock::now_nanoseconds()));
@@ -30,4 +61,203 @@ fn current_evidence_expires_when_any_album_file_changes_and_exclusions_do_not_re
     assert!(report.logs.iter().any(|e| e.error.is_some()));
     assert!(source.verify(&dir, &|| false, &mut |_, _| {}).is_err());
     fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn whole_disc_coverage_requires_exact_contiguous_toc_and_every_original_track() {
+    let text = "Exact Audio Copy V1.8\nNull samples used in CRC calculations : Yes\n 1 | 0:00.00 | 0:00.01 | 0 | 0\n 2 | 0:00.01 | 0:00.01 | 1 | 1\nTrack 1\n Filename one.wav\n Copy CRC 12345678\n Copy OK\nNo errors occurred\nEnd of status report\n";
+    let mut log = eac::parse(text.as_bytes()).unwrap().unwrap();
+    let check = |track| eac::FileCheck {
+        session: 0,
+        track,
+        id: Some(format!("track:{track}")),
+        audio_crc: eac::Status::Match,
+        actual_crc: Some("12345678".into()),
+        file_digest: None,
+        baseline: eac::Status::Unknown,
+        reference_digest: None,
+        flac_md5: None,
+        reason: None,
+    };
+    assert_eq!(coverage(&log, &[])[0].status, "unchecked");
+    let partial = coverage(&log, &[check(1)]);
+    assert_eq!(partial[0].status, "partial");
+    assert_eq!(partial[0].missing, vec![2]);
+    let mut track = log.sessions[0].tracks[0].clone();
+    track.number = 2;
+    log.sessions[0].tracks.push(track);
+    assert_eq!(coverage(&log, &[check(1), check(2)])[0].status, "matched");
+    log.sessions[0].toc[1].start_sector = 2;
+    assert_eq!(
+        coverage(&log, &[check(1), check(2)])[0].status,
+        "unsupported"
+    );
+}
+
+#[test]
+fn restored_references_supersede_old_eac_cache_without_blocking_the_next_backup() {
+    let (directory, source, _) = fixtures::reference_fixture("restore");
+    source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    let mut archive = crate::backup::capture(&directory);
+    let mut references =
+        crate::integrity_store::from_json(archive.integrity.held().unwrap()).unwrap();
+    let restored_hash = "b".repeat(64);
+    references
+        .rip_references
+        .get_mut("release:fictional")
+        .unwrap()
+        .get_mut("track:fictional")
+        .unwrap()
+        .sha256 = restored_hash.clone();
+    archive.integrity =
+        crate::backup::Part::Held(crate::integrity_store::to_json(&references).unwrap());
+    crate::backup::restore_to(&archive, &directory).unwrap();
+    let report = source.inspect(&directory).unwrap();
+    assert!(
+        !report.current,
+        "a cache checked against the replaced reference is not current"
+    );
+    assert!(report.logs[0].checks.is_empty());
+    let saved = crate::backup::capture(&directory);
+    let stored = crate::integrity_store::from_json(
+        saved
+            .integrity
+            .held()
+            .expect("obsolete derived cache must not block backup"),
+    )
+    .unwrap();
+    assert_eq!(
+        stored.rip_references["release:fictional"]["track:fictional"].sha256,
+        restored_hash
+    );
+    let checked = source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    assert!(matches!(
+        checked.logs[0].checks[0].baseline,
+        eac::Status::Mismatch
+    ));
+    assert_eq!(
+        checked.logs[0].checks[0]
+            .reference_digest
+            .as_ref()
+            .unwrap()
+            .sha256,
+        restored_hash
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
+fn album_verification_reuses_the_original_global_file_reference() {
+    let (directory, source, mut wav) = fixtures::reference_fixture("global");
+    let path = directory.join("track.wav");
+    let catalog = Catalog {
+        files: vec![crate::model::AudioFile {
+            id: 0,
+            path: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        }],
+        roots: vec![directory.to_string_lossy().into_owned()],
+        ..Default::default()
+    };
+    crate::integrity_run::check(
+        &catalog,
+        &directory,
+        crate::integrity_run::Mode::All,
+        false,
+        &|| false,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let held = crate::integrity_store::load(&directory).unwrap().unwrap();
+    let original = held.files[path.to_str().unwrap()]
+        .reference
+        .as_ref()
+        .unwrap();
+    wav[44] = 1;
+    fs::write(&path, &wav).unwrap();
+    let report = source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    assert!(matches!(
+        report.logs[0].checks[0].baseline,
+        eac::Status::Mismatch
+    ));
+    assert_eq!(
+        report.logs[0].checks[0].reference_digest.as_ref(),
+        Some(original)
+    );
+    let after = crate::integrity_store::load(&directory).unwrap().unwrap();
+    assert_eq!(
+        after.files[path.to_str().unwrap()].reference.as_ref(),
+        Some(original)
+    );
+    assert_eq!(
+        &after.rip_references["release:fictional"]["track:fictional"],
+        original
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn references_changed_during_verification_do_not_publish_a_conflicting_baseline() {
+    let (directory, source, _) = fixtures::reference_fixture("concurrent");
+    let original = crate::backup::capture(&directory);
+    let mut installed = false;
+    let result = source.verify(&directory, &|| false, &mut |_, _| {
+        if installed {
+            return;
+        }
+        installed = true;
+        let mut references = crate::integrity_store::Store::default();
+        references.files.insert(
+            directory.join("track.wav").to_string_lossy().into_owned(),
+            crate::integrity_store::FileState {
+                reference: Some(eac_digest::FileDigest {
+                    sha256: "b".repeat(64),
+                    md5: "c".repeat(32),
+                    crc32: "d".repeat(8),
+                }),
+                reference_at: Some(1),
+                last: crate::integrity_store::Observation {
+                    run: 1,
+                    at: 1,
+                    status: "unreadable".into(),
+                    digest: None,
+                    bytes: None,
+                    stamp: None,
+                    pcm: None,
+                    pcm_status: "not_requested".into(),
+                    reason: None,
+                },
+            },
+        );
+        let mut archive = original.clone();
+        archive.integrity =
+            crate::backup::Part::Held(crate::integrity_store::to_json(&references).unwrap());
+        crate::backup::restore_to(&archive, &directory).unwrap();
+    });
+    assert!(installed);
+    assert!(
+        result.is_err(),
+        "a changed reference set requires a fresh check"
+    );
+    assert!(!source.cache(&directory).exists());
+    let report = source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    assert!(matches!(
+        report.logs[0].checks[0].baseline,
+        eac::Status::Mismatch
+    ));
+    assert_eq!(
+        report.logs[0].checks[0]
+            .reference_digest
+            .as_ref()
+            .unwrap()
+            .sha256,
+        "b".repeat(64)
+    );
+    fs::remove_dir_all(directory).unwrap();
 }

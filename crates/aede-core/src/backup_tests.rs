@@ -10,6 +10,62 @@ use crate::model::builder::{ScannedFile, build};
 use crate::sources::{ArtistFacts, Confidence, Facts, SourceRecord};
 use crate::tags::RawTags;
 
+#[test]
+fn backup_keeps_legacy_eac_baselines_even_without_a_catalogue() {
+    let directory = temporary_directory("rip_references");
+    std::fs::create_dir(directory.join("eac")).unwrap();
+    let digest =
+        serde_json::json!({"md5":"0".repeat(32),"crc32":"0".repeat(8),"sha256":"a".repeat(64)});
+    let report = serde_json::json!({"version":1,"stamps":[],"report":{
+        "reference":"release:example","checked_at":12,"current":false,"logs":[{
+        "id":"1111111111111111","name":"rip.log","error":null,
+        "log":{"version":1,"encoding":"UTF-8","text":"","sessions":[]},
+        "checks":[{"session":0,"track":1,"id":"track:example","audio_crc":"unknown","actual_crc":null,
+        "file_digest":digest,"reference_digest":digest,"baseline":"unknown","flac_md5":null,"reason":null}]}]}});
+    std::fs::write(
+        directory
+            .join("eac")
+            .join(format!("{}.json", "1".repeat(32))),
+        report.to_string(),
+    )
+    .unwrap();
+    let made = capture(&directory);
+    assert!(
+        !made.is_empty(),
+        "the only irreplaceable reference was omitted"
+    );
+    let restored = from_json(&to_json(&made)).unwrap();
+    let target = temporary_directory("restored_rip_references");
+    restore_to(&restored, &target).unwrap();
+    assert!(
+        to_json(&capture(&target))
+            .to_string_compact()
+            .contains(&"a".repeat(64))
+    );
+    // Before migration has retained every legacy reference, a conflicting cache must still refuse capture.
+    let mut conflict = crate::integrity_store::load(&target).unwrap().unwrap();
+    conflict.legacy_captured = false;
+    conflict
+        .rip_references
+        .get_mut("release:example")
+        .unwrap()
+        .get_mut("track:example")
+        .unwrap()
+        .sha256 = "b".repeat(64);
+    crate::integrity_store::save(&conflict, &directory).unwrap();
+    assert!(matches!(capture(&directory).integrity, Part::Unreadable(_)));
+    assert_eq!(
+        crate::integrity_store::load(&directory)
+            .unwrap()
+            .unwrap()
+            .rip_references["release:example"]["track:example"]
+            .sha256,
+        "b".repeat(64)
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(target).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn credential_archives_recheck_the_permissions_of_the_opened_source() {
@@ -213,6 +269,7 @@ fn sources() -> Sources {
 
 fn whole() -> Backup {
     Backup {
+        integrity: Default::default(),
         made_at: 1_700_000_000,
         made_by: "0.3.0".to_string(),
         catalog: Part::Held(catalog()),
@@ -327,6 +384,7 @@ fn a_store_that_did_not_exist_is_written_as_null_and_read_as_nothing() {
     // things to be done, and a restore that treated the second as the first
     // would silently drop a layer nobody agreed to lose.
     let thin = Backup {
+        integrity: Default::default(),
         made_at: 1,
         made_by: "0.3.0".to_string(),
         catalog: Part::Empty,
@@ -355,6 +413,7 @@ fn a_backup_of_nothing_at_all_says_so() {
     // the command works — which is exactly the belief that costs them the
     // library later.
     let nothing = Backup {
+        integrity: Default::default(),
         made_at: 1,
         made_by: "0.3.0".to_string(),
         catalog: Part::Empty,
@@ -451,4 +510,16 @@ fn parental_part_roundtrips_privately_without_turning_legacy_absence_into_reset(
     let restored = from_json(&corrupt).unwrap();
     assert!(matches!(restored.parental, Part::Unreadable(_)));
     assert!(restored.user.held().is_some());
+}
+
+#[test]
+fn restore_refuses_active_integrity_work_before_replacing_any_store() {
+    let directory = temporary_directory("active_integrity");
+    let work =
+        crate::store_lock::StoreLock::try_acquire(&directory.join(".integrity-work")).unwrap();
+    assert!(restore_to(&whole(), &directory).is_err());
+    assert!(!crate::store::catalog_path(&directory).exists());
+    drop(work);
+    assert!(restore_to(&whole(), &directory).is_ok());
+    std::fs::remove_dir_all(directory).unwrap();
 }

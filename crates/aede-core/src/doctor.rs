@@ -923,13 +923,20 @@ fn release_size(catalog: &Catalog, release_id: Id) -> u64 {
 /// report honest: a library where nothing has been fingerprinted reports no
 /// identical audio, and that is a silence rather than a clean bill of health.
 /// `aede fingerprint --full` is what fills it in.
-fn check_same_audio(catalog: &Catalog, issues: &mut Vec<Issue>) {
+/// Identical retained acoustic fingerprints, shared by diagnosis and the dedicated duplicate report.
+/// Fingerprint equality is perceptual evidence; it does not certify exact source PCM.
+pub fn acoustic_groups(catalog: &Catalog) -> BTreeMap<&str, Vec<&crate::model::AudioFile>> {
     let mut groups: BTreeMap<&str, Vec<&crate::model::AudioFile>> = BTreeMap::new();
     for file in &catalog.files {
         if let Some(print) = &file.fingerprint {
             groups.entry(print.data.as_str()).or_default().push(file);
         }
     }
+    groups.retain(|_, files| files.len() > 1);
+    groups
+}
+fn check_same_audio(catalog: &Catalog, issues: &mut Vec<Issue>) {
+    let groups = acoustic_groups(catalog);
     for (_, files) in groups {
         if files.len() < 2 {
             continue;

@@ -155,8 +155,10 @@ pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
         aede_core::conclusions::CONCLUSIONS_FILE,
         aede_core::accounts::ACCOUNTS_FILE,
         "parental.json",
+        "integrity.json",
         ".aede.lock",
         ".aede-server.lock",
+        ".integrity-work/.aede.lock",
     ] {
         let protected = resolved_path(&directory.join(name))?;
         if same_path(&destination, &protected) {

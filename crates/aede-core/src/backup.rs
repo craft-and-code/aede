@@ -1,16 +1,16 @@
 //! One file holding everything Aède knows, so that a disk failure costs a scan
 //! and not a year of listening.
 //!
-//! Six independently versioned stores are nested whole: the mostly derived
+//! Seven independently versioned stores are nested whole: the mostly derived
 //! catalog (which also holds watched roots), costly byte-level conclusions,
 //! irreplaceable user statements, slowly re-fetchable external sources, and
-//! private account credentials, and parental policies/usage. Versions 1 and 2 carry no accounts; versions 1 through 3 carry no parental store.
+//! private account credentials, parental policies/usage and original integrity references. Versions 1 and 2 carry no accounts; versions 1 through 3 carry no parental store.
 //! A version-1 envelope is still accepted: its embedded legacy conclusions
 //! are extracted into the fourth store before restoration.
 //!
 //! # A document of documents, and why that matters
 //!
-//! The six are nested **as they are**, each keeping its own `format_version`
+//! These documents are nested **as they are**, each keeping its own `format_version`
 //! and read back by its own `from_json`. Nothing here re-encodes a catalog, so
 //! a field added to the catalog tomorrow is in the backup tomorrow, with no
 //! second writer to forget it — the fault that would otherwise be discovered
@@ -44,7 +44,7 @@ use crate::user::UserData;
 /// It changes when the *shape of the envelope* changes — a fourth store, a
 /// renamed field — and not when a store inside it moves, because each of those
 /// carries its own version and answers for itself.
-pub const BACKUP_FORMAT_VERSION: u32 = 4;
+pub const BACKUP_FORMAT_VERSION: u32 = 5;
 
 /// One store inside a backup, and what this build can do with it.
 ///
@@ -53,11 +53,12 @@ pub const BACKUP_FORMAT_VERSION: u32 = 4;
 /// opposite things to be said and opposite things to be done. Collapsed into
 /// one, the second would restore as though the file had never existed — which
 /// is the quietest possible way to lose a year of fetching.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum Part<T> {
     /// Held, and readable by this build.
     Held(T),
     /// There was no such store when the backup was made.
+    #[default]
     Empty,
     /// Present, and refused by that store's own rule. Carries what it said.
     Unreadable(String),
@@ -100,12 +101,14 @@ impl<T> Part<T> {
 /// prove a round trip compares what the documents say rather than the structs.
 #[derive(Debug, Clone)]
 pub struct Backup {
+    /// Validated independently versioned references and resumable integrity evidence.
+    pub integrity: Part<Json>,
     /// When it was written, in seconds since the epoch.
     pub made_at: u64,
     /// The version of Aède that wrote it.
     ///
     /// For a reader, not for the program: nothing branches on it, because the
-    /// six stores each state their own format and a version string is a poor
+    /// independent stores each state their own format and a version string is a poor
     /// substitute for that. What it answers is "which build made this", which
     /// is the first question asked of a file that will not restore.
     pub made_by: String,
@@ -130,7 +133,8 @@ impl Backup {
     /// reporting success for it teaches the reader that the command worked —
     /// which is exactly the belief that costs them the library later.
     pub fn is_empty(&self) -> bool {
-        self.catalog.held().is_none()
+        self.integrity.held().is_none()
+            && self.catalog.held().is_none()
             && self.conclusions.held().is_none()
             && self.user.held().is_none()
             && self.sources.held().is_none()
@@ -139,10 +143,14 @@ impl Backup {
     }
 }
 
-/// The envelope, with the six documents nested unchanged.
+/// The envelope, with the seven documents nested unchanged.
 pub fn to_json(backup: &Backup) -> Json {
     let mut root = Json::obj();
     root.set("format_version", BACKUP_FORMAT_VERSION.into());
+    root.set(
+        "integrity",
+        backup.integrity.held().cloned().unwrap_or(Json::Null),
+    );
     root.set("made_at", backup.made_at.into());
     root.set("made_by", backup.made_by.clone().into());
     // Written even when there is nothing to write, as `null`. A key that is
@@ -200,7 +208,7 @@ pub fn to_json(backup: &Backup) -> Json {
 /// own reader said, and the other stores remain restorable.
 pub fn from_json(value: &Json) -> Result<Backup, StoreError> {
     let found = value.field_u32("format_version").unwrap_or(0);
-    if !matches!(found, 1..=4) {
+    if !matches!(found, 1..=5) {
         return Err(StoreError::Version {
             found,
             expected: BACKUP_FORMAT_VERSION,
@@ -223,6 +231,13 @@ pub fn from_json(value: &Json) -> Result<Backup, StoreError> {
         Part::read(value, "conclusions", crate::conclusions::from_json)?
     };
     Ok(Backup {
+        integrity: if found >= 5 {
+            Part::read(value, "integrity", |value| {
+                crate::integrity_store::from_json(value).map(|_| value.clone())
+            })?
+        } else {
+            Part::Empty
+        },
         made_at: value.field_u64("made_at").unwrap_or(0),
         made_by: value.field_str("made_by").unwrap_or_default(),
         catalog,
@@ -251,6 +266,14 @@ pub fn from_json(value: &Json) -> Result<Backup, StoreError> {
 /// to the CLI. This does not guarantee power-loss durability or protect against
 /// another process concurrently replacing ancestor directories.
 pub fn write(backup: &Backup, path: &Path) -> Result<(), StoreError> {
+    if let Part::Unreadable(_) = &backup.integrity {
+        return Err(StoreError::Invalid(
+            "integrity references could not be captured; refusing an incomplete backup",
+        ));
+    }
+    if let Some(value) = backup.integrity.held() {
+        crate::integrity_store::from_json(value)?;
+    }
     if let Part::Held(parental) = &backup.parental {
         parental
             .validate()
@@ -373,6 +396,12 @@ pub fn capture(data: &Path) -> Backup {
         other => other,
     };
     Backup {
+        integrity: part(
+            crate::integrity_store::Store::capture(data).and_then(|held| {
+                held.map(|held| crate::integrity_store::to_json(&held))
+                    .transpose()
+            }),
+        ),
         made_at: crate::clock::now_seconds(),
         made_by: env!("CARGO_PKG_VERSION").into(),
         catalog,
@@ -393,7 +422,15 @@ pub fn capture(data: &Path) -> Backup {
 /// Validate every held store destination before any publication. Missing/unreadable backup parts preserve current stores.
 pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let data = data.canonicalize()?;
+    if let Some(value) = held.integrity.held() {
+        crate::integrity_store::from_json(value)?;
+    }
     for (name, present, private) in [
+        (
+            crate::integrity_store::path(&data),
+            held.integrity.held().is_some(),
+            false,
+        ),
         (
             crate::store::catalog_path(&data),
             held.catalog.held().is_some(),
@@ -441,9 +478,10 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
     }
     Ok(())
 }
-/// Restore readable parts under the caller's writer lock. Saves are individually atomic, not one six-file transaction.
+/// Restore readable parts under the caller's writer lock. Saves are individually atomic, not one multi-file transaction.
 /// Restoring credentials rotates their epoch before any store is written and invalidates old sessions.
 pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::error::Error>> {
+    let _work = crate::store_lock::StoreLock::try_acquire(&data.join(".integrity-work"))?;
     preflight(held, data)?;
     let accounts = held
         .accounts
@@ -454,6 +492,13 @@ pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::erro
         })
         .transpose()?;
     let mut count = 0;
+    if let Some(value) = held.integrity.held() {
+        let mut references = crate::integrity_store::from_json(value)?;
+        // An explicitly restored reference set supersedes derived cache evidence from the old library state.
+        references.legacy_captured = true;
+        crate::integrity_store::save(&references, data)?;
+        count += 1;
+    }
     if let Some(c) = held.catalog.held() {
         crate::store::save_catalog_only(c, &crate::store::catalog_path(data))?;
         count += 1;
