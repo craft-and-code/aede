@@ -432,6 +432,7 @@ impl Source {
             for entry in &mut report.logs {
                 if let Some(old) = saved.report.logs.iter().find(|e| e.id == entry.id) {
                     entry.checks = old.checks.clone();
+                    entry.coverage = old.coverage.clone();
                 }
             }
         }

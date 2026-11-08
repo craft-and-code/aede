@@ -2,6 +2,21 @@ use super::*;
 #[path = "rip_eac_test_support.rs"]
 mod fixtures;
 #[test]
+fn cached_inspection_retains_the_verified_disc_coverage() {
+    let (directory, source, _) = fixtures::reference_fixture("cached-coverage");
+    let checked = source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    assert!(!checked.logs[0].coverage.is_empty());
+    let cached = source.inspect(&directory).unwrap();
+    assert!(cached.current);
+    assert_eq!(
+        serde_json::to_value(&cached.logs[0].coverage).unwrap(),
+        serde_json::to_value(&checked.logs[0].coverage).unwrap()
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn first_rip_hash_is_not_verified_and_reference_survives_cache_eviction() {
     let (directory, source, mut wav) = fixtures::reference_fixture("retained");
     let path = directory.join("track.wav");

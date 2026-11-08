@@ -61,6 +61,7 @@ async fn logs_are_conditional_authenticated_and_verification_is_admin_only() {
     let (_, body, _) = http(address, "GET", &route, Some(&user), "");
     assert_eq!(body["current"], true);
     assert_eq!(body["logs"][0]["checks"][0]["audio_crc"], "unsupported");
+    assert_eq!(body["logs"][0]["coverage"][0]["status"], "unsupported");
     let original = std::fs::read(&path).unwrap();
     std::fs::write(&path, "ordinary application log").unwrap();
     assert_eq!(
