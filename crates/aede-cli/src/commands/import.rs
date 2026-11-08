@@ -210,13 +210,7 @@ pub fn import(args: &Args) -> Res {
 /// filesystem to resolve it — as `check` legitimately does for folders it is
 /// about to read — would refuse the one scope that matters here.
 fn selected(record: &FileAnalysis, source: Option<&str>, folders: &[String]) -> bool {
-    if source.is_some_and(|s| record.source != s) {
-        return false;
-    }
-    folders.is_empty()
-        || folders
-            .iter()
-            .any(|folder| aede_core::text::is_under(&record.path, folder))
+    aede_core::maintenance::analysis_selected(record, source, folders)
 }
 
 /// Lists the imported analyses that describe no file the catalog holds,
@@ -485,7 +479,7 @@ fn forget(catalog: &mut Catalog, catalog_file: &Path, args: &Args) -> Res {
             println!("  {}", ui::green("nothing was removed"));
             return Ok(());
         }
-        catalog.analyses.retain(|a| !to_remove(a));
+        aede_core::maintenance::forget_analyses(catalog, source, pending_only, &folders);
         store::save(catalog, catalog_file)?;
     }
     println!("{}", ui::section("Import"));

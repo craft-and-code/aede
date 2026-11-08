@@ -456,7 +456,7 @@ fn forget(args: &Args, path: &std::path::Path) -> Res {
 
     let removed = match args.value("source") {
         Some(name) => {
-            let gone = held.forget(name);
+            let gone = aede_core::maintenance::forget_sources(&mut held, Some(name));
             if gone == 0 && decisions_before == held.reviews.len() + held.credit_exclusions.len() {
                 return Err(format!(
                     "no source named \"{name}\" — aede sources says which there are"
@@ -465,12 +465,7 @@ fn forget(args: &Args, path: &std::path::Path) -> Res {
             }
             gone
         }
-        None => {
-            let removed = std::mem::take(&mut held.records).len();
-            held.reviews.clear();
-            held.credit_exclusions.clear();
-            removed
-        }
+        None => aede_core::maintenance::forget_sources(&mut held, None),
     };
 
     println!("{}", ui::section("Forget sourced data"));

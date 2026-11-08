@@ -517,11 +517,13 @@ impl RegistryData {
                 "whole-library generation excludes concurrent administrative work",
             ));
         }
-        if matches!(task_kind, "mood_features" | "fingerprint" | "eac_verify")
-            && self
-                .tasks
-                .values()
-                .any(|task| task.task_kind == task_kind && !task.status.is_terminal())
+        if matches!(
+            task_kind,
+            "mood_features" | "fingerprint" | "eac_verify" | "integrity_check"
+        ) && self
+            .tasks
+            .values()
+            .any(|task| task.task_kind == task_kind && !task.status.is_terminal())
         {
             return Err(error(
                 StatusCode::CONFLICT,

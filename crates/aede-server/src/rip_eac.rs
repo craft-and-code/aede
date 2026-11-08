@@ -73,16 +73,26 @@ async fn verify(State(state): State<ApiState>, request: Request) -> Result<Respo
         if let Some(principal) = parts.extensions.get::<auth::Principal>() {
             auth::recheck(state, principal)?;
         }
-        source(state, &query.reference)
+        if parental::filters_artists(state) {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "eac_filtered_account",
+                "EAC verification requires an unfiltered account",
+            ));
+        }
+        Ok((
+            source(state, &query.reference)?,
+            state.parental.catalog_revision(),
+        ))
     })
     .await?
     .0;
+    let (captured, revision) = captured;
     jobs::enqueue_named_background(
         state,
         "eac_verify",
         Some(reference),
         move |state, cancel, id| {
-            let revision = state.parental.catalog_revision();
             let cancelled =
                 || cancel.load(Ordering::Acquire) || revision != state.parental.catalog_revision();
             let report = captured.verify(&state.data_dir, &cancelled, &mut |done, total| {

@@ -61,6 +61,9 @@ fn export_document(
         let _guard = lock(state)?;
         confirm(state, access)?;
         let backup = backup::capture(&state.data_dir);
+        if matches!(backup.integrity, backup::Part::Unreadable(_)) {
+            return Err(storage());
+        }
         if backup.is_empty() {
             return Err(refused("nothing to back up"));
         }
@@ -162,7 +165,7 @@ fn preview(held: &backup::Backup) -> Value {
             backup::Part::Unreadable(_) => "unreadable_preserved",
         }
     }
-    value!({"catalog":part(&held.catalog),"conclusions":part(&held.conclusions),"personal":part(&held.user),"sources":part(&held.sources),"accounts":part(&held.accounts),"parental":part(&held.parental),"made_at":held.made_at})
+    value!({"catalog":part(&held.catalog),"conclusions":part(&held.conclusions),"personal":part(&held.user),"sources":part(&held.sources),"accounts":part(&held.accounts),"parental":part(&held.parental),"integrity":part(&held.integrity),"made_at":held.made_at})
 }
 fn preview_revision(
     current: &backup::Backup,

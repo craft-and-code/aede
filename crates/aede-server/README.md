@@ -421,6 +421,9 @@ The optional `library_tools_v1` capability exposes explicit administrator mainte
 | --- | --- |
 | `/api/admin/v1/library-tools/credits` | GET paged exact-scope credits; POST add, exclude or restore |
 | `/api/admin/v1/library-tools/artist-merges` | GET shared filing choices; POST set or remove a rule for the next scan |
+| `/api/admin/v1/library-tools/integrity` | GET dated paged integrity evidence; POST explicit missing/all/resume check |
+| `/api/admin/v1/library-tools/integrity/duplicates` | GET retained whole-file, exact PCM or acoustic duplicate groups |
+| `/api/admin/v1/library-tools/forget` | GET exact paged preview; POST revision/filter-bound selective forgetting |
 | `/api/admin/v1/library-tools/documents` | GET bounded document export; POST no-write preview or explicitly confirmed import/restore |
 
 These routes are not a generic CLI executor. Full archives stay in native client transfers; restoring accounts invalidates sessions. The `source_review_acoustid` capability also includes AcoustID proposals in the existing review workflow.

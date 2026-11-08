@@ -35,3 +35,17 @@ Restaurer les comptes révoque les clés restaurées et renouvelle l’époque d
 ## AcoustID
 
 La capacité `source_review_acoustid` ajoute les propositions AcoustID à la consultation et aux décisions accepter/refuser/annuler existantes, avec les mêmes révisions exactes. `provider:acoustid` distingue leur origine. Leur lien vise l’enregistrement MusicBrainz proposé ; aucune adresse AcoustID n’est inventée. Ni calcul d’empreinte ni recherche externe ne sont déclenchés : ces opérations gardent leurs tâches explicites.
+
+Un identifiant d’artiste facultatif accepte un UUID ou un lien de fiche artiste MusicBrainz, normalisé en UUID minuscule. Le contrôle porte sur la forme, sans requête réseau pour vérifier l’identité. Un lien d’enregistrement ou d’édition est refusé avec `credit_artist_mbid_invalid`. Le drapeau facultatif `removable:true` indique qu’un crédit manuel peut être effacé définitivement par `action:remove`, avec son `id` complet et la `revision` courante. Son exclusion est aussi retirée ; les crédits d’autres périmètres et les preuves des fournisseurs restent intacts. L’exclusion et le rétablissement des crédits externes restent réversibles.
+
+## Intégrité globale, doublons et oubli sélectif
+
+Dans Diagnostic, « Intégrité des fichiers » établit les références manquantes, relit tous les fichiers ou reprend un contrôle interrompu. Le premier calcul constitue une référence, pas une preuve d’un fichier sain. Les différences ne remplacent jamais cette référence. Une reprise relit aussi les fichiers modifiés pendant l’arrêt d’une création de références. Les résultats distinguent absence, illisibilité et volume indisponible ; leur date et leur actualité restent visibles. Les pistes exclues de la lecture sont contrôlées aussi.
+
+L’option PCM compare les échantillons entiers originaux des FLAC/WAV 16/24/32 bits mono/stéréo, sans DSP. « Doublons de la bibliothèque » sépare fichiers identiques, audio PCM identique et empreintes Chromaprint communes. Une empreinte acoustique n’est pas une preuve bit à bit ; elle n’hérite pas de la date d’un contrôle SHA-256 plus récent. Aucune suppression de musique n’est proposée.
+
+La sauvegarde version 5 inclut `integrity.json` et les références d’anciens contrôles EAC. Une ancienne sauvegarde sans cette partie laisse les références actuelles intactes. Une restauration explicite de références rend les anciens résultats EAC incompatibles obsolètes ; ils ne peuvent plus bloquer une nouvelle sauvegarde. Un contrôle global en cours interdit une restauration concurrente. Sauvegardez aussi la musique séparément.
+
+L’administration propose l’oubli sélectif des enrichissements/décisions ou des analyses importées, éventuellement limitées à celles en attente et à une source. L’aperçu paginé liste précisément les éléments concernés avant confirmation. Une modification des données ou du filtre invalide la confirmation. Les fichiers audio, rapports originaux, annotations personnelles et références d’intégrité sont conservés. Un scan est nécessaire après l’oubli d’une source ; un enrichissement ultérieur peut la récupérer de nouveau. Voir le [contrat HTTP et ses limites](../../server/library-tools.md).
+
+Contrats administrateur : `GET`/`POST /api/admin/v1/library-tools/integrity`, `GET /api/admin/v1/library-tools/integrity/duplicates` et `GET`/`POST /api/admin/v1/library-tools/forget`. Les paramètres, révisions et limites sont décrits dans le guide anglais lié ci-dessus.
