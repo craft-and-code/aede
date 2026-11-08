@@ -449,6 +449,8 @@ impl Source {
         if cancelled() {
             return Err("EAC verification cancelled".into());
         }
+        let _work = crate::integrity_run::work_lock(data)
+            .map_err(|_| "integrity work is busy or unavailable")?;
         let logs = self.discover()?;
         if logs.iter().any(|(_, entry)| entry.error.is_some()) {
             return Err("an EAC journal is unreadable; no complete check was published".into());
@@ -517,7 +519,7 @@ impl Source {
             return Err("EAC source changed or check cancelled".into());
         }
         // References must survive cache eviction and travel with the main backup.
-        // The lock protects only publication, never audio decoding.
+        // The metadata writer lock protects only publication, never audio decoding.
         let guard = crate::integrity_run::lock(data)?;
         if cancelled() {
             return Err("EAC verification cancelled".into());

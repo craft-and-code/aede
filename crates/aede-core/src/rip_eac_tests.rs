@@ -17,6 +17,41 @@ fn cached_inspection_retains_the_verified_disc_coverage() {
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]
+fn eac_checks_exclude_global_integrity_work_and_restoration_in_both_directions() {
+    let (directory, source, _) = fixtures::reference_fixture("work-lock");
+    let work =
+        crate::store_lock::StoreLock::try_acquire(&directory.join(".integrity-work")).unwrap();
+    assert!(
+        source
+            .verify(&directory, &|| false, &mut |_, _| {})
+            .is_err()
+    );
+    assert!(!source.cache(&directory).exists());
+    drop(work);
+    let archive = crate::backup::capture(&directory);
+    let mut observed = false;
+    source
+        .verify(&directory, &|| false, &mut |_, _| {
+            observed = true;
+            assert!(
+                crate::integrity_run::check(
+                    &Catalog::default(),
+                    &directory,
+                    crate::integrity_run::Mode::All,
+                    false,
+                    &|| false,
+                    &mut |_, _| {}
+                )
+                .is_err()
+            );
+            assert!(crate::backup::restore_to(&archive, &directory).is_err());
+        })
+        .unwrap();
+    assert!(observed);
+    assert!(source.inspect(&directory).unwrap().current);
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn first_rip_hash_is_not_verified_and_reference_survives_cache_eviction() {
     let (directory, source, mut wav) = fixtures::reference_fixture("retained");
     let path = directory.join("track.wav");
@@ -218,7 +253,6 @@ fn album_verification_reuses_the_original_global_file_reference() {
 #[test]
 fn references_changed_during_verification_do_not_publish_a_conflicting_baseline() {
     let (directory, source, _) = fixtures::reference_fixture("concurrent");
-    let original = crate::backup::capture(&directory);
     let mut installed = false;
     let result = source.verify(&directory, &|| false, &mut |_, _| {
         if installed {
@@ -248,10 +282,8 @@ fn references_changed_during_verification_do_not_publish_a_conflicting_baseline(
                 },
             },
         );
-        let mut archive = original.clone();
-        archive.integrity =
-            crate::backup::Part::Held(crate::integrity_store::to_json(&references).unwrap());
-        crate::backup::restore_to(&archive, &directory).unwrap();
+        // Even a direct metadata write bypassing the work lock cannot publish conflicting evidence.
+        crate::integrity_store::save(&references, &directory).unwrap();
     });
     assert!(installed);
     assert!(

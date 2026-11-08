@@ -24,6 +24,10 @@ pub enum Mode {
     /// Continue the captured selection after an interrupted run.
     Resume,
 }
+/// Exclude overlapping reference checks and restoration without holding the catalogue writer lock.
+pub(crate) fn work_lock(data: &Path) -> std::io::Result<crate::store_lock::StoreLock> {
+    crate::store_lock::StoreLock::try_acquire(&data.join(".integrity-work"))
+}
 pub(crate) fn lock(data: &Path) -> Result<crate::store_lock::StoreLock, String> {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -206,8 +210,7 @@ pub fn check(
     cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<Run, String> {
-    let _work = crate::store_lock::StoreLock::try_acquire(&data.join(".integrity-work"))
-        .map_err(|_| "another integrity check is active")?;
+    let _work = work_lock(data).map_err(|_| "another integrity check is active")?;
     let mut held = Store::capture(data)
         .map_err(|e| e.to_string())?
         .unwrap_or_default();

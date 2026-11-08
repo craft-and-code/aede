@@ -481,7 +481,7 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
 /// Restore readable parts under the caller's writer lock. Saves are individually atomic, not one multi-file transaction.
 /// Restoring credentials rotates their epoch before any store is written and invalidates old sessions.
 pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::error::Error>> {
-    let _work = crate::store_lock::StoreLock::try_acquire(&data.join(".integrity-work"))?;
+    let _work = crate::integrity_run::work_lock(data)?;
     preflight(held, data)?;
     let accounts = held
         .accounts
