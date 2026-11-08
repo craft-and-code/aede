@@ -18,6 +18,8 @@ pub(super) struct MusicQuery {
     #[serde(rename = "ref")]
     reference: String,
     offset: Option<usize>,
+    group: Option<String>,
+    revision: Option<String>,
 }
 
 pub(super) async fn detail(
@@ -26,9 +28,15 @@ pub(super) async fn detail(
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query.map_err(|rejection| invalid_query(rejection.body_text()))?;
     bounded_text(&query.reference, "ref", MAX_REFERENCE_BYTES)?;
+    if query.offset.unwrap_or(0) > 1_000_000
+        || query.revision.as_ref().is_some_and(|r| r.len() != 16)
+        || (query.group.is_none() && query.revision.is_some())
+    {
+        return Err(invalid_query("invalid music group page"));
+    }
     let requested = EntityRef::parse_token(&query.reference)
         .filter(|entity| {
-            if query.offset.is_some() {
+            if query.offset.is_some() && query.group.is_none() {
                 return entity.kind == EntityKind::Artist;
             }
             matches!(
@@ -44,17 +52,17 @@ pub(super) async fn detail(
     crate::inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        if let Some(offset) = query.offset {
+        if let Some(offset) = query.offset.filter(|_| query.group.is_none()) {
             let sources = crate::inspection::held_sources(&state.data_dir)?;
             let mut value = member_participations::page(catalog, &sources, &requested, offset)?;
             contributor_portraits::attach(state, &requested, &mut value);
             return Ok(value);
         }
         if requested.kind == EntityKind::ReleaseGroup {
-            return release_group(catalog, &requested);
+            return page_groups(release_group(catalog, &requested)?, &query);
         }
         let sources = crate::inspection::held_sources(&state.data_dir)?;
-        match requested.kind {
+        let value = match requested.kind {
             EntityKind::Recording => recording(catalog, &sources, &requested),
             EntityKind::Work => work(catalog, &sources, &requested),
             EntityKind::Artist => {
@@ -63,7 +71,8 @@ pub(super) async fn detail(
                 Ok(value)
             }
             _ => Err(missing()),
-        }
+        }?;
+        page_groups(value, &query)
     })
     .await
 }
@@ -80,11 +89,61 @@ fn card(reference: &EntityRef, title: &str, mbid: Option<&str>, groups: Vec<Valu
     json!({"reference": reference.to_token(), "title":title, "mbid":mbid, "groups":groups})
 }
 
-fn group(kind: &str, mut rows: Vec<Value>) -> Value {
+fn group(kind: &str, rows: Vec<Value>) -> Value {
     let total = rows.len();
-    rows.truncate(PREVIEW);
     json!({"kind":kind,"items":rows,"total":total})
 }
+
+/// All groups keep their first page; an explicit group advances independently.
+fn page_groups(mut value: Value, query: &MusicQuery) -> Result<Value, ApiError> {
+    use std::hash::{Hash, Hasher};
+    let groups = value["groups"].as_array_mut().ok_or_else(missing)?;
+    if query
+        .group
+        .as_ref()
+        .is_some_and(|name| !groups.iter().any(|g| g["kind"].as_str() == Some(name)))
+    {
+        return Err(invalid_query("unknown group for this musical entity"));
+    }
+    for group in groups {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        group["items"].to_string().hash(&mut hash);
+        let revision = format!("{:016x}", hash.finish());
+        let selected = query.group.as_deref() == group["kind"].as_str();
+        if selected
+            && query
+                .revision
+                .as_ref()
+                .is_some_and(|expected| expected != &revision)
+        {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "music_group_changed",
+                "musical group changed; reload its first page",
+            ));
+        }
+        let offset = if selected {
+            query.offset.unwrap_or(0)
+        } else {
+            0
+        };
+        let rows = group["items"].as_array_mut().ok_or_else(missing)?;
+        let page = rows
+            .drain(..)
+            .skip(offset)
+            .take(PREVIEW)
+            .collect::<Vec<_>>();
+        group["items"] = json!(page);
+        group["offset"] = json!(offset);
+        group["limit"] = json!(PREVIEW);
+        group["revision"] = json!(revision);
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+#[path = "catalog_music_pages_tests.rs"]
+mod page_tests;
 
 fn row(reference: &EntityRef, title: &str, detail: String) -> Value {
     json!({"reference":reference.to_token(),"title":title,"detail":detail})
