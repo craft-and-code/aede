@@ -43,6 +43,8 @@ pub(crate) mod moods;
 mod preferences;
 #[path = "personal_query_editor.rs"]
 mod query_editor;
+#[path = "personal_reattachments.rs"]
+mod reattachments;
 #[path = "personal_relation_annotations.rs"]
 mod relation_annotations;
 #[path = "personal_search.rs"]
@@ -109,6 +111,7 @@ pub(super) fn account_routes() -> Router<ApiState> {
         .merge(search::routes())
         .merge(global_search::routes())
         .merge(relation_annotations::routes())
+        .merge(reattachments::routes())
         .route(
             "/api/me/v1/search/editor",
             axum::routing::post(query_editor::edit),

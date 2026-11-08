@@ -314,3 +314,11 @@ Unsupervised owners can also omit `ref` to edit or remove one of their own saved
 ## Artist folder images
 
 `artist_folder_images_v1` advertises authenticated `GET /api/me/v1/folders/artist-images?ref=ARTIST`. The server derives the folders from the artist's principal local editions. It uses the common artist parent only when it is below a watched root and the catalogue does not place another artist's edition there. Otherwise it starts at the artist's own edition folders. The existing folder scope handles exclusions, child symlinks, private data and supervised accounts. The response `{reference,entries,partial}` lists up to 200 opaque image entries using the folder metadata shape. Large images beyond 8 MiB, unavailable directories and traversal bounds can produce a partial result. The existing folder content route reads selected images. Browsing does not fetch external artwork.
+
+## GET /api/me/v1/reattachments
+
+Capability `personal_reattachments_v1` exposes only the authenticated owner's unresolved personal references and reversible decisions. Query `view=waiting|history|candidates`, `offset` (0–1,000,000); pages contain up to 50 rows. Candidate search additionally requires `from` belonging to that owner's waiting inventory and nonempty `q` (maximum 256 bytes). Aède reuses catalogue search and restricts candidates to the same entity kind. Artist-filtered accounts are refused because unresolved identities cannot prove parental visibility.
+
+## POST /api/me/v1/reattachments
+
+An account allowed to mutate private data can send `{action:"preview",from,to}` or `{action:"preview_undo",id}`. The reply contains exact endpoints, affected counts and a `revision`. Explicit `{action:"apply",from,to,revision}` or `{action:"undo",id,revision}` uses the existing conflict-checked CLI/core operation under the account writer lock. Changed affected data returns 409; incompatible destinations are never overwritten. Undo is allowed only while the moved records still match the stored snapshot. Other owners, audio files and provider claims are untouched. These revisions are optimistic edit guards, not cryptographic integrity references.

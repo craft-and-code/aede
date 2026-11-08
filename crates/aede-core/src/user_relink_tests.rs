@@ -239,3 +239,25 @@ fn manual_relink_and_undo_refuse_conflicts_without_changing_data() {
     assert_eq!(to_json(&data).to_string_pretty(), before);
     assert!(data.relink(LOCAL_USER, &to, &from, &catalog, 5).is_err());
 }
+
+#[test]
+fn preview_revision_binds_affected_owner_data_without_unrelated_churn() {
+    let from = EntityRef::new(EntityKind::Track, "old");
+    let to = EntityRef::new(EntityKind::Track, "new");
+    let mut data = UserData::default();
+    data.entry(LOCAL_USER, &from, 1).note = Some("Original note".into());
+    let first = data.reattachment_revision(LOCAL_USER, &from, &to);
+    data.entry("other", &from, 2).note = Some("Private note".into());
+    data.entry(
+        LOCAL_USER,
+        &EntityRef::new(EntityKind::Track, "unrelated"),
+        2,
+    )
+    .note = Some("Elsewhere".into());
+    assert_eq!(first, data.reattachment_revision(LOCAL_USER, &from, &to));
+    data.entry(LOCAL_USER, &from, 3).note = Some("Changed note".into());
+    assert_ne!(first, data.reattachment_revision(LOCAL_USER, &from, &to));
+    let next = data.reattachment_revision(LOCAL_USER, &from, &to);
+    data.entry(LOCAL_USER, &to, 4).rating = Some(5);
+    assert_ne!(next, data.reattachment_revision(LOCAL_USER, &from, &to));
+}

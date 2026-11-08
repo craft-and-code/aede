@@ -144,6 +144,21 @@ fn rewrite(data: &mut UserData, owner: &str, from: &EntityRef, to: &EntityRef) {
 }
 
 impl UserData {
+    /// Optimistic revision of the two affected owner snapshots, without unrelated owners or listens.
+    /// This is an edit guard, not an integrity or authentication digest.
+    pub fn reattachment_revision(&self, owner: &str, from: &EntityRef, to: &EntityRef) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        from.to_token().hash(&mut hash);
+        to.to_token().hash(&mut hash);
+        for target in [from, to] {
+            super::to_json(&snapshot(self, owner, target))
+                .to_string_compact()
+                .hash(&mut hash);
+        }
+        format!("{:016x}", hash.finish())
+    }
+
     /// Validates an explicit reattachment without changing any data.
     ///
     /// The source must be waiting, the destination must exist and have the same

@@ -290,3 +290,11 @@ Le propriétaire d’un compte non supervisé peut omettre `ref` pour modifier o
 ## Images des dossiers d’un artiste
 
 `GET /api/me/v1/folders/artist-images?ref=ARTISTE` (`artist_folder_images_v1`) part des dossiers des éditions principales de l’artiste. Le dossier parent commun est utilisé s’il se trouve sous une racine surveillée et ne contient pas d’édition cataloguée d’un autre artiste. La réponse `{reference,entries,partial}` contient au plus 200 sélecteurs d’images. Les exclusions, les liens symboliques et les restrictions de compte suivent les règles de la vue Dossiers. Les images de plus de 8 Mio et les dossiers inaccessibles peuvent rendre la liste partielle. Seul le contenu des images sélectionnées est lu par l’API des dossiers.
+
+## GET /api/me/v1/reattachments
+
+La capacité `personal_reattachments_v1` expose uniquement les références personnelles orphelines et les décisions réversibles du compte authentifié. Paramètres : `view=waiting|history|candidates`, `offset` de 0 à 1 000 000 ; pages de 50 lignes au maximum. La recherche de candidats exige aussi `from` présent dans l’inventaire du compte et un `q` non vide (256 octets maximum). Aède réutilise sa recherche et limite les candidats au même type d’entité. Les comptes filtrés par artiste sont refusés : une référence orpheline ne permet pas de garantir la visibilité parentale.
+
+## POST /api/me/v1/reattachments
+
+Un compte autorisé à modifier ses données peut envoyer `{action:"preview",from,to}` ou `{action:"preview_undo",id}`. La réponse contient les références exactes, les nombres de données concernées et une `revision`. La confirmation explicite `{action:"apply",from,to,revision}` ou `{action:"undo",id,revision}` réutilise l’opération CLI/cœur existante sous verrou d’écriture. Une modification des données concernées renvoie 409 ; aucune destination incompatible n’est écrasée. L’annulation reste possible tant que les données correspondent à l’instantané conservé. Les autres comptes, les fichiers audio et les affirmations des fournisseurs sont préservés. Ces révisions sont des gardes de concurrence, pas des empreintes d’intégrité cryptographiques.

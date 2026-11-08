@@ -1,0 +1,199 @@
+//! Explicit owner-private recovery, using the same inventory and reversible edits as the CLI.
+use super::*;
+use serde_json::{Value, json};
+const LIMIT: usize = 50;
+
+pub(super) fn routes() -> Router<ApiState> {
+    Router::new().route("/api/me/v1/reattachments", get(list).post(change))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    view: Option<String>,
+    offset: Option<usize>,
+    from: Option<String>,
+    q: Option<String>,
+}
+fn reference(raw: &str) -> Result<EntityRef, ApiError> {
+    bounded_text(raw, "reference", MAX_REFERENCE_BYTES)?;
+    EntityRef::parse_token(raw)
+        .filter(|r| !r.key.trim().is_empty())
+        .ok_or_else(|| invalid_reference("invalid personal reference"))
+}
+fn allowed(state: &ApiState) -> Result<(), ApiError> {
+    // An unresolved reference cannot be proven outside a blocked artist's graph.
+    if crate::parental::filters_artists(state) {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "reattachment_filtered",
+            "reference recovery is unavailable with artist filtering",
+        ));
+    }
+    Ok(())
+}
+fn summary(row: user::RelinkSummary) -> Value {
+    json!({"annotations":row.annotations,"plays":row.plays,"counts":row.counts,
+        "relations":row.relations,"playlists":row.playlists,"scrobbles":row.scrobbles})
+}
+async fn list(
+    State(state): State<ApiState>,
+    query: Result<Query<Selection>, QueryRejection>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    let owner = PersonalOwner::from_request(&state, &request)?;
+    empty_body(&body(request).await?)?;
+    allowed(&state)?;
+    let selection = parsed_query(query)?;
+    let view = selection.view.as_deref().unwrap_or("waiting");
+    let offset = selection.offset.unwrap_or(0);
+    if !["waiting", "history", "candidates"].contains(&view)
+        || offset > 1_000_000
+        || (view != "candidates" && (selection.from.is_some() || selection.q.is_some()))
+    {
+        return Err(invalid_query("invalid reattachment page"));
+    }
+    if let Some(q) = &selection.q {
+        bounded_text(q, "q", 256)?;
+    }
+    spawn_personal(state.inspection_slots.clone(), move || {
+        let (_guard, catalog, data) = locked_personal(&state)?;
+        owner.recheck(&state)?;
+        allowed(&state)?;
+        let view = selection.view.as_deref().unwrap_or("waiting");
+        let rows: Vec<Value> = match view {
+            "waiting" => user::waiting_references(&catalog, &data, &owner.id, None).into_iter().map(|row| {
+                json!({"reference":row.reference.to_token(),"title":row.reference.display_name(&catalog),
+                    "summary":{"annotations":row.annotations,"plays":row.plays,"counts":row.counts,
+                    "relations":row.relations,"playlists":row.playlists,"scrobbles":row.scrobbles}})
+            }).collect(),
+            "history" => data.relinks.iter().rev().filter(|r| r.owner == owner.id).map(|row| {
+                json!({"id":row.id,"from":row.from.to_token(),"to":row.to.to_token(),"at":row.at,
+                    "undone_at":row.undone_at,"can_undo":data.preview_undo_relink(&owner.id,row.id).is_ok()})
+            }).collect(),
+            _ => {
+                let from = reference(selection.from.as_deref().ok_or_else(|| invalid_query("from required"))?)?;
+                if !user::waiting_references(&catalog,&data,&owner.id,None).iter().any(|r| r.reference == from) {
+                    return Err(invalid_query("source is not an owned waiting reference"));
+                }
+                let q = selection.q.as_deref().filter(|q| !q.trim().is_empty()).ok_or_else(|| invalid_query("search text required"))?;
+                catalog.search(q,usize::MAX).into_iter().filter(|r| r.kind == from.kind)
+                    .filter_map(|r| EntityRef::of(&catalog,r.kind,r.id).map(|reference| json!({"reference":reference.to_token(),"title":r.name,"detail":r.detail}))).collect()
+            }
+        };
+        owner.admit(&state, Json(json!({"view":view,"total":rows.len(),"offset":offset,"limit":LIMIT,
+            "items":rows.into_iter().skip(offset).take(LIMIT).collect::<Vec<_>>()})))
+    })?.await.map_err(|_| unavailable())?
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Change {
+    Preview {
+        from: String,
+        to: String,
+    },
+    Apply {
+        from: String,
+        to: String,
+        revision: String,
+    },
+    PreviewUndo {
+        id: u64,
+    },
+    Undo {
+        id: u64,
+        revision: String,
+    },
+}
+impl Change {
+    fn writes(&self) -> bool {
+        matches!(self, Self::Apply { .. } | Self::Undo { .. })
+    }
+}
+fn refused(message: String) -> ApiError {
+    error(StatusCode::BAD_REQUEST, "reattachment_refused", message)
+}
+fn execute(
+    catalog: &Catalog,
+    data: &mut UserData,
+    owner: &str,
+    input: &Change,
+) -> Result<Value, ApiError> {
+    let undo = matches!(input, Change::PreviewUndo { .. } | Change::Undo { .. });
+    let (from, to, id) = match input {
+        Change::Preview { from, to } | Change::Apply { from, to, .. } => {
+            (reference(from)?, reference(to)?, None)
+        }
+        Change::PreviewUndo { id } | Change::Undo { id, .. } => {
+            let row = data
+                .relinks
+                .iter()
+                .find(|r| r.owner == owner && r.id == *id)
+                .ok_or_else(|| refused("unknown owned reattachment".into()))?;
+            (row.from.clone(), row.to.clone(), Some(*id))
+        }
+    };
+    let measured = if let Some(id) = id {
+        data.preview_undo_relink(owner, id)
+    } else {
+        data.preview_relink(owner, &from, &to, catalog)
+    }
+    .map_err(refused)?;
+    let revision = data.reattachment_revision(owner, &from, &to);
+    if let Change::Apply {
+        revision: expected, ..
+    }
+    | Change::Undo {
+        revision: expected, ..
+    } = input
+        && expected != &revision
+    {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "reattachment_changed",
+            "personal records changed; preview again",
+        ));
+    }
+    let saved_id = match input {
+        Change::Apply { .. } => Some(
+            data.relink(owner, &from, &to, catalog, clock::now_seconds())
+                .map_err(refused)?,
+        ),
+        Change::Undo { id, .. } => {
+            data.undo_relink(owner, *id, clock::now_seconds())
+                .map_err(refused)?;
+            Some(*id)
+        }
+        _ => id,
+    };
+    Ok(
+        json!({"from":from.to_token(),"to":to.to_token(),"id":saved_id,"undo":undo,"applied":input.writes(),"revision":revision,"summary":summary(measured)}),
+    )
+}
+async fn change(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
+    let owner = PersonalOwner::from_request(&state, &request)?;
+    owner.require_mutation()?;
+    no_query(&request)?;
+    allowed(&state)?;
+    let input: Change = json_body(request).await?;
+    spawn_personal(state.inspection_slots.clone(), move || {
+        if input.writes() {
+            locked_update(&state.data_dir, &state, &owner, |catalog, data| {
+                allowed(&state)?;
+                execute(catalog, data, &owner.id, &input).map(Json)
+            })
+        } else {
+            let (_guard, catalog, mut data) = locked_personal(&state)?;
+            allowed(&state)?;
+            owner.admit(
+                &state,
+                execute(&catalog, &mut data, &owner.id, &input).map(Json)?,
+            )
+        }
+    })?
+    .await
+    .map_err(|_| unavailable())?
+}
+
+#[cfg(test)]
+#[path = "personal_reattachments_tests.rs"]
+mod tests;

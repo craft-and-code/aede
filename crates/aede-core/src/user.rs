@@ -25,6 +25,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::model::{Catalog, EntityKind, Id};
 use crate::text;
 
+#[path = "user_waiting.rs"]
+mod waiting;
+pub use waiting::{WaitingReference, waiting_references};
+
 #[path = "user_album_selection.rs"]
 mod album_selection;
 pub use album_selection::AlbumSelection;
