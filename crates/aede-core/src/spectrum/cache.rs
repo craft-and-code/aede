@@ -48,8 +48,19 @@ struct Stamp {
     pcm_admission_revision: String,
     input: Input,
     decoder: String,
+    #[serde(default)]
+    settings: Option<super::settings::Settings>,
 }
-pub(super) fn stamp(mut png: Vec<u8>, input: Input, decoder: &str) -> Result<Vec<u8>, String> {
+#[cfg(test)]
+pub(super) fn stamp(png: Vec<u8>, input: Input, decoder: &str) -> Result<Vec<u8>, String> {
+    stamp_with_settings(png, input, decoder, &super::settings::Settings::default())
+}
+pub(super) fn stamp_with_settings(
+    mut png: Vec<u8>,
+    input: Input,
+    decoder: &str,
+    settings: &super::settings::Settings,
+) -> Result<Vec<u8>, String> {
     // Only the trusted renderer's output reaches this function. Put the stamp
     // after IHDR so freshness reads never traverse compressed image data.
     if png.get(..8) != Some(b"\x89PNG\r\n\x1a\n")
@@ -65,6 +76,7 @@ pub(super) fn stamp(mut png: Vec<u8>, input: Input, decoder: &str) -> Result<Vec
         pcm_admission_revision: crate::PCM_ADMISSION_REVISION.into(),
         input,
         decoder: decoder.into(),
+        settings: Some(settings.clone()),
     })
     .map_err(|e| e.to_string())?;
     TEXtChunk::new(KEY, record)
@@ -74,6 +86,20 @@ pub(super) fn stamp(mut png: Vec<u8>, input: Input, decoder: &str) -> Result<Vec
     Ok(png)
 }
 pub(super) fn current(audio: &Path, picture: &Path) -> bool {
+    read_current(audio, picture, None)
+}
+pub(super) fn current_with_settings(
+    audio: &Path,
+    picture: &Path,
+    settings: &super::settings::Settings,
+) -> bool {
+    read_current(audio, picture, Some(settings))
+}
+fn read_current(
+    audio: &Path,
+    picture: &Path,
+    settings: Option<&super::settings::Settings>,
+) -> bool {
     let Ok(meta) = fs::symlink_metadata(picture) else {
         return false;
     };
@@ -107,4 +133,11 @@ pub(super) fn current(audio: &Path, picture: &Path) -> bool {
         && record.decoder_provenance == crate::PCM_DECODER_PROVENANCE
         && record.pcm_admission_revision == crate::PCM_ADMISSION_REVISION
         && record.input == input
+        && settings.is_none_or(|wanted| {
+            record
+                .settings
+                .as_ref()
+                .unwrap_or(&super::settings::Settings::default())
+                == wanted
+        })
 }

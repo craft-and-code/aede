@@ -36,7 +36,10 @@ fn arguments(request: &JobRequest) -> Vec<String> {
                     .map(String::from),
                 ),
                 Some(aede_server::GenerationStep::Spectrum) => {
-                    args.extend(["spectrum", "--threads=1"].map(String::from))
+                    args.extend(["spectrum", "--threads=1"].map(String::from));
+                    if let Some(drawing) = &plan.drawing {
+                        args.push(format!("--spectrum-settings={}", drawing.document()));
+                    }
                 }
                 Some(aede_server::GenerationStep::M3u) => {
                     args.extend(["playlist"].map(String::from))
@@ -72,6 +75,9 @@ fn arguments(request: &JobRequest) -> Vec<String> {
         JobRequest::Analyze(media) | JobRequest::Spectrum(media) => {
             let spectrum = matches!(request, JobRequest::Spectrum(_));
             args.push(if spectrum { "spectrum" } else { "analyze" }.into());
+            if spectrum && let Some(drawing) = &media.drawing {
+                args.push(format!("--spectrum-settings={}", drawing.document()));
+            }
             if media.force {
                 args.push(if spectrum { "--full" } else { "--force" }.into());
             }
@@ -209,6 +215,7 @@ fn run_sequence(
             steps.push(JobRequest::Generate(aede_server::GenerationRequest {
                 steps: vec![step],
                 roots: plan.roots.clone(),
+                drawing: plan.drawing.clone(),
             }));
         }
     } else {

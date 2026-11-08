@@ -25,6 +25,11 @@ pub const DEFAULT_SIZE: spectrum::Size = spectrum::Size::Half;
 pub fn spectrum(args: &Args) -> Res {
     let requested_threads = args.number_or("threads", 0)?;
     let catalog = load(args)?;
+    let mut drawing = args
+        .value("spectrum-settings")
+        .map(spectrum::settings::Settings::parse)
+        .transpose()?
+        .unwrap_or_default();
     let scope = super::scope_of(args, &catalog)?;
     let redraw_everything = args.has("full");
     let dry_run = args.has("dry-run");
@@ -35,7 +40,20 @@ pub fn spectrum(args: &Args) -> Res {
         None => DEFAULT_SIZE,
     };
 
-    let work = to_draw(&catalog, &scope, redraw_everything);
+    if args.value("size").is_some() {
+        (drawing.width, drawing.height) = size.dimensions();
+    }
+    let work = to_draw(&catalog, &scope, true)
+        .into_iter()
+        .filter(|file| {
+            redraw_everything
+                || if args.value("spectrum-settings").is_none() {
+                    spectrum::out_of_date(&file.0, &file.1)
+                } else {
+                    spectrum::out_of_date_with_settings(&file.0, &file.1, &drawing)
+                }
+        })
+        .collect::<Vec<_>>();
     println!("{}", ui::section("Spectrograms"));
     if work.is_empty() {
         let held = catalog
@@ -57,9 +75,8 @@ pub fn spectrum(args: &Args) -> Res {
     println!(
         "  {}",
         ui::dim(&format!(
-            "pictures are drawn at {} size; changing --size does not redraw \
-             what is already there — --full does",
-            size.as_str()
+            "plot: {} × {} pixels, {} palette; --full redraws all current pictures",
+            drawing.width, drawing.height, drawing.palette
         ))
     );
 
@@ -84,19 +101,12 @@ pub fn spectrum(args: &Args) -> Res {
     let total = work.len();
     let threads = aede_core::scan::resolve_threads(requested_threads).min(total.max(1));
     draw_pictures(work, threads, |audio, picture, title| {
-        spectrum::render_cancellable_with_title(
-            audio,
-            picture,
-            size,
-            Some(title),
-            &|| false,
-            &|| {
-                program
-                    .get_or_init(ffmpeg::find)
-                    .clone()
-                    .ok_or_else(|| ffmpeg::missing("decoding this spectrogram format"))
-            },
-        )
+        spectrum::render_with_settings(audio, picture, &drawing, Some(title), &|| false, &|| {
+            program
+                .get_or_init(ffmpeg::find)
+                .clone()
+                .ok_or_else(|| ffmpeg::missing("decoding this spectrogram format"))
+        })
     })
 }
 

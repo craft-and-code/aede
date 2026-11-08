@@ -558,6 +558,11 @@ const OPTIONS: &[&str] = &[
 /// option nobody can type, and only something comparing the two can notice.
 const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
     (
+        "spectrum-settings",
+        &["spectrum"],
+        "configure spectrogram geometry and palette",
+    ),
+    (
         "device-certificate",
         &["cast"],
         "pin the Google Cast receiver leaf-certificate SHA-256",

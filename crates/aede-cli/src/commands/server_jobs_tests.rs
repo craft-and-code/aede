@@ -258,6 +258,7 @@ fn cancelled_execution_returns_130_and_preserves_prior_output() {
 #[test]
 fn media_jobs_keep_catalog_folder_in_one_literal_argument() {
     let media = aede_server::MediaJobRequest {
+        drawing: None,
         track: None,
         targets: vec!["/music/album with spaces".into()],
         force: true,
@@ -277,6 +278,7 @@ fn media_jobs_keep_catalog_folder_in_one_literal_argument() {
         ]
     );
     let track = aede_server::MediaJobRequest {
+        drawing: None,
         track: Some("track:sample".into()),
         targets: vec!["/music/album/one.flac".into()],
         ..media.clone()
@@ -389,6 +391,7 @@ fn generation_keeps_order_and_bounded_workers_and_reports_partial_stage_failure(
     let mut calls = Vec::new();
     run_sequence(
         JobRequest::Generate(GenerationRequest {
+            drawing: None,
             steps: stages.to_vec(),
             roots: vec!["/music".into()],
         }),
@@ -414,6 +417,7 @@ fn generation_keeps_order_and_bounded_workers_and_reports_partial_stage_failure(
     let mut visited = 0;
     let output = run_sequence(
         JobRequest::Generate(GenerationRequest {
+            drawing: None,
             steps: stages.to_vec(),
             roots: vec!["/music".into()],
         }),
@@ -438,6 +442,7 @@ fn cancelling_a_generation_never_launches_the_next_stage() {
     let mut visited = 0;
     let result = run_sequence(
         JobRequest::Generate(GenerationRequest {
+            drawing: None,
             steps: vec![GenerationStep::M3u, GenerationStep::Lyrics],
             roots: vec!["/music".into()],
         }),
@@ -627,4 +632,49 @@ fn exact_artist_summary_jobs_use_a_value_option_without_positional_name_expansio
         Some("artist:example: --data=elsewhere")
     );
     assert!(parsed.positionals.is_empty());
+}
+
+#[test]
+fn captured_spectrogram_style_reaches_only_the_spectrum_worker() {
+    use aede_server::{GenerationRequest, GenerationStep};
+    let drawing = aede_core::spectrum::settings::Settings {
+        width: 1800,
+        height: 940,
+        palette: "custom".into(),
+        colors: vec![[10, 20, 30], [240, 230, 220]],
+    };
+    let mut calls = Vec::new();
+    run_sequence(
+        JobRequest::Generate(GenerationRequest {
+            drawing: Some(drawing.clone()),
+            steps: vec![
+                GenerationStep::Analyze,
+                GenerationStep::Spectrum,
+                GenerationStep::M3u,
+            ],
+            roots: vec!["/music".into()],
+        }),
+        &AtomicBool::new(false),
+        |request| {
+            calls.push(arguments(&request));
+            Ok(JobOutput::default())
+        },
+    )
+    .unwrap();
+    assert!(
+        Args::parse(calls[0].clone())
+            .value("spectrum-settings")
+            .is_none()
+    );
+    let spectrum = Args::parse(calls[1].clone());
+    let actual = aede_core::spectrum::settings::Settings::parse(
+        spectrum.value("spectrum-settings").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(actual, drawing);
+    assert!(
+        Args::parse(calls[2].clone())
+            .value("spectrum-settings")
+            .is_none()
+    );
 }

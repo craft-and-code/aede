@@ -136,6 +136,8 @@ pub struct FetchRequest {
 /// Catalog-resolved local media work; HTTP accepts release references instead of paths.
 #[derive(Clone, Debug)]
 pub struct MediaJobRequest {
+    /// Explicit shared spectrogram preferences, captured once for this job.
+    pub drawing: Option<aede_core::spectrum::settings::Settings>,
     /// Exact catalog paths resolved by the server before admission.
     pub targets: Vec<String>,
     /// Exact track reference for one-file analysis; suppresses album report writes.
@@ -149,6 +151,7 @@ pub struct MediaJobRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MediaSelection {
+    drawing: Option<aede_core::spectrum::settings::Settings>,
     release: Option<String>,
     track: Option<String>,
     #[serde(default)]
@@ -172,6 +175,8 @@ pub enum GenerationStep {
 /// A sequential, cancellable plan owned by one Aède server.
 #[derive(Clone, Debug)]
 pub struct GenerationRequest {
+    /// Optional plotting settings captured with the generation plan.
+    pub drawing: Option<aede_core::spectrum::settings::Settings>,
     /// One to four distinct stages in the requested order.
     pub steps: Vec<GenerationStep>,
     /// Current watched roots captured by the server, never accepted from an HTTP body.
@@ -180,6 +185,7 @@ pub struct GenerationRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GenerationInput {
+    drawing: Option<aede_core::spectrum::settings::Settings>,
     steps: Vec<GenerationStep>,
 }
 
@@ -965,6 +971,12 @@ async fn generation_route(
         .get::<super::auth::Principal>()
         .cloned();
     let input: GenerationInput = decode(&body(request, MAX_BODY).await?)?;
+    if let Some(drawing) = &input.drawing {
+        drawing.validate().map_err(super::invalid_query)?;
+        if !input.steps.contains(&GenerationStep::Spectrum) {
+            return Err(super::invalid_query("drawing requires a spectrum stage"));
+        }
+    }
     let roots = super::inspection::inspect(state.clone(), move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(super::unavailable)?;
@@ -978,6 +990,7 @@ async fn generation_route(
     enqueue(
         state,
         JobRequest::Generate(GenerationRequest {
+            drawing: input.drawing,
             steps: input.steps,
             roots,
         }),
@@ -1042,6 +1055,12 @@ async fn media_route(
         .cloned();
     let bytes = body(request, MAX_BODY).await?;
     let selected: MediaSelection = decode(&bytes)?;
+    if let Some(drawing) = &selected.drawing {
+        if !spectrum {
+            return Err(super::invalid_query("drawing requires spectrum generation"));
+        }
+        drawing.validate().map_err(super::invalid_query)?;
+    }
     let (reference, kind) = match (selected.release.as_ref(), selected.track.as_ref()) {
         (Some(reference), None) => (reference.clone(), EntityKind::Release),
         (None, Some(reference)) if !spectrum => (reference.clone(), EntityKind::Track),
@@ -1071,6 +1090,7 @@ async fn media_route(
             super::auth::recheck(state, principal)?;
         }
         Ok(MediaJobRequest {
+            drawing: selected.drawing,
             targets: vec![path.clone()],
             track: selected.track,
             force: selected.force,

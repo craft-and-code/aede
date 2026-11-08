@@ -1153,3 +1153,40 @@ fn corrupt_flac32_cannot_resolve_compatibility_or_replace_a_retained_image() {
     assert_eq!(std::fs::read(picture).unwrap(), b"retained image");
     assert_eq!(std::fs::read(audio).unwrap(), bytes);
 }
+
+#[test]
+fn drawing_geometry_and_palette_invalidate_only_the_selected_style() {
+    let files = SpectralFiles::new();
+    let audio = files.0.join("style.opus");
+    std::fs::write(
+        &audio,
+        include_bytes!("../../aede-audio/tests/fixtures/opus-stereo.opus"),
+    )
+    .unwrap();
+    let picture = picture_for(&audio);
+    let mut style = settings::Settings {
+        width: 320,
+        height: 160,
+        ..Default::default()
+    };
+    render_with_settings(&audio, &picture, &style, None, &|| false, &|| {
+        panic!("native fixture")
+    })
+    .unwrap();
+    let png = std::fs::read(&picture).unwrap();
+    // PNG IHDR records the complete image, including the shared renderer margins.
+    assert!(u32::from_be_bytes(png[16..20].try_into().unwrap()) >= 320);
+    assert!(!out_of_date_with_settings(&audio, &picture, &style));
+    style.palette = "blue".into();
+    assert!(out_of_date_with_settings(&audio, &picture, &style));
+    assert!(
+        !out_of_date(&audio, &picture),
+        "legacy cache remains source-based"
+    );
+    render_with_settings(&audio, &picture, &style, None, &|| false, &|| {
+        panic!("native fixture")
+    })
+    .unwrap();
+    assert_ne!(std::fs::read(&picture).unwrap(), png);
+    assert!(!out_of_date_with_settings(&audio, &picture, &style));
+}

@@ -13,6 +13,8 @@ mod cache;
 mod legacy;
 mod measure;
 mod native;
+/// Persisted plotting preferences shared by the CLI and server.
+pub mod settings;
 
 /// Folder written beside the audio, holding one picture per track.
 pub const FOLDER: &str = "spectrograms";
@@ -70,6 +72,15 @@ pub fn out_of_date(audio: &Path, picture: &Path) -> bool {
         return !picture.is_file();
     }
     !cache::current(audio, picture)
+}
+
+/// Whether an image predates the requested drawing preferences or its current source.
+pub fn out_of_date_with_settings(
+    audio: &Path,
+    picture: &Path,
+    settings: &settings::Settings,
+) -> bool {
+    !cache::current_with_settings(audio, picture, settings)
 }
 
 /// Legacy ASCII caption formatter retained for Rust API compatibility.
@@ -136,6 +147,31 @@ pub fn render_cancellable_with_title(
     cancelled: &dyn Fn() -> bool,
     external: &dyn Fn() -> Result<String, String>,
 ) -> Result<(), String> {
+    let (width, height) = size.dimensions();
+    render_with_settings(
+        audio,
+        picture,
+        &settings::Settings {
+            width,
+            height,
+            ..Default::default()
+        },
+        title,
+        cancelled,
+        external,
+    )
+}
+
+/// Draw through FlacCompagnon with explicit validated geometry and palette.
+pub fn render_with_settings(
+    audio: &Path,
+    picture: &Path,
+    settings: &settings::Settings,
+    title: Option<&str>,
+    cancelled: &dyn Fn() -> bool,
+    external: &dyn Fn() -> Result<String, String>,
+) -> Result<(), String> {
+    settings.validate()?;
     admit(cancelled)?;
     crate::copy::validate_source(audio)?;
     let identity = cache::Input::read(audio)?;
@@ -146,7 +182,7 @@ pub fn render_cancellable_with_title(
         return Err("spectrogram output must differ from its source".into());
     }
     publish_with(picture, cancelled, |output| {
-        let (width, height) = size.dimensions();
+        let (width, height) = (settings.width, settings.height);
         let options = AnalysisOptions {
             width,
             height,
@@ -205,11 +241,18 @@ pub fn render_cancellable_with_title(
         identity.unchanged(audio)?;
         let mut labels = image_labels(audio, title.or_else(|| tags.first("title")), &info);
         labels.artist = tags.first("artist").unwrap_or("").to_string();
-        let bytes = engine::render_png(&data, &labels, &RenderOptions::default())
-            .map_err(|e| e.to_string())?;
+        let bytes = engine::render_png(
+            &data,
+            &labels,
+            &RenderOptions {
+                palette: settings.renderer_palette()?,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
         admit(cancelled)?;
         identity.unchanged(audio)?;
-        let bytes = cache::stamp(bytes, identity.clone(), decoder)?;
+        let bytes = cache::stamp_with_settings(bytes, identity.clone(), decoder, settings)?;
         std::fs::write(output, bytes).map_err(|e| e.to_string())?;
         admit(cancelled)?;
         identity.unchanged(audio)

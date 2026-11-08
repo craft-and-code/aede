@@ -4,7 +4,7 @@ La version candidate de spectrum dessine des spectrogrammes à côté de la musi
 
 La zone spectrale verte standard mesure 1200×627 par défaut ; --size full choisit 1800×940. half reste un alias de standard. Le PCM natif et le profil DSF/DFF DSD64/128 mono/stéréo ne nécessitent aucun exécutable FFmpeg. Les configurations non admises conservent un décodage externe optionnel ; calcul spectral et dessin restent en Rust.
 
-Les images portant une empreinte de génération à jour sont conservées sans --full, même si la taille demandée a changé. Les anciennes images sans cette version sont régénérées une fois ; la fraîcheur compare la taille du fichier et sa date complète, nanosecondes comprises. --dry-run liste les résultats prévus sans dessin ; --threads règle le parallélisme. Ces API candidates attendent une publication coordonnée.
+Les images portant une empreinte de génération à jour sont conservées sans --full, même si la taille demandée a changé. Les anciennes images sans cette version sont régénérées une fois ; la fraîcheur compare la taille du fichier et sa date complète, nanosecondes comprises. --dry-run liste les résultats prévus sans dessin ; --threads règle le parallélisme. Ces API candidates attendent une publication coordonnée. L’option explicite `--spectrum-settings JSON` ajoute la géométrie et la palette choisies au contrôle de fraîcheur.
 
 Les valeurs invalides de `--threads` sont refusées avant tout traitement, même pour une sélection vide, des images à jour ou un aperçu `--dry-run`.
 
@@ -47,3 +47,5 @@ La sortie décrit l’opération ou les données choisies. Lire avertissements e
 [analyze](analyze.md), [copy](copy.md).
 
 Guide détaillé existant : [spectrograms.md](../../spectrograms.md).
+
+`--spectrum-settings` prend `{width,height,palette,colors}` : dimensions de 64 à 8192 pixels, maximum de 16 777 216 pixels pour le graphique hors marges ; palette green, blue, amber, violet ou custom ; une à trois couleurs RGB (trois entiers de 0 à 255). Un `--size` fourni explicitement remplace les dimensions du document. Les interpolations de couleurs et la génération restent dans FlacCompagnon.

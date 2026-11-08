@@ -400,6 +400,8 @@ pub fn print_index() {
                        --size full draws 1800x940. Legacy half means standard.
                        PNG is lossless; FFmpeg is optional for unadmitted codec profiles.
                        Changing --size keeps current pictures; --full redraws.
+                       --spectrum-settings JSON sets plot width, height and palette;
+                       its style changes redraw stale pictures. See spectrum documentation.
   analyze [folder…]    Run FlacCompagnon's acoustic analysis on catalogued albums.
                        --json saves <album>.json in each album folder;
                        --threads sets how many tracks run at once.
