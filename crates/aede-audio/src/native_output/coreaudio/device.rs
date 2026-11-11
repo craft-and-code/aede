@@ -32,11 +32,54 @@ pub(super) fn retire(device: u32) -> Result<(), String> {
     Ok(())
 }
 
+fn available_device(uid: &str) -> Result<u32, String> {
+    let device = api::resolve(uid)?;
+    let retired = RETIRED
+        .lock()
+        .map_err(|_| "DoP retired-device state is poisoned")?;
+    if retired.len() >= 1024 || retired.contains(&device) {
+        return Err(
+            "this DAC had a failed DoP deregistration; restart the process before reuse".into(),
+        );
+    }
+    Ok(device)
+}
+
+#[cfg(feature = "device-events")]
+fn admit_shared_clock(rate: u32, owner: Option<i32>) -> Result<(), String> {
+    if !(8000..=384000).contains(&rate) {
+        return Err("invalid shared PCM clock".into());
+    }
+    if owner.is_some_and(|pid| pid != -1) {
+        return Err("the PCM clock belongs to an exclusive audio session".into());
+    }
+    Ok(())
+}
+
+/// Shared PCM changes only the nominal clock; no exclusive lease or hardware gain is taken.
+#[cfg(feature = "device-events")]
+pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<(), String> {
+    admit_shared_clock(rate, None)?;
+    let _guard = control_guard()?;
+    let device = available_device(uid)?;
+    let hog = Property::global(b"oink");
+    admit_shared_clock(
+        rate,
+        api::has(device, hog)
+            .then(|| api::get(device, hog))
+            .transpose()?,
+    )?;
+    api::set_confirmed(device, Property::global(b"nsrt"), f64::from(rate))
+        .map_err(|error| format!("CoreAudio PCM clock preparation: {error}"))
+}
+
 pub(super) struct HalDevice {
     pub device: u32,
     pub stream: u32,
     uid: String,
     channels: usize,
+    pcm: bool,
+    pub input: bool,
 }
 pub(super) struct Prepared {
     pub lease: Lease<HalDevice>,
@@ -64,16 +107,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared, String> {
     let _guard = control_guard()?;
     current()?;
-    let device = api::resolve(uid)?;
-    let retired = RETIRED
-        .lock()
-        .map_err(|_| "DoP retired-device state is poisoned")?;
-    if retired.len() >= 1024 || retired.contains(&device) {
-        return Err(
-            "this DAC had a failed DoP deregistration; restart the process before reuse".into(),
-        );
-    }
-    drop(retired);
+    let device = available_device(uid)?;
     let output = streams(device, api::OUTPUT)?;
     let [stream] = output.as_slice() else {
         return Err("DoP requires one explicitly ordered output stream".into());
@@ -83,6 +117,8 @@ pub(super) fn prepare(
         stream: *stream,
         uid: uid.into(),
         channels: format.channels(),
+        pcm: format.is_pcm(),
+        input: !streams(device, api::INPUT)?.is_empty(),
     };
     backend.health()?;
     let physical: Vec<Ranged> = api::list(*stream, Property::global(b"pfta"))?;
@@ -125,11 +161,25 @@ pub(super) fn prepare(
         (*stream, Property::global(b"sfmt")),
         (*stream, Property::global(b"schn")),
     ];
-    for element in 0..=format.channels() as u32 {
-        for selector in [b"volm", b"mute"] {
-            let address = Property::output(selector, element);
-            if api::has(device, address) {
-                watched.push((device, address));
+    if format.is_pcm() {
+        watched.push((
+            device,
+            Property {
+                selector: u32::from_be_bytes(*b"stm#"),
+                scope: api::INPUT,
+                element: 0,
+            },
+        ));
+    }
+    // DoP payload bits cannot survive device attenuation/muting. PCM owns no
+    // device volume: the user's existing hardware listening controls remain live.
+    if !format.is_pcm() {
+        for element in 0..=format.channels() as u32 {
+            for selector in [b"volm", b"mute"] {
+                let address = Property::output(selector, element);
+                if api::has(device, address) {
+                    watched.push((device, address));
+                }
             }
         }
     }
@@ -140,6 +190,43 @@ pub(super) fn prepare(
         tail,
         watched,
     })
+}
+
+// The callback still owns one interleaved output buffer. PCM can explicitly
+// disable one independent input stream for its own IOProc; DoP stays output-only.
+fn dedicated_streams(outputs: &[u32], inputs: &[u32], selected: u32, pcm: bool) -> bool {
+    outputs == [selected]
+        && (inputs.is_empty() || pcm && inputs.len() == 1 && !inputs.contains(&selected))
+}
+fn dedicated_output(device: u32, stream: u32, pcm: bool) -> Result<bool, String> {
+    Ok(dedicated_streams(
+        &streams(device, api::OUTPUT)?,
+        &streams(device, api::INPUT)?,
+        stream,
+        pcm,
+    ) && api::get::<u32>(stream, Property::global(b"sdir"))? == 0
+        && api::get::<u32>(stream, Property::global(b"schn"))? == 1
+        && api::get::<u32>(stream, Property::global(b"sact"))? == 1)
+}
+
+fn admit_controls(pcm: bool, volume: Option<f32>, mute: Option<u32>) -> Result<(), String> {
+    if volume.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v))
+        || mute.is_some_and(|m| m > 1)
+    {
+        return Err("native output device controls returned invalid values".into());
+    }
+    if !pcm && volume.is_some_and(|v| v != 1.0) {
+        return Err(
+            "DoP requires unity device gain; the existing system control was preserved".into(),
+        );
+    }
+    if !pcm && mute.is_some_and(|m| m != 0) {
+        return Err(
+            "DoP requires an unmuted hardware route; the existing system control was preserved"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 impl Backend for HalDevice {
@@ -153,19 +240,19 @@ impl Backend for HalDevice {
         api::get(self.device, Property::global(b"nsrt"))
     }
     fn set_rate(&mut self, value: f64) -> Result<(), String> {
-        api::set(self.device, Property::global(b"nsrt"), value)
+        api::set_confirmed(self.device, Property::global(b"nsrt"), value)
     }
     fn physical(&self) -> Result<Description, String> {
         api::get(self.stream, Property::global(b"pft "))
     }
     fn set_physical(&mut self, value: Description) -> Result<(), String> {
-        api::set(self.stream, Property::global(b"pft "), value)
+        api::set_confirmed(self.stream, Property::global(b"pft "), value)
     }
     fn virtual_format(&self) -> Result<Description, String> {
         api::get(self.stream, Property::global(b"sfmt"))
     }
     fn set_virtual(&mut self, value: Description) -> Result<(), String> {
-        api::set(self.stream, Property::global(b"sfmt"), value)
+        api::set_confirmed(self.stream, Property::global(b"sfmt"), value)
     }
     fn health(&self) -> Result<(), String> {
         if api::get::<u32>(self.device, Property::global(b"livn"))? != 1
@@ -177,13 +264,13 @@ impl Backend for HalDevice {
         {
             return Err("the initial CoreAudio DoP profile requires a physical USB DAC".into());
         }
-        if streams(self.device, api::OUTPUT)? != [self.stream]
-            || !streams(self.device, api::INPUT)?.is_empty()
-            || api::get::<u32>(self.stream, Property::global(b"sdir"))? != 0
-            || api::get::<u32>(self.stream, Property::global(b"schn"))? != 1
-            || api::get::<u32>(self.stream, Property::global(b"sact"))? != 1
+        if !dedicated_output(self.device, self.stream, self.pcm)?
+            || (!streams(self.device, api::INPUT)?.is_empty()) != self.input
         {
-            return Err("DoP requires a dedicated active output-only DAC stream".into());
+            return Err(
+                "native output requires one ordered active stream and a supported input topology"
+                    .into(),
+            );
         }
         if self.channels == 2
             && api::list::<u32>(self.device, Property::output(b"dch2", 0))? != [1, 2]
@@ -194,16 +281,16 @@ impl Backend for HalDevice {
         }
         for element in 0..=self.channels as u32 {
             let volume = Property::output(b"volm", element);
-            if api::has(self.device, volume) && api::get::<f32>(self.device, volume)? != 1.0 {
-                return Err(
-                    "DoP requires unity device gain; the existing system control was preserved"
-                        .into(),
-                );
-            }
             let mute = Property::output(b"mute", element);
-            if api::has(self.device, mute) && api::get::<u32>(self.device, mute)? != 0 {
-                return Err("DoP requires an unmuted hardware route; the existing system control was preserved".into());
-            }
+            admit_controls(
+                self.pcm,
+                api::has(self.device, volume)
+                    .then(|| api::get::<f32>(self.device, volume))
+                    .transpose()?,
+                api::has(self.device, mute)
+                    .then(|| api::get::<u32>(self.device, mute))
+                    .transpose()?,
+            )?;
         }
         Ok(())
     }
@@ -211,10 +298,49 @@ impl Backend for HalDevice {
 
 /// Read-only inventory. A listed device is not a qualified DoP route.
 pub(crate) fn inventory() -> Result<Vec<(String, String)>, String> {
+    inventory_for(false)
+}
+/// Read only route facts before an integer queue acquires native ownership.
+#[cfg(feature = "integer-output")]
+pub(crate) fn check_integer_device(uid: &str) -> Result<(), String> {
+    let device = api::resolve(uid)?;
+    let output = streams(device, api::OUTPUT)?;
+    let [stream] = output.as_slice() else {
+        return Err("DoP requires one explicitly ordered output stream".into());
+    };
+    HalDevice {
+        device,
+        stream: *stream,
+        uid: uid.into(),
+        // Source-specific channel association and per-channel controls are checked on preparation.
+        channels: 0,
+        pcm: true,
+        input: !streams(device, api::INPUT)?.is_empty(),
+    }
+    .health()
+}
+/// Exclude structural refusals already known without a source, lease or callback.
+#[cfg(feature = "integer-output")]
+pub(crate) fn integer_inventory() -> Result<Vec<(String, String)>, String> {
+    inventory_for(true)
+}
+fn inventory_for(dedicated: bool) -> Result<Vec<(String, String)>, String> {
     let mut result = Vec::new();
     for id in api::ids()? {
-        if streams(id, api::OUTPUT)?.is_empty() {
+        let output = streams(id, api::OUTPUT)?;
+        if output.is_empty() {
             continue;
+        }
+        if dedicated {
+            let [stream] = output.as_slice() else {
+                continue;
+            };
+            if api::get::<u32>(id, Property::global(b"livn"))? != 1
+                || api::get::<u32>(id, Property::global(b"tran"))? != u32::from_be_bytes(*b"usb ")
+                || !dedicated_output(id, *stream, true)?
+            {
+                continue;
+            }
         }
         result.push((
             api::string(id, Property::global(b"uid "))?,
@@ -224,3 +350,7 @@ pub(crate) fn inventory() -> Result<Vec<(String, String)>, String> {
     result.sort();
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "device_tests.rs"]
+mod tests;

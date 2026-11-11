@@ -39,6 +39,13 @@ impl Probe {
             rate,
         }
     }
+    /// Require microphone calibration coverage at every generated probe frequency.
+    pub fn validate_calibration(&self, calibration: &Measurement) -> Result<(), Error> {
+        for &bin in &self.bins {
+            calibration.at(bin as f64 * f64::from(self.rate) / SIZE as f64)?;
+        }
+        Ok(())
+    }
     /// Average complete Hann windows after device startup. Silence/clip/insufficient SNR refuse.
     pub fn analyze(
         &self,

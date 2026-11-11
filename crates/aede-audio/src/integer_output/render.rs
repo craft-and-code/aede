@@ -8,6 +8,7 @@ use std::sync::{Arc, atomic::Ordering};
 pub(crate) struct Renderer {
     input: PcmConsumer<i32>,
     adapter: ExactPcmAdapter,
+    output_channels: usize,
     signals: Arc<Signals>,
     reserve: usize,
     started: bool,
@@ -21,14 +22,24 @@ impl Renderer {
     ) -> Self {
         Self {
             input,
+            output_channels: usize::from(adapter.source_format().channels()),
             adapter,
             signals,
             reserve,
             started: false,
         }
     }
+    /// Keep source channels unchanged in the first slots of one HAL stream.
+    /// Extra device channels contain only exact digital silence.
+    pub fn with_output_channels(mut self, channels: usize) -> Result<Self, String> {
+        if !(usize::from(self.adapter.source_format().channels())..=8).contains(&channels) {
+            return Err("integer output needs one to eight channels covering the source".into());
+        }
+        self.output_channels = channels;
+        Ok(self)
+    }
     pub fn channels(&self) -> usize {
-        usize::from(self.adapter.source_format().channels())
+        self.output_channels
     }
     pub fn frame_bytes(&self) -> usize {
         self.channels()
@@ -64,7 +75,13 @@ impl Renderer {
             }
             self.started = true;
         }
-        let channels = self.channels();
+        let channels = usize::from(self.adapter.source_format().channels());
+        let source_bytes = channels
+            * self
+                .adapter
+                .output_format()
+                .representation()
+                .bytes_per_sample();
         let frame_bytes = self.frame_bytes();
         for frame in output.chunks_exact_mut(frame_bytes) {
             if self.signals.fault.load(Ordering::Acquire) != 0
@@ -80,7 +97,7 @@ impl Renderer {
                 Ok(true) => {
                     if self
                         .adapter
-                        .write_frame(&source[..channels], frame)
+                        .write_frame(&source[..channels], &mut frame[..source_bytes])
                         .is_err()
                     {
                         self.signals.fail(Fault::Buffer);

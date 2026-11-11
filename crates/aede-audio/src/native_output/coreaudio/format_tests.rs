@@ -1,4 +1,82 @@
 use super::*;
+
+#[cfg(feature = "integer-output")]
+#[test]
+fn stereo_integer_pcm_uses_the_front_pair_of_a_four_channel_24_bit_usb_stream() {
+    use crate::{dsp::ChannelLayout, format::IntegerPcmFormat};
+    // Standard USB Audio: four interleaved channels, high-aligned 24-in-32,
+    // advertised separately from the ordinary float/mixable virtual format.
+    let d = Description {
+        rate: 48000.,
+        id: u32::from_be_bytes(*b"lpcm"),
+        flags: SIGNED | HIGH | NON_MIXABLE,
+        bytes_per_packet: 16,
+        frames_per_packet: 1,
+        bytes_per_frame: 16,
+        channels: 4,
+        bits: 24,
+        reserved: 0,
+    };
+    let range = Ranged {
+        format: d,
+        minimum: 48000.,
+        maximum: 48000.,
+    };
+    for bits in [16, 24] {
+        let source = IntegerPcmFormat::new(48000, ChannelLayout::STEREO, bits).unwrap();
+        let mixable = Ranged {
+            format: Description {
+                flags: SIGNED | HIGH,
+                ..d
+            },
+            ..range
+        };
+        let plan = select(&[mixable, range], &[range], Target::Pcm(source)).unwrap();
+        let Encoding::Pcm(adapter) = plan.encoding else {
+            panic!("wrong transport")
+        };
+        assert_eq!(adapter.source_format(), source);
+        assert_eq!(plan.physical.channels, 4);
+        assert_ne!(plan.physical.flags & NON_MIXABLE, 0);
+        assert_eq!(plan.virtual_format.channels, 4);
+        assert_eq!(adapter.output_format().channels(), 2);
+        assert_eq!(adapter.output_format().effective_bits(), Some(24));
+    }
+    let source = IntegerPcmFormat::new(48000, ChannelLayout::STEREO, 32).unwrap();
+    assert!(select(&[range], &[range], Target::Pcm(source)).is_err());
+    let source = IntegerPcmFormat::new(48000, ChannelLayout::STEREO, 24).unwrap();
+    let mismatched = Ranged {
+        format: Description {
+            channels: 2,
+            bytes_per_packet: 8,
+            bytes_per_frame: 8,
+            ..d
+        },
+        ..range
+    };
+    assert!(select(&[range], &[mismatched], Target::Pcm(source)).is_err());
+    let float = Ranged {
+        format: Description {
+            flags: 1 | PACKED,
+            bits: 32,
+            ..d
+        },
+        ..range
+    };
+    assert!(select(&[range], &[float], Target::Pcm(source)).is_err());
+    for channels in [0, 1, 9] {
+        let invalid = Ranged {
+            format: Description {
+                channels,
+                bytes_per_frame: channels * 4,
+                bytes_per_packet: channels * 4,
+                ..d
+            },
+            ..range
+        };
+        assert!(select(&[invalid], &[invalid], Target::Pcm(source)).is_err());
+    }
+}
 const FLOAT: u32 = 1;
 const BIG_ENDIAN: u32 = 2;
 const PLANAR: u32 = 32;

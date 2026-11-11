@@ -83,7 +83,7 @@ struct Fake {
 }
 impl Driver for Fake {
     fn service(&mut self) -> Result<(), ServiceError> {
-        self.signals.current()?;
+        ServiceError::current(&self.signals)?;
         let mut bytes = [0u8; 24];
         self.render.render(&mut bytes);
         for f in bytes.as_chunks::<6>().0 {

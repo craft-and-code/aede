@@ -1,4 +1,5 @@
 //! Explicit bounded microphone acquisition, shared by native hosts; no automatic test sound.
+mod capture_clock;
 mod device;
 mod ownership;
 mod streams;
@@ -96,6 +97,12 @@ impl Service {
                     .claim(id)?;
                 let _lease = Lease(self);
                 let settings = Settings::parse(&v)?;
+                let probe = Probe::new();
+                if let Some(calibration) = &settings.calibration {
+                    probe
+                        .validate_calibration(calibration)
+                        .map_err(|e| format!("Invalid microphone calibration: {e}."))?;
+                }
                 if cancel.load(Ordering::Acquire) {
                     return Err("Room measurement cancelled.".into());
                 }
@@ -103,7 +110,7 @@ impl Service {
                 if cancel.load(Ordering::Acquire) {
                     return Err("Room measurement cancelled.".into());
                 }
-                capture(settings, cancel)
+                capture(settings, cancel, probe)
             }
             _ => Err("Unknown measurement operation.".into()),
         }
@@ -148,7 +155,11 @@ impl<'a> Settings<'a> {
         })
     }
 }
-fn capture(settings: Settings<'_>, cancel: Arc<AtomicBool>) -> Result<String, String> {
+fn capture(
+    settings: Settings<'_>,
+    cancel: Arc<AtomicBool>,
+    probe: Probe,
+) -> Result<String, String> {
     let Settings {
         input: input_id,
         output: output_id,
@@ -158,10 +169,10 @@ fn capture(settings: Settings<'_>, cancel: Arc<AtomicBool>) -> Result<String, St
     } = settings;
     let (input, ic) = device::select(input_id, true, ich)?;
     let (output, oc) = device::select(output_id, false, och)?;
-    let probe = Probe::new();
     let failed = Arc::new(AtomicBool::new(false));
-    let (producer, mut consumer) = rtrb::RingBuffer::new(48000);
-    let istream = streams::input(&input, &ic, ich, producer, failed.clone())?;
+    let (producer, mut consumer) = rtrb::RingBuffer::new(capture_clock::QUEUE_FRAMES);
+    let (block_producer, mut blocks) = rtrb::RingBuffer::new(256);
+    let istream = streams::input(&input, &ic, ich, producer, block_producer, failed.clone())?;
     let ostream = streams::output(
         &output,
         &oc,
@@ -174,6 +185,7 @@ fn capture(settings: Settings<'_>, cancel: Arc<AtomicBool>) -> Result<String, St
     ostream.play().map_err(|e| e.to_string())?;
     let start = Instant::now();
     let mut samples = Vec::with_capacity(192000);
+    let mut clock = capture_clock::Clock::default();
     while start.elapsed() < Duration::from_secs(4) {
         if cancel.load(Ordering::Acquire) {
             return Err("Room measurement cancelled.".into());
@@ -181,22 +193,20 @@ fn capture(settings: Settings<'_>, cancel: Arc<AtomicBool>) -> Result<String, St
         if failed.load(Ordering::Acquire) {
             return Err("Microphone clipping, queue overflow or device discontinuity invalidated the measurement.".into());
         }
-        while let Ok(v) = consumer.pop() {
-            if samples.len() >= 240000 {
-                return Err("Microphone clock exceeded the measurement budget.".into());
-            }
-            samples.push(v);
-        }
+        clock.collect(&mut consumer, &mut blocks, &mut samples)?;
         std::thread::sleep(Duration::from_millis(5));
     }
     drop(ostream);
+    istream
+        .pause()
+        .map_err(|e| format!("Cannot finalize microphone capture: {e}."))?;
+    let end = istream.now();
     drop(istream);
-    while let Ok(v) = consumer.pop() {
-        samples.push(v);
-    }
+    clock.collect(&mut consumer, &mut blocks, &mut samples)?;
     if failed.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
         return Err("Room measurement interrupted.".into());
     }
+    clock.finish(end, &consumer)?;
     // Discard startup and shutdown; do not interpret driver startup as acoustic response.
     let samples = samples
         .get(48000..samples.len().saturating_sub(12000))

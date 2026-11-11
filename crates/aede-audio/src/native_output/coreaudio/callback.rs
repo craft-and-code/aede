@@ -98,6 +98,25 @@ impl Drop for Busy<'_> {
     }
 }
 
+fn start_when_ready(
+    mut current: impl FnMut() -> Result<(), String>,
+    mut start: impl FnMut() -> i32,
+    mut stop: impl FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    current()?;
+    let mut status = start();
+    // A failed HAL Start can leave a partially started I/O context. Stop it
+    // before the one EAGAIN retry; repeating Start on that context alone
+    // cannot establish readiness. Source admission still remains closed.
+    if status == 35 {
+        current()?;
+        stop()?;
+        current()?;
+        status = start();
+    }
+    api::status(status, "start native IOProc")
+}
+
 unsafe extern "C" fn render(
     _device: u32,
     _now: *const c_void,
@@ -142,7 +161,7 @@ unsafe fn clear_output(output: *mut BufferList) -> i32 {
     if buffer.size == 0 {
         return 0;
     }
-    if buffer.data.is_null() || buffer.size as usize > 16384 * 8 {
+    if buffer.data.is_null() || buffer.size as usize > 16384 * 8 * 4 {
         return -50;
     }
     // SAFETY: bounded writable HAL storage; zero is silent in every admitted
@@ -271,9 +290,10 @@ impl Session {
                 let super::format::Encoding::Pcm(adapter) = plan.encoding else {
                     return Err("mismatched native transport plan".into());
                 };
-                Ok(Renderer::Pcm(crate::integer_output::render::Renderer::new(
-                    input, adapter, signals, reserve,
-                )))
+                Ok(Renderer::Pcm(
+                    crate::integer_output::render::Renderer::new(input, adapter, signals, reserve)
+                        .with_output_channels(plan.virtual_format.channels as usize)?,
+                ))
             },
         )
     }
@@ -349,22 +369,67 @@ impl Session {
         if self.io.is_null() {
             return Err("CoreAudio returned a null DoP IOProc".into());
         }
+        if prepared.lease.backend().input {
+            let usage = api::StreamUsage {
+                io: self.io as usize,
+                streams: 1,
+                enabled: 0,
+            };
+            api::set(id, Self::input_usage_property(), usage)?;
+            Self::verify_input_disabled(id, self.io)?;
+        }
         prepared.lease.verify()?;
         self.started = true;
-        // SAFETY: this IOProc belongs to this device; callback storage is alive.
-        api::status(
-            unsafe { api::AudioDeviceStart(id, self.io) },
-            "start DoP IOProc",
+        start_when_ready(
+            || {
+                self.signals.current()?;
+                prepared.lease.verify()
+            },
+            // SAFETY: the retained IOProc belongs to this device. Failed starts
+            // retain their registration; close still stops/destroys it once.
+            || unsafe { api::AudioDeviceStart(id, self.io) },
+            || {
+                // SAFETY: the same retained IOProc, before any source admission.
+                api::status(
+                    unsafe { api::AudioDeviceStop(id, self.io) },
+                    "retire failed IOProc start",
+                )
+            },
         )?;
         prepared.lease.verify()
     }
     pub fn verify(&self) -> Result<(), String> {
         let prepared = self.prepared.as_ref().ok_or("DoP device is closed")?;
         prepared.lease.verify()?;
+        if prepared.lease.backend().input {
+            Self::verify_input_disabled(prepared.lease.backend().device, self.io)?;
+        }
         if api::get::<u32>(prepared.lease.backend().device, Property::global(b"fsiz"))? as usize
             != prepared.frame_limit
         {
             return Err("CoreAudio changed the DoP hardware buffer size".into());
+        }
+        Ok(())
+    }
+    fn input_usage_property() -> Property {
+        Property {
+            selector: u32::from_be_bytes(*b"suse"),
+            scope: api::INPUT,
+            element: 0,
+        }
+    }
+    fn verify_input_disabled(device: u32, io: *mut c_void) -> Result<(), String> {
+        let usage = api::get_initialized(
+            device,
+            Self::input_usage_property(),
+            api::StreamUsage {
+                io: io as usize,
+                streams: 1,
+                enabled: 0,
+            },
+        )?;
+        if usage.io != io as usize || usage.streams != 1 || usage.enabled != 0 {
+            return Err("CoreAudio did not disable capture for the output IOProc".into());
         }
         Ok(())
     }

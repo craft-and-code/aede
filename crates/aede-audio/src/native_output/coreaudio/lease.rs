@@ -68,21 +68,40 @@ impl<B: Backend> Lease<B> {
             lease.acquired = true;
             current()?;
             lease.backend.set_rate(plan.physical.rate)?;
-            current()?;
-            lease.backend.set_physical(plan.physical)?;
-            current()?;
-            lease.backend.set_virtual(plan.virtual_format)?;
+            // A USB clock transition may asynchronously reset both formats.
+            // Finish it before selecting storage, otherwise its late reset can
+            // silently undo a successful integer-format setter.
             wait(
                 || {
                     current()?;
-                    lease.backend.health()?;
-                    if lease.backend.hog()? != pid {
-                        return Err("exclusive DoP ownership changed".into());
-                    }
-                    Ok(())
+                    lease.check_owner()
                 },
-                || lease.matches(),
-            )?;
+                || lease.clock_matches(plan.physical.rate),
+            )
+            .map_err(|error| format!("CoreAudio clock preparation: {error}"))?;
+            current()?;
+            lease.backend.set_physical(plan.physical)?;
+            wait(
+                || {
+                    current()?;
+                    lease.check_owner()
+                },
+                || Ok(lease.backend.physical()? == plan.physical),
+            )
+            .map_err(|error| format!("CoreAudio physical format preparation: {error}"))?;
+            current()?;
+            lease.set_virtual_if_needed(plan.virtual_format)?;
+            wait(
+                || {
+                    current()?;
+                    lease.check_owner()
+                },
+                || {
+                    lease.backend.health()?;
+                    lease.matches()
+                },
+            )
+            .map_err(|error| format!("CoreAudio virtual format preparation: {error}"))?;
             lease.prepared = true;
             current()
         })();
@@ -110,6 +129,28 @@ impl<B: Backend> Lease<B> {
         Ok(self.backend.rate()? == self.plan.physical.rate
             && self.backend.physical()? == self.plan.physical
             && self.backend.virtual_format()? == self.plan.virtual_format)
+    }
+
+    fn set_virtual_if_needed(&mut self, desired: Description) -> Result<(), String> {
+        // A non-mixable physical format can already establish virtual storage.
+        // Reissuing the same request can restart the USB driver's transition.
+        if self.backend.virtual_format()? != desired {
+            self.backend.set_virtual(desired)?;
+        }
+        Ok(())
+    }
+
+    fn clock_matches(&self, rate: f64) -> Result<bool, String> {
+        Ok(self.backend.rate()? == rate
+            && self.backend.physical()?.rate == rate
+            && self.backend.virtual_format()?.rate == rate)
+    }
+
+    fn check_owner(&self) -> Result<(), String> {
+        if self.backend.hog()? != self.pid {
+            return Err("exclusive DoP ownership changed".into());
+        }
+        Ok(())
     }
 
     pub fn verify(&self) -> Result<(), String> {
@@ -158,15 +199,25 @@ impl<B: Backend> Lease<B> {
         if restore_formats {
             if let Err(error) = self.backend.set_rate(self.saved.rate) {
                 errors.push(error);
+            } else if let Err(error) = wait(
+                || self.check_owner(),
+                || self.clock_matches(self.saved.rate),
+            ) {
+                errors.push(error);
             }
             if let Err(error) = self.backend.set_physical(self.saved.physical) {
                 errors.push(error);
+            } else if let Err(error) = wait(
+                || self.check_owner(),
+                || Ok(self.backend.physical()? == self.saved.physical),
+            ) {
+                errors.push(error);
             }
-            if let Err(error) = self.backend.set_virtual(self.saved.virtual_format) {
+            if let Err(error) = self.set_virtual_if_needed(self.saved.virtual_format) {
                 errors.push(error);
             }
             let result = wait(
-                || Ok(()),
+                || self.check_owner(),
                 || {
                     Ok(self.backend.rate()? == self.saved.rate
                         && self.backend.physical()? == self.saved.physical
@@ -211,18 +262,25 @@ impl<B: Backend> Drop for Lease<B> {
     }
 }
 
-fn wait(
+pub(super) fn wait(
     mut current: impl FnMut() -> Result<(), String>,
     mut matches: impl FnMut() -> Result<bool, String>,
 ) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
         current()?;
-        if matches()? {
-            return Ok(());
-        }
+        let last_error = match matches() {
+            Ok(true) => return Ok(()),
+            Ok(false) => None,
+            Err(error) => Some(error),
+        };
         if Instant::now() >= deadline {
-            return Err("CoreAudio format readback did not settle before its deadline".into());
+            return Err(last_error.map_or_else(
+                || "CoreAudio format readback did not settle before its deadline".into(),
+                |error| {
+                    format!("CoreAudio format readback did not settle before its deadline: {error}")
+                },
+            ));
         }
         std::thread::sleep(Duration::from_millis(2));
     }

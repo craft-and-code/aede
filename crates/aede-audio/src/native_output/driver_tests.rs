@@ -107,3 +107,26 @@ fn a_source_fault_racing_final_native_cleanup_can_never_seal_a_completed_visit()
     assert!(!signals.completed.load(Ordering::Acquire));
     assert!(signals.error().is_some());
 }
+
+#[test]
+fn a_refused_native_factory_retains_its_cause_after_the_source_queue_closes() {
+    let cause = "DoP requires a dedicated active output-only DAC stream";
+    let signals = Arc::new(Signals::new(1, false, false));
+    let factory: Factory = Arc::new(move |_, _, _| Err(cause.into()));
+    let (mut producer, consumer) = crate::queue::pcm_queue(2, 2, true).unwrap();
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    assert_eq!(
+        run(
+            factory,
+            Format::new(2_822_400, 2).unwrap(),
+            consumer,
+            signals.clone(),
+            send
+        ),
+        Err(cause.into())
+    );
+    assert_eq!(receive.recv().unwrap(), Err(cause.into()));
+    assert!(producer.write_samples(&[Payload(0), Payload(0)]).is_err());
+    assert_eq!(signals.error().as_deref(), Some(cause));
+    assert!(!signals.completed.load(Ordering::Acquire));
+}

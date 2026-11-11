@@ -48,6 +48,68 @@ fn native_callback_preserves_32_bit_low_bits_channels_and_verified_final_padding
     assert!(sig.source_finished.load(Ordering::Acquire));
     assert_eq!(sig.fault.load(Ordering::Acquire), 0);
 }
+
+#[test]
+fn extra_device_channels_remain_zero_without_changing_source_samples_or_frame_counts() {
+    for bits in [16, 24, 32] {
+        for source_channels in [1, 2] {
+            for output_channels in source_channels as usize..=8 {
+                let (mut tx, render, sig) = renderer(bits, source_channels, 2);
+                let mut render = render.with_output_channels(output_channels).unwrap();
+                let values = [-(1_i32 << (bits - 2)), (1_i32 << (bits - 2)) - 1];
+                let source = if source_channels == 1 {
+                    vec![values[0], values[1]]
+                } else {
+                    vec![values[0], values[1], 1, -1]
+                };
+                tx.write_samples(&source).unwrap();
+                tx.close_input();
+                sig.admitted.store(true, Ordering::Release);
+                let mut output = vec![0x55; output_channels * 4 * 3];
+                render.render(&mut output);
+                let expected = source
+                    .chunks_exact(source_channels as usize)
+                    .flat_map(|frame| {
+                        frame
+                            .iter()
+                            .map(|v| *v << (32 - bits))
+                            .chain(std::iter::repeat_n(
+                                0,
+                                output_channels - source_channels as usize,
+                            ))
+                    })
+                    .chain(std::iter::repeat_n(0, output_channels))
+                    .flat_map(i32::to_le_bytes)
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    output, expected,
+                    "{bits} bits / {source_channels} into {output_channels}"
+                );
+                assert_eq!(render.channels(), output_channels);
+                assert_eq!(sig.consumed.load(Ordering::Acquire), 2);
+                assert!(sig.source_finished.load(Ordering::Acquire));
+                assert_eq!(sig.fault.load(Ordering::Acquire), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn padded_integer_output_refuses_short_or_unbounded_layouts_and_partial_device_frames() {
+    for channels in [0, 1, 9, usize::MAX] {
+        let (_, render, _) = renderer(24, 2, 1);
+        assert!(render.with_output_channels(channels).is_err());
+    }
+    let (mut tx, render, sig) = renderer(24, 2, 1);
+    let mut render = render.with_output_channels(4).unwrap();
+    tx.write_samples(&[1, -1]).unwrap();
+    sig.admitted.store(true, Ordering::Release);
+    let mut invalid = [3; 15];
+    render.render(&mut invalid);
+    assert_eq!(invalid, [0; 15]);
+    assert_eq!(sig.consumed.load(Ordering::Acquire), 0);
+    assert!(sig.error().is_some());
+}
 #[test]
 fn startup_pause_and_owner_retirement_do_not_consume_held_programme() {
     let (mut tx, mut render, sig) = renderer(32, 1, 2);

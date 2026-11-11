@@ -104,6 +104,7 @@ pub(super) fn build(
         ($ty:ty) => {{
             let failed = signals.clone();
             let mut quantizer = OutputQuantizer::default();
+            crate::device_events::prepare_pcm_clock(device, config.sample_rate())?;
             device
                 .build_output_stream(
                     config.config(),

@@ -1,7 +1,12 @@
 //! Approved system FFI boundary. Layouts/signatures come from Apple's SDK
 //! AudioHardware.h/CoreAudioBaseTypes.h and CoreFoundation CFString.h.
 use super::format::{Description, Ranged};
-use std::{ffi::c_void, mem::size_of, ptr};
+use std::{
+    ffi::c_void,
+    mem::size_of,
+    ptr,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 pub(super) const GLOBAL: u32 = u32::from_be_bytes(*b"glob");
 pub(super) const OUTPUT: u32 = u32::from_be_bytes(*b"outp");
@@ -41,6 +46,15 @@ pub(super) struct AudioBuffer {
 pub(super) struct BufferList {
     pub count: u32,
     pub first: AudioBuffer,
+}
+/// AudioHardwareIOProcStreamUsage for the admitted single input stream.
+/// Setting usage to zero affects only this IOProc, never the device's inputs.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct StreamUsage {
+    pub io: usize,
+    pub streams: u32,
+    pub enabled: u32,
 }
 pub(super) type IoProc = unsafe extern "C" fn(
     u32,
@@ -123,6 +137,7 @@ mod sealed {
     impl Sealed for f64 {}
     impl Sealed for super::Description {}
     impl Sealed for super::Ranged {}
+    impl Sealed for super::StreamUsage {}
 }
 pub(super) trait Value: sealed::Sealed + Default + Copy {}
 impl<T: sealed::Sealed + Default + Copy> Value for T {}
@@ -148,11 +163,106 @@ fn bytes(id: u32, property: Property) -> Result<u32, String> {
     Ok(bytes)
 }
 pub(super) fn get<T: Value>(id: u32, property: Property) -> Result<T, String> {
+    get_initialized(id, property, T::default())
+}
+
+// HAL can expose a requested value before completing the asynchronous change.
+// Tokens never identify borrowed storage: late listeners only update this
+// static acknowledgement. Only the exact generation confirms an operation;
+// overlapping operations cannot borrow one another’s notification.
+struct Changes {
+    issued: AtomicUsize,
+    received: AtomicUsize,
+}
+impl Changes {
+    const fn new() -> Self {
+        Self {
+            issued: AtomicUsize::new(0),
+            received: AtomicUsize::new(0),
+        }
+    }
+    fn issue(&self) -> Result<usize, String> {
+        let mut previous = self.issued.load(Ordering::Acquire);
+        loop {
+            let next = previous
+                .checked_add(1)
+                .ok_or("CoreAudio property notification tokens are exhausted")?;
+            match self.issued.compare_exchange_weak(
+                previous,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(next),
+                Err(current) => previous = current,
+            }
+        }
+    }
+    fn receive(&self, token: usize) {
+        self.received.fetch_max(token, Ordering::Release);
+    }
+    fn confirmed(&self, token: usize) -> bool {
+        self.received.load(Ordering::Acquire) == token
+    }
+}
+static CHANGES: Changes = Changes::new();
+unsafe extern "C" fn property_changed(
+    _object: u32,
+    _count: u32,
+    _addresses: *const Property,
+    token: *mut c_void,
+) -> i32 {
+    CHANGES.receive(token.addr());
+    0
+}
+
+/// Confirm asynchronous format/clock writes under the device control guard.
+/// Apple's AudioObjectSetPropertyData contract requires the notification as
+/// well as readback. Unchanged values need no setter or notification.
+pub(super) fn set_confirmed<T: Value + PartialEq>(
+    id: u32,
+    property: Property,
+    value: T,
+) -> Result<(), String> {
+    if get_initialized(id, property, value)? == value {
+        return Ok(());
+    }
+    let token = CHANGES.issue()?;
+    let opaque = ptr::without_provenance_mut(token);
+    // SAFETY: the callback has the HAL ABI and uses only static atomics. The
+    // opaque generation is never dereferenced, even after listener removal.
+    status(
+        unsafe { AudioObjectAddPropertyListener(id, &property, Some(property_changed), opaque) },
+        "observe asynchronous property change",
+    )?;
+    let result = set(id, property, value).and_then(|()| {
+        super::lease::wait(
+            || Ok(()),
+            || Ok(CHANGES.confirmed(token) && get_initialized(id, property, value)? == value),
+        )
+    });
+    // SAFETY: exactly the registered object/address/callback/token. Late
+    // notifications retain no allocation and cannot complete a later token.
+    let removed = status(
+        unsafe { AudioObjectRemovePropertyListener(id, &property, Some(property_changed), opaque) },
+        "remove property change observer",
+    );
+    match (result, removed) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(error), Err(cleanup)) => Err(format!("{error}; {cleanup}")),
+    }
+}
+/// Some HAL properties require an initialized IOProc selector in their data.
+pub(super) fn get_initialized<T: Value>(
+    id: u32,
+    property: Property,
+    mut value: T,
+) -> Result<T, String> {
     let mut size = size_of::<T>() as u32;
     if bytes(id, property)? != size {
         return Err("CoreAudio scalar property has an unexpected C size".into());
     }
-    let mut value = T::default();
     // SAFETY: Value is sealed to all-bit-pattern-valid C PODs. The matching
     // property selector/type is chosen internally; HAL receives exactly T's
     // writable capacity and must reject a larger property value.
@@ -273,3 +383,7 @@ pub(super) fn resolve(uid: &str) -> Result<u32, String> {
     }
     Err("the explicitly selected CoreAudio device is unavailable".into())
 }
+
+#[cfg(test)]
+#[path = "api_tests.rs"]
+mod tests;

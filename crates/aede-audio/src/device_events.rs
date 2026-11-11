@@ -5,6 +5,26 @@ pub fn recoverable(kind: cpal::ErrorKind) -> bool {
     matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged)
 }
 
+/// Confirm an ordinary PCM clock before creating its AudioUnit on macOS.
+/// Reuses native HAL notification/readback rather than CPAL's rate-event timeout.
+/// Does not acquire an exclusive lease or write hardware gain/mute. Other
+/// hosts retain CPAL's own clock preparation. Original-bit routes use their lease.
+#[cfg(any(feature = "dop-output", feature = "integer-output"))]
+pub fn prepare_pcm_clock(device: &cpal::Device, rate: u32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use cpal::traits::DeviceTrait;
+        let id = device.id().map_err(|error| error.to_string())?.to_string();
+        let uid = id
+            .strip_prefix("coreaudio:")
+            .ok_or("invalid CoreAudio device identity")?;
+        crate::native_output::coreaudio::prepare_pcm_clock(uid, rate)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (device, rate);
+    Ok(())
+}
+
 /// Negotiate the actual stereo/mono clock. Explicit rates never fall back silently.
 pub fn pcm_configuration(
     device: &cpal::Device,

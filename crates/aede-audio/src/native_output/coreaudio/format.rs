@@ -50,6 +50,13 @@ pub(super) enum Target {
     Pcm(crate::format::IntegerPcmFormat),
 }
 impl Target {
+    pub fn is_pcm(self) -> bool {
+        match self {
+            Self::Dop(_) => false,
+            #[cfg(feature = "integer-output")]
+            Self::Pcm(_) => true,
+        }
+    }
     pub fn rate(self) -> u32 {
         match self {
             Self::Dop(f) => f.carrier_rate(),
@@ -85,7 +92,7 @@ fn pcm_adapter(
     use crate::exact_output::{ExactOutputFormat, ExactPcmAdapter, ExactSampleRepresentation as R};
     if d.id != u32::from_be_bytes(*b"lpcm")
         || d.rate != f64::from(source.sample_rate())
-        || d.channels != u32::from(source.channels())
+        || !(u32::from(source.channels())..=8).contains(&d.channels)
         || d.reserved != 0
         || d.frames_per_packet != 1
         || d.bytes_per_packet != d.bytes_per_frame
@@ -127,7 +134,17 @@ fn pcm_plan(
     virtual_formats: &[Ranged],
     source: crate::format::IntegerPcmFormat,
 ) -> Result<Plan, String> {
-    for p in physical {
+    // USB drivers can require selecting their exclusive physical variant before
+    // accepting the matching integer virtual format. Prefer it when advertised.
+    let ordered = physical
+        .iter()
+        .filter(|p| p.format.flags & NON_MIXABLE != 0)
+        .chain(
+            physical
+                .iter()
+                .filter(|p| p.format.flags & NON_MIXABLE == 0),
+        );
+    for p in ordered {
         let Some(p) = at_pcm_rate(*p, source.sample_rate()) else {
             continue;
         };
@@ -141,7 +158,9 @@ fn pcm_plan(
             let Ok(adapter) = pcm_adapter(v, source, true) else {
                 continue;
             };
-            if adapter.output_format() == physical_adapter.output_format() {
+            if p.channels == v.channels
+                && adapter.output_format() == physical_adapter.output_format()
+            {
                 return Ok(Plan {
                     physical: p,
                     virtual_format: v,

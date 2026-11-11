@@ -18,6 +18,8 @@ pub(super) fn factory(
             })
             .ok_or("integer output needs an explicit CoreAudio device ID")?
             .to_owned();
+        crate::native_output::coreaudio::check_integer_device(&id)
+            .map_err(|error| error.replace("DoP", "integer PCM"))?;
         Ok(Arc::new(move |format, input, signals| {
             crate::native_output::coreaudio::Session::open_pcm(&id, format, input, signals, reserve)
                 .map(|v| Box::new(v) as Box<dyn crate::native_output::driver::Driver>)
@@ -29,11 +31,11 @@ pub(super) fn factory(
         Err("shared native integer output is not yet admitted on this platform".into())
     }
 }
-/// Device listing is read-only and does not imply strict admission.
+/// Read-only candidates exclude incompatible topology; source-specific strict admission remains separate.
 pub fn devices() -> Result<Vec<(String, String)>, String> {
     #[cfg(target_os = "macos")]
     {
-        Ok(crate::native_output::coreaudio::inventory()?
+        Ok(crate::native_output::coreaudio::integer_inventory()?
             .into_iter()
             .map(|(id, name)| (format!("coreaudio:{id}"), name))
             .collect())

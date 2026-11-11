@@ -40,19 +40,15 @@ pub(super) fn select(
         device.supported_output_configs().map(|c| c.collect())
     }
     .map_err(|e| e.to_string())?;
-    Ok((device, configuration(configs, input, channel)?))
+    Ok((device, configuration(configs, channel)?))
 }
 fn configuration(
     configs: Vec<cpal::SupportedStreamConfigRange>,
-    input: bool,
     channel: usize,
 ) -> Result<cpal::SupportedStreamConfig, String> {
     let config = configs
         .into_iter()
-        .filter(|c| {
-            (1..=if input { 8 } else { 2 }).contains(&c.channels())
-                && usize::from(c.channels()) > channel
-        })
+        .filter(|c| (1..=8).contains(&c.channels()) && usize::from(c.channels()) > channel)
         .filter(|c| {
             matches!(
                 c.sample_format(),

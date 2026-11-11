@@ -10,6 +10,9 @@ struct State {
     virtual_format: Description,
     fail: Option<&'static str>,
     events: Vec<&'static str>,
+    delayed_rate: bool,
+    pending_rate: Option<(f64, usize)>,
+    automatic_virtual: bool,
 }
 impl Fake {
     fn new() -> Self {
@@ -20,6 +23,9 @@ impl Fake {
             virtual_format: description(48000.0),
             fail: None,
             events: Vec::new(),
+            delayed_rate: false,
+            pending_rate: None,
+            automatic_virtual: false,
         })))
     }
     fn action(&self, name: &'static str) -> Result<(), String> {
@@ -47,10 +53,16 @@ fn description(rate: f64) -> Description {
     }
 }
 fn plan() -> Plan {
+    let integer = Description {
+        flags: 4 | 16 | 64,
+        bytes_per_packet: 8,
+        bytes_per_frame: 8,
+        ..description(176400.)
+    };
     Plan {
-        physical: description(176400.0),
-        virtual_format: description(176400.0),
-        encoding: super::super::format::Encoding::Dop(crate::dop::Carrier::Packed24Le),
+        physical: integer,
+        virtual_format: integer,
+        encoding: super::super::format::Encoding::Dop(crate::dop::Carrier::High24In32Le),
     }
 }
 impl Backend for Fake {
@@ -63,11 +75,26 @@ impl Backend for Fake {
         Ok(())
     }
     fn rate(&self) -> Result<f64, String> {
-        Ok(self.0.borrow().rate)
+        let mut s = self.0.borrow_mut();
+        if let Some((rate, reads)) = s.pending_rate {
+            if reads == 0 {
+                s.rate = rate;
+                s.physical = description(rate);
+                s.virtual_format = description(rate);
+                s.pending_rate = None;
+            } else {
+                s.pending_rate = Some((rate, reads - 1));
+            }
+        }
+        Ok(s.rate)
     }
     fn set_rate(&mut self, value: f64) -> Result<(), String> {
         self.action("rate")?;
         let mut state = self.0.borrow_mut();
+        if state.delayed_rate {
+            state.pending_rate = Some((value, 2));
+            return Ok(());
+        }
         state.rate = value;
         // HAL rate changes may implicitly reset both stream formats.
         state.physical = description(value);
@@ -79,7 +106,11 @@ impl Backend for Fake {
     }
     fn set_physical(&mut self, value: Description) -> Result<(), String> {
         self.action("physical")?;
-        self.0.borrow_mut().physical = value;
+        let mut state = self.0.borrow_mut();
+        state.physical = value;
+        if state.automatic_virtual {
+            state.virtual_format = value;
+        }
         Ok(())
     }
     fn virtual_format(&self) -> Result<Description, String> {
@@ -115,6 +146,63 @@ fn exclusive_preparation_and_close_restore_all_original_formats_once() {
     lease.restore().unwrap();
     drop(lease);
     assert_eq!(fake.0.borrow().events.len(), count);
+}
+
+#[test]
+fn delayed_clock_changes_settle_before_overriding_the_selected_integer_formats() {
+    let fake = Fake::new();
+    fake.0.borrow_mut().delayed_rate = true;
+    let integer = Description {
+        flags: 4 | 16 | 64,
+        bytes_per_packet: 8,
+        bytes_per_frame: 8,
+        ..description(176400.)
+    };
+    let desired = Plan {
+        physical: integer,
+        virtual_format: integer,
+        encoding: super::super::format::Encoding::Dop(crate::dop::Carrier::High24In32Le),
+    };
+    let mut lease = Lease::acquire(fake.clone(), desired, 77, &|| Ok(())).unwrap();
+    lease.verify().unwrap();
+    assert_eq!(fake.0.borrow().physical, integer);
+    lease.restore().unwrap();
+    restored(&fake);
+}
+
+#[test]
+fn automatically_selected_virtual_formats_are_not_reissued_or_reset_during_restore() {
+    let fake = Fake::new();
+    fake.0.borrow_mut().automatic_virtual = true;
+    fake.0.borrow_mut().fail = Some("virtual");
+    let mut lease = Lease::acquire(fake.clone(), plan(), 77, &|| Ok(())).unwrap();
+    lease.verify().unwrap();
+    lease.restore().unwrap();
+    restored(&fake);
+    assert!(!fake.0.borrow().events.contains(&"virtual"));
+}
+
+#[test]
+fn unsettled_hal_readbacks_can_retry_but_owner_retirement_cannot() {
+    let calls = std::cell::Cell::new(0);
+    wait(
+        || Ok(()),
+        || {
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 {
+                Err("transient format property unavailable".into())
+            } else {
+                Ok(true)
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(calls.get(), 3);
+    assert!(
+        wait(|| Err("retired".into()), || Ok(true))
+            .unwrap_err()
+            .contains("retired")
+    );
 }
 
 #[test]

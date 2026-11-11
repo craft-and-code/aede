@@ -68,7 +68,8 @@ pub struct StreamOutput {
     close_error: Option<String>,
 }
 impl StreamOutput {
-    /// Prepare storage for an explicit device. Hardware opens only after bounded prefill/EOF.
+    /// Read structural route facts and prepare storage for an explicit device.
+    /// No lease or callback is acquired until bounded prefill/EOF.
     pub fn open(
         format: IntegerPcmFormat,
         device: &str,
@@ -123,6 +124,9 @@ impl StreamOutput {
         let accepted = match self.producer.write_integer(samples, self.format) {
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(0),
+            // A failed native factory can drop its consumer before publishing its cause.
+            // This queue is already terminal; do not replace that cause with a source fault.
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Err(e.to_string()),
             Err(e) => return self.refuse(&e.to_string()),
         };
         self.supplied = self

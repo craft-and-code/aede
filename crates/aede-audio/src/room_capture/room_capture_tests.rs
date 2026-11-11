@@ -16,6 +16,36 @@ fn invalid_capture_settings_do_not_stop_music() {
     }
 }
 #[test]
+fn microphone_calibration_must_cover_the_probe_before_music_retirement() {
+    let service = Service::default();
+    for (first, last, covered) in [
+        (100., 20000., false),
+        (20., 10000., false),
+        (20., 20000., true),
+    ] {
+        let calibration = (0..16)
+            .map(|i| format!("{} 0\n", first + (last - first) * f64::from(i) / 15.))
+            .collect::<String>();
+        let request = json!({
+            "action": "room_capture", "input": "mic", "output": "dac",
+            "input_channel": 0, "output_channel": 0, "calibration": calibration,
+        })
+        .to_string();
+        let error = service
+            .reply_with_quiet(&request, || {
+                assert!(covered, "incomplete calibration retired music");
+                Err("music retirement reached".into())
+            })
+            .unwrap_err();
+        if covered {
+            assert_eq!(error, "music retirement reached");
+        } else {
+            assert!(error.contains("cover"), "{error}");
+        }
+        assert!(!service.ownership.lock().unwrap().is_active());
+    }
+}
+#[test]
 fn capture_is_explicit_strict_and_cancellable_without_opening_devices() {
     let service = Service::default();
     assert!(

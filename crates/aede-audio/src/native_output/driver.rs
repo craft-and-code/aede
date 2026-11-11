@@ -77,6 +77,8 @@ pub(crate) fn run<F: Copy, S: crate::queue::QueueSample>(
     let mut driver = match factory(format, input, signals.clone()) {
         Ok(driver) => driver,
         Err(error) => {
+            // Retain admission refusal even after the factory drops the source queue.
+            signals.fail_message(Fault::Route, error.clone());
             if let Some(sender) = sender.take() {
                 let _ = sender.send(Err(error.clone()));
             }

@@ -115,3 +115,45 @@ fn a_late_owner_failure_revokes_success_in_the_shared_snapshot() {
     assert!(snapshot.error.is_some());
     assert!(!snapshot.completed);
 }
+
+#[test]
+fn a_closed_queue_racing_factory_refusal_does_not_replace_the_native_cause() {
+    let cause = "DoP device rollback failed: fixture restoration refused";
+    let (dropped, dropped_input) = std::sync::mpsc::sync_channel(1);
+    let (release, hold_factory) = std::sync::mpsc::sync_channel(1);
+    let hold_factory = std::sync::Mutex::new(hold_factory);
+    let factory: FactoryFor<IntegerPcmFormat, i32> = Arc::new(move |_, input, _| {
+        drop(input);
+        dropped.send(()).unwrap();
+        hold_factory.lock().unwrap().recv().unwrap();
+        Err(cause.into())
+    });
+    let settings = Settings {
+        buffer_ms: 250,
+        prefill_ms: 2,
+    };
+    let format = IntegerPcmFormat::new(8000, ChannelLayout::STEREO, 32).unwrap();
+    let mut output = StreamOutput::with_factory(format, settings, factory).unwrap();
+    output.write(&[1; 32]).unwrap();
+    output.poll_admitted(|| Ok(())).unwrap();
+    dropped_input.recv_timeout(Duration::from_secs(3)).unwrap();
+    let queue_result = output.write(&[2, -2]);
+    let premature_cause = output.signals.error();
+    // Always release the worker before assertions, so a regression can retire it safely.
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !output.signals.stopped.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let published_cause = output.snapshot().error;
+    let close_error = output.close().unwrap_err();
+    assert_eq!(queue_result, Err("PCM queue is closed".into()));
+    assert_eq!(premature_cause, None);
+    let expected = "integer PCM device rollback failed: fixture restoration refused";
+    assert_eq!(published_cause.as_deref(), Some(expected));
+    assert_eq!(close_error, expected);
+    assert_eq!(output.snapshot().error.as_deref(), Some(expected));
+    assert!(!output.snapshot().completed);
+    assert_eq!(output.close(), Err(expected.into()));
+}
