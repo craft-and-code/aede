@@ -48,7 +48,7 @@ fn document(
         })
         .collect();
     Ok(
-        json!({"reference":reference.to_token(),"preferred":preferred,"conflict":conflict,"items":items}),
+        json!({"reference":reference.to_token(),"preferred":preferred,"conflict":conflict,"items":items,"comparison_available":true}),
     )
 }
 async fn read(

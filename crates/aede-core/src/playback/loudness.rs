@@ -16,6 +16,26 @@ use super::decoder::FileDecoder;
 
 pub use aede_dsp::loudness::Measurement;
 
+/// Reuse an imported measurement for the exact original PCM programme.
+/// Images and partial programmes cannot borrow a measurement of their container.
+pub fn retained_album_measurement(
+    catalog: &crate::model::Catalog,
+    release: &crate::model::Release,
+) -> Option<Measurement> {
+    let paths = release
+        .track_ids
+        .iter()
+        .map(|id| {
+            let track = catalog.track(*id)?;
+            if track.sacd.is_some() || track.image_member.is_some() {
+                return None;
+            }
+            Some(catalog.file(track.file_id)?.path.as_str())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    super::album_report::preferred_paths(&catalog.analyses, &paths).flatten()
+}
+
 /// One version of a file's measured playback loudness.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CachedTrack {

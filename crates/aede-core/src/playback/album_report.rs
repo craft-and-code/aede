@@ -14,16 +14,29 @@ pub(super) fn preferred(
     {
         return None;
     }
-    let paths = files
-        .iter()
-        .map(|f| std::path::PathBuf::from(&f.path))
-        .collect::<Vec<_>>();
+    preferred_paths(
+        analyses,
+        &files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+    )
+}
+
+pub(super) fn preferred_paths(
+    analyses: &[FileAnalysis],
+    paths: &[&str],
+) -> Option<Option<Measurement>> {
+    if paths.is_empty() {
+        return None;
+    }
     // Producers anchor the proof on a member row. Ignore unrelated album records before
     // JSON conversion and metadata admission, even in a large imported library.
-    let members = files
+    let members: std::collections::HashSet<_> = paths.iter().copied().collect();
+    let paths = paths
         .iter()
-        .map(|f| f.path.as_str())
-        .collect::<std::collections::HashSet<_>>();
+        .map(std::path::PathBuf::from)
+        .collect::<Vec<_>>();
     let mut cache = aede_audio::loudness::ProgrammeCache::default();
     analyses
         .iter()

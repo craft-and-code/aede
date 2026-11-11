@@ -106,6 +106,20 @@ async fn preferred_album_playback_is_private_and_never_replaces_exact_exports_or
         let bob = login(address, "bob");
         let auditor = login(address, "auditor");
         let route = format!("/api/me/v1/preferred-edition?ref={}", encoded(&refs[0]));
+        let compare = format!(
+            "/api/v1/presentation/edition-comparison?ref={}&edition=",
+            encoded(&refs[0])
+        );
+        let pair = format!("{compare}{}", encoded(&refs[1]));
+        assert_eq!(http(address, "GET", &pair, None, "").0, 401);
+        let (status, compared, _) = http(address, "GET", &pair, Some(&alice), "");
+        assert_eq!(status, 200, "{compared}");
+        assert_eq!(compared["editions"][0]["reference"], refs[0]);
+        assert_eq!(compared["editions"][1]["reference"], refs[1]);
+        for rejected in [&refs[0], &refs[2]] {
+            let path = format!("{compare}{}", encoded(rejected));
+            assert_eq!(http(address, "GET", &path, Some(&alice), "").0, 400);
+        }
         let patch = json!({"preferred":refs[1]}).to_string();
         assert_eq!(http(address, "GET", &route, None, "").0, 401);
         assert_eq!(http(address, "PUT", &route, Some(&auditor), &patch).0, 403);

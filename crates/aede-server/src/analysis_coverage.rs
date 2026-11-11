@@ -5,6 +5,17 @@ mod integrity;
 use aede_core::analysis::FileAnalysis;
 use aede_core::model::AudioFile;
 use std::collections::HashMap;
+pub(super) type RecordsByPath<'a> = HashMap<&'a str, Vec<&'a FileAnalysis>>;
+
+pub(super) fn records_by_path(catalog: &Catalog) -> RecordsByPath<'_> {
+    let mut records: RecordsByPath<'_> = HashMap::new();
+    for record in &catalog.analyses {
+        if record.source == "flaccompagnon" {
+            records.entry(&record.path).or_default().push(record);
+        }
+    }
+    records
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Parameters {
@@ -116,12 +127,7 @@ pub(super) fn sorted_page(
     sort: SortColumn,
     direction: Direction,
 ) -> Result<Value, ApiError> {
-    let mut records: HashMap<&str, Vec<&FileAnalysis>> = HashMap::new();
-    for record in &c.analyses {
-        if record.source == "flaccompagnon" {
-            records.entry(&record.path).or_default().push(record);
-        }
-    }
+    let records = records_by_path(c);
     let mut summary = Counts::default();
     let states: HashMap<_, _> = c
         .files

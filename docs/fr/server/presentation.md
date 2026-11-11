@@ -53,6 +53,12 @@ La capacité additive `m3u_playback_selection` active les lectures authentifiée
 
 Sans `ref`, `GET /api/v1/presentation/tracks` parcourt toutes les positions du catalogue, y compris les titres sans album. `q` facultatif (1024 octets maximum) cherche dans les titres, noms d’albums/artistes, crédits et noms/valeurs des tags normalisés. Les pages gardent la limite de 1 à 200 lignes. La recherche parcourt les crédits une fois par requête, plutôt que de reparcourir toute leur table pour chaque piste. Chaque ligne ajoute `release` et `album_title`, nuls sans album ; `album_position` est également nul dans ce cas. `/api/v1/track` expose aussi numéros de disque/piste, propriétés audio, tags bruts et crédits avec leur source. La sélection de lecture accepte une référence de piste : une seule entrée, avec sa position et le nombre de pistes de son album réel ; sans album, référence nulle et 1/1.
 
+### Comparer des éditions
+
+`GET /api/v1/presentation/edition-comparison?ref=RELEASE&edition=RELEASE` compare deux éditions locales distinctes d’un même groupe, visibles par le compte connecté. La réponse contient deux résumés `editions` dans l’ordre demandé et des lignes `rows` à deux cellules. Une piste est alignée lorsque son enregistrement identifié apparaît une seule fois dans chaque édition. Les pistes propres à la seconde édition gardent leur ordre et s’insèrent avant le prochain rapprochement lorsque leur position d’origine le permet. Les numéros et les durées d’origine restent visibles.
+
+Les résumés donnent les formats source, le nombre de pistes avec une analyse à jour et les mesures de loudness et de True Peak disponibles pour l’album complet. Aède réutilise uniquement une mesure FlacCompagnon encore valide pour ce programme. Cette lecture ne lance aucune nouvelle analyse et la préférence du compte reste gérée par `/api/me/v1/preferred-edition`.
+
 Le statut annonce aussi `track_catalog_pages` et `catalog_added_dates`. Les albums ajoutent `added_at` nullable : première observation la plus ancienne des fichiers dans le catalogue, en secondes Unix. Les scans préservent les dates connues par chemin. Les fichiers déjà présents dans les anciens catalogues restent sans date, même après relecture forcée ; un album qui en contient reste inconnu. Les nouveaux chemins sont datés au premier scan réussi. Un chemin supprimé puis ajouté à nouveau constitue une nouvelle observation. Ce champ persistant facultatif est distinct de la date de modification et de l’année de sortie. Ni audio ni tags ne sont écrits.
 
 ## Publication M3U dans la bibliothèque

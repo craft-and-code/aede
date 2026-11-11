@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 #[path = "analysis_coverage.rs"]
 mod analysis_coverage;
+#[path = "presentation_edition_comparison.rs"]
+mod edition_comparison;
 #[path = "presentation_tracks.rs"]
 pub(crate) mod track_pages;
 
@@ -15,6 +17,10 @@ pub(super) fn routes() -> Router<ApiState> {
         .route("/api/v1/presentation/albums", get(albums))
         .route("/api/v1/presentation/playback", get(playback_selection))
         .route("/api/v1/presentation/tracks", get(track_pages::list))
+        .route(
+            "/api/v1/presentation/edition-comparison",
+            get(edition_comparison::read),
+        )
         .route(
             "/api/v1/presentation/analysis",
             get(analysis_coverage::list),
@@ -85,6 +91,17 @@ fn artist_row(
         json!({"reference":entity.to_token(),"name":artist.name,"sort_name":display.sort_name,"genre":genres.iter().cloned().collect::<Vec<_>>().join(" · "),"genres":genres,"country":origin.country_code.as_ref().or(origin.area.as_ref()),"country_code":origin.country_code,"origin":origin,"activity":activity,"biography":biography.map(|prose|prose.text.as_str()).unwrap_or(""),"biography_credit":biography.map(|prose|json!({"url":prose.url,"lang":prose.lang,"licence":prose.licence})),"artwork":false,"media":{"banner":media(Kind::Banner),"background":media(Kind::Background),"portrait":media(Kind::Artist),"logo":media(Kind::Logo)},"release_refs":releases.into_iter().map(|id|reference_of(catalog,EntityKind::Release,id)).collect::<Result<Vec<_>,_>>()?,"search_fields":[display.sort_name,artist.mbid.as_deref().unwrap_or(""),display.aliases.join(" ")],"relations":relations}),
     )
 }
+fn source_format(
+    properties: &aede_core::tags::AudioProperties,
+) -> (&str, &str, Option<u32>, Option<u16>) {
+    (
+        &properties.container,
+        &properties.codec,
+        properties.sample_rate,
+        properties.bit_depth,
+    )
+}
+
 fn album_row(
     catalog: &Catalog,
     release: &aede_core::model::Release,
@@ -115,13 +132,7 @@ fn album_row(
                     .map(|(artist, _)| artist.id),
             );
             if let Some(file) = catalog.file(track.file_id) {
-                let properties = &file.properties;
-                formats.insert((
-                    properties.container.clone(),
-                    properties.codec.clone(),
-                    properties.sample_rate,
-                    properties.bit_depth,
-                ));
+                formats.insert(source_format(&file.properties));
                 for (name, values) in &file.tags {
                     search.push(name.clone());
                     search.extend(values.iter().cloned());
