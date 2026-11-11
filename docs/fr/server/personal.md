@@ -298,3 +298,31 @@ La capacité `personal_reattachments_v1` expose uniquement les références pers
 ## POST /api/me/v1/reattachments
 
 Un compte autorisé à modifier ses données peut envoyer `{action:"preview",from,to}` ou `{action:"preview_undo",id}`. La réponse contient les références exactes, les nombres de données concernées et une `revision`. La confirmation explicite `{action:"apply",from,to,revision}` ou `{action:"undo",id,revision}` réutilise l’opération CLI/cœur existante sous verrou d’écriture. Une modification des données concernées renvoie 409 ; aucune destination incompatible n’est écrasée. L’annulation reste possible tant que les données correspondent à l’instantané conservé. Les autres comptes, les fichiers audio et les affirmations des fournisseurs sont préservés. Ces révisions sont des gardes de concurrence, pas des empreintes d’intégrité cryptographiques.
+
+## Inclure explicitement les pistes exclues dans un export
+
+La capacité `m3u_track_visibility_override` annonce le booléen facultatif `include_hidden` de `POST /api/me/v1/m3u`. Par défaut, il vaut false : les exclusions du propriétaire restent appliquées. Un true explicite conserve toutes les pistes sélectionnées, y compris dans les M3U Album et Artiste publiés par un administrateur. Aucune annotation, règle de lecture ou ancienne playlist n’est modifiée. Null et les types incorrects sont refusés. Pour les copies d’originaux, la dérogation réutilise `omit_hidden: false` dans le plan et lors de la récupération de chaque original.
+
+## Édition préférée pour la lecture
+
+Si plusieurs préférences importées se contredisent, le sélecteur reste accessible : la réponse contient `preferred:null`, `conflict:true` et les choix `items`. Choisir une édition ou effacer explicitement la préférence répare ce groupe. La lecture implicite avec préférence reste refusée jusqu’à cette correction.
+
+La capacité `preferred_album_editions` expose `GET /api/me/v1/preferred-edition?ref=release:…` : les éditions locales et la préférence du compte connecté. `PUT` sur cette même route exige `{"preferred":"release:…"}` ou `{"preferred":null}` pour réinitialiser. Seules les éditions du même groupe explicitement identifié sont admises. La projection privée de lecture accepte `preferred=true` pour lancer un album entier avec cette préférence, puis applique les exclusions de cette édition. Les pistes et CD explicites, collections, M3U et copies conservent l’édition demandée. Voir le [contrat de sélection](../../design/preferred-editions.md).
+
+### Choix des fichiers M3U de bibliothèque
+
+La capacité `library_m3u_scope` accepte `library_scope: "album" | "artist" | "both"` lors d’une publication en bibliothèque. Sans ce champ, le comportement historique conserve les deux dossiers. Le choix Artiste exige un dossier commun disponible. Les exclusions du compte restent appliquées dans chaque fichier ; leur inclusion explicite est indépendante. Seuls les fichiers choisis sont créés ou actualisés ; les autres M3U existants et les originaux audio sont conservés.
+
+La publication valide le plan complet des dossiers, la taille des fichiers et les destinations connues non régulières avant d’enregistrer la liste privée. Un dossier Artiste indisponible est donc refusé sans créer d’export privé. Chaque destination est encore vérifiée avant son écriture ; une panne indépendante du système de fichiers pendant une publication multiple ne constitue pas une transaction entre fichiers.
+
+
+Les plans de copie originale acceptent `extras: "all"` (défaut `none`) avec la capacité `export_companions_v1`. Le planificateur partagé choisit les fichiers non audio voisins des pistes et un niveau de sous-dossiers, sans fichiers cachés, liens symboliques ni listes M3U/M3U8. Un client qui transfère en flux peut préparer un seul original à la fois, alors que la réécriture d’une liste demande la sélection complète. Chaque entrée `extras` porte `anchor`, `id`, `revision`, `bytes`, `components` et `key`. La lecture `/folders/content` vérifie la révision, les racines et exclusions actuelles, ainsi que l’exclusion du dossier privé du moteur. Le plan refuse plus de 2 048 fichiers annexes ; un fichier modifié impose un nouvel aperçu. Cette révision de métadonnées n’est pas une empreinte cryptographique.
+
+
+<a id="radio-snapshots-in-manual-collections"></a>
+
+## Radios dans les collections manuelles
+
+La capacité `manual_collection_radios_v1` admet un tableau optionnel `radios` dans le PATCH explicite d’ajout/retrait. Les instantanés publics (UUID Radio Browser, nom, pays, genres, codec, débit et logo éventuel) sont enregistrés avec les pistes sous le même contrôle de compte et de révision. Aucun flux ni identifiant secret n’est conservé. La limite commune reste 4096 membres et 512 Kio ; un nouvel ajout du même UUID est sans doublon.
+
+Les pages de membres ajoutent le champ `release` aux pistes pour leurs pochettes et un instantané `radio` aux stations. `kind=radio` filtre avant pagination. La recherche privée reste une projection musicale : une lecture mixte doit également lire les pages de radios avec la même révision. Les copies, les M3U et la lecture CLI d’une collection mixte sont refusés explicitement. La restauration des règles retire les ajouts manuels, radios comprises. Les anciens documents sans radio restent identiques ; un ancien moteur refuse le champ inconnu. Voir le [contrat complet](../../server/personal.md#radio-snapshots-in-manual-collections).

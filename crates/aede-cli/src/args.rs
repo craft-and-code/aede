@@ -146,6 +146,7 @@ const VALUED_WORD: &[&str] = &[
     "normalize",
     "dsp-profile",
     "spectrum-settings",
+    "playlist-scope",
     "dsp-preset",
     "playback",
     "output-device",

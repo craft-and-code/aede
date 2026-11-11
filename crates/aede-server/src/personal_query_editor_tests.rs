@@ -14,6 +14,16 @@ fn visual_rule_codec_requires_a_current_owner_and_never_writes_a_collection() {
     let (status, reply, _) = http(address, "POST", path, Some(&alice), &input);
     assert_eq!(status, 200, "{reply}");
     assert_eq!(reply["document"]["version"], 1);
+    let exact_rating = json!({"document":{"version":1,"root":{"kind":"term","field":"rating","operator":"eq","value":"1"}}});
+    let (status, projection, _) = http(
+        address,
+        "POST",
+        path,
+        Some(&alice),
+        &exact_rating.to_string(),
+    );
+    assert_eq!(status, 200, "{projection}");
+    assert_eq!(projection["expression"], "rating:=1");
     let compiled = json!({"document":reply["document"]}).to_string();
     assert_eq!(
         http(address, "POST", path, Some(&auditor), &compiled).0,

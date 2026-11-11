@@ -119,6 +119,7 @@ fn manual_membership_and_retained_rules_round_trip_without_changing_legacy_colle
     data.save_collection(LOCAL_USER, "Smart", "genre:Jazz", 1)
         .unwrap();
     let manual = crate::collections::ManualCollection {
+        radios: Default::default(),
         tracks: [EntityRef::new(
             crate::model::EntityKind::Track,
             "/missing/album/track.flac",

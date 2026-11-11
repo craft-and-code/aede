@@ -3,6 +3,73 @@ use super::Style;
 use crate::model::{Catalog, Id};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+/// Explicit folder-publication scope; legacy callers retain both destinations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicationScope {
+    /// Only the selected album folder.
+    Album,
+    /// Only the principal artist's shared folder.
+    Artist,
+    /// Album and artist folders.
+    #[default]
+    Both,
+}
+impl PublicationScope {
+    /// Parse the shared CLI/API spelling without changing legacy defaults.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "album" => Some(Self::Album),
+            "artist" => Some(Self::Artist),
+            "both" => Some(Self::Both),
+            _ => None,
+        }
+    }
+    /// Stable CLI/API spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Album => "album",
+            Self::Artist => "artist",
+            Self::Both => "both",
+        }
+    }
+}
+/// Build exact album/artist destinations without applying personal inclusion rules.
+pub fn publication(
+    catalog: &Catalog,
+    release_id: Id,
+    scope: PublicationScope,
+) -> Result<BTreeMap<PathBuf, Vec<Id>>, String> {
+    let release = catalog.release(release_id).ok_or("album unavailable")?;
+    let folder = PathBuf::from(&release.folder);
+    let mut selected = BTreeMap::new();
+    if scope != PublicationScope::Artist {
+        selected.insert(
+            folder.clone(),
+            albums(catalog, &[])
+                .remove(&folder)
+                .ok_or("album unavailable")?,
+        );
+    }
+    if scope != PublicationScope::Album {
+        if let Some(artist) = release.album_artist_id {
+            let releases: Vec<_> = catalog
+                .releases
+                .iter()
+                .filter(|row| row.album_artist_id == Some(artist))
+                .collect();
+            if let Some(folder) = crate::coverart::shared_artist_folder(&releases)
+                && let Some(tracks) = discographies(catalog, &[]).remove(&folder)
+            {
+                selected.entry(folder).or_insert(tracks);
+            }
+        }
+        if scope == PublicationScope::Artist && selected.is_empty() {
+            return Err("artist playlist folder unavailable".into());
+        }
+    }
+    Ok(selected)
+}
 fn in_scope(path: &str, scope: &[String]) -> bool {
     scope.is_empty() || scope.iter().any(|root| crate::text::is_under(path, root))
 }

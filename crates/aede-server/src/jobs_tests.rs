@@ -1135,6 +1135,8 @@ fn generation_route_accepts_only_fixed_nonempty_distinct_stages() {
             r#"{"steps":[]}"#,
             r#"{"steps":["analyze","analyze"]}"#,
             r#"{"steps":["shell"]}"#,
+            r#"{"steps":["m3u"],"m3u_scope":"elsewhere"}"#,
+            r#"{"steps":["lyrics"],"m3u_scope":"artist"}"#,
             r#"{"steps":["m3u"],"targets":["/other"]}"#,
         ] {
             assert!(

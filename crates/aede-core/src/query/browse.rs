@@ -457,19 +457,10 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
         if f.view == "rated" || f.view == "favourites" {
             let own = EntityRef::of(c, EntityKind::Release, release.id)
                 .and_then(|r| context.data.find(context.owner, &r));
-            let principal = release
-                .album_artist_id
-                .and_then(|id| EntityRef::of(c, EntityKind::Artist, id))
-                .and_then(|r| context.data.find(context.owner, &r));
-            let rating = own
-                .and_then(|a| a.rating)
-                .unwrap_or(0)
-                .max(principal.and_then(|a| a.rating).unwrap_or(0));
+            let rating = own.and_then(|a| a.rating).unwrap_or(0);
             if f.ratings
                 .is_some_and(|r| !(r[0]..=r[1]).contains(&u64::from(rating)))
-                || (f.view == "favourites"
-                    && !own.is_some_and(|a| a.loved)
-                    && !principal.is_some_and(|a| a.loved))
+                || (f.view == "favourites" && !own.is_some_and(|a| a.loved))
             {
                 continue;
             }

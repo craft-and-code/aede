@@ -41,6 +41,8 @@ mod missing;
 pub(crate) mod moods;
 #[path = "personal_preferences.rs"]
 mod preferences;
+#[path = "personal_preferred_editions.rs"]
+mod preferred_editions;
 #[path = "personal_query_editor.rs"]
 mod query_editor;
 #[path = "personal_reattachments.rs"]
@@ -122,6 +124,7 @@ pub(super) fn account_routes() -> Router<ApiState> {
         .merge(listen_later::routes())
         .merge(external_listening::routes())
         .merge(preferences::routes())
+        .merge(preferred_editions::routes())
         .merge(moods::routes())
         .merge(m3u::routes())
         .merge(folders::routes())
@@ -946,6 +949,8 @@ struct CollectionView {
     kind: &'static str,
     revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    radio_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     member_count: Option<usize>,
     can_restore_rule: bool,
     id: String,
@@ -970,7 +975,11 @@ fn collection_view(collection: &user::Collection) -> Result<CollectionView, ApiE
         track_count: None,
         kind: if manual.is_some() { "manual" } else { "smart" },
         revision: collection.revision(),
-        member_count: manual.as_ref().map(|m| m.tracks.len()),
+        member_count: manual.as_ref().map(|m| m.tracks.len() + m.radios.len()),
+        radio_count: manual
+            .as_ref()
+            .filter(|m| !m.radios.is_empty())
+            .map(|m| m.radios.len()),
         can_restore_rule: manual.as_ref().is_some_and(|m| m.rule.is_some()),
         id: collection.id.clone(),
         name: collection.name.clone(),

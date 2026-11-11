@@ -58,6 +58,21 @@ async fn published_album_and_artist_m3us_omit_the_requesting_owners_unchecked_tr
             assert!(!text.contains("01.flac"), "{text}");
             assert!(text.contains("02.flac"), "{text}");
         }
+        for library in [false, true] {
+            let forced = serde_json::json!({"release":release,"name":"Full album","library":library,"include_hidden":true}).to_string();
+            let (code, exported, _) = http(address, "POST", "/api/me/v1/m3u", Some(&token), &forced);
+            assert_eq!(code, 200, "{exported}");
+            assert!(exported["content"].as_str().unwrap().contains("01.flac"));
+            assert!(exported["content"].as_str().unwrap().contains("02.flac"));
+            assert_eq!(exported["library_files"].as_array().map_or(0, Vec::len), if library { 2 } else { 0 });
+            for path in exported["library_files"].as_array().into_iter().flatten() {
+                let text = std::fs::read_to_string(path.as_str().unwrap()).unwrap();
+                assert!(text.contains("01.flac"), "{text}");
+                assert!(text.contains("02.flac"), "{text}");
+            }
+        }
+        let saved = user::load(&user::user_path(&fixture.0.data_dir)).unwrap().unwrap();
+        assert!(saved.find(&accounts.find("operator").unwrap().id, &first).unwrap().album_hidden);
         for file in &catalog.files {
             assert_eq!(std::fs::read(&file.path).unwrap(), b"original audio bytes");
         }

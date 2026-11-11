@@ -84,3 +84,45 @@ fn playlist_write_failures_are_returned_to_the_caller() {
         "a failed write must give a failing command status"
     );
 }
+
+#[test]
+fn artist_only_publication_preserves_album_playlists() {
+    let root = std::env::temp_dir().join(format!("aede_playlist_scope_{}", std::process::id()));
+    let music = root.join("music");
+    let artist = music.join("Artist");
+    let album = artist.join("Album");
+    let data = root.join("data");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(
+        album.join("01.flac"),
+        include_bytes!("../../../aede-core/tests/fixtures/track.flac"),
+    )
+    .unwrap();
+    let (catalog, _) = aede_core::scan::scan(
+        std::slice::from_ref(&music),
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    aede_core::store::save(&catalog, &aede_core::store::catalog_path(&data)).unwrap();
+    let untouched = album.join("Album.m3u");
+    std::fs::write(&untouched, b"keep album selection").unwrap();
+    let args = Args::parse(vec![
+        "playlist".into(),
+        "--playlist-scope=artist".into(),
+        format!("--data={}", data.display()),
+    ]);
+    playlist(&args).unwrap();
+    assert_eq!(std::fs::read(&untouched).unwrap(), b"keep album selection");
+    let text = std::fs::read_to_string(artist.join("Artist.m3u")).unwrap();
+    assert_eq!(lines(&text), 1);
+    assert!(text.contains("Album/01.flac"));
+    let invalid = Args::parse(vec![
+        "playlist".into(),
+        "--playlist-scope=unknown".into(),
+        format!("--data={}", data.display()),
+    ]);
+    assert!(playlist(&invalid).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

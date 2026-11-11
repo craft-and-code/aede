@@ -611,3 +611,82 @@ async fn selected_sacd_flac_and_wav_plans_retain_dff_staging_and_distinct_pcm_ou
         }
     }
 }
+
+#[tokio::test]
+async fn companion_exports_use_the_shared_plan_and_revision_bound_folder_reads() {
+    let fixture = Fixture::new();
+    let music = fixture.0.data_dir.with_extension("export-music");
+    std::fs::create_dir_all(music.join("Artist/Album/Booklet")).unwrap();
+    let album = music.join("Artist/Album");
+    std::fs::write(
+        album.join("01.flac"),
+        include_bytes!("../../aede-core/tests/fixtures/track.flac"),
+    )
+    .unwrap();
+    std::fs::write(album.join("rip.log"), b"original log").unwrap();
+    std::fs::write(album.join("Booklet/page.txt"), b"original booklet").unwrap();
+    std::fs::write(album.join("album.m3u"), b"#EXTM3U\n01.flac\n").unwrap();
+    std::fs::write(album.join("Booklet/album.M3U8"), b"#EXTM3U\n../01.flac\n").unwrap();
+    let (catalog, _) = aede_core::scan::scan(
+        std::slice::from_ref(&music),
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    let reference = EntityRef::of(&catalog, EntityKind::Track, 0)
+        .unwrap()
+        .to_token();
+    *fixture.0.catalog.write().await = Some(catalog);
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    let album_for_change = album.clone();
+    tokio::task::spawn_blocking(move || {
+        let token = login(address, "alice");
+        let payload = json!({"references":[reference],"extras":"all"}).to_string();
+        let (status, plan, _) = http(
+            address,
+            "POST",
+            "/api/me/v1/exports/plan",
+            Some(&token),
+            &payload,
+        );
+        assert_eq!(status, 200, "{plan}");
+        let extras = plan["extras"].as_array().unwrap();
+        assert_eq!(extras.len(), 2, "{plan}");
+        for row in extras {
+            assert_eq!(row["anchor"], reference);
+            let uri = format!(
+                "/api/me/v1/folders/content?id={}&offset=0&revision={}",
+                crate::test_support::encoded(row["id"].as_str().unwrap()),
+                row["revision"].as_str().unwrap()
+            );
+            let (status, part, _) = http(address, "GET", &uri, Some(&token), "");
+            assert_eq!(status, 200, "{part}");
+            assert_eq!(part["size"], row["bytes"]);
+            assert_eq!(part["revision"], row["revision"]);
+            assert_eq!(
+                part["bytes"].as_array().unwrap().len() as u64,
+                row["bytes"].as_u64().unwrap()
+            );
+            if part["name"] == "rip.log" {
+                std::fs::write(album_for_change.join("rip.log"), b"changed log").unwrap();
+                assert_ne!(http(address, "GET", &uri, Some(&token), "").0, 200);
+            }
+        }
+        assert_eq!(
+            http(
+                address,
+                "POST",
+                "/api/me/v1/exports/plan",
+                Some(&token),
+                &json!({"references":[reference],"extras":"unknown"}).to_string()
+            )
+            .0,
+            400
+        );
+    })
+    .await
+    .unwrap();
+    server.abort();
+    std::fs::remove_dir_all(music).unwrap();
+}

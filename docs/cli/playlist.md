@@ -22,6 +22,7 @@ Optional catalogued music folders.
 | --- | --- |
 | `--dry-run` | Preview the work without making downloads or creating outputs. It can still validate tools and inputs. |
 | `--simple` | Write plain playlist paths without #EXTINF duration/title lines. |
+| `--playlist-scope album\|artist\|both` | Choose album folders, shared artist folders, or both. The default remains album; `--artists` is the legacy spelling for both. Other existing sidecars are preserved. |
 | `--artists` | Also create one playlist per shared artist folder when that folder can be identified safely. |
 
 The shared [options reference](options.md) explains `--data`, `--no-color`, `--help`/`-h`, `--version`/`-v`/`-V`, option values and output/pagination rules. These shared presentation/data options do not make every command support CSV/JSON or pagination.

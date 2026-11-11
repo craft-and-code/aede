@@ -12,6 +12,8 @@ struct Content {
     revision: String,
     #[serde(default)]
     references: Vec<String>,
+    #[serde(default)]
+    radios: Vec<aede_core::collections::CollectionRadio>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,13 +108,46 @@ pub(super) async fn rename(
                 let sources = inspection::held_sources(&data_dir)?;
                 let context =
                     aede_core::query::Context::new(catalog, data, &owner.id).with_sources(&sources);
-                let expression = aede_core::collections::edit_definition(
-                    &held.expression,
-                    &context,
-                    &edit.action,
-                    &edit.references,
-                )
-                .map_err(invalid_query)?;
+                let expression = if edit.radios.is_empty() {
+                    aede_core::collections::edit_definition(
+                        &held.expression,
+                        &context,
+                        &edit.action,
+                        &edit.references,
+                    )
+                    .map_err(invalid_query)?
+                } else {
+                    if !matches!(edit.action.as_str(), "add" | "remove") {
+                        return Err(invalid_query("Radio snapshots require add or remove."));
+                    }
+                    let manual = aede_core::collections::ManualCollection::decode(&held.expression)
+                        .map_err(invalid_query)?;
+                    let manual = if edit.references.is_empty() {
+                        manual
+                    } else {
+                        manual
+                            .edit(catalog, edit.action == "add", &edit.references)
+                            .map_err(invalid_query)?
+                    };
+                    if edit.action == "add" {
+                        manual
+                            .add_radios(&edit.radios)
+                            .and_then(|m| m.encode())
+                            .map_err(invalid_query)?
+                    } else {
+                        // Validation is shared with insertion, even when the snapshot only selects a removal.
+                        let checked = manual.add_radios(&edit.radios).map_err(invalid_query)?;
+                        let references = edit
+                            .radios
+                            .iter()
+                            .map(|station| format!("radio:{}", station.uuid))
+                            .collect::<Vec<_>>();
+                        checked
+                            .edit(catalog, false, &references)
+                            .and_then(|m| m.encode())
+                            .map_err(invalid_query)?
+                    }
+                };
                 data.save_collection(&owner.id, &held.name, &expression, clock::now_seconds())
                     .map_err(|_| unavailable())?;
                 return Ok(Json(collection_view(

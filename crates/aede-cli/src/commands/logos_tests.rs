@@ -17,6 +17,73 @@ use aede_core::store;
 use aede_core::tags::RawTags;
 
 #[test]
+fn fanart_album_covers_reuse_existing_scanner_recognized_artwork_before_download() {
+    struct Images(usize);
+    impl Ask for Images {
+        fn get_json(&mut self, _: &str) -> Result<aede_core::json::Json, Refusal> {
+            panic!("the shared Fanart response is already available")
+        }
+        fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
+            self.0 += 1;
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let dir = sandbox("existing_album_cover");
+    let album = dir.join("album");
+    std::fs::create_dir_all(&album).unwrap();
+    let original = include_bytes!("../../../aede-core/tests/fixtures/images/baseline.jpg");
+    let target = Target {
+        entity: entity(),
+        name: "Artist".into(),
+        mbid: "mbid-1".into(),
+        destination: dir.clone(),
+        albums: vec![AlbumTarget {
+            entity: entity(),
+            release_group: "group-1".into(),
+            destination: album.clone(),
+        }],
+    };
+    let response = aede_core::json::parse(r#"{"albums":[{"release_group_id":"group-1","albumcover":[{"url":"https://example.org/front.png","likes":"1"}],"cdart":[] }]}"#).unwrap();
+    let options = FanartOptions {
+        album_cover: true,
+        ..Default::default()
+    };
+    for name in ["Folder.JPG", "front.jpeg", "album-art.png"] {
+        let path = album.join(name);
+        std::fs::write(&path, original).unwrap();
+        let mut transport = Images(0);
+        let mut report = ExtraReport::default();
+        fetch_album_artwork(
+            &mut transport,
+            &[],
+            &target,
+            &response,
+            options,
+            &mut report,
+        )
+        .unwrap();
+        assert_eq!(transport.0, 0, "{name}: no redundant binary download");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!coverart::extras_in(&album).exists());
+        std::fs::remove_file(path).unwrap();
+    }
+    let mut transport = Images(0);
+    let mut report = ExtraReport::default();
+    fetch_album_artwork(
+        &mut transport,
+        &[],
+        &target,
+        &response,
+        options,
+        &mut report,
+    )
+    .unwrap();
+    assert_eq!(transport.0, 1, "a missing cover still downloads");
+    assert_eq!(report.written, 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn fanart_image_families_use_the_same_validation_and_preserve_existing_files() {
     let dir = sandbox("validated_fanart_images");
     let target = Target {
@@ -273,6 +340,22 @@ fn an_artist_with_a_stored_logo_is_not_a_target_again() {
             ..Default::default()
         }),
     });
+    let target = targets(
+        &catalog,
+        &layer,
+        &[],
+        &crate::commands::fetch::EVERYTHING,
+        &dir,
+        true,
+        logo_options(),
+    )
+    .remove(0);
+    write(
+        &target,
+        Kind::Logo,
+        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
     let list = targets(
         &catalog,
         &layer,
@@ -328,6 +411,12 @@ fn the_full_fanart_pass_revisits_an_old_logo_then_records_artist_and_album() {
     assert_eq!(list[0].albums.len(), 1);
     assert_eq!(list[0].albums[0].release_group, "release-group-1");
 
+    write(
+        &list[0],
+        Kind::Logo,
+        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
     store_artwork(&mut layer, &list[0], all_options());
     assert!(
         targets(
@@ -422,6 +511,22 @@ fn an_artist_with_a_logo_but_no_banner_is_still_a_target_when_banners_are_asked_
         }),
     });
 
+    let target = targets(
+        &catalog,
+        &layer,
+        &[],
+        &crate::commands::fetch::EVERYTHING,
+        &dir,
+        true,
+        logo_options(),
+    )
+    .remove(0);
+    write(
+        &target,
+        Kind::Logo,
+        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
     let without_banners = targets(
         &catalog,
         &layer,
@@ -470,6 +575,22 @@ fn a_banner_already_on_disk_is_not_asked_about_again() {
             ..Default::default()
         }),
     });
+    let target = targets(
+        &catalog,
+        &layer,
+        &[],
+        &crate::commands::fetch::EVERYTHING,
+        &dir,
+        true,
+        logo_options(),
+    )
+    .remove(0);
+    write(
+        &target,
+        Kind::Logo,
+        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
     // A banner tracked by disk presence alone — see the module doc — so
     // putting the file there, with no source record at all, is what a
     // finished previous run looks like.
@@ -1367,5 +1488,64 @@ fn album_fanart_never_treats_a_retained_edition_as_a_release_group() {
             "planning does not change source evidence"
         );
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_deleted_artwork_directory_reopens_a_known_positive_logo_without_forcing_metadata() {
+    let dir = sandbox("deleted_artwork");
+    let catalog = one_album(&dir);
+    let mut layer = held();
+    let target = targets(
+        &catalog,
+        &layer,
+        &[],
+        &crate::commands::fetch::EVERYTHING,
+        &dir,
+        false,
+        all_options(),
+    )
+    .remove(0);
+    write(
+        &target,
+        Kind::Logo,
+        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
+    store(
+        &mut layer,
+        &target,
+        &Outcome::Written {
+            url: "https://example.org/logo.png".into(),
+            new: true,
+        },
+    );
+    store_artwork(&mut layer, &target, all_options());
+    assert!(
+        targets(
+            &catalog,
+            &layer,
+            &[],
+            &crate::commands::fetch::EVERYTHING,
+            &dir,
+            false,
+            all_options()
+        )
+        .is_empty()
+    );
+    std::fs::remove_dir_all(&target.destination).unwrap();
+    assert_eq!(
+        targets(
+            &catalog,
+            &layer,
+            &[],
+            &crate::commands::fetch::EVERYTHING,
+            &dir,
+            false,
+            all_options()
+        )
+        .len(),
+        1
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

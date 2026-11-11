@@ -142,6 +142,8 @@ Relation annotations, source review, check/analyze/fingerprint, copy, backup/res
 
 ## Repeated private M3U saves
 
+`m3u_track_visibility_override` advertises the optional boolean `include_hidden` on `POST /api/me/v1/m3u`. Its default is false: the requesting owner’s excluded tracks remain omitted. An explicit true retains all selected tracks, including administrator-requested album/artist folder publication. It never changes annotations, playback expansion or an already retained playlist. Null and incorrect types remain invalid. Original-copy plans independently expose `omit_hidden`; an explicit copy override uses false for planning and per-original retrieval rather than clearing exclusions.
+
 The M3U summary endpoint groups historical saves only when owner, exact name and ordered track references all agree. It exposes the newest matching playlist ID and a `duplicates` count; different names, orders, repeated track occurrences or owners remain distinct. All existing records and export files remain stored. Repeated publication already reuses an identical selection and recreates a missing export; the list view does not silently delete history. The `grouped_m3u_exports` capability advertises these summary semantics.
 
 `GET /api/me/v1/m3u` accepts `offset`, `limit` and optional `q`. Search normalizes names using the existing case/accent-insensitive catalog matching and filters all of the authenticated owner's grouped summaries before pagination. `q` must contain searchable text and fit within 2048 UTF-8 bytes. Support for this additional search parameter is advertised by `library_m3u_files`; clients talking to older servers must omit it. Private export IDs, publication and downloads keep their existing contracts.
@@ -231,7 +233,7 @@ The additive `dynamic_browse_tracks` capability accepts a `browse-v1:` expressio
 
 ## Manual collections
 
-`manual_collections_v1` advertises manual membership alongside intelligent rules. See the [UX and shared domain design](../design/manual-collections.md). Existing collection views add `id`, `kind` (`smart` or `manual`), `revision` and `can_restore_rule`; manual views also add `member_count` (including unavailable saved entries). Their `expression` is empty: membership remains opaque to clients. Smart expressions retain their existing contract. List duration evaluates the stored definition, including zero for an empty manual set.
+`manual_collections_v1` advertises manual membership alongside intelligent rules. See the [UX and shared domain design](../design/manual-collections.md). Existing collection views add `id`, `kind` (`smart` or `manual`), `revision` and `can_restore_rule`; manual views also add `member_count` (including unavailable saved entries) and `radio_count`. Their `expression` is empty: membership remains opaque to clients. Smart expressions retain their existing contract. List duration evaluates the stored definition, including zero for an empty manual set.
 
 - `PUT /api/me/v1/collection?name=Evening` with `{ "kind": "manual", "create_only": true }` creates an empty collection. The existing nonempty `expression` body, with omitted kind or `kind: "smart"`, creates an intelligent rule. Reserved manual documents are refused as smart input.
 - `PATCH /api/me/v1/collection?id=COLLECTION_ID` with `{ "action": "freeze", "revision": "CURRENT_REVISION" }` snapshots every matching track and retains the original rule. `action: "automatic"` restores that rule; it is refused when none exists. Clients must explain that restoring discards manual adjustments.
@@ -241,6 +243,12 @@ The additive `dynamic_browse_tracks` capability accepts a `browse-v1:` expressio
 
 Selectors remain owner-scoped, including the local compatibility route. IDs survive freeze, rename and restoration; deletion/recreation never adopts the old identity. Stale content writes/searches return `409 collection_changed`; another owner's ID is unavailable. Auditors cannot mutate. The complete definition allows at most 4096 tracks and 512 KiB, with 4096 references per edit (at most 128 album selectors) and an 8192-byte retained rule. This collection PATCH accepts up to 512 KiB of JSON, allowing one atomic edit of a resolved selection; other personal writes retain the 16 KiB limit. No source audio/tag is changed.
 
+
+### Radio snapshots in manual collections
+
+`manual_collection_radios_v1` extends an explicit add/remove PATCH with an optional `radios` array. Each snapshot contains `uuid`, `name`, `country`, optional `countryCode`, `tags`, `codec`, `bitrate` and optional `image`. Stream URLs and credentials are never stored. Music references and snapshots are validated and saved together under the same owner/revision lock. Identity is the Radio Browser UUID; duplicate adds are idempotent. The total budget is 4096 music/radio members and 512 KiB. Restoring an intelligent rule discards manual radio additions along with other manual changes.
+
+Member pages include music first, then radios in stable identity order. Music rows optionally expose `release` for current-edition artwork. Radio rows expose `reference: "radio:UUID"` and a `radio` snapshot. Optional `kind=radio` filters before pagination; revisions remain mandatory when assembling a complete playback selection. The existing private search route remains a musical projection. Consumers must read the filtered radio pages too for mixed playback. File copies, CLI collection playback and M3U exports explicitly refuse a mixed manual definition rather than silently omitting its stations. Existing music-only documents retain their previous encoding; older engines refuse an unknown radios field, and clients must require the capability before writing it.
 
 ### Atomic frozen creation and rule editing
 
@@ -322,3 +330,18 @@ Capability `personal_reattachments_v1` exposes only the authenticated owner's un
 ## POST /api/me/v1/reattachments
 
 An account allowed to mutate private data can send `{action:"preview",from,to}` or `{action:"preview_undo",id}`. The reply contains exact endpoints, affected counts and a `revision`. Explicit `{action:"apply",from,to,revision}` or `{action:"undo",id,revision}` uses the existing conflict-checked CLI/core operation under the account writer lock. Changed affected data returns 409; incompatible destinations are never overwritten. Undo is allowed only while the moved records still match the stored snapshot. Other owners, audio files and provider claims are untouched. These revisions are optimistic edit guards, not cryptographic integrity references.
+
+## Preferred playback editions
+
+Conflicting imported choices keep the selector readable: the response returns `preferred:null`, `conflict:true` and the available `items`. Choosing an edition or explicitly clearing the preference repairs that group. Implicit preferred playback remains refused until the conflict is resolved.
+
+With `preferred_album_editions`, `GET /api/me/v1/preferred-edition?ref=release:…` returns the requesting owner's local choices and nullable preferred edition. `PUT` on the same route requires `{"preferred":"release:…"}` or `{"preferred":null}`. Only editions in the same explicit release group are admitted. The existing private playback projection accepts opt-in `preferred=true` for implicit whole-album playback, before applying the selected edition's omissions. Explicit tracks/discs, public projections, collection members, M3Us and exports remain exact. See [the ownership and selection contract](../design/preferred-editions.md).
+
+### Folder publication choice
+
+The additive `library_m3u_scope` capability admits `library_scope: "album" | "artist" | "both"` on a library M3U publication. Omission preserves the previous both-folder behavior. Artist-only requires a shared principal-artist folder. The same original track exclusions apply to each destination; explicit inclusion remains independent. Only selected outputs are created or updated; other existing playlists and all audio originals are retained.
+
+Library publication validates the complete folder plan, output size and known non-regular destinations before saving the private playlist. An unavailable artist-only folder therefore refuses without creating a private export. Publication still rechecks each destination before writing; an independent filesystem failure during multi-file publication is not a cross-file transaction.
+
+
+Original export plans accept optional `extras: "all"` (default `none`) with capability `export_companions_v1`. Companion selection and portable destination components come from the shared copy planner: non-audio files beside selected tracks and one subdirectory level, without hidden files, symlinks or M3U/M3U8 playlists. Streamed clients may stage a single original, while rewriting a playlist requires the complete selection. Each `extras` row carries an audio `anchor`, opaque folder `id`, precise metadata `revision`, `bytes`, `components` and portable `key`. Revision-bound `/folders/content` reads reuse the current authenticated library roots/exclusions, excluding the private engine data directory. A plan refuses more than 2,048 companions; source changes require a new preview. This revision is not a cryptographic digest.

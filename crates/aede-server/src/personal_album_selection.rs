@@ -11,6 +11,8 @@ pub(super) struct SelectionQuery {
     explicit: Option<String>,
     /// Zero selects tracks without a positive disc number.
     disc: Option<u32>,
+    #[serde(default)]
+    preferred: bool,
 }
 
 pub(super) fn rows(
@@ -19,7 +21,22 @@ pub(super) fn rows(
     owner: &str,
     query: &SelectionQuery,
 ) -> Result<Vec<Value>, ApiError> {
-    let mut rows = crate::presentation::playback_rows(catalog, &query.reference)?;
+    let mut reference = query.reference.clone();
+    if query.preferred {
+        if query.explicit.is_some() || query.disc.is_some() || !reference.starts_with("release:") {
+            return Err(invalid_query(
+                "preferred edition requires implicit whole-album playback",
+            ));
+        }
+        let album =
+            EntityRef::parse_token(&reference).ok_or_else(|| invalid_query("invalid album"))?;
+        if let Some(preferred) = user::preferred_editions::selected(catalog, data, owner, &album)
+            .map_err(invalid_query)?
+        {
+            reference = preferred.to_token();
+        }
+    }
+    let mut rows = crate::presentation::playback_rows(catalog, &reference)?;
     if let Some(disc) = query.disc {
         if !query.reference.starts_with("release:") {
             return Err(invalid_query("disc requires an album selection"));

@@ -26,6 +26,7 @@ pub(super) fn admit(state: &ApiState, principal: &auth::Principal) -> Result<(),
 struct Selection {
     references: Vec<String>,
     format: Option<String>,
+    extras: Option<String>,
     #[serde(default)]
     omit_hidden: bool,
 }
@@ -52,6 +53,11 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
                 .ok_or_else(|| invalid_query("unsupported export conversion format"))?,
         ),
     };
+    let extras = match selection.extras.as_deref() {
+        None | Some("none") => Extras::None,
+        Some("all") => Extras::All,
+        _ => return Err(invalid_query("export extras must be none or all")),
+    };
     let to_read = state.clone();
     let result = parental::blocking(&state, move || {
         admit(&to_read, &principal)?;
@@ -74,12 +80,13 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
                 tracks.push(id);
             }
         }
-        let recipe = Recipe {dsd_pcm_rate:Default::default(), extras: Extras::None, restrict_names: true, convert: None, quality: None };
+        let recipe = Recipe {dsd_pcm_rate:Default::default(), extras, restrict_names: true, convert: None, quality: None };
         let plan = copy::plan(catalog, &tracks, &recipe);
         if !plan.rejected.is_empty() || !plan.rootless.is_empty() {
             return Err(unavailable());
         }
         let mut rows = Vec::new();
+        let mut anchors = Vec::new();
         for token in selection.references {
             if omitted.contains(&token) { continue; }
             let reference = track_reference(&token)?;
@@ -91,14 +98,80 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
             let output = copy::staged_output_path(&source.file, &components.join("/"), target);
             let output_components: Vec<_> = output.components().map(|part| part.as_os_str().to_str().map(str::to_owned).ok_or_else(unavailable)).collect::<Result<_, _>>()?;
             let output_key: Vec<_> = output_components.iter().map(|part| copy::names::portable_key(part)).collect();
+            anchors.push((token.clone(), source.path.clone(), item.relative.clone()));
             rows.push(json!({"reference":token,"components":components,"key":key,"output_components":output_components,"output_key":output_key,"bytes":item.size,"stamp":crate::subsonic::media::source_stamp(&source)}));
         }
-        admit(&to_read, &principal)?;
         let mut answer = json!({"version":1,"scanned_at":catalog.scanned_at,"items":rows,"roots":catalog.roots});
+        if extras == Extras::All {
+            answer["extras"] = companion_plan(catalog, &to_read.data_dir, &plan.items, &anchors)?;
+        }
         if selection.omit_hidden { answer["omitted_references"] = json!(omitted); }
+        admit(&to_read, &principal)?;
         Ok(answer)
     }).await?;
     Ok(Json(result))
+}
+
+/// The shared copy planner owns file selection and naming; folder reads retain revocable identities.
+fn companion_plan(
+    catalog: &Catalog,
+    data_dir: &std::path::Path,
+    items: &[copy::Item],
+    anchors: &[(String, std::path::PathBuf, std::path::PathBuf)],
+) -> Result<Value, ApiError> {
+    let mut excluded = catalog.excluded.clone();
+    excluded.push(data_dir.to_string_lossy().into_owned());
+    let scope =
+        aede_core::folders::Scope::new(&catalog.roots, &excluded).map_err(|_| unavailable())?;
+    let mut rows = Vec::new();
+    for item in items
+        .iter()
+        // A streamed export may stage a single original. A playlist requires
+        // the complete selection for the copy engine to rewrite its paths.
+        .filter(|item| item.kind != copy::ItemKind::Audio && !item.is_playlist())
+    {
+        if rows.len() >= 2048 {
+            return Err(invalid_query("too many companion files in one export plan"));
+        }
+        let (anchor, _, _) = anchors
+            .iter()
+            .find(|(_, source, relative)| {
+                source.parent().is_some_and(|folder| {
+                    item.source
+                        .strip_prefix(folder)
+                        .is_ok_and(|rest| rest.components().count() <= 2)
+                }) && relative.parent().is_some_and(|folder| {
+                    item.relative
+                        .strip_prefix(folder)
+                        .is_ok_and(|rest| rest.components().count() <= 2)
+                })
+            })
+            .ok_or_else(unavailable)?;
+        let (id, _) = scope
+            .selector_for_path(&item.source)
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        let chunk = scope.read_chunk(&id, 0, None).map_err(|_| unavailable())?;
+        if chunk.size != item.size {
+            return Err(unavailable());
+        }
+        let components: Vec<_> = item
+            .relative
+            .components()
+            .map(|part| {
+                part.as_os_str()
+                    .to_str()
+                    .map(str::to_owned)
+                    .ok_or_else(unavailable)
+            })
+            .collect::<Result<_, _>>()?;
+        let key: Vec<_> = components
+            .iter()
+            .map(|part| copy::names::portable_key(part))
+            .collect();
+        rows.push(json!({"anchor":anchor,"id":id,"revision":chunk.revision,"bytes":chunk.size,"components":components,"key":key}));
+    }
+    Ok(json!(rows))
 }
 
 #[derive(Deserialize)]

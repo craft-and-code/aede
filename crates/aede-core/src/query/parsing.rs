@@ -219,6 +219,22 @@ fn parse_term(word: &str) -> Result<Term, QueryError> {
 }
 
 fn parse_test(field: &Field, value: &str) -> Result<Test, QueryError> {
+    if *field == Field::Member {
+        let exact = value
+            .strip_prefix('=')
+            .ok_or_else(|| error("member requires an exact catalogue reference"))?;
+        if !EntityRef::parse_token(exact).is_some_and(|reference| {
+            matches!(
+                reference.kind,
+                EntityKind::Track | EntityKind::Release | EntityKind::Artist
+            )
+        }) {
+            return Err(error(
+                "member requires a track, release or artist reference",
+            ));
+        }
+        return Ok(Test::Is(exact.to_owned()));
+    }
     if value.is_empty() {
         return Err(error("a field needs something after the colon"));
     }

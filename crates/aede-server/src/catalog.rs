@@ -58,6 +58,7 @@ pub(super) fn release_item(
 pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
     let mut capabilities = vec![
         "original_exports",
+        "export_companions_v1",
         "export_track_visibility",
         "export_conversion_plans",
         "dynamic_browse_collections",
@@ -87,6 +88,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "collection_rename",
         "collection_identity",
         "manual_collections_v1",
+        "manual_collection_radios_v1",
         "collection_rule_edit_v1",
         "query_editor_v1",
         "label_logos",
@@ -115,9 +117,11 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "listen_later_v1",
         "external_listening_v1",
         "album_track_visibility",
+        "preferred_album_editions",
         "album_disc_playback",
         "album_track_visibility_query",
         "album_dsp_profiles",
+        "native_album_normalization",
         "personal_reattachments_v1",
         "music_group_pages_v1",
         "spectrogram_preferences_v1",
@@ -141,6 +145,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("fingerprint_job");
         capabilities.push("mood_audio_extraction");
         capabilities.push("library_m3u_publication");
+        capabilities.push("library_m3u_scope");
+        capabilities.push("m3u_track_visibility_override");
         capabilities.push("fetch_service_keys");
         capabilities.push("administrative_tasks_list");
         capabilities.push("source_review");
@@ -150,10 +156,13 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("library_maintenance_v1");
         capabilities.push("subsonic_keys_v1");
         capabilities.push("analysis_import_v1");
+        capabilities.push("analysis_import_archive_v1");
+        capabilities.push("analysis_import_status_v1");
         capabilities.push("track_analysis_v1");
         capabilities.push("network_audio_upnp");
         capabilities.push("network_audio_profiles");
         capabilities.push("library_generations");
+        capabilities.push("generation_m3u_scope");
         capabilities.push("album_decode_test");
         capabilities.push("album_decode_results");
         capabilities.push("album_decode_progress");

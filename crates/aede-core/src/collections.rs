@@ -7,7 +7,10 @@ use crate::{
     user::{Collection, EntityRef},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+#[path = "collection_radios.rs"]
+mod radio;
+pub use radio::CollectionRadio;
 
 /// Versioned storage discriminator, refused as unknown grammar by older engines.
 pub const PREFIX: &str = "manual-v1:";
@@ -23,6 +26,8 @@ pub const MAX_EDIT_REFERENCES: usize = MAX_TRACKS;
 pub struct ManualCollection {
     /// Stable original references, including missing members retained across scans.
     pub tracks: BTreeSet<EntityRef>,
+    /// Public directory snapshots; streams are resolved only by a playback adapter.
+    pub radios: BTreeMap<String, CollectionRadio>,
     /// Retained smart rule permits an explicit return to automatic updates.
     pub rule: Option<String>,
 }
@@ -31,6 +36,8 @@ pub struct ManualCollection {
 struct Document {
     version: u8,
     tracks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    radios: Vec<CollectionRadio>,
     rule: Option<String>,
 }
 impl ManualCollection {
@@ -54,16 +61,30 @@ impl ManualCollection {
                 return Err("Duplicate manual collection member.".into());
             }
         }
+        let mut radios = BTreeMap::new();
+        for station in doc.radios {
+            station.validate()?;
+            if radios.insert(station.uuid.clone(), station).is_some() {
+                return Err("Duplicate collection radio.".into());
+            }
+        }
         let result = Self {
             tracks,
+            radios,
             rule: doc.rule,
         };
         result.validate()?;
         Ok(result)
     }
     fn validate(&self) -> Result<(), String> {
-        if self.tracks.len() > MAX_TRACKS {
+        if self.tracks.len() + self.radios.len() > MAX_TRACKS {
             return Err("Manual collection exceeds 4096 tracks; nothing was changed.".into());
+        }
+        for (identity, station) in &self.radios {
+            if identity != &station.uuid {
+                return Err("Invalid collection radio identity.".into());
+            }
+            station.validate()?;
         }
         for reference in &self.tracks {
             track_reference(&reference.to_token())?;
@@ -79,6 +100,7 @@ impl ManualCollection {
         let doc = Document {
             version: 1,
             tracks: self.tracks.iter().map(EntityRef::to_token).collect(),
+            radios: self.radios.values().cloned().collect(),
             rule: self.rule.clone(),
         };
         let result = format!(
@@ -107,10 +129,24 @@ impl ManualCollection {
             .collect::<Result<_, _>>()?;
         let result = Self {
             tracks,
+            radios: BTreeMap::new(),
             rule: Some(rule.to_owned()),
         };
         result.encode()?;
         Ok(result)
+    }
+    /// Add validated public station snapshots atomically with musical membership.
+    pub fn add_radios(&self, stations: &[CollectionRadio]) -> Result<Self, String> {
+        let mut next = self.clone();
+        if stations.len() > MAX_TRACKS {
+            return Err("Too many collection radios.".into());
+        }
+        for station in stations {
+            station.validate()?;
+            next.radios.insert(station.uuid.clone(), station.clone());
+        }
+        next.encode()?;
+        Ok(next)
     }
     /// Snapshot added albums into their current tracks. Removed missing tracks remain addressable.
     /// Validate the entire edit on a clone before publication, retaining unavailable old members.
@@ -126,6 +162,14 @@ impl ManualCollection {
         let mut result = self.clone();
         let mut albums = 0;
         for token in references {
+            if let Some(uuid) = token.strip_prefix("radio:") {
+                if add {
+                    return Err("Adding a radio requires its directory snapshot.".into());
+                }
+                radio::validate_uuid(uuid)?;
+                result.radios.remove(uuid);
+                continue;
+            }
             let reference = EntityRef::parse_token(token)
                 .filter(|r| !r.key.is_empty())
                 .ok_or("Invalid collection reference.")?;
@@ -238,3 +282,12 @@ pub fn replace_smart_rule(current: &str, replacement: &str) -> Result<String, St
 #[cfg(test)]
 #[path = "collections_tests.rs"]
 mod tests;
+
+/// Refuse a partial export/playback when an adapter can represent only catalogue audio.
+/// Catalogue search may still project a collection onto its musical members explicitly.
+pub fn require_catalogue_only(expression: &str) -> Result<(), String> {
+    if expression.starts_with(PREFIX) && !ManualCollection::decode(expression)?.radios.is_empty() {
+        return Err("This collection contains live radios; use a compatible mixed player. File copies and M3U exports cannot represent them.".into());
+    }
+    Ok(())
+}

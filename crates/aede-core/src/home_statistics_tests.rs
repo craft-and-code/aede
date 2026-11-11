@@ -139,7 +139,7 @@ fn explicit_local_offset_changes_day_labels_and_boundaries_without_using_host_lo
     );
 }
 #[test]
-fn owner_summary_favourites_inherit_only_the_principal_album_artist_and_tags_are_distinct() {
+fn owner_summary_favourites_remain_direct_and_owner_tags_are_distinct() {
     let catalog = library();
     let mut data = UserData::default();
     let artist = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
@@ -150,8 +150,10 @@ fn owner_summary_favourites_inherit_only_the_principal_album_artist_and_tags_are
     own.tags.insert("Evening".into());
     data.entry("bob", &artist, 1).tags.insert("Foreign".into());
     let result = report(&catalog, &data, "alice", Some(1), 100, Options::default()).unwrap();
-    assert_eq!(result["personal_summary"]["favourite_albums"], 1);
+    assert_eq!(result["personal_summary"]["favourite_albums"], 0);
     assert_eq!(result["personal_summary"]["favourite_artists"], 1);
+    assert_eq!(result["personal_summary"]["favourites"], 1);
+    assert_eq!(result["personal_summary"]["average_rating"], 4.0);
     assert_eq!(result["personal_summary"]["tags"], 1);
     assert_eq!(result["personal_summary"]["rated_items"], 1);
     assert_eq!(result["personal_summary"]["noted_items"], 1);

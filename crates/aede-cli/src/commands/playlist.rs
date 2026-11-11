@@ -22,8 +22,22 @@ pub fn playlist(args: &Args) -> Res {
         false => Style::Extended,
     };
 
-    let mut folders = albums(&catalog, &scope);
-    if args.has("artists") {
+    use playlist::folders::PublicationScope;
+    let publication = match args.value("playlist-scope") {
+        Some(value) => PublicationScope::parse(value)
+            .ok_or("--playlist-scope must be album, artist or both")?,
+        None if args.has("artists") => PublicationScope::Both,
+        None => PublicationScope::Album,
+    };
+    if args.has("artists") && publication != PublicationScope::Both {
+        return Err("--artists conflicts with --playlist-scope; choose one".into());
+    }
+    let mut folders = if publication == PublicationScope::Artist {
+        Default::default()
+    } else {
+        albums(&catalog, &scope)
+    };
+    if publication != PublicationScope::Album {
         for (folder, tracks) in discographies(&catalog, &scope) {
             folders.entry(folder).or_default().extend(tracks);
         }

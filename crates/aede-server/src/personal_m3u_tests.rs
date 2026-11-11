@@ -1,4 +1,12 @@
 use super::*;
+fn publish_library(
+    catalog: &Catalog,
+    release: aede_core::model::Id,
+    policy: Option<&user::AlbumSelection>,
+    scope: aede_core::playlist::folders::PublicationScope,
+) -> Result<Vec<String>, ApiError> {
+    library::plan(catalog, release, policy, scope).and_then(library::publish)
+}
 
 #[test]
 fn revoked_m3u_publication_preserves_the_store_and_removes_an_uncommitted_new_file() {
@@ -251,8 +259,26 @@ fn explicit_library_publication_recreates_album_and_complete_artist_files() {
     catalog.tracks.push(track);
     catalog.files.push(file);
     let policy = user::AlbumSelection::new(&UserData::default(), "local");
-    let outputs = publish_library(&catalog, 0, &policy).unwrap();
+    let outputs = publish_library(
+        &catalog,
+        0,
+        Some(&policy),
+        aede_core::playlist::folders::PublicationScope::Both,
+    )
+    .unwrap();
     assert_eq!(outputs.len(), 2);
+    for (scope, count) in [
+        (aede_core::playlist::folders::PublicationScope::Album, 1),
+        (aede_core::playlist::folders::PublicationScope::Artist, 1),
+    ] {
+        assert_eq!(
+            publish_library(&catalog, 0, Some(&policy), scope)
+                .unwrap()
+                .len(),
+            count
+        );
+    }
+
     let album_file = album.join("First.m3u");
     let artist_file = album.parent().unwrap().join("Artist.m3u");
     assert!(
@@ -265,14 +291,28 @@ fn explicit_library_publication_recreates_album_and_complete_artist_files() {
     assert!(artist_text.contains("Second/02.flac"));
     std::fs::remove_file(&album_file).unwrap();
     std::fs::remove_file(&artist_file).unwrap();
-    publish_library(&catalog, 0, &policy).unwrap();
+    publish_library(
+        &catalog,
+        0,
+        Some(&policy),
+        aede_core::playlist::folders::PublicationScope::Both,
+    )
+    .unwrap();
     assert_eq!(std::fs::read_to_string(&artist_file).unwrap(), artist_text);
     assert_eq!(
         std::fs::read(&catalog.files[0].path).unwrap(),
         b"unchanged audio fixture"
     );
     catalog.roots = vec![root.join("outside").to_string_lossy().into()];
-    assert!(publish_library(&catalog, 0, &policy).is_err());
+    assert!(
+        publish_library(
+            &catalog,
+            0,
+            Some(&policy),
+            aede_core::playlist::folders::PublicationScope::Both
+        )
+        .is_err()
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -290,4 +330,33 @@ fn arbitrary_m3u_selection_preserves_occurrences_and_refuses_ambiguous_or_missin
     assert!(selection(&catalog, Some("release:album"), Some(&tokens)).is_err());
     assert!(selection(&catalog, None, Some(&[])).is_err());
     assert!(selection(&catalog, None, Some(&["track:missing".into()])).is_err());
+}
+
+#[tokio::test]
+async fn unavailable_artist_publication_does_not_create_a_private_playlist() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    let fixture = Fixture::new();
+    let mut catalog = fixture.0.catalog.read().await.clone().unwrap();
+    catalog.releases[0].album_artist_id = None;
+    let release = EntityRef::of(&catalog, EntityKind::Release, 0)
+        .unwrap()
+        .to_token();
+    store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+    *fixture.0.catalog.write().await = Some(catalog);
+    let path = user::user_path(&fixture.0.data_dir);
+    user::save(&UserData::default(), &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let token = login(address, "operator");
+        let (status, body, _) = http(address, "POST", "/api/me/v1/m3u", Some(&token), &serde_json::json!({"release": release, "name":"Refused", "library":true,"library_scope":"artist"}).to_string());
+        assert_eq!(status, 400, "{body}");
+    }).await.unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "a refused destination must not save a private playlist"
+    );
+    assert!(!fixture.0.data_dir.join("playlists").exists());
+    server.abort();
 }

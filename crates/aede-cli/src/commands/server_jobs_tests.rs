@@ -391,6 +391,7 @@ fn generation_keeps_order_and_bounded_workers_and_reports_partial_stage_failure(
     let mut calls = Vec::new();
     run_sequence(
         JobRequest::Generate(GenerationRequest {
+            m3u_scope: None,
             drawing: None,
             steps: stages.to_vec(),
             roots: vec!["/music".into()],
@@ -417,6 +418,7 @@ fn generation_keeps_order_and_bounded_workers_and_reports_partial_stage_failure(
     let mut visited = 0;
     let output = run_sequence(
         JobRequest::Generate(GenerationRequest {
+            m3u_scope: None,
             drawing: None,
             steps: stages.to_vec(),
             roots: vec!["/music".into()],
@@ -442,6 +444,7 @@ fn cancelling_a_generation_never_launches_the_next_stage() {
     let mut visited = 0;
     let result = run_sequence(
         JobRequest::Generate(GenerationRequest {
+            m3u_scope: None,
             drawing: None,
             steps: vec![GenerationStep::M3u, GenerationStep::Lyrics],
             roots: vec!["/music".into()],
@@ -646,6 +649,7 @@ fn captured_spectrogram_style_reaches_only_the_spectrum_worker() {
     let mut calls = Vec::new();
     run_sequence(
         JobRequest::Generate(GenerationRequest {
+            m3u_scope: None,
             drawing: Some(drawing.clone()),
             steps: vec![
                 GenerationStep::Analyze,
@@ -677,4 +681,43 @@ fn captured_spectrogram_style_reaches_only_the_spectrum_worker() {
             .value("spectrum-settings")
             .is_none()
     );
+}
+
+#[test]
+fn generation_keeps_the_selected_playlist_scope_only_on_its_m3u_stage() {
+    use aede_core::playlist::folders::PublicationScope;
+    for scope in [
+        PublicationScope::Album,
+        PublicationScope::Artist,
+        PublicationScope::Both,
+    ] {
+        let mut calls = Vec::new();
+        run_sequence(
+            JobRequest::Generate(aede_server::GenerationRequest {
+                m3u_scope: Some(scope),
+                drawing: None,
+                steps: vec![
+                    aede_server::GenerationStep::M3u,
+                    aede_server::GenerationStep::Lyrics,
+                ],
+                roots: vec![
+                    std::env::temp_dir()
+                        .join("music")
+                        .to_string_lossy()
+                        .into_owned(),
+                ],
+            }),
+            &AtomicBool::new(false),
+            |request| {
+                calls.push(arguments(&request));
+                Ok(JobOutput::default())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            Args::parse(calls[0].clone()).value("playlist-scope"),
+            Some(scope.as_str())
+        );
+        assert!(!Args::parse(calls[1].clone()).has("playlist-scope"));
+    }
 }

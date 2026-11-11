@@ -25,6 +25,7 @@ async fn a_playback_selection_waiting_for_the_store_rechecks_its_owner_shutdown_
                 reference,
                 explicit: None,
                 disc: None,
+                preferred: false,
             })),
             request,
         ));
@@ -100,6 +101,7 @@ async fn an_explicit_play_waits_for_a_short_store_writer_before_resolving_its_se
             reference,
             explicit: None,
             disc: None,
+            preferred: false,
         })),
         request,
     ));
@@ -149,6 +151,7 @@ async fn playback_selection_waits_for_short_preparation_bursts_and_cancels_its_w
                 reference: album.clone(),
                 explicit: None,
                 disc: None,
+                preferred: false,
             })),
             request,
         )
@@ -207,6 +210,7 @@ async fn queued_playback_selection_respects_revocation_shutdown_and_its_deadline
                 reference: album,
                 explicit: None,
                 disc: None,
+                preferred: false,
             })),
             request,
         ));
@@ -267,6 +271,7 @@ fn personal_album_expansion_keeps_positions_and_explicit_play_without_changing_p
         reference: album.clone(),
         explicit: None,
         disc: None,
+        preferred: false,
     };
     let public = crate::presentation::playback_rows(&catalog, &album).unwrap();
     assert_eq!(
@@ -461,6 +466,7 @@ fn selected_disc_keeps_album_positions_omissions_and_explicit_track_admission() 
         reference: album.clone(),
         explicit: None,
         disc: Some(2),
+        preferred: false,
     };
     let all = crate::presentation::playback_rows(&catalog, &album).unwrap();
     let selected = rows(&catalog, &data, "alice", &query).unwrap();

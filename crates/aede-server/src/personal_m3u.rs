@@ -8,7 +8,6 @@ pub(super) mod files;
 mod library;
 #[path = "personal_m3u_playback.rs"]
 mod playback;
-use library::publish_library;
 
 pub(super) fn routes() -> Router<ApiState> {
     Router::new()
@@ -25,6 +24,9 @@ struct Selection {
     name: String,
     #[serde(default)]
     library: bool,
+    library_scope: Option<String>,
+    #[serde(default)]
+    include_hidden: bool,
 }
 #[derive(Serialize)]
 struct Published {
@@ -103,6 +105,15 @@ async fn save(
     if input.library {
         publication_admin?;
     }
+    let scope = match input.library_scope.as_deref() {
+        None | Some("both") => aede_core::playlist::folders::PublicationScope::Both,
+        Some("album") => aede_core::playlist::folders::PublicationScope::Album,
+        Some("artist") => aede_core::playlist::folders::PublicationScope::Artist,
+        _ => return Err(invalid_query("invalid library M3U scope")),
+    };
+    if input.library_scope.is_some() && !input.library {
+        return Err(invalid_query("M3U scope requires library publication"));
+    }
     validate_collection_name(&input.name)?;
     if input.library && input.release.is_none() {
         return Err(invalid_query("library publication requires an album"));
@@ -114,12 +125,25 @@ async fn save(
         let (album, mut tracks) =
             selection(&catalog, input.release.as_deref(), input.tracks.as_deref())?;
         let policy = user::AlbumSelection::new(&data, &owner.id);
-        tracks.retain(|track| policy.includes(track, None));
+        if !input.include_hidden {
+            tracks.retain(|track| policy.includes(track, None));
+        }
         if tracks.is_empty() {
             return Err(invalid_query(
                 "all selected tracks are hidden for this account",
             ));
         }
+        // Refuse unavailable destinations before persisting the owner's private export.
+        let planned = if input.library {
+            Some(library::plan(
+                &catalog,
+                album.ok_or_else(|| invalid_query("album required"))?,
+                (!input.include_hidden).then_some(&policy),
+                scope,
+            )?)
+        } else {
+            None
+        };
         let mut answer = save_selection(
             &catalog,
             &mut data,
@@ -129,13 +153,9 @@ async fn save(
             tracks,
             || owner.recheck(&state),
         )?;
-        if input.library {
+        if let Some(planned) = planned {
             owner.recheck(&state)?;
-            answer.library_files = publish_library(
-                &catalog,
-                album.ok_or_else(|| invalid_query("album required"))?,
-                &policy,
-            )?;
+            answer.library_files = library::publish(planned)?;
         }
         owner.admit(&state, Json(answer))
     })?

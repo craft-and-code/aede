@@ -22,6 +22,7 @@ Dossiers musicaux catalogués facultatifs.
 | --- | --- |
 | `--dry-run` | Afficher le travail prévu sans télécharger ni créer de résultats. Les outils et entrées peuvent être vérifiés. |
 | `--simple` | Écrire les chemins de playlist sans les lignes de durée/titre #EXTINF. |
+| `--playlist-scope album\|artist\|both` | Choisir les dossiers des albums, des artistes ou les deux. Par défaut : albums. `--artists` reste le raccourci historique pour les deux. Les autres M3U existants sont conservés. |
 | `--artists` | Créer aussi une playlist par dossier d’artiste commun, lorsqu’il peut être identifié sans ambiguïté. |
 
 La [référence des options](options.md) explique `--data`, `--no-color`, `--help`/`-h`, `--version`/`-v`/`-V`, valeurs et règles d’export/pagination. Elles ne rendent pas CSV/JSON ou pagination disponibles partout.

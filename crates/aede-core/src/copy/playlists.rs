@@ -82,7 +82,7 @@ impl Plan {
             .collect();
         let mut omitted = 0;
         for item in &mut self.items {
-            if item.kind == ItemKind::Audio || !is_playlist(&item.source) {
+            if !item.is_playlist() {
                 continue;
             }
             let text = crate::playlist::read_text(&item.source)?;
@@ -95,11 +95,14 @@ impl Plan {
     }
 }
 
-fn is_playlist(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| {
-        let extension = extension.to_string_lossy();
-        extension.eq_ignore_ascii_case("m3u") || extension.eq_ignore_ascii_case("m3u8")
-    })
+impl Item {
+    /// Recognize a companion that must be rewritten against the selected audio.
+    pub fn is_playlist(&self) -> bool {
+        self.kind != ItemKind::Audio
+            && self.source.extension().is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("m3u") || extension.eq_ignore_ascii_case("m3u8")
+            })
+    }
 }
 
 fn remap(

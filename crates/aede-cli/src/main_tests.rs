@@ -463,3 +463,13 @@ fn acoustic_jobs_still_delegate_without_holding_the_writer_during_decoding() {
     assert!(mutates_store_with_args("analyze", &args));
     assert!(!holds_command_lock("analyze", &args));
 }
+
+#[test]
+fn every_scoped_option_is_also_admitted_by_the_public_cli() {
+    for (option, _, _) in OPTION_SCOPE {
+        assert!(
+            OPTIONS.contains(option),
+            "--{option} has a scope but is rejected at startup"
+        );
+    }
+}

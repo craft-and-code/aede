@@ -146,6 +146,8 @@ pub enum Field {
     Channels,
     /// Stable catalog track reference, independent of display titles.
     Reference,
+    /// Exact membership of a catalogue track, release or credited artist reference.
+    Member,
     /// `true` for a lossless codec.
     Lossless,
     /// `true` when the album is one several artists share.
@@ -264,6 +266,7 @@ const FIELD_NAMES: &[(&str, Field)] = &[
     ("bitdepth", Field::BitDepth),
     ("channels", Field::Channels),
     ("ref", Field::Reference),
+    ("member", Field::Member),
     ("lossless", Field::Lossless),
     ("compilation", Field::Compilation),
     ("played", Field::Played),
@@ -745,6 +748,9 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
                 .iter()
                 .any(|value| text::normalize(value).contains(&wanted))
         }
+        Test::Is(wanted) if term.field == Field::Member => texts_of(&term.field, context, track)
+            .iter()
+            .any(|value| value == wanted),
         Test::Is(wanted) => {
             let wanted = text::normalize(wanted);
             texts_of(&term.field, context, track)
@@ -1018,6 +1024,44 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
             .lyrics_of_track(track)
             .map(|lyrics| vec![lyrics.text()])
             .unwrap_or_default(),
+        Field::Member => {
+            let mut entities = vec![(EntityKind::Track, track)];
+            if let Some(release) = release {
+                entities.push((EntityKind::Release, release.id));
+                if let Some(artist) = release.album_artist_id {
+                    entities.push((EntityKind::Artist, artist));
+                }
+            }
+            for (kind, id) in [
+                (EntityKind::Track, Some(track)),
+                (EntityKind::Release, track_row.release_id),
+            ] {
+                if let Some(id) = id {
+                    entities.extend(
+                        context
+                            .local
+                            .credits(catalog, kind, id)
+                            .iter()
+                            .map(|credit| (EntityKind::Artist, credit.artist_id)),
+                    );
+                }
+            }
+            for credit in sourced_credits(context, track) {
+                if let Some(reference) =
+                    EntityRef::parse_token(&format!("artist:mbid:{}", credit.artist_mbid))
+                    && let Some(id) = reference.resolve(catalog)
+                {
+                    entities.push((EntityKind::Artist, id));
+                }
+            }
+            let mut values = Vec::new();
+            for (kind, id) in entities {
+                if let Some(reference) = EntityRef::of(catalog, kind, id) {
+                    push_unique(&mut values, reference.to_token());
+                }
+            }
+            values
+        }
         Field::Reference => EntityRef::of(catalog, EntityKind::Track, track)
             .map(|r| vec![r.to_token()])
             .unwrap_or_default(),

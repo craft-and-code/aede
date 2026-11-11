@@ -97,3 +97,7 @@ Chaque passe nomme son périmètre et compte réponses conservées/téléchargé
 [fingerprint](fingerprint.md), [credits](credits.md), [review](review.md), [missing](missing.md).
 
 Guide détaillé existant : [sources.md](../../sources.md).
+
+Les couvertures d’album Fanart réutilisent la détection de pochette locale du scanner avant de télécharger l’image. Une pochette existante, même nommée autrement, évite une seconde couverture dans `artwork/`. Les pochettes manquantes et les images distinctes des disques restent récupérables.
+
+Une réponse Fanart positive pour un logo ne bloque plus sa récupération si le fichier téléchargé a disparu. Une nouvelle passe explicite Logos/Fanart reprend cet artiste et conserve les contrôles de présence des autres images. Les réponses sans image ne sont pas répétées systématiquement. Une couverture d’album déjà détectée par le scanner évite toujours un téléchargement binaire en double.

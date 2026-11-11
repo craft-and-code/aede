@@ -710,3 +710,34 @@ fn credits_waiting_hint_preserves_literal_path_without_color() {
 fn credits_waiting_hint_preserves_literal_path_on_a_real_terminal() {
     terminal_paths::assert_literal_waiting_hint(true);
 }
+
+#[test]
+fn explicit_spectrum_settings_reach_the_renderer_through_the_real_cli() {
+    let library = PersonalLibrary::new();
+    let audio = library.dir.join("styled.flac");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/track.flac"),
+        &audio,
+    )
+    .unwrap();
+    let mut catalog = library.catalog.clone();
+    catalog.files[0].path = audio.to_str().unwrap().into();
+    store::save(&catalog, &store::catalog_path(&library.dir)).unwrap();
+    let drawing = aede_core::spectrum::settings::Settings {
+        width: 320,
+        height: 160,
+        palette: "blue".into(),
+        ..Default::default()
+    };
+    let option = format!("--spectrum-settings={}", drawing.document());
+    let result = run(&library.dir, &["spectrum", &option, "--threads=1"]);
+    assert!(result.status.success(), "{result:?}");
+    let picture = spectrum::picture_for(&audio);
+    assert!(!spectrum::out_of_date_with_settings(
+        &audio, &picture, &drawing
+    ));
+    let saved = std::fs::read(&picture).unwrap();
+    let bad = run(&library.dir, &["spectrum", "--spectrum-settings={}"]);
+    assert!(!bad.status.success());
+    assert_eq!(std::fs::read(&picture).unwrap(), saved);
+}

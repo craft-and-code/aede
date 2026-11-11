@@ -270,3 +270,82 @@ fn a_resolved_selection_is_one_bounded_atomic_manual_collection_edit() {
     );
     server.abort();
 }
+
+#[test]
+fn manual_collection_radios_are_private_revision_bound_and_survive_store_reload() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let (_, empty, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=RadioSet",
+        Some(&alice),
+        r#"{"kind":"manual","create_only":true}"#,
+    );
+    let path = format!("/api/me/v1/collection?id={}", empty["id"].as_str().unwrap());
+    let station = json!({"uuid":"12345678-1234-4234-8234-123456789abc","name":"Example Radio","country":"France","tags":"rock","codec":"MP3","bitrate":128});
+    let catalog = fixture.0.catalog.blocking_read();
+    let track = EntityRef::of(catalog.as_ref().unwrap(), EntityKind::Track, 0)
+        .unwrap()
+        .to_token();
+    drop(catalog);
+    let edit = json!({"action":"add","revision":empty["revision"],"references":[track],"radios":[station]}).to_string();
+    assert_eq!(http(address, "PATCH", &path, Some(&bob), &edit).0, 404);
+    let (status, updated, _) = http(address, "PATCH", &path, Some(&alice), &edit);
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["member_count"], 2);
+    assert_eq!(updated["radio_count"], 1);
+    assert_eq!(http(address, "PATCH", &path, Some(&alice), &edit).0, 409);
+    let members = format!(
+        "/api/me/v1/collection/members?id={}&limit=50",
+        empty["id"].as_str().unwrap()
+    );
+    let (status, page, _) = http(address, "GET", &members, Some(&alice), "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["items"][1]["radio"], station);
+    assert!(page["items"][0]["release"].as_str().is_some());
+    assert_eq!(page["total"], 2);
+    let radio_page = http(
+        address,
+        "GET",
+        &format!("{members}&kind=radio"),
+        Some(&alice),
+        "",
+    )
+    .1;
+    assert_eq!(radio_page["total"], 1);
+    assert_eq!(radio_page["items"][0]["radio"], station);
+    assert_eq!(http(address, "GET", &members, Some(&bob), "").0, 404);
+    let saved = user::load(&user::user_path(&fixture.0.data_dir))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        aede_core::collections::ManualCollection::decode(
+            &saved
+                .collections
+                .iter()
+                .find(|row| row.id == empty["id"].as_str().unwrap())
+                .unwrap()
+                .expression
+        )
+        .unwrap()
+        .radios
+        .len(),
+        1
+    );
+    let remove =
+        json!({"action":"remove","revision":updated["revision"],"radios":[station]}).to_string();
+    let removed = http(address, "PATCH", &path, Some(&alice), &remove).1;
+    assert_eq!(removed["member_count"], 1);
+    let add = json!({"action":"add","revision":removed["revision"],"radios":[station]}).to_string();
+    let again = http(address, "PATCH", &path, Some(&alice), &add).1;
+    assert_eq!(again["member_count"], 2);
+    let remove_all=json!({"action":"remove","revision":again["revision"],"references":[track],"radios":[station]}).to_string();
+    let (status, removed, _) = http(address, "PATCH", &path, Some(&alice), &remove_all);
+    assert_eq!(status, 200, "{removed}");
+    assert_eq!(removed["member_count"], 0);
+    server.abort();
+}

@@ -790,6 +790,7 @@ fn collection_paths(
     let saved = data
         .collection(LOCAL_USER, name)
         .ok_or_else(|| format!("no collection is called \"{name}\""))?;
+    aede_core::collections::require_catalogue_only(&saved.expression)?;
     let parsed = query::parse(&saved.expression)?;
     let held = super::sources_held(args)?;
     let context = query::Context::new(catalog, &data, LOCAL_USER).with_sources(&held);

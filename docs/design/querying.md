@@ -66,3 +66,7 @@ collection with no new machinery at all. That closure is the reason to define
 the grammar early rather than bolt filters on for another year.
 
 Numeric bounds must be finite and nonnegative; ranges need an ordered bound. Duration seconds in `minutes:seconds` stay below 60. Operators require an expression on both sides. Empty JSON selections produce `[]`; empty CSV selections preserve their column header.
+
+## Exact selected entities
+
+`member:="release:…"`, `member:="artist:…"` and `member:="track:…"` select exact canonical catalogue identities. Release membership follows placements; artist membership includes local release/track credits and resolved enriched credits. This field accepts exact references only and does not normalize their case or match display names. Boolean composition, personal scopes, numeric comparisons and collection evaluation retain the same engine. The visual schema advertises only the exact comparison for this field.

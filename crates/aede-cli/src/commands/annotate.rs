@@ -837,6 +837,9 @@ pub fn query(args: &Args) -> Res {
 fn run_query(args: &Args, expression: &str, shown: &str) -> Res {
     let catalog = load(args)?;
     let window = args.window(DEFAULT_LIMIT)?;
+    if args.has("m3u") {
+        aede_core::collections::require_catalogue_only(expression)?;
+    }
     let parsed = aede_core::query::parse(expression)?;
     let data = read(args, &catalog)?;
     let held = super::sources_held(args)?;
@@ -992,6 +995,7 @@ pub fn collection(args: &Args) -> Res {
         }
         .into());
     };
+    aede_core::collections::require_catalogue_only(&saved.expression)?;
     let (title, expression) = (saved.name.clone(), saved.expression.clone());
     run_query(args, &expression, &title)
 }

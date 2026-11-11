@@ -8,7 +8,9 @@ pub(super) fn fields() -> Vec<Value> {
             continue;
         }
         seen.push(field.clone());
-        let mut operators = if is_numeric(field) {
+        let mut operators = if *field == Field::Member {
+            vec!["is"]
+        } else if is_numeric(field) {
             vec!["eq", "gt", "gte", "lt", "lte", "between"]
         } else if is_flag(field) {
             vec!["set", "unset"]

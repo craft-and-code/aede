@@ -532,6 +532,8 @@ const OPTIONS: &[&str] = &[
     "graph",
     "normalize",
     "dsp-profile",
+    "spectrum-settings",
+    "playlist-scope",
     "dsp-preset",
     "playback",
     "output-device",
@@ -557,6 +559,11 @@ const OPTIONS: &[&str] = &[
 /// advises `aede fetch --artists` when `--artists` belongs to `playlist` is an
 /// option nobody can type, and only something comparing the two can notice.
 const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
+    (
+        "playlist-scope",
+        &["playlist"],
+        "publish in album, artist or both folders",
+    ),
     (
         "spectrum-settings",
         &["spectrum"],

@@ -761,6 +761,7 @@ fn public_query(expression: &str) -> Result<query::Query, ApiError> {
                 | query::Field::BitDepth
                 | query::Field::Channels
                 | query::Field::Reference
+                | query::Field::Member
                 | query::Field::Lossless
                 | query::Field::Compilation
                 | query::Field::Performing

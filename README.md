@@ -505,6 +505,7 @@ Complete guides to Aède's features and architecture:
 - [Lyrics Handling](docs/design/lyrics.md) — Lyrics ingestion and formatting
 - [Playback & Gapless Audio](docs/design/playback.md) — Precise sample-accurate playback
 - [Shared Audio Foundation](docs/design/shared-audio.md) — Common PCM primitives and the minimal FlacCompagnon player
+- [Preferred Album Editions](docs/design/preferred-editions.md) — Private default playback choices without changing exact collections or exports
 - [Transverse Search](docs/design/transverse-search.md) — Global catalogue search and collection rules
 - [Streaming and Library Federation](docs/design/streaming-and-federation.md) — Proposed shared-source contracts, official provider access and acceptance boundaries
 - [CLI Documentation Review](docs/coding/cli-documentation-review.md) — Dated source/contract audit over the 50-commit range recorded in that review

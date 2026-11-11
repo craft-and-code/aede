@@ -167,7 +167,7 @@ pub enum GenerationStep {
     Analyze,
     /// Reuse or create track spectrograms.
     Spectrum,
-    /// Publish catalog-ordered playlists in album folders.
+    /// Publish catalog-ordered playlists in the selected library folders.
     M3u,
     /// Explicitly obtain missing lyrics through the existing provider pass.
     Lyrics,
@@ -175,6 +175,8 @@ pub enum GenerationStep {
 /// A sequential, cancellable plan owned by one Aède server.
 #[derive(Clone, Debug)]
 pub struct GenerationRequest {
+    /// Explicit folder destinations for an M3U stage; absent retains album-only publication.
+    pub m3u_scope: Option<aede_core::playlist::folders::PublicationScope>,
     /// Optional plotting settings captured with the generation plan.
     pub drawing: Option<aede_core::spectrum::settings::Settings>,
     /// One to four distinct stages in the requested order.
@@ -185,6 +187,7 @@ pub struct GenerationRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GenerationInput {
+    m3u_scope: Option<aede_core::playlist::folders::PublicationScope>,
     drawing: Option<aede_core::spectrum::settings::Settings>,
     steps: Vec<GenerationStep>,
 }
@@ -245,6 +248,9 @@ impl JobRequest {
                 if plan.steps.is_empty() || plan.steps.len() > 4 || unique.len() != plan.steps.len()
                 {
                     return Err(invalid("generation needs one to four distinct stages"));
+                }
+                if plan.m3u_scope.is_some() && !plan.steps.contains(&GenerationStep::M3u) {
+                    return Err(invalid("m3u_scope requires an M3U stage"));
                 }
                 if !cfg!(feature = "fetch") && plan.steps.contains(&GenerationStep::Lyrics) {
                     return Err(invalid("lyrics generation requires the fetch feature"));
@@ -990,6 +996,7 @@ async fn generation_route(
     enqueue(
         state,
         JobRequest::Generate(GenerationRequest {
+            m3u_scope: input.m3u_scope,
             drawing: input.drawing,
             steps: input.steps,
             roots,

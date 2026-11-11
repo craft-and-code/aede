@@ -13,6 +13,28 @@ use crate::sources::{
 use crate::user::{EntityRef, LOCAL_USER, Play, UserData};
 
 #[test]
+fn exact_membership_selects_an_entity_without_confusing_equal_display_names() {
+    let catalog = catalog();
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    for kind in [EntityKind::Track, EntityKind::Release, EntityKind::Artist] {
+        let reference = EntityRef::of(&catalog, kind, 0).unwrap().to_token();
+        let expression = format!("member:=\"{reference}\"");
+        assert_eq!(run(&parse(&expression).unwrap(), &context), vec![0]);
+        let (kind, key) = reference.split_once(':').unwrap();
+        assert!(
+            run(
+                &parse(&format!("member:=\"{kind}:{}\"", key.to_uppercase())).unwrap(),
+                &context
+            )
+            .is_empty()
+        );
+
+        assert!(!run(&parse(&format!("NOT ({expression})")).unwrap(), &context).contains(&0));
+    }
+}
+
+#[test]
 fn excluded_album_tracks_are_an_exact_owner_private_boolean_selection() {
     let catalog = catalog();
     let first = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
@@ -1319,4 +1341,20 @@ fn manual_collections_refuse_ambiguous_or_over_budget_documents() {
     assert!(ManualCollection::decode(&format!("{PREFIX}{nested}")).is_err());
     let big = serde_json::json!({"version":1,"tracks":(0..4097).map(|n|format!("track:/{n}")).collect::<Vec<_>>()});
     assert!(ManualCollection::decode(&format!("{PREFIX}{big}")).is_err());
+}
+
+#[test]
+fn membership_references_preserve_case_sensitive_folder_identity() {
+    let mut catalog = catalog();
+    catalog.releases[0].folder = "/case/Album".into();
+    catalog.releases[1].folder = "/case/album".into();
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    let token = EntityRef::of(&catalog, EntityKind::Release, 0)
+        .unwrap()
+        .to_token();
+    assert_eq!(
+        run(&parse(&format!("member:=\"{token}\"")).unwrap(), &context),
+        vec![0]
+    );
 }

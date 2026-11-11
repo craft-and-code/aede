@@ -102,6 +102,7 @@ Cette liste suit répartition et traitements actuels. Elle décrit la portée ac
 | `--no-scan` | [roots](roots.md) |
 | `--lyrics` | [fetch](fetch.md), [track](track.md), [search](search.md), [play](play.md) |
 | `--simple` | [playlist](playlist.md) |
+| `--playlist-scope album\|artist\|both` | [playlist](playlist.md) |
 | `--artists` | [playlist](playlist.md) |
 | `--extras none\|cover\|images\|all` | [copy](copy.md) |
 | `--dry-run` | [copy](copy.md), [spectrum](spectrum.md), [playlist](playlist.md), [fetch](fetch.md), [extract](extract.md), [fingerprint](fingerprint.md), [scan](scan.md), [notes](notes.md) |

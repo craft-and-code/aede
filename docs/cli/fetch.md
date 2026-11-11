@@ -2,6 +2,8 @@
 
 fetch is explicit network access. Without a pass option it asks MusicBrainz about artists and albums. Choosing one or more passes runs those requested families; lyrics are never enabled implicitly. Existing paths are folder restrictions, other positional words are artist/album-name restrictions. Both kinds can be combined and apply independently to every pass.
 
+Fanart album-cover requests reuse the scanner’s existing folder-cover lookup before downloading image bytes, including differently named local covers. They do not create a second front cover under `artwork/`; missing covers and separate disc artwork retain their existing behavior.
+
 Ordinary runs reuse stored answers and existing local artwork; --full asks again about stored answers but does not overwrite local images. --dry-run lists requests without sending them. Large runs can ask for confirmation; --yes accepts them. Completed answers are saved progressively, so retry after a failure reuses completed work. With the local Unix server, work survives the CLI’s disconnection and can be stopped with cancel.
 
 A completed Discogs label batch with unavailable profiles reports a final partial failure but lets subsequent selected artwork passes run. Provider throttling and unusable passes still stop the run. Discogs label profiles do not supply artist biographies or banners. For a newly added band, run ordinary `fetch` first, then `fetch --summaries --covers --images --fanart`; Fanart.tv needs `AEDE_FANARTTV_KEY`, and uncertain MusicBrainz proposals need explicit review before secondary services may use them. Desktop administration can request this ordering within one task using `musicbrainz:true`.
@@ -101,3 +103,5 @@ Each requested pass names its scope and reports stored/downloaded answers, refus
 [fingerprint](fingerprint.md), [credits](credits.md), [review](review.md), [missing](missing.md).
 
 Detailed existing guide: [sources.md](../sources.md).
+
+A current positive Fanart logo answer does not suppress recovery when its downloaded file has disappeared. A later explicit logo/Fanart pass reopens that artist and reuses the existing disk guards for other images. Negative answers keep their normal no-repeat behavior. Album fronts already detected by the scanner are still reused without a duplicate binary download.

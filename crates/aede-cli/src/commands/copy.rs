@@ -288,6 +288,7 @@ fn selection(
         // empty drive means. It is not a mistake, so it is not an error.
         (None, None) => String::new(),
     };
+    aede_core::collections::require_catalogue_only(&expression)?;
     let parsed = aede_core::query::parse(&expression)?;
     if let Some((what, value)) = aede_core::query::unknown_values(&parsed, &context).first() {
         return Err(

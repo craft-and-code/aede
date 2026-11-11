@@ -450,6 +450,7 @@ fn fetch_album_artwork(
         let folder = coverart::extras_in(&album.destination);
         let mut images = Vec::new();
         if selected.album_cover
+            && aede_core::scan::cover_in(&album.destination).is_none()
             && let Some(cover) = artwork.cover
         {
             images.push((Kind::Front, cover, (0, 1)));
@@ -661,8 +662,16 @@ fn targets(
 
         let legacy_complete =
             super::fetch::has_source_answer(held, &entity, fanarttv::ARTWORK_SOURCE, mbid);
+        let missing_known_logo = !coverart::exists_beside(&destination, Kind::Logo)
+            && held
+                .get(&entity, fanarttv::LOGO_SOURCE)
+                .is_some_and(|record| {
+                    record.source_id.as_deref() == Some(mbid)
+                        && matches!(&record.facts, Facts::Artist(facts) if facts.logo.is_some())
+                });
         let needs_logo = selected.logo
             && (again
+                || missing_known_logo
                 || !super::fetch::has_source_answer(held, &entity, fanarttv::LOGO_SOURCE, mbid));
         let needs_artist_art = [
             (selected.portrait, fanarttv::PORTRAIT_ARTWORK_SOURCE),

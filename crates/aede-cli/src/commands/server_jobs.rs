@@ -42,7 +42,10 @@ fn arguments(request: &JobRequest) -> Vec<String> {
                     }
                 }
                 Some(aede_server::GenerationStep::M3u) => {
-                    args.extend(["playlist"].map(String::from))
+                    args.extend(["playlist"].map(String::from));
+                    if let Some(scope) = plan.m3u_scope {
+                        args.push(format!("--playlist-scope={}", scope.as_str()));
+                    }
                 }
                 Some(aede_server::GenerationStep::Lyrics) => {
                     args.extend(["fetch", "--lyrics", "--yes"].map(String::from))
@@ -213,6 +216,9 @@ fn run_sequence(
     if let JobRequest::Generate(plan) = request {
         for step in plan.steps {
             steps.push(JobRequest::Generate(aede_server::GenerationRequest {
+                m3u_scope: (step == aede_server::GenerationStep::M3u)
+                    .then_some(plan.m3u_scope)
+                    .flatten(),
                 steps: vec![step],
                 roots: plan.roots.clone(),
                 drawing: plan.drawing.clone(),

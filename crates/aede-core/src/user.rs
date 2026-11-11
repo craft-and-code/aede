@@ -34,6 +34,8 @@ mod album_selection;
 pub use album_selection::AlbumSelection;
 #[path = "user_album_dsp.rs"]
 mod album_dsp;
+#[path = "user_preferred_editions.rs"]
+pub mod preferred_editions;
 pub use aede_audio::playback::AlbumProfile;
 pub use album_dsp::{AlbumDspBindings, album_dsp_revision};
 
@@ -302,6 +304,8 @@ pub struct Annotation {
     pub loved: bool,
     /// Omit this track from implicit album selections; explicit track play remains allowed.
     pub album_hidden: bool,
+    /// Prefer this local edition for implicit album playback within its explicit release group.
+    pub preferred_edition: bool,
     /// Personal EQ/gain correction for this release only.
     pub album_dsp: Option<std::sync::Arc<AlbumProfile>>,
     /// One to five stars, or nothing said.
@@ -340,6 +344,7 @@ impl Annotation {
         // therefore visible, for having said nothing at all.
         !self.loved
             && !self.album_hidden
+            && !self.preferred_edition
             && self.album_dsp.is_none()
             && self.rating.is_none()
             && self.note.as_deref().is_none_or(|n| n.trim().is_empty())
@@ -991,6 +996,15 @@ pub fn user_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// An exclusive temporary output prevents an existing temporary symlink from
 /// being followed; a symlink at the final path is refused.
 pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store::StoreError> {
+    if data
+        .annotations
+        .iter()
+        .any(|a| a.preferred_edition && a.target.kind != EntityKind::Release)
+    {
+        return Err(crate::store::StoreError::Invalid(
+            "preferred edition requires a release",
+        ));
+    }
     collections::validate(data)?;
     preferences::validate(&data.client_preferences)?;
     history::validate(data)?;
@@ -1047,6 +1061,9 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
             }
             if a.album_hidden {
                 o.set("album_hidden", Json::Bool(true));
+            }
+            if a.preferred_edition {
+                o.set("preferred_edition", Json::Bool(true));
             }
             if let Some(profile) = &a.album_dsp {
                 o.set("album_dsp", profile.document().into());
@@ -1317,6 +1334,15 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
                 Some(_) => {
                     return Err(crate::store::StoreError::Invalid(
                         "album_hidden must be a track-only boolean",
+                    ));
+                }
+            },
+            preferred_edition: match row.get("preferred_edition") {
+                None | Some(crate::json::Json::Bool(false)) => false,
+                Some(crate::json::Json::Bool(true)) if target.kind == EntityKind::Release => true,
+                Some(_) => {
+                    return Err(crate::store::StoreError::Invalid(
+                        "preferred_edition must be a release-only boolean",
                     ));
                 }
             },

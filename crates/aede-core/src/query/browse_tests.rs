@@ -234,7 +234,7 @@ fn genre_union_includes_each_matching_artist_and_still_intersects_countries() {
 }
 
 #[test]
-fn personal_browsing_uses_principal_ratings_and_owner_favourites_dynamically() {
+fn personal_browsing_uses_only_direct_album_ratings_and_favourites() {
     let c = Catalog {
         artists: vec![
             Artist {
@@ -278,10 +278,13 @@ fn personal_browsing_uses_principal_ratings_and_owner_favourites_dynamically() {
     value["view"] = json!("rated");
     value["ratings"] = json!([2, 4]);
     let f = parse(&value.to_string()).unwrap();
-    assert_eq!(tracks(&f, &Context::new(&c, &data, "owner")), vec![0, 1]);
+    assert_eq!(
+        tracks(&f, &Context::new(&c, &data, "owner")),
+        Vec::<Id>::new()
+    );
     assert_eq!(tracks(&f, &Context::new(&c, &data, "other")), vec![2]);
     data.entry("owner", &release, 2).rating = Some(3);
-    assert_eq!(tracks(&f, &Context::new(&c, &data, "owner")), vec![0, 1, 2]);
+    assert_eq!(tracks(&f, &Context::new(&c, &data, "owner")), vec![2]);
     data.entry("owner", &artist, 3).rating = Some(5);
     assert_eq!(tracks(&f, &Context::new(&c, &data, "owner")), vec![2]);
     value["view"] = json!("favourites");
@@ -289,9 +292,12 @@ fn personal_browsing_uses_principal_ratings_and_owner_favourites_dynamically() {
     let f = parse(&value.to_string()).unwrap();
     assert!(tracks(&f, &Context::new(&c, &data, "owner")).is_empty());
     data.entry("owner", &artist, 4).loved = true;
-    assert_eq!(tracks(&f, &Context::new(&c, &data, "owner")), vec![0, 1]);
+    assert_eq!(
+        tracks(&f, &Context::new(&c, &data, "owner")),
+        Vec::<Id>::new()
+    );
     data.entry("owner", &release, 5).loved = true;
-    assert_eq!(tracks(&f, &Context::new(&c, &data, "owner")), vec![0, 1, 2]);
+    assert_eq!(tracks(&f, &Context::new(&c, &data, "owner")), vec![2]);
 }
 #[test]
 fn rating_collection_bounds_are_strict_and_never_ignored() {

@@ -409,6 +409,7 @@ pub fn print_index() {
                        with relative paths. --simple leaves out the #EXTINF
                        lines for players that choke on them, --artists adds one
                        per artist folder covering their whole discography,
+                       --playlist-scope album|artist|both selects the folders;
                        --dry-run only says what it would write
   integrity FILE [SHA] Compare whole-file SHA-256 with a known baseline.
   presets [action]     Manage the shared local DSP preset library: list, save,

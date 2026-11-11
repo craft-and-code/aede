@@ -132,3 +132,12 @@ fn quoted_rule_edits_preserve_valid_titles_within_the_original_rule_budget() {
         );
     }
 }
+
+#[test]
+fn a_single_track_rating_equal_to_one_compiles_and_round_trips() {
+    let document =
+        json!({"version":1,"root":{"kind":"term","field":"rating","operator":"eq","value":"1"}});
+    let compiled = compile(&document).unwrap();
+    assert_eq!(compiled["expression"], "rating:=1");
+    assert_eq!(compiled["document"], document);
+}
