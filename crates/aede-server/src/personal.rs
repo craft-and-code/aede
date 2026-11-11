@@ -56,6 +56,8 @@ mod search;
 mod album_selection;
 #[path = "personal_folders.rs"]
 mod folders;
+#[path = "personal_track_discovery.rs"]
+mod track_discovery;
 
 const MAX_BODY: usize = 16 * 1024;
 const MAX_TAGS: usize = 100;
@@ -125,6 +127,10 @@ pub(super) fn account_routes() -> Router<ApiState> {
         .merge(external_listening::routes())
         .merge(preferences::routes())
         .merge(preferred_editions::routes())
+        .route(
+            "/api/me/v1/presentation/track-discovery",
+            get(track_discovery::read),
+        )
         .merge(moods::routes())
         .merge(m3u::routes())
         .merge(folders::routes())

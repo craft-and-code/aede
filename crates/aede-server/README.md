@@ -41,6 +41,7 @@ Account routes are additive and use the same error envelope as the catalog. The 
 | `/api/me/v1/parental/lease` | POST owner-bound external radio/podcast reserve/renew/release |
 | `/api/me/v1/annotation` | GET/PUT own annotations by `ref`, including track-only `album_hidden` |
 | `/api/me/v1/preferred-edition` | GET/PUT own default album edition within its explicit release group; conflicting imports remain editable |
+| `/api/me/v1/presentation/track-discovery` | GET bounded track suggestions with shared works, credits or cached tempo |
 | `/api/me/v1/presentation/playback` | GET private album/artist/label expansion; optional `track` admits an explicit row within its album |
 | `/api/me/v1/history` | GET/POST/DELETE own history and counts |
 | `/api/me/v1/collection` | GET/PUT/PATCH/DELETE own intelligent or manual collection, with stable ID/revision content edits |

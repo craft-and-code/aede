@@ -192,3 +192,9 @@ For account-specific album omissions, use `GET /api/me/v1/presentation/playback?
 The same edition object includes `credit_coverage` with counts of distinct recordings by audit status, the exact edition lookup status and the independent count of manual edition credits. These values use the same coverage rules as `aede credits` and never start an enrichment.
 
 See [EAC extraction logs and current-file verification](eac.md) for the optional album evidence panel and explicit cancellable checks.
+
+## Discover from a track
+
+With `track_discovery`, a named account can request `GET /api/me/v1/presentation/track-discovery?ref=TRACK`. The response echoes the requested `reference` and returns at most 24 playback rows in presentation order, with a nullable duration, artist/album labels and explicit reasons. Work matches use the composition identity. Credit matches share a contributor identity and role or instrument. Artist billing and instrument qualifiers are excluded as matching reasons. Tempo matches use two current cached estimates at most six BPM apart. Each reason type contributes at most eight rows. Tempo reads share the acoustic catalogue limit of 16,384 files and never start audio analysis.
+
+The result excludes the seed recording, alternate placements of the same recommendation and the requesting account's album omissions. Parental filtering limits the catalogue and withholds sourced claims that could refer outside it. This read changes neither the catalogue nor the current queue. The client appends through the existing playback queue operation.

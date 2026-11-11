@@ -133,3 +133,9 @@ La capacité `sacd_pcm_export_plans` autorise les recettes FLAC/WAV des pistes S
 Pour tenir compte des pistes masquées par le compte courant, utilisez `GET /api/me/v1/presentation/playback?ref=...` lorsque la capacité `album_track_visibility` est annoncée. Le paramètre facultatif `track=...` conserve la lecture explicite d’une ligne dans le contexte de son album. La présentation publique reste indépendante des préférences privées. Voir le [masquage des pistes](personal.md#track-visibility-during-album-playback).
 
 Le même objet édition peut inclure `credit_coverage` : le nombre d’enregistrements distincts dans chaque état, l’état de recherche de cette édition précise et le nombre de crédits d’édition ajoutés manuellement. Le calcul réutilise celui de `aede credits` et ne déclenche aucun enrichissement.
+
+## Découvrir depuis un titre
+
+Avec la capacité `track_discovery`, un compte nommé peut appeler `GET /api/me/v1/presentation/track-discovery?ref=TRACK`. Aède renvoie la référence demandée et au maximum 24 pistes avec la raison de chaque proposition. Les rapprochements s’appuient sur une œuvre identifiée en commun, un même contributeur avec le même rôle ou instrument, ou deux tempos à jour espacés d’au plus six BPM. La simple mention d’un artiste et les qualificatifs d’instruments sont exclus comme motifs de rapprochement. Chaque type de raison fournit au plus huit pistes. La recherche de tempos réutilise les mesures en cache, dans la limite de 16 384 fichiers du catalogue acoustique.
+
+Aède écarte l’enregistrement de départ, les autres placements d’un enregistrement déjà proposé et les titres masqués par le compte. Le contrôle parental limite le catalogue consulté et masque les affirmations de sources qui pourraient citer des artistes hors de ce catalogue. La requête ne lance aucune analyse et l’ajout des pistes cochées passe par l’opération de file de lecture existante.

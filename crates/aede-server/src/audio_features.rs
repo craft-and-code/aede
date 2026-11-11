@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 mod projection;
 mod worker;
 pub(super) use projection::{Window, projection};
-const MAX_FILES: usize = 16384;
+pub(super) const MAX_FILES: usize = 16384;
 #[derive(Default)]
 pub(super) struct Facts {
     pub(super) rows: BTreeMap<String, Record>,
@@ -86,11 +86,10 @@ pub(super) fn track_record(
         modified: file.mtime,
         nanos,
     };
-    if !original_matches(&input) {
-        return None;
-    }
     match aede_core::audio_features::load(&state.data_dir, &input) {
-        Ok(record) => record.map(|record| record.features),
+        Ok(record) => record
+            .filter(|_| original_matches(&input))
+            .map(|record| record.features),
         Err(message) => {
             eprintln!("acoustic track cache read: {message}");
             None
