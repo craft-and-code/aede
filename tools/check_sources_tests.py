@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import re
 import unittest
 
 EXCLUDED_APP = None
@@ -60,6 +61,16 @@ if os.environ.get("SOURCE_GATE_FAIL") and name == "cargo" and sys.argv[1] == "te
                 self.assertIn("--exclude", row)
                 self.assertEqual(row[row.index("--exclude") + 1], EXCLUDED_APP)
         self.assertEqual(self.guard.read_bytes(), b"existing product artifact")
+
+    def test_development_dsp_keeps_realtime_optimization_with_debug_assertions(self):
+        manifest = (Path(__file__).resolve().parents[1] / "Cargo.toml").read_text()
+        section = re.search(r"(?ms)^\[profile\.dev\.package\.aede-dsp\]\s*\n(.*?)(?=^\[|\Z)", manifest)
+        self.assertIsNotNone(section, "Development playback must optimize the shared DSP crate")
+        controls = section.group(1)
+        level = re.search(r"(?m)^opt-level\s*=\s*([0-3])\s*$", controls)
+        self.assertIsNotNone(level)
+        self.assertGreaterEqual(int(level.group(1)), 2)
+        self.assertNotRegex(controls, r"(?m)^(debug-assertions|overflow-checks)\s*=\s*false")
 
     def test_failed_library_check_cannot_report_a_successful_validation(self):
         self.env["SOURCE_GATE_FAIL"] = "1"

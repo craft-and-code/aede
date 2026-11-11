@@ -199,7 +199,7 @@ pub fn plan_normalization(
                 });
             if let Some(value) = imported {
                 for &i in &group {
-                    plans[i] = Some(measured_plan(value, true, true));
+                    plans[i] = value.map(|value| measured_plan(value, true, true));
                 }
                 continue;
             }
@@ -219,7 +219,7 @@ pub fn plan_normalization(
             let measurement = if let Some(cached) = cache
                 .loudness_programmes
                 .iter()
-                .find(|cached| cached.files == files)
+                .find(|cached| cached.files == files && !cached.listening_stereo)
             {
                 cached.measurement
             } else {
@@ -229,6 +229,7 @@ pub fn plan_normalization(
                     .collect::<Vec<_>>();
                 let measured = loudness::measure_programme(&paths)?;
                 new_programmes.push(CachedProgramme {
+                    listening_stereo: false,
                     files,
                     measurement: measured,
                 });
@@ -260,11 +261,12 @@ pub fn plan_normalization(
         current.loudness_tracks.extend(new_tracks);
         for item in new_programmes {
             current.loudness_programmes.retain(|cached| {
-                cached
-                    .files
-                    .iter()
-                    .map(|file| &file.path)
-                    .ne(item.files.iter().map(|file| &file.path))
+                cached.listening_stereo
+                    || cached
+                        .files
+                        .iter()
+                        .map(|file| &file.path)
+                        .ne(item.files.iter().map(|file| &file.path))
             });
             current.loudness_programmes.push(item);
         }

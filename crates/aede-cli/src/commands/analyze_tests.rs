@@ -197,6 +197,15 @@ fn cache_changes_during_another_decode_fail_without_replacing_the_existing_repor
         saved.analyses[0].path,
         pending.to_string_lossy().into_owned()
     );
+    assert!(
+        saved.analyses[0]
+            .source_data
+            .as_ref()
+            .unwrap()
+            .get("album_loudness")
+            .is_none(),
+        "a missing cached member cannot certify the remaining subset as an album"
+    );
     assert_eq!(std::fs::read(pending).unwrap(), bytes);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -412,6 +421,24 @@ fn reused_measurements_keep_unknown_source_fields_in_the_store_and_rewritten_rep
         analysis::RESULT_DATE_FIELD,
         held.result_at_ns.to_string().into(),
     );
+    let report = fc::report::read_json(&destination).unwrap();
+    let proof = report.files[0]
+        .album_loudness
+        .as_ref()
+        .expect("complete album proof");
+    let mut programme = aede_audio::loudness::ProgrammeCache::default();
+    assert!(
+        programme
+            .import_report(
+                &[first.clone(), second.clone()],
+                proof,
+                aede_core::PCM_DECODER_PROVENANCE,
+                || Ok(())
+            )
+            .unwrap()
+            .is_some()
+    );
+    entry.set("album_loudness", json::parse(&proof.to_string()).unwrap());
     assert_eq!(held.source_data.as_ref(), Some(&entry));
     let source = analysis::read_report(&destination)
         .unwrap()

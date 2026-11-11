@@ -105,6 +105,8 @@ pub struct SessionBlock<'a> {
 
 struct PendingTrack {
     token: usize,
+    captured_gain_db: f32,
+    captured_tone: ToneControls,
     gain_db: f32,
     tone: ToneControls,
     started: bool,
@@ -119,6 +121,10 @@ struct PendingTrack {
 /// Output frame boundaries are `ceil(cumulative source frames × rate ratio)`.
 /// A discontinuity or format change requires a new session. Explicit live tone/gain
 /// updates retain each pending track’s target and transition without resetting the converter.
+/// Source-boundary gain changes retain the relative headroom of live filter branches.
+/// If a pending track's captured tone reference was superseded, its distinct
+/// profile starts with fresh filter state at that boundary; converter state,
+/// frame count and attribution remain continuous, without an additional fade.
 ///
 /// Call `end_track` only after the source was completely decoded, then start
 /// the next compatible track or call `finish` once at the end of the group.
@@ -212,13 +218,9 @@ impl PcmSession {
                 self.dsp.set_gain_db(initial, 0)?;
                 self.applied_gain = Some(initial);
             }
-            if tone != self.tone {
-                self.dsp.transition_tone(tone)?;
+            if tone != self.tone || self.applied_gain != Some(gain_db) {
+                self.dsp.transition_controls(tone, gain_db)?;
                 self.tone = tone;
-            }
-            if self.applied_gain != Some(gain_db) {
-                self.dsp
-                    .set_gain_db(gain_db, u64::from(self.output.sample_rate() / 100).max(1))?;
                 self.applied_gain = Some(gain_db);
             }
         }
@@ -282,6 +284,8 @@ impl PcmSession {
         validation.set_gain_db(gain_db, 0)?;
         self.tracks.push_back(PendingTrack {
             token,
+            captured_gain_db: gain_db,
+            captured_tone: self.tone,
             gain_db,
             tone: self.tone,
             started: false,
@@ -430,6 +434,7 @@ impl PcmSession {
                 .tracks
                 .front_mut()
                 .ok_or(SessionError::OutputTimeline)?;
+            let starting = !track.started;
             track.started = true;
             let boundary = track.end_frame.unwrap_or(current_boundary);
             let available = boundary
@@ -445,8 +450,21 @@ impl PcmSession {
             let gain_db = track.gain_db;
             let sealed = track.end_frame.is_some();
             if track.tone != self.tone {
-                self.dsp.transition_tone(track.tone)?;
+                if starting && track.captured_tone != self.tone {
+                    // The previous source changed profile after this source
+                    // was captured. Its gain is no longer a valid reference
+                    // for this source's headroom. Start its own filter/gain
+                    // profile directly, retaining the converter timeline.
+                    self.dsp.set_tone(track.tone)?;
+                    self.dsp.set_gain_db(gain_db, 0)?;
+                } else {
+                    if starting {
+                        self.dsp.set_gain_db(track.captured_gain_db, 0)?;
+                    }
+                    self.dsp.transition_controls(track.tone, gain_db)?;
+                }
                 self.tone = track.tone;
+                self.applied_gain = Some(gain_db);
             }
             if self.applied_gain != Some(gain_db) {
                 self.dsp.set_gain_db(gain_db, 0)?;

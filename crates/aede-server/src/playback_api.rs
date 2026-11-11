@@ -33,6 +33,8 @@ use tokio::sync::mpsc;
 
 use super::*;
 
+#[path = "playback_album_normalization.rs"]
+mod album_normalization;
 #[path = "playback_album_profiles.rs"]
 mod album_profiles;
 
@@ -135,6 +137,10 @@ enum InitialFrame {
         #[serde(default)]
         client_dsp: bool,
         #[serde(default)]
+        prepare_album_normalization: bool,
+        #[serde(default, deserialize_with = "non_null_field")]
+        measure_album_normalization: Option<bool>,
+        #[serde(default)]
         album_dsp: AlbumDelivery,
         #[serde(default)]
         assume_alac_layout: bool,
@@ -200,6 +206,8 @@ enum ClientFrame {
 }
 
 struct Start {
+    prepare_album_normalization: bool,
+    measure_album_normalization: bool,
     pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
     native_channels: bool,
     integer_pcm: bool,
@@ -233,6 +241,8 @@ impl Start {
             treble,
             interactive,
             client_dsp,
+            prepare_album_normalization,
+            measure_album_normalization,
             album_dsp,
             assume_alac_layout,
             dsd_pcm_rate,
@@ -248,6 +258,8 @@ impl Start {
                 return Err(StreamFailure::INVALID_START);
             };
             return Ok(Self {
+                prepare_album_normalization: false,
+                measure_album_normalization: false,
                 pre_downmix: None,
                 native_channels: false,
                 integer_pcm: false,
@@ -348,6 +360,19 @@ impl Start {
             return Err(StreamFailure::INVALID_START);
         }
         let integer_pcm = pcm_encoding.is_some();
+        if measure_album_normalization.is_some() && !prepare_album_normalization {
+            return Err(StreamFailure::INVALID_START);
+        }
+        if prepare_album_normalization
+            && (!client_dsp
+                || queue
+                || !matches!(normalize, Normalize::Album)
+                || dsd_output != DsdOutput::Pcm
+                || integer_pcm
+                || profile.is_some())
+        {
+            return Err(StreamFailure::INVALID_START);
+        }
         if integer_pcm
             && (pcm_encoding.as_deref() != Some(aede_audio::integer_transport::ENCODING)
                 || queue
@@ -375,6 +400,8 @@ impl Start {
             return Err(StreamFailure::INVALID_START);
         }
         Ok(Self {
+            prepare_album_normalization,
+            measure_album_normalization: measure_album_normalization.unwrap_or(true),
             native_channels,
             pre_downmix,
             integer_pcm,
@@ -487,14 +514,30 @@ async fn current_sources(
     state: &ApiState,
     requested: &[EntityRef],
 ) -> Result<(Vec<TrackSource>, Catalog), StreamFailure> {
+    current_sources_with_album(state, requested, false).await
+}
+
+async fn current_sources_with_album(
+    state: &ApiState,
+    requested: &[EntityRef],
+    album: bool,
+) -> Result<(Vec<TrackSource>, Catalog), StreamFailure> {
     // A catalog publisher may still own the write lock. Wait asynchronously
     // so shutdown/deadlines do not depend on that writer, and cancellation
     // cannot strand blocking workers queued behind it.
     let mut shutdown = state.shutdown.subscribe();
+    let source_catalog = if album {
+        state
+            .parental_scope
+            .as_ref()
+            .map_or(&state.catalog, |scope| &scope.shared_catalog)
+    } else {
+        &state.catalog
+    };
     let catalog = tokio::select! {
         biased;
         _ = shutdown.recv() => return Err(StreamFailure::SERVER_SHUTDOWN),
-        catalog = tokio::time::timeout(SOURCE_READY_TIMEOUT, state.catalog.clone().read_owned()) => {
+        catalog = tokio::time::timeout(SOURCE_READY_TIMEOUT, source_catalog.clone().read_owned()) => {
             catalog.map_err(|_| StreamFailure::SOURCE_UNAVAILABLE)?
         }
     };
@@ -514,6 +557,11 @@ async fn current_sources(
             .take()
             .ok_or(StreamFailure::STREAM_FAILED)?;
         let catalog = catalog.as_ref().ok_or(StreamFailure::CATALOG_UNAVAILABLE)?;
+        let requested = if album {
+            album_normalization::references(catalog, &requested)?
+        } else {
+            requested
+        };
         selected_sources(&state, catalog, &requested)
     });
     tokio::select! {
@@ -604,6 +652,7 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
 }
 
 struct ProducerSettings {
+    prepared_album: Option<album_normalization::Prepared>,
     pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
     native_channels: bool,
     integer_pcm: bool,
@@ -628,6 +677,7 @@ struct ProducerSettings {
 
 fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) -> ProducerSettings {
     ProducerSettings {
+        prepared_album: None,
         pre_downmix: start.pre_downmix.clone(),
         native_channels: start.native_channels,
         integer_pcm: start.integer_pcm,
@@ -789,6 +839,8 @@ struct DsdFacts {
 #[derive(Serialize)]
 struct FormatFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
+    album_normalization: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     album_dsp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     channel_mask: Option<u32>,
@@ -883,6 +935,7 @@ struct RecordedFrame {
 }
 
 enum ProducerEvent {
+    Preparing,
     Format(FormatFrame),
     Track(TrackFrame),
     TrackEnd(TrackEndFrame),
@@ -1260,6 +1313,7 @@ async fn receive_ack(
 }
 
 struct DriveMode<'a> {
+    album_preparation: bool,
     queue: bool,
     interactive: Option<&'a interactive::Epoch>,
 }
@@ -1315,15 +1369,28 @@ async fn drive_inner(
     mode: DriveMode<'_>,
     timeline: &mut ListeningTimeline,
 ) -> DriveEnd {
-    let DriveMode { queue, interactive } = mode;
+    let DriveMode {
+        queue,
+        interactive,
+        album_preparation,
+    } = mode;
     let mut authorization = tokio::time::interval(AUTH_RECHECK_INTERVAL);
     authorization.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_authentication = Instant::now();
     let source_deadline = tokio::time::sleep(SOURCE_READY_TIMEOUT);
     tokio::pin!(source_deadline);
+    let preparation_deadline = tokio::time::sleep(album_normalization::MAX_PREPARATION);
+    tokio::pin!(preparation_deadline);
+    let mut before_format_ack = Acknowledgements::default();
     let initial = loop {
         tokio::select! {
             event = receiver.recv() => match event {
+                Some(ProducerEvent::Preparing) if album_preparation => {
+                    if interactive::send_stream_json(socket, &serde_json::json!({"type":"preparing","stage":"album_normalization"}), interactive).await.is_err() {
+                        return DriveEnd::stopped(&before_format_ack, None, None, false);
+                    }
+                    source_deadline.as_mut().reset(tokio::time::Instant::now() + SOURCE_READY_TIMEOUT);
+                }
                 Some(event) => break event,
                 None => return DriveEnd {
                     acknowledged_frames: 0,
@@ -1354,9 +1421,21 @@ async fn drive_inner(
                 notify: true,
                 control: None,
             },
-            incoming = wait_for_format(socket) => match incoming {
-                Ok(true) => {}
-                Ok(false) => return DriveEnd {
+            incoming = async {
+                if album_preparation && interactive.is_some() {
+                    interactive::receive(socket, &mut before_format_ack, interactive).await
+                } else {
+                    wait_for_format(socket).await.map(|open| if open { interactive::Incoming::Continue } else { interactive::Incoming::Closed })
+                }
+            } => match incoming {
+                Ok(interactive::Incoming::Continue) => {}
+                Ok(interactive::Incoming::Control(interactive::Control::Stop)) => {
+                    let mut end = DriveEnd::stopped(&before_format_ack, None, None, false);
+                    end.control = Some(interactive::Control::Stop);
+                    return end;
+                }
+                Ok(interactive::Incoming::Control(_)) => return DriveEnd::stopped(&before_format_ack, None, Some(StreamFailure::INVALID_CONTROL), true),
+                Ok(interactive::Incoming::Closed) => return DriveEnd {
                     acknowledged_frames: 0,
                     sample_rate: None,
                     completed: false,
@@ -1373,6 +1452,7 @@ async fn drive_inner(
                     control: None,
                 },
             },
+            _ = &mut preparation_deadline, if album_preparation => return DriveEnd::stopped(&before_format_ack, None, Some(StreamFailure::SOURCE_UNAVAILABLE), true),
             _ = &mut source_deadline => return DriveEnd {
                 acknowledged_frames: 0,
                 sample_rate: None,
@@ -1395,7 +1475,8 @@ async fn drive_inner(
                 control: None,
             };
         }
-        ProducerEvent::Audio { .. }
+        ProducerEvent::Preparing
+        | ProducerEvent::Audio { .. }
         | ProducerEvent::Eof { .. }
         | ProducerEvent::Track(_)
         | ProducerEvent::TrackEnd(_) => {
@@ -1758,6 +1839,14 @@ async fn drive_inner(
                         );
                     }
                     continue;
+                }
+                ProducerEvent::Preparing => {
+                    return DriveEnd::stopped(
+                        &acknowledgements,
+                        Some(format.sample_rate),
+                        Some(StreamFailure::STREAM_FAILED),
+                        true,
+                    );
                 }
                 ProducerEvent::Error(failure) => {
                     return DriveEnd::stopped(
@@ -2177,7 +2266,15 @@ async fn playback_stream(
     let mut settings = settings(catalog, state.data_dir.clone(), &start);
     album_profiles::configure(&mut settings, &sources);
     let cancelled = std::sync::Arc::new(AtomicBool::new(false));
-    let (mut receiver, mut worker) = spawn_producer(sources.clone(), settings, cancelled.clone());
+    let (mut receiver, mut worker) = album_normalization::spawn(
+        &state,
+        &captured,
+        sources.clone(),
+        settings,
+        cancelled.clone(),
+        start.prepare_album_normalization,
+        start.measure_album_normalization,
+    );
     let mut timeline = ListeningTimeline::default();
     let end = drive(
         &mut socket,
@@ -2187,6 +2284,7 @@ async fn playback_stream(
         &mut shutdown,
         &sources,
         DriveMode {
+            album_preparation: start.prepare_album_normalization,
             queue: start.queue,
             interactive: None,
         },
@@ -2300,3 +2398,7 @@ mod close_tests;
 #[cfg(test)]
 #[path = "playback_dsd_tests.rs"]
 mod dsd_tests;
+
+#[cfg(test)]
+#[path = "playback_normalization_tests.rs"]
+mod normalization_tests;

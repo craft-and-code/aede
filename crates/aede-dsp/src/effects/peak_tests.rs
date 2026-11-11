@@ -53,3 +53,40 @@ fn a_half_sample_shifted_bandlimited_pulse_recovers_its_hidden_peak() {
         assert!((-0.2..=0.2).contains(&error), "cutoff {cutoff}: {error} dB");
     }
 }
+
+#[cfg(feature = "loudness")]
+#[test]
+fn synthesized_ebu_3341_true_peak_tones_15_through_19_meet_the_published_tolerances() {
+    // Independently generated from Tech 3341 Table 1; no official archive/WAV is reused.
+    // Cases 20-23 and full EBU meter conformance remain separate qualification.
+    for rate in [44100, 48000, 96000, 192000] {
+        for (divisor, phase, amplitude, expected) in [
+            (4., 0., 0.5, -6.),
+            (4., 45., 0.5, -6.),
+            (6., 60., 0.5, -6.),
+            (8., 67.5, 0.5, -6.),
+            (4., 45., 1.41, 3.),
+        ] {
+            let frames = rate as usize / 5;
+            let samples = crate::reference_signals::sine(
+                rate,
+                frames,
+                amplitude,
+                f64::from(rate) / divisor,
+                phase,
+            );
+            let mut detector = TruePeak::new();
+            for (index, sample) in samples.into_iter().enumerate() {
+                let edge =
+                    ((index.min(frames - 1 - index)) as f64 / (f64::from(rate) * 0.01)).min(1.);
+                let taper = 0.5 - 0.5 * (std::f64::consts::PI * edge).cos();
+                detector.push([sample * taper as f32; 2]).unwrap();
+            }
+            let actual = 20. * detector.finish().unwrap().log10();
+            assert!(
+                (expected - 0.4..=expected + 0.2).contains(&actual),
+                "rate={rate}, fs/{divisor}, phase={phase}: {actual} dBTP"
+            );
+        }
+    }
+}

@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn live_ready_neutral_legacy_outputs_keep_one_volume_owner_and_exact_frame_counts() {
+    let profile = PlaybackProfile::default();
+    assert!(!profile.requires_post());
+    for channels in [2, 8] {
+        let mut post =
+            FramePostProcessor::for_live_profile(48000, channels, &profile, 0.5).unwrap();
+        let mut input = [0.; 8];
+        input[..channels].fill(0.25);
+        let mut expected = [0.; 8];
+        expected[..channels].fill(0.125);
+        for _ in 0..37 {
+            post.push(input, 0.5).unwrap();
+            assert_eq!(post.pop(), Some(expected));
+        }
+        assert_eq!(post.finish().unwrap(), 0);
+        assert!(post.pop().is_none());
+        assert_eq!(post.diagnostics().input_frames, 37);
+    }
+}
+
+#[test]
 fn refused_wide_pcm_cannot_leak_partial_channels_or_advance_volume() {
     for channels in [8, 6, 3, 2] {
         for bad in [f32::NAN, f32::INFINITY, 2e12] {

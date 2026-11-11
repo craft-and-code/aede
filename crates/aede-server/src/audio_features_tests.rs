@@ -547,3 +547,69 @@ fn shared_descriptors_never_train_on_another_owner_and_legacy_reads_remain_uncha
         server.abort();
     });
 }
+
+#[tokio::test]
+async fn track_details_reuse_only_current_cached_features_without_starting_extraction() {
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let source = crate::playback_test_support::install_wav(&fixture, 4096).await;
+    let metadata = std::fs::metadata(&source.path).unwrap();
+    let modified = metadata
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let mut guard = fixture.0.catalog.write().await;
+    let catalog = guard.as_mut().unwrap();
+    catalog.files[0].size = metadata.len();
+    catalog.files[0].mtime = modified.as_secs();
+    catalog.file_mtime_subseconds.insert(
+        source.path.to_string_lossy().into_owned(),
+        modified.subsec_nanos(),
+    );
+    assert!(track_record(&fixture.0, catalog, 0).is_none());
+    let mut features = cached_features();
+    features.tempo_bpm = Some(120.);
+    features.periodicity = Some(0.8);
+    let record = Record {
+        input: InputIdentity {
+            path: source.path.to_string_lossy().into_owned(),
+            size: metadata.len(),
+            modified: modified.as_secs(),
+            nanos: modified.subsec_nanos(),
+        },
+        features,
+    };
+    aede_core::audio_features::save(&fixture.0.data_dir, &record).unwrap();
+    assert_eq!(
+        track_record(&fixture.0, catalog, 0).unwrap().tempo_bpm,
+        Some(120.)
+    );
+    catalog.files[0].size += 1;
+    assert!(track_record(&fixture.0, catalog, 0).is_none());
+    catalog.files[0].size -= 1;
+    let reference = EntityRef::of(catalog, EntityKind::Track, 0).unwrap();
+    drop(guard);
+    let cache_file = std::fs::read_dir(fixture.0.data_dir.join("acoustic-v1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(cache_file, b"{").unwrap();
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        use crate::accounts_test_support::{http, login};
+        let token = login(address, "alice");
+        let url = format!(
+            "/api/v1/track?ref={}",
+            crate::test_support::encoded(&reference.to_token())
+        );
+        let (status, value, _) = http(address, "GET", &url, Some(&token), "");
+        assert_eq!(status, 200, "{value}");
+        assert_eq!(value["reference"], reference.to_token());
+        assert!(value.get("audio_features").is_none());
+    })
+    .await
+    .unwrap();
+    server.abort();
+}

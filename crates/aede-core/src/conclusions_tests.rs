@@ -26,6 +26,7 @@ fn legacy_decoder_loudness_is_expired_without_erasing_attributed_reports() {
         },
     );
     stored.loudness_programmes.push(CachedProgramme {
+        listening_stereo: false,
         files: vec![ProgrammeFile {
             dsd_pcm_rate: 88200,
             assume_alac_layout: false,
@@ -394,6 +395,7 @@ fn playback_loudness_roundtrips_and_survives_catalog_updates() {
         },
     );
     stored.loudness_programmes.push(CachedProgramme {
+        listening_stereo: false,
         files: vec![file],
         measurement: Some(measurement),
     });
@@ -420,7 +422,7 @@ fn playback_loudness_roundtrips_and_survives_catalog_updates() {
             .mtime_subseconds,
         Some(123_456_789)
     );
-    for version in [1u32, 2, 3, 4, 5] {
+    for version in [1u32, 2, 3, 4, 5, 6] {
         let mut old_method = to_json(&restored);
         old_method.set("loudness_method_version", version.into());
         let expired = from_json(&old_method).unwrap();
@@ -444,6 +446,7 @@ fn playback_loudness_refuses_malformed_file_evidence_without_discarding_legacy_r
         },
     );
     stored.loudness_programmes.push(CachedProgramme {
+        listening_stereo: false,
         files: vec![ProgrammeFile {
             dsd_pcm_rate: 88200,
             assume_alac_layout: false,
@@ -532,6 +535,7 @@ fn loudness_programmes_keep_their_dsd_clock_and_legacy_caches_default_to_88200()
     for rate in [88200, 176400, 352800] {
         let mut stored = Conclusions::default();
         stored.loudness_programmes.push(CachedProgramme {
+            listening_stereo: false,
             measurement: None,
             files: vec![ProgrammeFile {
                 dsd_pcm_rate: rate,

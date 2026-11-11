@@ -23,6 +23,7 @@ pub(super) fn emit(
 }
 
 struct Output<'a> {
+    album_normalization: Option<serde_json::Value>,
     programme_frames: Vec<Option<u64>>,
     start_frames: Vec<u64>,
     pcm_window_ms: u32,
@@ -60,6 +61,7 @@ impl Output<'_> {
             self.sender,
             self.cancelled,
             ProducerEvent::Format(FormatFrame {
+                album_normalization: self.album_normalization.clone(),
                 album_dsp: (self.album_client && self.client_dsp)
                     .then(|| source.album_dsp.as_ref().map(|p| p.document()))
                     .flatten(),
@@ -236,9 +238,13 @@ fn prepare_track(
             validate_source(source).map_err(ProducerStop::Failed)?;
         }
     }
-    let gain = normalization
-        .prepare(index)
-        .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
+    let gain = if let Some(prepared) = &settings.prepared_album {
+        prepared.gain().map_err(ProducerStop::Failed)?
+    } else {
+        normalization
+            .prepare(index)
+            .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
+    };
     validate_source(source).map_err(ProducerStop::Failed)?;
     if settings.normalize == Mode::Album && index == 0 {
         for source in sources {
@@ -275,7 +281,7 @@ fn output_gain(gain: Option<GainPlan>, tone: ToneControls) -> Result<f32, Produc
     Ok(normalization + tone.safe_preamp_db())
 }
 
-fn produce(
+pub(super) fn produce(
     sources: Vec<TrackSource>,
     settings: ProducerSettings,
     sender: mpsc::Sender<ProducerEvent>,
@@ -318,6 +324,7 @@ fn produce(
     .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
     .without_capture();
     let mut output = Output {
+        album_normalization: None,
         programme_frames: vec![None; sources.len()],
         start_frames: vec![0; sources.len()],
         pcm_window_ms: settings.pcm_window_ms,
@@ -377,6 +384,10 @@ fn produce(
                 return Err(failure);
             }
         };
+        output.album_normalization = settings
+            .prepared_album
+            .as_ref()
+            .map(|prepared| prepared.evidence(gain));
         if index == 0 && settings.first_position_ms > 0 {
             let seek = track
                 .seek_for_playback(Duration::from_millis(settings.first_position_ms), || {
@@ -425,7 +436,14 @@ fn produce(
             .ok_or(ProducerStop::Failed(StreamFailure::STREAM_FAILED))?;
         let format = session.output_format();
         if output_format != Some(format) {
-            output.pcm_peak = if settings.client_dsp
+            output.pcm_peak = if let Some(prepared) = &settings.prepared_album {
+                prepared
+                    .gain()
+                    .map_err(ProducerStop::Failed)?
+                    .and_then(|plan| plan.source_peak)
+                    .map(|peak| peak * 10_f32.powf(gain / 20.))
+                    .filter(|peak| peak.is_finite())
+            } else if settings.client_dsp
                 && source.sacd.is_none()
                 && source.image_member.is_none()
                 && !settings.assume_alac_layout

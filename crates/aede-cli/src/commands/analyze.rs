@@ -180,7 +180,11 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
     let mut snapshots = std::collections::BTreeMap::new();
     println!("{}", ui::section("Acoustic analysis (FlacCompagnon)"));
 
-    for (folder, paths) in albums {
+    for (folder, album) in albums {
+        let acoustic::AlbumFiles {
+            files: paths,
+            programmes,
+        } = album;
         let destination = report_destination(&folder, layout);
         let mut cached = Vec::new();
         ui::with_loading("Reading saved results…", || -> Res {
@@ -290,6 +294,16 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
         changed_cached_files += changed_cache;
         report.files.sort_by(|a, b| a.path.cmp(&b.path));
         report.has_flac = report.files.iter().any(|file| file.flac_md5.is_some());
+        let album_loudness_changed = if changed_cache == 0 {
+            eprintln!("  ▸ Preparing complete album loudness…");
+            acoustic::complete_album_loudness(&mut report, &programmes)?
+        } else {
+            // A missing cache member must never turn the remaining subset into a new programme.
+            for file in &mut report.files {
+                file.album_loudness = None;
+            }
+            false
+        };
         failed_files += report
             .files
             .iter()
@@ -302,12 +316,20 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
         }
         let json = acoustic::report_json_with_dates(&report, &result_dates, &reused)?;
         let imported = analysis::parse_report(&json)?;
+        let prepared_album = if changed_cache == 0 {
+            Some(acoustic::prepare_album_loudness(&report, &programmes)?)
+        } else {
+            None
+        };
         // Decoding can take hours; only the atomic merge owns the shared writer.
         // Reload here so a concurrent scan or metadata publication survives.
         let attachment = {
             let _guard = aede_core::store_lock::StoreLock::acquire(&data_dir(args))?;
             let mut latest = load(args)?;
             let attachment = analysis::merge_into(&mut latest, imported.files, now_seconds());
+            if let Some(prepared) = prepared_album {
+                prepared.attach(&mut latest);
+            }
             store::save(&latest, &store::catalog_path(&data_dir(args)))?;
             attachment
         };
@@ -316,7 +338,7 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
         // incomplete replacement after cache validation changed mid-run.
         if let Some(data_root) = &data_root
             && changed_cache == 0
-            && (changed || !destination.exists())
+            && (changed || album_loudness_changed || !destination.exists())
         {
             let written = validate_report_destination(&destination, data_root)
                 .map_err(|error| error.to_string())

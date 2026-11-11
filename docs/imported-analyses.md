@@ -60,6 +60,10 @@ Removal asks for confirmation when records match. Scripts require `--forget --ye
 
 A folder is walked **recursively**, because Aède understands that you keep your reports the same way you curate your albums: filed elegantly by artist and release.
 
+## Explicit album-page imports
+
+Phémios administrators can import an external report into Aède from an album page. With the archive capability, Aède also keeps one original JSON copy at the album or shared artist-folder level when the existing sidecars do not already cover all uploaded current files. Existing files are preserved. The Album import button is unavailable when the relevant sidecars cover every current album file or every track already has a current successful FlacCompagnon result; a historical, stale, failed or unknown-coverage result alone does not disable it. This uses a separate `analysis_current` track-page field rather than equating report-download availability with validity. See the [HTTP import and archival contract](server/administration.md#import-a-flaccompagnon-report) for scope, dates and write-failure behavior. The standalone Analysis preview remains a local document viewer and does not write to the library.
+
 ## The order does not matter
 
 An analysis is filed under the **path** it describes, not inherently tied to a catalog entry. Therefore, you can build your CDthèque in whatever order feels natural. Analysing a folder _before_ officially shelving it in the library is a perfectly valid archivist's workflow.

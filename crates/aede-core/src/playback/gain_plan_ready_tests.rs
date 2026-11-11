@@ -2,6 +2,222 @@ use super::*;
 use crate::analysis::FileAnalysis;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[test]
+fn explicit_album_cache_publication_can_cancel_while_another_writer_is_held() {
+    use std::sync::{atomic::AtomicBool, mpsc};
+    use std::time::Duration;
+    let directory = root();
+    let path = fixture(&directory, "source.flac");
+    let update = LoudnessUpdate {
+        track: None,
+        programme: Some(CachedProgramme {
+            listening_stereo: false,
+            files: vec![loudness::identity(&path).unwrap()],
+            measurement: None,
+        }),
+        legacy_seed: None,
+    };
+    let held = StoreLock::acquire(&directory).unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let for_worker = cancelled.clone();
+    let data_dir = directory.clone();
+    let (entered, ready) = mpsc::sync_channel(1);
+    let (sent, result) = mpsc::sync_channel(1);
+    let worker = std::thread::spawn(move || {
+        let announced = std::cell::Cell::new(false);
+        let saved = update
+            .save_prepared(
+                &data_dir,
+                &|| {
+                    if !announced.replace(true) {
+                        entered.send(()).unwrap();
+                    }
+                    if for_worker.load(Ordering::Acquire) {
+                        Err("cancelled cache publication".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+                &|| Ok(()),
+            )
+            .map_err(|error| error.to_string());
+        sent.send(saved).unwrap();
+    });
+    ready.recv_timeout(Duration::from_secs(2)).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    cancelled.store(true, Ordering::Release);
+    let early = result.recv_timeout(Duration::from_millis(200));
+    drop(held);
+    let completed_before_unlock = early.is_ok();
+    let saved = early.unwrap_or_else(|_| result.recv_timeout(Duration::from_secs(2)).unwrap());
+    worker.join().unwrap();
+    assert!(
+        completed_before_unlock,
+        "cancellation must not wait for the unrelated writer"
+    );
+    assert!(saved.unwrap_err().contains("cancelled"));
+    assert!(!conclusions::conclusions_path(&directory).exists());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn explicit_album_preparation_measures_complete_sources_and_reuses_its_cache() {
+    let directory = root();
+    let paths = vec![fixture(&directory, "a.flac"), fixture(&directory, "b.flac")];
+    let original = paths
+        .iter()
+        .map(std::fs::read)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let expected =
+        loudness::measure_programme(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>())
+            .unwrap();
+    let mut ready =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album).unwrap();
+    let plan = ready
+        .prepare_album_gain(&directory, || Ok(()), || {}, || Ok(()))
+        .unwrap();
+    assert_eq!(
+        plan.map(|value| value.gain_db),
+        expected.map(|value| normalization::DEFAULT_TARGET_LUFS - value.integrated_lufs)
+    );
+    let held = conclusions::load(&conclusions::conclusions_path(&directory))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.loudness_programmes.len(), 1);
+    assert_eq!(held.loudness_programmes[0].files.len(), 2);
+    assert!(held.loudness_programmes[0].listening_stereo);
+    let mut later =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album).unwrap();
+    assert_eq!(
+        later
+            .prepare_album_gain(&directory, || Ok(()), || {}, || Ok(()))
+            .unwrap()
+            .map(|value| value.gain_db),
+        plan.map(|value| value.gain_db)
+    );
+    assert_eq!(
+        paths
+            .iter()
+            .map(std::fs::read)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
+        original
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn explicit_album_preparation_cancellation_does_not_publish_a_partial_programme() {
+    let directory = root();
+    let paths = vec![fixture(&directory, "a.flac"), fixture(&directory, "b.flac")];
+    let mut ready =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album).unwrap();
+    let calls = std::cell::Cell::new(0);
+    let failure = ready
+        .prepare_album_gain(
+            &directory,
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() >= 4 {
+                    Err("cancelled during preparation".into())
+                } else {
+                    Ok(())
+                }
+            },
+            || {},
+            || Ok(()),
+        )
+        .err()
+        .unwrap();
+    assert!(failure.to_string().contains("cancelled"));
+    assert!(
+        conclusions::load(&conclusions::conclusions_path(&directory))
+            .unwrap()
+            .is_none()
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn explicit_album_preparation_refused_publication_leaves_no_cache() {
+    let directory = root();
+    let paths = vec![fixture(&directory, "source.flac")];
+    let mut ready =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album).unwrap();
+    let failure = ready
+        .prepare_album_gain(
+            &directory,
+            || Ok(()),
+            || {},
+            || Err("publication authorization revoked".into()),
+        )
+        .err()
+        .unwrap();
+    assert!(failure.to_string().contains("revoked"));
+    assert!(!conclusions::conclusions_path(&directory).exists());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn listening_album_cache_stays_separate_from_original_source_programmes() {
+    let directory = root();
+    let paths = vec![fixture(&directory, "source.flac")];
+    let files = vec![loudness::identity(&paths[0]).unwrap()];
+    let make = |listening_stereo, integrated_lufs| CachedProgramme {
+        listening_stereo,
+        files: files.clone(),
+        measurement: Some(loudness::Measurement {
+            integrated_lufs,
+            true_peak: Some(0.1),
+        }),
+    };
+    conclusions::save(
+        &Conclusions {
+            loudness_programmes: vec![make(false, -30.), make(true, -25.)],
+            ..Default::default()
+        },
+        &conclusions::conclusions_path(&directory),
+    )
+    .unwrap();
+    let mut original =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album)
+            .unwrap()
+            .without_capture();
+    assert_eq!(original.prepare(0).unwrap().unwrap().gain_db, 12.);
+    let mut listening =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album).unwrap();
+    assert_eq!(
+        listening
+            .prepare_album_gain(&directory, || Ok(()), || {}, || Ok(()))
+            .unwrap()
+            .unwrap()
+            .gain_db,
+        7.
+    );
+    let update = LoudnessUpdate {
+        track: None,
+        programme: Some(make(true, -24.)),
+        legacy_seed: None,
+    };
+    update.save(&directory).unwrap();
+    let held = conclusions::load(&conclusions::conclusions_path(&directory))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.loudness_programmes.len(), 2);
+    assert!(
+        held.loudness_programmes
+            .iter()
+            .any(|p| !p.listening_stereo && p.measurement.unwrap().integrated_lufs == -30.)
+    );
+    assert!(
+        held.loudness_programmes
+            .iter()
+            .any(|p| p.listening_stereo && p.measurement.unwrap().integrated_lufs == -24.)
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 fn root() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let root = std::env::temp_dir().join(format!(

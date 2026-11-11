@@ -33,6 +33,10 @@ tokio-rustls = { version = "=0.26.4", default-features = false, features = ["rin
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "net", "sync", "time", "signal", "io-util"] }
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 
+# Keep true-peak reconstruction real-time in development; retain debug safety checks.
+[profile.dev.package.aede-dsp]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"

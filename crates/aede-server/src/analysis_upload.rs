@@ -8,6 +8,7 @@ const MAX_REPORT: usize = 16 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 struct Upload {
     report: String,
+    archive_for: Option<String>,
 }
 
 pub(super) async fn import(
@@ -38,7 +39,10 @@ pub(super) async fn import(
         )
     })?
     .map_err(|_| invalid_query("analysis upload is malformed or too large"))?;
-    let Upload { report } = serde_json::from_slice(&bytes)
+    let Upload {
+        report,
+        archive_for,
+    } = serde_json::from_slice(&bytes)
         .map_err(|_| invalid_query("expected a FlacCompagnon report document"))?;
     if report.len() > MAX_REPORT {
         return Err(invalid_query("analysis report exceeds 16 MiB"));
@@ -47,7 +51,8 @@ pub(super) async fn import(
     inspection::inspect(state.clone(), move |state| {
         let _permit = permit;
         let _reload = reload;
-        let report = analysis::parse_report(&report)
+        let document = report;
+        let report = analysis::parse_report(&document)
             .map_err(|_| invalid_query("invalid FlacCompagnon analysis report"))?;
         if report.files.is_empty() {
             return Err(invalid_query("analysis report contains no file paths"));
@@ -68,6 +73,16 @@ pub(super) async fn import(
         let mut catalog = store::load(&path)
             .map_err(|_| storage_error())?
             .ok_or_else(unavailable)?;
+        let archival = archive_for.as_deref().map(|token| {
+            if token.len() > MAX_REFERENCE_BYTES {
+                return Err(invalid_query("invalid archive album"));
+            }
+            let reference = EntityRef::parse_token(token)
+                .filter(|reference| reference.kind == EntityKind::Release)
+                .ok_or_else(|| invalid_query("invalid archive album"))?;
+            let album = reference.resolve(&catalog).ok_or_else(|| invalid_query("unknown archive album"))?;
+            analysis::archive::plan(&catalog, &report, album).map_err(|_| error(StatusCode::BAD_REQUEST, "analysis_archive_scope", "the report cannot be archived for this album; check its files and album folders"))
+        }).transpose()?;
         let summary = analysis::merge_into(&mut catalog, report.files, clock::now_seconds());
         let conclusions_path = conclusions::conclusions_path(&state.data_dir);
         let mut gathered = conclusions::load(&conclusions_path)
@@ -75,6 +90,8 @@ pub(super) async fn import(
             .unwrap_or_default();
         gathered.update_from_catalog(&catalog);
         auth::confirm_access(state, &identity)?;
+        let archived = archival.as_ref().map(|plan| plan.save(&document).map(|path| path.is_some()))
+            .transpose().map_err(|_| error(StatusCode::CONFLICT, "analysis_archive_failed", "the report could not be copied to the music folder; check its access and existing files"))?;
         conclusions::save(&gathered, &conclusions_path).map_err(|_| storage_error())?;
         let scanned_at = catalog.scanned_at;
         {
@@ -88,7 +105,7 @@ pub(super) async fn import(
         });
         Ok(serde_json::json!({
             "matched":summary.matched,"moved":summary.moved,"waiting":summary.waiting,
-            "stale":summary.stale,"older":summary.older
+            "stale":summary.stale,"older":summary.older,"archived":archived
         }))
     })
     .await
@@ -105,3 +122,41 @@ fn storage_error() -> ApiError {
 #[cfg(test)]
 #[path = "analysis_upload_tests.rs"]
 mod tests;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AvailabilityQuery {
+    #[serde(rename = "ref")]
+    reference: String,
+}
+
+pub(super) async fn availability(
+    State(state): State<ApiState>,
+    query: Result<Query<AvailabilityQuery>, QueryRejection>,
+    request: Request,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &request)?;
+    let Query(query) = query.map_err(|_| invalid_query("select an album"))?;
+    let reference = EntityRef::parse_token(&query.reference)
+        .filter(|reference| {
+            reference.kind == EntityKind::Release && query.reference.len() <= MAX_REFERENCE_BYTES
+        })
+        .ok_or_else(|| invalid_query("select a bounded album reference"))?;
+    let identity = auth::SocketIdentity {
+        session: request.extensions().get::<auth::Principal>().cloned(),
+        administrative: request
+            .extensions()
+            .get::<auth::AdministrativeAccess>()
+            .is_some(),
+    };
+    inspection::inspect(state.clone(), move |state| {
+        auth::confirm_access(state, &identity)?;
+        let held = state.catalog.blocking_read();
+        let catalog = held.as_ref().ok_or_else(unavailable)?;
+        let id = reference.resolve(catalog).ok_or_else(unavailable)?;
+        let present = analysis::archive::has_report(catalog, id).map_err(|_| storage_error())?;
+        auth::confirm_access(state, &identity)?;
+        Ok(serde_json::json!({"reference":reference.to_token(),"report_present":present}))
+    })
+    .await
+}

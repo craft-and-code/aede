@@ -82,6 +82,8 @@ struct Login {
 
 #[derive(Serialize)]
 struct SessionView {
+    native_album_normalization: bool,
+    native_album_normalization_reuse: bool,
     album_dsp_profiles: bool,
     token: String,
     token_type: &'static str,
@@ -152,6 +154,8 @@ async fn login(
         let view = scoped_account_view(&state, account)?;
         let (principal, expires_at) = auth::start_session(&state, &current, account)?;
         Ok(Json(SessionView {
+            native_album_normalization: true,
+            native_album_normalization_reuse: true,
             album_dsp_profiles: true,
             token: auth::session_token(&principal).into(),
             token_type: "Bearer",

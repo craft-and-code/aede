@@ -36,3 +36,7 @@ Phémios presents coverage, real progress, foreground suspension, Stop and expli
 Mood evidence retains the validated graph file ID. Descriptor lookup therefore uses the existing constant-time catalog file access and bounded cache map, rather than resolving a track path with a linear catalog scan for each recipe/candidate. Only requested page rows allocate explanation JSON; counts and candidate ordering retain compact typed reasons. The worker uses the scanned ID as its normal source-validation fast path and falls back to path lookup only after catalog reindexing. No new global index, source mutation or private storage is introduced.
 
 A 2,048-source synthetic regression preserves the measured/proximity counts and refuses two placements of the same source as two training examples. Illustrative same-host unoptimized test runs take approximately 175 ms before the lookup/allocation change and 13 ms afterward. These individual runs are not a production benchmark or physical audio acceptance; the structural removal of repeated linear resolution and unused JSON is independent of timing.
+
+## Track inspection
+
+Ordinary track details may include `audio_features` from one bounded current cache read. Source size, full scan timestamp and decoder/profile identity remain mandatory. Missing or stale evidence is absent; inspection never extracts audio or creates a background task. Native playback-preparation reads omit this optional cache lookup. Phémios displays a known `tempo_bpm` as an estimate, without treating onset periodicity as a calibrated probability.

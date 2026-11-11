@@ -206,3 +206,94 @@ fn live_tone_changes_are_frame_linked_smoothed_and_keep_the_last_queued_target()
     assert!(rest.iter().all(|v| v.is_finite()));
     assert!((rest[9999] - 0.1 * 10_f32.powf(-6. / 20.)).abs() < 1e-5);
 }
+
+#[test]
+fn gain_only_profile_edits_preserve_the_existing_filter_tail_and_ramp() {
+    let format = PcmFormat::new(48000, 2).unwrap();
+    let tone = ToneControls::new(6., -3.).unwrap();
+    let mut dsp = Dsp::new(format);
+    dsp.set_tone(tone).unwrap();
+    let mut impulse = [0.2, -0.2];
+    dsp.process(&mut impulse).unwrap();
+    dsp.transition_controls(tone, 6.).unwrap();
+    let mut tail = vec![0.; 120 * 2];
+    dsp.process(&mut tail).unwrap();
+    assert!(tail.iter().any(|sample| sample.abs() > 0.0001));
+    // The absolute gain continues through a hard tone reset; it is not reset
+    // to unity when the filter history is intentionally cleared.
+    dsp.set_tone(ToneControls::FLAT).unwrap();
+    let mut rest = vec![0.1; 360 * 2];
+    dsp.process(&mut rest).unwrap();
+    let target = 0.1 * 10_f32.powf(6. / 20.);
+    assert!((rest.last().unwrap() - target).abs() < 0.000001);
+    assert!(
+        rest.as_chunks::<2>()
+            .0
+            .iter()
+            .all(|frame| frame[0] == frame[1])
+    );
+}
+
+#[test]
+fn rejected_joint_profiles_and_buffers_leave_all_fade_branches_unchanged() {
+    let mut dsp = Dsp::new(PcmFormat::new(48000, 2).unwrap());
+    dsp.transition_controls(ToneControls::new(12., 0.).unwrap(), -12.)
+        .unwrap();
+    dsp.process(&mut [0.1; 34]).unwrap();
+    dsp.transition_controls(ToneControls::new(-6., 3.).unwrap(), 0.)
+        .unwrap();
+    let mut reference = dsp.clone();
+    for gain in [f32::NAN, f32::INFINITY, 1000.] {
+        assert_eq!(
+            dsp.transition_controls(ToneControls::FLAT, gain),
+            Err(DspError::InvalidGain),
+        );
+    }
+    let mut incomplete = [0.1];
+    assert_eq!(dsp.process(&mut incomplete), Err(DspError::IncompleteFrame));
+    let mut invalid = [0.1, f32::NAN];
+    assert_eq!(dsp.process(&mut invalid), Err(DspError::NonFiniteSample));
+    let mut overflow = [0.1, f32::MAX];
+    assert_eq!(dsp.process(&mut overflow), Err(DspError::SampleOverflow));
+    assert_eq!(overflow, [0.1, f32::MAX]);
+    let mut actual = vec![0.1; 2000];
+    let mut expected = actual.clone();
+    dsp.process(&mut actual).unwrap();
+    reference.process(&mut expected).unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn joint_profile_fades_are_frame_linked_across_eight_channels_and_block_splits() {
+    let mut whole = Dsp::new(PcmFormat::new(48000, 8).unwrap());
+    whole.set_tone(ToneControls::new(12., 0.).unwrap()).unwrap();
+    whole.set_gain_db(-12., 0).unwrap();
+    whole.process(&mut vec![0.8; 48000 * 8]).unwrap();
+    whole.transition_controls(ToneControls::FLAT, 0.).unwrap();
+    let mut split = whole.clone();
+    let mut actual = vec![0.8; 600 * 8];
+    let mut expected = actual.clone();
+    whole.process(&mut expected).unwrap();
+    for block in actual.chunks_mut(17 * 8) {
+        split.process(block).unwrap();
+    }
+    assert_eq!(actual, expected);
+    assert!(actual.iter().all(|sample| (*sample - 0.8).abs() < 0.0001));
+}
+
+#[test]
+fn an_unrepresentable_source_gain_rebase_leaves_every_branch_unchanged() {
+    for target_gain in [-100., -6000.] {
+        let mut dsp = Dsp::new(PcmFormat::new(48000, 2).unwrap());
+        dsp.transition_controls(ToneControls::new(6., 0.).unwrap(), target_gain)
+            .unwrap();
+        dsp.process(&mut [0.1; 34]).unwrap();
+        let mut reference = dsp.clone();
+        assert_eq!(dsp.set_gain_db(700., 0), Err(DspError::InvalidGain));
+        let mut actual = vec![0.1; 2000];
+        let mut expected = actual.clone();
+        dsp.process(&mut actual).unwrap();
+        reference.process(&mut expected).unwrap();
+        assert_eq!(actual, expected);
+    }
+}

@@ -12,10 +12,10 @@ use crate::store::{self, StoreError};
 
 /// Independent on-disk format version for the conclusions store.
 pub const FORMAT_VERSION: u32 = 1;
-// Version 6 adds platform file-change evidence to derived playback measurements.
-// Older values cannot detect replacements preserving size and mtime. Imported
-// analyses retain their independent source attribution and legacy evidence.
-const LOUDNESS_METHOD_VERSION: u32 = 6;
+// Version 7 admits explicit album preparation over the canonical listening
+// stereo programme; older unavailable captures may describe original surround
+// channels instead. Imported source analyses retain their own attribution.
+const LOUDNESS_METHOD_VERSION: u32 = 7;
 /// File name inside Aède's data directory.
 pub const CONCLUSIONS_FILE: &str = "conclusions.json";
 
@@ -192,6 +192,7 @@ pub fn to_json(conclusions: &Conclusions) -> Json {
                 .iter()
                 .map(|cached| {
                     let mut row = Json::obj();
+                    row.set("listening_stereo", cached.listening_stereo.into());
                     row.set(
                         "file",
                         Json::Arr(
@@ -429,6 +430,15 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
                 return Err(StoreError::ConclusionsInvalid("empty loudness programme"));
             }
             result.loudness_programmes.push(CachedProgramme {
+                listening_stereo: match row.get("listening_stereo") {
+                    None => false,
+                    Some(Json::Bool(value)) => *value,
+                    Some(_) => {
+                        return Err(StoreError::ConclusionsInvalid(
+                            "invalid programme listening scope",
+                        ));
+                    }
+                },
                 files,
                 measurement: measurement_from_json(row.get("measurement"))?,
             });

@@ -25,6 +25,20 @@ impl FramePostProcessor {
     ) -> Result<Option<Self>, String> {
         Self::for_channels(rate, 2, profile, volume)
     }
+    /// Prepare an interactive DSP output even when its initial legacy filters are neutral.
+    ///
+    /// Construct this before the first device frame. Final volume/quantization ownership
+    /// must stay fixed while older PCM remains queued; enabling the first EQ later then
+    /// only transitions filters. Without-effects/integer/DoP routes must not opt in.
+    pub fn for_live_profile(
+        rate: u32,
+        channels: usize,
+        profile: &PlaybackProfile,
+        volume: f32,
+    ) -> Result<Self, String> {
+        profile.validate()?;
+        Self::with_channels(rate, channels, profile.effects.clone(), volume)
+    }
     /// Select one shared protector for the admitted physical speaker bus.
     pub fn for_channels(
         rate: u32,

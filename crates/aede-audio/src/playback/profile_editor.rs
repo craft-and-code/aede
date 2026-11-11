@@ -2,8 +2,8 @@
 use super::{PlaybackProfile, correction_json};
 use crate::dsp::equalizer::{PointDirection, PointEdit};
 use serde_json::{Value, json};
-/// Bounded operation JSON (the base profile has its separate portable IR budget).
-pub const MAX_EDITOR_REQUEST_BYTES: usize = 4 * 1024 * 1024;
+/// Bounded operation JSON, including two portable documents for an editor rebase.
+pub const MAX_EDITOR_REQUEST_BYTES: usize = 2 * super::MAX_PROFILE_BYTES + 64 * 1024;
 fn object<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a serde_json::Map<String, Value>, String> {
     let o = v.as_object().ok_or("Invalid profile editor operation.")?;
     if o.keys().any(|k| !keys.contains(&k.as_str())) {
@@ -73,6 +73,31 @@ impl PlaybackProfile {
         Ok(self.document()?.to_string())
     }
     /// Apply one bounded, strict operation to an immutable base and return its preview.
+    ///
+    /// `apply_edit` compares canonical `base` and `draft` documents, replacing only
+    /// edited top-level fields on `self`. Unedited tone, routing and resources retain
+    /// their current values; removal restores the field's validated default. Changed
+    /// fields use the draft's value. This is a device-free transformation, not a
+    /// playback command or an authorization to reopen an incompatible output.
+    /// Its reply also includes the small `settings` projection for acknowledged UI
+    /// controls, avoiding a later, potentially unrelated renderer snapshot.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), String> {
+    /// use aede_audio::playback::PlaybackProfile;
+    /// let base = PlaybackProfile::neutral();
+    /// let mut draft = base.clone();
+    /// draft.effects.equalizer.enabled = true;
+    /// draft.effects.equalizer.bands[0].gain_db = 3.;
+    /// let current = base.merge_json(r#"{"treble":-2}"#)?;
+    /// let reply = current.editor_operation(&serde_json::json!({
+    ///     "action":"apply_edit", "sample_rate":48000,
+    ///     "base":base.document()?, "draft":draft.document()?
+    /// }).to_string())?;
+    /// assert_eq!(reply["settings"]["treble"], -2.);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn editor_operation(&self, request: &str) -> Result<Value, String> {
         if request.len() > MAX_EDITOR_REQUEST_BYTES {
             return Err("Profile editor request is too large.".into());
@@ -82,6 +107,33 @@ impl PlaybackProfile {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("Invalid editor sample rate.")?;
+        if value["action"] == "apply_edit" {
+            object(&value, &["action", "sample_rate", "base", "draft"])?;
+            let base = Self::parse(&value["base"])?.document()?;
+            let draft = Self::parse(&value["draft"])?.document()?;
+            let base = base.as_object().ok_or("Invalid editor baseline.")?;
+            let draft = draft.as_object().ok_or("Invalid editor draft.")?;
+            let mut current = self
+                .document()?
+                .as_object()
+                .cloned()
+                .ok_or("Invalid current profile.")?;
+            // Canonical omissions mean default/bypass. Unedited controls come from
+            // current intent, so an EQ draft cannot restore an older tone setting.
+            for key in base.keys().chain(draft.keys()) {
+                if base.get(key) != draft.get(key) {
+                    if let Some(value) = draft.get(key) {
+                        current.insert(key.clone(), value.clone());
+                    } else {
+                        current.remove(key);
+                    }
+                }
+            }
+            let next = Self::parse(&Value::Object(current))?;
+            return Ok(
+                json!({"version":1,"profile":next.document()?,"settings":next.value(),"view":next.equalizer_view(next.render.output_rate.unwrap_or(rate))?}),
+            );
+        }
         if value["action"] == "album_preamp" {
             object(&value, &["action", "sample_rate", "preamp"])?;
             let mut next = super::AlbumProfile::from_profile(self)?.profile();

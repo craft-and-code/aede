@@ -70,6 +70,8 @@ struct NavigationDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     acoustic_identity: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    audio_features: Option<aede_moods::Features>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     artist_display_editable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     portrait: Option<serde_json::Value>,
@@ -510,6 +512,11 @@ async fn detail(
         }
         Ok(NavigationDetail {
             entity,
+            audio_features: if kind == EntityKind::Track && !prepare {
+                crate::audio_features::track_record(state, catalog, id)
+            } else {
+                None
+            },
             acoustic_identity: sources
                 .as_ref()
                 .filter(|_| kind == EntityKind::Track)

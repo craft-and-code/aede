@@ -66,6 +66,37 @@ pub(super) fn identity(source: &playback_api::TrackSource) -> InputIdentity {
         nanos: source.mtime_subseconds,
     }
 }
+
+/// One bounded cached read; inspecting a track never queues extraction or decodes audio.
+pub(super) fn track_record(
+    state: &ApiState,
+    catalog: &Catalog,
+    id: Id,
+) -> Option<aede_moods::Features> {
+    let file = catalog
+        .track(id)
+        .and_then(|track| catalog.file(track.file_id))?;
+    if file.sacd.is_some() || file.data_image.is_some() {
+        return None;
+    }
+    let &nanos = catalog.file_mtime_subseconds.get(&file.path)?;
+    let input = InputIdentity {
+        path: file.path.clone(),
+        size: file.size,
+        modified: file.mtime,
+        nanos,
+    };
+    if !original_matches(&input) {
+        return None;
+    }
+    match aede_core::audio_features::load(&state.data_dir, &input) {
+        Ok(record) => record.map(|record| record.features),
+        Err(message) => {
+            eprintln!("acoustic track cache read: {message}");
+            None
+        }
+    }
+}
 type SelectedSource = Result<playback_api::TrackSource, String>;
 
 fn sources(state: &ApiState) -> Result<(u64, Vec<SelectedSource>), String> {

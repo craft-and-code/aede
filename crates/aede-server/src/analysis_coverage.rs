@@ -75,7 +75,7 @@ impl Counts {
         }
     }
 }
-fn status(file: &AudioFile, records: Option<&Vec<&FileAnalysis>>) -> &'static str {
+pub(super) fn status(file: &AudioFile, records: Option<&Vec<&FileAnalysis>>) -> &'static str {
     let Some(records) = records else {
         return "missing";
     };

@@ -2,8 +2,12 @@
 use super::loudness::{Measurement, ProgrammeFile};
 use crate::analysis::FileAnalysis;
 /// A missing, malformed, differently decoded or stale proof is an explicit miss.
+/// A current silent/unmeasurable programme is known evidence with no gain.
 /// Keep imported report bytes as historical evidence; never rewrite their attribution.
-pub(super) fn preferred(analyses: &[FileAnalysis], files: &[ProgrammeFile]) -> Option<Measurement> {
+pub(super) fn preferred(
+    analyses: &[FileAnalysis],
+    files: &[ProgrammeFile],
+) -> Option<Option<Measurement>> {
     if files
         .iter()
         .any(|f| f.selection.is_some() || f.assume_alac_layout || f.dsd_pcm_rate != 88200)
@@ -32,7 +36,7 @@ pub(super) fn preferred(analyses: &[FileAnalysis], files: &[ProgrammeFile]) -> O
             cache
                 .import_report(&paths, &value, crate::PCM_DECODER_PROVENANCE, || Ok(()))
                 .ok()
-                .flatten()?
-                .measurement()
+                .flatten()
+                .map(|programme| programme.measurement())
         })
 }

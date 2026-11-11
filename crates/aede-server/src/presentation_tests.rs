@@ -63,6 +63,16 @@ fn analysis_coverage_partitions_retained_results_and_pages_albums_without_runnin
             ..Default::default()
         });
     }
+    let rows = track_pages::render_rows(&c, &c.releases[0].track_ids, 0, 50).unwrap();
+    assert_eq!(
+        rows["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["analysis_current"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!(true), json!(false), json!(false), json!(false)]
+    );
     let result = analysis_coverage::page(&c, 0, 50, None).unwrap();
     for key in ["current", "stale", "failed", "missing"] {
         assert_eq!(result["items"][0][key], 1);

@@ -25,10 +25,44 @@ pub struct LoudnessUpdate {
 }
 
 impl LoudnessUpdate {
+    fn save_prepared(
+        &self,
+        directory: &Path,
+        current: &dyn Fn() -> Result<(), String>,
+        admit_publication: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.check_sources(current)?;
+        let started = std::time::Instant::now();
+        let _lock = loop {
+            current()?;
+            match StoreLock::try_acquire(directory) {
+                Ok(lock) => break lock,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && started.elapsed() < std::time::Duration::from_secs(2) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
+        current()?;
+        admit_publication()?;
+        self.save_locked(directory)
+    }
+
     /// Merge into the latest store under its writer lock. A source changed
     /// after decoding is rejected instead of publishing a stale measurement.
     pub fn save(&self, directory: &Path) -> Result<(), Box<dyn Error>> {
+        self.check_sources(&|| Ok(()))?;
         let _lock = StoreLock::acquire(directory)?;
+        self.save_locked(directory)
+    }
+
+    fn check_sources(
+        &self,
+        current: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(), Box<dyn Error>> {
         let files = self
             .track
             .as_ref()
@@ -36,6 +70,7 @@ impl LoudnessUpdate {
             .or_else(|| self.programme.as_ref().map(|item| item.files.as_slice()))
             .unwrap_or_default();
         for file in files {
+            current()?;
             if loudness::identity_with_rate(
                 Path::new(&file.path),
                 file.selection,
@@ -48,6 +83,12 @@ impl LoudnessUpdate {
                 return Err("audio file changed before its loudness could be cached".into());
             }
         }
+        // Historical derived measurements are revalidated again before playback.
+        // Source/NAS metadata must not run while the shared writer is held.
+        Ok(())
+    }
+
+    fn save_locked(&self, directory: &Path) -> Result<(), Box<dyn Error>> {
         let path = conclusions::conclusions_path(directory);
         let mut current = conclusions::load(&path)?
             .unwrap_or_else(|| self.legacy_seed.as_deref().cloned().unwrap_or_default());
@@ -64,11 +105,12 @@ impl LoudnessUpdate {
 
 fn replace_programme(cache: &mut Conclusions, item: CachedProgramme) {
     cache.loudness_programmes.retain(|cached| {
-        cached
-            .files
-            .iter()
-            .map(ProgrammeFile::key)
-            .ne(item.files.iter().map(ProgrammeFile::key))
+        cached.listening_stereo != item.listening_stereo
+            || cached
+                .files
+                .iter()
+                .map(ProgrammeFile::key)
+                .ne(item.files.iter().map(ProgrammeFile::key))
     });
     cache.loudness_programmes.push(item);
 }
@@ -84,7 +126,8 @@ struct Capture {
 ///
 /// Only the current track (or current album's tags/identities) is inspected.
 /// The CLI can measure missing loudness from source PCM already being decoded;
-/// native PCM playback only reuses existing gains and does not enable capture.
+/// the native PCM producer only reuses gains. Explicit native album preparation
+/// can measure beforehand through `prepare_album_gain`, outside that producer.
 /// An album decision is frozen for the session, never changed midway through it.
 pub struct ReadyNormalization<'a> {
     paths: &'a [PathBuf],
@@ -103,9 +146,109 @@ pub struct ReadyNormalization<'a> {
     plans: Vec<Option<GainPlan>>,
     capture: Option<Capture>,
     capture_enabled: bool,
+    listening_stereo: bool,
 }
 
 impl<'a> ReadyNormalization<'a> {
+    fn complete_album(&self) -> Result<(), Box<dyn Error>> {
+        if self.mode != NormalizationMode::Album
+            || self.preparation_started
+            || self.paths.is_empty()
+            || self.paths.len() > 4096
+            || self.groups.len() != 1
+            || self.groups[0].len() != self.paths.len()
+        {
+            return Err("complete album preparation requires one exact programme".into());
+        }
+        Ok(())
+    }
+
+    /// Reuse complete listening-programme evidence without decoding or publishing.
+    /// Current FlacCompagnon proof, album tags and the matching cache retain the
+    /// same precedence as explicit measurement. Missing evidence keeps level unchanged.
+    pub fn reuse_album_gain(mut self) -> Result<Option<GainPlan>, Box<dyn Error>> {
+        self.complete_album()?;
+        self.listening_stereo = true;
+        self.without_capture().prepare(0)
+    }
+
+    /// Explicitly prepare a complete album before interactive PCM production.
+    /// Known programme evidence/tags take priority; otherwise reuse the normal
+    /// source decoder and meter, with cancellation between original PCM blocks.
+    /// Unlike `prepare`, this opt-in operation may decode the complete programme.
+    /// `progress` runs only for source work; cancellation and writer waiting do
+    /// not report progress. `admit_publication` rechecks the owner under the
+    /// writer lock immediately before saving; it must not decode/read sources.
+    pub fn prepare_album_gain(
+        &mut self,
+        directory: &Path,
+        current: impl Fn() -> Result<(), String>,
+        progress: impl Fn(),
+        admit_publication: impl Fn() -> Result<(), String>,
+    ) -> Result<Option<GainPlan>, Box<dyn Error>> {
+        self.complete_album()?;
+        if !self.capture_enabled {
+            return Err("complete album preparation requires capture permission".into());
+        }
+        current()?;
+        progress();
+        self.listening_stereo = true;
+        let known = self.prepare(0)?;
+        current()?;
+        if known.is_some() || !self.is_measuring() {
+            return Ok(known);
+        }
+        for index in 0..self.paths.len() {
+            current()?;
+            let mut track = crate::playback::stream::PcmTrack::open_catalogue_stereo_cancellable(
+                &self.paths[index],
+                self.source_selection(index),
+                self.source_member(index),
+                self.decoding,
+                self.dsd_rate,
+                || current().is_err(),
+            )?;
+            let original_stereo = track.source_format().channels() <= 2;
+            let listening_format = track.format();
+            loop {
+                current()?;
+                let mut meter_failure = None;
+                let block = track.read_block_observed(
+                    |format, samples| {
+                        if original_stereo && meter_failure.is_none() {
+                            meter_failure = self.observe_source(format, samples).err();
+                        }
+                    },
+                    |_| Ok::<(), std::convert::Infallible>(()),
+                )?;
+                if let Some(error) = meter_failure {
+                    return Err(error);
+                }
+                let ended = block.is_none();
+                if !original_stereo && let Some(block) = block {
+                    self.observe_source(listening_format, block.samples)?;
+                }
+                current()?;
+                progress();
+                if ended {
+                    break;
+                }
+            }
+            if let Some(update) = self.finish_track(index, true)? {
+                current()?;
+                let measured = update
+                    .programme
+                    .as_ref()
+                    .and_then(|programme| programme.measurement)
+                    .map(|value| measured_plan(value, true, false));
+                update.save_prepared(directory, &current, &admit_publication)?;
+                current()?;
+                return Ok(measured);
+            }
+        }
+        Err("complete album preparation did not finish its programme".into())
+    }
+
     /// Load available measurements without reading audio files or their tags.
     pub fn new(
         paths: &'a [PathBuf],
@@ -146,6 +289,7 @@ impl<'a> ReadyNormalization<'a> {
             plans: vec![None; paths.len()],
             capture: None,
             capture_enabled: true,
+            listening_stereo: false,
         })
     }
 
@@ -394,7 +538,7 @@ impl<'a> ReadyNormalization<'a> {
             });
         if let Some(value) = imported {
             for &i in &indices {
-                self.plans[i] = Some(measured_plan(value, true, true));
+                self.plans[i] = value.map(|value| measured_plan(value, true, true));
             }
             // Re-admit imported source identities on every source opening and seek.
             return Ok(());
@@ -414,12 +558,9 @@ impl<'a> ReadyNormalization<'a> {
             for (&index, gain) in indices.iter().zip(metadata) {
                 self.plans[index] = gain.map(metadata_plan);
             }
-        } else if let Some(cached) = self
-            .cache
-            .loudness_programmes
-            .iter()
-            .find(|cached| cached.files == files)
-        {
+        } else if let Some(cached) = self.cache.loudness_programmes.iter().find(|cached| {
+            cached.files == files && cached.listening_stereo == self.listening_stereo
+        }) {
             let plan = cached
                 .measurement
                 .map(|value| measured_plan(value, true, false));
@@ -454,7 +595,9 @@ impl<'a> ReadyNormalization<'a> {
             .is_some_and(|capture| capture.meter.is_some())
     }
 
-    /// Observe decoded source PCM before downmix, rate conversion and effects.
+    /// Observe original mono/stereo PCM or an explicitly adapted listening stereo
+    /// programme before gain, rate conversion and effects. A listening peak never
+    /// establishes the peak of original surround channels.
     /// Unsupported layouts retain an unavailable result only after a complete
     /// decode. Other meter failures abandon the optional capture.
     pub fn observe_source(
@@ -534,6 +677,7 @@ impl<'a> ReadyNormalization<'a> {
                 self.learnable_album_starts[first] = false;
             }
             let cached = CachedProgramme {
+                listening_stereo: self.listening_stereo,
                 files: capture.files,
                 measurement,
             };

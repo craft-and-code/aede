@@ -53,7 +53,7 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
             .route("/api/admin/v1/scan", post(jobs::scan_route))
             .route(
                 "/api/admin/v1/analysis/import",
-                post(analysis_upload::import),
+                post(analysis_upload::import).get(analysis_upload::availability),
             )
             .merge(jobs::routes())
             .merge(library_tools::routes())

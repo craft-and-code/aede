@@ -1,4 +1,5 @@
-# Formatting rules. Run `cargo fmt --all`, or `cargo fmt -- --check` in CI.
+# Formatting rules. Run `cargo fmt`, or `cargo fmt -- --check` in CI.
+# Avoid `--all`: it also reformats patched third-party path dependencies.
 
 edition = "2024"
 

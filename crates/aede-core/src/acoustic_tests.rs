@@ -41,6 +41,34 @@ fn dated_reports_remain_readable_upstream_without_losing_integer_precision() {
     let output = report_json_with_dates(&report, &dates, &reused).unwrap();
     let reused_value: serde_json::Value = serde_json::from_str(&output).unwrap();
     assert_eq!(reused_value, extended);
+    let proof =
+        serde_json::json!({"version":1,"complete":false,"error":"new programme observation"});
+    report.files[0].album_loudness = Some(proof.clone());
+    let output = report_json_with_dates(&report, &dates, &reused).unwrap();
+    let enriched: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(enriched["report"]["files"][0]["album_loudness"], proof);
+    assert_eq!(
+        enriched["report"]["files"][0]["future_integer"],
+        serde_json::json!(u64::MAX)
+    );
+    assert_eq!(
+        enriched["report"]["files"][0]["aede_result_at_ns"],
+        exact_date
+    );
+    let saved = saved_report(&output, date + 200).unwrap();
+    let reused = BTreeMap::from([(saved[0].analysis.path.clone(), &saved[0])]);
+    report.files[0].album_loudness = None;
+    let output = report_json_with_dates(&report, &dates, &reused).unwrap();
+    let cleared: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert!(
+        cleared["report"]["files"][0]
+            .get("album_loudness")
+            .is_none()
+    );
+    assert_eq!(
+        cleared["report"]["files"][0]["clipping"]["future_peak"],
+        serde_json::json!(0.125)
+    );
     assert!(report_json_with_dates(&report, &BTreeMap::new(), &BTreeMap::new()).is_err());
     std::fs::remove_dir_all(folder).unwrap();
 }
@@ -87,7 +115,7 @@ fn a_multi_disc_release_writes_one_report_in_its_album_folder() {
 
     let grouped = album_files(&catalog, &[]);
     assert_eq!(grouped.len(), 1);
-    assert_eq!(grouped[Path::new("/music/album")].len(), 2);
+    assert_eq!(grouped[Path::new("/music/album")].files.len(), 2);
 }
 
 #[test]
@@ -132,4 +160,97 @@ fn progress_is_reported_before_decoding_the_file() {
     assert_eq!(report.files[0].size_bytes, 0);
     assert!(report.files[0].error.is_some());
     std::fs::remove_dir(&folder).unwrap();
+}
+
+#[test]
+fn current_album_evidence_enriches_newer_track_rows_without_replacing_their_fields() {
+    let folder = std::env::temp_dir().join(format!("aede_album_overlay_{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let first = folder.join("01.flac");
+    let second = folder.join("02.flac");
+    for path in [&first, &second] {
+        std::fs::write(path, include_bytes!("../tests/fixtures/track.flac")).unwrap();
+    }
+    let programmes = [vec![first.clone(), second]];
+    let mut report = analyze_album(&folder, &programmes[0], &ScanOptions::default(), 1);
+    assert!(complete_album_loudness(&mut report, &programmes).unwrap());
+    let dates = report
+        .files
+        .iter()
+        .map(|file| (file.path.clone(), 100))
+        .collect();
+    let text = report_json_with_dates(&report, &dates, &BTreeMap::new()).unwrap();
+    let mut catalog = Catalog {
+        analyses: crate::analysis::parse_report(&text).unwrap().files,
+        ..Catalog::default()
+    };
+    let held = &mut catalog.analyses[0];
+    held.result_at_ns = 200;
+    held.dr_db = Some(9.0);
+    let source = held.source_data.as_mut().unwrap();
+    source.set("future_measurement", "newer attributed field".into());
+    source.set("dr_db", crate::json::Json::Num(9.0));
+    source.set(crate::analysis::RESULT_DATE_FIELD, "200".into());
+    let crate::json::Json::Obj(fields) = source else {
+        panic!("source report entry")
+    };
+    fields.remove("album_loudness");
+    let mut expected = catalog.analyses.clone();
+    let proof =
+        crate::json::parse(&report.files[0].album_loudness.as_ref().unwrap().to_string()).unwrap();
+    expected[0]
+        .source_data
+        .as_mut()
+        .unwrap()
+        .set("album_loudness", proof);
+    let prepared = prepare_album_loudness(&report, &programmes).unwrap();
+    assert_eq!(prepared.attach(&mut catalog), 1);
+    assert_eq!(catalog.analyses, expected);
+    assert_eq!(prepared.attach(&mut catalog), 0);
+    assert!(
+        !complete_album_loudness(&mut report, &programmes).unwrap(),
+        "current ordered proof is reused"
+    );
+    let mut partial = report.clone();
+    partial.files.pop();
+    assert_eq!(
+        prepare_album_loudness(&partial, &programmes)
+            .unwrap()
+            .attach(&mut catalog),
+        0
+    );
+    let mut foreign = report.clone();
+    foreign.files[0].album_loudness.as_mut().unwrap()["decoder"] = "different decoder".into();
+    assert_eq!(
+        prepare_album_loudness(&foreign, &programmes)
+            .unwrap()
+            .attach(&mut catalog),
+        0
+    );
+    let mut wrong_source = catalog.clone();
+    wrong_source.analyses[0].source = "different producer".into();
+    assert_eq!(prepared.attach(&mut wrong_source), 0);
+    let mut stale_row = catalog.clone();
+    stale_row.analyses[0].size_bytes += 1;
+    assert_eq!(prepared.attach(&mut stale_row), 0);
+    std::fs::write(first, b"changed source").unwrap();
+    assert_eq!(
+        prepare_album_loudness(&report, &programmes)
+            .unwrap()
+            .attach(&mut catalog),
+        0
+    );
+    assert_eq!(catalog.analyses, expected);
+    let mut detached = catalog.clone();
+    let crate::json::Json::Obj(fields) = detached.analyses[0].source_data.as_mut().unwrap() else {
+        panic!("source entry")
+    };
+    fields.remove("album_loudness");
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(
+        prepared.attach(&mut detached),
+        1,
+        "publication uses the prepared snapshot without source filesystem access"
+    );
+    assert_eq!(detached.analyses, expected);
 }

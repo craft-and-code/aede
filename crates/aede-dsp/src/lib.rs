@@ -193,9 +193,6 @@ pub struct ProcessStats {
 #[derive(Clone, Debug)]
 pub struct Dsp {
     format: PcmFormat,
-    current_gain: f64,
-    target_gain: f64,
-    ramp_remaining: u64,
     tone: live_tone::LiveTone,
 }
 
@@ -204,9 +201,6 @@ impl Dsp {
     pub fn new(format: PcmFormat) -> Self {
         Self {
             format,
-            current_gain: 1.0,
-            target_gain: 1.0,
-            ramp_remaining: 0,
             tone: live_tone::LiveTone::default(),
         }
     }
@@ -220,12 +214,26 @@ impl Dsp {
     /// bypass; prepare this outside the audio callback. A new setting starts
     /// with cleared filter state.
     pub fn set_tone(&mut self, controls: ToneControls) -> Result<(), DspError> {
-        self.tone = live_tone::LiveTone::fixed(self.format, controls)?;
-        Ok(())
+        self.tone.set_tone(self.format, controls)
     }
     /// Prepare a ten-millisecond, frame-aligned shelf transition outside the audio callback.
     pub fn transition_tone(&mut self, controls: ToneControls) -> Result<(), DspError> {
         self.tone.transition(self.format, controls)
+    }
+
+    /// Crossfade complete shelf/gain profiles over ten milliseconds.
+    ///
+    /// Each filter retains its own output gain throughout the transition, so
+    /// releasing a shelf's protective attenuation cannot amplify the old
+    /// boosted filter. Rapid edits retain only the last queued complete profile.
+    /// Prepare this outside the audio callback; processing allocates nothing.
+    pub fn transition_controls(
+        &mut self,
+        controls: ToneControls,
+        gain_db: f32,
+    ) -> Result<(), DspError> {
+        self.tone
+            .transition_controls(self.format, controls, gain_db)
     }
 
     /// Set a stream gain, typically chosen from loudness metadata.
@@ -233,21 +241,12 @@ impl Dsp {
     /// `ramp_frames = 0` applies it immediately. Otherwise the first processed
     /// frame takes the first ramp step, and frame `ramp_frames` reaches the
     /// exact target. A later call replaces the remaining ramp from its current
-    /// level. No output is clipped or silently limited.
+    /// level. During a shelf crossfade a ramp adjusts only its destination.
+    /// An immediate change rebases all branches to the new source level while
+    /// preserving their relative protective gains; an unrepresentable rebase
+    /// is rejected before mutation. No output is clipped or silently limited.
     pub fn set_gain_db(&mut self, gain_db: f32, ramp_frames: u64) -> Result<(), DspError> {
-        if !gain_db.is_finite() {
-            return Err(DspError::InvalidGain);
-        }
-        let gain = 10.0_f64.powf(f64::from(gain_db) / 20.0);
-        if !gain.is_finite() || gain <= 0.0 || gain > f64::from(f32::MAX) {
-            return Err(DspError::InvalidGain);
-        }
-        self.target_gain = gain;
-        self.ramp_remaining = ramp_frames;
-        if ramp_frames == 0 {
-            self.current_gain = gain;
-        }
-        Ok(())
+        self.tone.set_gain_db(gain_db, ramp_frames)
     }
 
     /// Process complete interleaved frames in place, with no allocation.
@@ -271,29 +270,21 @@ impl Dsp {
         if !samples.len().is_multiple_of(channels) {
             return Err(DspError::IncompleteFrame);
         }
-        let maximum_gain = self.current_gain.max(self.target_gain);
+        let maximum_gain = self.tone.bound();
         for &sample in samples.iter() {
             if !sample.is_finite() {
                 return Err(DspError::NonFiniteSample);
             }
-            if f64::from(sample.abs()) * maximum_gain * self.tone.bound() > f64::from(f32::MAX) {
+            if f64::from(sample.abs()) * maximum_gain > f64::from(f32::MAX) {
                 return Err(DspError::SampleOverflow);
             }
         }
 
         let mut stats = ProcessStats::default();
         for frame in samples.chunks_exact_mut(channels) {
-            if self.ramp_remaining > 0 {
-                self.current_gain +=
-                    (self.target_gain - self.current_gain) / self.ramp_remaining as f64;
-                self.ramp_remaining -= 1;
-                if self.ramp_remaining == 0 {
-                    self.current_gain = self.target_gain;
-                }
-            }
+            self.tone.begin_frame();
             for (channel, sample) in frame.iter_mut().enumerate() {
-                let mut processed = f64::from(*sample) * self.current_gain;
-                processed = self.tone.run(channel, processed);
+                let processed = self.tone.run(channel, f64::from(*sample));
                 if !processed.is_finite() || processed.abs() > f64::from(f32::MAX) {
                     return Err(DspError::SampleOverflow);
                 }
@@ -323,6 +314,10 @@ impl Dsp {
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reference_api_tests.rs"]
+mod reference_api_tests;
 
 /// Optional post-mix PCM processing and preventive peak policy.
 pub mod effects;

@@ -158,6 +158,7 @@ pub(crate) fn render_rows(
         let track = c.track(*id).ok_or_else(unavailable)?;
         let file = c.file_of_track(track).ok_or_else(unavailable)?;
         let release = track.release_id.and_then(|id| c.release(id));
+        let analyses: Vec<_> = c.analyses_of(&file).filter(|record| record.source == "flaccompagnon").collect();
         Ok(json!({
             "reference":reference_of(c,EntityKind::Track,*id)?, "title":track.title,
             "release":release.map(|r| reference_of(c,EntityKind::Release,r.id)).transpose()?,
@@ -166,6 +167,7 @@ pub(crate) fn render_rows(
             "album_position":release.and_then(|r| r.track_ids.iter().position(|id| *id == track.id)).map(|p| p+1),
             "duration_ms":track.duration_ms,
             "image_member":track.image_member,
+            "analysis_current":track.sacd.is_none() && track.image_member.is_none() && super::analysis_coverage::status(&file, (!analyses.is_empty()).then_some(&analyses)) == "current",
             "analysis_available":track.sacd.is_none() && track.image_member.is_none() && c.analyses_of(&file).next().is_some(),
             "lyrics_available":track.sacd.is_none() && aede_core::lyrics::has_source(Path::new(&file.path), file.first_tag("lyrics"), file.lyrics_path.as_deref().map(Path::new)),
             "spectrum_available":track.sacd.is_none() && track.image_member.is_none() && aede_core::spectrum::picture_for(Path::new(&file.path)).is_file()

@@ -1,4 +1,74 @@
 use super::*;
+
+#[test]
+fn queued_compact_tone_edits_keep_newer_eq_resources_and_source_policy() {
+    let base = PlaybackProfile::default().value();
+    let mut draft = base.clone();
+    draft["bass"] = json!(6);
+    let mut current = PlaybackProfile::neutral();
+    current.normalize = super::super::Normalization::Track;
+    current.preamp = -4.;
+    current.effects.equalizer.enabled = true;
+    current.effects.equalizer.bands[1].gain_db = 6.;
+    current.effects.crossfeed = 0.3;
+    current.effects.impulse = Some(std::sync::Arc::new(
+        crate::dsp::effects::Impulse::new(48000, 1, &[0.5]).unwrap(),
+    ));
+    let reply = current
+        .editor_operation(
+            &json!({"action":"apply_edit","sample_rate":48000,"base":base,"draft":draft})
+                .to_string(),
+        )
+        .unwrap();
+    let applied = PlaybackProfile::parse(&reply["profile"]).unwrap();
+    assert_eq!(applied.bass, 6.);
+    current.bass = 6.;
+    assert_eq!(applied, current);
+}
+
+#[test]
+fn editor_application_changes_only_edited_fields_and_preserves_current_tone() {
+    let mut base = PlaybackProfile::neutral();
+    base.treble = 11.;
+    base.effects.equalizer.enabled = true;
+    let mut draft = base.clone();
+    draft.effects.equalizer.enabled = true;
+    draft.effects.equalizer.bands[1].gain_db = 3.;
+    let mut current = base.clone();
+    current.treble = -2.;
+    current.bass = 4.;
+    let request = json!({"action":"apply_edit","sample_rate":48000,"base":base.document().unwrap(),"draft":draft.document().unwrap()});
+    let reply = current.editor_operation(&request.to_string()).unwrap();
+    let applied = PlaybackProfile::parse(&reply["profile"]).unwrap();
+    assert_eq!(applied.treble, -2.);
+    assert_eq!(applied.bass, 4.);
+    assert_eq!(applied.effects.equalizer, draft.effects.equalizer);
+    if let Some(path) = std::env::var_os("AEDE_EQ_LIVE_FIXTURE") {
+        std::fs::write(
+            path,
+            serde_json::to_vec_pretty(&json!({
+                "base":base.document().unwrap(),"draft":draft.document().unwrap(),
+                "current":current.document().unwrap(),"reply":reply,
+                "initial_view":base.equalizer_view(48000).unwrap()
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    // Clearing an optional stage is an intentional edit, not a missing patch field.
+    base.effects.crossfeed = 0.3;
+    current.effects.crossfeed = 0.3;
+    draft.effects.crossfeed = 0.;
+    let reply = current.editor_operation(&json!({"action":"apply_edit","sample_rate":48000,"base":base.document().unwrap(),"draft":draft.document().unwrap()}).to_string()).unwrap();
+    assert_eq!(
+        PlaybackProfile::parse(&reply["profile"])
+            .unwrap()
+            .effects
+            .crossfeed,
+        0.
+    );
+}
 const TEXT: &str =
     "Preamp: -5 dB\n# Fictional studio example\nFilter 1: ON PK Fc 900 Hz Gain 3 dB Q 1.25";
 fn request() -> Value {

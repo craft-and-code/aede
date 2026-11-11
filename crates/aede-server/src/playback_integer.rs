@@ -52,6 +52,7 @@ pub(super) fn produce(
         sender,
         cancelled,
         ProducerEvent::Format(FormatFrame {
+            album_normalization: None,
             album_dsp: None,
             channel_mask: None,
             integer_pcm: Some(encoder.context().document()),

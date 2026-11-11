@@ -257,6 +257,7 @@ fn original_dsd_queues_keep_channel_changes_and_exact_bit_seek_bounds() {
         let mut sent = 0;
         for event in events {
             match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                 ProducerEvent::Format(format) => {
                     assert_eq!(format.encoding, "dsd16le");
                     assert_eq!(format.sample_rate, 176400);

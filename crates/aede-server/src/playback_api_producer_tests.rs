@@ -27,6 +27,7 @@ async fn producer_events_with_channels(
         .collect();
     let (sources, catalog) = current_sources(&fixture.0, &references).await.unwrap();
     let settings = ProducerSettings {
+        prepared_album: None,
         album_client: false,
         pre_downmix: pre.clone(),
         native_channels: false,
@@ -78,6 +79,7 @@ fn remote_seek_discards_only_the_first_source_prefix_and_reports_its_actual_posi
         let mut ends = Vec::new();
         for event in events {
             match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                 ProducerEvent::Format(format) => assert_eq!(format.position_ms, Some(125)),
                 ProducerEvent::Track(track) => starts.push(track),
                 ProducerEvent::TrackEnd(track) => ends.push(track),
@@ -116,6 +118,7 @@ fn remote_seek_accepts_exact_eof_but_refuses_a_position_beyond_decoded_audio() {
         let mut eof = 0;
         for event in events {
             match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                 ProducerEvent::Format(format) => assert_eq!(format.position_ms, Some(500)),
                 ProducerEvent::Track(track) => {
                     starts += 1;
@@ -169,6 +172,7 @@ fn finite_legacy_production_keeps_position_metadata_absent() {
         let mut eof = None;
         for event in events {
             match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                 ProducerEvent::Format(format) => {
                     assert_eq!(format.position_ms, None);
                     assert!(
@@ -247,6 +251,7 @@ fn native_alac_missing_layout_is_opt_in_and_confirmed_in_the_stream() {
             let mut refused = false;
             while let Some(event) = receiver.recv().await {
                 match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                     ProducerEvent::Format(format) => {
                         assert!(enabled);
                         assert_eq!(format.assume_alac_layout, Some(true));
@@ -292,6 +297,7 @@ fn selected_dsd_pcm_profiles_are_confirmed_before_native_audio_with_exact_frame_
             let mut bytes=0u64;let mut format_seen=false;let mut ended=false;
             while let Some(event)=receiver.recv().await {
                 match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                     ProducerEvent::Format(format)=>{assert_eq!(format.dsd_pcm_rate,Some(rate));assert_eq!(format.sample_rate,rate);assert_eq!(format.channels,2);format_seen=true},
                     ProducerEvent::Audio{bytes:audio,..}=>{assert!(format_seen);bytes+=audio.len() as u64},
                     ProducerEvent::Eof{..}=>ended=true,
@@ -325,6 +331,7 @@ fn dsd_clock_preferences_preserve_measured_headroom_for_ordinary_pcm() {
             let mut confirmed = false;
             while let Some(event) = receiver.recv().await {
                 match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                     ProducerEvent::Format(format) => {assert_eq!(format.sample_rate,8000);assert_eq!(format.dsd_pcm_rate,Some(rate));assert!((format.pcm_peak.expect("PCM peak evidence remains available")-10_f32.powf(-3./20.)).abs()<1e-6);confirmed=true},
                     ProducerEvent::Error(error) => panic!("unexpected failure: {}",error.code),
                     _ => {}
@@ -378,6 +385,7 @@ fn data_image_pcm_uses_member_properties_relative_duration_and_distinct_catalogu
         let mut eof = false;
         for event in events {
             match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                 ProducerEvent::Format(format) => {
                     assert_eq!(format.sample_rate, 8000);
                     assert_eq!(format.track, token);
@@ -447,6 +455,7 @@ fn remote_source_controls_process_original_channels_and_mark_the_causal_tail() {
         let mut ended = false;
         for event in events {
             match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                 ProducerEvent::Audio { bytes, .. } => pcm.extend(
                     bytes
                         .as_chunks::<4>()
@@ -505,6 +514,7 @@ fn native_speaker_transport_keeps_all_eight_channels_and_refuses_ambiguous_reque
         let mut samples = Vec::new(); let mut format_seen = false; let mut ended = false;
         while let Some(event) = receiver.recv().await {
             match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                 ProducerEvent::Format(format) => { assert_eq!(format.channels, 8); assert_eq!(format.channel_mask, Some(0x63f)); format_seen = true; }
                 ProducerEvent::Audio { bytes, frames } => { assert_eq!(bytes.len() as u64, frames * 8 * 4); samples.extend(bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b))); }
                 ProducerEvent::Eof { .. } => ended = true,
@@ -530,6 +540,7 @@ fn interactive_native_flac_seek_keeps_a_suffix_md5_partial_instead_of_comparing_
         let mut ended = false;
         for event in events {
             match event {
+                ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
                 ProducerEvent::Format(format) => assert_eq!(format.position_ms, Some(1500)),
                 ProducerEvent::Audio { bytes, .. } => audio += bytes.len(),
                 ProducerEvent::Eof { .. } => ended = true,

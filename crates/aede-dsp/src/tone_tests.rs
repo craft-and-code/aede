@@ -4,21 +4,50 @@ use super::ToneControls;
 use crate::{Dsp, DspError, PcmFormat};
 
 fn response_db(controls: ToneControls, frequency: f64) -> f64 {
-    let rate = 48_000.0;
+    response_at_rate_db(controls, frequency, 48_000)
+}
+
+fn response_at_rate_db(controls: ToneControls, frequency: f64, sample_rate: u32) -> f64 {
+    let rate = f64::from(sample_rate);
     let mut dsp = Dsp::new(PcmFormat::new(rate as u32, 1).expect("format"));
     dsp.set_tone(controls).expect("valid tone");
-    let mut samples = (0..48_000)
+    let mut samples = (0..sample_rate)
         .map(|frame| (0.1 * (TAU * frequency * frame as f64 / rate).sin()) as f32)
         .collect::<Vec<_>>();
     dsp.process(&mut samples).expect("valid signal");
-    let output_energy: f64 = samples[24_000..]
+    let output_energy: f64 = samples[sample_rate as usize / 2..]
         .iter()
         .map(|sample| f64::from(*sample).powi(2))
         .sum();
-    let input_energy: f64 = (24_000..48_000)
+    let input_energy: f64 = (sample_rate / 2..sample_rate)
         .map(|frame| (0.1 * (TAU * frequency * frame as f64 / rate).sin()).powi(2))
         .sum();
     10.0 * (output_energy / input_energy).log10()
+}
+
+#[test]
+fn shelf_midpoints_and_opposite_plateaus_follow_gain_at_each_playback_clock() {
+    // The W3C Audio EQ Cookbook's S=1 shelf crosses half its dB gain at f0.
+    // Test rendered PCM rather than deriving another set of coefficients.
+    for rate in [44_100, 48_000, 96_000, 192_000] {
+        for gain in [-12., -6., 6., 12.] {
+            for (bass, treble, midpoint, opposite) in
+                [(gain, 0., 120., 12_000.), (0., gain, 4_000., 40.)]
+            {
+                let controls = ToneControls::new(bass, treble).expect("tone");
+                let measured = response_at_rate_db(controls, midpoint, rate);
+                assert!(
+                    (measured - f64::from(gain) / 2.).abs() < 0.002,
+                    "rate={rate}, bass={bass}, treble={treble}: midpoint={measured} dB"
+                );
+                let unchanged = response_at_rate_db(controls, opposite, rate);
+                assert!(
+                    unchanged.abs() < 0.002,
+                    "rate={rate}, bass={bass}, treble={treble}: opposite={unchanged} dB"
+                );
+            }
+        }
+    }
 }
 
 #[test]

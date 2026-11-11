@@ -439,6 +439,57 @@ fn dsd_measurement_profiles_follow_source_signatures_instead_of_file_extensions(
 }
 
 #[test]
+fn a_current_flaccompagnon_silent_album_is_known_without_remeasurement() {
+    let directory = crate::store_lock::test_support::Directory::new("silent_album_report");
+    let path = directory.path().join("01.wav");
+    wave(&path, 48000, 0.0);
+    let paths = vec![path.clone()];
+    let programme = aede_audio::loudness::ProgrammeCache::default()
+        .measure(&paths, || Ok(()))
+        .unwrap();
+    assert!(programme.measurement().is_none());
+    let evidence = programme
+        .report(crate::PCM_DECODER_PROVENANCE, || Ok(()))
+        .unwrap();
+    let payload = serde_json::json!({"format":"flaccompagnon-report","version":1,"report":{"root":directory.path(),"files":[{"path":path,"album_loudness":evidence}]}});
+    let imported = crate::analysis::parse_report(&payload.to_string()).unwrap();
+    let cache = crate::conclusions::Conclusions {
+        analyses: imported.files,
+        ..Default::default()
+    };
+    let cache_path = crate::conclusions::conclusions_path(directory.path());
+    crate::conclusions::save(&cache, &cache_path).unwrap();
+    use super::super::{gain_plan::ReadyNormalization, normalization::Mode};
+    let mut ready =
+        ReadyNormalization::new(&paths, true, None, directory.path(), Mode::Album).unwrap();
+    assert!(ready.prepare(0).unwrap().is_none());
+    assert!(
+        !ready.is_measuring(),
+        "a current silent proof is not a cache miss"
+    );
+    let mut ready =
+        ReadyNormalization::new(&paths, true, None, directory.path(), Mode::Album).unwrap();
+    assert!(
+        ready
+            .prepare_album_gain(directory.path(), || Ok(()), || {}, || Ok(()))
+            .unwrap()
+            .is_none()
+    );
+    let plans = super::super::gain_plan::plan_normalization(
+        &paths,
+        true,
+        None,
+        directory.path(),
+        Mode::Album,
+    )
+    .unwrap();
+    assert!(plans.iter().all(Option::is_none));
+    let retained = crate::conclusions::load(&cache_path).unwrap().unwrap();
+    assert!(retained.loudness_programmes.is_empty());
+    assert_eq!(retained.analyses.len(), 1);
+}
+
+#[test]
 fn complete_flaccompagnon_album_evidence_is_preferred_then_expires_as_one_programme() {
     let directory = crate::store_lock::test_support::Directory::new("album_report");
     let a = directory.path().join("01.wav");

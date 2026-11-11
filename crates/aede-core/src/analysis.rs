@@ -16,6 +16,7 @@
 //! catalog unable to say where the number came from, and unable to notice that
 //! the two disagree. Noticing is the point.
 
+pub mod archive;
 pub mod export;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -282,6 +283,22 @@ fn note_folder(folders: &mut BTreeMap<String, usize>, path: &str) {
 /// modification date. A digest match proves the bytes agree, so a changed
 /// timestamp alone is harmless. Duplicate digests remain unresolved.
 pub fn merge_into(catalog: &mut Catalog, records: Vec<FileAnalysis>, now: u64) -> Attachment {
+    let (resolved, mut out) = resolve_records(catalog, records, now);
+    for record in resolved {
+        if !store_one(catalog, record) {
+            out.older += 1;
+        }
+    }
+    sort_analyses(catalog);
+    out
+}
+
+/// Resolves report paths once for imports and explicit archival scope checks.
+fn resolve_records(
+    catalog: &Catalog,
+    records: Vec<FileAnalysis>,
+    now: u64,
+) -> (Vec<FileAnalysis>, Attachment) {
     let mut out = Attachment::default();
     let mut resolved: Vec<FileAnalysis> = Vec::with_capacity(records.len());
 
@@ -346,13 +363,7 @@ pub fn merge_into(catalog: &mut Catalog, records: Vec<FileAnalysis>, now: u64) -
         }
     }
 
-    for record in resolved {
-        if !store_one(catalog, record) {
-            out.older += 1;
-        }
-    }
-    sort_analyses(catalog);
-    out
+    (resolved, out)
 }
 
 /// Attaches the records that were still waiting for their file.
@@ -721,17 +732,15 @@ const SNIFF_BYTES: usize = 512;
 /// format marker sits in the first object of the file, so half a kilobyte
 /// settles it without reading a report that may hold thousands of entries.
 pub fn looks_like_a_report(path: &Path) -> bool {
-    use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
+    report_marker(path).unwrap_or(false)
+}
+
+fn report_marker(path: &Path) -> std::io::Result<bool> {
+    let mut file = flaccompagnon_core::report::open_regular_file(path)?;
     let mut head = [0u8; SNIFF_BYTES];
-    let Ok(read) = file.read(&mut head) else {
-        return false;
-    };
-    // Lossy on purpose: the read may well have cut a multi-byte character in
-    // half, and the marker being looked for is plain ASCII.
-    String::from_utf8_lossy(&head[..read]).contains(FLACCOMPAGNON_FORMAT)
+    let read = file.read(&mut head)?;
+    // The peek may cut a multi-byte character; the marker is plain ASCII.
+    Ok(String::from_utf8_lossy(&head[..read]).contains(FLACCOMPAGNON_FORMAT))
 }
 
 /// Maps one entry of a report onto [`FileAnalysis`].

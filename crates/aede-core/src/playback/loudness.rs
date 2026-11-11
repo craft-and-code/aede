@@ -84,6 +84,8 @@ impl CachedTrack {
 /// One programme loudness measurement, invalidated when any member changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CachedProgramme {
+    /// True for listening stereo, distinct from original source-channel evidence.
+    pub listening_stereo: bool,
     /// Ordered file identities in the programme.
     pub files: Vec<ProgrammeFile>,
     /// `None` records silence or an unsupported layout.

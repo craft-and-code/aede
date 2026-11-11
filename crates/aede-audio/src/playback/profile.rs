@@ -51,7 +51,7 @@ impl std::str::FromStr for Normalization {
         }
     }
 }
-/// Complete DSP intent, captured once per output opening; portable documents are optional.
+/// Validated DSP intent; source/output lifecycles capture settings and admit compatible live edits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaybackProfile {
     /// Retain pre-profile clipping/volume order when reading legacy unversioned settings.
@@ -193,8 +193,28 @@ impl PlaybackProfile {
         next.effects.filter_bound(rate).map_err(|e| e.to_string())?;
         Ok(Some(next.effects.clone()))
     }
-    /// Prepare only live tone/preamp edits against the captured source and filter headroom.
-    /// Clock, normalization, source routing and protection still require their ordinary lifecycle.
+    /// Prepare filters against the running lifecycle, leaving pending source/I/O/protection choices for reopen.
+    /// A filter valid only at an explicitly requested future clock is deferred instead of stopping audio.
+    pub fn live_filter_profile(&self, next: &Self, rate: u32) -> Result<Option<Self>, String> {
+        next.validate()?;
+        let mut effective = self.clone();
+        effective.effects = next.effects.clone();
+        effective.effects.ceiling_db = self.effects.ceiling_db;
+        effective.validate()?;
+        if let Err(error) = effective.effects.filter_bound(rate) {
+            if let Some(future) = next.render.output_rate.filter(|r| *r != rate) {
+                next.effects
+                    .filter_bound(future)
+                    .map_err(|e| e.to_string())?;
+                return Ok(None);
+            }
+            return Err(error.to_string());
+        }
+        Ok(Some(effective))
+    }
+    /// Prepare live tone/preamp edits against the captured source and filter headroom.
+    /// Pending clock, normalization, routing and protection edits remain captured until reopen;
+    /// they must neither affect this preparation nor prevent subsequent live controls.
     #[cfg(feature = "profiles-json")]
     pub fn live_source_controls(
         &self,
@@ -204,13 +224,6 @@ impl PlaybackProfile {
         album: Option<&super::AlbumProfile>,
     ) -> Result<Option<super::PreparedControls>, String> {
         next.validate()?;
-        if self.pre_downmix != next.pre_downmix
-            || self.legacy != next.legacy
-            || self.normalize != next.normalize
-            || self.render != next.render
-        {
-            return Ok(None);
-        }
         let mut profile = self.clone();
         profile.bass = next.bass;
         profile.treble = next.treble;
@@ -248,7 +261,8 @@ impl PlaybackProfile {
             peak,
             self.effects.preventive_ceiling_db(),
             self.preamp,
-            self.effects.filter_bound(rate).map_err(|e| e.to_string())?,
+            self.effects.filter_bound(rate).map_err(|e| e.to_string())?
+                * 10_f64.powf(-f64::from(self.tone()?.safe_preamp_db()) / 20.),
         )
         .map_err(|e| e.to_string())
     }
@@ -347,8 +361,7 @@ impl PlaybackProfile {
         if peak.is_some_and(|p| !p.is_finite() || p < 0.) {
             return Err("Invalid source peak evidence.".into());
         }
-        let mut headroom = self
-            .requires_post()
+        let mut headroom = (self.requires_post() || !tone.is_flat())
             .then(|| self.headroom(rate, peak))
             .transpose()?;
         if let Some(headroom) = &mut headroom {
@@ -356,10 +369,7 @@ impl PlaybackProfile {
         }
         Ok(PreparedControls {
             tone,
-            gain_db: normalization
-                + self.preamp
-                + tone.safe_preamp_db()
-                + headroom.map_or(0., |h| h.gain_db),
+            gain_db: normalization + self.preamp + headroom.map_or(0., |h| h.gain_db),
             headroom,
         })
     }

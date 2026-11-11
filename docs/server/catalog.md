@@ -108,6 +108,8 @@ curl --get 'http://127.0.0.1:8787/api/v1/track' --data-urlencode 'name=Hells Bel
 
 The detail contains `kind:"track",reference,title,release,recording,duration_ms,path,size,analyses`. `path` is the local music-file path and `size` is bytes. `analyses` contains attributed acoustic-analysis entries: `source,source_version,imported_at,stale`, measurement fields and `source_data`. Complete original analysis data is retained in `source_data` when available; older imports may have null there. `stale` identifies results that no longer match the current file facts. These are separate source results, not rewritten local tags. The endpoint does not analyze the file or stream its audio. Duplicate track titles often occur across editions; select a reference after a 409. Unknown tracks give 404.
 
+A current existing audio-feature cache record may add `audio_features`, including `tempo_bpm` and `periodicity` (both nullable). Missing or stale records are omitted. Inspection validates source size and modification time but never starts extraction, decodes audio or refreshes the cache. Playback preparation does not load this optional record.
+
 ### HEAD /api/v1/track
 
 Checks the same selector and returns no file facts/analysis body. HEAD does not read or transmit audio.

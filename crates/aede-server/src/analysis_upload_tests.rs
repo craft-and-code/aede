@@ -110,3 +110,87 @@ fn track_analysis_resolves_only_the_selected_catalogue_file() {
     assert_eq!(job.targets, [path]);
     server.abort();
 }
+
+#[test]
+fn scoped_upload_archives_once_and_refuses_a_foreign_scope_before_importing() {
+    let fixture = Fixture::new();
+    let music = fixture.0.data_dir.join("music");
+    let album = music.join("Artist/Album");
+    std::fs::create_dir_all(&album).unwrap();
+    let (reference, report) = {
+        let mut guard = fixture.0.catalog.blocking_write();
+        let catalog = guard.as_mut().unwrap();
+        catalog.roots = vec![music.to_string_lossy().into_owned()];
+        catalog.releases[0].folder = album.to_string_lossy().into_owned();
+        catalog.files[0].path = album.join("track.flac").to_string_lossy().into_owned();
+        catalog.tracks[0].release_id = Some(0);
+        let file = &catalog.files[0];
+        let report = json!({"format":"flaccompagnon-report","version":1,"report":{"files":[{"path":file.path,"size_bytes":file.size,"modified_unix":file.mtime,"future_measure":42}]}}).to_string();
+        let reference = EntityRef::of(catalog, EntityKind::Release, 0)
+            .unwrap()
+            .to_token();
+        store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        (reference, report)
+    };
+    let runtime = test_runtime();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    let user = login(address, "alice");
+    let endpoint = "/api/admin/v1/analysis/import";
+    let availability = format!("{endpoint}?ref={}", encoded(&reference));
+    assert_eq!(http(address, "GET", &availability, Some(&user), "").0, 403);
+    let (status, current, _) = http(address, "GET", &availability, Some(&admin), "");
+    assert_eq!(status, 200, "{current}");
+    assert_eq!(current["report_present"], false);
+    let upload = json!({"report":report,"archive_for":reference}).to_string();
+    assert_eq!(http(address, "POST", endpoint, Some(&user), &upload).0, 403);
+    let foreign = json!({"report":report,"archive_for":"release:not-in-catalog"}).to_string();
+    assert_eq!(
+        http(address, "POST", endpoint, Some(&admin), &foreign).0,
+        400
+    );
+    assert!(
+        fixture
+            .0
+            .catalog
+            .blocking_read()
+            .as_ref()
+            .unwrap()
+            .analyses
+            .is_empty()
+    );
+    let collision = album.join("FlacCompagnon-import.json");
+    std::fs::write(&collision, "unrelated document").unwrap();
+    let (status, failure, _) = http(address, "POST", endpoint, Some(&admin), &upload);
+    assert_eq!(status, 409);
+    assert_eq!(failure["error"]["code"], "analysis_archive_failed");
+    assert_eq!(
+        std::fs::read_to_string(&collision).unwrap(),
+        "unrelated document"
+    );
+    assert!(
+        fixture
+            .0
+            .catalog
+            .blocking_read()
+            .as_ref()
+            .unwrap()
+            .analyses
+            .is_empty()
+    );
+    std::fs::remove_file(collision).unwrap();
+    let (status, value, _) = http(address, "POST", endpoint, Some(&admin), &upload);
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["archived"], true);
+    assert_eq!(
+        http(address, "GET", &availability, Some(&admin), "").1["report_present"],
+        true
+    );
+    let saved = album.join("FlacCompagnon-import.json");
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), report);
+    let (status, value, _) = http(address, "POST", endpoint, Some(&admin), &upload);
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["archived"], false);
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), report);
+    server.abort();
+}

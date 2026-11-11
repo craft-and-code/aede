@@ -14,6 +14,9 @@ mod m1_filesystem;
 #[path = "end_to_end_support/png.rs"]
 mod png_support;
 
+#[path = "end_to_end_support/album_loudness_tests.rs"]
+mod album_loudness_tests;
+
 /// One real audio file, for a test that builds a library of its own.
 ///
 /// The reference folder is shared and read-only; a test that adds and removes

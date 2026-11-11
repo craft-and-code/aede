@@ -646,8 +646,15 @@ pub(super) async fn run(
             ),
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        let (mut receiver, mut worker) =
-            spawn_producer(sources.clone(), settings, cancelled.clone());
+        let (mut receiver, mut worker) = album_normalization::spawn(
+            &state,
+            &captured,
+            sources.clone(),
+            settings,
+            cancelled.clone(),
+            start.prepare_album_normalization,
+            start.measure_album_normalization,
+        );
         let mut timeline = ListeningTimeline::default();
         let end = drive(
             &mut socket,
@@ -657,6 +664,7 @@ pub(super) async fn run(
             &mut shutdown,
             &sources,
             DriveMode {
+                album_preparation: start.prepare_album_normalization,
                 queue: true,
                 interactive: Some(&epoch),
             },
