@@ -41,48 +41,56 @@ pub struct RelinkSummary {
     pub scrobbles: usize,
 }
 
-fn snapshot(data: &UserData, owner: &str, target: &EntityRef) -> UserData {
+fn snapshot_matching(
+    data: &UserData,
+    owner: &str,
+    matches: impl Fn(&EntityRef) -> bool,
+) -> UserData {
     UserData {
         annotations: data
             .annotations
             .iter()
-            .filter(|a| a.owner == owner && a.target == *target)
+            .filter(|a| a.owner == owner && matches(&a.target))
             .cloned()
             .collect(),
         plays: data
             .plays
             .iter()
-            .filter(|p| p.owner == owner && p.track == *target)
+            .filter(|p| p.owner == owner && matches(&p.track))
             .cloned()
             .collect(),
         counts: data
             .counts
             .iter()
-            .filter(|c| c.owner == owner && c.track == *target)
+            .filter(|c| c.owner == owner && matches(&c.track))
             .cloned()
             .collect(),
         playlists: data
             .playlists
             .iter()
-            .filter(|p| p.owner == owner && p.tracks.contains(target))
+            .filter(|p| p.owner == owner && p.tracks.iter().any(&matches))
             .cloned()
             .collect(),
         scrobbles: data
             .scrobbles
             .iter()
-            .filter(|p| p.owner == owner && p.track == *target)
+            .filter(|p| p.owner == owner && matches(&p.track))
             .cloned()
             .collect(),
         relation_annotations: data
             .relation_annotations
             .iter()
             .filter(|a| {
-                a.owner == owner && (a.relation.source == *target || a.relation.target == *target)
+                a.owner == owner && (matches(&a.relation.source) || matches(&a.relation.target))
             })
             .cloned()
             .collect(),
         ..Default::default()
     }
+}
+
+fn snapshot(data: &UserData, owner: &str, target: &EntityRef) -> UserData {
+    snapshot_matching(data, owner, |reference| reference == target)
 }
 
 fn summary(data: &UserData) -> RelinkSummary {
@@ -149,6 +157,7 @@ impl UserData {
     pub fn reattachment_revision(&self, owner: &str, from: &EntityRef, to: &EntityRef) -> String {
         use std::hash::{Hash, Hasher};
         let mut hash = std::collections::hash_map::DefaultHasher::new();
+        owner.hash(&mut hash);
         from.to_token().hash(&mut hash);
         to.to_token().hash(&mut hash);
         for target in [from, to] {
@@ -157,6 +166,81 @@ impl UserData {
                 .hash(&mut hash);
         }
         format!("{:016x}", hash.finish())
+    }
+
+    /// Counts the owner's unresolved records before explicit removal.
+    pub fn preview_forget_waiting(
+        &self,
+        owner: &str,
+        from: &EntityRef,
+        catalog: &Catalog,
+    ) -> Result<RelinkSummary, String> {
+        if from.resolve(catalog).is_some() {
+            return Err("the source still exists".into());
+        }
+        let records = snapshot(self, owner, from);
+        if !has_records(&records) {
+            return Err("no personal record for this owner uses the source reference".into());
+        }
+        Ok(summary(&records))
+    }
+
+    /// Removes only records attached to one unresolved identity. Keeps the playlists
+    /// themselves and all their other entries, including repeated entries.
+    pub fn forget_waiting(
+        &mut self,
+        owner: &str,
+        from: &EntityRef,
+        catalog: &Catalog,
+    ) -> Result<(), String> {
+        self.preview_forget_waiting(owner, from, catalog)?;
+        self.forget_matching(owner, |reference| reference == from);
+        Ok(())
+    }
+
+    /// Previews or removes the exact unresolved inventory of one account.
+    /// A changed set or changed records require a new confirmation.
+    pub fn forget_all_waiting(
+        &mut self,
+        owner: &str,
+        catalog: &Catalog,
+        confirmed_revision: Option<&str>,
+    ) -> Option<(usize, RelinkSummary, String)> {
+        use std::hash::{Hash, Hasher};
+        let references = super::waiting::unresolved_references(catalog, self, owner, None);
+        let matches = |reference: &EntityRef| references.contains(reference);
+        let records = snapshot_matching(self, owner, matches);
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        owner.hash(&mut hash);
+        for reference in &references {
+            reference.to_token().hash(&mut hash);
+        }
+        super::to_json(&records).to_string_compact().hash(&mut hash);
+        let revision = format!("{:016x}", hash.finish());
+        if let Some(confirmed) = confirmed_revision {
+            if references.is_empty() || confirmed != revision {
+                return None;
+            }
+            self.forget_matching(owner, matches);
+        }
+        Some((references.len(), summary(&records), revision))
+    }
+
+    fn forget_matching(&mut self, owner: &str, matches: impl Fn(&EntityRef) -> bool) {
+        self.annotations
+            .retain(|row| row.owner != owner || !matches(&row.target));
+        self.plays
+            .retain(|row| row.owner != owner || !matches(&row.track));
+        self.counts
+            .retain(|row| row.owner != owner || !matches(&row.track));
+        self.scrobbles
+            .retain(|row| row.owner != owner || !matches(&row.track));
+        self.relation_annotations.retain(|row| {
+            row.owner != owner || (!matches(&row.relation.source) && !matches(&row.relation.target))
+        });
+        for playlist in self.playlists.iter_mut().filter(|row| row.owner == owner) {
+            playlist.tracks.retain(|track| !matches(track));
+        }
     }
 
     /// Validates an explicit reattachment without changing any data.

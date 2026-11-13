@@ -20,23 +20,19 @@ pub struct WaitingReference {
     pub scrobbles: usize,
 }
 
-/// List unresolved references without discarding any owner-private records.
-pub fn waiting_references(
+pub(super) fn unresolved_references(
     catalog: &Catalog,
     data: &UserData,
     owner: &str,
     label: Option<&str>,
-) -> Vec<WaitingReference> {
-    let mut rows: std::collections::BTreeMap<EntityRef, WaitingReference> =
-        std::collections::BTreeMap::new();
+) -> std::collections::BTreeSet<EntityRef> {
     let tagged = |tags: &std::collections::BTreeSet<String>| {
         label.is_none_or(|wanted| {
             tags.iter()
                 .any(|tag| text::normalize(tag) == text::normalize(wanted))
         })
     };
-    let selected: std::collections::BTreeSet<_> = data
-        .annotations
+    data.annotations
         .iter()
         .filter(|annotation| annotation.owner == owner && tagged(&annotation.tags))
         .map(|annotation| &annotation.target)
@@ -72,7 +68,19 @@ pub fn waiting_references(
         )
         .filter(|reference| reference.resolve(catalog).is_none())
         .cloned()
-        .collect();
+        .collect()
+}
+
+/// List unresolved references without discarding any owner-private records.
+pub fn waiting_references(
+    catalog: &Catalog,
+    data: &UserData,
+    owner: &str,
+    label: Option<&str>,
+) -> Vec<WaitingReference> {
+    let mut rows: std::collections::BTreeMap<EntityRef, WaitingReference> =
+        std::collections::BTreeMap::new();
+    let selected = unresolved_references(catalog, data, owner, label);
     for reference in selected {
         let row = WaitingReference {
             annotations: data

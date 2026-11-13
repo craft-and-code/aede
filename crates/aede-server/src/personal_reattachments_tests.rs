@@ -107,3 +107,170 @@ async fn artist_filtered_accounts_cannot_read_or_preview_unresolved_identities()
     .unwrap();
     server.abort();
 }
+
+#[tokio::test]
+async fn forget_waiting_checks_owner_revision_and_unresolved_identity() {
+    let fixture = Fixture::new();
+    let alice = fixture.accounts().find("alice").unwrap().id.clone();
+    let bob = fixture.accounts().find("bob").unwrap().id.clone();
+    let catalog = fixture.0.catalog.read().await.clone().unwrap();
+    let from = EntityRef::new(EntityKind::Track, "/old/waiting.flac");
+    let present = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let mut data = UserData::default();
+    data.entry(&alice, &from, 1).note = Some("Old note".into());
+    data.entry(&bob, &from, 1).note = Some("Keep this".into());
+    data.entry(&alice, &present, 1).note = Some("Keep this too".into());
+    let playlist = data
+        .create_playlist(
+            &alice,
+            "Keep this playlist",
+            vec![from.clone(), present.clone(), from.clone()],
+            1,
+        )
+        .unwrap();
+    let path = user::user_path(&fixture.0.data_dir);
+    user::save(&data, &path).unwrap();
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let owner = login(address, "alice");
+        let other = login(address, "bob");
+        let auditor = login(address, "auditor");
+        let route = "/api/me/v1/reattachments";
+        let preview = json!({"action":"preview_forget","from":from.to_token()});
+        assert_eq!(
+            http(address, "POST", route, Some(&auditor), &preview.to_string()).0,
+            403
+        );
+        let result = http(address, "POST", route, Some(&owner), &preview.to_string());
+        assert_eq!(result.0, 200, "{}", result.1);
+        assert_eq!(result.1["summary"]["annotations"], 1);
+        assert_eq!(result.1["summary"]["playlists"], 1);
+        assert_eq!(result.1["applied"], false);
+        let mut forget = json!({"action":"forget","from":from.to_token(),"revision":"outdated"});
+        assert_eq!(
+            http(address, "POST", route, Some(&owner), &forget.to_string()).0,
+            409
+        );
+        forget["revision"] = result.1["revision"].clone();
+        assert_eq!(
+            http(address, "POST", route, Some(&other), &forget.to_string()).0,
+            409
+        );
+        let result = http(address, "POST", route, Some(&owner), &forget.to_string());
+        assert_eq!(result.0, 200, "{}", result.1);
+        assert_eq!(result.1["applied"], true);
+        assert_eq!(http(address, "GET", route, Some(&owner), "").1["total"], 0);
+        assert_eq!(http(address, "GET", route, Some(&other), "").1["total"], 1);
+        let saved = user::load(&path).unwrap().unwrap();
+        assert_eq!(
+            saved.playlist(&alice, &playlist).unwrap().tracks,
+            vec![present.clone()]
+        );
+        assert!(saved.find(&alice, &present).is_some());
+        let live = json!({"action":"preview_forget","from":present.to_token()});
+        assert_eq!(
+            http(address, "POST", route, Some(&owner), &live.to_string()).0,
+            400
+        );
+    })
+    .await
+    .unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn forget_all_covers_every_page_and_requires_a_fresh_owner_preview() {
+    let fixture = Fixture::new();
+    let alice = fixture.accounts().find("alice").unwrap().id.clone();
+    let bob = fixture.accounts().find("bob").unwrap().id.clone();
+    let catalog = fixture.0.catalog.read().await.clone().unwrap();
+    let present = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let release = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let missing = |index| EntityRef::new(EntityKind::Track, format!("/old/{index:02}.flac"));
+    let mut data = UserData::default();
+    for index in 0..51 {
+        data.entry(&alice, &missing(index), 1).note = Some("Old note".into());
+    }
+    data.entry(&bob, &missing(0), 1).note = Some("Other owner".into());
+    let relinked = EntityRef::new(EntityKind::Release, "old:already-reattached");
+    data.entry(&alice, &relinked, 1).note = Some("Keep this".into());
+    let relink_id = data
+        .relink(&alice, &relinked, &release, &catalog, 1)
+        .unwrap();
+    data.entry(&alice, &present, 1).note = Some("Keep this track".into());
+    let playlist = data
+        .create_playlist(
+            &alice,
+            "Keep this list",
+            vec![missing(0), present.clone(), missing(50)],
+            1,
+        )
+        .unwrap();
+    let path = user::user_path(&fixture.0.data_dir);
+    user::save(&data, &path).unwrap();
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let owner = login(address, "alice");
+        let other = login(address, "bob");
+        let auditor = login(address, "auditor");
+        let route = "/api/me/v1/reattachments";
+        let get = || http(address, "GET", route, Some(&owner), "").1;
+        let post =
+            |token: &str, body: Value| http(address, "POST", route, Some(token), &body.to_string());
+        assert_eq!(get()["items"].as_array().unwrap().len(), 50);
+        let preview = json!({"action":"preview_forget_all"});
+        assert_eq!(post(&auditor, preview.clone()).0, 403);
+        let (code, reply, _) = post(&owner, preview.clone());
+        assert_eq!(code, 200, "{reply}");
+        assert_eq!(reply["total"], 51);
+        assert_eq!(reply["summary"]["annotations"], 51);
+        assert_eq!(reply["summary"]["playlists"], 1);
+        assert_eq!(reply["applied"], false);
+        assert_eq!(get()["total"], 51);
+
+        let mut apply = json!({"action":"forget_all","revision":reply["revision"]});
+        assert_eq!(post(&other, apply.clone()).0, 409);
+        data.entry(&alice, &missing(50), 2).note = Some("New version".into());
+        user::save(&data, &path).unwrap();
+        assert_eq!(post(&owner, apply.clone()).0, 409);
+        assert_eq!(get()["total"], 51);
+        apply["revision"] = post(&owner, preview.clone()).1["revision"].clone();
+        let (code, reply, _) = post(&owner, apply);
+        assert_eq!(code, 200, "{reply}");
+        assert_eq!(reply["applied"], true);
+        assert_eq!(get()["total"], 0);
+
+        let history = http(
+            address,
+            "GET",
+            &format!("{route}?view=history"),
+            Some(&owner),
+            "",
+        )
+        .1;
+        assert_eq!(history["total"], 1);
+        assert_eq!(history["items"][0]["id"], relink_id);
+        assert_eq!(history["items"][0]["can_undo"], true);
+        let empty = post(&owner, preview).1;
+        assert_eq!(empty["total"], 0);
+        assert_eq!(
+            post(
+                &owner,
+                json!({"action":"forget_all","revision":empty["revision"]})
+            )
+            .0,
+            409
+        );
+
+        let saved = user::load(&path).unwrap().unwrap();
+        assert!(saved.find(&bob, &missing(0)).is_some());
+        assert!(saved.find(&alice, &present).is_some());
+        assert_eq!(
+            saved.playlist(&alice, &playlist).unwrap().tracks,
+            vec![present]
+        );
+    })
+    .await
+    .unwrap();
+    server.abort();
+}

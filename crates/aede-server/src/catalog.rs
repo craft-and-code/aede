@@ -126,6 +126,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "album_dsp_profiles",
         "native_album_normalization",
         "personal_reattachments_v1",
+        "personal_reattachment_forget_v1",
+        "personal_reattachment_forget_all_v1",
         "music_group_pages_v1",
         "spectrogram_preferences_v1",
         "queue_m3u",

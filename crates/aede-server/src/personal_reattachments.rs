@@ -60,15 +60,20 @@ async fn list(
         owner.recheck(&state)?;
         allowed(&state)?;
         let view = selection.view.as_deref().unwrap_or("waiting");
+        if view == "history" {
+            let rows = data.relinks.iter().rev().filter(|row| row.owner == owner.id);
+            let total = rows.clone().count();
+            let items: Vec<Value> = rows.skip(offset).take(LIMIT).map(|row| {
+                json!({"id":row.id,"from":row.from.to_token(),"to":row.to.to_token(),"at":row.at,
+                    "undone_at":row.undone_at,"can_undo":data.preview_undo_relink(&owner.id,row.id).is_ok()})
+            }).collect();
+            return owner.admit(&state, Json(json!({"view":view,"total":total,"offset":offset,"limit":LIMIT,"items":items})));
+        }
         let rows: Vec<Value> = match view {
             "waiting" => user::waiting_references(&catalog, &data, &owner.id, None).into_iter().map(|row| {
                 json!({"reference":row.reference.to_token(),"title":row.reference.display_name(&catalog),
                     "summary":{"annotations":row.annotations,"plays":row.plays,"counts":row.counts,
                     "relations":row.relations,"playlists":row.playlists,"scrobbles":row.scrobbles}})
-            }).collect(),
-            "history" => data.relinks.iter().rev().filter(|r| r.owner == owner.id).map(|row| {
-                json!({"id":row.id,"from":row.from.to_token(),"to":row.to.to_token(),"at":row.at,
-                    "undone_at":row.undone_at,"can_undo":data.preview_undo_relink(&owner.id,row.id).is_ok()})
             }).collect(),
             _ => {
                 let from = reference(selection.from.as_deref().ok_or_else(|| invalid_query("from required"))?)?;
@@ -96,6 +101,17 @@ enum Change {
         to: String,
         revision: String,
     },
+    PreviewForgetAll,
+    ForgetAll {
+        revision: String,
+    },
+    PreviewForget {
+        from: String,
+    },
+    Forget {
+        from: String,
+        revision: String,
+    },
     PreviewUndo {
         id: u64,
     },
@@ -106,7 +122,10 @@ enum Change {
 }
 impl Change {
     fn writes(&self) -> bool {
-        matches!(self, Self::Apply { .. } | Self::Undo { .. })
+        matches!(
+            self,
+            Self::Apply { .. } | Self::Undo { .. } | Self::Forget { .. } | Self::ForgetAll { .. }
+        )
     }
 }
 fn refused(message: String) -> ApiError {
@@ -118,6 +137,56 @@ fn execute(
     owner: &str,
     input: &Change,
 ) -> Result<Value, ApiError> {
+    if matches!(input, Change::PreviewForgetAll | Change::ForgetAll { .. }) {
+        let expected = match input {
+            Change::ForgetAll { revision } => Some(revision.as_str()),
+            _ => None,
+        };
+        let (total, measured, revision) = data
+            .forget_all_waiting(owner, catalog, expected)
+            .ok_or_else(|| {
+                error(
+                    StatusCode::CONFLICT,
+                    "reattachment_changed",
+                    "personal records changed; preview again",
+                )
+            })?;
+        return Ok(
+            json!({"total":total,"summary":summary(measured),"revision":revision,
+            "applied":input.writes()}),
+        );
+    }
+    if let Change::PreviewForget { from } | Change::Forget { from, .. } = input {
+        let from = reference(from)?;
+        let measured = data
+            .preview_forget_waiting(owner, &from, catalog)
+            .map_err(|message| {
+                error(
+                    StatusCode::BAD_REQUEST,
+                    "reattachment_forget_refused",
+                    message,
+                )
+            })?;
+        let revision = data.reattachment_revision(owner, &from, &from);
+        if let Change::Forget {
+            revision: expected, ..
+        } = input
+        {
+            if expected != &revision {
+                return Err(error(
+                    StatusCode::CONFLICT,
+                    "reattachment_changed",
+                    "personal records changed; preview again",
+                ));
+            }
+            data.forget_waiting(owner, &from, catalog)
+                .map_err(refused)?;
+        }
+        return Ok(json!({
+            "from":from.to_token(),"applied":input.writes(),"revision":revision,
+            "summary":summary(measured)
+        }));
+    }
     let undo = matches!(input, Change::PreviewUndo { .. } | Change::Undo { .. });
     let (from, to, id) = match input {
         Change::Preview { from, to } | Change::Apply { from, to, .. } => {
@@ -131,6 +200,10 @@ fn execute(
                 .ok_or_else(|| refused("unknown owned reattachment".into()))?;
             (row.from.clone(), row.to.clone(), Some(*id))
         }
+        Change::PreviewForget { .. }
+        | Change::Forget { .. }
+        | Change::PreviewForgetAll
+        | Change::ForgetAll { .. } => unreachable!(),
     };
     let measured = if let Some(id) = id {
         data.preview_undo_relink(owner, id)

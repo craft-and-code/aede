@@ -333,6 +333,10 @@ Capability `personal_reattachments_v1` exposes only the authenticated owner's un
 
 An account allowed to mutate private data can send `{action:"preview",from,to}` or `{action:"preview_undo",id}`. The reply contains exact endpoints, affected counts and a `revision`. Explicit `{action:"apply",from,to,revision}` or `{action:"undo",id,revision}` uses the existing conflict-checked CLI/core operation under the account writer lock. Changed affected data returns 409; incompatible destinations are never overwritten. Undo is allowed only while the moved records still match the stored snapshot. Other owners, audio files and provider claims are untouched. These revisions are optimistic edit guards, not cryptographic integrity references.
 
+Capability `personal_reattachment_forget_v1` adds `{action:"preview_forget",from}` and `{action:"forget",from,revision}`. The preview gives the affected counts and exact owner-bound revision. The confirmed write removes annotations, plays, counts, scrobbles, relation annotations and static playlist entries for that unresolved reference only. It keeps the playlists, their other entries, other accounts' records and audio files.
+
+Capability `personal_reattachment_forget_all_v1` adds `{action:"preview_forget_all"}` and `{action:"forget_all",revision}`. The preview counts the account's entire unresolved inventory, across pages, and reports affected personal records. The write applies the same selective removal under one lock. A changed inventory or changed affected record requires a new preview. An empty preview is informational and cannot be confirmed as a write. Completed reattachment history is retained.
+
 ## Preferred playback editions
 
 Conflicting imported choices keep the selector readable: the response returns `preferred:null`, `conflict:true` and the available `items`. Choosing an edition or explicitly clearing the preference repairs that group. Implicit preferred playback remains refused until the conflict is resolved.
