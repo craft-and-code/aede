@@ -35,6 +35,8 @@ pub enum SortKey {
     Size,
     /// Stars given to the track.
     Rating,
+    /// When the current owner's track annotation was first recorded.
+    AnnotationCreated,
     /// How many times it was played.
     Played,
 }
@@ -106,6 +108,21 @@ pub fn sort(tracks: &mut [Id], sort: Sort, context: &Context) {
                 album_position(context, track)
             });
         }
+        SortKey::AnnotationCreated => tracks.sort_by_cached_key(|&track| {
+            let date = annotation(Scope::Track, context, track)
+                .map(|row| row.created_at)
+                .filter(|&date| date > 0);
+            (
+                date.is_none(),
+                date.map(|date| {
+                    if sort.descending {
+                        u64::MAX - date
+                    } else {
+                        date
+                    }
+                }),
+            )
+        }),
         SortKey::Year | SortKey::Duration | SortKey::Size | SortKey::Rating | SortKey::Played => {
             let Some(field) = sort_field(sort.key) else {
                 return;

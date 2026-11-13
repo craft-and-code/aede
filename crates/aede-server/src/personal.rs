@@ -627,6 +627,8 @@ fn locked_update<T>(
 #[derive(Debug, Serialize)]
 struct AnnotationView {
     reference: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalogue_title: Option<String>,
     loved: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     album_hidden: bool,
@@ -647,9 +649,10 @@ struct AnnotationResponse {
     annotation: Option<AnnotationView>,
 }
 
-fn annotation_view(annotation: &Annotation) -> AnnotationView {
+fn annotation_view(annotation: &Annotation, catalogue_title: Option<&str>) -> AnnotationView {
     AnnotationView {
         reference: annotation.target.to_token(),
+        catalogue_title: catalogue_title.map(str::to_owned),
         loved: annotation.loved,
         album_hidden: annotation.album_hidden,
         album_dsp: annotation.album_dsp.as_ref().map(|p| p.document()),
@@ -678,7 +681,12 @@ async fn annotation(
             &state,
             Json(AnnotationResponse {
                 reference: reference.to_token(),
-                annotation: data.find(&owner.id, &reference).map(annotation_view),
+                annotation: data.find(&owner.id, &reference).map(|row| {
+                    let title = reference.resolve(&catalog).and_then(|id| {
+                        crate::catalog_commands::entity_name(&catalog, reference.kind, id)
+                    });
+                    annotation_view(row, title)
+                }),
             }),
         )
     })?
@@ -754,12 +762,15 @@ async fn update_annotation(
                 entry.tags = tags.unwrap_or_default().into_iter().collect();
             }
             entry.updated_at = now;
-            Ok(entry.clone())
+            let title = reference
+                .resolve(catalog)
+                .and_then(|id| crate::catalog_commands::entity_name(catalog, reference.kind, id));
+            Ok(AnnotationResponse {
+                reference: reference.to_token(),
+                annotation: (!entry.is_empty()).then(|| annotation_view(entry, title)),
+            })
         })?;
-        Ok(Json(AnnotationResponse {
-            reference: saved.target.to_token(),
-            annotation: (!saved.is_empty()).then(|| annotation_view(&saved)),
-        }))
+        Ok(Json(saved))
     })?
     .await
     .map_err(|_| {
@@ -1295,7 +1306,8 @@ fn own_annotations(data: &UserData, catalog: &Catalog, owner: &str) -> Vec<Annot
             {
                 return None;
             }
-            Some(annotation_view(annotation))
+            let title = crate::catalog_commands::entity_name(catalog, kind, id);
+            Some(annotation_view(annotation, title))
         })
         .collect();
     rows.sort_by(|left, right| left.reference.cmp(&right.reference));

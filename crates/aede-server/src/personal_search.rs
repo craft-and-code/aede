@@ -1,11 +1,13 @@
 //! Owner-scoped advanced search reuses the canonical saved-query evaluator.
 use super::*;
+use aede_core::query::{Sort, SortKey};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Parameters {
     expression: Option<String>,
     collection_id: Option<String>,
     revision: Option<String>,
+    sort: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
 }
@@ -20,6 +22,20 @@ async fn search(
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
     let input = parsed_query(input)?;
+    let sort = match input.sort.as_deref() {
+        None => None,
+        Some("title" | "title-") if input.expression.is_some() => Some(Sort {
+            key: SortKey::Title,
+            descending: input.sort.as_deref() == Some("title-"),
+        }),
+        Some("annotation_created" | "annotation_created-") if input.expression.is_some() => {
+            Some(Sort {
+                key: SortKey::AnnotationCreated,
+                descending: input.sort.as_deref() == Some("annotation_created-"),
+            })
+        }
+        Some(_) => return Err(invalid_query("Invalid private track sort.")),
+    };
     let parsed = match (&input.expression, &input.collection_id, &input.revision) {
         (Some(expression), None, None) if expression.len() <= 8192 => {
             Some(aede_core::query::parse(expression).map_err(|e| invalid_query(e.to_string()))?)
@@ -70,7 +86,10 @@ async fn search(
                     .map_err(|e| invalid_query(e.to_string()))?
             }
         };
-        let rows = aede_core::query::run(&parsed, &context);
+        let mut rows = aede_core::query::run(&parsed, &context);
+        if let Some(sort) = sort {
+            aede_core::query::sort(&mut rows, sort, &context);
+        }
         owner.admit(
             &state,
             Json(crate::presentation::track_pages::render_rows(

@@ -191,7 +191,7 @@ fn selection(
     Ok(query)
 }
 
-fn entity_name(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<&str> {
+pub(super) fn entity_name(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<&str> {
     match kind {
         EntityKind::Artist => catalog.artist(id).map(|row| row.name.as_str()),
         EntityKind::Release => catalog.release(id).map(|row| row.title.as_str()),

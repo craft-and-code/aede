@@ -187,6 +187,8 @@ The `aede-moods` crate matches explicit tag/genre evidence. A track inherits its
 
 `GET /api/me/v1/search` accepts `expression` (at most 8192 bytes), `offset` and `limit` (1–200). It evaluates the same grammar as saved collections against the current authenticated owner's annotations, under the catalog/user lock, and returns the standard lightweight track page. Auditors can read it; no other owner selector is admitted. Status advertises `advanced_search`. Technical clauses add `bitdepth` and `channels`; absent declared values remain unknown. `ref:=track:…` identifies a stable track and can retain a selected queue's membership in a collection. Query collection results remain dynamic and do not retain playlist order or repeated occurrences.
 
+`personal_selection_sort_v1` adds optional `sort=title`, `title-`, `annotation_created` and `annotation_created-` to expression searches. Sorting applies to the complete matched tracks before pagination. Dates refer to the authenticated owner's first retained track annotation. Missing dates stay last and ties retain catalogue order. A sort parameter is unavailable for a saved collection identity. Resolved annotation responses also carry the catalogue's `catalogue_title` for ordering tagged targets without opening each entity.
+
 `POST /api/me/v1/m3u` additionally accepts `{name,tracks:["track:…",…]}` instead of `release`. Exactly one selector is required. The nonempty ordered list is bounded at 4096 occurrences and by the existing 16 KiB body limit. Repeated tracks remain repeated; unknown tracks and mixed selectors are refused. Folder-sidecar publication still requires a release and administrator authorization. Status advertises `queue_m3u`.
 
 ## Global search

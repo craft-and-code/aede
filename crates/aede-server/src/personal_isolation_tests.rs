@@ -46,7 +46,9 @@ fn a_prepared_private_projection_is_not_admitted_after_its_session_signs_out() {
     owner.recheck(&fixture.0).unwrap();
     let prepared = Json(AnnotationResponse {
         reference: reference.to_token(),
-        annotation: data.find(&owner.id, &reference).map(annotation_view),
+        annotation: data
+            .find(&owner.id, &reference)
+            .map(|row| annotation_view(row, Some(&catalog.tracks[0].title))),
     });
     auth::end_session(&fixture.0, &principal).unwrap();
     assert_eq!(

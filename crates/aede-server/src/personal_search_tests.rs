@@ -4,6 +4,78 @@ use crate::test_support::{start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn private_track_sort_applies_before_paging_and_preserves_annotation_dates() {
+    use aede_core::model::{AudioFile, Recording, Track};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let mut catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    catalog.tracks[0].title = "Étoile".into();
+    catalog.recordings[0].title = "Étoile".into();
+    for (id, title) in [(1, "Aurore"), (2, "Zénith")] {
+        catalog.files.push(AudioFile {
+            id,
+            path: format!("/music/album/{id}.flac"),
+            ..Default::default()
+        });
+        catalog.tracks.push(Track {
+            id,
+            file_id: id,
+            recording_id: id,
+            title: title.into(),
+            ..Default::default()
+        });
+        catalog.recordings.push(Recording {
+            id,
+            title: title.into(),
+            track_ids: vec![id],
+            ..Default::default()
+        });
+    }
+    store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+    let owner = fixture.accounts().find("alice").unwrap().id.clone();
+    let mut data = UserData::default();
+    for (id, date) in [(0, 10), (1, 30), (2, 20)] {
+        let reference = EntityRef::of(&catalog, EntityKind::Track, id).unwrap();
+        data.entry(&owner, &reference, date).loved = true;
+    }
+    user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
+
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    for (sort, titles) in [
+        ("title", ["Aurore", "Étoile", "Zénith"]),
+        ("title-", ["Zénith", "Étoile", "Aurore"]),
+        ("annotation_created", ["Étoile", "Zénith", "Aurore"]),
+        ("annotation_created-", ["Aurore", "Zénith", "Étoile"]),
+    ] {
+        for (offset, title) in titles.into_iter().enumerate() {
+            let route = format!(
+                "/api/me/v1/search?expression=track.loved:true&sort={sort}&limit=1&offset={offset}"
+            );
+            let (status, page, _) = http(address, "GET", &route, Some(&alice), "");
+            assert_eq!(status, 200, "{page}");
+            assert_eq!(page["total"], 3);
+            assert_eq!(page["items"][0]["title"], title);
+        }
+    }
+    let (_, annotations, _) = http(address, "GET", "/api/me/v1/annotations", Some(&alice), "");
+    assert!(
+        annotations["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| { item["catalogue_title"] == "Étoile" && item["created_at"] == 10 })
+    );
+    let bob = login(address, "bob");
+    let route = "/api/me/v1/search?expression=track.loved:true&sort=annotation_created";
+    assert_eq!(http(address, "GET", route, Some(&bob), "").1["total"], 0);
+    let invalid = "/api/me/v1/search?expression=*&sort=year";
+    assert_eq!(http(address, "GET", invalid, Some(&alice), "").0, 400);
+    server.abort();
+}
+
+#[test]
 fn excluded_track_search_is_private_paged_and_reversible() {
     let runtime = test_runtime();
     let fixture = Fixture::new();
