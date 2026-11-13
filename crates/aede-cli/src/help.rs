@@ -105,6 +105,10 @@ pub(crate) fn command_page(command: &str) -> CommandPage {
             usage: "aede restore <file>",
             summary: "Restore a previously saved Aède backup.",
         },
+        "migrate-sqlite" => CommandPage {
+            usage: "aede migrate-sqlite",
+            summary: "Select embedded SQLite for this library and retain the original JSON catalog.",
+        },
         "import" => CommandPage {
             usage: "aede import <report…>",
             summary: "Import acoustic analyses from FlacCompagnon. --forget asks before deleting retained measurements; scripts require --forget --yes.",
@@ -537,6 +541,7 @@ pub fn print_index() {
                        only what is waiting, and keeps what did attach
                        Forget asks for confirmation; scripts use --forget --yes
   reset                Remove the catalog, after confirmation (--yes skips it)
+  migrate-sqlite       Select embedded SQLite and retain the original JSON catalog
   backup <file>        Everything Aède knows in one document: the catalog,
                        what you said and what sources said. The catalog can
                        be rebuilt by a scan; your notes, ratings and play

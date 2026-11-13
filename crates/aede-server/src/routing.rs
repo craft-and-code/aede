@@ -118,6 +118,11 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                 if let Err(error) = crate::parental::route_allowed(&scoped, request.uri().path()) {
                     return error.into_response();
                 }
+                if requires_graph(request.uri().path())
+                    && let Err(error) = runtime::ensure_graph(&scoped).await
+                {
+                    return error.into_response();
+                }
                 let response = match template.with_state(scoped.clone()).oneshot(request).await {
                     Ok(response) => response,
                     Err(never) => match never {},
@@ -155,4 +160,24 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
         Some(log) => routes.layer(middleware::from_fn_with_state(log, access_log::record)),
         None => routes,
     }
+}
+
+fn requires_graph(path: &str) -> bool {
+    !path.starts_with("/api/auth/")
+        && !matches!(
+            path,
+            "/" | "/api/v1/status"
+                | "/api/v1/library"
+                | "/api/v1/events"
+                | "/api/v1/activity"
+                | "/api/v1/presentation/artists"
+                | "/api/v1/presentation/facets"
+                | "/api/v1/presentation/albums"
+                | "/api/v1/presentation/tracks"
+                | "/api/v1/labels"
+                | "/api/v1/label"
+                | "/api/v1/artwork"
+                | "/api/me/v1/parental"
+                | "/api/me/v1/preferences"
+        )
 }

@@ -836,6 +836,8 @@ fn history_page(
             offset,
             limit,
             scanned_at: catalog.scanned_at,
+            catalog_revision: None,
+            catalogue_on_demand: None,
         },
     }
 }
@@ -1262,6 +1264,8 @@ async fn collections(
                     offset,
                     limit,
                     scanned_at: catalog.scanned_at,
+                    catalog_revision: None,
+                    catalogue_on_demand: None,
                 },
             }),
         )

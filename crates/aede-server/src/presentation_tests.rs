@@ -186,7 +186,7 @@ async fn personal_catalogue_pages_resolve_requested_references_without_listing_t
         )
     };
     let query = |refs: Value| {
-        Ok(Query(ReferencePaging {
+        Ok(Query(CataloguePaging {
             refs: Some(refs.to_string()),
             limit: Some(1),
             ..Default::default()
@@ -589,7 +589,10 @@ fn album_projection_distinguishes_composers_from_performers_and_deduplicates_cre
     let mut composer = credit;
     composer.role = "composer".into();
     c.credits.extend([composer.clone(), composer]);
-    let expected = json!([{"reference":reference_of(&c, EntityKind::Artist, 0).unwrap()}]);
+    let expected = json!([{
+        "reference": reference_of(&c, EntityKind::Artist, 0).unwrap(),
+        "name": c.artists[0].name,
+    }]);
     assert!(
         album_row(&c, &c.releases[0], &c.composers_by_release()).unwrap()["search_fields"]
             .as_array()
@@ -748,7 +751,7 @@ async fn album_pages_expose_owned_local_publication_types_without_fetching_metad
     state.catalog.write().await.as_mut().unwrap().files[0]
         .tags
         .insert("releasetype".into(), vec!["EP".into()]);
-    let page = albums(State(state), Ok(Query(ReferencePaging::default())))
+    let page = albums(State(state), Ok(Query(CataloguePaging::default())))
         .await
         .unwrap()
         .0;
@@ -865,4 +868,191 @@ fn artist_activity_keeps_explicit_false_unknown_and_trusted_identity_distinct() 
         .unwrap()["activity"]
             .is_null()
     );
+}
+
+#[tokio::test]
+async fn running_server_switches_to_sqlite_and_waits_for_a_matching_catalog_revision() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::start_server;
+
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let old_path = store::catalog_path(&state.data_dir);
+    let folder = state.data_dir.join("Édition | Archive");
+    std::fs::create_dir(&folder).unwrap();
+    let cover = folder.join("cover.jpg");
+    std::fs::write(&cover, b"cover fixture").unwrap();
+    {
+        let mut guard = state.catalog.write().await;
+        let catalog = guard.as_mut().unwrap();
+        catalog.releases[0].folder = folder.to_string_lossy().into_owned();
+        catalog.releases[0].cover_path = Some(cover.to_string_lossy().into_owned());
+        catalog
+            .file_added_at
+            .insert(catalog.files[0].path.clone(), 55);
+        store::save_catalog_only(catalog, &old_path).unwrap();
+    }
+    let mut known = crate::runtime::storage_stamp(&old_path);
+    let mut failure = None;
+    let (address, server) = start_server(state.clone()).await;
+    let token = tokio::task::spawn_blocking(move || login(address, "alice"))
+        .await
+        .unwrap();
+    let read = async |path: String| {
+        let token = token.clone();
+        tokio::task::spawn_blocking(move || http(address, "GET", &path, Some(&token), ""))
+            .await
+            .unwrap()
+    };
+    const TRACKS: &str = "/api/v1/presentation/tracks?limit=1";
+    let (status, legacy, _) = read(TRACKS.into()).await;
+    assert_eq!(status, 200);
+    assert!(legacy.get("tracks_on_demand").is_none());
+    let routes = [
+        "/api/v1/presentation/artists?limit=1",
+        "/api/v1/presentation/albums?limit=1",
+        "/api/v1/labels?limit=1",
+    ];
+    let mut baselines = Vec::new();
+    for route in routes {
+        let (status, page, _) = read(route.into()).await;
+        assert_eq!(status, 200, "{page}");
+        baselines.push(page);
+    }
+
+    {
+        let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+    }
+    crate::runtime::refresh_catalog(&old_path, state, &mut known, &mut failure).await;
+    let (status, indexed, _) = read(TRACKS.into()).await;
+    assert_eq!(status, 200, "{indexed}");
+    assert_eq!(indexed["tracks_on_demand"], true);
+    assert_eq!(indexed["items"], legacy["items"]);
+    assert_eq!(indexed["total"], legacy["total"]);
+    for (low, high, expected) in [(50, 60, 1), (56, 60, 0), (40, 54, 0)] {
+        let (status, page, _) = read(format!(
+            "/api/v1/presentation/albums?added_min={low}&added_max={high}&limit=1"
+        ))
+        .await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["total"], expected);
+        assert_eq!(page["items"].as_array().unwrap().len(), expected);
+    }
+    for (route, baseline) in routes.into_iter().zip(&baselines) {
+        let (status, mut page, _) = read(route.into()).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(
+            page.as_object_mut().unwrap().remove("catalog_revision"),
+            Some(indexed["tracks_revision"].clone())
+        );
+        if route.contains("presentation/artists") {
+            let demand = page
+                .as_object_mut()
+                .unwrap()
+                .remove("catalogue_on_demand")
+                .unwrap();
+            assert_eq!(demand["revision"], indexed["tracks_revision"]);
+            assert_eq!(demand["artists"], baseline["total"]);
+            assert_eq!(demand["tracks"], indexed["total"]);
+            assert_eq!(demand["labels"], 1);
+        }
+        assert_eq!(&page, baseline, "{route}");
+        if let Some(reference) = baseline["items"][0]["reference"].as_str() {
+            if route.contains("presentation") {
+                let encoded = crate::test_support::encoded(reference);
+                let (status, single, _) = read(format!("{route}&ref={encoded}")).await;
+                assert_eq!(status, 200, "{single}");
+                assert_eq!(single["items"], baseline["items"]);
+            } else {
+                let encoded = crate::test_support::encoded(reference);
+                let (status, label, _) =
+                    read(format!("/api/v1/label?metadata_only=true&ref={encoded}")).await;
+                assert_eq!(status, 200, "{label}");
+                assert_eq!(label["releases"], json!([]));
+                let (status, albums, _) =
+                    read(format!("/api/v1/presentation/albums?label={encoded}")).await;
+                assert_eq!(status, 200, "{albums}");
+                assert_eq!(albums["total"], baseline["items"][0]["release_count"]);
+            }
+        }
+    }
+    for (path, expected) in [
+        ("facets?kind=genres", json!([{"key":"Rock"}])),
+        ("facets?kind=countries", json!([{"key":null,"count":1}])),
+    ] {
+        let (status, page, _) = read(format!("/api/v1/presentation/{path}&limit=1")).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["catalog_revision"], indexed["tracks_revision"]);
+        assert_eq!(page["items"], expected);
+    }
+    for (path, total) in [
+        ("artists?view=genres&genres=%5B%22Rock%22%5D", 1),
+        ("artists?view=genres&genres=%5B%22Jazz%22%5D", 0),
+        ("artists?view=countries&countries=%5Bnull%5D", 1),
+        ("albums?view=composers", 0),
+    ] {
+        let (status, page, _) = read(format!("/api/v1/presentation/{path}&limit=1")).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["catalog_revision"], indexed["tracks_revision"]);
+        assert_eq!(page["total"], total);
+        if path.starts_with("artists?") && total == 1 {
+            assert!(
+                page["items"][0]["cover_release"]
+                    .as_str()
+                    .is_some_and(|r| r.starts_with("release:"))
+            );
+        }
+    }
+    for (route, baseline) in routes[..2].iter().zip(&baselines) {
+        let reference = baseline["items"][0]["reference"].as_str().unwrap();
+        let (prefix, _) = reference.split_once(':').unwrap();
+        let selection = json!([reference, format!("{prefix}:missing"), reference]);
+        let encoded = crate::test_support::encoded(&selection.to_string());
+        let (status, page, _) = read(format!("{route}&refs={encoded}")).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["items"], baseline["items"]);
+        if prefix == "release" {
+            assert_eq!(
+                page["items"][0]["search_fields"][0],
+                baselines[0]["items"][0]["name"]
+            );
+        }
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["catalog_revision"], indexed["tracks_revision"]);
+        let (status, empty, _) = read(format!("{route}&refs={encoded}&offset=1")).await;
+        assert_eq!(status, 200, "{empty}");
+        assert_eq!(empty["items"], json!([]));
+        assert_eq!(empty["total"], 1);
+        assert_eq!(
+            read(format!("{route}&refs={encoded}&sort=name")).await.0,
+            400
+        );
+        assert_eq!(
+            read(format!("{route}&refs=%5B%22track%3Ax%22%5D")).await.0,
+            400
+        );
+    }
+    assert!(state.catalog.read().await.is_none());
+    assert_eq!(read("/api/v1/tracks?limit=1".into()).await.0, 200);
+    assert!(state.catalog.read().await.is_some());
+
+    let path = store::catalog_path(&state.data_dir);
+    {
+        let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+        let mut graph = store::load(&path).unwrap().unwrap();
+        graph.tracks[0].title = "Updated title in the same scan second".into();
+        store::save_catalog_only(&graph, &path).unwrap();
+    }
+    assert_eq!(read(TRACKS.into()).await.0, 503);
+    crate::runtime::refresh_catalog(&old_path, state, &mut known, &mut failure).await;
+    let (status, updated, _) = read(TRACKS.into()).await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["scanned_at"], indexed["scanned_at"]);
+    assert_ne!(updated["tracks_revision"], indexed["tracks_revision"]);
+    assert_eq!(
+        updated["items"][0]["title"],
+        "Updated title in the same scan second"
+    );
+    server.abort();
 }

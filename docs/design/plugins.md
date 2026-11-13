@@ -26,6 +26,6 @@ So the order is already right: the layer first, sources plugged into it afterwar
 
 ## Optional SQLite is a build, not a plugin
 
-Should a SQLite backend ever be wanted — [Architecture](architecture.md#when-this-becomes-a-database) says when it would be, and that the answer may well be never — the way to make it optional is a **Cargo feature**: one storage trait, two implementations, chosen at compile time, and a second binary on the releases page for those who want it. Ordinary, boring, and it works.
+The catalogue selects its storage format per data directory. Aède embeds SQLite through Cargo and uses the same executable for SQLite and legacy JSON libraries. See [Architecture](architecture.md#catalog-storage-measurements).
 
 **Docker does not make it optional either**, and it is worth separating the two ideas because they arrive together in conversation. An image contains a binary that was already built one way or the other; the container changes how it is installed, not what is inside it. What Docker _is_ genuinely right for is M2: a server on a NAS is how people actually install this kind of software, and that is a deployment target to plan for on its own merits.

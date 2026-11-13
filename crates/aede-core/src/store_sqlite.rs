@@ -1,0 +1,372 @@
+//! Embedded SQLite catalog and indexed track navigation.
+use std::io;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+
+use super::{CATALOG_FILE, Catalog, EntityKind, Id, Json, StoreError, json};
+use crate::model::Track;
+use crate::text;
+
+#[path = "store_sqlite_browse.rs"]
+pub mod browse;
+
+/// Filename of the selected SQLite catalog in Aède's data directory.
+pub const FILE: &str = "catalog.sqlite3";
+const APPLICATION_ID: u32 = 0x4145_4445;
+const SCHEMA_VERSION: u32 = 1;
+const SCHEMA: &str = "
+    CREATE TABLE catalog_header (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        payload TEXT NOT NULL, revision INTEGER NOT NULL,
+        scanned_at INTEGER NOT NULL, track_count INTEGER NOT NULL
+    );
+    CREATE TABLE catalog_row (
+        kind TEXT NOT NULL, ordinal INTEGER NOT NULL, payload TEXT NOT NULL,
+        PRIMARY KEY (kind, ordinal)
+    ) WITHOUT ROWID;
+    CREATE TABLE track_text (id INTEGER PRIMARY KEY, searchable TEXT NOT NULL);
+    CREATE VIRTUAL TABLE track_search USING fts5(
+        searchable, content='track_text', content_rowid='id', tokenize='trigram'
+    );
+";
+
+/// Whether this path selects the SQLite catalog format by its filename.
+pub fn is_catalog(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == FILE)
+}
+
+fn exists(path: &Path) -> Result<bool, StoreError> {
+    match path.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(true),
+        Ok(_) => Err(StoreError::Invalid("catalog must be a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn connection(path: &Path, mode: OpenFlags) -> Result<Connection, StoreError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()?;
+    let name = path
+        .file_name()
+        .ok_or(StoreError::Invalid("missing catalog filename"))?;
+    let connection =
+        Connection::open_with_flags(parent.join(name), mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    let application: u32 = connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    let version: u32 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if application != APPLICATION_ID || version != SCHEMA_VERSION {
+        return Err(StoreError::Invalid("unrecognized SQLite catalog schema"));
+    }
+    Ok(connection)
+}
+
+fn read_connection(path: &Path) -> Result<Connection, StoreError> {
+    connection(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
+/// Select SQLite for this data directory while retaining the original JSON file.
+/// The caller holds the existing data-directory writer lock.
+pub fn migrate(data_dir: &Path) -> Result<bool, StoreError> {
+    let database = data_dir.join(FILE);
+    if exists(&database)? {
+        browse::Reader::open(&database)?;
+        browse::prepare(&database)?;
+        return Ok(false);
+    }
+    let legacy = data_dir.join(CATALOG_FILE);
+    let catalog = if exists(&legacy)? {
+        super::load(&legacy)?
+    } else {
+        None
+    };
+    if let Some(catalog) = &catalog {
+        super::preserve_conclusions(catalog, &database)?;
+    }
+    save(&database, catalog.as_ref(), false)?;
+    Ok(true)
+}
+
+/// Clear the SQLite catalog while retaining the selected storage format.
+pub fn reset(path: &Path) -> Result<(), StoreError> {
+    save(path, None, true)
+}
+
+pub(super) fn save(
+    path: &Path,
+    catalog: Option<&Catalog>,
+    replace: bool,
+) -> Result<(), StoreError> {
+    let previous: i64 = if replace && exists(path)? {
+        read_connection(path)?.query_row(
+            "SELECT coalesce(max(revision),0) FROM catalog_header",
+            [],
+            |row| row.get(0),
+        )?
+    } else {
+        0
+    };
+    let revision = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|age| i64::try_from(age.as_nanos()).ok())
+        .unwrap_or(0)
+        .max(
+            previous
+                .checked_add(1)
+                .ok_or(StoreError::Invalid("catalog revision overflow"))?,
+        );
+    let output = crate::copy::TemporaryOutput::new(path).map_err(io::Error::other)?;
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        file.mode(0o600);
+    }
+    drop(file.open(output.path())?);
+    {
+        let mut connection = Connection::open(output.path())?;
+        let transaction = connection.transaction()?;
+        transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.execute_batch(SCHEMA)?;
+        if let Some(catalog) = catalog {
+            write_catalog(&transaction, catalog, revision)?;
+        }
+        browse::write_indexes(&transaction)?;
+        transaction.commit()?;
+        connection.close().map_err(|(_, error)| error)?;
+    }
+    if replace {
+        output.publish()
+    } else {
+        output.publish_new()
+    }
+    .map_err(io::Error::other)?;
+    Ok(())
+}
+
+fn write_catalog(
+    connection: &Connection,
+    catalog: &Catalog,
+    revision: i64,
+) -> Result<(), StoreError> {
+    let scanned_at = i64::try_from(catalog.scanned_at)
+        .map_err(|_| StoreError::Invalid("catalog date exceeds SQLite range"))?;
+    let count = sql_count(catalog.tracks.len())?;
+    connection.execute(
+        "INSERT INTO catalog_header VALUES(1,?,?,?,?)",
+        params![
+            super::catalog_header(catalog).to_string_compact(),
+            revision,
+            scanned_at,
+            count
+        ],
+    )?;
+    let mut insert = connection.prepare("INSERT INTO catalog_row VALUES(?,?,?)")?;
+    super::visit_tables(catalog, |kind, rows| {
+        for (ordinal, row) in rows.enumerate() {
+            insert.execute(params![kind, sql_count(ordinal)?, row.to_string_compact()])?;
+        }
+        Ok::<_, StoreError>(())
+    })?;
+
+    let mut credits = vec![Vec::new(); catalog.tracks.len()];
+    for credit in &catalog.credits {
+        if credit.entity_kind == EntityKind::Track
+            && let Some(fields) = credits.get_mut(credit.entity_id as usize)
+        {
+            fields.push(credit.role.as_str());
+            if let Some(artist) = catalog.artist(credit.artist_id) {
+                fields.push(artist.name.as_str());
+            }
+        }
+    }
+    let mut insert = connection.prepare("INSERT INTO track_text VALUES(?,?)")?;
+    for (ordinal, track) in catalog.tracks.iter().enumerate() {
+        if track.id as usize != ordinal {
+            return Err(StoreError::Invalid("track identifiers are not contiguous"));
+        }
+        let mut searchable = String::new();
+        for field in track_search_fields(catalog, track).chain(credits[ordinal].iter().copied()) {
+            searchable.push_str(&text::normalize(field));
+            // Search must not join text across two separate fields.
+            searchable.push('\u{1f}');
+        }
+        insert.execute(params![track.id, searchable])?;
+    }
+    connection.execute(
+        "INSERT INTO track_search(track_search) VALUES ('rebuild')",
+        [],
+    )?;
+    Ok(())
+}
+
+fn sql_count(count: usize) -> Result<i64, StoreError> {
+    i64::try_from(count).map_err(|_| StoreError::Invalid("catalog row count exceeds SQLite range"))
+}
+
+pub(super) fn load(path: &Path) -> Result<Option<Catalog>, StoreError> {
+    if !exists(path)? {
+        return Ok(None);
+    }
+    let connection = read_connection(path)?;
+    let Some((payload, count)) = catalog_header(&connection)? else {
+        return Ok(None);
+    };
+    let Json::Obj(mut catalog) = json::parse(&payload).map_err(StoreError::Parse)? else {
+        return Err(StoreError::Invalid("invalid SQLite catalog header"));
+    };
+    let mut statement =
+        connection.prepare("SELECT kind,ordinal,payload FROM catalog_row ORDER BY kind,ordinal")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let ordinal: i64 = row.get(1)?;
+        let payload: String = row.get(2)?;
+        let Json::Arr(table) = catalog.entry(kind).or_insert_with(|| Json::Arr(Vec::new())) else {
+            return Err(StoreError::Invalid("catalog row collides with header"));
+        };
+        if sql_count(table.len())? != ordinal {
+            return Err(StoreError::Invalid(
+                "SQLite catalog rows are not contiguous",
+            ));
+        }
+        table.push(json::parse(&payload).map_err(StoreError::Parse)?);
+    }
+    let catalog = super::from_json(&Json::Obj(catalog))?;
+    if sql_count(catalog.tracks.len())? != count {
+        return Err(StoreError::Invalid(
+            "SQLite track count differs from catalog",
+        ));
+    }
+    Ok(Some(catalog))
+}
+
+fn catalog_header(connection: &Connection) -> Result<Option<(String, i64)>, StoreError> {
+    let header = connection
+        .query_row(
+            "SELECT payload, track_count FROM catalog_header WHERE singleton=1",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()?;
+    if header.is_none() {
+        let has_rows: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM catalog_row) OR EXISTS(SELECT 1 FROM track_text)",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_rows {
+            return Err(StoreError::Invalid("SQLite catalog has rows but no header"));
+        }
+    }
+    Ok(header)
+}
+
+/// Text fields shared by the JSON search and the SQLite index.
+pub fn track_search_fields<'a>(
+    catalog: &'a Catalog,
+    track: &'a Track,
+) -> impl Iterator<Item = &'a str> {
+    let release = track.release_id.and_then(|id| catalog.release(id));
+    std::iter::once(track.title.as_str())
+        .chain(catalog.file(track.file_id).into_iter().flat_map(|file| {
+            file.tags.iter().flat_map(|(key, values)| {
+                std::iter::once(key.as_str()).chain(values.iter().map(String::as_str))
+            })
+        }))
+        .chain(release.map(|release| release.title.as_str()))
+        .chain(
+            release
+                .and_then(|release| release.album_artist_id)
+                .and_then(|id| catalog.artist(id))
+                .map(|artist| artist.name.as_str()),
+        )
+}
+
+/// Ordered identities from an indexed track page and the revision that supplied them.
+pub struct TrackWindow {
+    /// Track positions in catalogue order.
+    pub ids: Vec<Id>,
+    /// Total matching tracks before pagination.
+    pub total: usize,
+    /// Scan timestamp associated with these tracks.
+    pub scanned_at: u64,
+    /// Monotonic publication identifier for the current database.
+    pub revision: i64,
+}
+
+/// Read a bounded window, using an indexed seek for the unfiltered list.
+pub fn track_window(
+    path: &Path,
+    offset: usize,
+    limit: usize,
+    query: &str,
+) -> Result<TrackWindow, StoreError> {
+    track_window_on(&read_connection(path)?, offset, limit, query)
+}
+
+fn track_window_on(
+    connection: &Connection,
+    offset: usize,
+    limit: usize,
+    query: &str,
+) -> Result<TrackWindow, StoreError> {
+    if !(1..=200).contains(&limit) || query.len() > 1024 {
+        return Err(StoreError::Invalid("invalid SQLite track window"));
+    }
+    let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+    let limit =
+        i64::try_from(limit).map_err(|_| StoreError::Invalid("invalid track page limit"))?;
+    let (scanned_at, revision, mut total): (i64, i64, i64) = connection.query_row(
+        "SELECT scanned_at,revision,track_count FROM catalog_header WHERE singleton=1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let query = text::normalize(query);
+    let mut ids = Vec::new();
+    if query.is_empty() {
+        let mut page =
+            connection.prepare("SELECT id FROM track_text WHERE id>=? ORDER BY id LIMIT ?")?;
+        for row in page.query_map(params![offset, limit], |row| row.get(0))? {
+            ids.push(row?);
+        }
+    } else {
+        let phrase = format!("\"{}\"", query.replace('"', "\"\""));
+        let from = if query.chars().count() >= 3 {
+            "track_search JOIN track_text ON track_text.id=track_search.rowid
+             WHERE track_search MATCH ?2 AND instr(track_text.searchable,?1)>0"
+        } else {
+            "track_text WHERE instr(searchable,?1)>0 AND ?2 IS NOT NULL"
+        };
+        total = connection.query_row(
+            &format!("SELECT count(*) FROM {from}"),
+            params![query, phrase],
+            |row| row.get(0),
+        )?;
+        let mut page = connection.prepare(&format!(
+            "SELECT track_text.id FROM {from} ORDER BY track_text.id LIMIT ?3 OFFSET ?4"
+        ))?;
+        for row in page.query_map(params![query, phrase, limit, offset], |row| row.get(0))? {
+            ids.push(row?);
+        }
+    }
+    Ok(TrackWindow {
+        ids,
+        total: usize::try_from(total)
+            .map_err(|_| StoreError::Invalid("invalid SQLite track count"))?,
+        scanned_at: u64::try_from(scanned_at)
+            .map_err(|_| StoreError::Invalid("invalid SQLite scan date"))?,
+        revision,
+    })
+}
+
+#[cfg(test)]
+#[path = "store_sqlite_tests.rs"]
+mod tests;

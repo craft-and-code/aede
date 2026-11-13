@@ -122,7 +122,7 @@ The catalog uses an in-memory JSON document model for queries. The following syn
 | **50,000**  | 62.5 MB             | 3.88 s    | 2.17 s    | 897 MB              |
 | **200,000** | 252.0 MB            | 16.37 s   | 13.42 s   | 3,586 MB            |
 
-Those historical measurements show that libraries up to 50,000 tracks loaded in approximately two seconds with under 1 GB RAM usage. For archives exceeding 100,000 tracks, RAM usage increases proportionally. Advanced architectural options for massive collections are detailed in [Architecture](design/architecture.md#when-this-becomes-a-database).
+Those historical measurements show that libraries up to 50,000 tracks loaded in approximately two seconds with under 1 GB RAM usage. For archives exceeding 100,000 tracks, RAM usage increases proportionally. Advanced architectural options for massive collections are detailed in [Architecture](design/architecture.md#catalog-storage-measurements).
 
 ## Safeguarding Your Data: Backups & Disaster Recovery
 

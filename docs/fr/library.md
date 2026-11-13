@@ -140,7 +140,7 @@ Les requêtes utilisent un document JSON en mémoire. Ces mesures sur bibliothè
 | **50 000** | 62.5 MB | 3.88 s | 2.17 s | 897 MB |
 | **200 000** | 252.0 MB | 16.37 s | 13.42 s | 3,586 MB |
 
-Ces résultats historiques montraient un chargement d’environ deux secondes jusqu’à 50 000 pistes, avec moins de 1 Go de RAM. Au-delà de 100 000, la mémoire augmente proportionnellement. Les évolutions envisagées pour de grandes collections figurent dans [Architecture](../design/architecture.md#when-this-becomes-a-database).
+Ces résultats historiques montraient un chargement d’environ deux secondes jusqu’à 50 000 pistes, avec moins de 1 Go de RAM. Au-delà de 100 000, la mémoire augmente proportionnellement. Les évolutions envisagées pour de grandes collections figurent dans [Architecture](../design/architecture.md#catalog-storage-measurements).
 
 <div id="safeguarding-your-data-backups--disaster-recovery" data-legacy-anchor></div>
 

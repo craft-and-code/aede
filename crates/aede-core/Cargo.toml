@@ -34,6 +34,7 @@ zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] 
 aede-accounts = { path = "../aede-accounts" }
 serde_json = { workspace = true }
 serde = { workspace = true }
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "functions"] }
 jiff = { workspace = true }
 # Approved read-only optical filesystem readers; no image-writing features.
 hadris-iso = { version = "=2.5.0", default-features = false, features = ["std", "read", "sync"] }

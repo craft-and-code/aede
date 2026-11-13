@@ -9,20 +9,18 @@
 use aede_core::text;
 use aede_core::{conclusions, store};
 
-use super::{Res, data_dir, load};
+use super::{Res, data_dir};
 use crate::args::Args;
 use crate::ui::{self, Align, Table};
 
 pub fn reset(args: &Args) -> Res {
     let dir = data_dir(args);
     let catalog_file = store::catalog_path(&dir);
-    if !catalog_file.exists() {
+    let Some(catalog) = store::load(&catalog_file)? else {
         println!("{}", ui::section("Reset"));
         println!("  {}", ui::dim("there is no catalog to remove"));
         return Ok(());
-    }
-
-    let catalog = load(args)?;
+    };
     let size = std::fs::metadata(&catalog_file)
         .map(|m| m.len())
         .unwrap_or(0);
@@ -104,7 +102,11 @@ pub fn reset(args: &Args) -> Res {
     // The folders are printed after the deletion, not before: at that point
     // they are the only way back, and they have to be readable on screen.
     let roots = &catalog.roots;
-    std::fs::remove_file(&catalog_file)?;
+    if store::sqlite::is_catalog(&catalog_file) {
+        store::sqlite::reset(&catalog_file)?;
+    } else {
+        std::fs::remove_file(&catalog_file)?;
+    }
     println!("{} catalog removed", ui::green("→"));
     if !roots.is_empty() {
         let quoted: Vec<String> = roots

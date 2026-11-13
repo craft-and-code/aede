@@ -148,6 +148,10 @@ pub(super) struct Page<T> {
     pub(super) offset: usize,
     pub(super) limit: usize,
     pub(super) scanned_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) catalog_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) catalogue_on_demand: Option<serde_json::Value>,
 }
 
 impl<T> Page<T> {
@@ -164,7 +168,14 @@ impl<T> Page<T> {
             offset,
             limit,
             scanned_at,
+            catalog_revision: None,
+            catalogue_on_demand: None,
         }
+    }
+
+    pub(super) fn with_revision(mut self, revision: i64) -> Self {
+        self.catalog_revision = Some(revision.to_string());
+        self
     }
 }
 

@@ -27,6 +27,7 @@ struct SelectionQuery {
     #[serde(rename = "ref")]
     reference: Option<String>,
     name: Option<String>,
+    metadata_only: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -465,6 +466,10 @@ async fn detail(
     headers: HeaderMap,
 ) -> Result<Json<NavigationDetail>, ApiError> {
     let query = selection(query)?;
+    if query.metadata_only.is_some() && kind != EntityKind::Label {
+        return Err(invalid_query("metadata_only applies only to labels"));
+    }
+
     let mut preparation = headers.get_all("x-aede-playback-preparation").iter();
     let prepare = match preparation.next() {
         None => false,
@@ -483,8 +488,24 @@ async fn detail(
         }
     };
     let operation = move |state: &ApiState| {
+        let projected = if kind == EntityKind::Label {
+            runtime::sqlite_page(state, |reader| {
+                let labels = reader.labels().map_err(runtime::sqlite_read_failed)?;
+                if query.metadata_only == Some(true) {
+                    return Ok(labels);
+                }
+                let requested = resolve_selection(&labels, &query, kind)?;
+                let id = requested.resolve(&labels).ok_or_else(unavailable)?;
+                reader.label(id).map_err(runtime::sqlite_read_failed)
+            })?
+        } else {
+            None
+        };
         let guard = state.catalog.blocking_read();
-        let catalog = guard.as_ref().ok_or_else(unavailable)?;
+        let catalog = projected
+            .as_ref()
+            .or(guard.as_ref())
+            .ok_or_else(unavailable)?;
         let requested = resolve_selection(catalog, &query, kind)?;
         let sources = if matches!(
             kind,
@@ -611,6 +632,9 @@ async fn artist_from(
     query: Result<Query<SelectionQuery>, QueryRejection>,
 ) -> Result<Json<FromResponse>, ApiError> {
     let query = selection(query)?;
+    if query.metadata_only.is_some() {
+        return Err(invalid_query("metadata_only applies only to labels"));
+    }
     crate::inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
@@ -911,8 +935,31 @@ fn browse_page(
     options: &BrowseOptions,
     kind: EntityKind,
 ) -> Result<Page<BrowseItem>, ApiError> {
+    if kind == EntityKind::Label
+        && let Some(page) = runtime::sqlite_page(state, |reader| {
+            let catalog = reader.labels().map_err(runtime::sqlite_read_failed)?;
+            let counts = reader.label_counts().map_err(runtime::sqlite_read_failed)?;
+            Ok(
+                browse_catalog(state, &catalog, query, options, kind, Some(counts))?
+                    .with_revision(reader.revision),
+            )
+        })?
+    {
+        return Ok(page);
+    }
     let guard = state.catalog.blocking_read();
     let catalog = guard.as_ref().ok_or_else(unavailable)?;
+    browse_catalog(state, catalog, query, options, kind, None)
+}
+
+fn browse_catalog(
+    state: &ApiState,
+    catalog: &Catalog,
+    query: &BrowseQuery,
+    options: &BrowseOptions,
+    kind: EntityKind,
+    label_counts: Option<BTreeMap<Id, usize>>,
+) -> Result<Page<BrowseItem>, ApiError> {
     let mut rows: Vec<Id> = match kind {
         EntityKind::Genre => catalog.genres.iter().map(|row| row.id).collect(),
         EntityKind::Label => catalog.labels.iter().map(|row| row.id).collect(),
@@ -930,12 +977,15 @@ fn browse_page(
             .is_none_or(|mbid| entity_mbid(catalog, kind, id) == Some(mbid))
     });
     if options.sort == "albums" {
-        let mut counts = BTreeMap::<Id, usize>::new();
-        for release in &catalog.releases {
-            for id in release.label_ids.iter().copied().collect::<BTreeSet<_>>() {
-                *counts.entry(id).or_default() += 1;
+        let counts = label_counts.clone().unwrap_or_else(|| {
+            let mut counts = BTreeMap::<Id, usize>::new();
+            for release in &catalog.releases {
+                for id in release.label_ids.iter().copied().collect::<BTreeSet<_>>() {
+                    *counts.entry(id).or_default() += 1;
+                }
             }
-        }
+            counts
+        });
         rows.sort_by_cached_key(|&id| {
             let count = counts.get(&id).copied().unwrap_or_default();
             (
@@ -975,7 +1025,15 @@ fn browse_page(
         .take(options.limit)
         .map(|id| {
             let mut item = browse_item(catalog, kind, id)?;
-            if let BrowseItem::Label { logo, .. } = &mut item {
+            if let BrowseItem::Label {
+                logo,
+                release_count,
+                ..
+            } = &mut item
+            {
+                if let Some(counts) = &label_counts {
+                    *release_count = counts.get(&id).copied().unwrap_or_default();
+                }
                 *logo = sources
                     .as_ref()
                     .and_then(|sources| {

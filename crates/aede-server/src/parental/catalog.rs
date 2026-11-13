@@ -128,6 +128,7 @@ pub(crate) async fn scoped(
     };
     state.parental_scope = Some(scope);
     if project && supervised(&state) {
+        crate::runtime::ensure_graph(&state).await?;
         let for_work = state.clone();
         let visible = blocking(&state, move || {
             let input = for_work.catalog.blocking_read();

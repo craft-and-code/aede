@@ -267,8 +267,10 @@ fn restore(
     let scanned_at = restored.as_ref().map(|c| c.scanned_at);
     *state.catalog.blocking_write() = restored;
     state.parental.invalidate();
-    *state.loaded_stamp.blocking_write() =
-        runtime::storage_stamp(&store::catalog_path(&state.data_dir));
+    let stamp = runtime::storage_stamp(&store::catalog_path(&state.data_dir));
+    *state.sqlite_scan.blocking_write() =
+        scanned_at.filter(|_| stamp.is_some_and(|stamp| stamp.sqlite));
+    *state.loaded_stamp.blocking_write() = stamp;
     let _ = state
         .events
         .send(CatalogEvent::CatalogChanged { scanned_at });

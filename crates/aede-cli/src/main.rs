@@ -322,9 +322,8 @@ fn main() {
     }
 }
 
-/// Commands whose work may change one of the JSON stores, plus backup, which
-/// needs a coherent snapshot of all four. Other read-only commands stay usable
-/// even when a data folder is not writable.
+/// Catalogue and independent-store writers, plus backup, which needs a
+/// coherent snapshot. Other reads work in a read-only data directory.
 fn mutates_store(command: &str) -> bool {
     matches!(
         command,
@@ -335,6 +334,7 @@ fn mutates_store(command: &str) -> bool {
             | "backup"
             | "reset"
             | "restore"
+            | "migrate-sqlite"
             | "import"
             | "sources"
             | "review"
@@ -1108,6 +1108,7 @@ const COMMANDS: &[(&str, Option<&str>, Command)] = &[
     ("reset", None, commands::reset),
     ("backup", None, commands::backup),
     ("restore", None, commands::restore),
+    ("migrate-sqlite", None, commands::migrate_sqlite),
     ("import", None, commands::import),
     ("sources", None, commands::sources),
     ("review", None, commands::review),

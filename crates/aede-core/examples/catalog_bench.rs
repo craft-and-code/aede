@@ -66,7 +66,7 @@ fn synthetic_file(index: usize) -> ScannedFile {
     }
 }
 
-fn generate(count: usize, path: &Path) -> Result<(), Box<dyn Error>> {
+fn generate(count: usize, path: &Path, facets: bool) -> Result<(), Box<dyn Error>> {
     if count == 0 {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "count must be positive").into());
     }
@@ -78,7 +78,21 @@ fn generate(count: usize, path: &Path) -> Result<(), Box<dyn Error>> {
         .into());
     }
     let start = Instant::now();
-    let scanned: Vec<_> = (0..count).map(synthetic_file).collect();
+    let scanned: Vec<_> = (0..count)
+        .map(|index| {
+            let mut file = synthetic_file(index);
+            let album = index / 12;
+            if facets && album % 400 == 7 {
+                let composer = if album % 800 == 7 {
+                    "Benchmark Composer A"
+                } else {
+                    "Benchmark Composer B"
+                };
+                file.tags.insert("composer", composer);
+            }
+            file
+        })
+        .collect();
     let catalog = build(scanned, vec!["/aede-benchmark".into()], 1_700_000_000, &[]);
     if catalog.tracks.len() != count || catalog.files.len() != count {
         return Err(io::Error::other("synthetic catalog lost tracks").into());
@@ -87,6 +101,40 @@ fn generate(count: usize, path: &Path) -> Result<(), Box<dyn Error>> {
     let start = Instant::now();
     store::save_catalog_only(&catalog, path)?;
     let save_ms = start.elapsed().as_millis();
+    if facets {
+        use aede_core::sources::{self, ArtistFacts, Confidence, Facts, SourceRecord, Sources};
+        let records = catalog
+            .artists
+            .iter()
+            .filter_map(|artist| {
+                let number = artist.name.strip_prefix("Artist ")?.parse::<usize>().ok()?;
+                let code = match number % 20 {
+                    0 => "FR",
+                    1 => "GB",
+                    _ => return None,
+                };
+                Some(SourceRecord {
+                    key: artist.key.clone(),
+                    source: sources::MUSICBRAINZ.into(),
+                    source_id: artist.mbid.clone(),
+                    fetched_at: 1_700_000_000,
+                    confidence: Confidence::Identified,
+                    facts: Facts::Artist(ArtistFacts {
+                        country_code: Some(code.into()),
+                        ..Default::default()
+                    }),
+                })
+            })
+            .collect();
+        let data_dir = path.parent().unwrap_or_else(|| Path::new("."));
+        sources::save(
+            &Sources {
+                records,
+                ..Default::default()
+            },
+            &sources::sources_path(data_dir),
+        )?;
+    }
     println!("tracks={count}");
     println!("artists={}", catalog.artists.len());
     println!("releases={}", catalog.releases.len());
@@ -162,15 +210,15 @@ fn parse_queries(count: usize) -> Result<(), Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
     match args.as_slice() {
-        [_, action, raw_count, path] if action == "generate" => {
-            generate(raw_count.parse()?, Path::new(path))
+        [_, action, raw_count, path] if action == "generate" || action == "generate-facets" => {
+            generate(raw_count.parse()?, Path::new(path), action == "generate-facets")
         }
         [_, action, path] if action == "load" => load(Path::new(path)),
         [_, action, raw_count] if action == "query" => queries(raw_count.parse()?),
         [_, action, raw_count] if action == "parse" => parse_queries(raw_count.parse()?),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: catalog_bench generate <tracks> <catalog.json> | load <catalog.json> | query <tracks> | parse <terms>",
+            "usage: catalog_bench generate|generate-facets <tracks> <catalog-path> | load <catalog.json> | query <tracks> | parse <terms>",
         )
         .into()),
     }

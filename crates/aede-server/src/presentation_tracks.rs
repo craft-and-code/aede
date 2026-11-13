@@ -23,10 +23,36 @@ pub(super) async fn list(
     if query.q.as_ref().is_some_and(|q| q.len() > 1024) {
         return Err(invalid_query("track search is too long"));
     }
+    let global = query.reference.is_none() && query.artist.is_none();
+    if !global || crate::parental::supervised(&state) {
+        runtime::ensure_graph(&state).await?;
+    }
     inspection::inspect(state, move |state| {
+        if global
+            && let Some(value) = runtime::sqlite_page(state, |reader| {
+                let page = reader
+                    .tracks(
+                        &state.data_dir,
+                        offset,
+                        limit,
+                        query.q.as_deref().unwrap_or_default(),
+                    )
+                    .map_err(runtime::sqlite_read_failed)?;
+                let mut value = render_rows(&page.catalog, &page.ids, 0, limit)?;
+                value["offset"] = json!(offset);
+                value["total"] = json!(page.total);
+                value["tracks_on_demand"] = json!(true);
+                value["tracks_revision"] = json!(reader.revision.to_string());
+                value["catalog_revision"] = value["tracks_revision"].clone();
+                Ok(value)
+            })?
+        {
+            return Ok(value);
+        }
         let guard = state.catalog.blocking_read();
+        let catalog = guard.as_ref().ok_or_else(unavailable)?;
         listing(
-            guard.as_ref().ok_or_else(unavailable)?,
+            catalog,
             query.reference.as_deref(),
             offset,
             limit,
@@ -45,31 +71,7 @@ pub(super) fn page(
 ) -> Result<Value, ApiError> {
     listing(catalog, Some(token), offset, limit, None, None)
 }
-fn searchable(
-    c: &Catalog,
-    track: &aede_core::model::Track,
-    query: &str,
-    credited: &std::collections::HashSet<Id>,
-) -> bool {
-    let has = |value: &str| aede_core::text::normalize(value).contains(query);
-    has(&track.title)
-        || c.file(track.file_id).is_some_and(|f| {
-            f.tags
-                .iter()
-                .any(|(key, values)| has(key) || values.iter().any(|v| has(v)))
-        })
-        || track
-            .release_id
-            .and_then(|id| c.release(id))
-            .is_some_and(|r| {
-                has(&r.title)
-                    || r.album_artist_id
-                        .and_then(|id| c.artist(id))
-                        .is_some_and(|a| has(&a.name))
-            })
-        || credited.contains(&track.id)
-}
-pub(super) fn listing(
+pub(crate) fn listing(
     c: &Catalog,
     token: Option<&str>,
     offset: usize,
@@ -124,9 +126,11 @@ pub(super) fn listing(
         .into_iter()
         .filter(|id| {
             c.track(*id).is_some_and(|t| {
-                query
-                    .as_ref()
-                    .is_none_or(|q| searchable(c, t, q, &credited))
+                query.as_ref().is_none_or(|q| {
+                    store::sqlite::track_search_fields(c, t)
+                        .any(|field| text::normalize(field).contains(q))
+                        || credited.contains(id)
+                })
             })
         })
         .collect();
@@ -158,10 +162,12 @@ pub(crate) fn render_rows(
         let track = c.track(*id).ok_or_else(unavailable)?;
         let file = c.file_of_track(track).ok_or_else(unavailable)?;
         let release = track.release_id.and_then(|id| c.release(id));
+        let reference = release.map(|r| reference_of(c, EntityKind::Release, r.id)).transpose()?;
         let analyses: Vec<_> = c.analyses_of(&file).filter(|record| record.source == "flaccompagnon").collect();
         Ok(json!({
             "reference":reference_of(c,EntityKind::Track,*id)?, "title":track.title,
-            "release":release.map(|r| reference_of(c,EntityKind::Release,r.id)).transpose()?,
+            "release":reference,
+            "album":release.zip(reference.as_deref()).map(|(release, reference)| super::playback_album(c, release, reference)),
             "album_title":release.map(|r| r.title.as_str()),
             "disc_no":track.disc_no,"track_no":track.track_no,
             "album_position":release.and_then(|r| r.track_ids.iter().position(|id| *id == track.id)).map(|p| p+1),

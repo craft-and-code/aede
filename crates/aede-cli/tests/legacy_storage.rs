@@ -189,3 +189,37 @@ fn reset_keeps_the_catalog_when_legacy_conclusions_cannot_be_published() {
     assert_eq!(std::fs::read(catalog).unwrap(), before);
     assert!(!target.exists());
 }
+
+#[test]
+fn sqlite_migration_preserves_inline_conclusions_and_portable_backup() {
+    let library = LegacyLibrary::new();
+    let legacy = library.data.join(store::CATALOG_FILE);
+    let original = std::fs::read(&legacy).unwrap();
+    let archive = library.root.join("backup.json");
+    library.run(&["migrate-sqlite"]);
+    library.run(&["migrate-sqlite"]);
+    let database = store::catalog_path(&library.data);
+    assert!(store::sqlite::is_catalog(&database));
+    assert_eq!(std::fs::read(&legacy).unwrap(), original);
+    let catalog = store::load(&database).unwrap().unwrap();
+    assert_eq!(catalog.tracks.len(), 1);
+    assert!(catalog.files[0].integrity.is_some());
+    assert!(catalog.files[0].fingerprint.is_some());
+    let retained = conclusions::load(&conclusions::conclusions_path(&library.data))
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.analyses.len(), 1);
+
+    library.run(&["backup", archive.to_str().unwrap()]);
+    let portable = backup::read(&archive).unwrap();
+    assert_eq!(portable.catalog.held().unwrap().tracks.len(), 1);
+    library.run(&["reset", "--yes"]);
+    assert!(
+        store::load(&store::catalog_path(&library.data))
+            .unwrap()
+            .is_none()
+    );
+    library.run(&["restore", archive.to_str().unwrap(), "--yes"]);
+    assert_eq!(store::load(&database).unwrap().unwrap().tracks.len(), 1);
+    assert_eq!(std::fs::read(&legacy).unwrap(), original);
+}

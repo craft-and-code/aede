@@ -200,12 +200,51 @@ async fn read(
                 "artwork transfers are busy",
             )
         })?;
+    let indexed =
+        EntityRef::parse_token(&parameters.reference).filter(|reference| match reference.kind {
+            EntityKind::Release => parameters.kind == "cover",
+            EntityKind::Artist => matches!(
+                parameters.kind.as_str(),
+                "banner" | "background" | "portrait" | "logo"
+            ),
+            EntityKind::Label => parameters.kind == "logo",
+            _ => false,
+        });
+    if indexed.is_none() {
+        runtime::ensure_graph(&state).await?;
+    }
     let for_worker = state.clone();
     let Json((rendered, transfer)) = tokio::time::timeout(
         Duration::from_secs(10),
         inspection::inspect(for_worker, move |state| {
+            let projected = indexed
+                .as_ref()
+                .map(|reference| {
+                    runtime::sqlite_page(state, |reader| {
+                        let selection = store::sqlite::browse::Selection {
+                            reference: Some(&reference.key),
+                            ..Default::default()
+                        };
+                        match reference.kind {
+                            EntityKind::Release => reader
+                                .select_albums(0, 1, &selection)
+                                .map(|page| page.catalog),
+                            EntityKind::Artist => reader
+                                .select_artists(0, 1, &selection)
+                                .map(|page| page.catalog),
+                            EntityKind::Label => reader.labels(),
+                            _ => unreachable!("only indexed artwork entities"),
+                        }
+                        .map_err(runtime::sqlite_read_failed)
+                    })
+                })
+                .transpose()?
+                .flatten();
             let guard = state.catalog.blocking_read();
-            let catalog = guard.as_ref().ok_or_else(unavailable)?;
+            let catalog = projected
+                .as_ref()
+                .or(guard.as_ref())
+                .ok_or_else(unavailable)?;
             let rendered = if parameters.kind == "contributor-portrait" {
                 let reference = EntityRef::parse_token(&parameters.reference)
                     .ok_or_else(|| invalid_query("invalid artwork reference"))?;

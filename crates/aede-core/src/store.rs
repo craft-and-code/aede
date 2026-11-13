@@ -1,12 +1,7 @@
 //! Catalog persistence.
 //!
-//! The format is a JSON document whose every key is a "table": it is the
-//! mirror image of the relational schema described in `schema.sql`. Costly
-//! conclusions are saved independently, so a catalog-format change does not
-//! require recomputing them. SQLite remains deferred.
-//!
-//! Writing is atomic (temporary file then rename): an interruption during
-//! saving cannot leave a half-written catalog behind.
+//! SQLite stores versioned catalog rows. Legacy JSON and portable backups
+//! use the same row codecs. Conclusions remain independently restorable.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -22,6 +17,9 @@ use crate::model::{
     Label, Recording, Relation, Release, ReleaseGroup, Track, Work,
 };
 use crate::tags::AudioProperties;
+
+#[path = "store_sqlite.rs"]
+pub mod sqlite;
 
 /// On-disk format version. Every incompatible change increments it.
 pub const FORMAT_VERSION: u32 = 3;
@@ -67,6 +65,8 @@ pub enum StoreError {
     AccountsParse(json::ParseError),
     /// Account metadata or credential policy is inconsistent.
     AccountsInvalid(&'static str),
+    /// SQLite could not open, validate or write the catalog.
+    Sqlite(rusqlite::Error),
 }
 
 impl std::fmt::Display for StoreError {
@@ -86,6 +86,7 @@ impl std::fmt::Display for StoreError {
             StoreError::ConclusionsInvalid(what) => write!(f, "inconsistent conclusions: {what}"),
             StoreError::AccountsParse(what) => write!(f, "unreadable accounts: {what}"),
             StoreError::AccountsInvalid(what) => write!(f, "inconsistent accounts: {what}"),
+            StoreError::Sqlite(error) => write!(f, "SQLite catalog: {error}"),
         }
     }
 }
@@ -95,6 +96,12 @@ impl std::error::Error for StoreError {}
 impl From<std::io::Error> for StoreError {
     fn from(e: std::io::Error) -> Self {
         StoreError::Io(e)
+    }
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Sqlite(error)
     }
 }
 
@@ -113,12 +120,13 @@ pub fn default_data_dir() -> PathBuf {
     }
 }
 
-/// Builds the catalog path inside a data folder.
-///
-/// Nothing is created or checked here; the folder is only made to exist when
-/// [`save`] runs.
+/// Selects the migrated SQLite catalog or the legacy JSON path without writing.
 pub fn catalog_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(CATALOG_FILE)
+    let database = data_dir.join(sqlite::FILE);
+    match database.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => data_dir.join(CATALOG_FILE),
+        _ => database,
+    }
 }
 
 /// Where a picture goes when no single folder on disk can hold it.
@@ -209,6 +217,11 @@ fn publish_new(temporary: &Path, path: &Path) -> io::Result<bool> {
 /// read/modify/save operation. Legacy conclusions are migrated here, not by
 /// readers; the legacy catalog stays untouched if the migration fails.
 pub fn save(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
+    preserve_conclusions(catalog, path)?;
+    save_catalog_only(catalog, path)
+}
+
+fn preserve_conclusions(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
     let conclusions_path = conclusions::conclusions_path(path.parent().unwrap_or(Path::new(".")));
     let existing = conclusions::load(&conclusions_path)?;
     let had_store = existing.is_some();
@@ -234,11 +247,14 @@ pub fn save(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
     {
         conclusions::save(&gathered, &conclusions_path)?;
     }
-    save_catalog_only(catalog, path)
+    Ok(())
 }
 
 /// Writes only the rebuildable catalog, for a restore that handles each store independently.
 pub fn save_catalog_only(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
+    if sqlite::is_catalog(path) {
+        return sqlite::save(path, Some(catalog), true);
+    }
     crate::atomic_file::write(path, to_json(catalog).to_string_compact().as_bytes())?;
     Ok(())
 }
@@ -267,6 +283,9 @@ pub fn load(path: &Path) -> Result<Option<Catalog>, StoreError> {
 /// available to the caller for migration. Ordinary catalog consumers should use
 /// [`load`] to attach the current independent results.
 pub fn load_catalog_only(path: &Path) -> Result<Option<Catalog>, StoreError> {
+    if sqlite::is_catalog(path) {
+        return sqlite::load(path);
+    }
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -286,6 +305,15 @@ pub fn load_catalog_only(path: &Path) -> Result<Option<Catalog>, StoreError> {
 /// without writing it. The result carries the current [`FORMAT_VERSION`], so a
 /// round trip through [`from_json`] is always accepted.
 pub fn to_json(catalog: &Catalog) -> Json {
+    let mut root = catalog_header(catalog);
+    let Ok(()) = visit_tables(catalog, |name, rows| {
+        root.set(name, Json::Arr(rows.collect()));
+        Ok::<_, std::convert::Infallible>(())
+    });
+    root
+}
+
+fn catalog_header(catalog: &Catalog) -> Json {
     let mut root = Json::obj();
     root.set("format_version", FORMAT_VERSION.into());
     root.set("relation_rules", model::RELATION_RULES.into());
@@ -305,50 +333,53 @@ pub fn to_json(catalog: &Catalog) -> Json {
         Json::Arr(catalog.roots.iter().map(|r| Json::Str(r.clone())).collect()),
     );
 
-    root.set(
-        "file",
-        Json::Arr(
-            catalog
-                .files
-                .iter()
-                .map(|file| {
-                    let mut row = file_to_json(file);
-                    if let Some(revision) = catalog.file_metadata_revisions.get(&file.path) {
-                        row.set("metadata_revision", (*revision).into());
-                    }
-                    if let Some(fraction) = catalog.file_mtime_subseconds.get(&file.path) {
-                        row.set("mtime_subseconds", (*fraction).into());
-                    }
-                    if let Some(added) = catalog.file_added_at.get(&file.path) {
-                        row.set("added_at", (*added).into());
-                    }
-                    row
-                })
-                .collect(),
-        ),
-    );
-    root.set("artist", array(&catalog.artists, artist_to_json));
-    root.set("release", array(&catalog.releases, release_to_json));
-    root.set(
-        "release_group",
-        array(&catalog.release_groups, release_group_to_json),
-    );
-    root.set("track", array(&catalog.tracks, track_to_json));
-    root.set("recording", array(&catalog.recordings, recording_to_json));
-    root.set("work", array(&catalog.works, work_to_json));
-    root.set("label", array(&catalog.labels, label_to_json));
-    root.set("genre", array(&catalog.genres, genre_to_json));
-    root.set("credit", array(&catalog.credits, credit_to_json));
-    root.set("relation", array(&catalog.relations, relation_to_json));
-    root.set(
-        "genre_link",
-        array(&catalog.genre_links, genre_link_to_json),
-    );
     root
 }
 
-fn array<T>(items: &[T], f: impl Fn(&T) -> Json) -> Json {
-    Json::Arr(items.iter().map(f).collect())
+fn visit_tables<E>(
+    catalog: &Catalog,
+    mut table: impl FnMut(&str, &mut dyn Iterator<Item = Json>) -> Result<(), E>,
+) -> Result<(), E> {
+    table(
+        "file",
+        &mut catalog.files.iter().map(|file| {
+            let mut row = file_to_json(file);
+            if let Some(revision) = catalog.file_metadata_revisions.get(&file.path) {
+                row.set("metadata_revision", (*revision).into());
+            }
+            if let Some(fraction) = catalog.file_mtime_subseconds.get(&file.path) {
+                row.set("mtime_subseconds", (*fraction).into());
+            }
+            if let Some(added) = catalog.file_added_at.get(&file.path) {
+                row.set("added_at", (*added).into());
+            }
+            row
+        }),
+    )?;
+    table("artist", &mut catalog.artists.iter().map(artist_to_json))?;
+    table("release", &mut catalog.releases.iter().map(release_to_json))?;
+    table(
+        "release_group",
+        &mut catalog.release_groups.iter().map(release_group_to_json),
+    )?;
+    table("track", &mut catalog.tracks.iter().map(track_to_json))?;
+    table(
+        "recording",
+        &mut catalog.recordings.iter().map(recording_to_json),
+    )?;
+    table("work", &mut catalog.works.iter().map(work_to_json))?;
+    table("label", &mut catalog.labels.iter().map(label_to_json))?;
+    table("genre", &mut catalog.genres.iter().map(genre_to_json))?;
+    table("credit", &mut catalog.credits.iter().map(credit_to_json))?;
+    table(
+        "relation",
+        &mut catalog.relations.iter().map(relation_to_json),
+    )?;
+    table(
+        "genre_link",
+        &mut catalog.genre_links.iter().map(genre_link_to_json),
+    )?;
+    Ok(())
 }
 
 fn opt_str(value: &Option<String>) -> Json {
@@ -865,6 +896,10 @@ fn genre_link_to_json(g: &GenreLink) -> Json {
 /// Known file scalars and tag tables must have their declared JSON types;
 /// malformed values cannot be rewritten as empty/default file metadata.
 pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
+    decode_catalog(value, false)
+}
+
+fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError> {
     let version = value.field_u32("format_version").unwrap_or(0);
     if !(1..=FORMAT_VERSION).contains(&version) {
         return Err(StoreError::Version {
@@ -984,7 +1019,7 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
             release_ids: id_list(item.get("release_ids"))?,
         });
     }
-    if catalog.release_groups.is_empty() {
+    if !projection && catalog.release_groups.is_empty() {
         rebuild_legacy_release_groups(&mut catalog);
     }
     for item in rows(value, "track") {
@@ -1037,7 +1072,7 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
             work_ids: id_list(item.get("work_ids"))?,
         });
     }
-    if catalog.recordings.is_empty() && !catalog.tracks.is_empty() {
+    if !projection && catalog.recordings.is_empty() && !catalog.tracks.is_empty() {
         rebuild_legacy_recordings(&mut catalog);
     }
     for item in rows(value, "work") {
@@ -1155,6 +1190,10 @@ pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
 
     for item in rows(value, "analysis") {
         catalog.analyses.push(analysis_from_json(item)?);
+    }
+
+    if projection {
+        return Ok(catalog);
     }
 
     let mut selected = std::collections::BTreeSet::new();

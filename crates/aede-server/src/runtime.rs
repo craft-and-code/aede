@@ -146,24 +146,120 @@ pub(super) fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
 pub(super) struct StoreStamp {
     pub(super) catalog: (SystemTime, u64),
     pub(super) conclusions: Option<(SystemTime, u64)>,
+    pub(super) sqlite: bool,
 }
 
 pub(super) fn storage_stamp(path: &Path) -> Option<StoreStamp> {
     let data_dir = path.parent().unwrap_or(Path::new("."));
+    let path = store::catalog_path(data_dir);
     Some(StoreStamp {
-        catalog: stamp(path)?,
+        catalog: stamp(&path)?,
         conclusions: stamp(&aede_core::conclusions::conclusions_path(data_dir)),
+        sqlite: store::sqlite::is_catalog(&path),
     })
 }
 
-pub(super) enum Reload {
+enum Reload {
     Busy,
     Unchanged,
     Loaded(
         Option<StoreStamp>,
-        Box<Result<Option<Catalog>, store::StoreError>>,
+        Box<Result<Publication, store::StoreError>>,
     ),
     LockFailed(std::io::Error),
+}
+
+struct Publication {
+    graph: Option<Catalog>,
+    sqlite_scan: Option<u64>,
+}
+
+fn read_publication(path: &Path) -> Result<Publication, store::StoreError> {
+    if store::sqlite::is_catalog(path) {
+        store::sqlite::browse::prepare(path)?;
+        let sqlite_scan =
+            store::sqlite::browse::Reader::open(path)?.map(|reader| reader.scanned_at);
+        Ok(Publication {
+            graph: None,
+            sqlite_scan,
+        })
+    } else {
+        Ok(Publication {
+            graph: store::load(path)?,
+            sqlite_scan: None,
+        })
+    }
+}
+
+pub(super) fn sqlite_page<T>(
+    state: &ApiState,
+    read: impl FnOnce(&store::sqlite::browse::Reader) -> Result<T, ApiError>,
+) -> Result<Option<T>, ApiError> {
+    if crate::parental::supervised(state) {
+        return Ok(None);
+    }
+    let path = store::catalog_path(&state.data_dir);
+    if !store::sqlite::is_catalog(&path) {
+        return Ok(None);
+    }
+    let stamp = storage_stamp(&path);
+    let stale = || {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "catalog_reloading",
+            "the SQLite catalog changed; retry after Aède refreshes it",
+        )
+    };
+    if stamp.is_none() || stamp != *state.loaded_stamp.blocking_read() {
+        return Err(stale());
+    }
+    let reader = store::sqlite::browse::Reader::open(&path)
+        .map_err(sqlite_read_failed)?
+        .ok_or_else(crate::unavailable)?;
+    let page = read(&reader)?;
+    if stamp != storage_stamp(&path) {
+        return Err(stale());
+    }
+    Ok(Some(page))
+}
+
+pub(super) fn sqlite_read_failed(failure: store::StoreError) -> ApiError {
+    eprintln!("SQLite catalogue read: {failure}");
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "sqlite_catalog_unavailable",
+        "the SQLite catalogue could not be read",
+    )
+}
+
+async fn sqlite_needs_graph(state: &ApiState) -> bool {
+    let sqlite = state.sqlite_scan.read().await.is_some();
+    sqlite && state.catalog.read().await.is_none()
+}
+
+/// Load the graph only for operations that need relationships beyond one page.
+pub(super) async fn ensure_graph(state: &ApiState) -> Result<(), ApiError> {
+    if !sqlite_needs_graph(state).await {
+        return Ok(());
+    }
+    let gate = state.reload_gate.clone().lock_owned().await;
+    if !sqlite_needs_graph(state).await {
+        return Ok(());
+    }
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let _gate = gate;
+        let _lock = StoreLock::try_acquire(&state.data_dir).map_err(|_| inspection::busy())?;
+        let path = store::catalog_path(&state.data_dir);
+        if storage_stamp(&path) != *state.loaded_stamp.blocking_read() {
+            return Err(crate::unavailable());
+        }
+        let catalog = store::load(&path).map_err(sqlite_read_failed)?;
+        *state.catalog.blocking_write() = catalog;
+        Ok(())
+    })
+    .await
+    .map_err(|_| crate::unavailable())?
 }
 
 pub(super) fn report_reload_failure(
@@ -213,16 +309,21 @@ pub(super) async fn refresh_catalog(
         if current == previous {
             return Reload::Unchanged;
         }
-        Reload::Loaded(current, Box::new(store::load(&to_load)))
+        let selected = store::catalog_path(data_dir);
+        let result = read_publication(&selected);
+        Reload::Loaded(storage_stamp(&selected), Box::new(result))
     })
     .await;
     match loaded {
         Ok(Reload::Loaded(current, outcome)) => match *outcome {
-            Ok(catalog) => {
-                let scanned_at = catalog.as_ref().map(|c| c.scanned_at);
+            Ok(publication) => {
+                let scanned_at = publication
+                    .sqlite_scan
+                    .or_else(|| publication.graph.as_ref().map(|c| c.scanned_at));
                 {
                     let mut published = state.catalog.write().await;
-                    *published = catalog;
+                    *published = publication.graph;
+                    *state.sqlite_scan.write().await = publication.sqlite_scan;
                     state.parental.invalidate();
                 }
                 *state.loaded_stamp.write().await = current;
@@ -809,16 +910,17 @@ fn serve_with_owner_transport(
     let tls = configure(&options)?;
     let remote = tls.is_some() || desktop_tls.is_some();
     let path = store::catalog_path(data_dir);
-    let (catalog, loaded_stamp) = {
+    let (publication, loaded_stamp) = {
         let _guard = StoreLock::acquire(data_dir)?;
-        (store::load(&path)?, storage_stamp(&path))
+        (read_publication(&path)?, storage_stamp(&path))
     };
-    let catalog = catalog.ok_or_else(|| {
-        format!(
+    if publication.graph.is_none() && publication.sqlite_scan.is_none() {
+        return Err(format!(
             "no catalog in {}. Run aede scan <folder> first",
             path.display()
         )
-    })?;
+        .into());
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -837,7 +939,8 @@ fn serve_with_owner_transport(
         });
         let state = ApiState {
             data_dir: data_dir.to_path_buf(),
-            catalog: Arc::new(RwLock::new(Some(catalog))),
+            catalog: Arc::new(RwLock::new(publication.graph)),
+            sqlite_scan: Arc::new(RwLock::new(publication.sqlite_scan)),
             parental: Arc::new(crate::parental::ViewState::default()),
             parental_scope: None,
             parental_pcm: None,

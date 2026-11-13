@@ -319,6 +319,22 @@ pub fn data_dir(args: &Args) -> PathBuf {
         .unwrap_or_else(store::default_data_dir)
 }
 
+pub fn migrate_sqlite(args: &Args) -> Res {
+    if !args.positionals.is_empty() {
+        return Err("usage: aede migrate-sqlite".into());
+    }
+    let dir = data_dir(args);
+    if store::sqlite::migrate(&dir)? {
+        println!(
+            "SQLite catalog selected: {}",
+            ui::literal(&store::catalog_path(&dir).display().to_string())
+        );
+    } else {
+        println!("This library already uses SQLite.");
+    }
+    Ok(())
+}
+
 fn load(args: &Args) -> Result<Catalog, Box<dyn Error>> {
     let path = store::catalog_path(&data_dir(args));
     match store::load(&path)? {

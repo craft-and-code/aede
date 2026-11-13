@@ -23,9 +23,9 @@ At 100,000 tracks, a release server was started against the generated catalog an
 
 ## Decision boundary
 
-The old pre-M2 measurements in [Architecture](../design/architecture.md#when-this-becomes-a-database) used a different generated document and machine conditions; their disk size and memory figures must not be directly compared with this run. The new baseline confirms that JSON load and resident graph memory grow materially with library size. Basic paginated reads remain quick at 100,000 synthetic tracks, while broad filtered/sorted reads cost hundreds of milliseconds. On a small-memory NAS, the startup footprint may matter more than single-request latency.
+The old pre-M2 measurements in [Architecture](../design/architecture.md#catalog-storage-measurements) used a different generated document and machine conditions; their disk size and memory figures must not be directly compared with this run. The new baseline confirms that JSON load and resident graph memory grow materially with library size. Basic paginated reads remain quick at 100,000 synthetic tracks, while broad filtered/sorted reads cost hundreds of milliseconds. On a small-memory NAS, the startup footprint may matter more than single-request latency.
 
-Do **not** migrate storage on these results alone. The next decision needs a target NAS memory budget and acceptable startup/search times, a repeat under lower memory pressure, and at least one anonymized measurement from a large real catalog if one becomes available. A real scan and concurrent-client load are still unmeasured. If JSON misses those targets, profile the parser and listing paths first, then compare a small SQLite prototype against the same workload while preserving JSON compatibility and user data. Until then JSON remains the supported store; there is no SQLite toggle to implement yet.
+These historical results motivated a separate SQLite evaluation. Aède now supports an [embedded SQLite catalogue and a measured server startup at one million tracks](sqlite-track-prototype.md#complete-server-measurements-2026-11-12). A target NAS still needs its own memory and startup budget and a representative library. A real scan and concurrent-client load are outside these measurements.
 
 ## Local evaluation and scan scaling, 2026-10-03
 

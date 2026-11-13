@@ -427,6 +427,24 @@
     "group": "maintenance"
   },
   {
+    "slug": "cli/migrate-sqlite",
+    "section": "cli",
+    "title": {
+      "en": "migrate-sqlite — Select the embedded SQLite catalogue",
+      "fr": "migrate-sqlite — Activer le catalogue SQLite intégré"
+    },
+    "description": {
+      "en": "Select SQLite for an Aède data directory.",
+      "fr": "Activer SQLite pour un dossier de données Aède."
+    },
+    "source": {
+      "en": "docs/cli/migrate-sqlite.md",
+      "fr": "docs/fr/cli/migrate-sqlite.md"
+    },
+    "command": "migrate-sqlite",
+    "group": "maintenance"
+  },
+  {
     "slug": "cli/import",
     "section": "cli",
     "title": {

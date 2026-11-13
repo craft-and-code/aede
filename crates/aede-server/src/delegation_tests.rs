@@ -109,6 +109,7 @@ fn command_test_state() -> ApiState {
         parental: Arc::new(crate::parental::ViewState::default()),
         parental_scope: None,
         parental_pcm: None,
+        sqlite_scan: Arc::new(tokio::sync::RwLock::new(None)),
         loaded_stamp: Arc::new(tokio::sync::RwLock::new(None)),
         reload_gate: Arc::new(tokio::sync::Mutex::new(())),
         events,

@@ -24,6 +24,18 @@ use super::{
 #[path = "query_storage_tests.rs"]
 mod storage_tests;
 
+// Presentation windows retain catalogue identifiers and contain only the
+// rows they use, ordered by identifier. Full graphs keep constant-time access.
+fn by_id<T>(rows: &[T], id: Id, key: impl Fn(&T) -> Id) -> Option<&T> {
+    rows.get(id as usize)
+        .filter(|row| key(row) == id)
+        .or_else(|| {
+            rows.binary_search_by_key(&id, key)
+                .ok()
+                .map(|index| &rows[index])
+        })
+}
+
 impl Catalog {
     /// Physical bytes of distinct source files for an edition or one normalized disc.
     /// Shared images count once; missing files and overflow remain unknown.
@@ -86,12 +98,12 @@ impl Catalog {
 
     /// The artist an id designates, or `None` when the id is out of range.
     pub fn artist(&self, id: Id) -> Option<&Artist> {
-        self.artists.get(id as usize)
+        by_id(&self.artists, id, |row| row.id)
     }
 
     /// The release an id designates, or `None` when the id is out of range.
     pub fn release(&self, id: Id) -> Option<&Release> {
-        self.releases.get(id as usize)
+        by_id(&self.releases, id, |row| row.id)
     }
 
     /// The canonical group an id designates, if this catalog identified it.
@@ -101,12 +113,12 @@ impl Catalog {
 
     /// The track an id designates, or `None` when the id is out of range.
     pub fn track(&self, id: Id) -> Option<&Track> {
-        self.tracks.get(id as usize)
+        by_id(&self.tracks, id, |row| row.id)
     }
 
     /// The recorded performance an id designates, if it is in this catalog.
     pub fn recording(&self, id: Id) -> Option<&Recording> {
-        self.recordings.get(id as usize)
+        by_id(&self.recordings, id, |row| row.id)
     }
 
     /// Every local placement of one recording, in catalog order.
@@ -118,7 +130,7 @@ impl Catalog {
 
     /// The composition an id designates, if this catalog explicitly knows it.
     pub fn work(&self, id: Id) -> Option<&Work> {
-        self.works.get(id as usize)
+        by_id(&self.works, id, |row| row.id)
     }
 
     /// Every recording explicitly known to realize this composition.
@@ -177,7 +189,7 @@ impl Catalog {
 
     /// The file an id designates, or `None` when the id is out of range.
     pub fn file(&self, id: Id) -> Option<&AudioFile> {
-        self.files.get(id as usize)
+        by_id(&self.files, id, |row| row.id)
     }
 
     /// Cached member metadata for an exact track inside a data image.
@@ -268,12 +280,12 @@ impl Catalog {
 
     /// The label an id designates, or `None` when the id is out of range.
     pub fn label(&self, id: Id) -> Option<&Label> {
-        self.labels.get(id as usize)
+        by_id(&self.labels, id, |row| row.id)
     }
 
     /// The genre an id designates, or `None` when the id is out of range.
     pub fn genre(&self, id: Id) -> Option<&Genre> {
-        self.genres.get(id as usize)
+        by_id(&self.genres, id, |row| row.id)
     }
 
     /// Total duration of the library, saturating at `u64::MAX` for oversized measures.

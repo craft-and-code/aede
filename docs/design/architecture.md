@@ -64,7 +64,7 @@ The graph is already usable at M0, with no network access at all: `aede artist "
 
 ## A few choices worth knowing about
 
-**The catalog is a JSON file whose every key is a table.** Not a stopgap: it mirrors `schema.sql` exactly, so if a database is ever wanted it means rewriting `store.rs` and nothing else. Whether it ever will be is answered further down, by measurement rather than by taste.
+**The catalog can use embedded SQLite.** `aede migrate-sqlite` selects a per-directory SQLite catalogue with versioned graph rows and an indexed track list. The portable JSON representation continues to mirror `schema.sql`. See [Embedded SQLite catalogue](../coding/sqlite-track-prototype.md).
 
 **Raw tags are kept per file.** The graph can therefore be rebuilt entirely without touching the disk, which is what makes the incremental scan possible and will allow undoing an automatic correction.
 
@@ -120,9 +120,9 @@ Every public item of `aede-core` and `aede-accounts` is documented: both crates 
 
 Formatting is `rustfmt` (`rustfmt.toml`); Prettier only covers Markdown, JSON, YAML, HTML and CSS (`.prettierrc`). The project targets **zero clippy warnings**.
 
-## When this becomes a database
+## Catalog storage measurements
 
-The catalog is one JSON file, loaded whole into memory by every command and rewritten whole by every scan. The roadmap put "move to SQLite" inside M1. Measurement moved it back out, and the figures are worth keeping because they say something other than what was expected.
+Before SQLite, each command hydrated the complete JSON graph, and scans rewrote it in full. SQLite now stores catalogue rows and indexes in a single transactional publication. The server starts from the header and uses indexed reads for public presentation. Operations that need the full graph load it on demand. The [complete server measurements](../coding/sqlite-track-prototype.md#indexed-presentation-at-one-million-tracks) compare the startup paths at one million tracks.
 
 A historical synthetic library — twelve tracks an album, ten albums an artist, the thirteen tags a well-tagged file carries — built through the real `builder` and saved through the real `store`. Each figure came from a **fresh process**, because a first attempt that built and loaded in one run held two catalogs at once and overstated the memory by a third. These are pre-M2 measurements; the current, reproducible baseline is in [M2 storage benchmark](../coding/m2-storage-benchmark.md):
 
@@ -138,16 +138,11 @@ About 1.25 kB on disk per track — linear, no surprise. Two things in there are
 
 **The memory is the real ceiling.** Roughly 18 kB of resident memory per track, about fourteen times the file it came from — the whole graph, plus the complete JSON tree the parser materialises before converting it. At 200 000 tracks, `aede stats` wants three and a half gigabytes and thirteen seconds before it can print a single line.
 
-So: **can this project do without SQLite?** For as long as "load the whole graph into memory" is acceptable on the target hardware. The historical 50,000–200,000-track thresholds are not deployment guarantees: the M2 baseline confirms substantial growth but needs a real-library check and a target NAS memory budget. This is an _architecture_ question, not simply a storage-format question, and it is worth being precise about what changes it:
-
-- A **faster parser** and a parse that does not build the whole JSON tree first would take most of the thirteen seconds and a good part of the memory. It changes nothing about the ceiling itself.
-- **SQLite** is the only thing that removes the ceiling, because it is the only one that stops requiring the whole graph to be resident.
-
-The cheap lever comes first, and the roadmap already earmarks the moment: M2 brings `serde` in for the HTTP contract, and the `json` module was written to make that move mechanical.
+The measurements describe the legacy JSON loader. Opening indexed pages independently of the graph is a separate architectural step for operations that currently hydrate the graph.
 
 There is also a second trigger that has nothing to do with size. `store::save` writes to a temporary file and renames, so a reader never sees a torn catalog — but two **writers** can still clobber each other. On Unix, M2 delegates store-changing CLI commands to a running server through a private local socket. The server owns their lifecycle, including long `fetch` runs after the CLI disconnects; a local `aede cancel <task-id>` can stop a delegated scan or fetch. The command executes in a subprocess to preserve the existing CLI parser, terminal output and save-after-each-answer behavior; its exclusive data-folder lock remains the protection against a simultaneous local writer. Without a server, and on Windows, commands keep the same lock and run locally. Synchronous administrative scans return a conflict instead of queuing behind that lock. JSON-submitted administrative scan/fetch jobs reuse typed CLI callbacks and queue behind it, with authenticated HTTP status and cancellation; their bounded task records are not persisted across restart. This does not require a database, but old executables and manual JSON edits do not participate in the lock; finer-grained concurrent writes remain a future design decision. The socket does not provide remote access: a NAS-to-phone connection needs authenticated users, TLS and audio delivery separately. Windows drive/UNC/verbatim path handling is validated by native CI; the Unix-only delegation transport remains unavailable there.
 
-Two facts settle the shape of it when the time comes. `rusqlite` is not Rust: it compiles SQLite's C amalgamation with `cc`, and on musl the `bundled` feature is not optional — without it the crate links against a host SQLite and the static binary segfaults on startup. And there is no pure-Rust replacement worth the risk: the SQLite rewrite (Turso, formerly `limbo`) is at 0.7, labelled BETA by its own README, still missing `WITH RECURSIVE`, most window functions and custom collations — and its maintainers advise caution for anything mission-critical. The C-compiler objection, which is what made this look expensive a milestone ago, has meanwhile evaporated on its own: `rustls` already brings one.
+Aède uses the bundled build of `rusqlite` so release binaries carry their SQLite engine. Phémios consumes catalogue pages through Aède's HTTP API.
 
 ## Dependencies
 

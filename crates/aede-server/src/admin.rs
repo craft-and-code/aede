@@ -126,6 +126,7 @@ pub(super) async fn admin_scan(
         *published = Some(catalog);
         state.parental.invalidate();
     }
+    *state.sqlite_scan.write().await = saved_stamp.filter(|stamp| stamp.sqlite).map(|_| scanned_at);
     *state.loaded_stamp.write().await = saved_stamp;
     let _ = state.events.send(CatalogEvent::CatalogChanged {
         scanned_at: Some(scanned_at),

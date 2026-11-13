@@ -177,20 +177,41 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
             capabilities.push("targeted_music_credits");
         }
     }
+    let sqlite = state.sqlite_scan.read().await.is_some();
     Json(Status {
         versions: serde_json::json!({"aede":env!("CARGO_PKG_VERSION"),"flaccompagnon":aede_core::FLACCOMPAGNON_VERSION}),
         status: "ok",
         api_version: 1,
-        catalog_loaded: state.catalog.read().await.is_some(),
+        catalog_loaded: sqlite || state.catalog.read().await.is_some(),
         capabilities,
     })
 }
 
 pub(super) async fn library(State(state): State<ApiState>) -> Result<Json<Library>, ApiError> {
+    let catalog_revision = state.parental.catalog_revision().to_string();
+    let sqlite = state.sqlite_scan.read().await.is_some();
+    if sqlite && !crate::parental::supervised(&state) {
+        return inspection::inspect(state, move |state| {
+            runtime::sqlite_page(state, |reader| {
+                let count = |kind| reader.count(kind).map_err(runtime::sqlite_read_failed);
+                Ok(Library {
+                    catalog_revision,
+                    scanned_at: reader.scanned_at,
+                    files: count("file")?,
+                    artists: count("artist")?,
+                    releases: count("release")?,
+                    recordings: count("recording")?,
+                    tracks: count("track")?,
+                })
+            })?
+            .ok_or_else(unavailable)
+        })
+        .await;
+    }
     let guard = state.catalog.read().await;
     let catalog = guard.as_ref().ok_or_else(unavailable)?;
     Ok(Json(Library {
-        catalog_revision: state.parental.catalog_revision().to_string(),
+        catalog_revision,
         scanned_at: catalog.scanned_at,
         files: catalog.files.len(),
         artists: catalog.artists.len(),

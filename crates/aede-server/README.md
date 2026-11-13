@@ -286,6 +286,7 @@ See [native presentation](../../docs/server/presentation.md) for complete contra
 | --- | --- |
 | `GET /api/v1/presentation/artists` | Paged attributed artist presentation and contributions |
 | `GET /api/v1/presentation/albums` | Paged editions, compilations and broad tag search |
+| `GET /api/v1/presentation/facets` | Paged country and genre choices for SQLite catalogue views |
 | `GET /api/v1/presentation/tracks` | Lightweight track pages for a release or the complete catalog |
 | `GET /api/v1/presentation/edition-comparison` | Aligned tracks, source formats and retained analysis evidence for two local editions |
 | `GET /api/v1/presentation/analysis` | Retained per-album analysis coverage and catalog file totals |

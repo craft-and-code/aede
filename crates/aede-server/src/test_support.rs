@@ -112,6 +112,7 @@ pub(crate) fn sample_state() -> ApiState {
         parental: Arc::new(crate::parental::ViewState::default()),
         parental_scope: None,
         parental_pcm: None,
+        sqlite_scan: Arc::new(RwLock::new(None)),
         loaded_stamp: Arc::new(RwLock::new(None)),
         reload_gate: Arc::new(Mutex::new(())),
         events,

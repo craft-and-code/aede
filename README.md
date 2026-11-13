@@ -344,6 +344,7 @@ disappears; `aede doctor --severity=info` then makes it visible.
 | `aede rules`   | None              | `--export`, `--import`, `--output=<file>`               | Lists or transports reproducible decisions without copying fetched prose or listening history.                                            |
 | `aede backup`  | `<file.json>`     | None                                                    | Bundles catalog, conclusions, user annotations, remote sources and private account credentials.                                           |
 | `aede restore` | `<file.json>`     | `--yes`                                                 | Restores vault state from a versioned Aède backup bundle.                                                                                 |
+| `aede migrate-sqlite` | None | None | Selects the embedded SQLite catalogue for the data directory and retains the previous JSON. |
 
 `aede export --graph --output=graph.json` is the complete local-first export:
 the derived catalog, attributed source evidence, confidence and review states,
@@ -550,6 +551,7 @@ Complete guides to Aède's features and architecture:
 - [Gapless Measurement](docs/coding/gapless-measurement.md) — Whole/split probes, physical capture and bounded idle/load trials
 - [Bit-Perfect Acceptance](docs/coding/bit-perfect-acceptance.md) — Independent PCM references, native ALSA trials and exact digital-capture comparison
 - [M2 Storage Benchmark](docs/coding/m2-storage-benchmark.md) — Reproducible JSON measurements and SQLite decision boundary
+- [Embedded SQLite Catalog](docs/coding/sqlite-track-prototype.md) — Migration, indexed track paging and benchmark history
 - [M2 Server Review](docs/coding/m2-server-review.md) — Server/account boundaries, analysis retention, safe publication and deployment limits
 - [M0 Review](docs/coding/m0-review.md) — Local catalogue, personal queries and copy/conversion regressions, resource measurements and verification limits
 - [M1 Review](docs/coding/m1-review.md) — Source trust, enrichment, artwork confinement and sourced navigation regressions

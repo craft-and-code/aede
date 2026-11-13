@@ -49,6 +49,8 @@ impl Window {
             offset: self.offset,
             limit: self.limit,
             scanned_at,
+            catalog_revision: None,
+            catalogue_on_demand: None,
         }
     }
 }
