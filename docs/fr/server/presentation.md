@@ -4,6 +4,8 @@ Pour l’application graphique serveur, le choix des dossiers, la connexion HTTP
 
 Ces routes utilisent l’authentification par session Aède et les limites des travailleurs existants. Les lectures ne récupèrent jamais de données externes automatiquement.
 
+La capacité `catalogue_reference_batches_v1` annonce le sélecteur `refs` pour les pages d’artistes et d’albums. Sa valeur est un tableau JSON encodé dans l’URL, de 200 références canoniques au plus et du type de la route. Il se combine uniquement avec `offset` et `limit`. La réponse suit l’ordre demandé, omet les références absentes et déduplique les résultats.
+
 - `GET /api/v1/presentation/artists` et `GET /api/v1/presentation/albums` : pages du catalogue, références stables, participations, compilations, origines attribuées, biographies avec leurs crédits et disponibilité des images locales. Pagination `offset` et `limit` de 1 à 200. Les annotations personnelles sont exclues.
 - `GET /api/v1/artwork` : paramètres `ref`, `kind` (`cover`, `portrait`, `banner`, `background`, `spectrum`) et éventuellement `size` de 1 à 2048. Les chemins sont résolus sur le serveur ; aucun chemin libre ni URL externe n’est accepté. Les vérifications de fichiers ouverts et les miniatures reprennent le lecteur d’images Subsonic, sans modifier les originaux. Les images natives et Subsonic partagent quatre places de transfert distinctes des quatre places audio. Un transfert natif conserve son permis pendant le rendu puis jusqu’à la libération du corps de réponse, même après l’annulation de la requête si le travailleur tourne encore.
 - `GET /api/me/v1/annotations` : annotations paginées du compte connecté, uniquement pour les références présentes. L’édition reste sur la route singulière existante.

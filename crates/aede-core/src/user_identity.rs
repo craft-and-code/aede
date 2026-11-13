@@ -160,13 +160,11 @@ pub(super) fn resolve_release(reference: &EntityRef, catalog: &Catalog) -> Optio
     }) {
         return Some(release.id);
     }
-    let (prefix, folder) = reference.key.rsplit_once(RELEASE_KEY_SEPARATOR)?;
+    let (prefix, folder) = split_release_key(&reference.key)?;
     let legacy_parent = text::disc_folder(text::file_name(folder)).map(|_| text::folder(folder));
     let mut matches = catalog.releases.iter().filter(|release| {
         EntityRef::of(catalog, EntityKind::Release, release.id).is_some_and(|current| {
-            let Some((current_prefix, current_folder)) =
-                current.key.rsplit_once(RELEASE_KEY_SEPARATOR)
-            else {
+            let Some((current_prefix, current_folder)) = split_release_key(&current.key) else {
                 return false;
             };
             current_prefix == prefix
@@ -254,7 +252,7 @@ impl ReferenceIndex {
         if target.kind != EntityKind::Release {
             return None;
         }
-        let (prefix, folder) = target.key.rsplit_once(RELEASE_KEY_SEPARATOR)?;
+        let (prefix, folder) = split_release_key(&target.key)?;
         text::disc_folder(text::file_name(folder))?;
         let parent = EntityRef::new(
             EntityKind::Release,

@@ -395,6 +395,10 @@ fn a_moved_file_requires_matching_metadata_and_preserves_evidence_on_disk() {
 fn legacy_disc_folder_references_migrate_to_the_surviving_album() {
     for (old, remaining) in [
         ("/m/Legion/Disc 1", "/m/Legion/Disc 2/02.flac"),
+        (
+            "/m/Legion|Original/Disc 1",
+            "/m/Legion|Original/Disc 2/02.flac",
+        ),
         (r"C:\Music\Legion\Disc 1", r"C:\Music\Legion\Disc 2\02.flac"),
     ] {
         let catalog = library(&[remaining]);

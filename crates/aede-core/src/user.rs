@@ -99,6 +99,15 @@ pub const LOCAL_USER: &str = aede_accounts::LOCAL_OWNER;
 /// What separates the three parts of a release key.
 pub const RELEASE_KEY_SEPARATOR: char = '|';
 
+/// Split a release key after its artist and normalized title. The folder can itself contain `|`.
+pub(crate) fn split_release_key(key: &str) -> Option<(&str, &str)> {
+    let (separator, _) = key.match_indices(RELEASE_KEY_SEPARATOR).nth(1)?;
+    Some((
+        &key[..separator],
+        &key[separator + RELEASE_KEY_SEPARATOR.len_utf8()..],
+    ))
+}
+
 /// A stable way to name an entity, independent of any scan.
 ///
 /// The key is what the thing calls itself rather than where it currently sits:

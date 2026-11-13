@@ -1280,10 +1280,19 @@ fn own_annotations(data: &UserData, catalog: &Catalog, owner: &str) -> Vec<Annot
     let mut rows: Vec<_> = data
         .annotations
         .iter()
-        .filter(|annotation| {
-            annotation.owner == owner && annotation.target.resolve(catalog).is_some()
+        .filter(|annotation| annotation.owner == owner)
+        .filter_map(|annotation| {
+            let id = annotation.target.resolve(catalog)?;
+            // Unique legacy references were reconciled before this read. Keep conflicts
+            // in the store for reattachment, but do not publish them as separate cards.
+            let kind = annotation.target.kind;
+            if matches!(kind, EntityKind::Release | EntityKind::Artist)
+                && EntityRef::of(catalog, kind, id)? != annotation.target
+            {
+                return None;
+            }
+            Some(annotation_view(annotation))
         })
-        .map(annotation_view)
         .collect();
     rows.sort_by(|left, right| left.reference.cmp(&right.reference));
     rows

@@ -40,6 +40,66 @@ fn bounds(query: Result<Query<Paging>, QueryRejection>) -> Result<(usize, usize)
     }
     Ok((query.offset.unwrap_or(0), limit))
 }
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferencePaging {
+    offset: Option<usize>,
+    limit: Option<usize>,
+    refs: Option<String>,
+}
+
+fn parse_references(raw: Option<&str>, kind: EntityKind) -> Result<Option<Vec<String>>, ApiError> {
+    let Some(raw) = raw else { return Ok(None) };
+    let invalid = || invalid_query("invalid catalogue reference selection");
+    if raw.len() > 64 * 1024 {
+        return Err(invalid());
+    }
+    let tokens: Vec<String> = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if tokens.is_empty() || tokens.len() > MAX_LIMIT {
+        return Err(invalid());
+    }
+    tokens
+        .into_iter()
+        .map(|token| {
+            EntityRef::parse_token(&token)
+                .filter(|entity| {
+                    entity.kind == kind
+                        && !entity.key.is_empty()
+                        && !entity.key.contains('\0')
+                        && token.len() <= MAX_REFERENCE_BYTES
+                })
+                .map(|entity| entity.key)
+                .ok_or_else(invalid)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+fn catalogue_window(
+    catalog: &Catalog,
+    kind: EntityKind,
+    keys: Option<&[String]>,
+    available: impl ExactSizeIterator<Item = Id>,
+    offset: usize,
+    limit: usize,
+) -> (Vec<Id>, usize) {
+    let Some(keys) = keys else {
+        let total = available.len();
+        return (available.skip(offset).take(limit).collect(), total);
+    };
+    let mut seen = BTreeSet::new();
+    let matches: Vec<_> = keys
+        .iter()
+        .filter_map(|key| EntityRef::new(kind, key).resolve(catalog))
+        .filter(|&id| seen.insert(id))
+        .collect();
+    let total = matches.len();
+    (
+        matches.into_iter().skip(offset).take(limit).collect(),
+        total,
+    )
+}
+
 fn reference_of(catalog: &Catalog, kind: EntityKind, id: Id) -> Result<String, ApiError> {
     reference(catalog, kind, id).ok_or_else(unavailable)
 }
@@ -123,6 +183,11 @@ fn album_row(
             std::iter::once(artist.name.clone()).chain(artist.aliases.iter().cloned())
         })
         .collect();
+    if let Some(artist) = release.album_artist_id.and_then(|id| catalog.artist(id)) {
+        search.push(artist.name.clone());
+        search.push(artist.sort_name.clone());
+        search.extend(artist.aliases.iter().cloned());
+    }
     for id in &release.track_ids {
         if let Some(track) = catalog.track(*id) {
             contributors.extend(
@@ -151,6 +216,8 @@ fn album_row(
     let audio_formats: Vec<_> = formats.into_iter().map(|(container, codec, rate, depth)| {
         json!({"container":container,"codec":codec,"sample_rate":rate,"bit_depth":depth})
     }).collect();
+    let mut seen = std::collections::HashSet::new();
+    search.retain(|field| seen.insert(field.clone()));
     let mut row = json!({"reference":reference,"artist":release.album_artist_id.and_then(|id|crate::catalog::reference(catalog,EntityKind::Artist,id)),"title":release.title,"year":release.year,"compilation":release.is_compilation,"tags":genres,"composers":composers.get(&release.id).into_iter().flatten().map(|id|reference_of(catalog,EntityKind::Artist,*id).map(|reference|json!({"reference":reference}))).collect::<Result<Vec<_>,_>>()?,"contributors":contributors.into_iter().map(|id|reference_of(catalog,EntityKind::Artist,id)).collect::<Result<Vec<_>,_>>()?,"cover":crate::subsonic::artwork::candidate(release).is_some_and(|source|crate::subsonic::artwork::available(&source)),"track_count":release.track_ids.len(),"added_at":catalog.release_added_at(release.id),"search_fields":search});
     row["audio_formats"] = audio_formats.into();
     row["disc_count"] = catalog.release_disc_count(release.id).into();
@@ -158,46 +225,69 @@ fn album_row(
 }
 async fn artists(
     State(state): State<ApiState>,
-    query: Result<Query<Paging>, QueryRejection>,
+    query: Result<Query<ReferencePaging>, QueryRejection>,
 ) -> Result<Json<Page<Value>>, ApiError> {
-    let (offset, limit) = bounds(query)?;
+    let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
+    let (offset, limit) = bounds(Ok(Query(Paging {
+        offset: query.offset,
+        limit: query.limit,
+    })))?;
+    let references = parse_references(query.refs.as_deref(), EntityKind::Artist)?;
     inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let sources = inspection::held_sources(&state.data_dir)?;
-        let items = catalog
-            .artists
-            .iter()
-            .skip(offset)
-            .take(limit)
-            .map(|artist| artist_row(catalog, &sources, &state.data_dir, artist))
-            .collect::<Result<_, _>>()?;
-        Ok(Page::new(
-            items,
-            catalog.artists.len(),
+        let (ids, total) = catalogue_window(
+            catalog,
+            EntityKind::Artist,
+            references.as_deref(),
+            catalog.artists.iter().map(|row| row.id),
             offset,
             limit,
-            catalog.scanned_at,
-        ))
+        );
+        let items = ids
+            .into_iter()
+            .map(|id| {
+                artist_row(
+                    catalog,
+                    &sources,
+                    &state.data_dir,
+                    catalog.artist(id).ok_or_else(unavailable)?,
+                )
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Page::new(items, total, offset, limit, catalog.scanned_at))
     })
     .await
 }
 async fn albums(
     State(state): State<ApiState>,
-    query: Result<Query<Paging>, QueryRejection>,
+    query: Result<Query<ReferencePaging>, QueryRejection>,
 ) -> Result<Json<Page<Value>>, ApiError> {
-    let (offset, limit) = bounds(query)?;
+    let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
+    let (offset, limit) = bounds(Ok(Query(Paging {
+        offset: query.offset,
+        limit: query.limit,
+    })))?;
+    let references = parse_references(query.refs.as_deref(), EntityKind::Release)?;
     inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let composers = catalog.composers_by_release();
         let sources = inspection::held_sources(&state.data_dir)?;
-        let selected: Vec<_> = catalog.releases.iter().skip(offset).take(limit).collect();
-        let ids: Vec<_> = selected.iter().map(|release| release.id).collect();
+        let (ids, total) = catalogue_window(
+            catalog,
+            EntityKind::Release,
+            references.as_deref(),
+            catalog.releases.iter().map(|row| row.id),
+            offset,
+            limit,
+        );
         let categories = aede_core::release_types::categories_for_releases(catalog, &sources, &ids);
-        let items = selected
+        let items = ids
             .into_iter()
-            .map(|release| {
+            .map(|id| {
+                let release = catalog.release(id).ok_or_else(unavailable)?;
                 let mut row = album_row(catalog, release, &composers)?;
                 row["release_category"] = categories
                     .get(&release.id)
@@ -208,13 +298,7 @@ async fn albums(
                 Ok(row)
             })
             .collect::<Result<_, _>>()?;
-        Ok(Page::new(
-            items,
-            catalog.releases.len(),
-            offset,
-            limit,
-            catalog.scanned_at,
-        ))
+        Ok(Page::new(items, total, offset, limit, catalog.scanned_at))
     })
     .await
 }

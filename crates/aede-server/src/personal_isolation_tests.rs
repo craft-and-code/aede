@@ -54,3 +54,24 @@ fn a_prepared_private_projection_is_not_admitted_after_its_session_signs_out() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[test]
+fn personal_list_does_not_publish_conflicting_legacy_album_references() {
+    let fixture = Fixture::new();
+    let mut catalog = fixture.0.catalog.try_read().unwrap().clone().unwrap();
+    catalog.releases[0].folder = "/library/Edition | Archive".into();
+    let current = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let legacy = EntityRef::new(EntityKind::Release, format!("{}/Disc 1", current.key));
+    let mut data = UserData::default();
+    data.entry("listener", &legacy, 1).loved = true;
+    data.entry("listener", &current, 2).rating = Some(4);
+    data.entry("someone-else", &legacy, 3).loved = true;
+    user::reconcile(&mut data, &catalog);
+    let rows = own_annotations(&data, &catalog, "listener");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].reference, current.to_token());
+    assert_eq!(rows[0].rating, Some(4));
+    assert!(!rows[0].loved);
+    assert!(data.find("listener", &legacy).unwrap().loved);
+    assert!(data.find("someone-else", &current).unwrap().loved);
+}

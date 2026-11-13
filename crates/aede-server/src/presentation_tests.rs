@@ -173,6 +173,43 @@ fn presentation_pagination_is_bounded_and_rejects_unknown_parameters() {
     );
 }
 
+#[tokio::test]
+async fn personal_catalogue_pages_resolve_requested_references_without_listing_the_catalogue() {
+    let state = sample_state();
+    let (release, artist) = {
+        let mut held = state.catalog.write().await;
+        let catalog = held.as_mut().unwrap();
+        catalog.releases[0].folder = "/library/Edition | Archive".into();
+        (
+            reference_of(catalog, EntityKind::Release, catalog.releases[0].id).unwrap(),
+            reference_of(catalog, EntityKind::Artist, catalog.artists[0].id).unwrap(),
+        )
+    };
+    let query = |refs: Value| {
+        Ok(Query(ReferencePaging {
+            refs: Some(refs.to_string()),
+            limit: Some(1),
+            ..Default::default()
+        }))
+    };
+    let page = albums(
+        State(state.clone()),
+        query(json!(["release:missing", release, release])),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0]["reference"], release);
+    let page = artists(State(state.clone()), query(json!([artist])))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0]["reference"], artist);
+    assert!(albums(State(state), query(json!([artist]))).await.is_err());
+}
+
 #[test]
 fn stale_cover_metadata_does_not_advertise_an_available_image() {
     let state = sample_state();
@@ -711,7 +748,7 @@ async fn album_pages_expose_owned_local_publication_types_without_fetching_metad
     state.catalog.write().await.as_mut().unwrap().files[0]
         .tags
         .insert("releasetype".into(), vec!["EP".into()]);
-    let page = albums(State(state), Ok(Query(Paging::default())))
+    let page = albums(State(state), Ok(Query(ReferencePaging::default())))
         .await
         .unwrap()
         .0;
