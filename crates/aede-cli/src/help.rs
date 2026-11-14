@@ -382,8 +382,7 @@ pub fn print_index() {
                        line: the same string fpcalc prints, so two copies of an
                        album can be compared, and aede doctor reports the ones
                        that match.
-                       Needs ffmpeg built with chromaprint, or fpcalc; it says
-                       which, and how to install either
+                       Needs Chromaprint's fpcalc on the machine running Aède
   extract [folder…]    Write the picture your files already carry into their
                        own folder, as cover.jpg. No network: it comes out of
                        the audio files, whatever the format — FLAC, MP3, MP4,

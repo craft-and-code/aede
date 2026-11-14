@@ -8566,7 +8566,7 @@ fn cli_output_snapshots_match_the_real_binary() {
 #[test]
 fn fingerprint_skip_snapshot_matches_saved_output() {
     // A library with one tagged file has no fingerprint work. This reaches
-    // the skipped-file message without requiring fpcalc or ffmpeg.
+    // the skipped-file message without requiring fpcalc.
     let sandbox = Sandbox::new("fingerprint_output_snapshot");
     let music = sandbox.dir.join("music");
     std::fs::create_dir_all(&music).expect("fixture music folder");

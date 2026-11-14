@@ -39,7 +39,6 @@ use crate::ui;
 struct Target {
     id: Id,
     path: String,
-    seconds: u32,
 }
 
 /// What the command would do, and why it would leave the rest alone.
@@ -51,8 +50,6 @@ struct Survey {
     named: usize,
     /// Skipped: the tags already carry the identifier a lookup would return.
     already_identified: usize,
-    /// Skipped: the catalog knows no length, and a lookup needs one.
-    no_length: usize,
 }
 
 pub fn fingerprint(args: &Args) -> Res {
@@ -88,15 +85,9 @@ pub fn fingerprint(args: &Args) -> Res {
         return Ok(());
     }
 
-    // A no-op run does not require a decoder.
-    let Some(by) = fingerprint::find() else {
-        return Err(fingerprint::missing().into());
-    };
-
     println!(
-        "  {} to decode, with {}",
-        ui::plural(survey.targets.len(), "file"),
-        by.program()
+        "  {} to decode, with fpcalc",
+        ui::plural(survey.targets.len(), "file")
     );
     println!(
         "  {}",
@@ -113,6 +104,10 @@ pub fn fingerprint(args: &Args) -> Res {
         return Ok(());
     }
 
+    let Some(program) = fingerprint::find() else {
+        return Err(fingerprint::missing().into());
+    };
+
     let (mut done, mut failed) = (0usize, 0usize);
     // Bound progress records so large libraries leave room for the final
     // summary in the worker's diagnostic capture.
@@ -122,7 +117,7 @@ pub fn fingerprint(args: &Args) -> Res {
             print!("\r  decoding: {}/{}", nth + 1, total);
             let _ = std::io::Write::flush(&mut std::io::stdout());
         }
-        match fingerprint::of(by, std::path::Path::new(&target.path), target.seconds) {
+        match fingerprint::of(&program, std::path::Path::new(&target.path)) {
             Ok(print) => {
                 done += 1;
                 if let Some(file) = catalog.files.get_mut(target.id as usize) {
@@ -229,13 +224,6 @@ fn listed(catalog: &Catalog, scope: &[String], wanted: &[String]) -> Res {
             ))
         );
     }
-    // The command to compare against, spelled exactly, **and the flag not to
-    // add**. `-length 0` includes the whole input instead of fpcalc's default
-    // 120-second preview. `fpcalc` numbers algorithms from one and ffmpeg from zero, so
-    // `fpcalc -algorithm 1` is a different algorithm and answers a different
-    // string — measured, not assumed. A reader told to compare, who reached for
-    // the flag whose number they had just been shown, would conclude that Aède
-    // was wrong. Naming the trap costs a line and saves that hour.
     println!(
         "  {}",
         ui::dim(
@@ -280,7 +268,6 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Sel
         done: 0,
         named: 0,
         already_identified: 0,
-        no_length: 0,
     };
     for file in &catalog.files {
         if !super::in_scope(&file.path, scope) {
@@ -325,27 +312,12 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Sel
             out.named += 1;
             continue;
         }
-        // A lookup is a fingerprint *and* a length, and the length comes from
-        // the file's own header at scan time. Without one there is nothing to
-        // ask, so there is nothing to decode for.
-        let Some(seconds) = length(file) else {
-            out.no_length += 1;
-            continue;
-        };
         out.targets.push(Target {
             id: file.id,
             path: file.path.clone(),
-            seconds,
         });
     }
     out
-}
-
-/// The file's length in whole seconds, when the catalog knows one.
-fn length(file: &aede_core::model::AudioFile) -> Option<u32> {
-    let ms = file.properties.duration_ms?;
-    let seconds = u32::try_from(ms / 1000).ok()?;
-    (seconds > 0).then_some(seconds)
 }
 
 /// The first value of a tag, or the empty string.
@@ -391,11 +363,6 @@ fn skipped(survey: &Survey) {
                 survey.named,
                 "is named by its own tags: --full fingerprints it anyway",
                 "are named by their own tags: --full fingerprints them anyway",
-            ),
-            (
-                survey.no_length,
-                "has no length on record, and a lookup needs one: aede scan reads it",
-                "have no length on record, and a lookup needs one: aede scan reads them",
             ),
         ],
         "file",

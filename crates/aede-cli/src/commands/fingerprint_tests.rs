@@ -2,13 +2,13 @@
 //!
 //! About which files the command picks, which is where its judgement is. The
 //! decoding itself is proved in `aede_core::fingerprint`, against a real
-//! ffmpeg.
+//! fpcalc.
 
 use super::*;
 use aede_core::model::builder::{ScannedFile, build};
 use aede_core::tags::{AudioProperties, RawTags};
 
-/// A library of one file per entry: `(title, artist, seconds)`.
+/// A library of one file per entry: `(title, artist, milliseconds)`.
 fn library(files: &[(&str, &str, u64)]) -> Catalog {
     tagged(files, false)
 }
@@ -91,21 +91,13 @@ fn missing_selects_identified_files_but_keeps_cached_fingerprints() {
 }
 
 #[test]
-fn a_file_with_no_length_is_counted_rather_than_decoded() {
-    // A lookup is a fingerprint *and* a length. Decoding a file whose length
-    // nothing knows would produce something that cannot be asked about — work
-    // done for an answer that could never be sent.
+fn a_file_with_no_catalogue_length_can_be_measured_by_fpcalc() {
     let catalog = library(&[("", "", 0)]);
-    let found = survey(&catalog, &[], &[], Selection::Unidentified);
-    assert!(found.targets.is_empty());
-    assert_eq!(found.no_length, 1);
-    // And `--full` does not lift this one: it is not a preference, it is a
-    // missing input.
-    assert!(
-        survey(&catalog, &[], &[], Selection::Full)
-            .targets
-            .is_empty()
-    );
+    for selection in [Selection::Unidentified, Selection::Missing, Selection::Full] {
+        let found = survey(&catalog, &[], &[], selection);
+        assert_eq!(found.targets.len(), 1);
+        assert_eq!(found.targets[0].id, catalog.files[0].id);
+    }
 }
 
 #[test]
@@ -129,24 +121,17 @@ fn a_file_already_fingerprinted_is_not_decoded_twice() {
 }
 
 #[test]
-fn the_length_offered_is_whole_seconds_of_what_the_header_said() {
-    let catalog = library(&[("", "", 183_400)]);
+fn short_catalogue_durations_do_not_override_the_helper() {
+    let catalog = library(&[("", "", 999)]);
     let found = survey(&catalog, &[], &[], Selection::Unidentified);
-    assert_eq!(found.targets[0].seconds, 183, "truncated, never rounded up");
+    assert_eq!(found.targets.len(), 1);
 }
 
 #[test]
-fn a_duration_outside_the_lookup_range_is_not_wrapped() {
-    let catalog = library(&[
-        ("", "", u64::from(u32::MAX) * 1000),
-        ("", "", (u64::from(u32::MAX) + 2) * 1000),
-        ("", "", u64::MAX),
-        ("", "", 999),
-    ]);
+fn out_of_range_catalogue_durations_do_not_override_the_helper() {
+    let catalog = library(&[("", "", u64::MAX)]);
     let found = survey(&catalog, &[], &[], Selection::Full);
     assert_eq!(found.targets.len(), 1);
-    assert_eq!(found.targets[0].seconds, u32::MAX);
-    assert_eq!(found.no_length, 3);
 }
 
 #[test]
