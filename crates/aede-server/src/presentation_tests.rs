@@ -326,6 +326,7 @@ fn status_advertises_dynamic_collection_and_album_page_contracts() {
         let response = crate::catalog::status(State(sample_state())).await;
         let value = serde_json::to_value(response.0).unwrap();
         assert_eq!(value["api_version"], 1);
+        assert_eq!(value["catalog_storage"], "json");
         assert!(
             value["capabilities"]
                 .as_array()
@@ -340,6 +341,17 @@ fn status_advertises_dynamic_collection_and_album_page_contracts() {
                 .iter()
                 .any(|v| v == "album_track_pages")
         );
+        let state = sample_state();
+        *state.sqlite_scan.write().await = Some(42);
+        *state.catalog.write().await = None;
+        let value =
+            serde_json::to_value(crate::catalog::status(State(state.clone())).await.0).unwrap();
+        assert_eq!(value["catalog_storage"], "sqlite");
+        assert_eq!(value["catalog_loaded"], true);
+        *state.sqlite_scan.write().await = None;
+        let value = serde_json::to_value(crate::catalog::status(State(state)).await.0).unwrap();
+        assert_eq!(value["catalog_storage"], "none");
+        assert_eq!(value["catalog_loaded"], false);
     });
 }
 

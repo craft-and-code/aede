@@ -184,11 +184,20 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         }
     }
     let sqlite = state.sqlite_scan.read().await.is_some();
+    let catalog_loaded = sqlite || state.catalog.read().await.is_some();
+    let catalog_storage = if sqlite {
+        "sqlite"
+    } else if !catalog_loaded {
+        "none"
+    } else {
+        "json"
+    };
     Json(Status {
         versions: serde_json::json!({"aede":env!("CARGO_PKG_VERSION"),"flaccompagnon":aede_core::FLACCOMPAGNON_VERSION}),
         status: "ok",
         api_version: 1,
-        catalog_loaded: sqlite || state.catalog.read().await.is_some(),
+        catalog_loaded,
+        catalog_storage,
         capabilities,
     })
 }

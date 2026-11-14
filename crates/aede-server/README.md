@@ -365,6 +365,8 @@ See [personal contracts](../../docs/server/personal.md#account-presentation-pref
 
 `POST /api/admin/v1/check` accepts only a catalog release reference for trusted-local sequential complete decoding. See [job contract](../../docs/server/jobs.md#post-apiadminv1check). `/api/v1/status` additionally reports `versions:{aede,flaccompagnon}`; the FlacCompagnon Core version comes from the locked linked dependency, not an external desktop installation.
 
+The status document includes the active catalogue storage (`sqlite`, `json` or `none`), without a path or integrity-check claim.
+
 ### Original audio exports
 
 | Route | Behavior |
