@@ -479,7 +479,7 @@ Par défaut, les fichiers correctement renseignés ou possédant déjà un ident
       /music/Original/01.flac
 ```
 
-Prérequis : Chromaprint, par `ffmpeg` ou `fpcalc`, et une clé d’API AcoustID définie dans `AEDE_ACOUSTID_KEY`. Le système identifie et suggère des correspondances sans jamais modifier les fichiers audio.
+Prérequis : l’outil `fpcalc` de Chromaprint, et une clé d’API AcoustID définie dans `AEDE_ACOUSTID_KEY`. Le système identifie et suggère des correspondances sans jamais modifier les fichiers audio.
 
 <div id="what-musicbrainz-does-not-contain" data-legacy-anchor></div>
 

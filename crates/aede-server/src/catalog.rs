@@ -92,6 +92,9 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "collection_rule_edit_v1",
         "query_editor_v1",
         "label_logos",
+        "missing_label_logos_v1",
+        "missing_artist_artwork_v1",
+        "missing_artist_artwork_v2",
         "album_track_pages",
         "artist_track_pages",
         "track_catalog_pages",
@@ -192,6 +195,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
 
 pub(super) async fn library(State(state): State<ApiState>) -> Result<Json<Library>, ApiError> {
     let catalog_revision = state.parental.catalog_revision().to_string();
+    let artwork_revision = state.artwork_revision.load(Ordering::Acquire).to_string();
     let sqlite = state.sqlite_scan.read().await.is_some();
     if sqlite && !crate::parental::supervised(&state) {
         return inspection::inspect(state, move |state| {
@@ -199,6 +203,7 @@ pub(super) async fn library(State(state): State<ApiState>) -> Result<Json<Librar
                 let count = |kind| reader.count(kind).map_err(runtime::sqlite_read_failed);
                 Ok(Library {
                     catalog_revision,
+                    artwork_revision,
                     scanned_at: reader.scanned_at,
                     files: count("file")?,
                     artists: count("artist")?,
@@ -215,6 +220,7 @@ pub(super) async fn library(State(state): State<ApiState>) -> Result<Json<Librar
     let catalog = guard.as_ref().ok_or_else(unavailable)?;
     Ok(Json(Library {
         catalog_revision,
+        artwork_revision,
         scanned_at: catalog.scanned_at,
         files: catalog.files.len(),
         artists: catalog.artists.len(),

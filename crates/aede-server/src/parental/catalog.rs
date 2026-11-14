@@ -162,7 +162,12 @@ pub(crate) fn route_allowed(state: &ApiState, path: &str) -> Result<(), ApiError
             || path.starts_with("/api/me/v1/m3u-files")
             || matches!(
                 path,
-                "/api/v1/roots" | "/api/v1/doctor" | "/api/v1/events" | "/api/v1/activity"
+                "/api/v1/roots"
+                    | "/api/v1/doctor"
+                    | "/api/v1/label-logos/missing"
+                    | "/api/v1/artwork/missing"
+                    | "/api/v1/events"
+                    | "/api/v1/activity"
             )
             || (path.starts_with("/api/me/v1/m3u/") && !path.ends_with("/playback")))
     {

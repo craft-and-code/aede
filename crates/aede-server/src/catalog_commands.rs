@@ -58,6 +58,8 @@ struct NavigationDetail {
     biography: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     logo: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo_origin: Option<aede_core::label_logo::Origin>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     track_credits: Option<credits::TrackCredits>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -605,15 +607,15 @@ async fn detail(
                 .filter(|_| kind == EntityKind::Track && !prepare)
                 .map(|sources| music_links::versions(catalog, sources, id))
                 .transpose()?,
+            logo_origin: (kind == EntityKind::Label)
+                .then(|| aede_core::label_logo::origin(&state.data_dir, &requested.key))
+                .flatten(),
             logo: (kind == EntityKind::Label).then(|| {
-                sources
-                    .as_ref()
-                    .and_then(|sources| {
-                        requested.resolve(catalog).and_then(|id| {
-                            crate::artwork::label_logo(catalog, sources, id, &state.data_dir)
-                        })
+                sources.as_ref().is_some_and(|sources| {
+                    requested.resolve(catalog).is_some_and(|id| {
+                        crate::artwork::has_label_logo(catalog, sources, id, &state.data_dir)
                     })
-                    .is_some()
+                })
             }),
         })
     };
@@ -1034,12 +1036,9 @@ fn browse_catalog(
                 if let Some(counts) = &label_counts {
                     *release_count = counts.get(&id).copied().unwrap_or_default();
                 }
-                *logo = sources
-                    .as_ref()
-                    .and_then(|sources| {
-                        crate::artwork::label_logo(catalog, sources, id, &state.data_dir)
-                    })
-                    .is_some();
+                *logo = sources.as_ref().is_some_and(|sources| {
+                    crate::artwork::has_label_logo(catalog, sources, id, &state.data_dir)
+                });
             }
             Ok(item)
         })

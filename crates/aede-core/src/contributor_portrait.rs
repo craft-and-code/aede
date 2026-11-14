@@ -11,7 +11,7 @@ const MAX_HEADER: u64 = 4096;
 const MAX_IMAGE: u64 = 8 * 1024 * 1024;
 
 /// Attribution supplied by the Commons file page and retained with its image.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Attribution {
     /// Canonical title without the file namespace.
     pub title: String,

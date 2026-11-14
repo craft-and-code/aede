@@ -508,7 +508,7 @@ By default, properly tagged files or files already holding a MusicBrainz ID are 
       /music/Original/01.flac
 ```
 
-Prerequisites: Chromaprint (`ffmpeg` or `fpcalc`) and an AcoustID API key configured in `AEDE_ACOUSTID_KEY`. The system identifies and suggests matches, but never alters audio files.
+Prerequisites: Chromaprint’s `fpcalc` and an AcoustID API key configured in `AEDE_ACOUSTID_KEY`. The system identifies and suggests matches, but never alters audio files.
 
 ## What MusicBrainz Does Not Contain
 

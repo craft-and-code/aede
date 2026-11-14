@@ -37,9 +37,20 @@ Renvoie HTTP 202, par exemple `{"task_id":1,"status":"queued","status_url":"/api
 
 ## POST /api/admin/v1/fingerprint
 
-Envoyez `{}` avec un compte administrateur pour calculer les empreintes Chromaprint manquantes des fichiers catalogués via `aede fingerprint --missing`. Le serveur doit disposer de `fpcalc` ou de FFmpeg avec le support Chromaprint. La tâche conserve les empreintes existantes et n’interroge pas AcoustID. La capacité `fingerprint_job` signale sa disponibilité.
+Envoyez `{}` avec un compte administrateur pour calculer les empreintes Chromaprint manquantes des fichiers catalogués via `aede fingerprint --missing`. Le serveur doit disposer de `fpcalc`. La tâche conserve les empreintes existantes et n’interroge pas AcoustID. La capacité `fingerprint_job` signale sa disponibilité.
 
 La réponse HTTP 202 fournit un identifiant de tâche. Le suivi utilise `task_kind:"fingerprint"` et la phase `progress.phase:"fingerprint"` avec le nombre de fichiers traités, le total et le nombre d’échecs lorsqu’ils sont disponibles.
+
+
+## Visuels de la bibliothèque
+
+`GET /api/v1/artwork/missing` (capacité `missing_artist_artwork_v2`) vérifie la présence locale des logos, arrière-plans, bannières et photos des artistes principaux des albums, comme dans la vue Artistes. Le paramètre `kind` vaut `all`, `logo`, `background`, `banner` ou `portrait`. La réponse indique le nombre d’artistes principaux (`artist_count`), le nombre d’artistes auxquels il manque au moins un visuel (`missing_artists`) et les compteurs par type (`missing`). Chaque ligne indique la référence de l’artiste, son nom et tous ses types de visuels manquants. Le contrôle utilise les mêmes emplacements que l’affichage, sans requête externe.
+
+### Logos des labels
+
+`GET /api/v1/label-logos/missing` (capacité `missing_label_logos_v1`) renvoie la liste paginée des labels dépourvus de logo, avec `offset`, `limit`, `total`, `items`, `max_import_bytes` et `import_supported`. Chaque ligne contient `reference`, `name` et `searchable`. La lecture est locale. L’import d’un logo fait évoluer `artwork_revision` dans `GET /api/v1/library`, ce qui permet aux clients connectés d’actualiser les images indépendamment du catalogue de lecture.
+
+Un administrateur peut envoyer `{"reference":"label:example"}` à `POST /api/admin/v1/label-logo`. Aède essaie Fanart.tv si une clé est configurée, puis suit la propriété P154 de l’identité Wikidata liée au label MusicBrainz. Les logos SVG de Commons sont récupérés sous forme de PNG fourni par Commons, avec leur provenance et leur licence. Une requête avec `bytes` (tableau d’octets) importe un PNG ou JPEG local de 1 Mio maximum, même sans identifiant MusicBrainz. La réponse donne la provenance, ou `null` si la recherche n’a rien trouvé. Les images existantes sont réutilisées et les dossiers audio restent intacts.
 
 ## POST /api/admin/v1/fetch
 

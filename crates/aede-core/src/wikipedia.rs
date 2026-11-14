@@ -130,12 +130,18 @@ pub fn entity_data_url(id: &str) -> String {
 /// explicit non-values and blank filenames are skipped. Ties retain source
 /// order. `None` means the entity supplied no usable image statement.
 pub fn portrait_file(response: &Json, id: &str) -> Option<String> {
+    image_claim(response, id, "P18")
+}
+
+/// A label's declared logo, distinct from its generic P18 image.
+pub fn logo_file(response: &Json, id: &str) -> Option<String> {
+    image_claim(response, id, "P154")
+}
+
+fn image_claim(response: &Json, id: &str, property: &str) -> Option<String> {
     let entities = response.get("entities")?;
-    let entity = match entities.get(id) {
-        Some(entity) => entity,
-        None => only_value(entities)?,
-    };
-    let statements = entity.get("claims")?.get("P18")?.as_arr()?;
+    let entity = entities.get(id).or_else(|| only_value(entities))?;
+    let statements = entity.get("claims")?.get(property)?.as_arr()?;
     for rank in ["preferred", "normal"] {
         for statement in statements {
             if statement
@@ -175,11 +181,20 @@ pub fn portrait_file(response: &Json, id: &str) -> Option<String> {
 /// Claims and P18 are optional, but a present table must keep its documented
 /// shape. Unreadable tables do not establish that an artist has no portrait.
 pub fn validate_portrait(response: &Json, id: &str) -> Result<(), &'static str> {
+    validate_image_claim(response, id, "P18")
+}
+
+/// Check the Wikidata logo table before treating an answer as an absence.
+pub fn validate_logo(response: &Json, id: &str) -> Result<(), &'static str> {
+    validate_image_claim(response, id, "P154")
+}
+
+fn validate_image_claim(response: &Json, id: &str, property: &str) -> Result<(), &'static str> {
     let entity = response
         .get("entities")
         .and_then(|entities| entities.get(id).or_else(|| only_value(entities)))
         .filter(|entity| matches!(entity, Json::Obj(_)))
-        .ok_or("Wikidata returned no unambiguous portrait entity")?;
+        .ok_or("Wikidata returned no unambiguous image entity")?;
     let Some(claims) = entity.get("claims") else {
         return Ok(());
     };
@@ -187,10 +202,10 @@ pub fn validate_portrait(response: &Json, id: &str) -> Result<(), &'static str> 
         return Err("Wikidata returned no valid claims table");
     };
     if claims
-        .get("P18")
+        .get(property)
         .is_some_and(|value| !matches!(value, Json::Arr(_)))
     {
-        return Err("Wikidata returned no valid portrait statements array");
+        return Err("Wikidata returned no valid image statements array");
     }
     Ok(())
 }

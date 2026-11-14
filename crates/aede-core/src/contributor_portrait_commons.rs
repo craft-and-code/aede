@@ -49,15 +49,19 @@ pub fn discover_filename(
 
 /// Accept a single Commons JPEG or PNG filename, without a path or namespace.
 pub fn valid_filename(filename: &str) -> bool {
+    valid_media_filename(filename, false)
+}
+
+fn valid_media_filename(filename: &str, svg: bool) -> bool {
     filename.len() <= 255
         && !filename.contains(['/', '\\', '|', '#', '<', '>', '[', ']', '{', '}'])
         && !filename.chars().any(char::is_control)
         && filename.rsplit_once('.').is_some_and(|(name, extension)| {
             !name.trim().is_empty()
-                && matches!(
+                && (matches!(
                     extension.to_ascii_lowercase().as_str(),
                     "jpg" | "jpeg" | "png"
-                )
+                ) || (svg && extension.eq_ignore_ascii_case("svg")))
         })
 }
 
@@ -65,28 +69,43 @@ pub fn valid_filename(filename: &str) -> bool {
 pub struct Download {
     /// Attribution to retain with the raster.
     pub attribution: Attribution,
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl Download {
     /// Read attribution and raster from the Commons API and its fixed media hosts.
     pub fn fetch(filename: &str) -> Result<Self, String> {
-        if !valid_filename(filename) {
+        Self::fetch_media(filename, false, std::time::Duration::from_secs(12))
+    }
+
+    pub(crate) fn fetch_logo(filename: &str) -> Result<Self, String> {
+        Self::fetch_media(filename, true, std::time::Duration::from_secs(2))
+    }
+
+    fn fetch_media(
+        filename: &str,
+        svg: bool,
+        timeout: std::time::Duration,
+    ) -> Result<Self, String> {
+        if !valid_media_filename(filename, svg) {
             return Err("invalid Commons filename".into());
         }
-        let mut client = Client::without_redirects(Client::identify(
-            "Aede",
-            env!("CARGO_PKG_VERSION"),
-            env!("CARGO_PKG_REPOSITORY"),
-        ));
+        let mut client = Client::fixed_provider(
+            Client::identify(
+                "Aede",
+                env!("CARGO_PKG_VERSION"),
+                env!("CARGO_PKG_REPOSITORY"),
+            ),
+            timeout,
+        );
         let title = encode_component(&format!("File:{filename}"));
         let url = format!(
-            "{COMMONS}/w/api.php?action=query&titles={title}&prop=imageinfo&format=json&formatversion=2&iiurlwidth=960&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiextmetadatafilter=Artist%7CAttribution%7CLicenseShortName%7CLicenseUrl%7CLicense%7CCopyrighted"
+            "{COMMONS}/w/api.php?action=query&titles={title}&prop=imageinfo&format=json&formatversion=2&iiurlwidth=960&iiprop=url%7Csize%7Cmime%7Cthumbmime%7Cextmetadata&iiextmetadatafilter=Artist%7CAttribution%7CLicenseShortName%7CLicenseUrl%7CLicense%7CCopyrighted"
         );
         let response = client
             .get_json(&url)
             .map_err(|failure| failure.to_string())?;
-        let (attribution, url, format, size) = details(&response).ok_or(
+        let (attribution, url, format, size) = media_details(&response, svg).ok_or(
             "Commons did not provide a supported image with verifiable attribution and license",
         )?;
         let bytes = client
@@ -123,10 +142,18 @@ impl Download {
     }
 }
 
+#[cfg(test)]
 fn details(response: &Json) -> Option<(Attribution, &str, &'static str, Option<u64>)> {
+    media_details(response, false)
+}
+
+fn media_details(
+    response: &Json,
+    svg: bool,
+) -> Option<(Attribution, &str, &'static str, Option<u64>)> {
     let page = response.get("query")?.get("pages")?.as_arr()?.first()?;
     let title = page.get("title")?.as_str()?.strip_prefix("File:")?;
-    if !valid_filename(title) {
+    if !valid_media_filename(title, svg) {
         return None;
     }
     let image = page.get("imageinfo")?.as_arr()?.first()?;
@@ -143,9 +170,16 @@ fn details(response: &Json) -> Option<(Attribution, &str, &'static str, Option<u
         }
         (media_url(image.get("url")?.as_str()?, UPLOADS)?, Some(size))
     };
-    let format = match image.get("mime")?.as_str()? {
-        "image/jpeg" => "jpg",
-        "image/png" => "png",
+    let mime = image.get("mime")?.as_str()?;
+    let format = match (mime, svg && thumbnail.is_some()) {
+        ("image/svg+xml", true)
+            if image.get("thumbmime").and_then(Json::as_str) == Some("image/png") =>
+        {
+            "png"
+        }
+
+        ("image/jpeg", _) => "jpg",
+        ("image/png", _) => "png",
         _ => return None,
     };
     let metadata = image.get("extmetadata")?;

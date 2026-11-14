@@ -4,8 +4,13 @@ use crate::subsonic::artwork::{Source, available, candidate, read_image};
 use aede_core::coverart::{self, Kind};
 
 pub(super) fn routes() -> Router<ApiState> {
-    Router::new().route("/api/v1/artwork", get(read))
+    Router::new()
+        .route("/api/v1/artwork", get(read))
+        .route("/api/v1/artwork/missing", get(report::read))
 }
+
+#[path = "artwork_report.rs"]
+mod report;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,6 +121,18 @@ pub(super) fn label_logo(
         .filter(|mbid| aede_core::musicbrainz::valid_id(mbid))
         .filter_map(|mbid| coverart::asset_destination(data_dir, EntityKind::Label, mbid))
         .find_map(|folder| beside(folder, Kind::Logo))
+}
+
+pub(super) fn has_label_logo(
+    catalog: &Catalog,
+    sources: &aede_core::sources::Sources,
+    id: Id,
+    data_dir: &Path,
+) -> bool {
+    catalog.label(id).is_some_and(|label| {
+        aede_core::label_logo::origin(data_dir, &label.key).is_some()
+            || label_logo(catalog, sources, id, data_dir).is_some()
+    })
 }
 
 fn select(catalog: &Catalog, data_dir: &Path, parameters: &Parameters) -> Result<Source, ApiError> {
@@ -250,9 +267,25 @@ async fn read(
                     .ok_or_else(|| invalid_query("invalid artwork reference"))?;
                 contributor_portraits::read(state, catalog, &reference, parameters.size)?
             } else {
-                let source = select(catalog, &state.data_dir, &parameters)?;
-                drop(guard);
-                read_image(source, parameters.size).map_err(|_| {
+                let retained = indexed
+                    .as_ref()
+                    .filter(|reference| reference.kind == EntityKind::Label)
+                    .and_then(|reference| reference.resolve(catalog))
+                    .and_then(|id| catalog.label(id))
+                    .filter(|label| {
+                        aede_core::label_logo::origin(&state.data_dir, &label.key).is_some()
+                    });
+                let image = if let Some(label) = retained {
+                    let key = label.key.clone();
+                    drop(guard);
+                    aede_core::label_logo::image(&state.data_dir, &key, parameters.size)
+                        .map_err(|_| ())
+                } else {
+                    let source = select(catalog, &state.data_dir, &parameters)?;
+                    drop(guard);
+                    read_image(source, parameters.size).map_err(|_| ())
+                };
+                image.map_err(|_| {
                     error(
                         StatusCode::CONFLICT,
                         "artwork_changed",

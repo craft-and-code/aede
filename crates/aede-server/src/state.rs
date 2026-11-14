@@ -31,6 +31,7 @@ impl Drop for ScanGuard {
 pub(super) struct ApiState {
     pub(super) data_dir: PathBuf,
     pub(super) catalog: Arc<RwLock<Option<Catalog>>>,
+    pub(super) artwork_revision: Arc<AtomicU64>,
     pub(super) sqlite_scan: Arc<RwLock<Option<u64>>>,
     pub(super) parental: Arc<crate::parental::ViewState>,
     pub(super) parental_scope: Option<crate::parental::Scope>,

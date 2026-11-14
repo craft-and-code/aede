@@ -28,6 +28,7 @@ pub mod conclusions;
 pub mod contributor_portrait;
 pub mod contributors;
 pub mod json;
+pub mod label_logo;
 pub mod lrclib;
 pub mod lyrics;
 /// Strict synchronized-lyrics fallback selection, without network IO.

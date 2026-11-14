@@ -106,6 +106,7 @@ fn command_test_state() -> ApiState {
     ApiState {
         data_dir: std::env::temp_dir(),
         catalog: Arc::new(tokio::sync::RwLock::new(None)),
+        artwork_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         parental: Arc::new(crate::parental::ViewState::default()),
         parental_scope: None,
         parental_pcm: None,

@@ -1,0 +1,57 @@
+use super::*;
+
+const PNG: &[u8] = include_bytes!("../tests/fixtures/images/rgba.png");
+
+#[test]
+fn logo_import_is_scoped_to_the_catalogue_identity_and_keeps_its_provenance() {
+    let dir = std::env::temp_dir().join(format!(
+        "aede-label-logo-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let identity = Identity {
+        key: "a/label".into(),
+        mbid: None,
+        #[cfg(feature = "fetch")]
+        wikidata: None,
+    };
+    assert!(Logo::manual(b"<svg/>").is_err());
+    assert!(Logo::manual(&vec![0; MAX_IMPORT_BYTES + 1]).is_err());
+    let logo = Logo::manual(PNG).unwrap();
+    assert!(logo.publish(&dir, &identity).unwrap());
+    assert!(!logo.publish(&dir, &identity).unwrap());
+    assert_eq!(origin(&dir, &identity.key), Some(Origin::Manual));
+    assert_eq!(image(&dir, &identity.key, None).unwrap().bytes, PNG);
+    assert!(origin(&dir, "another label").is_none());
+    let stored = path(&dir, &identity.key).unwrap();
+    let body = std::fs::read(&stored).unwrap();
+    let new = path(&dir, "another label").unwrap();
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    std::fs::write(&new, body).unwrap();
+    assert!(image(&dir, "another label", None).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wikidata_logo_does_not_pick_a_generic_image() {
+    let response = crate::json::parse(
+        r#"{"entities":{"Q1":{"claims":{
+        "P18":[{"mainsnak":{"datavalue":{"value":"Photo.jpg"}}}],
+        "P154":[{"rank":"deprecated","mainsnak":{"datavalue":{"value":"Old.svg"}}},
+                {"rank":"normal","mainsnak":{"datavalue":{"value":"Logo.svg"}}}]
+    }}}}"#,
+    )
+    .unwrap();
+    assert_eq!(crate::wikipedia::validate_logo(&response, "Q1"), Ok(()));
+    assert_eq!(
+        crate::wikipedia::logo_file(&response, "Q1").as_deref(),
+        Some("Logo.svg")
+    );
+    assert_eq!(
+        crate::wikipedia::portrait_file(&response, "Q1").as_deref(),
+        Some("Photo.jpg")
+    );
+}

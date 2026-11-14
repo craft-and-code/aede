@@ -940,6 +940,7 @@ fn serve_with_owner_transport(
         let state = ApiState {
             data_dir: data_dir.to_path_buf(),
             catalog: Arc::new(RwLock::new(publication.graph)),
+            artwork_revision: Arc::new(AtomicU64::new(0)),
             sqlite_scan: Arc::new(RwLock::new(publication.sqlite_scan)),
             parental: Arc::new(crate::parental::ViewState::default()),
             parental_scope: None,

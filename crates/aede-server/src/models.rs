@@ -22,6 +22,8 @@ pub(super) struct ScanResult {
 pub(super) struct Library {
     /// Process-local publication marker; unlike scan dates it also changes within one second.
     pub(super) catalog_revision: String,
+    /// Artwork changes can be observed without invalidating the playback graph.
+    pub(super) artwork_revision: String,
     pub(super) scanned_at: u64,
     pub(super) files: usize,
     pub(super) artists: usize,

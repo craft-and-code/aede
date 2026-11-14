@@ -814,8 +814,9 @@ fn attempt_label(
         Err(Refusal::Missing) => return Ok(Outcome::Nothing),
         Err(why) => return Err(why),
     };
-    fanarttv::label_response(&doc, &target.mbid).map_err(Refusal::Failed)?;
-    let Some(url) = fanarttv::label_logo_url(&doc) else {
+    let Some(url) =
+        fanarttv::checked_label_logo_url(&doc, &target.mbid).map_err(Refusal::Failed)?
+    else {
         return Ok(Outcome::Nothing);
     };
     if coverart::exists_beside(&target.destination, Kind::Logo) {
@@ -863,6 +864,11 @@ fn label_targets(
             if !super::fetch::reaches(wanted, &[label.name.as_str()])
                 || !scope.has_label(&label.key)
             {
+                return None;
+            }
+            // Explicit Diagnostic imports share the artwork presented for
+            // this label. A later bulk pass should not download it again.
+            if aede_core::label_logo::origin(data_dir, &label.key).is_some() {
                 return None;
             }
             let entity = EntityRef::of(catalog, EntityKind::Label, label.id)?;

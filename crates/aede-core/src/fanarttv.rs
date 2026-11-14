@@ -338,6 +338,12 @@ pub fn label_logo_url(response: &Json) -> Option<String> {
     best(response, "musiclabel").map(|thumb| thumb.url)
 }
 
+/// Confirm the returned label identity before choosing its artwork.
+pub fn checked_label_logo_url(response: &Json, mbid: &str) -> Result<Option<String>, String> {
+    label_response(response, mbid)?;
+    Ok(label_logo_url(response))
+}
+
 /// What to tell somebody who has no application key.
 ///
 /// Named separately from [`crate::acoustid::no_key`] rather than shared: the

@@ -84,32 +84,27 @@ impl Client {
     /// program that could not be bothered either. Build it with
     /// [`Client::identify`].
     pub fn new(user_agent: impl Into<String>, interval: Duration) -> Client {
-        Self::configured(user_agent, interval, true)
+        Self {
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(TIMEOUT))
+                .build()
+                .into(),
+            user_agent: user_agent.into(),
+            interval,
+            last: None,
+        }
     }
 
     /// Read a fixed provider without following a redirect to another host.
-    pub(crate) fn without_redirects(user_agent: impl Into<String>) -> Client {
-        Self::configured(user_agent, Duration::ZERO, false)
-    }
-
-    fn configured(
-        user_agent: impl Into<String>,
-        interval: Duration,
-        follow_redirects: bool,
-    ) -> Client {
-        let config = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT));
-        let config = if follow_redirects {
-            config.build()
-        } else {
-            config
-                .timeout_global(Some(Duration::from_secs(12)))
+    pub(crate) fn fixed_provider(user_agent: impl Into<String>, timeout: Duration) -> Client {
+        Self {
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(timeout))
                 .max_redirects(0)
                 .build()
-        };
-        Client {
-            agent: config.into(),
+                .into(),
             user_agent: user_agent.into(),
-            interval,
+            interval: Duration::ZERO,
             last: None,
         }
     }

@@ -159,7 +159,8 @@ Available to an administrator account session, or the optional `AEDE_ADMIN_TOKEN
 | `POST /api/admin/v1/scan` | No body. | Compatibility mode: synchronous rescan of watched roots; `200 {status:"completed",scanned_at,files}`. |
 | `POST /api/admin/v1/scan` | JSON object, including `{}`. | Asynchronous parameterized scan; `202 {task_id,status:"queued",status_url}`. |
 | `POST /api/admin/v1/fetch` | JSON object, including `{}`. | Asynchronous fetch with the same pass selection as the CLI; same 202 response. |
-| `POST /api/admin/v1/fingerprint` | Empty JSON object. | Compute missing Chromaprint fingerprints locally; same 202 response. |
+| `POST /api/admin/v1/fingerprint` | Empty JSON object. | Compute missing Chromaprint fingerprints with the server’s fpcalc; same 202 response. |
+| `POST /api/admin/v1/label-logo` | Label `reference` and optional PNG/JPEG `bytes`. | Explicit provider lookup or local import. See [label logo API](../../docs/server/jobs.md#label-logos). |
 | `GET /api/admin/v1/tasks/{id}` | None. | Current task status and bounded result (also supports HEAD). |
 | `POST /api/admin/v1/tasks/{id}/cancel` | No body. | `202 {task_id,status:"cancel_requested",status_url}`. |
 | `GET /api/admin/v1/annotation?ref=<token>` | None. | The local owner's annotation, or `annotation: null` when nothing was written. |
@@ -291,6 +292,8 @@ See [native presentation](../../docs/server/presentation.md) for complete contra
 | `GET /api/v1/presentation/edition-comparison` | Aligned tracks, source formats and retained analysis evidence for two local editions |
 | `GET /api/v1/presentation/analysis` | Retained per-album analysis coverage and catalog file totals |
 | `GET /api/v1/artwork` | Bounded catalog-selected local images and spectra |
+| `GET /api/v1/artwork/missing` | Local coverage totals and paginated missing artists by artwork type |
+| `GET /api/v1/label-logos/missing` | Paginated inventory of labels without local artwork. See [label logo API](../../docs/server/jobs.md#label-logos). |
 | `GET /api/me/v1/annotations` | Current-owner annotation index |
 | `POST /api/me/v1/m3u` | Private static playlist and server-side M3U publication |
 | `GET /api/me/v1/m3u` | Private playlist summaries |

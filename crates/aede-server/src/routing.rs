@@ -47,6 +47,7 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
         .merge(audio_features::routes())
         .merge(presentation::routes())
         .merge(artwork::routes())
+        .merge(label_logos::routes(admin_enabled))
         .merge(analysis_report::routes());
     if admin_enabled {
         routes = routes
@@ -175,8 +176,11 @@ fn requires_graph(path: &str) -> bool {
                 | "/api/v1/presentation/albums"
                 | "/api/v1/presentation/tracks"
                 | "/api/v1/labels"
+                | "/api/v1/label-logos/missing"
+                | "/api/admin/v1/label-logo"
                 | "/api/v1/label"
                 | "/api/v1/artwork"
+                | "/api/v1/artwork/missing"
                 | "/api/me/v1/parental"
                 | "/api/me/v1/preferences"
         )

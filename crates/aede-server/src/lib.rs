@@ -98,6 +98,7 @@ mod exports;
 mod fetch_service_keys;
 mod inspection;
 mod jobs;
+mod label_logos;
 mod library_tools;
 mod missing_cover_cache;
 mod rip_eac;

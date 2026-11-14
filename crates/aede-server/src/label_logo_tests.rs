@@ -232,3 +232,121 @@ fn label_logo_http_presence_and_local_image_agree_without_enrichment() {
         );
     });
 }
+
+#[test]
+fn missing_label_logo_can_be_imported_for_an_unidentified_label_only_by_an_admin() {
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+    let fixture = fixture(None);
+    crate::test_support::test_runtime().block_on(async {
+        let accounts = fixture.accounts();
+        let tokens: Vec<_> = ["operator", "alice"]
+            .into_iter()
+            .map(|name| {
+                let principal =
+                    auth::start_session(&fixture.0, &accounts, accounts.find(name).unwrap())
+                        .unwrap()
+                        .0;
+                format!("Bearer {}", auth::session_token(&principal))
+            })
+            .collect();
+        let app = crate::router(fixture.0.clone(), "127.0.0.1:17919".parse().unwrap());
+        let send = |method, path, token: &str, body: String| {
+            app.clone().oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header(header::HOST, "127.0.0.1:17919")
+                    .header(header::AUTHORIZATION, token)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(axum::body::Body::from(body))
+                    .unwrap(),
+            )
+        };
+        let decode = |response: Response| async {
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let list = "/api/v1/label-logos/missing?limit=1";
+        let library = "/api/v1/library";
+        let import = "/api/admin/v1/label-logo";
+        let png = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+        let body = json!({"reference":"label:example-label","bytes":png.as_slice()}).to_string();
+        let before = decode(send("GET", list, &tokens[1], String::new()).await.unwrap()).await;
+        let library_before = decode(
+            send("GET", library, &tokens[1], String::new())
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(before["total"], 1);
+        assert_eq!(
+            before["items"][0],
+            json!({
+                "reference":"label:example-label","name":"Example Label","searchable":false
+            })
+        );
+        assert_eq!(
+            send("POST", import, &tokens[1], body.clone())
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        let bad = json!({"reference":"label:example-label","bytes":[1,2,3]}).to_string();
+        assert_eq!(
+            send("POST", import, &tokens[0], bad)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let response = send("POST", import, &tokens[0], body).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(decode(response).await, json!({"provider":"manual"}));
+        let after = decode(send("GET", list, &tokens[1], String::new()).await.unwrap()).await;
+        assert_eq!(after["total"], 0);
+        let library_after = decode(
+            send("GET", library, &tokens[1], String::new())
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            library_before["catalog_revision"], library_after["catalog_revision"],
+            "publishing an image must not retire active playback"
+        );
+        assert_eq!(library_before["artwork_revision"], "0");
+        assert_eq!(library_after["artwork_revision"], "1");
+        let detail = decode(
+            send(
+                "GET",
+                "/api/v1/label?ref=label:example-label",
+                &tokens[1],
+                String::new(),
+            )
+            .await
+            .unwrap(),
+        )
+        .await;
+        assert_eq!(detail["logo_origin"], json!({"provider":"manual"}));
+        assert_eq!(detail["logo"], true);
+        let image = send(
+            "GET",
+            "/api/v1/artwork?ref=label:example-label&kind=logo",
+            &tokens[1],
+            String::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(image.status(), StatusCode::OK);
+        assert_eq!(
+            &axum::body::to_bytes(image.into_body(), 1024 * 1024)
+                .await
+                .unwrap()[..],
+            png
+        );
+    });
+}

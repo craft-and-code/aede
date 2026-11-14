@@ -37,9 +37,20 @@ Returns HTTP 202, for example `{"task_id":1,"status":"queued","status_url":"/api
 
 ## POST /api/admin/v1/fingerprint
 
-Send `{}` as an administrator to compute missing Chromaprint fingerprints for catalogued files using `aede fingerprint --missing`. Aède needs `fpcalc` or FFmpeg with Chromaprint support on the server. This task keeps existing fingerprints and makes no AcoustID requests. The `fingerprint_job` capability advertises support.
+Send `{}` as an administrator to compute missing Chromaprint fingerprints for catalogued files using `aede fingerprint --missing`. Aède needs `fpcalc` on the server. This task keeps existing fingerprints and makes no AcoustID requests. The `fingerprint_job` capability advertises support.
 
 The HTTP 202 response returns a task ID. Task status uses `task_kind:"fingerprint"` and reports `progress.phase:"fingerprint"` with processed, total and failed file counts when available.
+
+
+## Library artwork
+
+`GET /api/v1/artwork/missing` (capability `missing_artist_artwork_v2`) checks local logos, backgrounds, banners and portraits for principal album artists, matching the Artists view. Set `kind` to `all`, `logo`, `background`, `banner` or `portrait`. The response includes the count of principal artists (`artist_count`), the number with incomplete artwork (`missing_artists`), and counts by kind (`missing`). Each row includes the artist reference, name and all of their missing artwork kinds. The check uses the normal presentation locations with no external requests.
+
+### Label logos
+
+`GET /api/v1/label-logos/missing` (capability `missing_label_logos_v1`) returns a paginated catalogue-wide inventory with `offset`, `limit`, `total`, `items`, `max_import_bytes` and `import_supported`. Each item has a label `reference`, `name` and `searchable` flag. The read uses local artwork and does not contact providers. Importing a logo advances the process-local `artwork_revision` in `GET /api/v1/library`, so connected clients can refresh artwork independently of the playback graph.
+
+An administrator can POST `{"reference":"label:example"}` to `/api/admin/v1/label-logo`. It tries Fanart.tv when a key is configured, then follows the exact MusicBrainz label’s Wikidata P154 claim to Commons. Commons origin and licence are retained with the image. SVG artwork from Commons is admitted as a provider-rendered PNG. A POST with `bytes` (an array of octets) instead imports a local JPEG or PNG of at most 1 MiB. This also works for a label without a MusicBrainz identity. The response returns provenance, or `null` when a completed search found nothing. Existing images are reused and audio folders remain untouched.
 
 ## POST /api/admin/v1/fetch
 

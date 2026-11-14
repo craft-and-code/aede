@@ -605,6 +605,33 @@ impl Reader {
         self.select_artists(offset, limit, &Selection::default())
     }
 
+    /// Read the Artists view's principal identities and their release folders.
+    pub fn artists_for_artwork(&self, first_id: i64, limit: usize) -> Result<Catalog, StoreError> {
+        let mut tables = Tables::new();
+        self.rows(
+            &mut tables,
+            "artist",
+            "SELECT a.ordinal,a.payload FROM browse_principal_artist p
+             CROSS JOIN catalog_row a ON a.kind='artist' AND a.ordinal=p.id
+             WHERE p.id>=? ORDER BY p.id LIMIT ?",
+            params![first_id, sql_count(limit)?],
+        )?;
+        let artists = &tables["artist"];
+        if let (Some(first), Some(last)) = (
+            artists.keys().next().copied(),
+            artists.keys().next_back().copied(),
+        ) {
+            self.rows(
+                &mut tables,
+                "release",
+                "SELECT ordinal,payload FROM catalog_row
+                 WHERE kind='release' AND json_extract(payload,'$.album_artist_id') BETWEEN ? AND ?",
+                params![first, last],
+            )?;
+        }
+        self.graph(tables)
+    }
+
     /// Read an artist page selected by name or canonical identity.
     pub fn select_artists(
         &self,

@@ -90,3 +90,18 @@ fn publishes_portrait_and_attribution_together_and_keeps_the_first_import() {
     assert!(image(&directory, "../not-an-id", None).is_none());
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn svg_logo_uses_only_the_commons_png_thumbnail() {
+    let response = crate::json::parse(r#"{"query":{"pages":[{"title":"File:Example.svg","imageinfo":[{
+        "url":"https://upload.wikimedia.org/wikipedia/commons/a/ab/Example.svg",
+        "thumburl":"https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Example.svg/960px-Example.svg.png",
+        "mime":"image/svg+xml","thumbmime":"image/png","size":20,
+        "extmetadata":{"Artist":{"value":"Example author"},"LicenseShortName":{"value":"Public domain"},"License":{"value":"pd"},"Copyrighted":{"value":"False"}}
+    }]}]}}"#).unwrap();
+    let (credit, url, format, size) = media_details(&response, true).unwrap();
+    assert!(url.ends_with("Example.svg.png"));
+    assert_eq!((format, size), ("png", None));
+    assert_eq!(credit.author, "Example author");
+    assert!(details(&response).is_none());
+}
