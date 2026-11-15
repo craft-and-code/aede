@@ -742,6 +742,22 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
                 low.map(|l| value >= l).unwrap_or(true) && high.map(|h| value <= h).unwrap_or(true)
             }
         },
+        Test::Contains(wanted) if term.field == Field::Album => {
+            let Some(release) = context
+                .catalog
+                .track(track)
+                .and_then(|track| track.release_id)
+                .and_then(|id| context.catalog.release(id))
+            else {
+                return false;
+            };
+            let wanted = text::normalize(wanted);
+            text::normalize(&release.title).contains(&wanted)
+                || release
+                    .mbid
+                    .as_ref()
+                    .is_some_and(|id| text::normalize(id) == wanted)
+        }
         Test::Contains(wanted) => {
             let wanted = text::normalize(wanted);
             texts_of(&term.field, context, track)

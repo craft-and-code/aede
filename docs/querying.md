@@ -46,6 +46,8 @@ Use `*:"AC:DC"` or `*:"OR"` to search across fields without interpreting a colon
 | `tag`                    | Text         | User tag/label                | `tag:vinyl`, `album.tag:audiophile`        |
 | `note`                   | Text         | User Markdown note content    | `note:remaster`, `artist.note:concert`     |
 
+`album:13` searches for `13` within the album title. To select an edition by its MusicBrainz identifier, supply the complete identifier. `album:=13` requires the full album title to be `13`.
+
 ### Credits and Who Did What
 
 A music catalog is a graph, not a flat table. Aède indexes distinct creative roles so you can query liner notes with surgical accuracy:

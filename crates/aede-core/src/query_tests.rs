@@ -944,6 +944,36 @@ fn exact_and_contains_are_different_questions() {
 }
 
 #[test]
+fn album_contains_matches_the_title_and_requires_a_complete_edition_identifier() {
+    let mut catalog = catalog();
+    let actual = "1182917b-cbf8-4cee-869c-0bacb13bb1fb";
+    catalog
+        .releases
+        .iter_mut()
+        .find(|r| r.title == "Legion")
+        .unwrap()
+        .title = "13 Live".into();
+    catalog
+        .releases
+        .iter_mut()
+        .find(|r| r.title == "Kind of Blue")
+        .unwrap()
+        .mbid = Some(actual.into());
+    let data = UserData::default();
+
+    assert_eq!(titles("album:13", &catalog, &data), ["Satan Spawn"]);
+    assert!(titles("album:=13", &catalog, &data).is_empty());
+    assert_eq!(
+        titles(&format!("album:{actual}"), &catalog, &data),
+        ["So What"]
+    );
+    assert_eq!(
+        titles(&format!("album:={actual}"), &catalog, &data),
+        ["So What"]
+    );
+}
+
+#[test]
 fn a_result_can_be_put_in_order_and_the_unknown_goes_last() {
     // "Unknown" is not "smallest": sorting by year must not open with
     // everything nobody ever tagged, whichever way round it is asked.
