@@ -92,7 +92,7 @@ export function App() {
           if (!next.running) setSecret("");
         }
       } catch (reason) {
-        if (alive) setError(String(reason));
+        if (alive && expected === revision) setError(String(reason));
       } finally {
         pending = false;
       }

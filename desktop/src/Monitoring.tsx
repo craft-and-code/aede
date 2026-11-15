@@ -183,7 +183,8 @@ export function LogsView() {
           if (alive && box) box.scrollTop = box.scrollHeight;
         });
     } catch (error) {
-      if (alive) setError(error instanceof Error ? error.message : String(error));
+      if (alive && expected === revision)
+        setError(error instanceof Error ? error.message : String(error));
     } finally {
       pending = false;
     }
