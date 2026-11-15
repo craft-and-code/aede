@@ -176,3 +176,26 @@ fn invalid_content_still_consumes_the_aggregate_batch_budget() {
         Err(Error::TooLarge)
     ));
 }
+
+#[test]
+fn inventory_content_projection_does_not_rediscover_later_files_or_accept_new_scope() {
+    let fixture = Fixture::new();
+    let roots = fixture.roots();
+    let first = fixture.0.join("first.m3u");
+    let later = fixture.0.join("later.m3u");
+    fs::write(&first, "one.flac\n").unwrap();
+    let inventory = discover(&roots, &[]).unwrap();
+    fs::write(&later, "two.flac\n").unwrap();
+    let ids = [first, later].map(|path| metadata(&path).unwrap().id);
+    let window = inventory.read_page(&roots, &[], &ids).unwrap();
+    assert_eq!(window[0].as_ref().unwrap().content, "one.flac\n");
+    assert!(matches!(window[1], Err(Error::NotFound)));
+    assert!(matches!(
+        inventory.read_page(&[], &[], &ids),
+        Err(Error::Changed)
+    ));
+    assert!(matches!(
+        inventory.read_page(&[], &roots, &ids),
+        Err(Error::Changed)
+    ));
+}

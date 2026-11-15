@@ -93,9 +93,11 @@ async fn source_corrections_follow_the_current_owner_and_explicit_processing_int
         Some(Arc::new(user::AlbumProfile::from_profile(&base).unwrap()));
     user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
     let start=Start::parse(&serde_json::json!({"type":"start","track":reference.to_token(),"interactive":true,"normalize":"off","album_dsp":"client"}).to_string()).unwrap();
+    let reader = StoreLock::try_read(&fixture.0.data_dir).unwrap();
     let (captured, _) = sources(&fixture.0, std::slice::from_ref(&reference), &alice, &start)
         .await
         .unwrap();
+    drop(reader);
     assert_eq!(captured[0].album_dsp.as_ref().unwrap().preamp_db(), -3.);
     let (other, _) = sources(&fixture.0, std::slice::from_ref(&reference), &bob, &start)
         .await

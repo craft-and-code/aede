@@ -821,6 +821,11 @@ fn track_lyrics_acquisition_passes_only_the_validated_file_to_the_existing_fetch
             panic!("expected fetch")
         };
         assert!(fetch.lyrics && fetch.yes);
+        assert_eq!(fetch.lyrics_choice, Some(0));
+        assert_eq!(
+            fetch.lyrics_track.as_deref(),
+            Some(track.reference.as_str())
+        );
         assert!(!fetch.covers && !fetch.images && !fetch.full && !fetch.identify);
         assert_eq!(
             fetch.targets,
@@ -838,6 +843,19 @@ fn track_lyrics_acquisition_passes_only_the_validated_file_to_the_existing_fetch
         .await
         .unwrap_err();
         assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+        for candidate in [0, 9_007_199_254_740_992_u64] {
+            let body = serde_json::json!({"track":track.reference, "candidate_id":candidate});
+            assert_eq!(
+                lyrics_route(
+                    State(fixture.0.clone()),
+                    request("POST", "/api/admin/v1/lyrics", body.to_string())
+                )
+                .await
+                .unwrap_err()
+                .status,
+                StatusCode::BAD_REQUEST,
+            );
+        }
     });
 }
 

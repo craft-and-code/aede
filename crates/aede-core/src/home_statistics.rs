@@ -101,15 +101,28 @@ pub fn report(
         metric.known_ms = metric.known_ms.max(metric.retained_ms);
         metric.visits = metric.visits.max(metric.retained_visits);
     }
+    let mut completed_tracks = crate::listening::completed_tracks(data, owner);
+    let mut proof_dates = BTreeMap::<_, u64>::new();
     for (reference, at) in crate::listen_later::completion_times(catalog, data, owner) {
-        let metric = tracks.entry(reference).or_default();
-        metric.last_completed_at = metric.last_completed_at.max(Some(at));
+        if at > 0
+            && let Some(release) = index
+                .tracks
+                .get(&reference)
+                .and_then(|track| track.release_id)
+        {
+            let date = proof_dates.entry(release).or_default();
+            *date = (*date).max(at);
+        }
+        completed_tracks.insert(reference);
     }
     let mut albums = BTreeMap::new();
     let mut artists = BTreeMap::new();
     let mut genres = BTreeMap::new();
     let mut unresolved_visits = 0u64;
     for (reference, metric) in &tracks {
+        if metric.visits == 0 {
+            continue;
+        }
         let Some(track) = index.tracks.get(reference) else {
             unresolved_visits = unresolved_visits.saturating_add(metric.visits);
             continue;
@@ -124,13 +137,16 @@ pub fn report(
             index::add(&mut genres, genre, metric);
         }
     }
-    let completed = crate::listening::completed_albums(catalog, data, owner);
+    let completed = crate::listening::albums_with_completed_tracks(catalog, &completed_tracks);
     let mut completed_albums: Vec<_> = completed
         .iter()
         .filter_map(|id| {
             let release = catalog.release(*id)?;
             let reference = EntityRef::of(catalog, EntityKind::Release, *id)?;
-            let at = albums.get(id).and_then(|metric| metric.last_completed_at);
+            let at = albums
+                .get(id)
+                .and_then(|metric| metric.last_completed_at)
+                .max(proof_dates.get(id).copied());
             Some((at, release.title.clone(), reference.to_token()))
         })
         .collect();

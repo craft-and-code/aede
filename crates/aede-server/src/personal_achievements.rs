@@ -21,18 +21,19 @@ async fn read(
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, mut data) = locked_personal(&state)?;
-        owner.recheck(&state)?;
-        let prepared = aede_core::achievements::refresh(
-            &catalog,
-            &mut data,
-            &owner.id,
-            false,
-            clock::now_seconds(),
-        )
-        .map(Json)
-        .map_err(invalid_query)?;
-        owner.admit(&state, prepared)
+        inspect_personal(&state, |catalog, mut data| {
+            owner.recheck(&state)?;
+            let prepared = aede_core::achievements::refresh(
+                catalog,
+                &mut data,
+                &owner.id,
+                false,
+                clock::now_seconds(),
+            )
+            .map(Json)
+            .map_err(invalid_query)?;
+            owner.admit(&state, prepared)
+        })
     })?
     .await
     .map_err(|_| unavailable())?

@@ -2,7 +2,10 @@
 
 use super::*;
 use aede_core::{doctor, query, sources, stats};
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 const MAX_TEXT_BYTES: usize = MAX_SEARCH_TEXT_BYTES;
 const MAX_QUERY_PARTS: usize = 64;
@@ -39,19 +42,17 @@ struct Window {
 
 impl Window {
     fn page<T>(self, rows: Vec<T>, scanned_at: u64) -> Page<T> {
-        Page {
-            total: rows.len(),
-            items: rows
-                .into_iter()
+        let total = rows.len();
+        Page::new(
+            rows.into_iter()
                 .skip(self.offset)
                 .take(self.limit)
                 .collect(),
-            offset: self.offset,
-            limit: self.limit,
+            total,
+            self.offset,
+            self.limit,
             scanned_at,
-            catalog_revision: None,
-            catalogue_on_demand: None,
-        }
+        )
     }
 }
 
@@ -333,20 +334,25 @@ struct Bucket {
     bytes: u64,
 }
 
-fn buckets(rows: Vec<stats::Bucket>, window: Window, scanned_at: u64) -> Page<Bucket> {
-    window.page(
-        rows.into_iter()
+fn buckets(rows: &[stats::Bucket], window: Window, scanned_at: u64) -> Page<Bucket> {
+    Page::new(
+        rows.iter()
+            .skip(window.offset)
+            .take(window.limit)
             .map(|row| Bucket {
-                label: row.label,
+                label: row.label.clone(),
                 count: row.count,
                 bytes: row.bytes,
             })
             .collect(),
+        rows.len(),
+        window.offset,
+        window.limit,
         scanned_at,
     )
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct RoleItem {
     role: String,
     artists: usize,
@@ -354,16 +360,18 @@ struct RoleItem {
 }
 
 fn role_items(catalog: &Catalog) -> Vec<RoleItem> {
-    catalog
-        .roles_in_use()
+    let mut roles = BTreeMap::<&str, (BTreeSet<Id>, usize)>::new();
+    for credit in &catalog.credits {
+        let (artists, count) = roles.entry(&credit.role).or_default();
+        artists.insert(credit.artist_id);
+        *count += 1;
+    }
+    roles
         .into_iter()
-        .map(|role| {
-            let artists = catalog.artists_in_role(role);
-            RoleItem {
-                role: role.to_string(),
-                artists: artists.len(),
-                credits: artists.iter().map(|(_, count)| count).sum(),
-            }
+        .map(|(role, (artists, credits))| RoleItem {
+            role: role.to_string(),
+            artists: artists.len(),
+            credits,
         })
         .collect()
 }
@@ -375,19 +383,40 @@ struct ArtistCount {
     tracks: usize,
 }
 
-fn artist_counts(catalog: &Catalog, counts: Vec<(Id, usize)>, window: Window) -> Page<ArtistCount> {
-    window.page(
-        counts
-            .into_iter()
-            .filter_map(|(id, tracks)| {
-                catalog.artist(id).map(|artist| ArtistCount {
-                    reference: reference(catalog, EntityKind::Artist, id),
-                    name: artist.name.clone(),
-                    tracks,
-                })
+fn artist_counts(catalog: &Catalog, counts: &[(Id, usize)], window: Window) -> Page<ArtistCount> {
+    let rows = counts
+        .iter()
+        .skip(window.offset)
+        .take(window.limit)
+        .filter_map(|&(id, tracks)| {
+            let artist = catalog.artist(id)?;
+            Some(ArtistCount {
+                reference: reference(catalog, EntityKind::Artist, id),
+                name: artist.name.clone(),
+                tracks,
             })
-            .collect(),
+        })
+        .collect();
+    Page::new(
+        rows,
+        counts.len(),
+        window.offset,
+        window.limit,
         catalog.scanned_at,
+    )
+}
+
+fn report_page<T: Clone>(rows: &[T], window: Window, scanned_at: u64) -> Page<T> {
+    Page::new(
+        rows.iter()
+            .skip(window.offset)
+            .take(window.limit)
+            .cloned()
+            .collect(),
+        rows.len(),
+        window.offset,
+        window.limit,
+        scanned_at,
     )
 }
 
@@ -408,6 +437,7 @@ struct Top {
 #[derive(Serialize)]
 struct Statistics {
     scanned_at: u64,
+    catalog_revision: String,
     files: usize,
     tracks: usize,
     albums: usize,
@@ -429,47 +459,101 @@ struct Statistics {
     top: Top,
 }
 
-fn statistics_for(catalog: &Catalog, held: &sources::Sources, window: Window) -> Statistics {
-    let computed = stats::compute(catalog);
-    let scanned_at = catalog.scanned_at;
-    let countries = aede_core::places::countries(catalog, held)
-        .into_iter()
-        .map(|place| stats::Bucket {
-            label: place.name,
-            count: place.artists.len(),
-            bytes: 0,
-        })
-        .collect();
-    Statistics {
-        scanned_at,
-        files: computed.files,
-        tracks: computed.tracks,
-        albums: computed.releases,
-        compilations: computed.compilations,
-        artists: computed.artists,
-        album_artists: computed.album_artists,
-        labels: computed.labels,
-        genres: computed.genres,
-        duration_ms: computed.total_duration_ms,
-        bytes: computed.total_bytes,
-        tracks_without_album: computed.orphan_tracks,
-        completeness: Completeness {
-            covers: computed.cover_ratio,
-            years: computed.year_ratio,
-            genres: computed.genre_ratio,
-            mbid: computed.mbid_ratio,
-        },
-        by_codec: buckets(computed.by_codec, window, scanned_at),
-        by_quality: buckets(computed.by_quality, window, scanned_at),
-        by_sample_rate: buckets(computed.by_sample_rate, window, scanned_at),
-        by_decade: buckets(computed.by_decade, window, scanned_at),
-        by_country: buckets(countries, window, scanned_at),
-        roles: window.page(role_items(catalog), scanned_at),
-        top: Top {
-            artists: artist_counts(catalog, stats::top_artists(catalog, usize::MAX), window),
-            writers: artist_counts(catalog, stats::top_writers(catalog, usize::MAX), window),
-        },
+struct StatisticsReport {
+    catalogue: stats::Stats,
+    scanned_at: u64,
+    revision: String,
+    countries: Vec<stats::Bucket>,
+    roles: Vec<RoleItem>,
+    artists: Vec<(Id, usize)>,
+    writers: Vec<(Id, usize)>,
+}
+
+impl StatisticsReport {
+    fn build(catalog: &Catalog, held: &sources::Sources, publication: u64) -> Self {
+        let countries = aede_core::places::countries(catalog, held)
+            .into_iter()
+            .map(|place| stats::Bucket {
+                label: place.name,
+                count: place.artists.len(),
+                bytes: 0,
+            })
+            .collect::<Vec<_>>();
+        // Country buckets also depend on source claims, which can change without a catalogue publication.
+        let mut revision = DefaultHasher::new();
+        publication.hash(&mut revision);
+        for country in &countries {
+            (&country.label, country.count).hash(&mut revision);
+        }
+        Self {
+            catalogue: stats::compute(catalog),
+            scanned_at: catalog.scanned_at,
+            revision: revision.finish().to_string(),
+            countries,
+            roles: role_items(catalog),
+            artists: stats::top_artists(catalog, usize::MAX),
+            writers: stats::top_writers(catalog, usize::MAX),
+        }
     }
+    fn page(&self, catalog: &Catalog, window: Window) -> Statistics {
+        let computed = &self.catalogue;
+        let scanned_at = self.scanned_at;
+        Statistics {
+            scanned_at,
+            catalog_revision: self.revision.clone(),
+            files: computed.files,
+            tracks: computed.tracks,
+            albums: computed.releases,
+            compilations: computed.compilations,
+            artists: computed.artists,
+            album_artists: computed.album_artists,
+            labels: computed.labels,
+            genres: computed.genres,
+            duration_ms: computed.total_duration_ms,
+            bytes: computed.total_bytes,
+            tracks_without_album: computed.orphan_tracks,
+            completeness: Completeness {
+                covers: computed.cover_ratio,
+                years: computed.year_ratio,
+                genres: computed.genre_ratio,
+                mbid: computed.mbid_ratio,
+            },
+            by_codec: buckets(&computed.by_codec, window, scanned_at),
+            by_quality: buckets(&computed.by_quality, window, scanned_at),
+            by_sample_rate: buckets(&computed.by_sample_rate, window, scanned_at),
+            by_decade: buckets(&computed.by_decade, window, scanned_at),
+            by_country: buckets(&self.countries, window, scanned_at),
+            roles: report_page(&self.roles, window, scanned_at),
+            top: Top {
+                artists: artist_counts(catalog, &self.artists, window),
+                writers: artist_counts(catalog, &self.writers, window),
+            },
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct StatisticsKey {
+    publication: u64,
+    // A separately published country claim may change without a catalogue scan.
+    source_file: Option<(std::time::SystemTime, u64)>,
+}
+
+#[derive(Default)]
+pub(super) struct StatisticsCache {
+    report: std::sync::Mutex<Option<(StatisticsKey, Arc<StatisticsReport>)>>,
+}
+
+fn statistics_key(data_dir: &Path, publication: u64) -> std::io::Result<StatisticsKey> {
+    let source_file = match std::fs::metadata(sources::sources_path(data_dir)) {
+        Ok(metadata) => Some((metadata.modified()?, metadata.len())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    Ok(StatisticsKey {
+        publication,
+        source_file,
+    })
 }
 
 async fn statistics(
@@ -480,11 +564,32 @@ async fn statistics(
     inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        Ok(statistics_for(
-            catalog,
-            &held_sources(&state.data_dir)?,
-            window,
-        ))
+        let publication = state.parental.catalog_revision();
+        let build = || {
+            held_sources(&state.data_dir)
+                .map(|sources| StatisticsReport::build(catalog, &sources, publication))
+        };
+        // The shared slot holds only the unrestricted projection. Supervised catalogues
+        // must neither read it nor fill it with another account's visibility.
+        if state.parental_scope.is_some() {
+            return build().map(|report| report.page(catalog, window));
+        }
+        let Ok(key) = statistics_key(&state.data_dir, publication) else {
+            return build().map(|report| report.page(catalog, window));
+        };
+        let mut cache = state.statistics.report.lock().map_err(|_| unavailable())?;
+        if let Some((cached_key, report)) = &*cache
+            && *cached_key == key
+        {
+            return Ok(report.page(catalog, window));
+        }
+        let report = Arc::new(build()?);
+        let page = report.page(catalog, window);
+        // An external claim writer can replace its file during calculation.
+        if statistics_key(&state.data_dir, publication).is_ok_and(|current| current == key) {
+            *cache = Some((key, report));
+        }
+        Ok(page)
     })
     .await
 }

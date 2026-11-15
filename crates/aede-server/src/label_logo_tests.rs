@@ -348,5 +348,103 @@ fn missing_label_logo_can_be_imported_for_an_unidentified_label_only_by_an_admin
                 .unwrap()[..],
             png
         );
+
+        let artist = {
+            let guard = fixture.0.catalog.read().await;
+            let catalog = guard.as_ref().unwrap();
+            let id = catalog.releases[0].album_artist_id.unwrap();
+            EntityRef::of(catalog, EntityKind::Artist, id).unwrap()
+        };
+        let artist_body = json!({"reference":artist.to_token(),"bytes":png.as_slice()}).to_string();
+        let response = send("POST", import, &tokens[0], artist_body).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            aede_core::label_logo::retained_image(
+                &fixture.0.data_dir,
+                EntityKind::Artist,
+                &artist.key,
+                None
+            )
+            .unwrap()
+            .bytes,
+            png
+        );
+        assert!(
+            aede_core::label_logo::retained_origin(
+                &fixture.0.data_dir,
+                EntityKind::Label,
+                &artist.key
+            )
+            .is_none(),
+            "an artist and a label with the same name use separate cache locations"
+        );
+    });
+}
+
+#[test]
+fn artist_logo_is_readable_and_idempotent_through_a_musicbrainz_alias() {
+    use tower::ServiceExt;
+
+    let fixture = fixture(None);
+    let path = store::catalog_path(&fixture.0.data_dir);
+    let canonical = {
+        let mut guard = fixture.0.catalog.blocking_write();
+        let catalog = guard.as_mut().unwrap();
+        let id = catalog.releases[0].album_artist_id.unwrap();
+        catalog.artists[id as usize].mbid = Some(MBID.into());
+        store::save_catalog_only(catalog, &path).unwrap();
+        EntityRef::of(catalog, EntityKind::Artist, id)
+            .unwrap()
+            .to_token()
+    };
+    {
+        let _lock = StoreLock::acquire(&fixture.0.data_dir).unwrap();
+        assert!(store::sqlite::migrate(&fixture.0.data_dir).unwrap());
+    }
+    *fixture.0.loaded_stamp.blocking_write() = crate::runtime::storage_stamp(&path);
+    *fixture.0.catalog.blocking_write() = None;
+    let alias = format!("artist:mbid:{MBID}");
+    assert_ne!(canonical, alias);
+    crate::test_support::test_runtime().block_on(async {
+        let accounts = fixture.accounts();
+        let principal =
+            auth::start_session(&fixture.0, &accounts, accounts.find("operator").unwrap())
+                .unwrap()
+                .0;
+        let bearer = format!("Bearer {}", auth::session_token(&principal));
+        let app = crate::router(fixture.0.clone(), "127.0.0.1:17919".parse().unwrap());
+        let send = |method, route: &str, body| {
+            app.clone().oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(route)
+                    .header(header::HOST, "127.0.0.1:17919")
+                    .header(header::AUTHORIZATION, &bearer)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(axum::body::Body::from(body))
+                    .unwrap(),
+            )
+        };
+        let png = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+        let body = serde_json::json!({"reference":alias,"bytes":png.as_slice()}).to_string();
+        for _ in 0..2 {
+            let response = send("POST", "/api/admin/v1/label-logo", body.clone())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        for reference in [canonical, alias] {
+            let route = format!(
+                "/api/v1/artwork?ref={}&kind=logo",
+                crate::test_support::encoded(&reference)
+            );
+            let response = send("GET", &route, String::new()).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            assert_eq!(&bytes[..], png);
+        }
+        assert!(fixture.0.catalog.read().await.is_none());
     });
 }

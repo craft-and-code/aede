@@ -362,6 +362,73 @@ fn personal_history_pages_follow_event_time_including_legacy_out_of_order_events
     });
 }
 
+#[test]
+fn sqlite_history_page_uses_a_shared_read_without_hydrating_the_catalogue() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let path = &state.data_dir;
+    let legacy = store::catalog_path(path);
+    let mut known = runtime::storage_stamp(&legacy);
+    *state.loaded_stamp.blocking_write() = known;
+    let accounts = fixture.accounts();
+    let owner = &accounts.find("alice").unwrap().id;
+    let other = &accounts.find("bob").unwrap().id;
+    let key = {
+        let _writer = StoreLock::try_acquire(path).unwrap();
+        let catalogue = state.catalog.blocking_read();
+        let catalogue = catalogue.as_ref().unwrap();
+        let reference = EntityRef::of(catalogue, EntityKind::Track, 0).unwrap();
+        let mut data = UserData::default();
+        for (owner, at) in [(owner, 1), (other, 2), (owner, 3)] {
+            data.record_play(Play {
+                owner: owner.clone(),
+                track: reference.clone(),
+                at,
+                ms_played: 123,
+                position_ms: Some(123),
+                completed: false,
+            });
+        }
+        data.remember_played_file(catalogue.file(catalogue.track(0).unwrap().file_id).unwrap());
+        user::save(&data, &user::user_path(path)).unwrap();
+        store::sqlite::migrate(path).unwrap();
+        reference.to_token()
+    };
+    runtime.block_on(runtime::refresh_catalog(
+        &legacy, state, &mut known, &mut None,
+    ));
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let token = login(address, "alice");
+    let _reader = StoreLock::try_read(path).unwrap();
+    let (status, page, _) = http(
+        address,
+        "GET",
+        "/api/me/v1/history?limit=1",
+        Some(&token),
+        "",
+    );
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["items"][0]["track"], key);
+    assert_eq!(page["items"][0]["at"], 3);
+    assert_eq!(page["items"][0]["play_count"], 2);
+    assert_eq!(page["tracks"].as_array().unwrap().len(), 1);
+    assert_eq!(page["tracks"][0]["track"], key);
+    assert!(page["tracks"][0]["title"].as_str().is_some());
+    assert!(
+        page["tracks"][0]["release"]
+            .as_str()
+            .unwrap()
+            .starts_with("release:")
+    );
+    assert!(state.catalog.blocking_read().is_none());
+    server.abort();
+}
+
 fn request(uri: &str, body: &str) -> Request {
     Request::builder()
         .uri(uri)
@@ -611,7 +678,7 @@ fn history_and_collections_are_owned_by_the_local_profile() {
         assert_eq!(collection.0.name, "Metal");
         let listed = collections(
             State(state.clone()),
-            Ok(Query(PageQuery::default())),
+            Ok(Query(CollectionListQuery::default())),
             request("/api/admin/v1/collections", ""),
         )
         .await
@@ -796,6 +863,7 @@ fn history_reset_requires_confirmation_and_preserves_other_owners_and_annotation
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let state = state();
         let reference = EntityRef::parse_token(&track(&state).await).unwrap();
+        let only_history = add_track_on_disk(&state).await;
         let mut data = UserData::default();
         for owner in [LOCAL_USER, "other"] {
             data.record_play(Play {
@@ -808,6 +876,19 @@ fn history_reset_requires_confirmation_and_preserves_other_owners_and_annotation
             });
             data.entry(owner, &reference, 1).note = Some("preserve".into());
         }
+        data.record_play(Play {
+            position_ms: None,
+            owner: LOCAL_USER.into(),
+            track: only_history.clone(),
+            at: 1,
+            ms_played: 5,
+            completed: false,
+        });
+        let catalogue = store::load(&store::catalog_path(&state.data_dir))
+            .unwrap()
+            .unwrap();
+        user::reconcile(&mut data, &catalogue);
+        assert_eq!(data.track_identities.len(), 2);
         let path = user::user_path(&state.data_dir);
         user::save(&data, &path).unwrap();
         let before = std::fs::read(&path).unwrap();
@@ -827,11 +908,13 @@ fn history_reset_requires_confirmation_and_preserves_other_owners_and_annotation
         .await
         .unwrap()
         .0;
-        assert_eq!(answer.events, 1);
-        assert_eq!(answer.counters, 1);
+        assert_eq!(answer.events, 2);
+        assert_eq!(answer.counters, 2);
         let saved = user::load(&path).unwrap().unwrap();
         assert_eq!(saved.play_count("other", &reference), 1);
         assert_eq!(saved.play_count(LOCAL_USER, &reference), 0);
+        assert_eq!(saved.track_identities.len(), 1);
+        assert_eq!(saved.track_identities[0].path, reference.key);
         assert_eq!(
             saved.find(LOCAL_USER, &reference).unwrap().note.as_deref(),
             Some("preserve")

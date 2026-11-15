@@ -481,6 +481,7 @@ pub(super) fn source_from_catalog(
             path: file.path.clone(),
             size: file.size,
             mtime: file.mtime,
+            fingerprint: file.fingerprint.clone(),
             properties: {
                 let mut properties = catalog
                     .image_entry(track)
@@ -526,6 +527,45 @@ async fn current_sources_with_album(
     // so shutdown/deadlines do not depend on that writer, and cancellation
     // cannot strand blocking workers queued behind it.
     let mut shutdown = state.shutdown.subscribe();
+    if state.sqlite_scan.read().await.is_some() {
+        // Reuse the retained analyses when another operation already loaded the graph.
+        if !crate::parental::supervised(state)
+            && !album
+            && state.catalog.try_read().is_ok_and(|graph| graph.is_none())
+        {
+            let state = state.clone();
+            let requested = requested.to_vec();
+            let mut worker = tokio::task::spawn_blocking(move || {
+                runtime::sqlite_page(&state, |reader| {
+                    let catalog = reader
+                        .track_sources_with_analyses(&requested, &state.data_dir)
+                        .map_err(runtime::sqlite_read_failed)?;
+                    Ok(selected_sources(&state, &catalog, &requested))
+                })
+            });
+            let selected = tokio::select! {
+                biased;
+                _ = shutdown.recv() => {
+                    worker.abort();
+                    return Err(StreamFailure::SERVER_SHUTDOWN);
+                },
+                selected = &mut worker => selected
+                    .map_err(|_| StreamFailure::STREAM_FAILED)?
+                    .map_err(|_| StreamFailure::CATALOG_UNAVAILABLE)?,
+            };
+            if let Some(selected) = selected {
+                return selected;
+            }
+        }
+        // Resolve complete album or supervised membership before admitting any source.
+        tokio::select! {
+            biased;
+            _ = shutdown.recv() => return Err(StreamFailure::SERVER_SHUTDOWN),
+            graph = tokio::time::timeout(SOURCE_READY_TIMEOUT, runtime::ensure_graph(state)) => graph
+                .map_err(|_| StreamFailure::SOURCE_UNAVAILABLE)?
+                .map_err(|_| StreamFailure::CATALOG_UNAVAILABLE)?,
+        }
+    }
     let source_catalog = if album {
         state
             .parental_scope
@@ -2024,20 +2064,29 @@ fn lock_for_history(data_dir: &Path) -> Result<StoreLock, ApiError> {
     // A catalog watcher may briefly own the shared store lock immediately
     // after the stream ends. Keep the once-per-socket history record pending
     // for a short, bounded interval instead of silently losing a valid listen.
-    lock_for_playback(data_dir, HISTORY_WRITE_TIMEOUT).map_err(|failure| {
-        history_error(if failure.kind() == ErrorKind::WouldBlock {
-            StreamFailure::HISTORY_BUSY.message
-        } else {
-            StreamFailure::HISTORY_WRITE.message
-        })
-    })
+    wait_for_store_lock(HISTORY_WRITE_TIMEOUT, || StoreLock::try_acquire(data_dir)).map_err(
+        |failure| {
+            history_error(if failure.kind() == ErrorKind::WouldBlock {
+                StreamFailure::HISTORY_BUSY.message
+            } else {
+                StreamFailure::HISTORY_WRITE.message
+            })
+        },
+    )
 }
 
 /// A short personal-store writer must not immediately refuse playback preparation.
-pub(super) fn lock_for_playback(data_dir: &Path, wait: Duration) -> std::io::Result<StoreLock> {
+pub(super) fn playback_read_lock(data_dir: &Path, wait: Duration) -> std::io::Result<StoreLock> {
+    wait_for_store_lock(wait, || StoreLock::try_read(data_dir))
+}
+
+fn wait_for_store_lock(
+    wait: Duration,
+    acquire: impl Fn() -> std::io::Result<StoreLock>,
+) -> std::io::Result<StoreLock> {
     let deadline = Instant::now() + wait;
     loop {
-        match StoreLock::try_acquire(data_dir) {
+        match acquire() {
             Ok(lock) => return Ok(lock),
             Err(failure)
                 if failure.kind() == ErrorKind::WouldBlock && Instant::now() < deadline =>
@@ -2049,15 +2098,56 @@ pub(super) fn lock_for_playback(data_dir: &Path, wait: Duration) -> std::io::Res
     }
 }
 
-fn load_history(data_dir: &Path, catalog: &Catalog) -> Result<UserData, ApiError> {
-    let mut data = user::load(&user::user_path(data_dir))
+fn load_history(data_dir: &Path) -> Result<UserData, ApiError> {
+    Ok(user::load(&user::user_path(data_dir))
         .map_err(|failure| {
             eprintln!("API playback history read failed: {failure}");
             history_error(StreamFailure::HISTORY_READ.message)
         })?
-        .unwrap_or_default();
-    user::reconcile(&mut data, catalog);
-    Ok(data)
+        .unwrap_or_default())
+}
+
+fn history_catalog_failure(failure: store::StoreError) -> ApiError {
+    eprintln!("API playback catalog read failed: {failure}");
+    history_error(StreamFailure::HISTORY_READ.message)
+}
+
+fn sqlite_history_evidence(
+    reader: &store::sqlite::browse::Reader,
+    data: &UserData,
+    owner: &str,
+    tracks: &[EntityRef],
+) -> Result<Catalog, ApiError> {
+    let mut completed = aede_core::listening::completed_tracks(data, owner);
+    completed.extend(
+        data.listen_later
+            .completed
+            .iter()
+            .filter(|row| row.owner == owner)
+            .filter_map(|row| EntityRef::parse_token(&row.reference)),
+    );
+    let pending: Vec<_> = data
+        .listen_later
+        .iter()
+        .filter(|row| row.owner == owner)
+        .filter_map(|row| EntityRef::parse_token(&row.reference))
+        .collect();
+    reader
+        .history_evidence(tracks, &completed.into_iter().collect::<Vec<_>>(), &pending)
+        .map_err(history_catalog_failure)
+}
+
+fn current_history_source(catalog: &Catalog, original: &TrackSource) -> Option<TrackSource> {
+    source_from_catalog(catalog, &original.reference)
+        .ok()
+        .filter(|current| {
+            current.reference == original.reference
+                && current.path == original.path
+                && current.sacd == original.sacd
+                && current.file.size == original.file.size
+                && current.file.mtime == original.file.mtime
+                && current.mtime_subseconds == original.mtime_subseconds
+        })
 }
 
 #[derive(Default)]
@@ -2088,25 +2178,59 @@ impl ListenRecord {
             Instant::now(),
         )?;
         auth::require_mutation(&principal)?;
-        let catalog = store::load(&store::catalog_path(&self.state.data_dir))
-            .map_err(|failure| {
-                eprintln!("API playback catalog read failed: {failure}");
-                history_error(StreamFailure::HISTORY_READ.message)
-            })?
-            .ok_or_else(unavailable)?;
-        let mut data = load_history(&self.state.data_dir, &catalog)?;
+        let path = store::catalog_path(&self.state.data_dir);
+        let mut data = load_history(&self.state.data_dir)?;
+        let reader = if store::sqlite::is_catalog(&path) {
+            // The writer lock pins the on-disk publication, even when the catalogue
+            // watcher has not yet adopted it.
+            Some(
+                store::sqlite::browse::Reader::open(&path)
+                    .map_err(history_catalog_failure)?
+                    .ok_or_else(unavailable)?,
+            )
+        } else {
+            None
+        };
+        let references: Vec<_> = self
+            .listens
+            .iter()
+            .map(|listen| listen.source.reference.clone())
+            .collect();
+        let mut catalog = if let Some(reader) = &reader {
+            sqlite_history_evidence(reader, &data, &principal.owner, &references)?
+        } else {
+            let catalog = store::load(&path)
+                .map_err(history_catalog_failure)?
+                .ok_or_else(unavailable)?;
+            user::reconcile(&mut data, &catalog);
+            catalog
+        };
         let mut outcome = HistoryOutcome::default();
+        let mut verified = Vec::new();
         for listen in &self.listens {
             let original = &listen.source;
-            let valid = source_from_catalog(&catalog, &original.reference).is_ok_and(|current| {
-                current.reference == original.reference
-                    && current.path == original.path
-                    && current.sacd == original.sacd
-                    && current.file.size == original.file.size
-                    && current.file.mtime == original.file.mtime
-                    && current.mtime_subseconds == original.mtime_subseconds
-            }) && validate_source(original).is_ok();
-            if !valid {
+            let Some(current) = current_history_source(&catalog, original) else {
+                outcome.failed = true;
+                continue;
+            };
+            verified.push((listen, current.file.id));
+        }
+        if let Some(reader) = &reader {
+            let played: Vec<_> = verified
+                .iter()
+                .filter(|(listen, _)| listen.ms_played > 0)
+                .filter(|(listen, _)| validate_source(&listen.source).is_ok())
+                .filter_map(|(_, id)| catalog.file(*id))
+                .collect();
+            if reader
+                .reattach_played_tracks(&mut data, &principal.owner, &played, &self.state.data_dir)
+                .map_err(history_catalog_failure)?
+            {
+                catalog = sqlite_history_evidence(reader, &data, &principal.owner, &references)?;
+            }
+        }
+        for (listen, file_id) in verified {
+            if validate_source(&listen.source).is_err() {
                 outcome.failed = true;
                 continue;
             }
@@ -2114,16 +2238,25 @@ impl ListenRecord {
                 &catalog,
                 &mut data,
                 &principal.owner,
-                &original.reference,
+                &listen.source.reference,
                 listen.started_stamp,
                 &listen.heard,
                 listen.end_us,
             );
             if listen.ms_played > 0 {
+                if let Some(file) = catalog.file(file_id) {
+                    let fingerprint = listen
+                        .source
+                        .file
+                        .fingerprint
+                        .as_ref()
+                        .map(|fingerprint| fingerprint.data.as_str());
+                    data.remember_played_source(file, fingerprint);
+                }
                 data.record_play(Play {
                     position_ms: Some(listen.position_ms),
                     owner: principal.owner.clone(),
-                    track: original.reference.clone(),
+                    track: listen.source.reference.clone(),
                     at: listen.started_at,
                     ms_played: listen.ms_played,
                     completed: listen.completed,
@@ -2382,6 +2515,10 @@ mod interactive;
 #[cfg(test)]
 #[path = "playback_api_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "playback_history_tests.rs"]
+mod history_tests;
 
 #[cfg(test)]
 #[path = "playback_queue_tests.rs"]

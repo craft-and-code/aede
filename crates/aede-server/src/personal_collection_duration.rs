@@ -4,10 +4,12 @@ pub(super) struct Summary {
     pub(super) track_count: usize,
     pub(super) album_count: usize,
     pub(super) release_refs: Vec<String>,
+    pub(super) listen_later: Option<Vec<String>>,
 }
 pub(super) fn summary(
     context: &aede_core::query::Context<'_>,
     expression: &str,
+    selection: &aede_core::user::AlbumSelection,
 ) -> Option<Summary> {
     let parsed = aede_core::query::parse(expression).ok()?;
     let tracks = aede_core::query::run(&parsed, context);
@@ -22,6 +24,16 @@ pub(super) fn summary(
         duration_ms,
         track_count: tracks.len(),
         album_count: releases.len(),
+        listen_later: aede_core::listen_later::collection_targets(
+            context.catalog,
+            &tracks,
+            selection,
+        )
+        .map(|refs| {
+            refs.iter()
+                .map(aede_core::user::EntityRef::to_token)
+                .collect()
+        }),
         release_refs: releases
             .iter()
             .take(4)
@@ -38,7 +50,8 @@ pub(super) fn summary(
 }
 #[cfg(test)]
 fn duration(context: &aede_core::query::Context<'_>, expression: &str) -> Option<u64> {
-    summary(context, expression)?.duration_ms
+    let selection = aede_core::user::AlbumSelection::new(context.data, context.owner);
+    summary(context, expression, &selection)?.duration_ms
 }
 #[cfg(test)]
 #[path = "personal_collection_duration_tests.rs"]

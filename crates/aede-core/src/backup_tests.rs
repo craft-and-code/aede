@@ -523,3 +523,46 @@ fn restore_refuses_active_integrity_work_before_replacing_any_store() {
     assert!(restore_to(&whole(), &directory).is_ok());
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn portable_backups_round_trip_between_json_and_sqlite_without_changing_storage_choice() {
+    for source_sqlite in [false, true] {
+        for target_sqlite in [false, true] {
+            let source = temporary_directory("portable_source");
+            let target = temporary_directory("portable_target");
+            if source_sqlite {
+                crate::store::sqlite::migrate(&source).unwrap();
+            }
+            restore_to(&whole(), &source).unwrap();
+            let captured = capture(&source);
+            let portable = from_json(&to_json(&captured)).unwrap();
+            if target_sqlite {
+                crate::store::sqlite::migrate(&target).unwrap();
+            }
+            restore_to(&portable, &target).unwrap();
+            let restored = capture(&target);
+            assert_eq!(
+                crate::store::to_json(restored.catalog.held().unwrap()),
+                crate::store::to_json(captured.catalog.held().unwrap())
+            );
+            assert_eq!(
+                crate::user::to_json(restored.user.held().unwrap()),
+                crate::user::to_json(captured.user.held().unwrap())
+            );
+            assert_eq!(
+                crate::sources::to_json(restored.sources.held().unwrap()),
+                crate::sources::to_json(captured.sources.held().unwrap())
+            );
+            assert_eq!(
+                crate::store::sqlite::is_catalog(&crate::store::catalog_path(&source)),
+                source_sqlite
+            );
+            assert_eq!(
+                crate::store::sqlite::is_catalog(&crate::store::catalog_path(&target)),
+                target_sqlite
+            );
+            std::fs::remove_dir_all(source).unwrap();
+            std::fs::remove_dir_all(target).unwrap();
+        }
+    }
+}

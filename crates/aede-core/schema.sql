@@ -680,6 +680,7 @@ CREATE TABLE collection (
     owner TEXT NOT NULL,
     name TEXT NOT NULL,
     expression TEXT NOT NULL,
+    favourite INTEGER NOT NULL DEFAULT 0 CHECK (favourite IN (0, 1)),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );

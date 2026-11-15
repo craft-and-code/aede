@@ -533,6 +533,8 @@ const OPTIONS: &[&str] = &[
     "normalize",
     "dsp-profile",
     "spectrum-settings",
+    "lyrics-choice",
+    "lyrics-track",
     "playlist-scope",
     "dsp-preset",
     "playback",
@@ -559,6 +561,16 @@ const OPTIONS: &[&str] = &[
 /// advises `aede fetch --artists` when `--artists` belongs to `playlist` is an
 /// option nobody can type, and only something comparing the two can notice.
 const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
+    (
+        "lyrics-choice",
+        &["fetch"],
+        "check compatible lyrics for one file or select a provider ID",
+    ),
+    (
+        "lyrics-track",
+        &["fetch"],
+        "stable track reference for a lyrics-only pass",
+    ),
     (
         "playlist-scope",
         &["playlist"],

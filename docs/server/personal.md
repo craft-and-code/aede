@@ -45,6 +45,10 @@ curl -X PUT "http://127.0.0.1:8787/api/admin/v1/annotation?ref=$AEDE_REF_URL" \
 
 Returns HTTP 200 with the updated `{reference,annotation}`. Wrong field types/unknown fields give `invalid_body`; invalid ranges, null loved, empty notes or invalid tags give `invalid_parameters`. Store conflicts/errors below apply before any write.
 
+## GET /api/me/v1/annotations
+
+Lists the authenticated owner's visible annotations by exact reference, using `offset` and `limit` (maximum 200). Each page includes `annotation_revision`, an opaque fingerprint of the entire visible selection and its values. When assembling several pages, clients check that the revision, total and scan time agree before publishing the complete selection. Older servers omit the fingerprint.
+
 ## GET /api/admin/v1/history
 
 Parameters: `offset`, `limit`; no body. Lists recent listening events newest first.
@@ -55,6 +59,10 @@ curl 'http://127.0.0.1:8787/api/admin/v1/history?limit=20' \
 ```
 
 Returns HTTP 200 with a page; items contain `track,at,ms_played,completed,play_count,last_played`, plus optional `position_ms` for the last consumed source position. Missing positions remain unknown; heard duration must not be used as a resume cursor. Times `at`/`last_played` are Unix seconds; played duration is milliseconds. Counts describe the owner's all-time track total, not just this page. Each owner retains their newest 500 native events; another owner's listening never removes them. Events are ordered by date; equal-date events remain distinct, with the last received first. Per-track counts survive older events dropping from that owner's recent log.
+
+For a SQLite catalogue, a standard history page uses a shared data lock and checks exact source references without loading the full graph. Supervised accounts and legacy visits that may need reassociation use the complete catalogue to preserve visibility and matching rules.
+
+The page also includes a `tracks` array with the `track`, `title` and optional album reference (`release`, or null) for each distinct available track on this page. Visits whose tracks are no longer available remain in `items`. Their identities are omitted from `tracks`. Each page resolves only the source metadata it needs, and clients do not need to issue separate track reads when the projection is present.
 
 ### HEAD /api/admin/v1/history
 
@@ -117,14 +125,16 @@ Returns HTTP 204 with no body; missing collection gives `404 collection_not_foun
 
 ## GET /api/admin/v1/collections
 
-Only `offset`, `limit`, no body.
+`offset`, `limit`, optional `directory` and `favourites`, no body. The authenticated `/api/me/v1/collections` route accepts the same parameters for the current owner.
 
 ```sh
 curl 'http://127.0.0.1:8787/api/admin/v1/collections?limit=20' \
   -H "Authorization: Bearer $AEDE_ADMIN_TOKEN"
 ```
 
-Returns HTTP 200 with a page of `{name,expression,created_at,updated_at}`. An empty list means no saved collections. Unsupported filters give 400; no expression is executed by listing it.
+Returns HTTP 200 with a page of collection summaries, including `{name,expression,created_at,updated_at}`. The default listing evaluates the rules on the requested page for durations, counts and preview artwork. With the `collection_directory_v1` capability, `directory=true` returns only the stable `id` and canonical `name` for each entry. It skips evaluating music rules and can use a cold SQLite catalogue, including when the directory contains smart collections. An empty list means no saved collections. Unsupported filters give 400.
+
+`collection_cover_actions_v1` adds the saved `favourite` flag to summaries. An authenticated `PATCH /api/me/v1/collection?id=…` with `{"favourite":true}` sets that flag. Use `favourites=true` to page through the flagged collections. Detailed listing rows also expose `listen_later` when the collection can be selected and all matching tracks can fit within a single account's limit.
 
 ### HEAD /api/admin/v1/collections
 
@@ -150,7 +160,7 @@ The M3U summary endpoint groups historical saves only when owner, exact name and
 
 Explicit selection reads `GET /api/me/v1/m3u/{id}/playback` and `GET /api/me/v1/m3u-files/{id}/playback` also use [bounded playback admission](playback.md): a FIFO wait of at most two seconds for a reserved playback-preparation worker, queued-request cancellation and current authority checks before publication. They do not start audio or rewrite a playlist.
 
-The optional `m3u_artwork_v1` capability adds `artwork=true` to both summary routes. Such pages are limited to 50 rows (larger requested limits give `400 invalid_query`); omitting the option retains metadata-only file listing. Proven rows add `artwork:{albums:["release:…",…],album_count:N}`: at most four distinct current editions, in first-occurrence order, plus the full distinct count. A partial album and a complete album use the same edition identity; repeated tracks do not create extra covers. All entries must resolve uniquely through the shared catalogue selection index and have an album. Unknown/ambiguous paths, URLs, empty selections, invalid text, unavailable files or a refused optional inspection leave artwork absent rather than guessing from the M3U name/folder. Private summaries resolve only their authenticated owner's retained exact track references. The projection does not start playback, read audio, follow declared entry paths/URLs or fetch external covers. Shared-file projection rediscovers at most one page together, reuses the protected file reader, and bounds cumulative inspected content to 16 MiB with a cooperative three-second batch deadline; the initial metadata traversal retains its separate limits. A blocked OS read remains non-interruptible. Optional projection failure leaves the inventory and its genuine root/directory diagnostics intact. Existing scope, alias, scan and session publication checks still apply.
+The optional `m3u_artwork_v1` capability adds `artwork=true` to both summary routes. Such pages are limited to 50 rows (larger requested limits give `400 invalid_query`); omitting the option retains metadata-only file listing. Proven rows add `artwork:{albums:["release:…",…],album_count:N}`: at most four distinct current editions, in first-occurrence order, plus the full distinct count. A partial album and a complete album use the same edition identity; repeated tracks do not create extra covers. All entries must resolve uniquely through the shared catalogue selection index and have an album. Unknown/ambiguous paths, URLs, empty selections, invalid text, unavailable files or a refused optional inspection leave artwork absent rather than guessing from the M3U name/folder. Private summaries resolve only their authenticated owner's retained exact track references. The projection does not start playback, read audio, follow declared entry paths/URLs or fetch external covers. Shared-file artwork reuses the current metadata inventory, without walking the roots a second time. It uses the protected file reader and bounds cumulative inspected content to 16 MiB and three seconds, independently of the initial traversal limits. A blocked OS read remains non-interruptible. Optional projection failure leaves the inventory and its genuine root/directory diagnostics intact. Existing scope, alias, scan and session publication checks still apply.
 
 ## M3U files already present in watched roots
 
@@ -176,6 +186,8 @@ The `m3u-file-` identity followed by 64 lowercase hexadecimal characters is a de
 Malformed identities or unsupported parameters give `400 invalid_query`; a file absent from current permitted roots gives `404 m3u_file_not_found`; detected replacements/scope changes give `409 m3u_files_changed`; traversal/content/entry/response limits give `413 m3u_files_too_large`; unsupported paths or text give `422 m3u_path_invalid` / `m3u_text_invalid`; unavailable reads and elapsed inspection deadlines give `503 m3u_file_unavailable` / `m3u_files_timeout`. Existing personal-worker saturation and session errors also apply. Refresh or retry remains explicit; errors never rewrite source files or private stores.
 
 ## Account presentation preferences and atmospheres
+
+Retrying a patch with the same values returns the current preference snapshot without republishing the personal store.
 
 `GET /api/me/v1/preferences` returns `{values:{key:JSON-value}}` for the authenticated owner. `PATCH` accepts `{values:{...}}`, merging only supplied keys rather than replacing other settings. Keys use the `phemios.` namespace (128 ASCII bytes, alphanumeric plus `._:-`), values are valid JSON up to 8192 bytes, and each owner retains at most 64 application entries, within an installation-wide budget of 8192 preferences. Invalid, duplicate or oversized preferences are refused before replacing the personal store. A patch contains 1–32 entries. Auditors can read only. These operations require no scanned catalog, recheck the principal under the store lock, preserve unrelated annotations/owners and refuse corrupt stores. Optional `client_preferences` in `user.json` remains compatible with older stores. The `account_preferences` capability advertises this contract; credentials and installation roots do not belong in it. A client can retain its prepared raster avatar inside its bounded Home JSON document (`phemios.home.v1`), using the same private preference persistence rather than a separate upload route. HTTP write, on-disk content, read after server restart and exclusion from another owner’s response are covered with a near-budget synthetic avatar.
 
@@ -224,6 +236,8 @@ Authenticated POST `/api/me/v1/background-priority` accepts `{client:<UUID>,acti
 
 `GET /api/me/v1/album-listening?offset=0&limit=200`, advertised by `album_listening`, returns `{total,offset,items:[{reference,completed}]}` for the current catalog editions and the authenticated owner. Standard bounded pagination applies. It accepts no body, owner selector or mutation method; auditors may read their own state. Captured sessions are rechecked before publication. Public catalog responses and caches never contain these personal flags.
 
+With `album_listening_completed_v1`, `completed_only=true` returns only the current editions whose full completion is known, and `total` counts that subset. On ordinary SQLite accounts, this reads tracks carrying completion evidence and preserves each album's full membership without loading the whole catalogue. Older clients retain the unfiltered contract.
+
 An edition is completed when every nonempty catalogued track placement has a completed `Play` event for that owner. Different sessions may contribute. Partial visits, seeking interrupted visits and duration-less scrobbles do not establish completion. Native acknowledgement rules are unchanged; the existing explicit personal-history POST remains a client declaration, not physical-output verification. All-time completed counts survive the owner's 500-event recent-history retention and follow existing backup, merge and explicit reference-relink rules. Resetting that owner's history clears its evidence; already retained trophies remain unlocked.
 
 The optional `completed_count` in `user.json` counters is backward compatible. Missing legacy values recover only retained completed events, bounded by the all-time count; earlier evicted visits cannot be invented. Malformed or contradictory explicit counts refuse the store without replacing it. CLI `albums` and `album` display `◷` beside editions without full-listening evidence for the same legacy local owner used by CLI annotations; machine-readable selections/exports remain unchanged.
@@ -251,6 +265,8 @@ Selectors remain owner-scoped, including the local compatibility route. IDs surv
 `manual_collection_radios_v1` extends an explicit add/remove PATCH with an optional `radios` array. Each snapshot contains `uuid`, `name`, `country`, optional `countryCode`, `tags`, `codec`, `bitrate` and optional `image`. Stream URLs and credentials are never stored. Music references and snapshots are validated and saved together under the same owner/revision lock. Identity is the Radio Browser UUID; duplicate adds are idempotent. The total budget is 4096 music/radio members and 512 KiB. Restoring an intelligent rule discards manual radio additions along with other manual changes.
 
 Member pages include music first, then radios in stable identity order. Music rows optionally expose `release` for current-edition artwork. Radio rows expose `reference: "radio:UUID"` and a `radio` snapshot. Optional `kind=radio` filters before pagination; revisions remain mandatory when assembling a complete playback selection. The existing private search route remains a musical projection. Consumers must read the filtered radio pages too for mixed playback. File copies, CLI collection playback and M3U exports explicitly refuse a mixed manual definition rather than silently omitting its stations. Existing music-only documents retain their previous encoding; older engines refuse an unknown radios field, and clients must require the capability before writing it.
+
+For ordinary accounts on SQLite, member pages read only the requested tracks and their releases. The manual album projection reads exact saved music references. Supervised accounts still use the permitted catalogue projection for both routes. An unavailable saved member remains in the member page and can be removed explicitly.
 
 ### Atomic frozen creation and rule editing
 
@@ -303,6 +319,8 @@ Child symlinks are visible but never followed. Current exclusions and Aède's co
 `GET /api/me/v1/home-statistics`, advertised by `home_statistics_v1` and additive `home_statistics_v2`, exposes bounded top albums/tracks/artists/genres, last and cumulatively completed albums, an owner-private inventory, seven civil-day buckets and distinct external-listening declarations. Unknown lifetime evidence remains null or a labelled lower bound; recent retained events never become an invented all-time duration. See [the shared Home statistics contract](../design/home-statistics.md) for request limits, IANA timezone/DST behavior, scopes, JSON fields and compatible cumulative evidence.
 
 `POST /api/me/v1/external-listening` (`external_listening_v1`) accepts an authenticated user's monotone radio/podcast session declarations separately from music history. It has no owner selector; retries cannot add the same duration twice. See [the bounded update contract](../design/home-statistics.md#external-listening-update) for payload, roles, expiry and retention limits.
+
+`GET /api/me/v1/radio-note?station=UUID` (`radio_note_v1`) returns `{"note":""}` if the authenticated owner has no text for that Radio Browser station. `PUT` on the same route accepts `{"expected":"previous note","note":"new note"}`. A blank note removes the record. An incompatible edit returns `409 radio_note_changed`; reissuing a write after the same text has already been saved is harmless. The route admits at most 2,000 characters per note and 256 notes per account. Auditors can only read. Notes use the existing private user store and are included in engine backups. The route neither loads the catalogue nor contacts Radio Browser.
 
 ## Account-private Listen later
 

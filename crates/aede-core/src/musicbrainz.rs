@@ -35,6 +35,66 @@ pub fn valid_id(id: &str) -> bool {
         })
 }
 
+/// Length of an exact recording, used only when local timing is unavailable.
+pub fn recording_length(response: &Json, recording: &str) -> Option<u64> {
+    response
+        .field_str("id")?
+        .eq_ignore_ascii_case(recording)
+        .then_some(())?;
+    response
+        .field_u64("length")
+        .filter(|length| *length >= 1000)
+}
+
+/// Exact edition track length, using its placement MBID or the recording at
+/// a known disc and track position. A recording can appear more than once.
+pub fn edition_track_length(
+    response: &Json,
+    edition: &str,
+    placement: Option<&str>,
+    recording: Option<&str>,
+    disc: u32,
+    position: Option<u32>,
+) -> Option<u64> {
+    response
+        .field_str("id")?
+        .eq_ignore_ascii_case(edition)
+        .then_some(())?;
+    let mut lengths = response
+        .get("media")?
+        .as_arr()?
+        .iter()
+        .flat_map(|medium| {
+            medium
+                .get("tracks")
+                .and_then(Json::as_arr)
+                .into_iter()
+                .flatten()
+                .map(move |track| (medium, track))
+        })
+        .filter(|(medium, track)| {
+            let has_id = |row: &Json, expected: &str| {
+                row.get("id")
+                    .and_then(Json::as_str)
+                    .is_some_and(|id| id.eq_ignore_ascii_case(expected))
+            };
+            if let Some(placement) = placement {
+                return has_id(track, placement)
+                    && recording.is_none_or(|id| {
+                        track.get("recording").is_some_and(|row| has_id(row, id))
+                    });
+            }
+            medium.field_u32("position") == Some(disc)
+                && position.is_some()
+                && track.field_u32("position") == position
+                && recording
+                    .is_some_and(|id| track.get("recording").is_some_and(|row| has_id(row, id)))
+        })
+        .map(|(_, track)| track.field_u64("length").filter(|length| *length >= 1000));
+    let length = lengths.next()?;
+    lengths.next().is_none().then_some(length).flatten()
+}
+
 /// The gap the service requires between two requests, with a small margin.
 ///
 /// One request per second per address is the documented limit, and going over
@@ -915,15 +975,20 @@ pub struct LabelOfRelease {
 /// one. This supplies edition evidence independently of any explicit label
 /// identifier already carried by local tags.
 pub fn label_of_release(response: &Json) -> Option<LabelOfRelease> {
+    labels_of_release(response).next()
+}
+
+/// Read every label credit on this precise edition, without pairing different rows.
+pub(crate) fn labels_of_release(response: &Json) -> impl Iterator<Item = LabelOfRelease> + '_ {
     response
         .get("label-info")
-        .and_then(Json::as_arr)?
+        .and_then(Json::as_arr)
+        .unwrap_or_default()
         .iter()
-        .find_map(|info| {
+        .filter_map(|info| {
             let label = info.get("label")?;
-            let name = field(label, "name")?;
             Some(LabelOfRelease {
-                name,
+                name: field(label, "name")?,
                 mbid: field(label, "id"),
             })
         })

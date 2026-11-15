@@ -3,6 +3,53 @@ use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
 
 #[test]
+fn account_writes_independent_of_the_catalogue_survive_its_publication() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let token = login(address, "alice");
+    let listening = serde_json::json!({
+        "kind": "radio", "key": "station", "title": "Example radio", "event_id": "visit",
+        "started_at": aede_core::clock::now_seconds(), "duration_ms": 5000,
+    })
+    .to_string();
+    for (method, path, body) in [
+        ("POST", "/api/me/v1/external-listening", listening.as_str()),
+        (
+            "PATCH",
+            "/api/me/v1/preferences",
+            r#"{"values":{"phemios.radio-favourites":{"stations":[]}}}"#,
+        ),
+    ] {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: {}\r\n\r\n",
+            body.len(),
+        )
+        .unwrap();
+        const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+        let mut interim = [0; CONTINUE.len()];
+        stream.read_exact(&mut interim).unwrap();
+        assert_eq!(interim, CONTINUE);
+        // The handler requested the body, so the router has captured its scope.
+        state.parental.invalidate();
+        stream.write_all(body.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{path}: {answer}");
+    }
+    server.abort();
+}
+
+#[test]
 fn a_pending_catalog_read_cannot_publish_after_logout_or_revocation_for_any_role() {
     test_runtime().block_on(async {
         let mut published = Vec::new();

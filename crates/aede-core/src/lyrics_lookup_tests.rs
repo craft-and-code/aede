@@ -8,7 +8,7 @@ fn search_refuses_other_recordings_and_prefers_the_matching_release() {
         artist: "Artist",
         title: "Song",
         album: "Album",
-        duration_secs: 120,
+        duration_ms: 120_000,
     };
     let record = |title: &str, duration: u64, album: &str, cue: &str| {
         json(&format!(
@@ -42,7 +42,7 @@ fn public_cache_requires_real_timings_and_a_compatible_timeline() {
         artist: "Artist",
         title: "Song",
         album: "Album",
-        duration_secs: 120,
+        duration_ms: 120_000,
     };
     assert!(
         read_better(&json(r#"{"provider":"kugou","lyrics":"[00:01]Words"}"#), &q)
@@ -89,4 +89,62 @@ fn fetched_words_must_remain_completely_readable_after_sidecar_serialization() {
     );
     let text = format!("{}\n", "x".repeat(256 * 1024 - 1));
     assert!(Words::parse(text).is_some());
+}
+
+#[test]
+fn catalog_versions_collapse_duplicate_words_but_keep_distinct_timing() {
+    let q = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Original",
+        duration_ms: 120_000,
+    };
+    let fixture = json(
+        r#"[
+      {"id":4,"artistName":"Artist","trackName":"Song","albumName":"Compilation","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[ar:Artist]\r\n[00:10.00]Line\r\n"},
+      {"id":3,"artistName":"Artist","trackName":"Song","albumName":"Original","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:10]Line"},
+      {"id":8,"artistName":"Artist","trackName":"Song","albumName":"Reissue","duration":121,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:11]Line"},
+      {"id":9,"artistName":"Artist","trackName":"Song","albumName":"Reissue","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:11]"},
+      {"id":6,"artistName":"Artist","trackName":"Song","albumName":"Outside duration","duration":150,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:18]Line"},
+      {"id":5,"artistName":"Artist","trackName":"Song (Live)","albumName":"Live","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:44]Live"},
+      {"id":2,"artistName":"Artist","trackName":"Song","albumName":"Invalid cue","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[02:04]Misaligned"}
+    ]"#,
+    );
+    assert_eq!(
+        candidates(&fixture, &q)
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        [3, 8]
+    );
+    assert!(
+        candidates(
+            &fixture,
+            &Query {
+                duration_ms: 0,
+                ..q
+            }
+        )
+        .iter()
+        .any(|row| row.id == 6)
+    );
+}
+
+#[test]
+fn fractional_track_duration_is_checked_before_candidate_rounding() {
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Album",
+        duration_ms: 120_900,
+    };
+    let version = |seconds: &str| {
+        json(&format!(
+            r#"{{"id":1,"artistName":"Artist","trackName":"Song","duration":{seconds},"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:10]Line"}}"#
+        ))
+    };
+    assert!(read_candidate(&version("122.9"), &query).is_some());
+    assert!(read_candidate(&version("118.9"), &query).is_some());
+    assert!(read_candidate(&version("118.899"), &query).is_none());
+    assert!(read_candidate(&version("122.901"), &query).is_none());
 }

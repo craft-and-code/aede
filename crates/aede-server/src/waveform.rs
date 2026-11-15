@@ -44,11 +44,6 @@ async fn read(
     let requested = EntityRef::parse_token(&query.reference)
         .filter(|value| value.kind == EntityKind::Track && !value.key.is_empty())
         .ok_or_else(|| invalid_query("ref must name a track"))?;
-    let source = {
-        let guard = state.catalog.read().await;
-        source_from_catalog(guard.as_ref().ok_or_else(unavailable)?, &requested)
-            .map_err(|_| failure("current track source unavailable; rescan first"))?
-    };
     let permit = state
         .inspection_slots
         .clone()
@@ -62,6 +57,10 @@ async fn read(
         })?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let source = runtime::track_source(&state, &requested, |catalog| {
+            source_from_catalog(catalog, &requested)
+                .map_err(|_| failure("current track source unavailable; rescan first"))
+        })?;
         validate_source(&source)
             .map_err(|_| failure("source changed or unavailable; rescan first"))?;
         let mut hash = DefaultHasher::new();

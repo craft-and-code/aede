@@ -198,6 +198,59 @@ fn preferences_patch_is_owner_private_and_preserves_other_fields_without_catalog
     );
     std::fs::remove_dir_all(state.data_dir).unwrap();
 }
+
+#[test]
+fn retrying_the_same_preference_does_not_republish_the_personal_store() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let alice = login(address, "alice");
+        let route = "/api/me/v1/preferences";
+        let settings = r#"{"values":{"phemios.setting":{"enabled":true},"phemios.duration":true}}"#;
+        let (status, first, _) = http(address, "PATCH", route, Some(&alice), settings);
+        assert_eq!(status, 200, "{first}");
+        let path = user::user_path(&fixture.0.data_dir);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_times(
+            std::fs::FileTimes::new().set_modified(
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000),
+            ),
+        )
+        .unwrap();
+        let before = file.metadata().unwrap().modified().unwrap();
+        drop(file);
+
+        let (status, repeated, _) = http(address, "PATCH", route, Some(&alice), settings);
+        assert_eq!(status, 200, "{repeated}");
+        assert_eq!(repeated, first);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+
+        let (status, updated, _) = http(
+            address,
+            "PATCH",
+            route,
+            Some(&alice),
+            r#"{"values":{"phemios.duration":false}}"#,
+        );
+        assert_eq!(status, 200, "{updated}");
+        assert_eq!(updated["values"]["phemios.duration"], false);
+        assert_eq!(
+            updated["values"]["phemios.setting"],
+            first["values"]["phemios.setting"]
+        );
+        assert_ne!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+        server.abort();
+    });
+}
+
 #[test]
 fn preference_http_writes_are_private_role_checked_and_patch_fields_independently() {
     use crate::accounts_test_support::{Fixture, http, login};

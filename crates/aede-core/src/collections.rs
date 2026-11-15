@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "collection_radios.rs"]
 mod radio;
-pub use radio::CollectionRadio;
+pub use radio::{CollectionRadio, validate_uuid as validate_radio_uuid};
 
 /// Versioned storage discriminator, refused as unknown grammar by older engines.
 pub const PREFIX: &str = "manual-v1:";

@@ -374,6 +374,7 @@ fn mood_results_rank_specific_evidence_before_stable_chronological_ties() {
     .enumerate()
     .map(|(index, scope)| Evidence {
         file_id: index as Id,
+        track_id: index as Id,
         reference: EntityRef::new(EntityKind::Track, format!("file-{index}")),
         tags: if scope == TagScope::Genre {
             vec![]
@@ -388,7 +389,7 @@ fn mood_results_rank_specific_evidence_before_stable_chronological_ties() {
     assert_eq!(
         selected
             .iter()
-            .map(|row| row.0.to_token())
+            .map(|row| row.0.reference.to_token())
             .collect::<Vec<_>>(),
         [
             "track:file-2",

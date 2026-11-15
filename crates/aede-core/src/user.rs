@@ -67,6 +67,7 @@ mod playlists;
 #[path = "user_relink.rs"]
 mod relink;
 pub use identity::{Attachment, TrackIdentity, reconcile};
+pub(crate) use identity::{playback_relocation_candidates, reconcile_played_tracks};
 pub use playback::{
     PLAYBACK_ENTRY_LIMIT, PLAYBACK_PROFILE_LIMIT, PLAYBACK_STATE_LIMIT, PlaybackEntry,
     PlaybackSettings, PlaybackSource, PlaybackState, valid_playback_profile,
@@ -190,7 +191,7 @@ impl EntityRef {
             EntityKind::Work => catalog.work(id).map(|w| w.mbid.clone())?,
             EntityKind::ReleaseGroup => catalog.release_group(id).map(|g| g.mbid.clone())?,
             EntityKind::Label => catalog.label(id).map(|l| l.key.clone())?,
-            EntityKind::Genre => catalog.genres.get(id as usize).map(|g| g.key.clone())?,
+            EntityKind::Genre => catalog.genre(id)?.key.clone(),
         };
         Some(EntityRef { kind, key })
     }
@@ -457,6 +458,8 @@ pub struct Collection {
     /// The expression, kept as written rather than as parsed: a grammar that
     /// gains a field must not silently change what an old collection means.
     pub expression: String,
+    /// Whether the owner has marked this collection itself as a favourite.
+    pub favourite: bool,
     /// When it was first saved.
     pub created_at: u64,
     /// When it was last changed.
@@ -880,6 +883,7 @@ impl UserData {
         self.plays.retain(|p| p.owner != owner);
         self.scrobbles.retain(|p| p.owner != owner);
         self.counts.retain(|c| c.owner != owner);
+        identity::prune_track_identities(self);
         listening_buckets::reset(self, owner, crate::clock::now_seconds());
         (plays, counts)
     }
@@ -962,6 +966,7 @@ impl UserData {
             owner: owner.to_string(),
             name: name.to_string(),
             expression: expression.to_string(),
+            favourite: false,
             created_at: now,
             updated_at: now,
         });
@@ -1182,6 +1187,9 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
             o.set("owner", c.owner.as_str().into());
             o.set("name", c.name.as_str().into());
             o.set("query", c.expression.as_str().into());
+            if c.favourite {
+                o.set("favourite", true.into());
+            }
             o.set("created_at", c.created_at.into());
             o.set("updated_at", c.updated_at.into());
             o

@@ -108,6 +108,8 @@ fn command_test_state() -> ApiState {
         catalog: Arc::new(tokio::sync::RwLock::new(None)),
         artwork_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         parental: Arc::new(crate::parental::ViewState::default()),
+        statistics: Default::default(),
+        lyrics_timing: Default::default(),
         parental_scope: None,
         parental_pcm: None,
         sqlite_scan: Arc::new(tokio::sync::RwLock::new(None)),

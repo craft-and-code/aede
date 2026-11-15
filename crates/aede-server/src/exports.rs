@@ -61,55 +61,145 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
     let to_read = state.clone();
     let result = parental::blocking(&state, move || {
         admit(&to_read, &principal)?;
-        let personal = selection.omit_hidden.then(|| personal::locked_personal(&to_read)).transpose()?;
+        let references = selection
+            .references
+            .iter()
+            .map(|token| track_reference(token))
+            .collect::<Result<Vec<_>, _>>()?;
+        let plan_for = |catalog: &Catalog, policy: Option<&user::AlbumSelection>| {
+            let result = plan_selection(
+                catalog,
+                &to_read.data_dir,
+                &selection.references,
+                &references,
+                target,
+                extras,
+                policy,
+            )?;
+            admit(&to_read, &principal)?;
+            Ok(result)
+        };
+        if selection.omit_hidden {
+            // Keep the completed catalogue/user snapshot so moved omissions are reconciled.
+            let (_guard, catalog, data) = personal::locked_personal(&to_read)?;
+            let policy = user::AlbumSelection::new(&data, &principal.owner);
+            return plan_for(&catalog, Some(&policy));
+        }
+        if let Some(answer) = runtime::sqlite_page(&to_read, |reader| {
+            let catalog = reader
+                .track_sources(&references)
+                .map_err(runtime::sqlite_read_failed)?;
+            plan_for(&catalog, None)
+        })? {
+            return Ok(answer);
+        }
         let held = to_read.catalog.blocking_read();
-        let catalog = personal.as_ref().map(|(_, catalog, _)| catalog).or(held.as_ref()).ok_or_else(unavailable)?;
-        let policy = personal.as_ref().map(|(_, _, data)| user::AlbumSelection::new(data, &principal.owner));
-        let mut omitted = Vec::new();
-        let mut tracks = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for token in &selection.references {
-            let reference = track_reference(token)?;
-            let id = reference.resolve(catalog).ok_or_else(unavailable)?;
-            if !seen.insert(id) { return Err(invalid_query("duplicate track reference")); }
-            let canonical = EntityRef::of(catalog, EntityKind::Track, id).ok_or_else(unavailable)?;
-            if policy.as_ref().is_some_and(|policy| !policy.includes(&canonical, None)) {
-                omitted.push(token.clone());
-            } else {
-            if target.is_some_and(|target| !matches!(target, copy::transcode::Target::Flac | copy::transcode::Target::Wav)) && catalog.track(id).is_some_and(|track| track.sacd.is_some()) { return Err(invalid_query("SACD tracks export as DFF or explicit PCM24 FLAC/WAV")); }
-                tracks.push(id);
-            }
-        }
-        let recipe = Recipe {dsd_pcm_rate:Default::default(), extras, restrict_names: true, convert: None, quality: None };
-        let plan = copy::plan(catalog, &tracks, &recipe);
-        if !plan.rejected.is_empty() || !plan.rootless.is_empty() {
-            return Err(unavailable());
-        }
-        let mut rows = Vec::new();
-        let mut anchors = Vec::new();
-        for token in selection.references {
-            if omitted.contains(&token) { continue; }
-            let reference = track_reference(&token)?;
-            let source = playback_api::source_from_catalog(catalog, &reference).map_err(|_| unavailable())?;
-            let item = plan.items.iter().find(|item| item.source_key().as_deref() == Some(source.reference.key.as_str())).ok_or_else(unavailable)?;
-            copy::validate_source(&source.path).map_err(|_| unavailable())?;
-            let components: Vec<_> = item.relative.components().map(|part| part.as_os_str().to_str().map(str::to_owned).ok_or_else(unavailable)).collect::<Result<_, _>>()?;
-            let key: Vec<_> = components.iter().map(|part| copy::names::portable_key(part)).collect();
-            let output = copy::staged_output_path(&source.file, &components.join("/"), target);
-            let output_components: Vec<_> = output.components().map(|part| part.as_os_str().to_str().map(str::to_owned).ok_or_else(unavailable)).collect::<Result<_, _>>()?;
-            let output_key: Vec<_> = output_components.iter().map(|part| copy::names::portable_key(part)).collect();
-            anchors.push((token.clone(), source.path.clone(), item.relative.clone()));
-            rows.push(json!({"reference":token,"components":components,"key":key,"output_components":output_components,"output_key":output_key,"bytes":item.size,"stamp":crate::subsonic::media::source_stamp(&source)}));
-        }
-        let mut answer = json!({"version":1,"scanned_at":catalog.scanned_at,"items":rows,"roots":catalog.roots});
-        if extras == Extras::All {
-            answer["extras"] = companion_plan(catalog, &to_read.data_dir, &plan.items, &anchors)?;
-        }
-        if selection.omit_hidden { answer["omitted_references"] = json!(omitted); }
-        admit(&to_read, &principal)?;
-        Ok(answer)
-    }).await?;
+        plan_for(held.as_ref().ok_or_else(unavailable)?, None)
+    })
+    .await?;
     Ok(Json(result))
+}
+
+fn plan_selection(
+    catalog: &Catalog,
+    data_dir: &std::path::Path,
+    tokens: &[String],
+    references: &[EntityRef],
+    target: Option<copy::transcode::Target>,
+    extras: Extras,
+    policy: Option<&user::AlbumSelection>,
+) -> Result<Value, ApiError> {
+    let mut omitted = Vec::new();
+    let mut tracks = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (token, reference) in tokens.iter().zip(references) {
+        let id = reference.resolve(catalog).ok_or_else(unavailable)?;
+        if !seen.insert(id) {
+            return Err(invalid_query("duplicate track reference"));
+        }
+        let canonical = EntityRef::of(catalog, EntityKind::Track, id).ok_or_else(unavailable)?;
+        if policy.is_some_and(|policy| !policy.includes(&canonical, None)) {
+            omitted.push(token.clone());
+        } else {
+            if target.is_some_and(|target| {
+                !matches!(
+                    target,
+                    copy::transcode::Target::Flac | copy::transcode::Target::Wav
+                )
+            }) && catalog.track(id).is_some_and(|track| track.sacd.is_some())
+            {
+                return Err(invalid_query(
+                    "SACD tracks export as DFF or explicit PCM24 FLAC/WAV",
+                ));
+            }
+            tracks.push(id);
+        }
+    }
+    let recipe = Recipe {
+        dsd_pcm_rate: Default::default(),
+        extras,
+        restrict_names: true,
+        convert: None,
+        quality: None,
+    };
+    let plan = copy::plan(catalog, &tracks, &recipe);
+    if !plan.rejected.is_empty() || !plan.rootless.is_empty() {
+        return Err(unavailable());
+    }
+    let mut rows = Vec::new();
+    let mut anchors = Vec::new();
+    for (token, reference) in tokens.iter().zip(references) {
+        if omitted.contains(token) {
+            continue;
+        }
+        let source =
+            playback_api::source_from_catalog(catalog, reference).map_err(|_| unavailable())?;
+        let item = plan
+            .items
+            .iter()
+            .find(|item| item.source_key().as_deref() == Some(source.reference.key.as_str()))
+            .ok_or_else(unavailable)?;
+        copy::validate_source(&source.path).map_err(|_| unavailable())?;
+        let components: Vec<_> = item
+            .relative
+            .components()
+            .map(|part| {
+                part.as_os_str()
+                    .to_str()
+                    .map(str::to_owned)
+                    .ok_or_else(unavailable)
+            })
+            .collect::<Result<_, _>>()?;
+        let key: Vec<_> = components
+            .iter()
+            .map(|part| copy::names::portable_key(part))
+            .collect();
+        let output = copy::staged_output_path(&source.file, &components.join("/"), target);
+        let output_components: Vec<_> = output
+            .components()
+            .map(|part| {
+                part.as_os_str()
+                    .to_str()
+                    .map(str::to_owned)
+                    .ok_or_else(unavailable)
+            })
+            .collect::<Result<_, _>>()?;
+        let output_key: Vec<_> = output_components
+            .iter()
+            .map(|part| copy::names::portable_key(part))
+            .collect();
+        anchors.push((token.clone(), source.path.clone(), item.relative.clone()));
+        rows.push(json!({"reference":token,"components":components,"key":key,"output_components":output_components,"output_key":output_key,"bytes":item.size,"stamp":crate::subsonic::media::source_stamp(&source)}));
+    }
+    let mut answer =
+        json!({"version":1,"scanned_at":catalog.scanned_at,"items":rows,"roots":catalog.roots});
+    if extras == Extras::All {
+        answer["extras"] = companion_plan(catalog, data_dir, &plan.items, &anchors)?;
+    }
+    if policy.is_some() {
+        answer["omitted_references"] = json!(omitted);
+    }
+    Ok(answer)
 }
 
 /// The shared copy planner owns file selection and naming; folder reads retain revocable identities.

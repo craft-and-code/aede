@@ -319,7 +319,7 @@ impl Claims {
         claims
     }
 }
-fn folded(s: &str) -> String {
+pub(crate) fn folded(s: &str) -> String {
     s.trim()
         .to_lowercase()
         .chars()
@@ -327,7 +327,7 @@ fn folded(s: &str) -> String {
         .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
         .collect()
 }
-fn initial(s: &str) -> u64 {
+pub(crate) fn initial(s: &str) -> u64 {
     // Preserve the explicit # bucket for a non-letter first character.
     let first = s.trim().chars().next().unwrap_or('#');
     let folded = folded(&first.to_string());
@@ -564,10 +564,139 @@ fn tagged_tracks(f: &Filter, context: &Context) -> Vec<Id> {
 mod tests;
 
 // Track selections retain individual membership, including albumless placements.
+/// The public track rails use the same filters as a saved track rule.
+pub struct TrackFilter {
+    pub(crate) years: Option<(u32, u32, bool)>,
+    pub(crate) alphabet: (u32, u32),
+    pub(crate) term: String,
+    pub(crate) reverse: bool,
+}
+
+impl TrackFilter {
+    /// Accept only the public portion of a track browsing expression.
+    pub fn from_browse(input: &str) -> Result<Self, QueryError> {
+        let value = parse(input)?;
+        if !serde_json::from_str::<Value>(input).is_ok_and(|v| {
+            v.as_object().is_some_and(|o| {
+                o.keys().all(|k| {
+                    matches!(
+                        k.as_str(),
+                        "view"
+                            | "reverse"
+                            | "mode"
+                            | "years"
+                            | "alphabet"
+                            | "includeUnknownYear"
+                            | "query"
+                    )
+                })
+            })
+        }) || value.view != "tracks"
+        {
+            return Err(error("expected public track browse filters"));
+        }
+        Ok(Self::from_filter(&value))
+    }
+
+    fn from_filter(filter: &Filter) -> Self {
+        Self {
+            years: matches!(filter.mode.as_str(), "years" | "both").then_some((
+                filter.years[0] as u32,
+                filter.years[1] as u32,
+                filter.unknown,
+            )),
+            alphabet: if matches!(filter.mode.as_str(), "alphabet" | "both") {
+                (filter.alphabet[0] as u32, filter.alphabet[1] as u32)
+            } else {
+                (0, 26)
+            },
+            term: folded(&filter.query),
+            reverse: filter.reverse,
+        }
+    }
+
+    fn year(&self, year: Option<u32>) -> bool {
+        self.years.is_none_or(|(low, high, unknown)| {
+            year.map_or(unknown, |year| (low..=high).contains(&year))
+        })
+    }
+
+    fn initial(&self, initial: u32) -> bool {
+        (self.alphabet.0..=self.alphabet.1).contains(&initial)
+    }
+
+    /// Select from a resident or account-scoped catalogue.
+    pub fn select(&self, catalog: &Catalog, histogram: bool) -> (Vec<Id>, Option<TrackHistogram>) {
+        select_tracks(self, catalog, histogram)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct TrackBins {
+    years: BTreeMap<u32, usize>,
+    alphabet: BTreeMap<u32, usize>,
+}
+impl TrackBins {
+    pub(crate) fn add(
+        &mut self,
+        filter: &TrackFilter,
+        year: Option<u32>,
+        initial: u32,
+        count: usize,
+    ) -> bool {
+        let valid_year = filter.year(year);
+        let valid_initial = filter.initial(initial);
+        if valid_initial && let Some(year) = year {
+            *self.years.entry(year).or_default() += count;
+        }
+        if valid_year {
+            *self.alphabet.entry(initial).or_default() += count;
+        }
+        valid_year && valid_initial
+    }
+
+    pub(crate) fn finish(self) -> TrackHistogram {
+        TrackHistogram::from_counts(self.years, self.alphabet)
+    }
+}
+
+impl TrackHistogram {
+    pub(crate) fn from_counts(years: BTreeMap<u32, usize>, alphabet: BTreeMap<u32, usize>) -> Self {
+        let bins = |bins: BTreeMap<u32, usize>| {
+            bins.into_iter()
+                .map(|(value, count)| TrackBin { value, count })
+                .collect()
+        };
+        Self {
+            years: bins(years),
+            alphabet: bins(alphabet),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct TrackBin {
+    value: u32,
+    count: usize,
+}
+/// Year and initial counts; each dimension ignores its own selected interval.
+#[derive(serde::Serialize)]
+pub struct TrackHistogram {
+    years: Vec<TrackBin>,
+    alphabet: Vec<TrackBin>,
+}
+
 fn track_selection(f: &Filter, context: &Context) -> Vec<Id> {
-    let c = context.catalog;
-    let term = folded(&f.query);
-    let has = |value: &str| folded(value).contains(&term);
+    TrackFilter::from_filter(f).select(context.catalog, false).0
+}
+
+fn select_tracks(
+    filter: &TrackFilter,
+    c: &Catalog,
+    histogram: bool,
+) -> (Vec<Id>, Option<TrackHistogram>) {
+    let term = &filter.term;
+    let has = |value: &str| folded(value).contains(term);
     let mut credited = BTreeSet::new();
     if !term.is_empty() {
         for credit in &c.credits {
@@ -580,39 +709,39 @@ fn track_selection(f: &Filter, context: &Context) -> Vec<Id> {
             }
         }
     }
-    let mut rows: Vec<_> = c
-        .tracks
-        .iter()
-        .filter(|track| {
-            let release = track.release_id.and_then(|id| c.release(id));
-            if !alphabet(&track.title, f)
-                || (["years", "both"].contains(&f.mode.as_str())
-                    && !release.and_then(|r| r.year).map_or(f.unknown, |y| {
-                        (f.years[0]..=f.years[1]).contains(&u64::from(y))
-                    }))
-            {
-                return false;
-            }
-            term.is_empty()
-                || has(&track.title)
-                || credited.contains(&track.id)
-                || release.is_some_and(|release| {
-                    has(&release.title)
-                        || release
-                            .album_artist_id
-                            .and_then(|id| c.artist(id))
-                            .is_some_and(|artist| has(&artist.name))
-                })
-                || c.file_of_track(track).is_some_and(|file| {
-                    file.tags
-                        .iter()
-                        .any(|(key, values)| has(key) || values.iter().any(|value| has(value)))
-                })
-        })
-        .map(|track| track.id)
-        .collect();
-    if f.reverse {
+    let mut rows = Vec::new();
+    let mut bins = TrackBins::default();
+    for track in &c.tracks {
+        let release = track.release_id.and_then(|id| c.release(id));
+        let year = release.and_then(|r| r.year);
+        let initial = initial(&track.title) as u32;
+        if !histogram && !(filter.year(year) && filter.initial(initial)) {
+            continue;
+        }
+        if !term.is_empty()
+            && !credited.contains(&track.id)
+            && !has(&track.title)
+            && !release.is_some_and(|release| {
+                has(&release.title)
+                    || release
+                        .album_artist_id
+                        .and_then(|id| c.artist(id))
+                        .is_some_and(|artist| has(&artist.name))
+            })
+            && !c.file_of_track(track).is_some_and(|file| {
+                file.tags
+                    .iter()
+                    .any(|(key, values)| has(key) || values.iter().any(|v| has(v)))
+            })
+        {
+            continue;
+        }
+        if !histogram || bins.add(filter, year, initial, 1) {
+            rows.push(track.id);
+        }
+    }
+    if filter.reverse {
         rows.reverse();
     }
-    rows
+    (rows, histogram.then(|| bins.finish()))
 }

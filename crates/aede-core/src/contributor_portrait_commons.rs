@@ -65,6 +65,32 @@ fn valid_media_filename(filename: &str, svg: bool) -> bool {
         })
 }
 
+/// Interpret a direct Commons file link as a filename, never as a download URL.
+pub(crate) fn filename_from_logo_link(link: &str) -> Option<String> {
+    let path = link
+        .strip_prefix("https://commons.wikimedia.org/wiki/")
+        .or_else(|| link.strip_prefix("http://commons.wikimedia.org/wiki/"))?;
+    let filename = path
+        .strip_prefix("File:")
+        .or_else(|| path.strip_prefix("Special:FilePath/"))?;
+    if filename.len() > 3 * 255 || filename.contains(['?', '#']) {
+        return None;
+    }
+    let mut input = filename.bytes();
+    let mut decoded = Vec::with_capacity(filename.len());
+    while let Some(byte) = input.next() {
+        decoded.push(if byte == b'%' {
+            let high = char::from(input.next()?).to_digit(16)?;
+            let low = char::from(input.next()?).to_digit(16)?;
+            (high * 16 + low) as u8
+        } else {
+            byte
+        });
+    }
+    let name = String::from_utf8(decoded).ok()?;
+    valid_media_filename(&name, true).then_some(name)
+}
+
 /// A fully decoded and validated portrait ready to be saved.
 pub struct Download {
     /// Attribution to retain with the raster.

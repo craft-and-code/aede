@@ -13,7 +13,8 @@ fn duration_preserves_exact_owner_matching_tracks_and_unknown_values() {
     data.entry("listener", &target, 1).loved = true;
     let context = aede_core::query::Context::new(&catalog, &data, "listener");
     assert_eq!(duration(&context, "loved"), Some(42_000));
-    let summary = summary(&context, "loved").unwrap();
+    let selection = aede_core::user::AlbumSelection::new(&data, "listener");
+    let summary = summary(&context, "loved", &selection).unwrap();
     assert_eq!(summary.track_count, 1);
     assert_eq!(summary.album_count, 1);
     assert_eq!(summary.release_refs.len(), 1);

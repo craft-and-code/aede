@@ -96,13 +96,11 @@ impl<'a> Index<'a> {
 fn item(reference: String, title: &str, metric: &Metric) -> Value {
     json!({"reference":reference,"title":title,"play_count":metric.visits,"completed_track_visits":metric.completed,"known_native_ms":metric.known_ms,"last_played_at":metric.last_at})
 }
-fn order(rows: &mut [(String, String, Metric)]) {
-    rows.sort_by(|a, b| {
-        b.2.visits
-            .cmp(&a.2.visits)
-            .then_with(|| crate::text::normalize(&a.1).cmp(&crate::text::normalize(&b.1)))
-            .then(a.0.cmp(&b.0))
-    });
+fn order_key(a: (&str, &str, &Metric), b: (&str, &str, &Metric)) -> std::cmp::Ordering {
+    b.2.visits
+        .cmp(&a.2.visits)
+        .then_with(|| crate::text::normalize(a.1).cmp(&crate::text::normalize(b.1)))
+        .then(a.0.cmp(b.0))
 }
 pub(super) fn rank(
     catalog: &Catalog,
@@ -127,7 +125,7 @@ pub(super) fn rank(
             ))
         })
         .collect();
-    order(&mut rows);
+    rows.sort_by(|a, b| order_key((&a.0, &a.1, &a.2), (&b.0, &b.1, &b.2)));
     rows.into_iter()
         .take(limit)
         .map(|(reference, title, metric)| item(reference, &title, &metric))
@@ -142,16 +140,27 @@ pub(super) fn rank_tracks(
         .iter()
         .filter(|(_, metric)| metric.visits > 0)
         .filter_map(|(reference, metric)| {
+            let track = *index.tracks.get(reference)?;
             Some((
                 reference.to_token(),
-                index.tracks.get(reference)?.title.clone(),
+                track.title.clone(),
                 metric.clone(),
+                track,
             ))
         })
         .collect();
-    order(&mut rows);
+    rows.sort_by(|a, b| order_key((&a.0, &a.1, &a.2), (&b.0, &b.1, &b.2)));
     rows.into_iter()
         .take(limit)
-        .map(|(reference, title, metric)| item(reference, &title, &metric))
+        .map(|(reference, title, metric, track)| {
+            let mut row = item(reference, &title, &metric);
+            if let Some(release) = track
+                .release_id
+                .and_then(|id| EntityRef::of(index.catalog, EntityKind::Release, id))
+            {
+                row["release"] = Value::String(release.to_token());
+            }
+            row
+        })
         .collect()
 }

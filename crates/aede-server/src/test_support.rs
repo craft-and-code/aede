@@ -111,6 +111,8 @@ pub(crate) fn sample_state() -> ApiState {
         catalog: Arc::new(RwLock::new(Some(catalog))),
         artwork_revision: Arc::new(AtomicU64::new(0)),
         parental: Arc::new(crate::parental::ViewState::default()),
+        statistics: Default::default(),
+        lyrics_timing: Default::default(),
         parental_scope: None,
         parental_pcm: None,
         sqlite_scan: Arc::new(RwLock::new(None)),

@@ -88,6 +88,7 @@ fn acoustic_examples_are_owner_private_and_changed_evidence_invalidates_paging()
         .enumerate()
         .map(|(index, reference)| Evidence {
             file_id: index as Id,
+            track_id: index as Id,
             reference: reference.clone(),
             tags: if index < 2 {
                 vec!["calm".into()]
@@ -140,6 +141,7 @@ fn acoustic_examples_are_owner_private_and_changed_evidence_invalidates_paging()
         .iter()
         .map(|row| Evidence {
             file_id: row.file_id,
+            track_id: row.track_id,
             reference: row.reference.clone(),
             tags: vec![],
             genres: vec![],
@@ -219,6 +221,7 @@ fn large_acoustic_projection_preserves_counts_and_requires_distinct_source_examp
         .enumerate()
         .map(|(index, file)| Evidence {
             file_id: file.id,
+            track_id: index as Id,
             reference: EntityRef::new(EntityKind::Track, file.path.clone()),
             tags: if index < 2 {
                 vec!["calm".into()]
@@ -253,13 +256,18 @@ fn large_acoustic_projection_preserves_counts_and_requires_distinct_source_examp
         let duplicated = (0..2)
             .map(|_| Evidence {
                 file_id: rows[0].file_id,
+                track_id: rows[0].track_id,
                 reference: rows[0].reference.clone(),
                 tags: rows[0].tags.clone(),
                 genres: vec![],
                 scope: TagScope::Track,
             })
             .collect::<Vec<_>>();
-        assert!(personal(&facts, catalog, &duplicated, &rule).1.is_none());
+        assert!(
+            personal(&facts, catalog, &duplicated, &rule, false)
+                .2
+                .is_none()
+        );
     }
     let start = Instant::now();
     let page = projection(

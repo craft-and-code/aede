@@ -57,14 +57,26 @@ pub struct Issue {
 
 /// Sorted files plus explicit diagnostics for inaccessible parts of the roots.
 pub struct Discovery {
-    /// Files in deterministic canonical path order.
-    pub files: Vec<File>,
+    files: Vec<File>,
     /// Watched roots that cannot currently be inspected.
     pub unavailable_roots: usize,
     /// Child directories or directory entries that could not be inspected.
     pub unreadable_directories: usize,
     /// First 32 distinct diagnostics in path order; aggregate counts are never truncated.
     pub issues: Vec<Issue>,
+    scope: read::CanonicalScope,
+}
+
+impl Discovery {
+    /// Files in deterministic canonical path order.
+    pub fn files(&self) -> &[File] {
+        &self.files
+    }
+
+    /// Consume the inventory when no later content projection is needed.
+    pub fn into_files(self) -> Vec<File> {
+        self.files
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -101,6 +113,7 @@ impl Inspection {
                 unavailable_roots: 0,
                 unreadable_directories: 0,
                 issues: Vec::new(),
+                scope: read::canonical_scope(roots, excluded),
             },
             entries: 0,
             started: Instant::now(),
@@ -299,6 +312,9 @@ fn discover_with_limits(
         .result
         .files
         .sort_by(|left, right| left.path.cmp(&right.path));
+    if inspection.result.scope != read::canonical_scope(roots, excluded) {
+        return Err(Error::Changed);
+    }
     Ok(inspection.result)
 }
 

@@ -232,7 +232,19 @@ pub(crate) async fn response_for(
         _ = shutdown.recv() => return Err(shutting_down()),
         confirmed = identity.recheck(&state) => confirmed?,
     }
-    let source = {
+    let selected_export = download && matches!(&identity, MediaIdentity::Session(_));
+    let source = if selected_export {
+        let source_state = state.clone();
+        tokio::select! {
+            biased;
+            _ = shutdown.recv() => return Err(shutting_down()),
+            source = crate::parental::blocking(&state, move || {
+                crate::runtime::track_source(&source_state, &track, |catalog| {
+                    source_from_catalog(catalog, &track).map_err(|_| crate::unavailable())
+                })
+            }) => source.map_err(|_| unavailable())?,
+        }
+    } else {
         let catalog = tokio::select! {
             biased;
             _ = shutdown.recv() => return Err(shutting_down()),
@@ -247,7 +259,6 @@ pub(crate) async fn response_for(
     {
         return Err(unavailable());
     }
-    let selected_export = download && matches!(&identity, MediaIdentity::Session(_));
     if source.sacd.is_some() && !selected_export {
         return Err(unavailable());
     }

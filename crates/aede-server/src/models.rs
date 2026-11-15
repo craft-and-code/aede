@@ -104,6 +104,8 @@ pub(super) enum EntityDetail {
         analyses: Vec<serde_json::Value>,
         spectrum_available: bool,
         lyrics_available: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lyrics_synced: Option<bool>,
         disc_no: Option<u32>,
         track_no: Option<u32>,
         properties: serde_json::Value,
@@ -155,6 +157,10 @@ pub(super) struct Page<T> {
     pub(super) catalog_revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) catalogue_on_demand: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) alphabet: Option<Vec<aede_core::store::sqlite::browse::AlphabetLandmark>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) histogram: Option<aede_core::query::browse::TrackHistogram>,
 }
 
 impl<T> Page<T> {
@@ -173,6 +179,8 @@ impl<T> Page<T> {
             scanned_at,
             catalog_revision: None,
             catalogue_on_demand: None,
+            alphabet: None,
+            histogram: None,
         }
     }
 

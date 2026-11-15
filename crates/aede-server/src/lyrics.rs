@@ -2,7 +2,8 @@
 
 use super::auth::confirm_access;
 use super::*;
-use aede_core::lyrics::{self, CurrentTrack, ReadError, Source};
+use aede_core::lyrics::{self, CurrentTrack, ReadError, Source, TimingCache};
+use aede_core::model::{AudioFile, Track};
 use std::io::{self, Write};
 
 const MAX_INPUT_BYTES: usize = lyrics::MAX_INPUT_BYTES;
@@ -17,6 +18,7 @@ pub(super) fn routes() -> Router<ApiState> {
 #[serde(deny_unknown_fields)]
 struct Parameters {
     track: String,
+    summary: Option<bool>,
 }
 
 struct Selected {
@@ -27,6 +29,53 @@ struct Selected {
     mtime_subseconds: u32,
     tag: Option<String>,
     sidecar: Option<PathBuf>,
+}
+
+fn sidecar(track: &Track, file: &AudioFile) -> Option<PathBuf> {
+    if track.sacd.is_some() || track.image_member.is_some() {
+        return None;
+    }
+    file.lyrics_path.as_ref().map(PathBuf::from).or_else(|| {
+        let candidate = lyrics::sidecar_of(Path::new(&file.path));
+        candidate.is_file().then_some(candidate)
+    })
+}
+
+/// Album and single-track views can provide current timing without sending the words.
+/// General catalogue pages keep the inexpensive presence lookup.
+pub(crate) fn presentation_state(
+    catalog: &Catalog,
+    track: &Track,
+    file: &AudioFile,
+    timing: Option<&TimingCache>,
+) -> (bool, Option<bool>) {
+    if track.sacd.is_some() {
+        return (false, None);
+    }
+    let path = Path::new(&file.path);
+    let tag = file.first_tag("lyrics");
+    if let Some(timing) = timing
+        && let Some(&mtime_subseconds) = catalog.file_mtime_subseconds.get(&file.path)
+    {
+        let sidecar = sidecar(track, file);
+        if tag.is_none() && sidecar.is_none() {
+            return (false, None);
+        }
+        if let Ok(synced) = timing.read(CurrentTrack {
+            path,
+            size: file.size,
+            mtime: file.mtime,
+            mtime_subseconds,
+            tag,
+            sidecar: sidecar.as_deref(),
+        }) {
+            return (synced.is_some(), synced);
+        }
+    }
+    (
+        lyrics::has_source(path, tag, file.lyrics_path.as_deref().map(Path::new)),
+        None,
+    )
 }
 
 fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError> {
@@ -55,14 +104,7 @@ fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError
         mtime: file.mtime,
         mtime_subseconds,
         tag: tag.map(str::to_owned),
-        sidecar: if track.sacd.is_some() || track.image_member.is_some() {
-            None
-        } else {
-            file.lyrics_path.as_ref().map(PathBuf::from).or_else(|| {
-                let candidate = lyrics::sidecar_of(Path::new(&file.path));
-                candidate.is_file().then_some(candidate)
-            })
-        },
+        sidecar: sidecar(track, &file),
     })
 }
 
@@ -126,16 +168,19 @@ impl Write for LimitedJson {
     }
 }
 
-fn serialized(selected: &Selected) -> Result<Vec<u8>, ApiError> {
-    let lyrics = lyrics::read_current(CurrentTrack {
+fn source(selected: &Selected) -> CurrentTrack<'_> {
+    CurrentTrack {
         path: &selected.path,
         size: selected.size,
         mtime: selected.mtime,
         mtime_subseconds: selected.mtime_subseconds,
         tag: selected.tag.as_deref(),
         sidecar: selected.sidecar.as_deref(),
-    })
-    .map_err(read_failure)?;
+    }
+}
+
+fn serialized(selected: &Selected) -> Result<Vec<u8>, ApiError> {
+    let lyrics = lyrics::read_current(source(selected)).map_err(read_failure)?;
     let answer = Answer {
         track: &selected.reference,
         lyrics: lyrics.as_ref().map(|lyrics| Words {
@@ -179,12 +224,22 @@ async fn read(
     let Json(bytes) = tokio::time::timeout(
         WORKER_TIMEOUT,
         inspection::inspect(state, move |state| {
-            let selected = {
-                let guard = state.catalog.blocking_read();
-                let catalog = guard.as_ref().ok_or_else(unavailable)?;
-                select(catalog, &requested)?
+            let selected =
+                runtime::track_source(state, &requested, |catalog| select(catalog, &requested))?;
+            let bytes = if parameters.summary == Some(true) {
+                let synced = state
+                    .lyrics_timing
+                    .read(source(&selected))
+                    .map_err(read_failure)?;
+                serde_json::to_vec(&serde_json::json!({
+                    "track": selected.reference,
+                    "available": synced.is_some(),
+                    "synced": synced,
+                }))
+                .map_err(|_| too_large())?
+            } else {
+                serialized(&selected)?
             };
-            let bytes = serialized(&selected)?;
             confirm_access(state, &identity)?;
             Ok(bytes)
         }),

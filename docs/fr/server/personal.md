@@ -43,6 +43,10 @@ curl -X PUT "http://127.0.0.1:8787/api/admin/v1/annotation?ref=$AEDE_REF_URL" \
 
 Copiez la référence d’une réponse précédente et encodez-la avant de définir cette variable. Ne combinez pas `--get` avec le corps JSON d’une mise à jour : curl pourrait déplacer le corps dans l’URL. Renvoie HTTP 200 avec le `{reference,annotation}` résultant. Types incorrects/champs inconnus : `invalid_body` ; plages invalides, loved null, note vide ou tags invalides : `invalid_parameters`. Les conflits/erreurs de stockage ci-dessous interviennent avant sauvegarde.
 
+## GET /api/me/v1/annotations
+
+Liste les annotations visibles du compte connecté par référence exacte, avec `offset` et `limit` (maximum 200). Chaque page contient `annotation_revision`, une empreinte opaque de la sélection visible entière et de ses valeurs. En réunissant plusieurs pages, le client vérifie que cette révision, le total et la date du scan concordent avant d’afficher la sélection complète. Les anciens serveurs omettent cette empreinte.
+
 ## GET /api/admin/v1/history
 
 Paramètres : `offset`, `limit`, sans corps. Liste les événements récents du plus récent au plus ancien.
@@ -53,6 +57,10 @@ curl 'http://127.0.0.1:8787/api/admin/v1/history?limit=20' \
 ```
 
 Renvoie HTTP 200 et une page de `track,at,ms_played,completed,play_count,last_played`. Dates at/last_played en secondes Unix ; durée en millisecondes. Les compteurs sont les totaux historiques du propriétaire par piste, pas ceux de cette page. Chaque propriétaire conserve ses 500 événements natifs les plus récents ; les écoutes d’un autre propriétaire ne les suppriment pas. Tri par date ; dates égales distinctes, avec dernier événement reçu en premier. Les compteurs survivent à la sortie d’anciens événements du journal de ce propriétaire.
+
+Avec SQLite, une page d’historique ordinaire prend un verrou de lecture partagé et vérifie les références exactes des sources. Les comptes supervisés et les anciennes écoutes qui pourraient être réassociées utilisent le catalogue complet pour conserver les règles de visibilité et de correspondance.
+
+La page contient aussi un tableau `tracks` qui associe `track`, `title` et la référence de l’album (`release`, ou null) à chaque piste distincte disponible sur la page. Les écoutes de pistes devenues indisponibles restent dans `items`, sans entrée correspondante dans `tracks`. Les clients peuvent utiliser cette projection sans demander chaque fiche Piste séparément.
 
 ### HEAD /api/admin/v1/history
 
@@ -111,14 +119,14 @@ Renvoie HTTP 204 sans corps. Collection absente : `404 collection_not_found`. C�
 
 ## GET /api/admin/v1/collections
 
-Seulement `offset`, `limit`, sans corps.
+Seulement `offset`, `limit` et `directory` facultatif, sans corps. La route authentifiée `/api/me/v1/collections` accepte les mêmes paramètres pour le compte courant.
 
 ```sh
 curl 'http://127.0.0.1:8787/api/admin/v1/collections?limit=20' \
   -H "Authorization: Bearer $AEDE_ADMIN_TOKEN"
 ```
 
-Renvoie HTTP 200 et une page de `{name,expression,created_at,updated_at}`. Liste vide : aucune collection enregistrée. Filtre inconnu : 400. Lister n’exécute aucune expression.
+Renvoie HTTP 200 et une page de résumés incluant `{name,expression,created_at,updated_at}`. Par défaut, les règles de la page demandée sont évaluées pour calculer la durée, les compteurs et les aperçus. Avec la capacité `collection_directory_v1`, `directory=true` renvoie uniquement l’identifiant stable `id` et le `name` canonique. Ce mode ne calcule aucune règle musicale et ne charge pas le catalogue SQLite complet, même en présence de collections intelligentes. Une liste vide signifie qu’aucune collection n’est enregistrée. Les filtres inconnus sont refusés avec le statut 400.
 
 ### HEAD /api/admin/v1/collections
 
@@ -142,7 +150,7 @@ La liste M3U regroupe les anciens enregistrements uniquement si le compte, le no
 
 Les lectures explicites de sélection `GET /api/me/v1/m3u/{id}/playback` et `GET /api/me/v1/m3u-files/{id}/playback` suivent aussi l’[admission de lecture bornée](playback.md) : attente FIFO d’au plus deux secondes d’un travailleur réservé à la préparation audio, annulation de la demande en attente et vérification des droits courants avant publication. Elles ne lancent pas de lecture audio et ne réécrivent aucune liste.
 
-La capacité facultative `m3u_artwork_v1` ajoute `artwork=true` aux deux routes de résumés. Ces pages sont limitées à 50 éléments (une limite supérieure donne `400 invalid_query`) ; sans cette option, la liste des fichiers reste fondée uniquement sur les métadonnées. Les lignes résolues ajoutent `artwork:{albums:["release:…",…],album_count:N}` : les quatre premières éditions distinctes au maximum, dans l’ordre des pistes, et leur nombre total. Une sélection partielle ou complète du même album utilise la même édition ; les répétitions ne multiplient pas les pochettes. Toutes les entrées doivent correspondre sans ambiguïté au catalogue partagé et avoir un album. Chemin inconnu, URL, ambiguïté, texte invalide, fichier inaccessible ou inspection facultative refusée laissent la pochette inconnue : aucune déduction à partir du nom ou du dossier. Les exports privés restent propres au compte authentifié. Aucun audio ni chemin déclaré par une entrée n’est ouvert, aucun contenu distant n’est téléchargé et aucune lecture ne démarre. La projection des fichiers redécouvre ensemble une seule page, réutilise le lecteur protégé et limite le contenu inspecté à 16 Mio avec une échéance coopérative de trois secondes, distincte des limites de la découverte initiale. Une lecture bloquée par l’OS reste non interruptible. Un refus de projection conserve la liste et les vrais diagnostics de dossiers inaccessibles. Les vérifications de périmètre, alias, scan et session restent appliquées avant publication.
+La capacité facultative `m3u_artwork_v1` ajoute `artwork=true` aux deux routes de résumés. Ces pages sont limitées à 50 éléments (une limite supérieure donne `400 invalid_query`) ; sans cette option, la liste des fichiers reste fondée uniquement sur les métadonnées. Les lignes résolues ajoutent `artwork:{albums:["release:…",…],album_count:N}` : les quatre premières éditions distinctes au maximum, dans l’ordre des pistes, et leur nombre total. Une sélection partielle ou complète du même album utilise la même édition ; les répétitions ne multiplient pas les pochettes. Toutes les entrées doivent correspondre sans ambiguïté au catalogue partagé et avoir un album. Chemin inconnu, URL, ambiguïté, texte invalide, fichier inaccessible ou inspection facultative refusée laissent la pochette inconnue : aucune déduction à partir du nom ou du dossier. Les exports privés restent propres au compte authentifié. Aucun audio ni chemin déclaré par une entrée n’est ouvert, aucun contenu distant n’est téléchargé et aucune lecture ne démarre. La projection des pochettes réutilise le premier inventaire sans parcourir de nouveau les dossiers. Elle emploie le lecteur protégé et limite le contenu inspecté à 16 Mio et à trois secondes, indépendamment des limites de la découverte initiale. Une lecture bloquée par l’OS reste non interruptible. Un refus de projection conserve la liste et les vrais diagnostics de dossiers inaccessibles. Les vérifications de périmètre, alias, scan et session restent appliquées avant publication.
 
 ## Fichiers M3U présents dans les dossiers surveillés
 
@@ -168,6 +176,8 @@ L’identité `m3u-file-` suivie de 64 caractères hexadécimaux minuscules est 
 Une identité malformée ou un paramètre non pris en charge donne `400 invalid_query` ; un fichier absent des racines autorisées, `404 m3u_file_not_found` ; un remplacement/changement de périmètre détecté, `409 m3u_files_changed` ; une limite de parcours/contenu/entrées/réponse, `413 m3u_files_too_large` ; un chemin ou contenu non pris en charge, `422 m3u_path_invalid` / `m3u_text_invalid` ; une lecture indisponible ou une échéance atteinte, `503 m3u_file_unavailable` / `m3u_files_timeout`. Les erreurs existantes de saturation des workers personnels et de session s’appliquent également. Actualiser ou réessayer reste explicite ; aucune erreur ne réécrit les fichiers sources ou le stockage privé.
 
 ## Préférences de présentation et ambiances du compte
+
+Une nouvelle requête contenant les mêmes valeurs retourne les préférences courantes sans réécrire le fichier personnel.
 
 `GET /api/me/v1/preferences` renvoie `{values:{clé:valeur-JSON}}` pour le compte authentifié. `PATCH` reçoit `{values:{...}}` et fusionne uniquement les clés fournies. Les clés commencent par `phemios.`, sont limitées à 128 caractères ASCII alphanumériques ou `._:-` ; chaque valeur JSON est limitée à 8192 octets. Un compte conserve au maximum 64 clés applicatives, dans une limite de 8192 préférences pour l’installation ; une modification contient 1 à 32 clés. Les préférences invalides, dupliquées ou trop nombreuses sont refusées avant de remplacer le fichier personnel. Les auditeurs ne peuvent que lire. Ces opérations ne nécessitent aucun catalogue scanné, revérifient le compte sous verrou et préservent les autres propriétaires et annotations. Un stockage corrompu est refusé. Le champ optionnel `client_preferences` de `user.json` reste compatible avec les anciens fichiers. La capacité `account_preferences` annonce le contrat ; aucun secret ni dossier d'installation n'y est enregistré.
 
@@ -199,6 +209,8 @@ Un administrateur authentifié disposant de `mood_audio_extraction` peut appeler
 ## Écoute privée des albums
 
 `GET /api/me/v1/album-listening?offset=0&limit=200`, annoncé par `album_listening`, retourne `{total,offset,items:[{reference,completed}]}` pour les éditions du catalogue et le compte authentifié. La pagination est bornée. Aucun corps, sélecteur de propriétaire ou appel de modification n’est accepté ; un auditeur consulte uniquement ses propres états. La session capturée est revérifiée avant publication. Ces indicateurs ne figurent jamais dans les réponses ou caches publics du catalogue.
+
+Avec `album_listening_completed_v1`, `completed_only=true` retourne uniquement les éditions dont l’écoute intégrale est confirmée. Le total porte sur ce sous-ensemble. Pour un compte ordinaire sur SQLite, Aède lit les pistes disposant d’une preuve d’écoute et vérifie tous les titres de chaque édition concernée, sans charger le catalogue entier.
 
 Un album est terminé quand toutes ses pistes cataloguées possèdent une écoute `Play` complète pour ce compte. Plusieurs sessions peuvent contribuer. Les écoutes partielles, déplacements interrompant une visite et scrobbles sans durée ne suffisent pas. Les règles d’acquittement natives restent inchangées ; une déclaration explicite d’historique reste une déclaration du client, pas une vérification de sortie physique. Le champ facultatif `completed_count` conserve ces preuves au-delà des 500 événements récents, avec les règles existantes de sauvegarde, fusion et rattachement des références. Les anciennes données récupèrent seulement les écoutes complètes encore retenues ; les événements disparus ne sont pas inventés. Les compteurs explicites malformés ou contradictoires font refuser le fichier sans l’écraser.
 
@@ -264,6 +276,8 @@ Les événements d’écoute peuvent exposer `position_ms`, la dernière positio
 
 `POST /api/me/v1/external-listening` (`external_listening_v1`) reçoit les déclarations cumulatives de radio/podcast du compte authentifié, séparément de l’historique musical. Aucun propriétaire ne peut être choisi dans la requête et une relance ne recompte pas une durée déjà admise. Le [contrat de mise à jour bornée](../../design/home-statistics.md#external-listening-update) précise le corps, les rôles, l’expiration et les limites de conservation.
 
+`GET /api/me/v1/radio-note?station=UUID` (`radio_note_v1`) renvoie `{"note":""}` si le compte authentifié n’a pas de note pour cette station Radio Browser. `PUT` sur la même route accepte `{"expected":"ancienne note","note":"nouvelle note"}`. Une note vide supprime l’entrée. Une modification concurrente incompatible renvoie `409 radio_note_changed` ; une relance dont le texte a déjà été enregistré est sans effet. La limite est de 2 000 caractères par note et 256 notes par compte. Les comptes en lecture seule ne peuvent pas écrire. Les notes sont incluses dans la sauvegarde du moteur. La route ne charge pas le catalogue et ne contacte pas Radio Browser.
+
 ## À écouter plus tard
 
 `GET`/`POST /api/me/v1/listen-later` (`listen_later_v1`) partagent les sélections privées de pistes/albums et les albums principaux ou collaborations interprétées d’un artiste. Le corps `{reference,selected}` rend les relances idempotentes ; le propriétaire vient uniquement du compte et les auditeurs ne peuvent pas modifier la liste. Le retrait automatique exige toutes les portions audio depuis l’ajout, éventuellement sur plusieurs sessions, et une vraie fin de source acquittée. Les anciennes écoutes et les sauts ne remplissent pas les portions manquantes. Voir [le contrat du cœur](../../design/listen-later.md) pour la conservation, les limites et les changements de source.
@@ -326,3 +340,5 @@ Les plans de copie originale acceptent `extras: "all"` (défaut `none`) avec la 
 La capacité `manual_collection_radios_v1` admet un tableau optionnel `radios` dans le PATCH explicite d’ajout/retrait. Les instantanés publics (UUID Radio Browser, nom, pays, genres, codec, débit et logo éventuel) sont enregistrés avec les pistes sous le même contrôle de compte et de révision. Aucun flux ni identifiant secret n’est conservé. La limite commune reste 4096 membres et 512 Kio ; un nouvel ajout du même UUID est sans doublon.
 
 Les pages de membres ajoutent le champ `release` aux pistes pour leurs pochettes et un instantané `radio` aux stations. `kind=radio` filtre avant pagination. La recherche privée reste une projection musicale : une lecture mixte doit également lire les pages de radios avec la même révision. Les copies, les M3U et la lecture CLI d’une collection mixte sont refusés explicitement. La restauration des règles retire les ajouts manuels, radios comprises. Les anciens documents sans radio restent identiques ; un ancien moteur refuse le champ inconnu. Voir le [contrat complet](../../server/personal.md#radio-snapshots-in-manual-collections).
+
+Pour un compte ordinaire sur SQLite, une page de membres lit uniquement les pistes demandées et leurs éditions. La vue des albums d’une collection manuelle lit ses références enregistrées. Pour les comptes supervisés, les deux vues utilisent le catalogue autorisé. Une piste indisponible reste visible dans la page des membres et peut être retirée explicitement.

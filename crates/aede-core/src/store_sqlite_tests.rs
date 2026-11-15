@@ -232,3 +232,522 @@ fn indexed_artist_search_and_initial_fold_accented_display_names() {
     };
     assert_eq!(reader.select_albums(0, 1, &year).unwrap().ids, [release]);
 }
+
+#[test]
+fn indexed_artist_pages_resolve_the_same_musicbrainz_references_as_the_graph() {
+    use crate::user::EntityRef;
+
+    let directory = Directory::new("catalog_sqlite_artist_reference");
+    let path = directory.path().join(FILE);
+    let mut catalog = sample();
+    let mbid = "f7e02a3d-b6ac-4179-bb15-ec9ad327e0cf";
+    let key = format!("mbid:{mbid}");
+    let reference = EntityRef::new(EntityKind::Artist, &key);
+    let expected = catalog.artists[0].id;
+    catalog.artists[0].mbid = Some(mbid.into());
+    let batch = [key.clone(), catalog.artists[0].key.clone()];
+    assert_ne!(batch[0], batch[1]);
+
+    for ambiguous in [false, true] {
+        if ambiguous {
+            catalog.artists[1].mbid = Some(mbid.into());
+        }
+        save(&path, Some(&catalog), ambiguous).unwrap();
+        let reader = browse::Reader::open(&path).unwrap().unwrap();
+        let exact = browse::Selection {
+            reference: Some(&key),
+            ..Default::default()
+        };
+        assert_eq!(
+            reference.resolve(&catalog),
+            (!ambiguous).then_some(expected)
+        );
+        let page = reader.select_artists(0, 5, &exact).unwrap();
+        assert_eq!(page.ids.first().copied(), reference.resolve(&catalog));
+        assert_eq!(page.total, usize::from(!ambiguous));
+        let multiple = browse::Selection {
+            references: Some(&batch),
+            ..Default::default()
+        };
+        let page = reader.select_artists(0, 5, &multiple).unwrap();
+        assert_eq!(page.ids, [expected]);
+        assert_eq!(page.total, 1);
+    }
+}
+
+#[test]
+fn indexed_label_metadata_loads_only_the_requested_identity() {
+    use crate::model::Label;
+
+    let directory = Directory::new("catalog_sqlite_label_metadata");
+    let path = directory.path().join(FILE);
+    let mut catalog = sample();
+    catalog.labels = (0..3)
+        .map(|id| Label {
+            id,
+            name: format!("Label {id}"),
+            key: format!("label {id}"),
+            ..Default::default()
+        })
+        .collect();
+    catalog.releases[0].label_ids = vec![2];
+    save(&path, Some(&catalog), false).unwrap();
+    connection(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .unwrap()
+        .execute_batch("DROP INDEX IF EXISTS browse_label_key;")
+        .unwrap();
+    browse::prepare(&path).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let page = reader.label_metadata("label 2").unwrap();
+    assert_eq!(page.labels.len(), 1);
+    assert_eq!(page.label(2).unwrap().name, "Label 2");
+    assert!(page.releases.is_empty());
+    assert!(reader.label_metadata("unknown").unwrap().labels.is_empty());
+}
+
+#[test]
+fn indexed_label_albums_are_ordered_before_pagination() {
+    use crate::model::Label;
+
+    let directory = Directory::new("catalog_sqlite_label_order");
+    let path = directory.path().join(FILE);
+    let mut catalog = sample();
+    assert!(catalog.releases.len() >= 2);
+    catalog.labels.push(Label {
+        name: "Label".into(),
+        key: "label".into(),
+        ..Default::default()
+    });
+    catalog.releases[0].year = None;
+    catalog.releases[1].year = Some(1974);
+    catalog.releases[0].label_ids = vec![0];
+    catalog.releases[1].label_ids = vec![0];
+    save(&path, Some(&catalog), false).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let selection = browse::Selection {
+        label: Some("label"),
+        chronological: true,
+        ..Default::default()
+    };
+    for (offset, expected) in [1, 0].into_iter().enumerate() {
+        let page = reader.select_albums(offset, 1, &selection).unwrap();
+        assert_eq!(page.ids, [expected]);
+        assert_eq!(page.total, 2);
+    }
+    let explicit_catalogue_order = browse::Selection {
+        chronological: false,
+        ..selection
+    };
+    let page = reader
+        .select_albums(0, 2, &explicit_catalogue_order)
+        .unwrap();
+    assert_eq!(page.ids, [0, 1]);
+}
+
+#[test]
+fn indexed_track_rails_match_saved_rules_and_count_the_other_dimension() {
+    use crate::query::browse::TrackFilter;
+
+    let directory = Directory::new("catalog_sqlite_track_rails");
+    let mut catalog = sample();
+    catalog.releases[0].year = Some(1984);
+    let dated = catalog.releases[0].id;
+    catalog.tracks[0].release_id = Some(dated);
+    let credited = catalog.tracks[0].id;
+    catalog.credits.push(crate::model::Credit {
+        artist_id: catalog.artists[0].id,
+        entity_kind: EntityKind::Track,
+        entity_id: credited,
+        role: "theremin".into(),
+        credited_as: None,
+        attributes: Vec::new(),
+        began: None,
+        ended: None,
+        order: None,
+        source: "tags".into(),
+        source_id: None,
+    });
+    let db = directory.path().join(FILE);
+    save(&db, Some(&catalog), false).unwrap();
+
+    // Pre-existing SQLite publications acquire the derived indexes without a rescan.
+    connection(&db, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE browse_track_navigation; DROP TABLE browse_track_bins;
+            DROP TABLE browse_biography_name; DROP INDEX browse_artist_mbid;
+            DROP INDEX browse_file_path; DROP INDEX browse_track_file;",
+        )
+        .unwrap();
+    browse::prepare(&db).unwrap();
+    browse::prepare(&db).unwrap();
+    let reader = browse::Reader::open(&db).unwrap().unwrap();
+    for (mode, start, end, unknown, query) in [
+        ("none", 0, 26, true, ""),
+        ("none", 0, 26, true, "ÉCHOS"),
+        ("none", 0, 26, true, "batterie"),
+        ("none", 0, 26, true, "comment"),
+        ("none", 0, 26, true, "Marie"),
+        ("none", 0, 26, true, "theremin"),
+        ("both", 0, 0, false, ""),
+        ("both", 5, 5, false, ""),
+        ("alphabet", 5, 5, true, "inconnu"),
+    ] {
+        let filter = TrackFilter::from_browse(&format!(
+            r#"{{"view":"tracks","mode":"{mode}","years":[1984,1984],"alphabet":[{start},{end}],"includeUnknownYear":{unknown},"query":"{query}","reverse":true}}"#
+        )).unwrap();
+        let (expected, bins) = filter.select(&catalog, true);
+        if query == "theremin" {
+            assert_eq!(expected, [credited]);
+        }
+        for offset in 0..=catalog.tracks.len() {
+            let (page, actual) = reader
+                .tracks_filtered(directory.path(), offset, 1, &filter, offset == 0)
+                .unwrap();
+            assert_eq!(page.total, expected.len(), "{mode} / {query}");
+            assert_eq!(page.ids.first(), expected.get(offset));
+            if offset == 0 {
+                assert_eq!(
+                    serde_json::to_value(actual).unwrap(),
+                    serde_json::to_value(&bins).unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn indexed_biography_reads_names_aliases_context_and_years_from_the_same_catalogue() {
+    let directory = Directory::new("catalog_sqlite_biography");
+    let mut catalog = sample();
+    catalog.tracks[0].title = "Échos bleus (live)".into();
+    let no_partial = catalog
+        .tracks
+        .iter()
+        .find(|t| t.title == "Échos rouges")
+        .unwrap()
+        .id;
+    assert_ne!(catalog.tracks[0].id, no_partial);
+    catalog.releases[0].year = Some(1984);
+    let db = directory.path().join(FILE);
+    save(&db, Some(&catalog), false).unwrap();
+    let reader = browse::Reader::open(&db).unwrap().unwrap();
+    let prose = "Marie a joué « Échos bleus » en 1984. SuperPaul use des échos rougesâtres.";
+    let indexed = serde_json::to_value(reader.biography(prose).unwrap()).unwrap();
+    let resident = serde_json::to_value(browse::biography(&catalog, prose)).unwrap();
+    assert_eq!(indexed, resident);
+    assert_eq!(indexed["tracks"].as_array().unwrap().len(), 1);
+    assert_eq!(indexed["tracks"][0]["title"], "Échos bleus (live)");
+    assert_eq!(indexed["years"], serde_json::json!([1984]));
+    assert!(
+        indexed["artists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["name"] == "Marie" && row["mentioned"] == true)
+    );
+}
+
+#[test]
+fn artwork_lookup_resolves_release_identity_without_loading_its_tracks_or_files() {
+    let directory = Directory::new("catalog_sqlite_cover");
+    let path = directory.path().join(FILE);
+    let mut catalog = sample();
+    let release = &mut catalog.releases[0];
+    release.folder = "/library/artist/album".into();
+    release.cover_path = Some("/library/artist/album/cover.png".into());
+    let reference = crate::user::EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    super::super::save_catalog_only(&catalog, &path).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let projected = reader
+        .release_artwork(&format!("{}/CD1", reference.key))
+        .unwrap();
+    let loaded = projected.release(0).unwrap();
+    assert_eq!(loaded.cover_path, catalog.releases[0].cover_path);
+    assert_eq!(reference.resolve(&projected), Some(0));
+    assert!(projected.tracks.is_empty());
+    assert!(projected.files.is_empty());
+    assert!(
+        reader
+            .release_artwork("unknown")
+            .unwrap()
+            .releases
+            .is_empty()
+    );
+}
+
+#[test]
+fn indexed_history_preserves_pending_editions_and_exact_discography_trophies() {
+    use crate::user::{EntityRef, Play, UserData};
+
+    let directory = Directory::new("catalog_sqlite_history_evidence");
+    let path = directory.path().join(FILE);
+    let catalog = build(
+        [
+            ("/library/alpha/one.flac", "Alpha", "Artist"),
+            ("/library/alpha/two.flac", "Alpha", "Artist"),
+            ("/library/beta/one.flac", "Beta", "Artist"),
+            ("/library/gamma/one.flac", "Gamma", "Other"),
+        ]
+        .into_iter()
+        .map(|(path, album, artist)| {
+            let mut tags = RawTags::default();
+            tags.insert("album", album);
+            tags.insert("albumartist", artist);
+            tags.insert("artist", artist);
+            ScannedFile {
+                path: path.into(),
+                tags,
+                size: 1,
+                mtime: 1,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect(),
+        vec!["/library".into()],
+        42,
+        &[],
+    );
+    let track = |suffix| EntityRef::new(EntityKind::Track, format!("/library/{suffix}"));
+    let alpha_one = track("alpha/one.flac");
+    let alpha_two = track("alpha/two.flac");
+    let beta_one = track("beta/one.flac");
+    let gamma_one = track("gamma/one.flac");
+    let alpha = catalog
+        .releases
+        .iter()
+        .find(|r| r.title == "Alpha")
+        .unwrap();
+    let alpha = EntityRef::of(&catalog, EntityKind::Release, alpha.id).unwrap();
+    save(&path, Some(&catalog), false).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let mut data = UserData::default();
+    crate::listen_later::set(&catalog, &mut data, "alice", &alpha, true, 1).unwrap();
+
+    let evidence = reader
+        .history_evidence(
+            std::slice::from_ref(&alpha_one),
+            &[],
+            std::slice::from_ref(&alpha),
+        )
+        .unwrap();
+    crate::listen_later::observe(
+        &evidence,
+        &mut data,
+        "alice",
+        &alpha_one,
+        2,
+        &[[0, 42]],
+        Some(42),
+    );
+    assert_eq!(
+        data.listen_later.iter().count(),
+        1,
+        "an unheard member prevents retirement"
+    );
+
+    let evidence = reader
+        .history_evidence(
+            std::slice::from_ref(&alpha_two),
+            std::slice::from_ref(&alpha_one),
+            std::slice::from_ref(&alpha),
+        )
+        .unwrap();
+    assert!(beta_one.resolve(&evidence).is_none());
+    assert!(gamma_one.resolve(&evidence).is_none());
+    crate::listen_later::observe(
+        &evidence,
+        &mut data,
+        "alice",
+        &alpha_two,
+        2,
+        &[[0, 42]],
+        Some(42),
+    );
+    assert_eq!(data.listen_later.iter().count(), 0);
+    let report = |catalog: &Catalog, mut data: UserData| {
+        crate::achievements::refresh(catalog, &mut data, "alice", false, 10).unwrap()
+    };
+    let indexed = report(&evidence, data.clone());
+    assert_eq!(indexed, report(&catalog, data.clone()));
+    assert_eq!(
+        indexed["unlocked"], 1,
+        "the other unheard edition prevents a discography trophy"
+    );
+
+    let evidence = reader
+        .history_evidence(
+            std::slice::from_ref(&beta_one),
+            &[alpha_one, alpha_two],
+            &[],
+        )
+        .unwrap();
+    data.record_play(Play {
+        owner: "alice".into(),
+        track: beta_one,
+        at: 2,
+        ms_played: 42,
+        position_ms: Some(42),
+        completed: true,
+    });
+    let indexed = report(&evidence, data.clone());
+    assert_eq!(indexed, report(&catalog, data));
+    assert_eq!(indexed["unlocked"], 3);
+}
+
+#[test]
+fn indexed_history_does_not_resolve_an_ambiguous_legacy_disc_folder() {
+    use crate::model::tests::track;
+    use crate::user::EntityRef;
+
+    let directory = Directory::new("catalog_sqlite_history_legacy_disc");
+    let path = directory.path().join(FILE);
+    let tags = &[("album", "Same title"), ("albumartist", "Artist")];
+    let mut catalog = build(
+        vec![
+            track("/library/first/one.flac", tags, 42),
+            track("/library/second/two.flac", tags, 42),
+        ],
+        vec!["/library".into()],
+        42,
+        &[],
+    );
+    for release in &mut catalog.releases {
+        release.folder = "/library/merged".into();
+    }
+    assert_eq!(catalog.releases.len(), 2);
+    let target = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let alias = EntityRef::new(EntityKind::Release, format!("{}/CD1", target.key));
+    let current = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    assert!(alias.resolve(&catalog).is_none());
+    save(&path, Some(&catalog), false).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let evidence = reader
+        .history_evidence(&[current], &[], std::slice::from_ref(&alias))
+        .unwrap();
+    assert!(alias.resolve(&evidence).is_none());
+}
+
+#[test]
+fn indexed_history_reattaches_a_moved_count_before_the_first_new_play() {
+    use crate::user::{EntityRef, Play, UserData};
+    let directory = Directory::new("catalog_sqlite_history_relocation");
+    let path = directory.path().join(FILE);
+    let old_path = "/old/song.flac";
+    let new_path = "/new/song.flac";
+    let other_path = "/copy/song.flac";
+    let library = |paths: &[&str]| {
+        build(
+            paths
+                .iter()
+                .map(|path| {
+                    let mut file = crate::model::tests::track(path, &[("title", "Song")], 1000);
+                    file.mtime = 1;
+                    file
+                })
+                .collect(),
+            vec![],
+            42,
+            &[],
+        )
+    };
+    let old_catalog = library(&[old_path]);
+    let from = EntityRef::new(EntityKind::Track, old_path);
+    let to = EntityRef::new(EntityKind::Track, new_path);
+    let mut original = UserData::default();
+    original.record_play(Play {
+        owner: "alice".into(),
+        track: from.clone(),
+        at: 1,
+        ms_played: 700,
+        position_ms: Some(700),
+        completed: true,
+    });
+    original.entry("bob", &from, 1).note = Some("private to Bob".into());
+    crate::user::reconcile(&mut original, &old_catalog);
+
+    let current = library(&[new_path]);
+    save(&path, Some(&current), false).unwrap();
+    let mut data = original.clone();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    assert!(
+        reader
+            .reattach_played_tracks(&mut data, "alice", &[&current.files[0]], directory.path())
+            .unwrap()
+    );
+    assert_eq!(data.play_count("alice", &from), 0);
+    assert_eq!(data.play_count("alice", &to), 1);
+    assert_eq!(data.plays[0].track, to);
+    assert!(data.find("bob", &from).is_some());
+    assert!(data.find("bob", &to).is_none());
+    let mut undone = original.clone();
+    let relink = undone.relink("alice", &from, &to, &current, 2).unwrap();
+    undone.undo_relink("alice", relink, 3).unwrap();
+    assert!(
+        !reader
+            .reattach_played_tracks(&mut undone, "alice", &[&current.files[0]], directory.path())
+            .unwrap()
+    );
+    assert_eq!(undone.play_count("alice", &from), 1);
+    let mut fingerprinted = original.clone();
+    fingerprinted.track_identities[0].fingerprint = Some("expected".into());
+    assert!(
+        !reader
+            .reattach_played_tracks(
+                &mut fingerprinted,
+                "alice",
+                &[&current.files[0]],
+                directory.path()
+            )
+            .unwrap()
+    );
+    assert_eq!(fingerprinted.play_count("alice", &from), 1);
+    let mut fingerprint_catalog = current.clone();
+    fingerprint_catalog.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+        data: "expected".into(),
+        seconds: 1,
+    });
+    crate::conclusions::save(
+        &crate::conclusions::Conclusions::from_catalog(&fingerprint_catalog),
+        &crate::conclusions::conclusions_path(directory.path()),
+    )
+    .unwrap();
+    assert!(
+        reader
+            .reattach_played_tracks(
+                &mut fingerprinted,
+                "alice",
+                &[&current.files[0]],
+                directory.path()
+            )
+            .unwrap()
+    );
+    assert_eq!(fingerprinted.play_count("alice", &to), 1);
+    fingerprinted.remember_played_file(&current.files[0]);
+    assert!(fingerprinted.track_identities.iter().any(|identity| {
+        identity.path == new_path && identity.fingerprint.as_deref() == Some("expected")
+    }));
+    drop(reader);
+
+    for second in [old_path, other_path] {
+        let current = library(&[new_path, second]);
+        save(&path, Some(&current), true).unwrap();
+        let reader = browse::Reader::open(&path).unwrap().unwrap();
+        let played = current
+            .files
+            .iter()
+            .find(|file| file.path == new_path)
+            .unwrap();
+        let mut data = original.clone();
+        assert!(
+            !reader
+                .reattach_played_tracks(&mut data, "alice", &[played], directory.path())
+                .unwrap()
+        );
+        assert_eq!(data.play_count("alice", &from), 1);
+        assert_eq!(data.play_count("alice", &to), 0);
+    }
+}

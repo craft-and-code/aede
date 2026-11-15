@@ -1,0 +1,179 @@
+//! Album windows and whole-discography publication counts share the same classification.
+use super::*;
+use aede_core::release_types::{ReleaseCategory, categories_for_releases};
+use std::collections::BTreeMap;
+
+#[derive(Serialize)]
+pub(super) struct DiscographyPage {
+    #[serde(flatten)]
+    page: Page<Value>,
+    categories: BTreeMap<&'static str, usize>,
+    contributions: ContributionPage,
+    principal: bool,
+}
+
+#[derive(Serialize)]
+struct ContributionPage {
+    items: Vec<Value>,
+    total: usize,
+    offset: usize,
+}
+
+#[cfg(test)]
+#[path = "presentation_discography_tests.rs"]
+mod tests;
+
+pub(super) fn read(
+    state: &ApiState,
+    query: &mut CataloguePaging,
+    offset: usize,
+    limit: usize,
+) -> Result<DiscographyPage, ApiError> {
+    let invalid = || invalid_query("invalid artist discography selection");
+    if query.discography.take() != Some(true) || limit > 100 {
+        return Err(invalid());
+    }
+    let reference = query
+        .artist
+        .take()
+        .filter(|token| token.len() <= MAX_REFERENCE_BYTES)
+        .as_deref()
+        .and_then(EntityRef::parse_token)
+        .filter(|entity| entity.kind == EntityKind::Artist && !entity.key.is_empty())
+        .ok_or_else(invalid)?;
+    let category = query
+        .release_category
+        .take()
+        .map(|name| {
+            ReleaseCategory::parse(&name)
+                .filter(|category| *category != ReleaseCategory::Compilation)
+                .ok_or_else(invalid)
+        })
+        .transpose()?;
+    let contributions = query.contribution_offset.take().unwrap_or(0);
+    if query.has_filters() || query.refs.is_some() {
+        return Err(invalid());
+    }
+
+    let sources = inspection::held_sources(&state.data_dir)?;
+    let not_found = || {
+        error(
+            StatusCode::NOT_FOUND,
+            "entity_not_found",
+            "artist not found",
+        )
+    };
+    let browse = Browse {
+        category,
+        offset,
+        limit,
+        contributions,
+    };
+    if let Some(page) = runtime::sqlite_page(state, |reader| {
+        let (id, catalog) = reader
+            .artist_discography_evidence(&reference.key)
+            .map_err(runtime::sqlite_read_failed)?
+            .ok_or_else(not_found)?;
+        let ids = catalog.releases.iter().map(|row| row.id).collect();
+        browse.page(&catalog, &sources, id, ids, Some(reader))
+    })? {
+        return Ok(page);
+    }
+
+    let guard = state.catalog.blocking_read();
+    let catalog = guard.as_ref().ok_or_else(unavailable)?;
+    let id = reference.resolve(catalog).ok_or_else(not_found)?;
+    let mut ids = catalog.releases_of_artist(id);
+    ids.extend(catalog.releases_as_album_artist(id));
+    ids.sort_unstable();
+    ids.dedup();
+    browse.page(catalog, &sources, id, ids, None)
+}
+
+struct Browse {
+    category: Option<ReleaseCategory>,
+    offset: usize,
+    limit: usize,
+    contributions: usize,
+}
+
+impl Browse {
+    fn page(
+        &self,
+        catalog: &Catalog,
+        sources: &Sources,
+        artist: Id,
+        ids: Vec<Id>,
+        reader: Option<&store::sqlite::browse::Reader>,
+    ) -> Result<DiscographyPage, ApiError> {
+        let classified = categories_for_releases(catalog, sources, &ids);
+        let mut releases: Vec<_> = ids.iter().filter_map(|id| catalog.release(*id)).collect();
+        releases.sort_by_cached_key(|row| {
+            (
+                row.year.is_none(),
+                row.year,
+                text::normalize(&row.title),
+                row.id,
+            )
+        });
+        let principal = releases
+            .iter()
+            .any(|row| row.album_artist_id == Some(artist));
+        let mut categories = BTreeMap::new();
+        let mut editions = Vec::new();
+        let mut appearances = Vec::new();
+        for release in releases {
+            let category = classified[&release.id];
+            let compilation = release.is_compilation || category == ReleaseCategory::Compilation;
+            if !compilation && (!principal || release.album_artist_id == Some(artist)) {
+                *categories.entry(category.as_str()).or_insert(0) += 1;
+                if self.category.is_none_or(|selected| selected == category) {
+                    editions.push(release.id);
+                }
+            } else {
+                appearances.push(release.id);
+            }
+        }
+        let total = editions.len();
+        let contribution_total = appearances.len();
+        let page_ids: Vec<_> = editions
+            .into_iter()
+            .skip(self.offset)
+            .take(self.limit)
+            .collect();
+        let contribution_ids: Vec<_> = appearances
+            .into_iter()
+            .skip(self.contributions)
+            .take(self.limit)
+            .collect();
+        let projected = reader
+            .map(|reader| {
+                let ids = page_ids.iter().chain(&contribution_ids).copied().collect();
+                reader
+                    .project_artist_discography(ids)
+                    .map_err(runtime::sqlite_read_failed)
+            })
+            .transpose()?;
+        let complete = projected.as_ref().map_or(catalog, |window| &window.catalog);
+        let mut page = Page::new(
+            album_rows_with_categories(complete, &page_ids, &classified)?,
+            total,
+            self.offset,
+            self.limit,
+            catalog.scanned_at,
+        );
+        if let Some(reader) = reader {
+            page = page.with_revision(reader.revision);
+        }
+        Ok(DiscographyPage {
+            page,
+            categories,
+            contributions: ContributionPage {
+                items: album_rows_with_categories(complete, &contribution_ids, &classified)?,
+                total: contribution_total,
+                offset: self.contributions,
+            },
+            principal,
+        })
+    }
+}

@@ -78,8 +78,18 @@ fn waveform_cache_reuses_complete_source_data_and_refuses_changed_audio() {
             .unwrap()
             .path();
         let before = fs::metadata(&cache).unwrap().modified().unwrap();
+        let legacy = store::catalog_path(&fixture.0.data_dir);
+        let mut known = runtime::storage_stamp(&legacy);
+        {
+            let _lock = StoreLock::acquire(&fixture.0.data_dir).unwrap();
+            assert!(store::sqlite::migrate(&fixture.0.data_dir).unwrap());
+        }
+        runtime::refresh_catalog(&legacy, &fixture.0, &mut known, &mut None).await;
+        assert!(fixture.0.catalog.read().await.is_none());
         let second = http(address, "GET", &path, Some(ADMIN_TOKEN), "");
-        assert_eq!(second.0, 200);
+        assert_eq!(second.0, 200, "{}", second.1);
+        assert!(fixture.0.catalog.read().await.is_none());
+        assert_eq!(second.1["duration_ms"], 2000);
         assert_eq!(fs::metadata(&cache).unwrap().modified().unwrap(), before);
         assert_eq!(fs::read(&track.path).unwrap(), original);
         fs::write(&track.path, [original.as_slice(), &[0]].concat()).unwrap();

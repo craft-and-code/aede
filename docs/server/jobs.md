@@ -147,6 +147,14 @@ A POST whose response was lost may already have started. Submissions are not ide
 
 An authenticated administrator can submit `{track:"track:..."}`. The server validates the exact current track source and forwards only that file to the existing cancellable fetch worker with `lyrics:true,yes:true`. `fetch_track_lyrics` advertises the route. No arbitrary client filesystem path is accepted; album/artist references are refused. LRCLIB requires no API key in the existing Aède profile. Provider failures and missing matches remain task output, not invented words. Existing sidecars are preserved, audio/tags are untouched, and `/api/v1/lyrics` discovers a newly written adjacent LRC without requiring a catalog rescan. HTTPS requires a named administrator session.
 
+`lyrics_versions` adds the `lyrics` task kind and optional positive `candidate_id`
+in the same request. A successful task's bounded stdout has a line
+`AEDE_LYRICS_RESULT <json>` with a `status` of `written`, `missing`, `instrumental`
+or `choose`. Only `choose` carries a nonempty `versions` list (up to 20 entries,
+with `id`, `album`, `duration_secs` and optional `first_cue_ms`). It has not
+written a sidecar. Submit the same track with the selected ID; the worker checks
+compatibility again. The task result contains no lyric text.
+
 Discogs batch enrichment does not stop at the first label without a usable provider link/profile. It reports each unavailable label, continues with remaining identified labels and preserves every completed profile atomically. A final partial-failure status retains diagnostics and previously saved biographies. Provider 429 or exhausted transient throttling still stops the pass immediately; continuing the batch never bypasses provider backoff/rate rules. Fresh completed profiles are reused by the next explicit run.
 
 ## POST /api/admin/v1/generate

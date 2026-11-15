@@ -20,6 +20,10 @@ Phémios uses the existing track API and keeps a small cache of visible pages. A
 
 For a catalogue that advertises `catalogue_on_demand`, the native and Web clients probe one artist row, keep the totals, year range and publication revision, then discard the row. The Artists, Albums, Compilations and Boxsets views read bounded pages, and artist and label details read their album pages separately. Direct album and artist links can request one row by reference. Phémios retains a bounded set of recently requested cards for presentation. Older servers and supervised accounts retain their existing synchronization contracts and budgets. Independent stores for accounts, annotations, conclusions and source data are outside the catalogue migration. The shared local DSP preset library uses its own `library.json`. Portable JSON imports and exports retain their formats.
 
+The Tracks view reads its page and initial counts from the same SQLite revision. A derived year/initial table supplies the counts for an empty text query; a text-filtered aggregate keeps the existing browsing-rule semantics. Biography lookups use a derived name-prefix index and read only matching entities and their context. Exact album/artist track pages, booklets, lyrics and waveforms also avoid full graph hydration. The indexes are built by the next server start or catalogue publication; there is no audio rescan and no change to the portable JSON format.
+
+A single private collection definition reads the account store alone. A private Listen Later queue with no entries also needs no catalogue. For an unrestricted account with only tracks queued, one SQLite snapshot supplies their sources and album references. Queues containing albums still need the artist-discography and performing-credit graph for their artist selection state.
+
 ## Reproduce a complete server startup measurement
 
 Use a disposable directory on a local disk. Allow space for both catalogues, the migration's staging files and the operating system's swap. This exercises the release CLI and its HTTP server; it does not scan music or build a desktop app.
@@ -84,6 +88,73 @@ The `catalog_bench generate-facets` fixture gives the million-track catalogue 83
 
 With 50 rows per result page and the server on loopback, the full Countries traversal took 5.59 s in the native probe and 4.08 s in Web, over 167 requests each. The full Genres traversal took 4.36 s and 4.13 s. The selected genre took 0.34 s and 0.31 s across 14 requests. The Composers traversal took 1.53 s and 1.18 s across five requests. These are cumulative traversal times, measured once per client after login and catalogue negotiation.
 
+With the bundled SQLite 3.53.2, the planner could flatten the credit existence checks into joins and scan all credits for each track while publishing the derived composer associations. A targeted SQLite probe with 3,000 tracks and 3,000 performer credits measured 4.48 s and 90.08 million VM instructions for the two recording/work inserts. Checking the corresponding credit kinds first reduced those inserts to 60 instructions combined. The same inserts took 1.44 s combined on one million track rows with 106 composer credits for recordings and 106 for works, producing the expected 212 album–composer associations.
+
+The artist-genre insert now reads release genre links through the existing index. In a separate probe with one million track genre links and 83,334 release genre links, its work fell from 7.25 to 2.17 million VM instructions and from 319 to 102 ms, with 83,334 associations in each run. These probes measure individual SQL statements on synthetic rows with the production schema. Catalogue scanning, complete publication, server startup and client rendering were outside their scope. Existing derived tables remain compatible.
+
+### Track identity and credits
+
+SQLite can compare an indexed numeric JSON value directly with an integer ID once the joined column's type affinity is removed. An exact ordinary-file check against the last of one million synthetic tracks then took 37 VM instructions (1 ms), down from 12 million instructions (653 ms) for the original query. This lookup is used when resolving listening-history references. Image members and SACD tracks still require their explicit references.
+
+The same fix lets a text search use the track-credit index for each candidate. A single credit-only match among 3,000 synthetic tracks reduced the filtered count from 81.29 million to 312,027 VM instructions (2.97 s to 9 ms). This measures the SQL count with SQLite's lowercase function and an ASCII search term. The application still applies its usual accent folding, and unindexed tag matching may still visit all candidate tracks.
+
+## Account reads and remaining graph costs
+
+An authenticated HTTP regression starts with SQLite and no resident graph. Reading a saved collection definition or a Listen later list leaves the graph unloaded, even when that account or another account has pending albums. For an unsupervised account, Listen later reads exact file and edition rows and the relevant performing artists' album associations through SQLite indexes. Ranked tracks and Listen later tracks include their album reference for clients that no longer preload Tracks.
+
+SQLite is authoritative for a migrated catalogue; the retained legacy catalogue and portable backups are not read to fill missing browse rows. Personal records still use Aède's separate store. Native history writes fetch only the current sources, pending Listen Later entries and completion evidence needed for the owner through SQLite. Normal catalogue publication continues global personal-data reconciliation. The legacy JSON history path retains the full read. Standard Home requests use [targeted evidence](#home-statistics-targeted-evidence); graph-dependent searches, supervised accounts and old references that need reconciliation can still require the full catalogue.
+
+## Reproduce acknowledged history persistence
+
+Generate a disposable SQLite fixture containing one million track placements in 83,334 editions. The first track uses a synthetic WAV and its nanosecond modification time. The fixture uses the production catalogue row schema and expression indexes for history lookups. It omits full-text search and other derived catalogue views. The timing therefore applies to the history writer and not to complete server startup.
+```sh
+fixture=$(mktemp -d "${TMPDIR:-/tmp}/aede-history-million.XXXXXX")
+python3 - "$fixture/selected.wav" <<'PYTHON'
+import struct
+import sys
+import wave
+
+with wave.open(sys.argv[1], "wb") as source:
+    source.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+    source.writeframes(struct.pack("<h", 5000) * 8000)
+PYTHON
+python3 tools/benchmark-history-fixture.py "$fixture"
+AEDE_HISTORY_BENCH_DIR="$fixture" cargo test --locked --offline --release -p aede-server --lib persist_million_track_catalogue -- --ignored --nocapture
+```
+
+The ignored test calls the actual persistence handler for an authenticated, fully acknowledged one-second track. Each of three runs starts without a personal history file. The timer includes lock acquisition, source validation, authentication rechecks and atomic persistence. Post-write assertions check the exact owner, track, duration and completion. Catalogue generation, connection, decoding, streaming and verification after each write are outside the timer.
+
+The November 14, 2026 run used the same database (993,345,536 bytes) with two separate release test executables on an Apple M2 Pro, 16 GiB RAM, macOS 27.0.1, local SSD. The previous handler was taken from `d7621b96`. The operating system's file cache was left as-is. Peak resident memory measures the whole test process across its three runs, using macOS `/usr/bin/time -l`.
+
+| History persistence | Run 1 | Run 2 | Run 3 | Median | Peak resident memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full SQLite catalogue read | 17,095.848 ms | 18,010.677 ms | 18,249.587 ms | 18,010.677 ms | 3.51 GiB |
+| Indexed source and owner evidence | 4.985 ms | 0.731 ms | 0.627 ms | 0.731 ms | 30.63 MiB |
+
+The median fell by about 24,600× on this fixture. Larger personal histories, pending albums and concurrent writers can change write latency. The benchmark measures a newly initialized personal store and one track without a retained conclusions document. Indexed history keeps the stored fingerprint from playback preparation when the same file size and precise modification time are confirmed. An analysis finished during playback supplies evidence from the next opening. Only relocation based on a known fingerprint needs to read conclusions again while saving history. The benchmark does not include playback setup or complete App performance.
+
+### Populated history and concurrent writes
+
+Use the same fixture and run another ignored test in release mode. Each of three rounds per scenario starts from an identical personal store with 10,000 distinct track counters and matching file identities. Of those tracks, 6,667 have a completed listen and the most recent 500 listens remain in the event log. One scenario uses one writer. The other releases four independent sessions for the same account together. All sessions record a fully acknowledged one-second listen of the fixture WAV with distinct timestamps.
+
+```sh
+CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+AEDE_HISTORY_BENCH_DIR="$fixture" cargo test --locked --offline --release -p aede-server --lib persist_populated_million_track_catalogue -- --ignored --nocapture
+```
+
+Per-writer time includes waiting for the data-directory lock. Round time starts when the workers are released and ends once they all return. Seed generation, authentication setup, streaming and verification are outside the timer. Each round checks that all successful writes, and only those writes, appear in the bounded event history and update the shared aggregate counter. It also checks that all original counters are retained. A writer that exceeds the lock wait is counted separately. Durable writes may take longer than the WebSocket's confirmation deadline because this test calls the writer directly.
+
+Both release harnesses used the compiler overrides above. The populated seed occupies 6,942,687 bytes.
+
+| Scenario | Full SQLite catalogue read | Indexed source and owner evidence |
+| --- | --- | --- |
+| One writer, median time to save | 15.711 s | 161.5 ms |
+| Four concurrent writers, median round time | 16.292 s | 689.2 ms |
+| Four concurrent writers, writes saved across three rounds | 3 of 12 | 12 of 12 |
+| Four concurrent writers, lock waits that expired | 9 | 0 |
+
+In each concurrent round, the first write with the old code held the data-directory lock beyond the roughly five seconds the other writers could wait. The updated code returned after 157–689 ms per concurrent request, including lock wait. Each write that reported success produced its expected history row and aggregate totals.
+
 ## Historical prototype measurements on the Apple M2 Pro
 
 These figures measure the earlier read-only prototype and its system SQLite CLI. The production catalog reader uses embedded SQLite and has a different storage layout. One fresh process per reader and size, five reads per workload, local disk and 16 GB installed RAM. The host also ran development checks during the experiment. All timings are milliseconds and all complete-page hashes matched across the two readers, including the total and row order.
@@ -100,3 +171,15 @@ These figures measure the earlier read-only prototype and its system SQLite CLI.
 At one million tracks, the source JSON file was 2.20 GB and the SQLite projection was 1.84 GB. Building that projection from the JSON source took 121 s and reached 5.26 GiB peak RSS. The projected SQLite reader used about 13 MiB; this is the memory of the reader workload and cannot be extrapolated to an Aède server that still loads the JSON graph. The first unfiltered page can be faster from a warm in-memory catalogue at smaller sizes, while SQLite gives faster exact search and avoids waiting for the graph on first read. macOS memory pressure and compression can affect peak RSS, as illustrated by the two largest JSON runs.
 
 An independent 1,200-track HTTP fixture exercised the actual Aède route with SQLite enabled, verified nine exact windows or searches against JSON, and rejected a stale index after changing the source file's timestamp. Phémios tests verified one track probe during native and Web synchronization, a jump directly to the final page, bounded eviction and refusal of mixed revisions.
+
+## Home statistics: targeted evidence
+
+On the disposable one-million-track history fixture, the optimized build produced identical Home JSON for an empty account and for 10,000 track counters and 500 retained visits. In three repetitions (median; no HTTP or rendering), a warm full-graph projection plus reconciliation took 383 ms without history and 748 ms with history. The targeted SQLite read plus the same projection took 0.41 ms and 150 ms respectively. Loading the full graph separately took 13.84 s on this run; the indexed path does not do that load. Paths needing legacy reconciliation and supervised accounts still use the full rules.
+
+The opt-in Aède server test `home_statistics_million_track_catalogue` reproduces this comparison with `AEDE_HISTORY_BENCH_DIR` pointing to the same disposable fixture as the acknowledged-history benchmarks above.
+
+## Library browsing: bounded reads
+
+The track browser now counts an empty-text query over the existing year/initial histogram cells, including unknown years if selected. Text searches continue to count from matching tracks. In an isolated in-memory SQLite measurement with one million synthetic tracks, both paths returned 73,556 matches for the same year and initial range. Counting from track rows took about 34 ms; reading the histogram cells and summing the matches took about 0.13 ms. These figures exclude selecting the displayed tracks, server transport and interface rendering.
+
+The completed-only album listening endpoint avoids paging the entire album catalogue for the unplayed ribbon. It uses the same rule as the full endpoint: every track placement must have completion evidence. The indexed fast path reads only the relevant editions and track evidence; supervised sessions and unresolved legacy moves keep the existing filtered reconciliation path.

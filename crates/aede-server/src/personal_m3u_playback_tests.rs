@@ -32,7 +32,7 @@ async fn queued_playlist_play_waits_for_preparation_capacity_and_refuses_retired
             let library_id =
                 aede_core::playlist::files::discover(&[music.to_str().unwrap().into()], &[])
                     .unwrap()
-                    .files[0]
+                    .files()[0]
                     .id
                     .clone();
             let id = if library_playlist {

@@ -11,7 +11,7 @@ use std::path::Path;
 
 const LOCK_FILE: &str = ".aede.lock";
 
-/// Holds the exclusive data-folder lock until dropped.
+/// Holds the data-folder lock until dropped.
 ///
 /// Drop explicitly unlocks before closing the file. Closing alone may retain
 /// the lock while a helper process briefly holds an inherited descriptor.
@@ -24,6 +24,13 @@ impl StoreLock {
     pub fn acquire(data_dir: &Path) -> io::Result<Self> {
         let file = open_lock(data_dir)?;
         file.lock()?;
+        Ok(Self { _file: file })
+    }
+
+    /// Pins a coherent read snapshot without excluding other readers.
+    pub fn try_read(data_dir: &Path) -> io::Result<Self> {
+        let file = open_lock(data_dir)?;
+        file.try_lock_shared()?;
         Ok(Self { _file: file })
     }
 

@@ -7,6 +7,10 @@ use std::path::{Component, Path};
 
 use super::{Lyrics, Source, parse_complete};
 
+#[path = "lyrics_timing.rs"]
+mod timing;
+pub use timing::TimingCache;
+
 const MAX_INPUT_BYTES: u64 = super::MAX_INPUT_BYTES as u64;
 const MAX_TEXT_BYTES: usize = super::MAX_TEXT_BYTES;
 

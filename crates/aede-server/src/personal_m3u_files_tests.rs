@@ -231,7 +231,7 @@ fn retargeted_root_or_exclusion_alias_refuses_a_prepared_file_listing() {
         assert_eq!(
             library_files::discover(&scope.roots, &scope.excluded)
                 .unwrap()
-                .files
+                .files()
                 .len(),
             1
         );

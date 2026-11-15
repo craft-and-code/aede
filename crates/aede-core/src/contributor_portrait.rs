@@ -68,6 +68,8 @@ pub fn image(data_dir: &Path, mbid: &str, size: Option<u32>) -> Option<coverart:
 }
 
 #[cfg(feature = "fetch")]
+pub(crate) use commons::filename_from_logo_link;
+#[cfg(feature = "fetch")]
 pub use commons::{Download, discover_filename, valid_filename};
 
 #[cfg(feature = "fetch")]

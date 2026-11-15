@@ -53,6 +53,26 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn timing_is_reused_until_the_sidecar_changes() {
+    let fixture = Fixture::new();
+    let cache = TimingCache::default();
+    fs::write(&fixture.sidecar, "[00:01]First line").unwrap();
+    assert_eq!(cache.read(fixture.source(None, true)), Ok(Some(true)));
+    assert_eq!(
+        cache.read_with(fixture.source(None, true), |_| panic!(
+            "unchanged lyrics were opened"
+        )),
+        Ok(Some(true))
+    );
+    fs::write(&fixture.sidecar, "Replacement plain lyrics").unwrap();
+    assert_eq!(cache.read(fixture.source(None, true)), Ok(Some(false)));
+    fs::remove_file(&fixture.sidecar).unwrap();
+    assert_eq!(cache.read(fixture.source(None, true)), Ok(None));
+    fs::write(&fixture.sidecar, "[00:02]Restored lyrics").unwrap();
+    assert_eq!(cache.read(fixture.source(None, true)), Ok(Some(true)));
+}
+
+#[test]
 fn complete_current_tag_precedes_sidecar_and_preserves_timed_blank_lines() {
     let fixture = Fixture::new();
     fs::write(&fixture.sidecar, "sidecar words").unwrap();

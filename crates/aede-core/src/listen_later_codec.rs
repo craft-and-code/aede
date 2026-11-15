@@ -23,7 +23,7 @@ pub(crate) fn validate(store: &Store) -> Result<(), StoreError> {
                 Ok(EntityKind::Track | EntityKind::Release)
             )
             || row.tracks.is_empty()
-            || row.tracks.len() > 4096
+            || row.tracks.len() > MAX_ENTRY_TRACKS
         {
             return Err(bad());
         }
@@ -48,7 +48,7 @@ pub(crate) fn validate(store: &Store) -> Result<(), StoreError> {
             }
         }
     }
-    if tracks > MAX_TRACKS || store.completed.len() > 262144 {
+    if tracks > MAX_TRACKS || store.completed.len() > MAX_COMPLETIONS {
         return Err(bad());
     }
     let mut proofs = BTreeSet::new();

@@ -1,22 +1,71 @@
 use super::*;
-use crate::{contributor_portrait::Download, fanarttv, http, wikipedia};
+use crate::{
+    contributor_portrait::{Download, filename_from_logo_link},
+    fanarttv, http,
+    json::Json,
+    text, wikipedia,
+};
 
 impl Identity {
-    /// Try Fanart.tv with the configured key, then the label's Wikidata/Commons logo.
+    /// Try Fanart.tv, then a declared MusicBrainz or Wikidata logo on Commons.
     /// A provider failure remains distinct from a successful search with no logo.
     pub fn fetch_logo(&self, fanart_key: Option<&str>) -> Result<Option<Logo>, String> {
-        let Some(mbid) = self.mbid.as_deref() else {
-            return Ok(None);
+        let mut client = client();
+        let edition_label;
+        let mbid = if let Some(mbid) = self.mbid.as_deref() {
+            mbid
+        } else {
+            edition_label = self.label_from_editions(&mut client)?;
+            let Some(id) = edition_label.as_deref() else {
+                return Ok(None);
+            };
+            id
         };
-        let fanart = fanart_key.map_or(Ok(None), |key| fanart_logo(mbid, key));
+        let kind = self.kind.as_str();
+        let fanart = fanart_key.map_or(Ok(None), |key| fanart_logo(&mut client, kind, mbid, key));
         if let Ok(Some(logo)) = fanart {
             return Ok(Some(logo));
         }
-        match commons_logo(mbid, self.wikidata.as_deref()) {
+        match commons_logo(&mut client, kind, mbid, self.wikidata.as_deref()) {
             Ok(None) => fanart,
             result => result,
         }
     }
+
+    fn label_from_editions(&self, client: &mut http::Client) -> Result<Option<String>, String> {
+        let mut identity = None;
+        for (index, edition) in self.editions.iter().flatten().enumerate() {
+            if index != 0 {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            let url = format!(
+                "{}/release/{edition}?inc=labels&fmt=json",
+                musicbrainz::WEB_SERVICE
+            );
+            let Some(response) = lookup(client, &url, edition)? else {
+                continue;
+            };
+            for id in edition_labels(&response, &self.key) {
+                if identity.as_ref().is_some_and(|previous| previous != &id) {
+                    return Ok(None);
+                }
+                identity = Some(id);
+            }
+        }
+        if identity.is_some() {
+            // The exact label URL lookup may be the next request.
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        Ok(identity)
+    }
+}
+
+fn edition_labels<'a>(response: &'a Json, key: &'a str) -> impl Iterator<Item = String> + 'a {
+    musicbrainz::labels_of_release(response)
+        .filter(move |row| text::normalize(&row.name) == key)
+        .filter_map(|row| row.mbid)
+        .filter(|id| musicbrainz::valid_id(id))
+        .map(|id| id.to_ascii_lowercase())
 }
 
 fn client() -> http::Client {
@@ -30,15 +79,30 @@ fn client() -> http::Client {
     )
 }
 
-fn fanart_logo(mbid: &str, key: &str) -> Result<Option<Logo>, String> {
-    let mut client = client();
-    let response = match client.get_json(&fanarttv::label_lookup_url(mbid, key)) {
+fn fanart_logo(
+    client: &mut http::Client,
+    kind: &str,
+    mbid: &str,
+    key: &str,
+) -> Result<Option<Logo>, String> {
+    let url = if kind == "label" {
+        fanarttv::label_lookup_url(mbid, key)
+    } else {
+        fanarttv::lookup_url(mbid, key)
+    };
+    let response = match client.get_json(&url) {
         Ok(response) => response,
         Err(http::Error::Status(404)) => return Ok(None),
         // Transport errors can contain the request URL, including the key.
         Err(_) => return Err("Fanart.tv could not be reached or refused the request".into()),
     };
-    let Some(url) = fanarttv::checked_label_logo_url(&response, mbid)? else {
+    let url = if kind == "label" {
+        fanarttv::checked_label_logo_url(&response, mbid)?
+    } else {
+        fanarttv::artist_response(&response, mbid)?;
+        fanarttv::logo_url(&response)
+    };
+    let Some(url) = url else {
         return Ok(None);
     };
     let Some(path) = url
@@ -62,44 +126,88 @@ fn fanart_logo(mbid: &str, key: &str) -> Result<Option<Logo>, String> {
     Logo::validated(Origin::Fanart { source: url }, &bytes).map(Some)
 }
 
-fn commons_logo(mbid: &str, wikidata: Option<&str>) -> Result<Option<Logo>, String> {
-    let mut client = client();
-    let id = if let Some(id) = wikidata.and_then(wikipedia::entity_id) {
-        Some(id)
+fn lookup(client: &mut http::Client, url: &str, mbid: &str) -> Result<Option<Json>, String> {
+    match client.get_json(url) {
+        Ok(response)
+            if response
+                .field_str("id")
+                .is_some_and(|id| id.eq_ignore_ascii_case(mbid)) =>
+        {
+            Ok(Some(response))
+        }
+        Ok(_) => Err("MusicBrainz returned a different identity".into()),
+        Err(http::Error::Status(404)) => Ok(None),
+        Err(failure) => Err(failure.to_string()),
+    }
+}
+
+fn commons_logo(
+    client: &mut http::Client,
+    kind: &str,
+    mbid: &str,
+    wikidata: Option<&str>,
+) -> Result<Option<Logo>, String> {
+    let known = wikidata.and_then(wikipedia::entity_id);
+    if let Some(id) = &known
+        && let Some(logo) = wikidata_logo(client, id)?
+    {
+        return Ok(Some(logo));
+    }
+    let url = format!(
+        "{}/{kind}/{mbid}?inc=url-rels&fmt=json",
+        musicbrainz::WEB_SERVICE
+    );
+    let Some(response) = lookup(client, &url, mbid)? else {
+        return Ok(None);
+    };
+    if let Some(filename) = direct_logo(&response) {
+        return download_logo(&filename).map(Some);
+    }
+    let link = if kind == "label" {
+        musicbrainz::label(&response).and_then(|label| label.facts.wikidata)
     } else {
-        let url = format!(
-            "{}/label/{mbid}?inc=url-rels&fmt=json",
-            musicbrainz::WEB_SERVICE
-        );
-        let response = match client.get_json(&url) {
-            Ok(response) => response,
-            Err(http::Error::Status(404)) => return Ok(None),
-            Err(failure) => return Err(failure.to_string()),
-        };
-        let label = musicbrainz::label(&response)
-            .filter(|label| label.mbid.eq_ignore_ascii_case(mbid))
-            .ok_or("MusicBrainz returned a different label identity")?;
-        label
-            .facts
-            .wikidata
-            .as_deref()
-            .and_then(wikipedia::entity_id)
+        musicbrainz::artist(&response).and_then(|artist| artist.facts.wikidata)
     };
-    let Some(id) = id else {
-        return Ok(None);
-    };
+    let id = link.as_deref().and_then(wikipedia::entity_id);
+    match id {
+        Some(id) if Some(&id) != known.as_ref() => wikidata_logo(client, &id),
+        _ => Ok(None),
+    }
+}
+
+fn direct_logo(response: &Json) -> Option<String> {
+    response.get("relations")?.as_arr()?.iter().find_map(|row| {
+        if row.field_str("type").as_deref() != Some("logo")
+            || row
+                .get("ended")
+                .is_some_and(|value| value.as_bool() == Some(true))
+        {
+            return None;
+        }
+        filename_from_logo_link(&row.get("url")?.field_str("resource")?)
+    })
+}
+
+fn wikidata_logo(client: &mut http::Client, id: &str) -> Result<Option<Logo>, String> {
     let response = client
-        .get_json(&wikipedia::entity_data_url(&id))
+        .get_json(&wikipedia::entity_data_url(id))
         .map_err(|failure| failure.to_string())?;
-    wikipedia::validate_logo(&response, &id)?;
-    let Some(filename) = wikipedia::logo_file(&response, &id) else {
-        return Ok(None);
-    };
-    let download = Download::fetch_logo(&filename)?;
-    Ok(Some(Logo {
+    wikipedia::validate_logo(&response, id)?;
+    wikipedia::logo_file(&response, id)
+        .map(|filename| download_logo(&filename))
+        .transpose()
+}
+
+fn download_logo(filename: &str) -> Result<Logo, String> {
+    let download = Download::fetch_logo(filename)?;
+    Ok(Logo {
         origin: Origin::Commons {
             attribution: download.attribution,
         },
         bytes: download.bytes,
-    }))
+    })
 }
+
+#[cfg(test)]
+#[path = "label_logo_fetch_tests.rs"]
+mod tests;

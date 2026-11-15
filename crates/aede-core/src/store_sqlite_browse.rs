@@ -2,8 +2,24 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "store_sqlite_annotations.rs"]
+mod annotations;
+#[path = "store_sqlite_discography.rs"]
+mod discography;
 #[path = "store_sqlite_facets.rs"]
 mod facets;
+#[path = "store_sqlite_home.rs"]
+mod home;
+#[path = "store_sqlite_listen_later.rs"]
+mod listen_later;
+#[path = "store_sqlite_listening.rs"]
+mod listening;
+#[path = "store_sqlite_navigation.rs"]
+mod navigation;
+#[cfg(test)]
+#[path = "store_sqlite_browse_tests.rs"]
+mod tests;
+pub use navigation::{Biography, biography};
 
 pub(super) const INDEXES: &str = "
     CREATE INDEX browse_release_artist ON catalog_row(json_extract(payload,'$.album_artist_id'))
@@ -30,13 +46,29 @@ const REFERENCE_INDEXES: &str = "
       WHERE kind='release';
     CREATE INDEX IF NOT EXISTS browse_artist_key ON catalog_row(json_extract(payload,'$.key'))
       WHERE kind='artist';
+    CREATE INDEX IF NOT EXISTS browse_label_key ON catalog_row(json_extract(payload,'$.key'))
+      WHERE kind='label';
 ";
+
+// IDs in the JSON payload are numeric. Removing the ordinal's column
+// affinity with unary + lets SQLite use the file ID expression index.
+const ORDINARY_TRACK: &str = "
+    SELECT EXISTS(
+      SELECT 1 FROM catalog_row f
+      CROSS JOIN catalog_row t ON t.kind='track'
+        AND json_extract(t.payload,'$.file_id')=+f.ordinal
+      WHERE f.kind='file' AND json_extract(f.payload,'$.path')=?
+        AND json_extract(t.payload,'$.image_member') IS NULL
+        AND json_extract(t.payload,'$.sacd') IS NULL
+    )";
+
 pub(super) fn write_indexes(connection: &Connection) -> Result<(), StoreError> {
     connection.execute_batch(INDEXES)?;
     connection.execute_batch(REFERENCE_INDEXES)?;
     connection.execute_batch(facets::FACET_INDEXES)?;
     connection.execute_batch(facets::PRINCIPAL_INDEX)?;
     connection.execute_batch(facets::ARTIST_GENRE_INDEX)?;
+    navigation::install(connection)?;
     Ok(())
 }
 
@@ -44,25 +76,34 @@ pub(super) fn write_indexes(connection: &Connection) -> Result<(), StoreError> {
 /// The caller holds the data directory writer lock.
 pub fn prepare(path: &Path) -> Result<(), StoreError> {
     let read = read_connection(path)?;
-    let (base, reference, facets, principal, genres): (bool, bool, bool, bool, bool) = read
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_label_release'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_artist_key'),
+    let (base, reference, facets, principal, genres, navigation): (
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+    ) = read.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_label_release'),
+                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_artist_key')
+                  AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_label_key'),
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_composer_release'),
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_principal_artist'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_artist_genre')",
-            [],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )?;
-    if base && reference && facets && principal && genres {
+                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_artist_genre'),
+                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_biography_name')",
+        [],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        },
+    )?;
+    if base && reference && facets && principal && genres && navigation {
         return Ok(());
     }
     drop(read);
@@ -80,6 +121,9 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
     }
     if !genres {
         transaction.execute_batch(facets::ARTIST_GENRE_INDEX)?;
+    }
+    if !navigation {
+        navigation::install(&transaction)?;
     }
     transaction.commit()?;
     Ok(())
@@ -104,6 +148,51 @@ pub struct Window {
     /// Original IDs are preserved and ordered. Only the presentation helpers
     /// may use this graph, since unrelated rows and reverse links are absent.
     pub catalog: Catalog,
+    /// Canonical navigation keys when the request orders the catalogue by name.
+    pub order: Option<PageOrder>,
+    /// Year and initial distributions for the complete catalogue selection.
+    pub histogram: Option<crate::query::browse::TrackHistogram>,
+}
+
+/// Sort keys for one projected row, using the same normalization as SQLite.
+pub struct SortKey {
+    /// Primary name or credited composer used for ordering.
+    pub name: String,
+    /// Secondary title when ordering by composer.
+    pub title: Option<String>,
+}
+
+impl SortKey {
+    /// Latin initial used by the catalogue index, or `#` for other characters.
+    pub fn initial(&self) -> char {
+        char::from(b"#ABCDEFGHIJKLMNOPQRSTUVWXYZ"[initial_bucket(&self.name)])
+    }
+}
+
+/// Sorted window metadata. The keys match the projected rows in order.
+pub struct PageOrder {
+    /// Canonical row keys in page order.
+    pub keys: Vec<SortKey>,
+    /// First row and count for each initial across the complete selection.
+    pub alphabet: Option<Vec<AlphabetLandmark>>,
+}
+
+/// One nonempty initial in the filtered and ordered catalogue.
+#[derive(serde::Serialize)]
+pub struct AlphabetLandmark {
+    /// `#` or an uppercase ASCII letter.
+    pub letter: char,
+    /// Zero-based position of its first match in the requested order.
+    pub offset: usize,
+    /// Number of matching rows, including those outside the current page.
+    pub count: usize,
+}
+
+fn initial_bucket(name: &str) -> usize {
+    name.as_bytes()
+        .first()
+        .filter(|byte| byte.is_ascii_lowercase())
+        .map_or(0, |byte| usize::from(byte - b'a' + 1))
 }
 
 /// Select a presentation window without reading unrelated audio or graph rows.
@@ -117,10 +206,16 @@ pub struct Selection<'a> {
     pub query: &'a str,
     /// Order by the catalogue name rather than by identifier.
     pub by_name: bool,
+    /// Order the album picker by the display title, retaining leading punctuation.
+    pub picker_order: bool,
+    /// Order releases by year, with undated releases last.
+    pub chronological: bool,
     /// Reverse the selected order.
     pub descending: bool,
     /// Exact artist key for a release window.
     pub artist: Option<&'a str>,
+    /// Administrator-entered artist sort names used by artist browsing.
+    pub artist_display: Option<&'a crate::sources::Sources>,
     /// Exact label key for a release window.
     pub label: Option<&'a str>,
     /// Optional year interval and whether undated rows are admitted.
@@ -129,6 +224,10 @@ pub struct Selection<'a> {
     pub added: Option<(i64, i64)>,
     /// Optional initial interval, where zero is the non-letter bucket.
     pub alphabet: Option<(u32, u32)>,
+    /// Compute catalogue-wide landmarks for a name-ordered page.
+    pub alphabet_index: bool,
+    /// Compute year and initial distributions before pagination.
+    pub histogram: bool,
     /// Restrict the release window to compilations.
     pub compilation: bool,
     /// Require more than one distinct disc.
@@ -137,7 +236,7 @@ pub struct Selection<'a> {
     pub principal: bool,
     /// IDs selected by trusted, current origin evidence.
     pub origin_artists: Option<&'a [Id]>,
-    /// Genre names assigned through any of the artist's credited releases.
+    /// Exact genre names assigned to a related artist through credited releases.
     pub genres: &'a [String],
     /// Limit releases to exact composer identities (empty selects any composer).
     pub composers: Option<&'a [String]>,
@@ -148,12 +247,16 @@ impl Selection<'_> {
             && self.references.is_none()
             && self.query.is_empty()
             && !self.by_name
+            && !self.picker_order
+            && !self.chronological
             && !self.descending
             && self.artist.is_none()
             && self.label.is_none()
             && self.years.is_none()
             && self.added.is_none()
             && self.alphabet.is_none()
+            && !self.alphabet_index
+            && !self.histogram
             && !self.compilation
             && !self.boxset
             && !self.principal
@@ -164,6 +267,26 @@ impl Selection<'_> {
 }
 
 type Tables = BTreeMap<&'static str, BTreeMap<Id, Json>>;
+
+struct SelectedRows {
+    tables: Tables,
+    ids: Vec<Id>,
+    total: usize,
+    order: Option<PageOrder>,
+    histogram: Option<crate::query::browse::TrackHistogram>,
+}
+
+impl SelectedRows {
+    fn unsorted((tables, ids, total): (Tables, Vec<Id>, usize)) -> Self {
+        Self {
+            tables,
+            ids,
+            total,
+            order: None,
+            histogram: None,
+        }
+    }
+}
 
 impl Reader {
     /// Open a ready SQLite catalogue without decoding its graph.
@@ -228,6 +351,21 @@ impl Reader {
             .map_or(0, |last| last as usize + 1))
     }
 
+    /// Read watched roots and exclusions from the catalogue header alone.
+    pub fn folder_roots(&self) -> Result<(Vec<String>, Vec<String>), StoreError> {
+        Ok((
+            super::super::string_list(self.header.get("roots"))?,
+            super::super::string_list(self.header.get("excluded"))?,
+        ))
+    }
+
+    /// Check an exact track key for a regular audio file without decoding its tags.
+    pub fn has_ordinary_track(&self, path: &str) -> Result<bool, StoreError> {
+        Ok(self
+            .sql
+            .query_row(ORDINARY_TRACK, [path], |row| row.get(0))?)
+    }
+
     /// Earliest and latest known release dates for the client filter domain.
     pub fn years(&self) -> Result<Option<(u32, u32)>, StoreError> {
         let (low, high): (Option<u32>, Option<u32>) = self.sql.query_row(
@@ -247,6 +385,15 @@ impl Reader {
         args: impl rusqlite::Params,
     ) -> Result<(), StoreError> {
         let mut stmt = self.sql.prepare(query)?;
+        Self::prepared_rows(tables, kind, &mut stmt, args)
+    }
+
+    fn prepared_rows(
+        tables: &mut Tables,
+        kind: &'static str,
+        stmt: &mut rusqlite::Statement<'_>,
+        args: impl rusqlite::Params,
+    ) -> Result<(), StoreError> {
         let mut rows = stmt.query(args)?;
         let table = tables.entry(kind).or_default();
         while let Some(row) = rows.next()? {
@@ -306,13 +453,18 @@ impl Reader {
     }
 
     fn release_reference(&self, key: &str) -> Result<Option<Id>, StoreError> {
-        use crate::user::{EntityRef, split_release_key};
+        let tables = self.release_reference_rows(key)?;
+        Ok(crate::user::EntityRef::new(EntityKind::Release, key).resolve(&self.graph(tables)?))
+    }
+
+    fn release_reference_rows(&self, key: &str) -> Result<Tables, StoreError> {
+        use crate::user::split_release_key;
+        let mut tables = Tables::new();
         let Some((_, folder)) = split_release_key(key) else {
-            return Ok(None);
+            return Ok(tables);
         };
         let legacy_parent =
             text::disc_folder(text::file_name(folder)).map(|_| text::folder(folder));
-        let mut tables = Tables::new();
         self.rows(
             &mut tables,
             "release",
@@ -322,8 +474,14 @@ impl Reader {
         )?;
         let ids: Vec<_> = tables["release"].keys().copied().collect();
         self.releases(&mut tables, ids)?;
-        let graph = self.graph(tables)?;
-        Ok(EntityRef::new(EntityKind::Release, key).resolve(&graph))
+        Ok(tables)
+    }
+
+    /// Read a release and its primary artist to locate its cover without loading its tracks.
+    pub fn release_artwork(&self, key: &str) -> Result<Catalog, StoreError> {
+        let mut tables = Tables::new();
+        self.releases(&mut tables, self.release_reference(key)?)?;
+        self.graph(tables)
     }
 
     fn selected(
@@ -332,20 +490,20 @@ impl Reader {
         offset: usize,
         limit: usize,
         selection: &Selection<'_>,
-    ) -> Result<(Tables, Vec<Id>, usize), StoreError> {
+    ) -> Result<SelectedRows, StoreError> {
+        let album = kind == "release";
+        let resolve = |key: &str| {
+            if album {
+                self.release_reference(key)
+            } else {
+                self.artist_id(key)
+            }
+        };
         if let Some(keys) = selection.references {
             let mut ids = Vec::new();
             let mut seen = BTreeSet::new();
-            let mut artist = self.sql.prepare(
-                "SELECT ordinal FROM catalog_row WHERE kind='artist'
-                 AND json_extract(payload,'$.key')=? ORDER BY ordinal LIMIT 1",
-            )?;
             for key in keys {
-                let id = if kind == "release" {
-                    self.release_reference(key)?
-                } else {
-                    artist.query_row([key], |row| row.get(0)).optional()?
-                };
+                let id = resolve(key)?;
                 if let Some(id) = id.filter(|id| seen.insert(*id)) {
                     ids.push(id);
                 }
@@ -357,34 +515,28 @@ impl Reader {
             for id in &ids {
                 self.get(&mut tables, kind, *id)?;
             }
-            return Ok((tables, ids, total));
+            return Ok(SelectedRows::unsorted((tables, ids, total)));
         }
         if selection.plain() {
-            return self.primary(kind, offset, limit);
+            return self
+                .primary(kind, offset, limit)
+                .map(SelectedRows::unsorted);
         }
-        let album = kind == "release";
         let mut reference_id = None;
-        if album && let Some(key) = selection.reference {
-            reference_id = self.release_reference(key)?;
+        if let Some(key) = selection.reference {
+            reference_id = resolve(key)?;
             if reference_id.is_none() {
                 let mut tables = Tables::new();
                 tables.entry(kind).or_default();
-                return Ok((tables, Vec::new(), 0));
+                return Ok(SelectedRows::unsorted((tables, Vec::new(), 0)));
             }
         }
-        let reference: &dyn rusqlite::ToSql = if album {
-            &reference_id
-        } else {
-            &selection.reference
-        };
-
         // Only fixed SQL expressions are interpolated. All request data is bound.
-        let (name, title, join, key, artist_name) = if album {
+        let (mut name, title, join, artist_name) = if album {
             (
                 "json_extract(r.payload,'$.key')",
                 "json_extract(r.payload,'$.key')",
                 "LEFT JOIN catalog_row a ON a.kind='artist' AND a.ordinal=json_extract(r.payload,'$.album_artist_id')",
-                "r.ordinal",
                 "coalesce(json_extract(a.payload,'$.key'),'') || ' ' || coalesce(aede_normalize(json_extract(a.payload,'$.name')),'')",
             )
         } else {
@@ -393,16 +545,36 @@ impl Reader {
                 "aede_normalize(json_extract(r.payload,'$.name'))",
                 "",
                 "json_extract(r.payload,'$.key')",
-                "json_extract(r.payload,'$.key')",
             )
         };
+        if !album && let Some(sources) = selection.artist_display {
+            let mut names = BTreeMap::new();
+            for record in &sources.records {
+                if let Some((name, _)) = crate::sources::display_names(record) {
+                    names
+                        .entry(record.key.clone())
+                        .or_insert_with(|| text::normalize(name));
+                }
+            }
+            if !names.is_empty() {
+                self.sql.create_scalar_function(
+                    "aede_manual_artist_sort",
+                    1,
+                    rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                    move |context| Ok(names.get(context.get::<String>(0)?.as_str()).cloned()),
+                )?;
+                name = "coalesce(aede_manual_artist_sort(json_extract(r.payload,'$.key')),nullif(aede_normalize(json_extract(r.payload,'$.sort_name')),''),aede_normalize(json_extract(r.payload,'$.name')))";
+            }
+        }
         let release_filter = if album {
             "AND (:artist IS NULL OR r.ordinal IN (
                SELECT ar.release FROM catalog_row a JOIN browse_artist_release ar ON ar.artist=a.ordinal
                WHERE a.kind='artist' AND json_extract(a.payload,'$.key')=:artist))
-             AND (:label IS NULL OR r.ordinal IN (
-               SELECT b.release FROM catalog_row l JOIN browse_label_release b ON b.label=l.ordinal
-               WHERE l.kind='label' AND json_extract(l.payload,'$.key')=:label))
+             AND (:genres IS NULL OR r.ordinal IN (
+                SELECT ar.release FROM catalog_row g
+                CROSS JOIN browse_artist_genre edge ON edge.genre=g.ordinal
+                CROSS JOIN browse_artist_release ar ON ar.artist=edge.artist
+                WHERE g.kind='genre' AND json_extract(g.payload,'$.name') IN (SELECT value FROM json_each(:genres))))
              AND (:year_low IS NULL OR json_extract(r.payload,'$.year') BETWEEN :year_low AND :year_high
                OR (:unknown AND json_extract(r.payload,'$.year') IS NULL))
              AND (:added_low IS NULL OR (
@@ -446,10 +618,18 @@ impl Reader {
         let initial = format!(
             "CASE WHEN substr({name},1,1) BETWEEN 'a' AND 'z' THEN unicode({name})-96 ELSE 0 END"
         );
-        let identity = if selection.reference.is_some() {
-            format!("{key}=:reference")
+        let identity = if reference_id.is_some() {
+            "AND r.ordinal=:reference"
         } else {
-            ":reference IS NULL".into()
+            ""
+        };
+        let label_filter = if album && selection.label.is_some() {
+            "AND r.ordinal IN (
+                SELECT b.release FROM catalog_row l
+                CROSS JOIN browse_label_release b ON b.label=l.ordinal
+                WHERE l.kind='label' AND json_extract(l.payload,'$.key')=:label)"
+        } else {
+            ""
         };
         let composer_text = if selection.composers.is_some() {
             "OR instr(composer.name,:q)>0"
@@ -467,7 +647,7 @@ impl Reader {
         };
         let from = format!(
             "FROM catalog_row r {join} {composer_join}
-             WHERE r.kind='{kind}' AND {identity}
+             WHERE r.kind='{kind}' {identity} {label_filter}
              AND (:q='' OR instr({title},:q)>0 OR instr(({artist_name}),:q)>0
                   OR instr({name},:q)>0 {composer_text} {extra_search})
              AND (:alpha_low IS NULL OR ({initial}) BETWEEN :alpha_low AND :alpha_high)
@@ -497,66 +677,229 @@ impl Reader {
             .map_err(|_| StoreError::Invalid("invalid composer selection"))?;
         let query = text::normalize(selection.query);
         let mut args: Vec<(&str, &dyn rusqlite::ToSql)> = vec![
-            (":reference", reference),
             (":q", &query),
             (":alpha_low", &alpha_low),
             (":alpha_high", &alpha_high),
             (":year_low", &year_low),
             (":year_high", &year_high),
             (":unknown", &unknown),
+            (":genres", &genres),
         ];
+        if reference_id.is_some() {
+            args.push((":reference", &reference_id));
+        }
         let (added_low, added_high) = selection.added.unzip();
         if album {
             args.extend([
                 (":added_low", &added_low as &dyn rusqlite::ToSql),
                 (":added_high", &added_high),
                 (":artist", &selection.artist as &dyn rusqlite::ToSql),
-                (":label", &selection.label),
                 (":compilation", &selection.compilation),
                 (":boxset", &selection.boxset),
             ]);
             if let Some(composers) = &composers {
                 args.push((":composers", composers));
             }
+            if let Some(label) = &selection.label {
+                args.push((":label", label));
+            }
         } else {
             args.extend([
                 (":principal", &selection.principal as &dyn rusqlite::ToSql),
                 (":origin_artists", &origin_artists),
-                (":genres", &genres),
             ]);
         }
-        let total: u32 =
-            self.sql
-                .query_row(&format!("SELECT count(*) {from}"), args.as_slice(), |row| {
-                    row.get(0)
-                })?;
+        let histogram = selection
+            .histogram
+            .then(|| self.selection_histogram(album, &from, &initial, &args))
+            .transpose()?;
         let direction = if selection.descending { "DESC" } else { "ASC" };
-        let order = if selection.composers.is_some() {
-            format!("composer.name {direction}, {name}")
-        } else if selection.by_name {
-            name.to_owned()
+        let sort_key = if selection.composers.is_some() {
+            "composer.name"
         } else {
-            "r.ordinal".into()
+            name
+        };
+        let (total, alphabet) = if selection.alphabet_index {
+            let (total, entries) = self.alphabet_landmarks(&from, sort_key, direction, &args)?;
+            (total, Some(entries))
+        } else {
+            let total =
+                self.sql
+                    .query_row(&format!("SELECT count(*) {from}"), args.as_slice(), |row| {
+                        row.get::<_, u32>(0)
+                    })?;
+            (total as usize, None)
+        };
+        let order = if selection.composers.is_some() {
+            format!("{sort_key} {direction}, {name} {direction}, r.ordinal {direction}")
+        } else if album && selection.picker_order {
+            self.sql.create_scalar_function(
+                "aede_picker_title",
+                1,
+                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                |context| {
+                    let title = context.get::<String>(0)?;
+                    let title = title.trim();
+                    let mut key = String::from(if title.starts_with(char::is_alphanumeric) {
+                        "1"
+                    } else {
+                        "0"
+                    });
+                    key.extend(
+                        title
+                            .chars()
+                            .flat_map(char::to_lowercase)
+                            .flat_map(text::fold_char),
+                    );
+                    Ok(key)
+                },
+            )?;
+            format!(
+                "aede_picker_title(json_extract(r.payload,'$.title')) {direction}, r.ordinal {direction}"
+            )
+        } else if selection.chronological {
+            format!(
+                "json_extract(r.payload,'$.year') IS NULL, \
+             json_extract(r.payload,'$.year') {direction}, \
+             aede_normalize(json_extract(r.payload,'$.title')) {direction}, r.ordinal"
+            )
+        } else if selection.by_name {
+            format!("{sort_key} {direction}, r.ordinal {direction}")
+        } else {
+            format!("r.ordinal {direction}")
         };
         let limit = sql_count(limit)?;
-        let offset = sql_count(offset.min(total as usize))?;
+        let offset = sql_count(offset.min(total))?;
         let mut window_args = args;
         window_args.extend([
             (":limit", &limit as &dyn rusqlite::ToSql),
             (":offset", &offset),
         ]);
+        let ordered = selection.by_name || selection.composers.is_some();
+        let columns = if selection.composers.is_some() {
+            format!(", {sort_key}, {name}")
+        } else if ordered {
+            format!(", {sort_key}, NULL")
+        } else {
+            String::new()
+        };
         let mut statement = self.sql.prepare(&format!(
-            "SELECT r.ordinal {from} ORDER BY {order} {direction}, r.ordinal {direction} LIMIT :limit OFFSET :offset"
+            "SELECT r.ordinal{columns} {from} ORDER BY {order} LIMIT :limit OFFSET :offset"
         ))?;
-        let ids = statement
-            .query_map(window_args.as_slice(), |row| row.get(0))?
-            .collect::<Result<Vec<Id>, _>>()?;
+        let mut ids = Vec::new();
+        let mut keys = Vec::new();
+        let mut rows = statement.query(window_args.as_slice())?;
+        while let Some(row) = rows.next()? {
+            ids.push(row.get(0)?);
+            if ordered {
+                keys.push(SortKey {
+                    name: row.get(1)?,
+                    title: row.get(2)?,
+                });
+            }
+        }
         let mut tables = Tables::new();
         tables.entry(kind).or_default();
         for id in &ids {
             self.get(&mut tables, kind, *id)?;
         }
-        Ok((tables, ids, total as usize))
+        Ok(SelectedRows {
+            tables,
+            ids,
+            total,
+            order: ordered.then_some(PageOrder { keys, alphabet }),
+            histogram,
+        })
+    }
+
+    fn selection_histogram(
+        &self,
+        album: bool,
+        from: &str,
+        initial: &str,
+        args: &[(&str, &dyn rusqlite::ToSql)],
+    ) -> rusqlite::Result<crate::query::browse::TrackHistogram> {
+        let count_bins = |statement: &str, reset: [&str; 2]| {
+            let unbounded = Option::<u32>::None;
+            let params: Vec<(&str, &dyn rusqlite::ToSql)> = args
+                .iter()
+                .map(|&(name, value)| {
+                    (
+                        name,
+                        if reset.contains(&name) {
+                            &unbounded
+                        } else {
+                            value
+                        },
+                    )
+                })
+                .collect();
+            self.sql
+                .prepare(statement)?
+                .query_map(params.as_slice(), |row| {
+                    Ok((row.get(0)?, row.get::<_, u32>(1)? as usize))
+                })?
+                .collect::<rusqlite::Result<BTreeMap<_, _>>>()
+        };
+        let years = if album {
+            let year = "json_extract(r.payload,'$.year')";
+            format!("SELECT {year},count(*) {from} AND {year} IS NOT NULL GROUP BY 1")
+        } else {
+            let year = "json_extract(release.payload,'$.year')";
+            format!(
+                "WITH selected AS (SELECT r.ordinal AS id {from})
+                 SELECT {year},count(DISTINCT selected.id) FROM selected
+                 JOIN browse_artist_release ar ON ar.artist=selected.id
+                 JOIN catalog_row release ON release.kind='release' AND release.ordinal=ar.release
+                 WHERE {year} IS NOT NULL GROUP BY 1"
+            )
+        };
+        Ok(crate::query::browse::TrackHistogram::from_counts(
+            count_bins(&years, [":year_low", ":year_high"])?,
+            count_bins(
+                &format!("SELECT {initial},count(*) {from} GROUP BY 1"),
+                [":alpha_low", ":alpha_high"],
+            )?,
+        ))
+    }
+
+    fn alphabet_landmarks(
+        &self,
+        from: &str,
+        sort_key: &str,
+        direction: &str,
+        args: &[(&str, &dyn rusqlite::ToSql)],
+    ) -> Result<(usize, Vec<AlphabetLandmark>), StoreError> {
+        // An initial can have several blocks: punctuation, digits and other scripts all
+        // share `#`. Count their full population, and retain the first offset in sort order.
+        let mut statement = self.sql.prepare(&format!(
+            "SELECT substr({sort_key},1,1) AS leading, count(*) {from}
+             GROUP BY leading ORDER BY leading {direction}"
+        ))?;
+        let mut bins = [None; 27];
+        let mut offset = 0;
+        let mut rows = statement.query(args)?;
+        while let Some(row) = rows.next()? {
+            let leading: String = row.get(0)?;
+            let count = row.get::<_, u32>(1)? as usize;
+            let (first, accumulated) = bins[initial_bucket(&leading)].get_or_insert((offset, 0));
+            debug_assert!(*first <= offset);
+            *accumulated += count;
+            offset += count;
+        }
+        let entries = b"#ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            .iter()
+            .zip(bins)
+            .filter_map(|(&letter, bin)| {
+                let (offset, count) = bin?;
+                Some(AlphabetLandmark {
+                    letter: char::from(letter),
+                    offset,
+                    count,
+                })
+            })
+            .collect();
+        Ok((offset, entries))
     }
 
     fn graph(&self, tables: Tables) -> Result<Catalog, StoreError> {
@@ -639,7 +982,13 @@ impl Reader {
         limit: usize,
         selection: &Selection<'_>,
     ) -> Result<Window, StoreError> {
-        let (mut tables, ids, total) = self.selected("artist", offset, limit, selection)?;
+        let SelectedRows {
+            mut tables,
+            ids,
+            total,
+            order,
+            histogram,
+        } = self.selected("artist", offset, limit, selection)?;
         let mut releases = BTreeSet::new();
         let mut associations = BTreeSet::new();
         let mut credited = self
@@ -673,6 +1022,8 @@ impl Reader {
             ids,
             total,
             catalog: self.graph(tables)?,
+            order,
+            histogram,
         })
     }
 
@@ -688,7 +1039,26 @@ impl Reader {
         limit: usize,
         selection: &Selection<'_>,
     ) -> Result<Window, StoreError> {
-        let (mut tables, ids, total) = self.selected("release", offset, limit, selection)?;
+        let SelectedRows {
+            tables,
+            ids,
+            total,
+            order,
+            histogram,
+        } = self.selected("release", offset, limit, selection)?;
+        let mut window = self.album_window(tables, ids, total)?;
+        window.order = order;
+        window.histogram = histogram;
+        Ok(window)
+    }
+
+    fn album_window(
+        &self,
+        mut tables: Tables,
+        ids: Vec<Id>,
+        total: usize,
+    ) -> Result<Window, StoreError> {
+        tables.entry("release").or_default();
         self.releases(&mut tables, ids.iter().copied())?;
         self.genres(&mut tables, &ids)?;
         let tracks: BTreeSet<_> = tables["release"]
@@ -735,6 +1105,8 @@ impl Reader {
             ids,
             total,
             catalog: self.graph(tables)?,
+            order: None,
+            histogram: None,
         })
     }
 
@@ -759,13 +1131,36 @@ impl Reader {
                 "SQLite track index differs from catalog",
             ));
         }
+        self.project_tracks(data_dir, page.ids, page.total)
+    }
+
+    fn project_tracks(
+        &self,
+        data_dir: &Path,
+        ids: Vec<Id>,
+        total: usize,
+    ) -> Result<Window, StoreError> {
         let mut tables = Tables::new();
-        for id in &page.ids {
+        for id in &ids {
             self.get(&mut tables, "track", *id)?;
         }
         self.files(&mut tables)?;
         let releases = fields(&tables, "track", "release_id");
         self.releases(&mut tables, releases)?;
+        Ok(Window {
+            ids,
+            total,
+            catalog: self.with_analyses(data_dir, tables, false)?,
+            order: None,
+            histogram: None,
+        })
+    }
+    fn with_analyses(
+        &self,
+        data_dir: &Path,
+        mut tables: Tables,
+        file_evidence: bool,
+    ) -> Result<Catalog, StoreError> {
         let paths = tables
             .get("file")
             .into_iter()
@@ -780,22 +1175,34 @@ impl Reader {
         }
         let mut catalog = self.graph(tables)?;
         if let Some(retained) = retained {
+            if file_evidence {
+                retained.attach_files(&mut catalog);
+            }
             catalog.analyses = retained
                 .analyses
                 .into_iter()
                 .filter(|record| paths.contains(&record.path))
                 .collect();
         }
-        Ok(Window {
-            ids: page.ids,
-            total: page.total,
-            catalog,
-        })
+        Ok(catalog)
     }
 
     /// Read label metadata without loading any release rows.
     pub fn labels(&self) -> Result<Catalog, StoreError> {
         let (tables, _, _) = self.primary("label", 0, self.count("label")?)?;
+        self.graph(tables)
+    }
+
+    /// Read a single known label by key, without loading its releases.
+    pub fn label_metadata(&self, key: &str) -> Result<Catalog, StoreError> {
+        let mut tables = Tables::new();
+        self.rows(
+            &mut tables,
+            "label",
+            "SELECT ordinal,payload FROM catalog_row
+             WHERE kind='label' AND json_extract(payload,'$.key')=?",
+            [key],
+        )?;
         self.graph(tables)
     }
 
@@ -810,6 +1217,23 @@ impl Reader {
             Ok((id, count as usize))
         })
         .collect()
+    }
+
+    /// The first three distinct, valid edition identifiers attached to this label.
+    pub fn label_logo_editions(&self, label: Id) -> Result<Vec<String>, StoreError> {
+        let mut statement = self.sql.prepare(
+            "SELECT DISTINCT lower(json_extract(c.payload,'$.mbid')) AS id
+             FROM browse_label_release b JOIN catalog_row c
+               ON c.kind='release' AND c.ordinal=b.release
+             WHERE b.label=? AND length(id)=36
+               AND substr(id,9,1)='-' AND substr(id,14,1)='-'
+               AND substr(id,19,1)='-' AND substr(id,24,1)='-'
+               AND length(replace(id,'-',''))=32
+               AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'
+             ORDER BY id LIMIT 3",
+        )?;
+        let rows = statement.query_map([label], |row| row.get(0))?;
+        rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
     /// Read one known label with its release references.

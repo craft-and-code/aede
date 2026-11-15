@@ -309,15 +309,7 @@ fn resolve_selection(
     kind: EntityKind,
 ) -> Result<EntityRef, ApiError> {
     if let Some(token) = &query.reference {
-        let requested = EntityRef::parse_token(token)
-            .filter(|reference| reference.kind == kind && !reference.key.trim().is_empty())
-            .ok_or_else(|| {
-                error(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_reference",
-                    format!("ref must name a {}", kind.as_str()),
-                )
-            })?;
+        let requested = selected_reference(token, kind)?;
         let id = requested.resolve(catalog).ok_or_else(|| {
             error(
                 StatusCode::NOT_FOUND,
@@ -365,6 +357,18 @@ fn resolve_selection(
             .with_candidates(candidates))
         }
     }
+}
+
+fn selected_reference(token: &str, kind: EntityKind) -> Result<EntityRef, ApiError> {
+    EntityRef::parse_token(token)
+        .filter(|reference| reference.kind == kind && !reference.key.trim().is_empty())
+        .ok_or_else(|| {
+            error(
+                StatusCode::BAD_REQUEST,
+                "invalid_reference",
+                format!("ref must name a {}", kind.as_str()),
+            )
+        })
 }
 
 pub(super) fn artist_origin(
@@ -492,7 +496,11 @@ async fn detail(
     let operation = move |state: &ApiState| {
         let projected = if kind == EntityKind::Label {
             runtime::sqlite_page(state, |reader| {
-                let labels = reader.labels().map_err(runtime::sqlite_read_failed)?;
+                let labels = match &query.reference {
+                    Some(token) => reader.label_metadata(&selected_reference(token, kind)?.key),
+                    None => reader.labels(),
+                }
+                .map_err(runtime::sqlite_read_failed)?;
                 if query.metadata_only == Some(true) {
                     return Ok(labels);
                 }
@@ -520,7 +528,7 @@ async fn detail(
         };
         let id = requested.resolve(catalog).ok_or_else(unavailable)?;
         let canonical = EntityRef::of(catalog, kind, id).ok_or_else(unavailable)?;
-        let mut entity = entity_detail(catalog, &requested)?;
+        let mut entity = entity_detail(catalog, &requested, &state.lyrics_timing)?;
         if let (
             EntityDetail::Artist {
                 sort_name, aliases, ..

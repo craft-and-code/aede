@@ -85,6 +85,12 @@ pub struct FetchRequest {
     pub covers: bool,
     /// Explicitly fetch lyrics; identification never enables this implicitly.
     pub lyrics: bool,
+    /// Exact-track lyrics worker: 0 discovers compatible editions, a positive ID selects one.
+    #[serde(skip)]
+    pub lyrics_choice: Option<u64>,
+    /// Canonical reference for a targeted SQLite read in the worker.
+    #[serde(skip)]
+    pub lyrics_track: Option<String>,
     /// Include the ordinary identification pass alongside selected passes.
     pub identify: bool,
     /// Fetch edition, recording and work credits through the scoped CLI pipeline.
@@ -223,6 +229,7 @@ impl JobRequest {
             },
             Self::Check(_) => "album_decode_test",
             Self::Scan(_) => "scan",
+            Self::Fetch(fetch) if fetch.lyrics_track.is_some() => "lyrics",
             Self::Fetch(_) => "identification",
             Self::Fingerprint(_) => "fingerprint",
             Self::Analyze(_) => "analysis",
@@ -966,6 +973,7 @@ async fn fingerprint_route(
 #[serde(deny_unknown_fields)]
 struct LyricsSelection {
     track: String,
+    candidate_id: Option<u64>,
 }
 async fn generation_route(
     State(state): State<ApiState>,
@@ -1014,22 +1022,29 @@ async fn lyrics_route(
         .get::<super::auth::Principal>()
         .cloned();
     let selected: LyricsSelection = decode(&body(request, MAX_BODY).await?)?;
+    let choice = selected.candidate_id.unwrap_or(0);
+    if selected.candidate_id == Some(0) || choice > 9_007_199_254_740_991 {
+        return Err(super::invalid_query("invalid lyrics candidate identifier"));
+    }
     if selected.track.len() > super::MAX_REFERENCE_BYTES {
         return Err(super::invalid_query("track reference too long"));
     }
-    let target = super::inspection::inspect(state.clone(), move |state| {
-        let guard = state.catalog.blocking_read();
-        let catalog = guard.as_ref().ok_or_else(super::unavailable)?;
+    let (target, reference) = super::inspection::inspect(state.clone(), move |state| {
         let requested = super::EntityRef::parse_token(&selected.track)
             .ok_or_else(|| super::invalid_query("invalid track"))?;
-        let source = super::playback_api::source_from_catalog(catalog, &requested)
-            .map_err(|_| super::invalid_query("current track source unavailable"))?;
+        if requested.kind != EntityKind::Track {
+            return Err(super::invalid_query("invalid track"));
+        }
+        let source = super::runtime::track_source(state, &requested, |catalog| {
+            super::playback_api::source_from_catalog(catalog, &requested)
+                .map_err(|_| super::invalid_query("current track source unavailable"))
+        })?;
         super::playback_api::validate_source(&source)
             .map_err(|_| super::invalid_query("track source changed; rescan first"))?;
         if let Some(principal) = &principal {
             super::auth::recheck(state, principal)?;
         }
-        Ok(source.file.path)
+        Ok((source.file.path, source.reference.to_token()))
     })
     .await?
     .0;
@@ -1037,6 +1052,8 @@ async fn lyrics_route(
         state,
         JobRequest::Fetch(FetchRequest {
             lyrics: true,
+            lyrics_choice: Some(choice),
+            lyrics_track: Some(reference),
             targets: vec![target],
             yes: true,
             ..Default::default()
@@ -1130,7 +1147,10 @@ fn enqueue(state: ApiState, request: JobRequest) -> Result<Response, ApiError> {
     let task_id = state.next_task_id.fetch_add(1, Ordering::Relaxed);
     let kind = request.kind();
     let reference = match &request {
-        JobRequest::Fetch(fetch) => fetch.reference.clone(),
+        JobRequest::Fetch(fetch) => fetch
+            .reference
+            .clone()
+            .or_else(|| fetch.lyrics_track.clone()),
         JobRequest::Analyze(media) => media.track.clone(),
         _ => None,
     };

@@ -4,6 +4,94 @@ use crate::test_support::{encoded, start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn sqlite_collection_reads_keep_the_catalogue_cold_and_the_owner_private() {
+    use crate::{runtime, store};
+    use aede_core::{collections::ManualCollection, store_lock::StoreLock};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let accounts = fixture.accounts();
+    let owner = &accounts.find("alice").unwrap().id;
+    let (track, release) = {
+        let graph = state.catalog.blocking_read();
+        let catalog = graph.as_ref().unwrap();
+        (
+            EntityRef::of(catalog, EntityKind::Track, 0).unwrap(),
+            EntityRef::of(catalog, EntityKind::Release, 0).unwrap(),
+        )
+    };
+    let mut data = UserData::default();
+    let manual = ManualCollection {
+        tracks: BTreeSet::from([
+            track.clone(),
+            EntityRef::new(EntityKind::Track, "zzz-missing"),
+        ]),
+        ..Default::default()
+    };
+    data.save_collection(owner, "Exact", &manual.encode().unwrap(), 7)
+        .unwrap();
+    data.save_collection(owner, "Dynamic", "played:>=0", 8)
+        .unwrap();
+    let id = &data.collection(owner, "Exact").unwrap().id;
+    let path = store::catalog_path(&state.data_dir);
+    let mut publication = runtime::storage_stamp(&path);
+    *state.loaded_stamp.blocking_write() = publication;
+    {
+        let _lock = StoreLock::try_acquire(&state.data_dir).unwrap();
+        user::save(&data, &user::user_path(&state.data_dir)).unwrap();
+        store::sqlite::migrate(&state.data_dir).unwrap();
+    }
+    runtime.block_on(runtime::refresh_catalog(
+        &path,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let _reader = StoreLock::try_read(&state.data_dir).unwrap();
+    let directory = "/api/me/v1/collections?directory=true&limit=1";
+    let (status, first, _) = http(address, "GET", directory, Some(&alice), "");
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(first["total"], 2);
+    assert_eq!(first["items"][0]["name"], "Dynamic");
+    assert!(first["items"][0].get("expression").is_none());
+    assert_eq!(
+        http(address, "GET", directory, Some(&bob), "").1["total"],
+        0
+    );
+    let favourites = "/api/me/v1/collections?favourites=true";
+    let (status, empty, _) = http(address, "GET", favourites, Some(&alice), "");
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(empty["total"], 0);
+    assert!(state.catalog.blocking_read().is_none());
+    let members = format!("/api/me/v1/collection/members?id={id}&limit=1");
+    let (status, first, _) = http(address, "GET", &members, Some(&alice), "");
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(first["items"][0]["reference"], track.to_token());
+    assert_eq!(first["items"][0]["release"], release.to_token());
+    assert_eq!(first["total"], 2);
+    let (_, missing, _) = http(
+        address,
+        "GET",
+        &format!("{members}&offset=1"),
+        Some(&alice),
+        "",
+    );
+    assert_eq!(missing["items"][0]["available"], false);
+    assert_eq!(http(address, "GET", &members, Some(&bob), "").0, 404);
+    let albums = format!("/api/me/v1/collection/albums?id={id}");
+    let (status, result, _) = http(address, "GET", &albums, Some(&alice), "");
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["items"], json!([release.to_token()]));
+    assert_eq!(http(address, "GET", &albums, Some(&bob), "").0, 404);
+    assert!(state.catalog.blocking_read().is_none());
+    server.abort();
+}
+
+#[test]
 fn manual_collections_are_atomic_private_editable_and_reversible() {
     let runtime = test_runtime();
     let fixture = Fixture::new();

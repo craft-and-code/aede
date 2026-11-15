@@ -103,6 +103,29 @@ pub(super) fn status(file: &AudioFile, records: Option<&Vec<&FileAnalysis>>) -> 
         "current"
     }
 }
+
+fn direct_track(track: &aede_core::model::Track) -> bool {
+    track.sacd.is_none() && track.image_member.is_none()
+}
+
+fn album_integrity(
+    catalog: &Catalog,
+    records: &RecordsByPath<'_>,
+    track_ids: &[aede_core::model::Id],
+) -> Result<integrity::Counts, ApiError> {
+    let mut counts = integrity::Counts::default();
+    for id in track_ids {
+        let track = catalog.track(*id).ok_or_else(unavailable)?;
+        if direct_track(track) {
+            let file = catalog.file(track.file_id).ok_or_else(unavailable)?;
+            counts.add(file, records.get(file.path.as_str()));
+        } else {
+            // Whole-container evidence never verifies an individual disc track.
+            counts.unsupported += 1;
+        }
+    }
+    Ok(counts)
+}
 #[cfg(test)]
 pub(super) fn page(
     c: &Catalog,
@@ -157,27 +180,28 @@ pub(super) fn sorted_page(
             let mut spectra = 0;
             for id in &r.track_ids {
                 let track = c.track(*id).ok_or_else(unavailable)?;
-                counts.add(if track.sacd.is_some() {
-                    "missing"
-                } else {
+                if !direct_track(track) {
+                    counts.add("missing");
+                    continue;
+                }
+                counts.add(
                     states
                         .get(&track.file_id)
                         .copied()
-                        .ok_or_else(unavailable)?
-                });
-                if sort == SortColumn::Spectra && track.sacd.is_none() {
+                        .ok_or_else(unavailable)?,
+                );
+                if sort == SortColumn::Spectra {
                     let file = c.file(track.file_id).ok_or_else(unavailable)?;
                     spectra += usize::from(
                         aede_core::spectrum::picture_for(Path::new(&file.path)).is_file(),
                     );
                 }
             }
-            let mut integrity = integrity::Counts::default();
-            for id in &r.track_ids {
-                let track = c.track(*id).ok_or_else(unavailable)?;
-                let file = c.file(track.file_id).ok_or_else(unavailable)?;
-                integrity.add(file, records.get(file.path.as_str()));
-            }
+            let integrity = if sort == SortColumn::Integrity {
+                album_integrity(c, &records, &r.track_ids)?
+            } else {
+                integrity::Counts::default()
+            };
             Ok((
                 r,
                 counts,
@@ -211,19 +235,23 @@ pub(super) fn sorted_page(
             .then_with(|| a.0.key.cmp(&b.0.key))
             .then_with(|| a.0.id.cmp(&b.0.id))
     });
-    let items = albums.iter().skip(offset).take(limit).map(|(r, counts, stored_spectra, _, integrity)| {
-        let spectra = if sort == SortColumn::Spectra { *stored_spectra } else {
+    let total = albums.len();
+    let items = albums.into_iter().skip(offset).take(limit).map(|(r, counts, stored_spectra, _, integrity)| {
+        let spectra = if sort == SortColumn::Spectra { stored_spectra } else {
             let mut count = 0;
             for id in &r.track_ids {
                 let track = c.track(*id).ok_or_else(unavailable)?;
-                let file = c.file(track.file_id).ok_or_else(unavailable)?;
-                count += usize::from(track.sacd.is_none() && aede_core::spectrum::picture_for(Path::new(&file.path)).is_file());
+                if direct_track(track) {
+                    let file = c.file(track.file_id).ok_or_else(unavailable)?;
+                    count += usize::from(aede_core::spectrum::picture_for(Path::new(&file.path)).is_file());
+                }
             }
             count
         };
+        let integrity = if sort == SortColumn::Integrity { integrity } else { album_integrity(c, &records, &r.track_ids)? };
         Ok(json!({"integrity":integrity,"reference":reference_of(c,EntityKind::Release,r.id)?,"title":r.title,"artist":r.album_artist_id.and_then(|id|c.artist(id)).map(|a|a.name.as_str()),"tracks":r.track_ids.len(),"current":counts.current,"stale":counts.stale,"failed":counts.failed,"missing":counts.missing,"spectra":spectra}))
     }).collect::<Result<Vec<_>,ApiError>>()?;
     Ok(
-        json!({"items":items,"total":albums.len(),"offset":offset,"limit":limit,"scanned_at":c.scanned_at,"summary":{"files":c.files.len(),"current":summary.current,"stale":summary.stale,"failed":summary.failed,"missing":summary.missing}}),
+        json!({"items":items,"total":total,"offset":offset,"limit":limit,"scanned_at":c.scanned_at,"summary":{"files":c.files.len(),"current":summary.current,"stale":summary.stale,"failed":summary.failed,"missing":summary.missing}}),
     )
 }

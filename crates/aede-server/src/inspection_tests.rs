@@ -125,7 +125,7 @@ fn error_response(address: SocketAddr, path: &str, status: u16, code: &str) {
 
 #[test]
 fn inspection_statistics_roots_and_roles_are_structured_and_paginated() {
-    with_server(|address, _| {
+    with_server(|address, fixture| {
         let stats = json_response(address, "/api/v1/stats?limit=1");
         assert_eq!(stats["files"], 3);
         assert_eq!(stats["tracks"], 3);
@@ -136,6 +136,10 @@ fn inspection_statistics_roots_and_roles_are_structured_and_paginated() {
         assert_eq!(stats["by_codec"]["limit"], 1);
         assert!(stats["roles"]["total"].as_u64().unwrap() >= 3);
         assert_eq!(stats["roles"]["items"].as_array().unwrap().len(), 1);
+        fixture.state.parental.invalidate();
+        let next = json_response(address, "/api/v1/stats?limit=1&offset=1");
+        assert_eq!(next["scanned_at"], stats["scanned_at"]);
+        assert_ne!(next["catalog_revision"], stats["catalog_revision"]);
         let roots = json_response(address, "/api/v1/roots?limit=1");
         assert_eq!(roots["total"], 3);
         assert_eq!(roots["items"][0]["path"], "/music/root");
@@ -156,6 +160,57 @@ fn inspection_statistics_roots_and_roles_are_structured_and_paginated() {
         assert_eq!(roles["items"][0]["role"], "composer");
         assert_eq!(roles["items"][0]["artists"], 1);
         assert_eq!(roles["items"][0]["credits"], 1);
+    });
+}
+
+#[test]
+fn inspection_statistics_revision_covers_updated_country_buckets() {
+    with_server(|address, fixture| {
+        let path = sources::sources_path(&fixture.dir);
+        let mut held = sources::Sources::default();
+        let place = |held: &mut sources::Sources, artist: &str, area: &str| {
+            held.set(sources::SourceRecord {
+                key: text::normalize(artist),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: None,
+                fetched_at: 1,
+                confidence: sources::Confidence::Identified,
+                facts: sources::Facts::Artist(sources::ArtistFacts {
+                    area: Some(area.into()),
+                    ..Default::default()
+                }),
+            });
+        };
+        place(&mut held, "Écho", "France");
+        place(&mut held, "Other", "United Kingdom");
+        sources::save(&held, &path).unwrap();
+        let first = json_response(address, "/api/v1/stats?limit=1");
+        let cached_report = || {
+            fixture
+                .state
+                .statistics
+                .report
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .1
+                .clone()
+        };
+        let report = cached_report();
+        let second = json_response(address, "/api/v1/stats?limit=1&offset=1");
+        assert!(Arc::ptr_eq(&report, &cached_report()));
+        assert_eq!(first["catalog_revision"], second["catalog_revision"]);
+        assert_eq!(first["by_country"]["items"][0]["label"], "France");
+        assert_eq!(second["by_country"]["items"][0]["label"], "United Kingdom");
+        place(&mut held, "Other", "Belgium");
+        sources::save(&held, &path).unwrap();
+        let changed = json_response(address, "/api/v1/stats?limit=1&offset=1");
+        assert!(!Arc::ptr_eq(&report, &cached_report()));
+        assert_eq!(first["scanned_at"], changed["scanned_at"]);
+        assert_eq!(first["by_country"]["total"], changed["by_country"]["total"]);
+        assert_eq!(changed["by_country"]["items"][0]["label"], "France");
+        assert_ne!(first["catalog_revision"], changed["catalog_revision"]);
     });
 }
 

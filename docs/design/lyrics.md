@@ -64,7 +64,13 @@ manage user-written corrections.
 
 Retrieval runs only after an explicit `fetch --lyrics` request. It uses the documented [LRCLIB API](https://lrclib.net/docs), followed by the [Better Lyrics public cache](https://docs.betterlyrics.org/docs/providers); no account, key, scraping or application token is configured.
 
-For each eligible track:
+For a track whose duration is missing from the catalog, Aède reads the current
+audio file with the scanner's native metadata readers. If they cannot supply a
+duration, it asks MusicBrainz for the exact edition placement, then the exact
+recording when an identifier is available. MusicBrainz provides matching
+metadata, never lyrics or line timestamps.
+
+For ordinary batch retrieval with a duration already measured by the scanner:
 
 1. Ask LRCLIB `/get` with the complete available signature. A genuinely timed answer or an explicit instrumental result finishes the lookup.
 2. Otherwise search LRCLIB for the same performer/title. Accept timed alternatives only with those names intact, including live/remix qualifiers, and a measured duration within two seconds. Prefer the same album among compatible results.
@@ -73,7 +79,16 @@ For each eligible track:
 
 The service field name does not establish synchronization: the shared parser must retain actual timestamped cues. Alternate answers with cues beyond the measured duration plus two seconds are refused. Timed empty clearing cues remain meaningful. Provider text is bounded to 256 KiB. Fallback sidecars carry a `[by:Aède via …]` attribution header, ignored by the normal parser.
 
-The same HTTP client, identifying User-Agent and sequential throttle serve every stage. A track requires one to three requests, before bounded retries; HTTP 429 or exhausted 503 backoff stops the pass rather than switching providers to evade it. An unavailable optional cache preserves a valid plain answer. For very large libraries, LRCLIB's published database remains preferable to repeated public requests.
+The exact-track administrative job first searches LRCLIB for compatible timed
+versions. Identical timed lines are de-duplicated even when their LRC formatting
+differs. Distinct versions retain their
+edition, duration and first timed line for the chooser. When no duration can
+be established, even a lone timed result requires a choice. An explicit
+selection loads its stable LRCLIB identifier directly and checks its metadata,
+timestamps and current audio source before Aède creates its LRC. If timed search yields no candidate and the
+duration is known, Aède tries the direct LRCLIB lookup and the public cache.
+
+The same HTTP client, identifying User-Agent and sequential throttle serve every stage. HTTP 429 or exhausted 503 backoff stops the pass rather than switching providers to evade it. An unavailable optional cache preserves a valid plain answer. For very large libraries, LRCLIB's published database remains preferable to repeated public requests.
 
 This improves new downloads. Existing tags and sidecars are never overwritten, including already downloaded plain words. No reading/playback action starts provider enrichment. Lyrics are a separate copyrighted work; public API availability does not change the rights in the text.
 
@@ -222,6 +237,13 @@ original line order, line text and nullable `at_ms`, together with the source
 and `synced` flag. It reads local data using the track's current file identity
 and refuses an over-budget complete result instead of silently truncating it.
 The [API reference](../api.md) describes access and response details.
+
+Album track pages, track details and the optional lyrics summary share a bounded
+in-memory cache of the timing decision. On subsequent requests Aède checks the
+audio identity and the current LRC metadata before reusing it. Editing,
+replacing or removing the LRC invalidates the timing decision without a
+catalogue scan. The cache contains no lyric text and is rebuilt on demand after
+an Aède restart.
 
 Phémios can use this route independently of the audio stream, then follow its
 own playback clock to highlight and scroll the active cue. Audio transmission

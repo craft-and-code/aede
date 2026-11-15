@@ -1309,7 +1309,19 @@ pub fn run(args: &Args, transport: &mut dyn Ask) -> Res {
 pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Duration]) -> Res {
     let data_dir = super::data_dir(args);
     let path = sources::sources_path(&data_dir);
-    let mut held = sources::load_all(&path)?.unwrap_or_default();
+    let scoped_lyrics = args
+        .value("lyrics-track")
+        .map(|token| {
+            EntityRef::parse_token(token)
+                .filter(|reference| reference.kind == EntityKind::Track)
+                .ok_or("--lyrics-track requires a stable track reference")
+        })
+        .transpose()?;
+    let mut held = if scoped_lyrics.is_some() {
+        sources::Sources::default()
+    } else {
+        sources::load_all(&path)?.unwrap_or_default()
+    };
 
     // An option that only means something to another pass, given on its own,
     // is refused rather than ignored: a reader who typed `--images` and got an
@@ -1370,18 +1382,46 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
     // swallow the word, and `aede fetch --lyrics ~/Music/Alastis` the path.
     let (folders, wanted) = folders_and_names(args);
     let passes = Pass::asked_for(args);
+    if (args.has("lyrics-choice") || scoped_lyrics.is_some())
+        && !matches!(passes.as_slice(), [Pass::Lyrics])
+    {
+        return Err("lyrics selection requires --lyrics alone".into());
+    }
 
     // Loaded once for the whole run, and only when something needs it. An
     // ordinary fetch always does; a pass may not; and a **folder** always
     // does, whatever the pass, because the catalog is the only thing that can
     // say what a folder holds.
-    let catalog = match args.has("artist-ref")
-        || passes.is_empty()
-        || !folders.is_empty()
-        || passes.iter().any(|pass| pass.needs_the_catalog())
-    {
-        true => Some(super::load(args)?),
-        false => aede_core::store::load(&aede_core::store::catalog_path(&data_dir))?,
+    let catalog = if let Some(reference) = scoped_lyrics {
+        let catalog_path = aede_core::store::catalog_path(&data_dir);
+        let catalog =
+            if let Some(reader) = aede_core::store::sqlite::browse::Reader::open(&catalog_path)? {
+                reader.lyrics_track(&reference)?
+            } else {
+                super::load(args)?
+            };
+        let expected = reference
+            .resolve(&catalog)
+            .and_then(|id| catalog.track(id))
+            .and_then(|track| catalog.file_of_track(track))
+            .ok_or("lyrics track changed; rescan first")?;
+        if !args.has("lyrics-choice")
+            || folders.len() != 1
+            || !wanted.is_empty()
+            || expected.path != folders[0]
+        {
+            return Err("lyrics track requires its exact catalog file".into());
+        }
+        Some(catalog)
+    } else {
+        match args.has("artist-ref")
+            || passes.is_empty()
+            || !folders.is_empty()
+            || passes.iter().any(|pass| pass.needs_the_catalog())
+        {
+            true => Some(super::load(args)?),
+            false => aede_core::store::load(&aede_core::store::catalog_path(&data_dir))?,
+        }
     };
     let mut scope = match &catalog {
         Some(catalog) => Scope::of(catalog, &folders)?,

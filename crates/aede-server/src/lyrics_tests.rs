@@ -395,3 +395,67 @@ fn newly_fetched_adjacent_lyrics_are_visible_without_a_catalog_rescan() {
         server.abort();
     });
 }
+
+#[test]
+fn album_and_track_report_current_lyric_timing_before_opening_words() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 8000).await;
+        set_words(&fixture, None, None).await;
+        let release = {
+            let held = fixture.0.catalog.read().await;
+            let catalog = held.as_ref().unwrap();
+            let id = catalog.tracks[0].release_id.unwrap();
+            EntityRef::of(catalog, EntityKind::Release, id)
+                .unwrap()
+                .to_token()
+        };
+        let album_path = format!("/api/v1/presentation/tracks?ref={}", encoded(&release));
+        let track_path = format!("/api/v1/track?ref={}", encoded(&track.reference));
+        let sidecar = lyrics::sidecar_of(&track.path);
+        std::fs::write(&sidecar, "[00:00.25]Timed words").unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        for (tag, expected) in [(None, true), (Some("Plain tag takes precedence"), false)] {
+            set_words(&fixture, tag, None).await;
+            let (status, album, _) = http(address, "GET", &album_path, Some(&token), "");
+            assert_eq!(status, 200, "{album}");
+            let row = album["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["reference"] == track.reference)
+                .unwrap();
+            assert_eq!(row["lyrics_available"], true);
+            assert_eq!(row["lyrics_synced"], expected);
+            assert!(row.get("lyrics").is_none());
+            let (status, detail, _) = http(address, "GET", &track_path, Some(&token), "");
+            assert_eq!(status, 200, "{detail}");
+            assert_eq!(detail["lyrics_synced"], expected);
+            let (_, opened, _) = http(address, "GET", &path(&track.reference), Some(&token), "");
+            assert_eq!(opened["lyrics"]["synced"], expected);
+            let status_path = format!("{}&summary=true", path(&track.reference));
+            let (status, summary, _) = http(address, "GET", &status_path, Some(&token), "");
+            assert_eq!(status, 200);
+            assert_eq!(
+                summary,
+                serde_json::json!({"track":track.reference, "available":true, "synced":expected})
+            );
+        }
+        set_words(&fixture, None, Some(&sidecar)).await;
+        let (_, album, _) = http(address, "GET", &album_path, Some(&token), "");
+        assert_eq!(album["items"][0]["lyrics_synced"], true);
+        std::fs::write(&sidecar, "Plain replacement with a different length").unwrap();
+        let (_, album, _) = http(address, "GET", &album_path, Some(&token), "");
+        assert_eq!(album["items"][0]["lyrics_synced"], false);
+        std::fs::remove_file(sidecar).unwrap();
+        let (_, detail, _) = http(address, "GET", &track_path, Some(&token), "");
+        assert_eq!(detail["lyrics_available"], false);
+        let status_path = format!("{}&summary=true", path(&track.reference));
+        let (status, summary, _) = http(address, "GET", &status_path, Some(&token), "");
+        assert_eq!(status, 200);
+        assert_eq!(summary["available"], false);
+        assert!(summary["synced"].is_null());
+        server.abort();
+    });
+}

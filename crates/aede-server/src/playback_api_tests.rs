@@ -1408,3 +1408,6 @@ async fn replacement_handshake_waits_for_retiring_audio_without_bypassing_its_bu
     ));
     assert_eq!(fixture.0.playback_slots.available_permits(), capacity);
 }
+
+#[path = "playback_history_benchmark.rs"]
+mod history_benchmark;

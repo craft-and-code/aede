@@ -23,6 +23,16 @@ pub fn completed_tracks(data: &UserData, owner: &str) -> BTreeSet<EntityRef> {
 pub fn completed_albums(catalog: &Catalog, data: &UserData, owner: &str) -> BTreeSet<Id> {
     let mut completed = completed_tracks(data, owner);
     completed.extend(crate::listen_later::completion_times(catalog, data, owner).into_keys());
+    albums_with_completed_tracks(catalog, &completed)
+}
+
+pub(crate) fn albums_with_completed_tracks(
+    catalog: &Catalog,
+    completed: &BTreeSet<EntityRef>,
+) -> BTreeSet<Id> {
+    if completed.is_empty() {
+        return BTreeSet::new();
+    }
     catalog
         .releases
         .iter()

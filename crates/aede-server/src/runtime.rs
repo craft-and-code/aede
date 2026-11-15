@@ -191,6 +191,22 @@ fn read_publication(path: &Path) -> Result<Publication, store::StoreError> {
     }
 }
 
+/// Submit a targeted source lookup using exactly the same checks as the resident graph.
+pub(super) fn track_source<T>(
+    state: &ApiState,
+    reference: &EntityRef,
+    read: impl Fn(&Catalog) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    if let Some(answer) = sqlite_page(state, |reader| {
+        let catalog = reader.track_source(reference).map_err(sqlite_read_failed)?;
+        read(&catalog)
+    })? {
+        return Ok(answer);
+    }
+    let guard = state.catalog.blocking_read();
+    read(guard.as_ref().ok_or_else(crate::unavailable)?)
+}
+
 pub(super) fn sqlite_page<T>(
     state: &ApiState,
     read: impl FnOnce(&store::sqlite::browse::Reader) -> Result<T, ApiError>,
@@ -249,7 +265,7 @@ pub(super) async fn ensure_graph(state: &ApiState) -> Result<(), ApiError> {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let _gate = gate;
-        let _lock = StoreLock::try_acquire(&state.data_dir).map_err(|_| inspection::busy())?;
+        let _lock = StoreLock::try_read(&state.data_dir).map_err(|_| inspection::busy())?;
         let path = store::catalog_path(&state.data_dir);
         if storage_stamp(&path) != *state.loaded_stamp.blocking_read() {
             return Err(crate::unavailable());
@@ -324,9 +340,9 @@ pub(super) async fn refresh_catalog(
                     let mut published = state.catalog.write().await;
                     *published = publication.graph;
                     *state.sqlite_scan.write().await = publication.sqlite_scan;
+                    *state.loaded_stamp.write().await = current;
                     state.parental.invalidate();
                 }
-                *state.loaded_stamp.write().await = current;
                 *known = current;
                 *reported_failure = None;
                 let _ = state
@@ -943,6 +959,8 @@ fn serve_with_owner_transport(
             artwork_revision: Arc::new(AtomicU64::new(0)),
             sqlite_scan: Arc::new(RwLock::new(publication.sqlite_scan)),
             parental: Arc::new(crate::parental::ViewState::default()),
+            statistics: Default::default(),
+            lyrics_timing: Default::default(),
             parental_scope: None,
             parental_pcm: None,
             loaded_stamp: Arc::new(RwLock::new(loaded_stamp)),

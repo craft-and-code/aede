@@ -84,11 +84,53 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
             let template = template.clone();
             async move {
                 let principal = request.extensions().get::<auth::Principal>().cloned();
+                let path = request.uri().path();
+                let private_read = matches!(
+                    *request.method(),
+                    axum::http::Method::GET | axum::http::Method::HEAD
+                ) && matches!(
+                    path,
+                    "/api/me/v1/listen-later"
+                        | "/api/me/v1/annotations"
+                        | "/api/me/v1/moods"
+                        | "/api/me/v1/search"
+                        | "/api/me/v1/collection"
+                        | "/api/admin/v1/collection"
+                        | "/api/me/v1/collections"
+                        | "/api/admin/v1/collections"
+                        | "/api/me/v1/collection/albums"
+                        | "/api/me/v1/collection/members"
+                        | "/api/me/v1/folders"
+                        | "/api/me/v1/folders/content"
+                        | "/api/me/v1/presentation/playback"
+                        | "/api/me/v1/history"
+                        | "/api/admin/v1/history"
+                        | "/api/me/v1/home-statistics"
+                        | "/api/me/v1/album-listening"
+                );
+                // These routes never project catalogue contents. A catalogue refresh must
+                // not invalidate their replies or force a projection for supervised users.
+                let catalog_independent = matches!(
+                    path,
+                    "/api/v1/status"
+                        | "/api/me/v1/parental"
+                        | "/api/me/v1/parental/lease"
+                        | "/api/me/v1/preferences"
+                        | "/api/me/v1/radio-note"
+                        | "/api/me/v1/external-listening"
+                );
+                let export = matches!(
+                    path,
+                    "/api/me/v1/exports/plan" | "/api/me/v1/exports/original"
+                );
+                let defer_graph =
+                    private_read || catalog_independent || export || path == "/api/me/v1/playback";
                 let api_read = request.uri().path().starts_with("/api/")
-                    && matches!(
+                    && (matches!(
                         *request.method(),
                         axum::http::Method::GET | axum::http::Method::HEAD
-                    );
+                    ) || (request.method() == axum::http::Method::POST
+                        && request.uri().path() == "/api/v1/presentation/biography-links"));
                 let identity = auth::SocketIdentity {
                     session: principal.clone(),
                     administrative: request
@@ -106,7 +148,7 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                             state,
                             owner.owner,
                             owner.role == aede_core::accounts::Role::Administrator,
-                            request.uri().path() != "/api/me/v1/playback",
+                            !defer_graph,
                         )
                         .await
                     }
@@ -119,7 +161,8 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                 if let Err(error) = crate::parental::route_allowed(&scoped, request.uri().path()) {
                     return error.into_response();
                 }
-                if requires_graph(request.uri().path())
+                if !defer_graph
+                    && requires_graph(path)
                     && let Err(error) = runtime::ensure_graph(&scoped).await
                 {
                     return error.into_response();
@@ -134,7 +177,11 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                     let for_check = scoped.clone();
                     if let Err(error) = crate::parental::blocking(&scoped, move || {
                         auth::confirm_access(&for_check, &identity)?;
-                        crate::parental::finish(&for_check)
+                        if catalog_independent {
+                            crate::parental::confirm(&for_check)
+                        } else {
+                            crate::parental::finish(&for_check)
+                        }
                     })
                     .await
                     {
@@ -167,21 +214,22 @@ fn requires_graph(path: &str) -> bool {
     !path.starts_with("/api/auth/")
         && !matches!(
             path,
-            "/" | "/api/v1/status"
-                | "/api/v1/library"
+            "/" | "/api/v1/library"
                 | "/api/v1/events"
                 | "/api/v1/activity"
                 | "/api/v1/presentation/artists"
                 | "/api/v1/presentation/facets"
                 | "/api/v1/presentation/albums"
                 | "/api/v1/presentation/tracks"
+                | "/api/v1/presentation/biography-links"
+                | "/api/v1/booklets"
+                | "/api/v1/lyrics"
+                | "/api/v1/waveform"
                 | "/api/v1/labels"
                 | "/api/v1/label-logos/missing"
                 | "/api/admin/v1/label-logo"
                 | "/api/v1/label"
                 | "/api/v1/artwork"
                 | "/api/v1/artwork/missing"
-                | "/api/me/v1/parental"
-                | "/api/me/v1/preferences"
         )
 }

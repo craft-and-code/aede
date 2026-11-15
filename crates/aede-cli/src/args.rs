@@ -143,6 +143,8 @@ const VALUED_WORD: &[&str] = &[
     "artist-id",
     "artist-ref",
     "credit-ref",
+    "lyrics-choice",
+    "lyrics-track",
     "normalize",
     "dsp-profile",
     "spectrum-settings",

@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 #[path = "analysis_coverage.rs"]
 mod analysis_coverage;
+#[path = "presentation_discography.rs"]
+mod discography;
 #[path = "presentation_edition_comparison.rs"]
 mod edition_comparison;
 #[path = "presentation_tracks.rs"]
@@ -19,6 +21,10 @@ pub(super) fn routes() -> Router<ApiState> {
         .route("/api/v1/presentation/playback", get(playback_selection))
         .route("/api/v1/presentation/tracks", get(track_pages::list))
         .route(
+            "/api/v1/presentation/biography-links",
+            post(biography_links),
+        )
+        .route(
             "/api/v1/presentation/edition-comparison",
             get(edition_comparison::read),
         )
@@ -27,6 +33,38 @@ pub(super) fn routes() -> Router<ApiState> {
             get(analysis_coverage::list),
         )
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BiographyText {
+    text: String,
+}
+
+async fn biography_links(
+    State(state): State<ApiState>,
+    body: Result<Json<BiographyText>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let Json(body) = body.map_err(|failure| invalid_query(failure.body_text()))?;
+    if body.text.len() > 65_536 {
+        return Err(invalid_query("biography text exceeds 65536 bytes"));
+    }
+    inspection::inspect(state, move |state| {
+        if let Some(links) = runtime::sqlite_page(state, |reader| {
+            let matches = reader
+                .biography(&body.text)
+                .map_err(runtime::sqlite_read_failed)?;
+            let mut value = json!(matches);
+            value["catalog_revision"] = json!(reader.revision.to_string());
+            Ok(value)
+        })? {
+            return Ok(links);
+        }
+        let guard = state.catalog.blocking_read();
+        let catalog = guard.as_ref().ok_or_else(unavailable)?;
+        Ok(json!(store::sqlite::browse::biography(catalog, &body.text)))
+    })
+    .await
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Paging {
@@ -53,6 +91,9 @@ struct CataloguePaging {
     sort: Option<String>,
     order: Option<String>,
     artist: Option<String>,
+    discography: Option<bool>,
+    release_category: Option<String>,
+    contribution_offset: Option<usize>,
     label: Option<String>,
     year_min: Option<u32>,
     year_max: Option<u32>,
@@ -61,6 +102,8 @@ struct CataloguePaging {
     added_max: Option<i64>,
     initial_min: Option<u32>,
     initial_max: Option<u32>,
+    alphabet: Option<bool>,
+    histogram: Option<bool>,
     compilation: Option<bool>,
     boxset: Option<bool>,
     view: Option<String>,
@@ -76,6 +119,9 @@ impl CataloguePaging {
             || self.sort.is_some()
             || self.order.is_some()
             || self.artist.is_some()
+            || self.discography.is_some()
+            || self.release_category.is_some()
+            || self.contribution_offset.is_some()
             || self.label.is_some()
             || self.year_min.is_some()
             || self.year_max.is_some()
@@ -84,6 +130,8 @@ impl CataloguePaging {
             || self.added_max.is_some()
             || self.initial_min.is_some()
             || self.initial_max.is_some()
+            || self.alphabet.unwrap_or(false)
+            || self.histogram.unwrap_or(false)
             || self.compilation.is_some()
             || self.boxset.is_some()
             || self.view.is_some()
@@ -105,7 +153,7 @@ impl CataloguePaging {
             (album, self.view.as_deref()),
             (_, None)
                 | (false, Some("artists" | "countries" | "genres"))
-                | (true, Some("composers"))
+                | (true, Some("composers" | "genres"))
         ) || self.countries.is_some() && self.view.as_deref() != Some("countries")
             || self.genres.is_some() && self.view.as_deref() != Some("genres")
             || self.composers.is_some() && self.view.as_deref() != Some("composers")
@@ -177,6 +225,12 @@ impl CataloguePaging {
             _ => return Err(bad()),
         };
         if self.q.as_ref().is_some_and(|query| query.len() > 512)
+            || self.discography.is_some()
+            || self.release_category.is_some()
+            || self.contribution_offset.is_some()
+            || self.alphabet.unwrap_or(false)
+                && (self.sort.as_deref() != Some("name") || self.reference.is_some())
+            || self.histogram.unwrap_or(false) && self.reference.is_some()
             || !album
                 && (self.artist.is_some()
                     || self.label.is_some()
@@ -194,8 +248,11 @@ impl CataloguePaging {
             by_name: match self.sort.as_deref() {
                 None | Some("catalog") => false,
                 Some("name") => true,
+                Some("picker") if album && self.view.is_none() => false,
                 _ => return Err(bad()),
             },
+            picker_order: self.sort.as_deref() == Some("picker"),
+            chronological: self.label.is_some() && self.sort.is_none(),
             descending: match self.order.as_deref() {
                 None | Some("asc") => false,
                 Some("desc") => true,
@@ -206,12 +263,15 @@ impl CataloguePaging {
             years,
             added,
             alphabet,
+            alphabet_index: self.alphabet.unwrap_or(false),
+            histogram: self.histogram.unwrap_or(false),
             compilation: self.compilation.unwrap_or(false),
             boxset: self.boxset.unwrap_or(false),
-            principal: matches!(
-                self.view.as_deref(),
-                Some("artists" | "countries" | "genres")
-            ),
+            principal: !album
+                && matches!(
+                    self.view.as_deref(),
+                    Some("artists" | "countries" | "genres")
+                ),
             ..Default::default()
         })
     }
@@ -253,7 +313,7 @@ async fn facets(
         offset: query.offset,
         limit: query.limit,
     })))?;
-    if !matches!(query.kind.as_str(), "countries" | "genres") {
+    if !matches!(query.kind.as_str(), "countries" | "genres" | "album_genres") {
         return Err(invalid_query("invalid catalogue facet kind"));
     }
     inspection::inspect(state, move |state| {
@@ -267,12 +327,15 @@ async fn facets(
                     .map(|(key, ids)| json!({"key": key, "count": ids.len()}))
                     .collect()
             } else {
-                reader
-                    .artist_genres()
-                    .map_err(runtime::sqlite_read_failed)?
-                    .into_iter()
-                    .map(|name| json!({"key":name}))
-                    .collect()
+                if query.kind == "album_genres" {
+                    reader.album_genres()
+                } else {
+                    reader.artist_genres()
+                }
+                .map_err(runtime::sqlite_read_failed)?
+                .into_iter()
+                .map(|name| json!({"key":name}))
+                .collect()
             };
             let total = rows.len();
             Ok(Page::new(
@@ -344,6 +407,23 @@ fn catalogue_window(
 fn reference_of(catalog: &Catalog, kind: EntityKind, id: Id) -> Result<String, ApiError> {
     reference(catalog, kind, id).ok_or_else(unavailable)
 }
+
+fn with_browse_order(
+    mut page: Page<Value>,
+    order: Option<store::sqlite::browse::PageOrder>,
+) -> Page<Value> {
+    if let Some(order) = order {
+        page.alphabet = order.alphabet;
+        for (row, key) in page.items.iter_mut().zip(order.keys) {
+            row["browse_initial"] = json!(key.initial());
+            row["browse_sort_name"] = json!(key.name);
+            if let Some(title) = key.title {
+                row["browse_sort_title"] = json!(title);
+            }
+        }
+    }
+    page
+}
 fn related_releases(catalog: &Catalog, id: Id) -> Vec<Id> {
     let mut releases: BTreeSet<_> = catalog.releases_of_artist(id).into_iter().collect();
     releases.extend(
@@ -366,6 +446,11 @@ fn artist_row(
     let activity = crate::catalog_commands::artist_activity(catalog, &entity, sources);
     let display = crate::catalogue_evidence::artist_display(artist, &entity, sources);
     let releases = related_releases(catalog, artist.id);
+    let principal_release_count = releases
+        .iter()
+        .filter_map(|id| catalog.release(*id))
+        .filter(|release| release.album_artist_id == Some(artist.id))
+        .count();
     let genres: BTreeSet<_> = releases
         .iter()
         .flat_map(|id| catalog.genres_of(EntityKind::Release, *id))
@@ -383,13 +468,16 @@ fn artist_row(
         });
     let folders = crate::artwork::artist_folders(catalog, sources, artist.id, data_dir);
     let media = |kind| {
-        folders
-            .iter()
-            .any(|folder| crate::artwork::beside(folder.clone(), kind).is_some())
+        (matches!(kind, Kind::Logo)
+            && aede_core::label_logo::retained_origin(data_dir, EntityKind::Artist, &artist.key)
+                .is_some())
+            || folders
+                .iter()
+                .any(|folder| crate::artwork::beside(folder.clone(), kind).is_some())
     };
     let relations:Vec<_>=catalog.neighbours_of_artist(artist.id).into_iter().map(|(other,weight,kind)|json!({"reference":reference(catalog,EntityKind::Artist,other.id),"name":other.name,"weight":weight,"kind":kind,"source":"tags"})).collect();
     Ok(
-        json!({"reference":entity.to_token(),"name":artist.name,"sort_name":display.sort_name,"genre":genres.iter().cloned().collect::<Vec<_>>().join(" · "),"genres":genres,"country":origin.country_code.as_ref().or(origin.area.as_ref()),"country_code":origin.country_code,"origin":origin,"activity":activity,"biography":biography.map(|prose|prose.text.as_str()).unwrap_or(""),"biography_credit":biography.map(|prose|json!({"url":prose.url,"lang":prose.lang,"licence":prose.licence})),"artwork":false,"media":{"banner":media(Kind::Banner),"background":media(Kind::Background),"portrait":media(Kind::Artist),"logo":media(Kind::Logo)},"release_refs":releases.into_iter().map(|id|reference_of(catalog,EntityKind::Release,id)).collect::<Result<Vec<_>,_>>()?,"search_fields":[display.sort_name,artist.mbid.as_deref().unwrap_or(""),display.aliases.join(" ")],"relations":relations}),
+        json!({"reference":entity.to_token(),"name":artist.name,"sort_name":display.sort_name,"genre":genres.iter().cloned().collect::<Vec<_>>().join(" · "),"genres":genres,"country":origin.country_code.as_ref().or(origin.area.as_ref()),"country_code":origin.country_code,"origin":origin,"activity":activity,"biography":biography.map(|prose|prose.text.as_str()).unwrap_or(""),"biography_credit":biography.map(|prose|json!({"url":prose.url,"lang":prose.lang,"licence":prose.licence})),"artwork":false,"media":{"banner":media(Kind::Banner),"background":media(Kind::Background),"portrait":media(Kind::Artist),"logo":media(Kind::Logo)},"release_refs":releases.into_iter().map(|id|reference_of(catalog,EntityKind::Release,id)).collect::<Result<Vec<_>,_>>()?,"principal_release_count":principal_release_count,"search_fields":[display.sort_name,artist.mbid.as_deref().unwrap_or(""),display.aliases.join(" ")],"relations":relations}),
     )
 }
 fn source_format(
@@ -424,7 +512,8 @@ fn album_row(
             std::iter::once(artist.name.clone()).chain(artist.aliases.iter().cloned())
         })
         .collect();
-    if let Some(artist) = release.album_artist_id.and_then(|id| catalog.artist(id)) {
+    let album_artist = release.album_artist_id.and_then(|id| catalog.artist(id));
+    if let Some(artist) = album_artist {
         search.push(artist.name.clone());
         search.push(artist.sort_name.clone());
         search.extend(artist.aliases.iter().cloned());
@@ -461,6 +550,7 @@ fn album_row(
     let mut seen = std::collections::HashSet::new();
     search.retain(|field| seen.insert(field.clone()));
     let mut row = json!({"reference":reference,"artist":release.album_artist_id.and_then(|id|crate::catalog::reference(catalog,EntityKind::Artist,id)),"title":release.title,"year":release.year,"compilation":release.is_compilation,"tags":genres,"composers":composers.get(&release.id).into_iter().flatten().map(|id|reference_of(catalog,EntityKind::Artist,*id).map(|reference|json!({"reference":reference,"name":catalog.artist(*id).map(|artist| artist.name.as_str())}))).collect::<Result<Vec<_>,_>>()?,"contributors":contributors.into_iter().map(|id|reference_of(catalog,EntityKind::Artist,id)).collect::<Result<Vec<_>,_>>()?,"cover":crate::subsonic::artwork::candidate(release).is_some_and(|source|crate::subsonic::artwork::available(&source)),"track_count":release.track_ids.len(),"added_at":catalog.release_added_at(release.id),"search_fields":search});
+    row["artist_name"] = json!(album_artist.map(|artist| artist.name.as_str()));
     row["audio_formats"] = audio_formats.into();
     row["disc_count"] = catalog.release_disc_count(release.id).into();
     Ok(row)
@@ -497,6 +587,7 @@ async fn artists(
             };
             let selection = store::sqlite::browse::Selection {
                 origin_artists: eligible.as_deref(),
+                artist_display: Some(&sources),
                 ..selection
             };
             let window = reader
@@ -534,6 +625,7 @@ async fn artists(
                 && references.is_none()
                 && query.sort.is_none()
                 && query.q.is_none()
+                && !selection.histogram
             {
                 let count = |kind| reader.count(kind).map_err(runtime::sqlite_read_failed);
                 page.catalogue_on_demand = Some(json!({
@@ -543,7 +635,8 @@ async fn artists(
                     "years": reader.years().map_err(runtime::sqlite_read_failed)?,
                 }));
             }
-            Ok(page)
+            page.histogram = window.histogram;
+            Ok(with_browse_order(page, window.order))
         })? {
             return Ok(page);
         }
@@ -577,8 +670,16 @@ async fn artists(
 }
 
 fn album_rows(catalog: &Catalog, sources: &Sources, ids: &[Id]) -> Result<Vec<Value>, ApiError> {
-    let composers = catalog.composers_by_release();
     let categories = aede_core::release_types::categories_for_releases(catalog, sources, ids);
+    album_rows_with_categories(catalog, ids, &categories)
+}
+
+fn album_rows_with_categories(
+    catalog: &Catalog,
+    ids: &[Id],
+    categories: &std::collections::BTreeMap<Id, aede_core::release_types::ReleaseCategory>,
+) -> Result<Vec<Value>, ApiError> {
+    let composers = catalog.composers_by_release();
     ids.iter()
         .map(|id| {
             let release = catalog.release(*id).ok_or_else(unavailable)?;
@@ -594,21 +695,33 @@ fn album_rows(catalog: &Catalog, sources: &Sources, ids: &[Id]) -> Result<Vec<Va
         .collect()
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+enum AlbumPageResponse {
+    Catalogue(Page<Value>),
+    Discography(discography::DiscographyPage),
+}
+
 async fn albums(
     State(state): State<ApiState>,
     query: Result<Query<CataloguePaging>, QueryRejection>,
-) -> Result<Json<Page<Value>>, ApiError> {
-    let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
+) -> Result<Json<AlbumPageResponse>, ApiError> {
+    let Query(mut query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
     let (offset, limit) = bounds(Ok(Query(Paging {
         offset: query.offset,
         limit: query.limit,
     })))?;
     inspection::inspect(state, move |state| {
+        if query.discography.is_some() {
+            return discography::read(state, &mut query, offset, limit)
+                .map(AlbumPageResponse::Discography);
+        }
         let references = query.references(EntityKind::Release)?;
         let facets = query.facet_filters(true)?;
         let selection = store::sqlite::browse::Selection {
             references: references.as_deref(),
             composers: facets.composers.as_deref(),
+            genres: &facets.genres,
             ..query.selection(true)?
         };
         let sources = inspection::held_sources(&state.data_dir)?;
@@ -617,12 +730,12 @@ async fn albums(
                 .select_albums(offset, limit, &selection)
                 .map_err(runtime::sqlite_read_failed)?;
             let items = album_rows(&window.catalog, &sources, &window.ids)?;
-            Ok(
-                Page::new(items, window.total, offset, limit, reader.scanned_at)
-                    .with_revision(reader.revision),
-            )
+            let mut page = Page::new(items, window.total, offset, limit, reader.scanned_at)
+                .with_revision(reader.revision);
+            page.histogram = window.histogram;
+            Ok(with_browse_order(page, window.order))
         })? {
-            return Ok(page);
+            return Ok(AlbumPageResponse::Catalogue(page));
         }
         if query.has_filters() {
             return Err(invalid_query("catalogue selection requires SQLite"));
@@ -638,7 +751,13 @@ async fn albums(
             limit,
         );
         let items = album_rows(catalog, &sources, &ids)?;
-        Ok(Page::new(items, total, offset, limit, catalog.scanned_at))
+        Ok(AlbumPageResponse::Catalogue(Page::new(
+            items,
+            total,
+            offset,
+            limit,
+            catalog.scanned_at,
+        )))
     })
     .await
 }

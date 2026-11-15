@@ -1,5 +1,111 @@
 use super::*;
 use crate::accounts_test_support::{Fixture, http, login};
+
+#[test]
+fn external_sources_keep_sqlite_cold_even_with_an_artist_block_policy() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let owner = fixture.accounts().find("alice").unwrap().id.clone();
+    let mut rules = aede_core::parental::ParentalStore::default();
+    rules
+        .set_policy(
+            &owner,
+            serde_json::from_value(crate::parental_test_support::policy(vec!["artist:ac/dc"]))
+                .unwrap(),
+            0,
+        )
+        .unwrap();
+    rules
+        .save(&aede_core::parental::path(&state.data_dir))
+        .unwrap();
+    let legacy = store::catalog_path(&state.data_dir);
+    let mut publication = runtime::storage_stamp(&legacy);
+    *state.loaded_stamp.blocking_write() = publication;
+    store::sqlite::migrate(&state.data_dir).unwrap();
+    runtime.block_on(runtime::refresh_catalog(
+        &legacy,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    let (address, server) = runtime.block_on(crate::test_support::start_server(state.clone()));
+    let token = login(address, "alice");
+    let (status, response, _) = http(address, "GET", "/api/v1/status", Some(&token), "");
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(response["catalog_storage"], "sqlite");
+    assert!(
+        response["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|capability| capability == "external_listening_v1")
+    );
+    assert!(
+        state.catalog.blocking_read().is_none(),
+        "status loaded the graph"
+    );
+    let lease = "/api/me/v1/parental/lease";
+    let (status, response, _) = http(
+        address,
+        "POST",
+        lease,
+        Some(&token),
+        r#"{"action":"reserve","media":{"kind":"radio"},"seconds":10}"#,
+    );
+    assert_eq!(status, 403, "{response}");
+    assert_eq!(response["error"]["code"], "parental_radio_blocked");
+    assert!(
+        state.catalog.blocking_read().is_none(),
+        "radio lease loaded the graph"
+    );
+    let (status, grant, _) = http(
+        address,
+        "POST",
+        lease,
+        Some(&token),
+        r#"{"action":"reserve","media":{"kind":"podcast","feed":"https://example.test/feed"},"seconds":10}"#,
+    );
+    assert_eq!(status, 200, "{grant}");
+    assert_eq!(
+        http(
+            address,
+            "POST",
+            lease,
+            Some(&token),
+            &serde_json::json!({"action":"release","lease_id":grant["lease_id"],"consumed_ms":0})
+                .to_string(),
+        )
+        .0,
+        204
+    );
+    for (method, path, body) in [
+        ("GET", "/api/me/v1/preferences", String::new()),
+        (
+            "PATCH",
+            "/api/me/v1/preferences",
+            r#"{"values":{"phemios.podcasts":{"feeds":[]}}}"#.into(),
+        ),
+        (
+            "POST",
+            "/api/me/v1/external-listening",
+            serde_json::json!({
+                "kind":"podcast","key":"https://example.test/feed","title":"Example podcast",
+                "event_id":"external-visit","started_at":clock::now_seconds(),"duration_ms":5000
+            })
+            .to_string(),
+        ),
+    ] {
+        let (status, response, _) = http(address, method, path, Some(&token), &body);
+        assert_eq!(status, 200, "{response}");
+        assert!(
+            state.catalog.blocking_read().is_none(),
+            "{path} loaded the graph"
+        );
+    }
+    server.abort();
+}
+
 #[test]
 fn external_measurements_are_private_idempotent_and_not_library_visits() {
     let runtime = crate::test_support::test_runtime();

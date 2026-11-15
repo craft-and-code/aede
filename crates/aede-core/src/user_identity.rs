@@ -66,8 +66,7 @@ impl TrackIdentity {
         }
     }
 
-    fn matches(&self, file: &AudioFile) -> bool {
-        let current = Self::of(file);
+    fn same_metadata(&self, current: &Self) -> bool {
         self.size == current.size
             && self.codec == current.codec
             && self.duration_ms == current.duration_ms
@@ -75,6 +74,11 @@ impl TrackIdentity {
             && self.bit_depth == current.bit_depth
             && self.channels == current.channels
             && self.metadata == current.metadata
+    }
+
+    fn matches(&self, file: &AudioFile) -> bool {
+        let current = Self::of(file);
+        self.same_metadata(&current)
             && self
                 .fingerprint
                 .as_ref()
@@ -141,6 +145,222 @@ impl TrackIdentity {
             fingerprint: row.field_str("fingerprint"),
         })
     }
+}
+
+impl UserData {
+    /// Retain relocation evidence for a confirmed ordinary file without reattaching other records.
+    pub fn remember_played_file(&mut self, file: &AudioFile) {
+        self.remember_played_source(file, None);
+    }
+
+    /// Keep the fingerprint observed when preparing the same version of a played file.
+    /// Callers must confirm the file identity before supplying that evidence.
+    pub fn remember_played_source(&mut self, file: &AudioFile, observed_fingerprint: Option<&str>) {
+        if file.sacd.is_some() || file.data_image.is_some() {
+            return;
+        }
+        let mut current = TrackIdentity::of(file);
+        if current.fingerprint.is_none() {
+            current.fingerprint = observed_fingerprint.map(str::to_owned);
+        }
+        if let Some(previous) = self
+            .track_identities
+            .iter_mut()
+            .find(|previous| previous.path == current.path)
+        {
+            if current.fingerprint.is_none() && current.same_metadata(previous) {
+                current.fingerprint = previous.fingerprint.clone();
+            }
+            *previous = current;
+        } else {
+            self.track_identities.push(current);
+        }
+    }
+}
+
+fn personal_targets(data: &UserData) -> impl Iterator<Item = (&str, &EntityRef)> {
+    data.annotations
+        .iter()
+        .map(|a| (a.owner.as_str(), &a.target))
+        .chain(data.plays.iter().map(|p| (p.owner.as_str(), &p.track)))
+        .chain(data.counts.iter().map(|c| (c.owner.as_str(), &c.track)))
+        .chain(data.scrobbles.iter().map(|p| (p.owner.as_str(), &p.track)))
+        .chain(
+            data.playlists
+                .iter()
+                .flat_map(|p| p.tracks.iter().map(|track| (p.owner.as_str(), track))),
+        )
+        .chain(data.relation_annotations.iter().flat_map(|a| {
+            [
+                (a.owner.as_str(), &a.relation.source),
+                (a.owner.as_str(), &a.relation.target),
+            ]
+        }))
+}
+
+fn track_paths(data: &UserData) -> BTreeSet<&str> {
+    personal_targets(data)
+        .map(|(_, target)| target)
+        .filter(|target| target.kind == EntityKind::Track)
+        .map(|target| target.key.as_str())
+        .collect()
+}
+
+fn relinked_track_paths(data: &UserData) -> impl Iterator<Item = &str> {
+    data.relinks
+        .iter()
+        .filter(|event| event.from.kind == EntityKind::Track)
+        .flat_map(|event| [event.from.key.as_str(), event.to.key.as_str()])
+}
+
+pub(super) fn prune_track_identities(data: &mut UserData) {
+    let mut identities = std::mem::take(&mut data.track_identities);
+    let mut paths = track_paths(data);
+    paths.extend(relinked_track_paths(data));
+    identities.retain(|identity| paths.contains(identity.path.as_str()));
+    data.track_identities = identities;
+}
+
+fn unique_file<'a>(
+    identity: &TrackIdentity,
+    candidates: impl Iterator<Item = &'a AudioFile>,
+) -> Option<&'a AudioFile> {
+    let mut matching = candidates
+        .filter(|file| file.sacd.is_none() && file.data_image.is_none() && identity.matches(file));
+    let candidate = matching.next()?;
+    matching.next().is_none().then_some(candidate)
+}
+
+fn discard_conflicting_moves(moves: &mut BTreeMap<(String, EntityRef), EntityRef>) {
+    // Two missing references converging on one file are ambiguous as well.
+    let mut destinations = BTreeMap::new();
+    for ((owner, _), to) in &*moves {
+        *destinations
+            .entry((owner.clone(), to.clone()))
+            .or_insert(0usize) += 1;
+    }
+    moves.retain(|(owner, _), to| destinations.get(&(owner.clone(), to.clone())) == Some(&1));
+}
+
+fn apply_moves(
+    data: &mut UserData,
+    moves: &BTreeMap<(String, EntityRef), EntityRef>,
+    mut visit: impl FnMut(&EntityRef, bool),
+) {
+    for (owner, target) in data
+        .annotations
+        .iter_mut()
+        .map(|a| (&a.owner, &mut a.target))
+        .chain(data.plays.iter_mut().map(|p| (&p.owner, &mut p.track)))
+        .chain(data.counts.iter_mut().map(|c| (&c.owner, &mut c.track)))
+        .chain(data.scrobbles.iter_mut().map(|p| (&p.owner, &mut p.track)))
+        .chain(
+            data.playlists
+                .iter_mut()
+                .flat_map(|p| p.tracks.iter_mut().map(|track| (&p.owner, track))),
+        )
+    {
+        let moved = if let Some(next) = moves.get(&(owner.clone(), target.clone())) {
+            *target = next.clone();
+            true
+        } else {
+            false
+        };
+        visit(target, moved);
+    }
+    for annotation in &mut data.relation_annotations {
+        for endpoint in [
+            &mut annotation.relation.source,
+            &mut annotation.relation.target,
+        ] {
+            if let Some(next) = moves.get(&(annotation.owner.clone(), endpoint.clone())) {
+                *endpoint = next.clone();
+            }
+        }
+    }
+}
+
+/// Only identities able to collide with a newly recorded track need a catalogue lookup.
+pub(crate) fn playback_relocation_candidates<'a>(
+    data: &'a UserData,
+    owner: &str,
+    played: &[&AudioFile],
+) -> (Vec<&'a TrackIdentity>, BTreeSet<String>) {
+    let known: BTreeSet<_> = personal_targets(data)
+        .filter(|(held, target)| *held == owner && target.kind == EntityKind::Track)
+        .map(|(_, target)| target)
+        .collect();
+    let destinations: BTreeMap<_, _> = played
+        .iter()
+        .filter(|file| file.sacd.is_none() && file.data_image.is_none())
+        .filter(|file| !known.contains(&EntityRef::new(EntityKind::Track, &file.path)))
+        .map(|file| (file.path.clone(), TrackIdentity::of(file)))
+        .collect();
+    if destinations.is_empty() {
+        return (vec![], BTreeSet::new());
+    }
+    let undone: BTreeSet<_> = data
+        .relinks
+        .iter()
+        .filter(|event| {
+            event.owner == owner
+                && event.undone_at.is_some()
+                && event.from.kind == EntityKind::Track
+        })
+        .map(|event| event.from.key.as_str())
+        .collect();
+    let identities: BTreeMap<_, _> = data
+        .track_identities
+        .iter()
+        .filter(|identity| !undone.contains(identity.path.as_str()))
+        .map(|identity| (identity.path.as_str(), identity))
+        .collect();
+    let candidates = known
+        .into_iter()
+        .filter_map(|target| identities.get(target.key.as_str()).copied())
+        .filter(|old| {
+            destinations.values().any(|new| {
+                text::file_name(&old.path) == text::file_name(&new.path) && old.same_metadata(new)
+            })
+        })
+        .collect();
+    (candidates, destinations.into_keys().collect())
+}
+
+pub(crate) fn reconcile_played_tracks(
+    data: &mut UserData,
+    owner: &str,
+    unresolved: Vec<TrackIdentity>,
+    files: &[AudioFile],
+    destinations: &BTreeSet<String>,
+) -> bool {
+    let mut moves = BTreeMap::new();
+    for identity in unresolved {
+        let basename = text::file_name(&identity.path);
+        let candidates = files.iter().filter(|file| file.file_name() == basename);
+        if let Some(file) = unique_file(&identity, candidates)
+            && destinations.contains(&file.path)
+        {
+            moves.insert(
+                (
+                    owner.to_owned(),
+                    EntityRef::new(EntityKind::Track, identity.path),
+                ),
+                EntityRef::new(EntityKind::Track, &file.path),
+            );
+        }
+    }
+    discard_conflicting_moves(&mut moves);
+    if moves.is_empty() {
+        return false;
+    }
+    apply_moves(data, &moves, |_, _| {});
+    for to in moves.values() {
+        if let Some(file) = files.iter().find(|file| file.path == to.key) {
+            data.remember_played_file(file);
+        }
+    }
+    true
 }
 
 /// Counts personal records attached, waiting, or relocated during reconciliation.
@@ -288,36 +508,8 @@ pub fn reconcile(data: &mut UserData, catalog: &Catalog) -> Attachment {
         .iter()
         .map(|identity| (identity.path.as_str(), identity))
         .collect();
-    let existing: BTreeSet<_> = data
-        .annotations
-        .iter()
-        .map(|a| (a.owner.clone(), a.target.clone()))
-        .chain(
-            data.plays
-                .iter()
-                .map(|p| (p.owner.clone(), p.track.clone())),
-        )
-        .chain(
-            data.counts
-                .iter()
-                .map(|c| (c.owner.clone(), c.track.clone())),
-        )
-        .chain(
-            data.scrobbles
-                .iter()
-                .map(|p| (p.owner.clone(), p.track.clone())),
-        )
-        .chain(data.playlists.iter().flat_map(|p| {
-            p.tracks
-                .iter()
-                .map(|track| (p.owner.clone(), track.clone()))
-        }))
-        .chain(data.relation_annotations.iter().flat_map(|a| {
-            [
-                (a.owner.clone(), a.relation.source.clone()),
-                (a.owner.clone(), a.relation.target.clone()),
-            ]
-        }))
+    let existing: BTreeSet<_> = personal_targets(data)
+        .map(|(owner, target)| (owner.to_owned(), target.clone()))
         .collect();
     let references = ReferenceIndex::new(
         catalog,
@@ -338,17 +530,9 @@ pub fn reconcile(data: &mut UserData, catalog: &Catalog) -> Attachment {
                 continue;
             }
             identities.get(target.key.as_str()).and_then(|identity| {
-                let mut matches = files_by_name
-                    .get(text::file_name(&target.key))?
-                    .iter()
-                    .filter(|file| {
-                        file.sacd.is_none() && file.data_image.is_none() && identity.matches(file)
-                    });
-                let candidate = matches.next()?;
-                matches
-                    .next()
-                    .is_none()
-                    .then(|| EntityRef::new(EntityKind::Track, &candidate.path))
+                let candidates = files_by_name.get(text::file_name(&target.key))?;
+                unique_file(identity, candidates.iter().copied())
+                    .map(|candidate| EntityRef::new(EntityKind::Track, &candidate.path))
             })
         } else {
             None
@@ -360,68 +544,20 @@ pub fn reconcile(data: &mut UserData, catalog: &Catalog) -> Attachment {
             moves.insert((owner.clone(), target.clone()), next);
         }
     }
-    // Two missing references converging on one file are just as ambiguous as
-    // two candidate files. Do not manufacture duplicate owner/target records.
-    let mut destinations = BTreeMap::new();
-    for ((owner, _), to) in &moves {
-        *destinations
-            .entry((owner.clone(), to.clone()))
-            .or_insert(0usize) += 1;
-    }
-    moves.retain(|(owner, _), to| destinations.get(&(owner.clone(), to.clone())) == Some(&1));
-    for (owner, target) in data
-        .annotations
-        .iter_mut()
-        .map(|a| (&a.owner, &mut a.target))
-        .chain(data.plays.iter_mut().map(|p| (&p.owner, &mut p.track)))
-        .chain(data.counts.iter_mut().map(|c| (&c.owner, &mut c.track)))
-        .chain(data.scrobbles.iter_mut().map(|p| (&p.owner, &mut p.track)))
-        .chain(
-            data.playlists
-                .iter_mut()
-                .flat_map(|p| p.tracks.iter_mut().map(|track| (&p.owner, track))),
-        )
-    {
-        if let Some(next) = moves.get(&(owner.clone(), target.clone())) {
-            *target = next.clone();
-            report.moved += 1;
-        }
+    discard_conflicting_moves(&mut moves);
+    apply_moves(data, &moves, |target, moved| {
+        report.moved += usize::from(moved);
         if references.resolve(target).is_some() {
             report.attached += 1;
         } else {
             report.waiting += 1;
         }
-    }
-    for annotation in &mut data.relation_annotations {
-        for endpoint in [
-            &mut annotation.relation.source,
-            &mut annotation.relation.target,
-        ] {
-            if let Some(next) = moves.get(&(annotation.owner.clone(), endpoint.clone())) {
-                *endpoint = next.clone();
-            }
-        }
-    }
-    let paths: BTreeSet<_> = data
-        .annotations
-        .iter()
-        .map(|a| &a.target)
-        .chain(data.plays.iter().map(|p| &p.track))
-        .chain(data.counts.iter().map(|c| &c.track))
-        .chain(data.scrobbles.iter().map(|p| &p.track))
-        .chain(data.playlists.iter().flat_map(|p| &p.tracks))
-        .chain(
-            data.relation_annotations
-                .iter()
-                .flat_map(|a| [&a.relation.source, &a.relation.target]),
-        )
-        .filter(|target| target.kind == EntityKind::Track)
-        .map(|target| target.key.as_str())
-        .collect();
+    });
     let mut identities: BTreeMap<_, _> = std::mem::take(&mut data.track_identities)
         .into_iter()
         .map(|identity| (identity.path.clone(), identity))
         .collect();
+    let mut paths = track_paths(data);
     for file in catalog
         .files
         .iter()
@@ -429,17 +565,10 @@ pub fn reconcile(data: &mut UserData, catalog: &Catalog) -> Attachment {
     {
         identities.insert(file.path.clone(), TrackIdentity::of(file));
     }
-    let relink_paths: BTreeSet<_> = data
-        .relinks
-        .iter()
-        .filter(|event| event.from.kind == EntityKind::Track)
-        .flat_map(|event| [&event.from.key, &event.to.key])
-        .collect();
+    paths.extend(relinked_track_paths(data));
     data.track_identities = identities
         .into_values()
-        .filter(|identity| {
-            paths.contains(identity.path.as_str()) || relink_paths.contains(&identity.path)
-        })
+        .filter(|identity| paths.contains(identity.path.as_str()))
         .collect();
     report
 }

@@ -1,6 +1,6 @@
 # Account-private Listen later
 
-`aede_core::listen_later` owns selection expansion, private persistence, interval union and automatic retirement. HTTP and client adapters do not calculate membership or completion independently. This feature is independent of favourites, album playback exclusions and playback queues; it never modifies source files or tags.
+`aede_core::listen_later` owns selection expansion, private persistence, interval union and automatic retirement. HTTP and client adapters do not calculate membership or completion independently. It shares the owner’s album exclusions with playback, has its own list and does not modify source files or tags.
 
 ## Selection and private API
 
@@ -8,7 +8,13 @@
 
 A mutation is `{ "reference": "release:/music/Example", "selected": true }`. Explicit booleans make retries idempotent. A track selects that placement; a release selects the current edition. An artist expands through the catalogue's principal-discography and performing-collaboration rules, excluding writing-only credits. Artist additions/removals apply atomically to those release entries. They are a selection snapshot, not an automatically expanding subscription to future albums. Repeating an addition preserves progress; removing and re-adding starts a new generation.
 
-The version-1 response has `items` and `artists`. Each pending item carries `reference`, nullable `title`, `available`, Unix-second `added_at`, `completed_tracks`, `track_count` and `progress_limited`. Artist rows with any selected album carry `reference`, `selected` and `partial`; complete and partial selection are distinct. Missing targets remain stored, removable and explicitly unavailable. No inferred relocation is attempted for these entries.
+With `collection_cover_actions_v1`, a mutation can instead supply `collection_id`, the saved definition's `revision`, and `selected`. Aède resolves the owner's current collection and removes their excluded tracks from the selection. When at least two matches cover every eligible track of the same edition, it stores that edition once. Partial editions and single matches use explicit track placements. Live radios do not become pending music. The existing 256-entry account limit counts the resulting targets. The summary and toggle use the same target calculation.
+
+With `listen_later_clear_v1`, the same POST accepts exactly `{"clear":true}`. It clears every pending entry for the authenticated account on that engine in a single locked update, including unavailable items. The response is the empty version-1 projection. This operation preserves completed listening proofs and does not read the catalogue.
+
+The version-1 response has `items` and `artists`. Each pending item carries `reference`, nullable `title`, `available`, Unix-second `added_at`, `completed_tracks`, `track_count` and `progress_limited`. A track item also carries the optional canonical `release` reference when its edition is available, so the client can use its cover without loading the Tracks view. Artist rows with any selected album carry `reference`, `selected` and `partial`; complete and partial selection are distinct. Missing targets remain stored, removable and explicitly unavailable. No inferred relocation is attempted for these entries.
+
+On SQLite, read-only lists use the selected tracks and editions plus the album associations of the relevant performing artists. This preserves partial artist selection without loading the full catalogue. Supervised accounts still use the filtered catalogue.
 
 ## Evidence since addition
 
@@ -18,7 +24,7 @@ The native socket ledger supplies original source-time microsecond intervals fro
 
 Existing millisecond history and individual full-visit counters retain their contract. Sub-millisecond source evidence can contribute without inventing a millisecond visit. A seeked or partial individual visit remains partial even when separate sessions collectively prove full source coverage.
 
-Coverage is bound to canonical track identity and catalogue size, mtime/subsecond and metadata revision. Changed evidence resets that queued source's old ranges. This is catalogue identity evidence, not a cryptographic checksum or proof of physical DAC output. Current edition members must all qualify; newly scanned members acquire their own evidence, subject to the same budgets. Missing members/editions do not fabricate success.
+Coverage is bound to canonical track identity and catalogue size, mtime/subsecond and metadata revision. Changed evidence resets that queued source's old ranges. This is catalogue identity evidence, not a cryptographic checksum or proof of physical DAC output. Every eligible member of a pending edition must qualify. Newly scanned members acquire their own evidence, subject to the same budgets. An edition with no eligible members stays pending. Missing members/editions do not fabricate success.
 
 Completed tracks retain source-qualified private completion proofs after pending entries disappear. The shared album-completion projection can reuse these proofs without inventing a complete individual visit. Private Home dates use the proof confirmation time when available. History reset removes the owner's proofs and resets pending coverage, preserving membership; undo of a retained track visit conservatively retires its cumulative proof and pending source coverage. Previously retired selections are not recreated by undo/reset.
 
@@ -26,6 +32,6 @@ Completed tracks retain source-qualified private completion proofs after pending
 
 The optional `user.json.listen_later` object stores `entries` and `completed`, mirrored by the schema tables. Missing legacy data means no selections or proofs. Personal backups retain them; overlapping imports keep the existing same-owner entry/proof instead of adding overlapping progress. Missing-source rows are never silently deleted. Corrupt or oversized personal data is refused without replacing the existing file.
 
-Pending selections are bounded to 256 per owner/1,024 globally, source coverage to 4,096 placements per entry/16,384 globally, and each source to 64 disjoint intervals and seven days. Fragment/duration overflow retains a conservative lower bound and sets `progress_limited`; a later full interval can establish completion. Durable proofs are capped at 262,144 globally. Full-store mutations refuse rather than evicting another selection. Publication still obeys the existing private-store byte budget.
+Pending selections are bounded to 256 per owner/1,024 globally, source coverage to 4,096 placements per entry/16,384 globally, and each source to 64 disjoint intervals and seven days. Fragment/duration overflow retains a conservative lower bound and sets `progress_limited`; a later full interval can establish completion. At the global limit of 262,144 durable proofs, Aède can still retire a completed selection and save the visit. It keeps existing proofs and skips a new additional proof; an individually complete visit still supplies its usual history evidence. Other full-store mutations refuse rather than evicting another selection. Publication still obeys the existing private-store byte budget.
 
 The installed engine must advertise the capability before a client enables writes. Phémios keeps a single source/account coordinator independent of Home's lifetime, refreshes on confirmed playback milestones and retires old-owner replies. FlacCompagnon preview, optical playback and radio/podcast declarations do not acquire music-account completion credit through this route. Software tests exercise native acknowledgements; they do not qualify physical listening output.

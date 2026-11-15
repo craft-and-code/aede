@@ -7,6 +7,43 @@
 use super::*;
 
 #[test]
+fn a_lyrics_length_prefers_the_exact_edition_placement() {
+    let edition = parse(
+        r#"{"id":"edition","media":[
+      {"position":1,"tracks":[{"id":"first","position":1,"recording":{"id":"rec"},"length":145000}]},
+      {"position":2,"tracks":[{"id":"second","position":1,"recording":{"id":"rec"},"length":150000}]}
+    ]}"#,
+    );
+    assert_eq!(
+        edition_track_length(&edition, "edition", Some("second"), Some("rec"), 1, None),
+        Some(150000)
+    );
+    assert_eq!(
+        edition_track_length(&edition, "edition", None, Some("rec"), 1, Some(1)),
+        Some(145000)
+    );
+    assert_eq!(
+        edition_track_length(&edition, "wrong", Some("first"), None, 1, None),
+        None
+    );
+    assert_eq!(
+        edition_track_length(
+            &edition,
+            "edition",
+            Some("first"),
+            Some("other"),
+            1,
+            Some(1)
+        ),
+        None
+    );
+    assert_eq!(
+        edition_track_length(&edition, "edition", None, Some("rec"), 1, None),
+        None
+    );
+}
+
+#[test]
 fn unreadable_artist_and_label_relationships_cannot_become_empty_facts() {
     for malformed in ["null", "false", "1", "\"relations\"", "{}", "[null]", "[1]"] {
         let response = parse(&format!(

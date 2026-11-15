@@ -1,6 +1,123 @@
 use super::*;
 #[path = "listen_later_test_support.rs"]
 mod fixtures;
+
+#[test]
+fn collection_groups_complete_eligible_editions_and_keeps_partial_tracks_explicit() {
+    let catalog = fixtures::collection_library();
+    let complete = catalog
+        .releases
+        .iter()
+        .find(|row| row.title == "Complete")
+        .unwrap();
+    let partial = catalog
+        .releases
+        .iter()
+        .find(|row| row.title == "Partial")
+        .unwrap();
+    let release = EntityRef::of(&catalog, EntityKind::Release, complete.id).unwrap();
+    let track = |id| EntityRef::of(&catalog, EntityKind::Track, id).unwrap();
+    let hidden = track(complete.track_ids[2]);
+    let first = track(complete.track_ids[0]);
+    let second = track(complete.track_ids[1]);
+    let single = track(partial.track_ids[0]);
+    let another = track(partial.track_ids[1]);
+    let mut data = UserData::default();
+    data.entry("alice", &hidden, 1).album_hidden = true;
+    let matched = [
+        complete.track_ids[0],
+        complete.track_ids[1],
+        partial.track_ids[0],
+        partial.track_ids[1],
+    ];
+    set_collection(&catalog, &mut data, "alice", &matched, true, 2).unwrap();
+
+    let refs = |data: &UserData| {
+        data.listen_later
+            .entries
+            .iter()
+            .map(|entry| entry.reference.as_str().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        refs(&data),
+        [release.to_token(), single.to_token(), another.to_token()]
+            .into_iter()
+            .collect()
+    );
+    let projected = project(&catalog, &data, "alice");
+    let album = projected["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["reference"] == release.to_token())
+        .unwrap();
+    assert_eq!(album["track_count"], 2);
+    for target in [&first, &second] {
+        observe(
+            &catalog,
+            &mut data,
+            "alice",
+            target,
+            3,
+            &[[0, 1_000_000]],
+            Some(1_000_000),
+        );
+    }
+    assert_eq!(
+        refs(&data),
+        [single.to_token(), another.to_token()]
+            .into_iter()
+            .collect()
+    );
+
+    let matched = [
+        complete.track_ids[0],
+        complete.track_ids[1],
+        complete.track_ids[2],
+        partial.track_ids[0],
+        partial.track_ids[1],
+    ];
+    set_collection(&catalog, &mut data, "alice", &matched, true, 4).unwrap();
+    assert_eq!(
+        refs(&data),
+        [release.to_token(), single.to_token(), another.to_token()]
+            .into_iter()
+            .collect()
+    );
+    set_collection(&catalog, &mut data, "alice", &matched, false, 5).unwrap();
+    assert!(data.listen_later.is_empty());
+
+    set(&catalog, &mut data, "alice", &hidden, true, 6).unwrap();
+    assert_eq!(refs(&data), [hidden.to_token()].into_iter().collect());
+}
+
+#[test]
+fn collection_limit_counts_the_compacted_entries_not_the_album_tracks() {
+    let catalog = fixtures::large_collection_album();
+    let album = &catalog.releases[0];
+    let mut data = UserData::default();
+    set_collection(&catalog, &mut data, "alice", &album.track_ids, true, 1).unwrap();
+    let item = &data.listen_later.entries[0];
+    assert_eq!(data.listen_later.entries.len(), 1);
+    assert!(item.reference.starts_with("release:"));
+    assert_eq!(item.tracks.len(), 300);
+
+    let saved = data.listen_later.clone();
+    assert!(
+        set_collection(
+            &catalog,
+            &mut data,
+            "alice",
+            &album.track_ids[..299],
+            true,
+            2
+        )
+        .is_err()
+    );
+    assert_eq!(data.listen_later, saved);
+}
+
 #[test]
 fn repeated_portions_never_fill_a_gap_but_successive_sessions_can_finish_a_track() {
     let (catalog, first, _, _) = fixtures::library();
@@ -312,4 +429,32 @@ fn replaying_a_completed_album_track_does_not_redate_its_completion_proof() {
     data.listen_later.completed[0].at = 1;
     observe(&catalog, &mut data, "owner", &first, 3, &[[0, 500]], None);
     assert_eq!(data.listen_later.completed[0].at, 1);
+}
+
+#[test]
+fn a_full_proof_table_does_not_prevent_retiring_a_selection_or_saving_history() {
+    let (catalog, first, _, _) = fixtures::library();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &first, true, 1).unwrap();
+    data.listen_later.completed = (0..262_144)
+        .map(|id| Completion {
+            owner: "owner".into(),
+            reference: format!("track:proof-{id}"),
+            revision: "1:1:0:0".into(),
+            at: 1,
+        })
+        .collect();
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        2,
+        &[[0, 1000]],
+        Some(1000),
+    );
+    assert!(data.listen_later.is_empty());
+    assert!(codec::validate(&data.listen_later).is_ok());
+    assert_eq!(data.listen_later.completed.len(), 262_144);
+    assert_eq!(data.listen_later.completed[0].reference, "track:proof-0");
 }

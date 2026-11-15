@@ -60,6 +60,8 @@ curl 'http://127.0.0.1:8787/api/v1/stats?limit=10'
 
 Les champs principaux sont `scanned_at,files,tracks,albums,compilations,artists,album_artists,labels,genres,duration_ms,bytes,tracks_without_album,completeness`. La complétude donne `covers,years,genres,mbid` sous forme de proportions, pas de pourcentages. `by_codec,by_quality,by_sample_rate,by_decade,by_country,roles` et `top.artists,top.writers` sont des tableaux paginés séparément : les mêmes offset/limit s’appliquent à **chacun**, pas aux totaux principaux.
 
+`catalog_revision` est une chaîne décimale opaque qui couvre la publication du catalogue et la répartition par pays issue des sources conservées. Les clients la comparent avec `scanned_at` lorsqu’ils assemblent les pages d’un rapport ou d’un export.
+
 Les lignes ordinaires contiennent `label,count,bytes` ; les groupes pays comptent les artistes, et `bytes:0` signifie non mesuré, pas absence de fichiers. Les rôles contiennent `role,artists,credits` ; les artistes/auteurs les plus représentés contiennent `reference,name,tracks`. Durées/octets proviennent du catalogue local. Sources illisibles : `sources_unavailable` ; travailleurs occupés : `429 inspection_busy`.
 
 ### HEAD /api/v1/stats

@@ -243,13 +243,11 @@ async fn read(
                             ..Default::default()
                         };
                         match reference.kind {
-                            EntityKind::Release => reader
-                                .select_albums(0, 1, &selection)
-                                .map(|page| page.catalog),
+                            EntityKind::Release => reader.release_artwork(&reference.key),
                             EntityKind::Artist => reader
                                 .select_artists(0, 1, &selection)
                                 .map(|page| page.catalog),
-                            EntityKind::Label => reader.labels(),
+                            EntityKind::Label => reader.label_metadata(&reference.key),
                             _ => unreachable!("only indexed artwork entities"),
                         }
                         .map_err(runtime::sqlite_read_failed)
@@ -269,17 +267,27 @@ async fn read(
             } else {
                 let retained = indexed
                     .as_ref()
-                    .filter(|reference| reference.kind == EntityKind::Label)
-                    .and_then(|reference| reference.resolve(catalog))
-                    .and_then(|id| catalog.label(id))
-                    .filter(|label| {
-                        aede_core::label_logo::origin(&state.data_dir, &label.key).is_some()
+                    .filter(|_| parameters.kind == "logo")
+                    .and_then(|reference| {
+                        EntityRef::of(catalog, reference.kind, reference.resolve(catalog)?)
+                    })
+                    .filter(|reference| {
+                        aede_core::label_logo::retained_origin(
+                            &state.data_dir,
+                            reference.kind,
+                            &reference.key,
+                        )
+                        .is_some()
                     });
-                let image = if let Some(label) = retained {
-                    let key = label.key.clone();
+                let image = if let Some(reference) = retained {
                     drop(guard);
-                    aede_core::label_logo::image(&state.data_dir, &key, parameters.size)
-                        .map_err(|_| ())
+                    aede_core::label_logo::retained_image(
+                        &state.data_dir,
+                        reference.kind,
+                        &reference.key,
+                        parameters.size,
+                    )
+                    .map_err(|_| ())
                 } else {
                     let source = select(catalog, &state.data_dir, &parameters)?;
                     drop(guard);

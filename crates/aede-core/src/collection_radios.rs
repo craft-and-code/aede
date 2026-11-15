@@ -23,7 +23,8 @@ pub struct CollectionRadio {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
 }
-pub(super) fn validate_uuid(uuid: &str) -> Result<(), String> {
+/// Validate a Radio Browser station identifier without resolving its stream.
+pub fn validate_uuid(uuid: &str) -> Result<(), String> {
     if uuid.len() != 36
         || !uuid.bytes().enumerate().all(|(i, b)| {
             if [8, 13, 18, 23].contains(&i) {

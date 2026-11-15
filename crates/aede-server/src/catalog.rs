@@ -57,21 +57,28 @@ pub(super) fn release_item(
 
 pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
     let mut capabilities = vec![
+        "lyrics_timing_summary",
         "original_exports",
         "export_companions_v1",
         "export_track_visibility",
         "export_conversion_plans",
         "dynamic_browse_collections",
         "dynamic_browse_genres",
+        "catalogue_album_genres_v1",
+        "album_picker_sort_v1",
+        "catalogue_browse_histogram_v1",
         "dynamic_browse_personal",
         "dynamic_browse_tags",
         "dynamic_browse_label",
         "dynamic_browse_tracks",
+        "track_browse_histogram_v1",
+        "biography_links_v1",
         "dynamic_browse_composers",
         "dynamic_browse_boxsets",
         "label_playback",
         "label_album_sort",
         "account_preferences",
+        "radio_note_v1",
         "track_waveform",
         "dsd_original_playback",
         "integer_pcm_transport_v1",
@@ -86,7 +93,9 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "mood_rules",
         "mood_audio_features",
         "collection_rename",
+        "collection_cover_actions_v1",
         "collection_identity",
+        "collection_directory_v1",
         "manual_collections_v1",
         "manual_collection_radios_v1",
         "collection_rule_edit_v1",
@@ -115,16 +124,20 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "relation_annotation_index_v1",
         "private_achievements",
         "album_listening",
+        "album_listening_completed_v1",
         "home_statistics_v1",
         "home_statistics_v2",
         "listen_later_v1",
+        "listen_later_clear_v1",
         "external_listening_v1",
         "album_track_visibility",
         "preferred_album_editions",
         "track_discovery",
         "personal_selection_sort_v1",
         "catalogue_reference_batches_v1",
+        "catalogue_alphabet_v1",
         "album_disc_playback",
+        "artist_discography_categories_v1",
         "album_track_visibility_query",
         "album_dsp_profiles",
         "native_album_normalization",
@@ -180,6 +193,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
             capabilities.push("fetch_musicbrainz_first");
             capabilities.push("fetch_artist_summary_links");
             capabilities.push("fetch_track_lyrics");
+            capabilities.push("lyrics_versions");
             capabilities.push("targeted_music_credits");
         }
     }
@@ -500,7 +514,7 @@ pub(super) async fn entity(
     inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        entity_detail(catalog, &requested)
+        entity_detail(catalog, &requested, &state.lyrics_timing)
     })
     .await
 }
@@ -540,6 +554,7 @@ pub(super) fn local_credits(
 pub(super) fn entity_detail(
     catalog: &Catalog,
     requested: &EntityRef,
+    lyrics_timing: &aede_core::lyrics::TimingCache,
 ) -> Result<EntityDetail, ApiError> {
     let id = requested.resolve(catalog).ok_or_else(|| {
         error(
@@ -610,6 +625,8 @@ pub(super) fn entity_detail(
                     })
                 })
                 .collect::<Result<Vec<_>, ApiError>>()?;
+            let (lyrics_available, lyrics_synced) =
+                super::lyrics::presentation_state(catalog, track, &file, Some(lyrics_timing));
             EntityDetail::Track {
                 reference: requested.to_token(),
                 title: track.title.clone(),
@@ -627,12 +644,8 @@ pub(super) fn entity_detail(
                 image_member: track.image_member.clone(),
                 size: catalog.image_entry(track).map_or(file.size, |e| e.size),
                 analyses,
-                lyrics_available: track.sacd.is_none()
-                    && aede_core::lyrics::has_source(
-                        Path::new(&file.path),
-                        file.first_tag("lyrics"),
-                        file.lyrics_path.as_deref().map(Path::new),
-                    ),
+                lyrics_available,
+                lyrics_synced,
                 spectrum_available: track.sacd.is_none()
                     && track.image_member.is_none()
                     && aede_core::spectrum::picture_for(Path::new(&file.path)).is_file(),

@@ -55,7 +55,9 @@ async fn enclosing_watched_roots_never_expose_private_exports_through_shared_fil
     .unwrap();
     let bob_path =
         super::target_path(&state.data_dir, &accounts.find("bob").unwrap().id, &bob.id).unwrap();
-    let files = library_files::discover(&catalog.roots, &[]).unwrap().files;
+    let files = library_files::discover(&catalog.roots, &[])
+        .unwrap()
+        .into_files();
     let alice_file_id = files
         .iter()
         .find(|file| Path::new(&file.path) == alice_path)

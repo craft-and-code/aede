@@ -50,10 +50,17 @@ pub(super) async fn read(
             let folders = artist_folders(catalog, &sources, artist.id, &state.data_dir);
             let mut missing = Vec::new();
             let mut selected_missing = false;
+            let retained_logo = aede_core::label_logo::retained_origin(
+                &state.data_dir,
+                EntityKind::Artist,
+                &artist.key,
+            )
+            .is_some();
             for (family, name, kind) in FAMILIES {
-                if !folders
-                    .iter()
-                    .any(|folder| beside(folder.clone(), kind).is_some())
+                if !(matches!(family, Family::Logo) && retained_logo)
+                    && !folders
+                        .iter()
+                        .any(|folder| beside(folder.clone(), kind).is_some())
                 {
                     let index = family as usize;
                     missing.push(name);
@@ -72,6 +79,9 @@ pub(super) async fn read(
                         "reference": reference.to_token(),
                         "name": artist.name,
                         "missing": missing,
+                        "logo_searchable": cfg!(feature = "fetch") && missing.contains(&"logo")
+                            && aede_core::label_logo::Identity::artist(catalog, &sources, artist.id)
+                                .is_some_and(|identity| identity.mbid.is_some()),
                     }));
                 }
                 matched += 1;
@@ -123,6 +133,7 @@ pub(super) async fn read(
             "items": items,
             "offset": offset,
             "limit": limit,
+            "logo_import_supported": state.admin.is_some(),
         }))
     })
     .await

@@ -7,6 +7,92 @@ impl Drop for Music {
     }
 }
 
+#[test]
+fn sqlite_folder_metadata_and_contents_leave_the_catalogue_cold() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let music = Music(state.data_dir.with_extension("music"));
+    let excluded = music.0.join("Excluded");
+    std::fs::create_dir_all(&excluded).unwrap();
+    std::fs::write(music.0.join("booklet.txt"), b"booklet").unwrap();
+    std::fs::write(excluded.join("private.txt"), b"private").unwrap();
+    let legacy = store::catalog_path(&state.data_dir);
+    {
+        let mut catalog = state.catalog.blocking_write();
+        let catalog = catalog.as_mut().unwrap();
+        catalog.roots = vec![music.0.to_str().unwrap().into()];
+        catalog.excluded = vec![excluded.to_str().unwrap().into()];
+        store::save_catalog_only(catalog, &legacy).unwrap();
+    }
+    let mut publication = runtime::storage_stamp(&legacy);
+    *state.loaded_stamp.blocking_write() = publication;
+    store::sqlite::migrate(&state.data_dir).unwrap();
+    runtime.block_on(runtime::refresh_catalog(
+        &legacy,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    assert!(state.catalog.blocking_read().is_none());
+    let (address, server) = runtime.block_on(crate::test_support::start_server(state.clone()));
+    let alice = login(address, "alice");
+    let (status, roots, _) = http(address, "GET", "/api/me/v1/folders", Some(&alice), "");
+    assert_eq!(status, 200, "{roots}");
+    assert!(state.catalog.blocking_read().is_none());
+    let root = roots["roots"][0]["id"].as_str().unwrap();
+    let (status, page, _) = http(
+        address,
+        "GET",
+        &format!("/api/me/v1/folders?id={root}"),
+        Some(&alice),
+        "",
+    );
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["entries"].as_array().unwrap().len(), 1);
+    let file = page["entries"][0]["id"].as_str().unwrap();
+    let content = format!("/api/me/v1/folders/content?id={file}");
+    let (status, bytes, _) = http(address, "GET", &content, Some(&alice), "");
+    assert_eq!(status, 200, "{bytes}");
+    assert_eq!(bytes["bytes"], json!(b"booklet"));
+    assert!(state.catalog.blocking_read().is_none());
+    let revision = bytes["revision"].as_str().unwrap();
+    std::fs::write(music.0.join("booklet.txt"), b"revised booklet").unwrap();
+    let (status, changed, _) = http(
+        address,
+        "GET",
+        &format!("{content}&offset=1&revision={revision}"),
+        Some(&alice),
+        "",
+    );
+    assert_eq!(status, 409, "{changed}");
+    let (status, fresh, _) = http(address, "GET", &content, Some(&alice), "");
+    assert_eq!(status, 200, "{fresh}");
+    assert_ne!(fresh["revision"], revision);
+    assert_eq!(fresh["bytes"], json!(b"revised booklet"));
+    assert!(state.catalog.blocking_read().is_none());
+    let owner = fixture.accounts().find("alice").unwrap().id.clone();
+    let mut rules = aede_core::parental::ParentalStore::default();
+    rules
+        .set_policy(
+            &owner,
+            serde_json::from_value(crate::parental_test_support::policy(vec!["artist:ac/dc"]))
+                .unwrap(),
+            0,
+        )
+        .unwrap();
+    rules
+        .save(&aede_core::parental::path(&state.data_dir))
+        .unwrap();
+    for route in ["/api/me/v1/folders", &content] {
+        let (status, value, _) = http(address, "GET", route, Some(&alice), "");
+        assert_eq!(status, 403, "{value}");
+        assert_eq!(value["error"]["code"], "parental_artist_blocked");
+        assert!(state.catalog.blocking_read().is_none());
+    }
+    server.abort();
+}
+
 #[tokio::test]
 async fn queued_folder_play_waits_for_preparation_capacity_and_refuses_retired_owners() {
     for revoke in [false, true] {

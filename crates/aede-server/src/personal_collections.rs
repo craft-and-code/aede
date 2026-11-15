@@ -23,12 +23,61 @@ struct Definition {
     expression: Option<String>,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Favourite {
+    favourite: bool,
+}
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum Edit {
     Definition(Definition),
     Rename(Rename),
     Content(Content),
+    Favourite(Favourite),
 }
+
+fn set_favourite(
+    state: &ApiState,
+    owner: &PersonalOwner,
+    query: &NameQuery,
+    selected: bool,
+) -> Result<Json<CollectionView>, ApiError> {
+    let id = query
+        .id
+        .as_deref()
+        .ok_or_else(|| invalid_query("provide a collection id to change its favourite state"))?;
+    let _guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
+    owner.recheck(state)?;
+    let mut data = read_personal(&state.data_dir)?;
+    let row = data
+        .collections
+        .iter_mut()
+        .find(|row| row.owner == owner.id && row.id == id)
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                "collection_not_found",
+                "Collection is unavailable.",
+            )
+        })?;
+    let changed = row.favourite != selected;
+    if changed {
+        row.favourite = selected;
+        row.updated_at = row.updated_at.max(clock::now_seconds());
+    }
+    let view = owner.admit(state, Json(collection_view(row)?))?;
+    if changed {
+        user::save(&data, &user::user_path(&state.data_dir)).map_err(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "store_error",
+                "collection favourite could not be saved",
+            )
+        })?;
+    }
+    Ok(view)
+}
+
 pub(super) async fn rename(
     State(state): State<ApiState>,
     input: Result<Query<NameQuery>, QueryRejection>,
@@ -45,6 +94,9 @@ pub(super) async fn rename(
     }
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
+        if let Edit::Favourite(edit) = &edit {
+            return set_favourite(&state, &owner, &query, edit.favourite);
+        }
         locked_update(&data_dir, &state, &owner, |catalog, data| {
             if let Edit::Definition(edit) = &edit {
                 validate_collection_name(&edit.name)?;

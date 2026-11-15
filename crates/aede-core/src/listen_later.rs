@@ -1,7 +1,7 @@
 //! Owner-private listen-later snapshots and acknowledged, non-overlapping source coverage.
 use crate::{
     model::{Catalog, EntityKind, Id},
-    user::{EntityRef, UserData},
+    user::{AlbumSelection, EntityRef, UserData},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,6 +18,14 @@ pub struct Store {
     pub entries: Vec<Entry>,
     /// Full-source proofs retained after a pending item leaves the list.
     pub completed: Vec<Completion>,
+}
+impl Store {
+    /// Clear one owner's pending selections while preserving completed listening evidence.
+    pub fn clear_pending_for(&mut self, owner: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|entry| entry.owner != owner);
+        self.entries.len() != before
+    }
 }
 /// Cumulative source coverage can establish completion without inventing a full individual visit.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,7 +83,9 @@ pub struct TrackCoverage {
 }
 pub(crate) const MAX_ENTRIES: usize = 1024;
 pub(crate) const OWNER_ENTRIES: usize = 256;
+pub(crate) const MAX_ENTRY_TRACKS: usize = 4096;
 pub(crate) const MAX_TRACKS: usize = 16384;
+pub(crate) const MAX_COMPLETIONS: usize = 262_144;
 pub(crate) const MAX_SPANS: usize = 64;
 pub(crate) const MAX_US: u64 = 7 * 86400 * 1_000_000;
 pub(crate) fn invalid() -> &'static str {
@@ -112,16 +122,25 @@ fn track(catalog: &Catalog, id: Id) -> Option<TrackCoverage> {
         limited: false,
     })
 }
-fn members(catalog: &Catalog, target: &EntityRef) -> Result<Vec<TrackCoverage>, &'static str> {
+fn album_members(catalog: &Catalog, id: Id, selection: &AlbumSelection) -> Option<Vec<Id>> {
+    let mut members = catalog.release(id)?.track_ids.clone();
+    selection.retain_tracks(catalog, &mut members);
+    Some(members)
+}
+fn members(
+    catalog: &Catalog,
+    target: &EntityRef,
+    selection: &AlbumSelection,
+) -> Result<Vec<TrackCoverage>, &'static str> {
     let id = target
         .resolve(catalog)
         .ok_or("listen-later target unavailable")?;
     let ids = match target.kind {
         EntityKind::Track => vec![id],
-        EntityKind::Release => catalog.release(id).ok_or_else(invalid)?.track_ids.clone(),
+        EntityKind::Release => album_members(catalog, id, selection).ok_or_else(invalid)?,
         _ => return Err(invalid()),
     };
-    if ids.is_empty() || ids.len() > 4096 {
+    if ids.len() > MAX_ENTRY_TRACKS {
         return Err("listen-later selection exceeds track limit");
     }
     ids.into_iter()
@@ -162,15 +181,86 @@ pub fn set(
     selected: bool,
     stamp: u64,
 ) -> Result<(), &'static str> {
+    set_targets(
+        catalog,
+        data,
+        owner,
+        targets(catalog, target)?,
+        selected,
+        stamp,
+    )
+}
+
+/// Compact complete playable editions without widening a partial collection selection.
+pub fn collection_targets(
+    catalog: &Catalog,
+    tracks: &[Id],
+    selection: &AlbumSelection,
+) -> Option<Vec<EntityRef>> {
+    let mut matched = BTreeSet::new();
+    let mut albums = BTreeMap::<Id, Vec<EntityRef>>::new();
+    let mut targets = Vec::new();
+    for &id in tracks {
+        let track = catalog.track(id)?;
+        let reference = EntityRef::of(catalog, EntityKind::Track, id)?;
+        if !selection.includes(&reference, None) || !matched.insert(id) {
+            continue;
+        }
+        if matched.len() > MAX_TRACKS {
+            return None;
+        }
+        if let Some(album) = track.release_id {
+            albums.entry(album).or_default().push(reference);
+        } else {
+            targets.push(reference);
+        }
+    }
+    for (id, tracks) in albums {
+        let complete = (2..=MAX_ENTRY_TRACKS).contains(&tracks.len())
+            && album_members(catalog, id, selection).is_some_and(|members| {
+                members.len() == tracks.len() && members.iter().all(|id| matched.contains(id))
+            });
+        if complete {
+            targets.push(EntityRef::of(catalog, EntityKind::Release, id)?);
+        } else {
+            targets.extend(tracks);
+        }
+    }
+    (!targets.is_empty() && targets.len() <= OWNER_ENTRIES).then_some(targets)
+}
+
+/// Apply a bounded collection selection in a single private-store update.
+pub fn set_collection(
+    catalog: &Catalog,
+    data: &mut UserData,
+    owner: &str,
+    tracks: &[Id],
+    selected: bool,
+    stamp: u64,
+) -> Result<(), &'static str> {
+    let selection = AlbumSelection::new(data, owner);
+    let refs = collection_targets(catalog, tracks, &selection)
+        .ok_or("listen-later collection has no eligible tracks or exceeds the selection limit")?;
+    set_targets(catalog, data, owner, refs, selected, stamp)
+}
+
+fn set_targets(
+    catalog: &Catalog,
+    data: &mut UserData,
+    owner: &str,
+    refs: Vec<EntityRef>,
+    selected: bool,
+    stamp: u64,
+) -> Result<(), &'static str> {
     if owner.is_empty() || owner.len() > 256 || stamp == 0 {
         return Err(invalid());
     }
-    let refs = targets(catalog, target)?;
     let keys: BTreeSet<_> = refs.iter().map(EntityRef::to_token).collect();
     let mut next = data.listen_later.clone();
     if !selected {
         next.retain(|row| row.owner != owner || !keys.contains(&row.reference));
     } else {
+        let selection = AlbumSelection::new(data, owner);
         for target in refs {
             let token = target.to_token();
             if next
@@ -179,12 +269,16 @@ pub fn set(
             {
                 continue;
             }
+            let tracks = members(catalog, &target, &selection)?;
+            if tracks.is_empty() {
+                return Err("listen-later selection has no eligible tracks");
+            }
             next.push(Entry {
                 owner: owner.into(),
                 reference: token,
                 generation: stamp.to_string(),
                 added_at: stamp / 1_000_000_000,
-                tracks: members(catalog, &target)?,
+                tracks,
             });
         }
     }
@@ -212,9 +306,14 @@ pub fn observe(
     spans: &[[u64; 2]],
     end_us: Option<u64>,
 ) {
+    if !data.listen_later.iter().any(|row| row.owner == owner) {
+        return;
+    }
     let Some(current) = target.resolve(catalog).and_then(|id| track(catalog, id)) else {
         return;
     };
+    let selection = AlbumSelection::new(data, owner);
+    let included_in_album = selection.includes(target, None);
     let mut observed = false;
     let mut completed_now = false;
     let mut remaining =
@@ -224,6 +323,9 @@ pub fn observe(
         .iter_mut()
         .filter(|row| row.owner == owner)
     {
+        if !included_in_album && entry.reference.starts_with("release:") {
+            continue;
+        }
         if !entry
             .generation
             .parse::<u64>()
@@ -238,10 +340,10 @@ pub fn observe(
             .iter()
             .any(|saved| saved.reference == current.reference)
             && remaining > 0
-            && entry.tracks.len() < 4096
+            && entry.tracks.len() < MAX_ENTRY_TRACKS
             && reference(&entry.reference)
                 .ok()
-                .and_then(|target| members(catalog, &target).ok())
+                .and_then(|target| members(catalog, &target, &selection).ok())
                 .is_some_and(|tracks| tracks.iter().any(|row| row.reference == current.reference))
         {
             entry.tracks.push(current.clone());
@@ -290,7 +392,7 @@ pub fn observe(
             .find(|known| known.owner == proof.owner && known.reference == proof.reference)
         {
             *previous = proof;
-        } else {
+        } else if data.listen_later.completed.len() < MAX_COMPLETIONS {
             data.listen_later.completed.push(proof);
         }
     }
@@ -301,27 +403,33 @@ pub fn observe(
         let Ok(target) = reference(&entry.reference) else {
             return true;
         };
-        let Ok(current) = members(catalog, &target) else {
+        let Ok(current) = members(catalog, &target, &selection) else {
             return true;
         };
-        !current.iter().all(|track| {
-            entry.tracks.iter().any(|saved| {
-                saved.reference == track.reference
-                    && saved.revision == track.revision
-                    && complete(saved)
+        current.is_empty()
+            || !current.iter().all(|track| {
+                entry.tracks.iter().any(|saved| {
+                    saved.reference == track.reference
+                        && saved.revision == track.revision
+                        && complete(saved)
+                })
             })
-        })
     });
 }
 /// Read-only projection; no stale content, other owner's data or historical completion is credited.
 pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
     let mut items = Vec::new();
-    let mut selected = BTreeSet::new();
-    for entry in data
+    let mut selected_releases = BTreeSet::new();
+    let mut entries = data
         .listen_later
         .iter()
         .filter(|entry| entry.owner == owner)
-    {
+        .peekable();
+    if entries.peek().is_none() {
+        return json!({"version":1,"items":[],"artists":[]});
+    }
+    let selection = AlbumSelection::new(data, owner);
+    for entry in entries {
         let target = reference(&entry.reference).ok();
         let id = target.as_ref().and_then(|target| target.resolve(catalog));
         let title = target
@@ -332,9 +440,17 @@ pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
                 EntityKind::Release => catalog.release(id).map(|release| release.title.clone()),
                 _ => None,
             });
+        let release = target
+            .as_ref()
+            .filter(|target| target.kind == EntityKind::Track)
+            .and_then(|_| catalog.track(id?))
+            .and_then(|track| track.release_id)
+            .and_then(|album| EntityRef::of(catalog, EntityKind::Release, album));
         let current = target
             .as_ref()
-            .and_then(|target| members(catalog, target).ok());
+            .and_then(|target| members(catalog, target, &selection).ok());
+        let title = title.filter(|_| !current.as_ref().is_some_and(Vec::is_empty));
+        let current = current.filter(|tracks| !tracks.is_empty());
         let completed = current.as_ref().map_or(0, |tracks| {
             tracks
                 .iter()
@@ -347,8 +463,14 @@ pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
                 })
                 .count()
         });
-        selected.insert(entry.reference.clone());
-        items.push(json!({"reference":entry.reference,"title":title,"available":title.is_some(),"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":entry.tracks.iter().any(|track|track.limited)}));
+        if title.is_some() && target.is_some_and(|target| target.kind == EntityKind::Release) {
+            selected_releases.insert(entry.reference.as_str());
+        }
+        let mut item = json!({"reference":entry.reference,"title":title,"available":title.is_some(),"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":entry.tracks.iter().any(|track|track.limited)});
+        if let Some(release) = release {
+            item["release"] = json!(release.to_token());
+        }
+        items.push(item);
     }
     items.sort_by(|a, b| {
         b["added_at"]
@@ -356,6 +478,9 @@ pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
             .cmp(&a["added_at"].as_u64())
             .then_with(|| a["reference"].as_str().cmp(&b["reference"].as_str()))
     });
+    if selected_releases.is_empty() {
+        return json!({"version":1,"items":items,"artists":[]});
+    }
     let mut by_artist = BTreeMap::<Id, BTreeSet<Id>>::new();
     for release in &catalog.releases {
         if let Some(artist) = release.album_artist_id {
@@ -381,7 +506,7 @@ pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
         }
     }
     let artists:Vec<_>=by_artist.into_iter().filter_map(|(id,albums)|{
-      let count=albums.iter().filter(|id|EntityRef::of(catalog,EntityKind::Release,**id).is_some_and(|r|selected.contains(&r.to_token()))).count();
+      let count=albums.iter().filter(|id|EntityRef::of(catalog,EntityKind::Release,**id).is_some_and(|r|selected_releases.contains(r.to_token().as_str()))).count();
       (count>0).then(||EntityRef::of(catalog,EntityKind::Artist,id).map(|r|json!({"reference":r.to_token(),"selected":count==albums.len(),"partial":count<albums.len()}))).flatten()
     }).collect();
     json!({"version":1,"items":items,"artists":artists})
@@ -403,6 +528,9 @@ pub fn completion_times(
         .filter(|proof| proof.owner == owner)
         .map(|proof| (proof.reference.as_str(), proof))
         .collect();
+    if proofs.is_empty() {
+        return BTreeMap::new();
+    }
     catalog
         .tracks
         .iter()

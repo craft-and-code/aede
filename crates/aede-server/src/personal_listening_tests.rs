@@ -1,6 +1,73 @@
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
 use aede_core::{model::EntityKind, user::EntityRef};
+
+#[test]
+fn sqlite_completed_only_does_not_hydrate_the_catalogue_and_is_owner_private() {
+    use crate::{runtime, store};
+    use aede_core::{
+        store_lock::StoreLock,
+        user::{self, Play, UserData},
+    };
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let accounts = fixture.accounts();
+    let owner = &accounts.find("alice").unwrap().id;
+    let (album, data) = {
+        let shared = state.catalog.blocking_read();
+        let catalog = shared.as_ref().unwrap();
+        let album = EntityRef::of(catalog, EntityKind::Release, 0)
+            .unwrap()
+            .to_token();
+        let mut data = UserData::default();
+        for track in &catalog.tracks {
+            let track = EntityRef::of(catalog, EntityKind::Track, track.id).unwrap();
+            data.record_play(Play {
+                owner: owner.clone(),
+                track,
+                at: 100,
+                ms_played: 1000,
+                position_ms: Some(1000),
+                completed: true,
+            });
+        }
+        (album, data)
+    };
+    let legacy = store::catalog_path(&state.data_dir);
+    let mut publication = runtime::storage_stamp(&legacy);
+    *state.loaded_stamp.blocking_write() = publication;
+    {
+        let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+        user::save(&data, &user::user_path(&state.data_dir)).unwrap();
+        store::sqlite::migrate(&state.data_dir).unwrap();
+    }
+    runtime.block_on(runtime::refresh_catalog(
+        &legacy,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let path = "/api/me/v1/album-listening?completed_only=true";
+    let (status, page, _) = http(address, "GET", path, Some(&alice), "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1);
+    assert_eq!(
+        page["items"],
+        serde_json::json!([{ "reference": album, "completed": true }])
+    );
+    let (status, empty, _) = http(address, "GET", path, Some(&bob), "");
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(empty["total"], 0);
+    assert_eq!(empty["items"], serde_json::json!([]));
+    assert!(state.catalog.blocking_read().is_none());
+    server.abort();
+}
+
 #[test]
 fn completion_pages_are_owner_private_and_require_all_catalogued_tracks() {
     let runtime = test_runtime();

@@ -55,27 +55,28 @@ async fn list(
     let (offset, limit) = page_bounds(query.offset.as_deref(), query.limit.as_deref())?;
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_lock, catalog, data) = locked_personal(&state)?;
-        owner.recheck(&state)?;
-        let sources = crate::inspection::held_sources(&data_dir)?;
-        let all = rows(
-            &catalog,
-            &sources,
-            &data,
-            &owner.id,
-            query.include_set_aside.unwrap_or(false),
-        )?;
-        let total = all.len();
-        owner.admit(
-            &state,
-            Json(Page::new(
-                all.into_iter().skip(offset).take(limit).collect(),
-                total,
-                offset,
-                limit,
-                catalog.scanned_at,
-            )),
-        )
+        inspect_personal(&state, |catalog, data| {
+            owner.recheck(&state)?;
+            let sources = crate::inspection::held_sources(&data_dir)?;
+            let all = rows(
+                catalog,
+                &sources,
+                &data,
+                &owner.id,
+                query.include_set_aside.unwrap_or(false),
+            )?;
+            let total = all.len();
+            owner.admit(
+                &state,
+                Json(Page::new(
+                    all.into_iter().skip(offset).take(limit).collect(),
+                    total,
+                    offset,
+                    limit,
+                    catalog.scanned_at,
+                )),
+            )
+        })
     })?
     .await
     .map_err(|_| unavailable())?

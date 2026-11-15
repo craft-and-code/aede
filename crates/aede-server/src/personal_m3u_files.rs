@@ -50,18 +50,32 @@ pub(in crate::personal) struct Scope {
     pub(in crate::personal) roots: Vec<String>,
     pub(in crate::personal) excluded: Vec<String>,
     pub(in crate::personal) scanned_at: u64,
+    sqlite_revision: Option<i64>,
     canonical_paths: Vec<Option<PathBuf>>,
 }
 
 impl Scope {
     pub(in crate::personal) fn capture(state: &ApiState) -> Result<Self, ApiError> {
-        let mut scope = {
+        let indexed = runtime::sqlite_page(state, |reader| {
+            let (roots, excluded) = reader.folder_roots().map_err(runtime::sqlite_read_failed)?;
+            Ok(Self {
+                roots,
+                excluded,
+                scanned_at: reader.scanned_at,
+                sqlite_revision: Some(reader.revision),
+                canonical_paths: Vec::new(),
+            })
+        })?;
+        let mut scope = if let Some(scope) = indexed {
+            scope
+        } else {
             let catalog = state.catalog.blocking_read();
             let catalog = catalog.as_ref().ok_or_else(unavailable)?;
             Self {
                 roots: catalog.roots.clone(),
                 excluded: catalog.excluded.clone(),
                 scanned_at: catalog.scanned_at,
+                sqlite_revision: None,
                 canonical_paths: Vec::new(),
             }
         };
@@ -223,25 +237,29 @@ async fn list(
             None => (scope.roots.clone(), None),
         };
         let discovery = library_files::discover(&roots, &scope.excluded).map_err(failure)?;
-        let mut files = discovery.files;
-        files.retain(|file| {
-            target
-                .as_ref()
-                .is_none_or(|target| Path::new(&file.path) == target)
-                && q.as_ref()
-                    .is_none_or(|q| text::normalize(&file.path).contains(q))
-        });
+        let files: Vec<_> = discovery
+            .files()
+            .iter()
+            .filter(|file| {
+                target
+                    .as_ref()
+                    .is_none_or(|target| Path::new(&file.path) == target)
+                    && q.as_ref()
+                        .is_none_or(|q| text::normalize(&file.path).contains(q))
+            })
+            .collect();
         let total = files.len();
         let mut items: Vec<Summary> = files
             .into_iter()
             .skip(offset)
             .take(limit)
+            .cloned()
             .map(Summary::from)
             .collect();
         if include_artwork && !items.is_empty() {
             let ids = items.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
             // Unknown or refused inspection means no artwork proof, never a guessed album.
-            if let Ok(documents) = library_files::read_batch(&roots, &scope.excluded, &ids) {
+            if let Ok(documents) = discovery.read_page(&roots, &scope.excluded, &ids) {
                 let catalog = state.catalog.blocking_read();
                 let catalog = catalog.as_ref().ok_or_else(unavailable)?;
                 let index = aede_core::playlist::selection::Index::new(catalog);

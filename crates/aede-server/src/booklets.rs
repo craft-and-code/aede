@@ -19,16 +19,36 @@ struct Selection {
     revision: u64,
 }
 fn select(state: &ApiState, reference: &str) -> Result<Selection, ApiError> {
+    let requested = EntityRef::parse_token(reference)
+        .filter(|r| r.kind == EntityKind::Release && !r.key.trim().is_empty())
+        .ok_or_else(|| invalid_query("filter must be a release reference"))?;
+    let revision = state.parental.catalog_revision();
+    if let Some(selection) = runtime::sqlite_page(state, |reader| {
+        let (catalog, id) = reader
+            .release_tracks(&requested.key, None)
+            .map_err(runtime::sqlite_read_failed)?
+            .ok_or_else(|| {
+                error(
+                    StatusCode::NOT_FOUND,
+                    "entity_not_found",
+                    "no entity matches this reference in the current catalog",
+                )
+            })?;
+        from_release(&catalog, id, revision)
+    })? {
+        return Ok(selection);
+    }
     let held = state.catalog.blocking_read();
     let catalog = held.as_ref().ok_or_else(unavailable)?;
     let id = crate::catalog::filter_reference(catalog, reference, EntityKind::Release)?;
+    from_release(catalog, id, revision)
+}
+
+fn from_release(catalog: &Catalog, id: Id, revision: u64) -> Result<Selection, ApiError> {
     let release = catalog.release(id).ok_or_else(unavailable)?;
     let source = booklets::AlbumSource::new(catalog, release)
         .map_err(|_| invalid_query("album has too many source folders"))?;
-    Ok(Selection {
-        source,
-        revision: state.parental.catalog_revision(),
-    })
+    Ok(Selection { source, revision })
 }
 fn failure(error: Error) -> ApiError {
     let (status, code) = match error {

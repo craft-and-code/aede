@@ -34,6 +34,8 @@ pub(super) struct ApiState {
     pub(super) artwork_revision: Arc<AtomicU64>,
     pub(super) sqlite_scan: Arc<RwLock<Option<u64>>>,
     pub(super) parental: Arc<crate::parental::ViewState>,
+    pub(super) statistics: Arc<crate::inspection::StatisticsCache>,
+    pub(super) lyrics_timing: Arc<aede_core::lyrics::TimingCache>,
     pub(super) parental_scope: Option<crate::parental::Scope>,
     pub(super) parental_pcm: Option<Arc<crate::parental::pcm::Session>>,
     pub(super) loaded_stamp: Arc<RwLock<Option<runtime::StoreStamp>>>,

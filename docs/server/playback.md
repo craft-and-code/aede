@@ -10,6 +10,8 @@ Native PCM playback and original-audio transfers share four audio slots. Artwork
 
 Native unprocessed playback can prepare its original device clock through `GET /api/v1/track?ref=...` with exactly one `X-Aede-Playback-Preparation: 1` header. This read joins the same two-second FIFO playback-preparation admission; ordinary detail reads retain their existing admission. The hint requires an exact track reference and preserves the JSON response. A name selector, another entity kind, another value or duplicate headers are refused. Older engines may ignore this scheduling hint without changing the metadata shape.
 
+The authenticated selection before Play reads the catalogue and account snapshot under a shared lock, without first loading a second copy into the server. Album DSP profile preparation also uses a shared read lock. With an unloaded SQLite catalogue, ordinary starts and resumes resolve selected track sources and album identities through the index, retaining only the analyses for those files. A resident catalogue can reuse its loaded analyses. Complete-album preparation and supervised-account playback still resolve their full album membership and policies before admitting audio.
+
 ## Start and format
 
 Send one text JSON object within ten seconds of the upgrade:
@@ -189,6 +191,8 @@ The single-track request records at most one `Play`; a queue records at most one
 Queue records are held in bounded memory and saved as a batch when playback ends or disconnects, outside decoding and network production. They are not durably saved at every boundary; a process crash before publication can lose those pending listens. Each source is revalidated separately under the shared store lock: an invalidated occurrence cannot be saved, while earlier valid occurrences can still be saved with a reported history failure. Revocation or loss of account permissions prevents late batch publication. A final confirmation lost in transit does not establish which writes failed.
 
 A normal early close, timeout or processing failure can record acknowledged partial audio as one incomplete listen, provided the source and session still permit publication. Revocation or changed/unavailable source identity prevents a late write. Acknowledgements are client declarations, not proof that a human heard the sound. Do not also POST this same listen to the explicit history route: that route records independent events and cannot deduplicate a separately submitted client report. Losing the final confirmation does not prove the write failed; do not blindly replay a history submission.
+
+With a SQLite catalogue, publication reads the current on-disk snapshot through indexed references while holding the data-directory writer lock. It decodes the acknowledged sources and the owner's evidence needed for Listen later and trophies, including complete pending editions and the relevant discography membership. The writer records relocation evidence for ordinary files and resolves any unambiguous old path that would conflict with a new listen, including after a user-only restore. Global reassociation remains catalogue maintenance. Legacy JSON libraries keep their existing reconciliation path. The authentication checks and history messages are the same on both stores.
 
 ## Bounds and errors
 

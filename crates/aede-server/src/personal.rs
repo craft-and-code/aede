@@ -45,6 +45,8 @@ mod preferences;
 mod preferred_editions;
 #[path = "personal_query_editor.rs"]
 mod query_editor;
+#[path = "personal_radio_note.rs"]
+mod radio_note;
 #[path = "personal_reattachments.rs"]
 mod reattachments;
 #[path = "personal_relation_annotations.rs"]
@@ -126,6 +128,7 @@ pub(super) fn account_routes() -> Router<ApiState> {
         .merge(listen_later::routes())
         .merge(external_listening::routes())
         .merge(preferences::routes())
+        .merge(radio_note::routes())
         .merge(preferred_editions::routes())
         .route(
             "/api/me/v1/presentation/track-discovery",
@@ -137,6 +140,7 @@ pub(super) fn account_routes() -> Router<ApiState> {
         .merge(missing::routes())
 }
 
+#[derive(Clone)]
 struct PersonalOwner {
     id: String,
     principal: Option<auth::Principal>,
@@ -229,7 +233,7 @@ struct RefQuery {
     reference: String,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NameQuery {
     #[serde(default)]
@@ -510,9 +514,9 @@ fn canonical_target(catalog: &Catalog, reference: &EntityRef) -> Result<EntityRe
     EntityRef::of(catalog, reference.kind, id).ok_or_else(unavailable)
 }
 
-fn load_personal(data_dir: &Path, catalog: &Catalog) -> Result<UserData, ApiError> {
+fn read_personal(data_dir: &Path) -> Result<UserData, ApiError> {
     let path = user::user_path(data_dir);
-    let mut data = user::load(&path)
+    Ok(user::load(&path)
         .map_err(|failure| {
             eprintln!("API user data read failed: {failure}");
             error(
@@ -521,38 +525,33 @@ fn load_personal(data_dir: &Path, catalog: &Catalog) -> Result<UserData, ApiErro
                 "personal data could not be read",
             )
         })?
-        .unwrap_or_default();
+        .unwrap_or_default())
+}
+
+fn load_personal(data_dir: &Path, catalog: &Catalog) -> Result<UserData, ApiError> {
+    let mut data = read_personal(data_dir)?;
     user::reconcile(&mut data, catalog);
     Ok(data)
 }
 
-// Catalog and user data must describe the same completed writer operation.
-// A cached catalog can predate user.json and reconcile a new track's note onto
-// a different track. Keep the lock through validation and any resulting save.
-fn locked_personal_full(data_dir: &Path) -> Result<(StoreLock, Catalog, UserData), ApiError> {
-    let guard = StoreLock::try_acquire(data_dir).map_err(|failure| {
-        if failure.kind() == std::io::ErrorKind::WouldBlock {
-            error(
-                StatusCode::CONFLICT,
-                "store_busy",
-                "Aède data is busy; retry after the current write",
-            )
-        } else {
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "store_error",
-                "Aède data could not be locked for the update",
-            )
-        }
-    })?;
-    load_locked_personal(data_dir, guard)
+fn personal_lock_failure(failure: std::io::Error) -> ApiError {
+    if failure.kind() == std::io::ErrorKind::WouldBlock {
+        error(
+            StatusCode::CONFLICT,
+            "store_busy",
+            "Aède data is busy; retry after the current write",
+        )
+    } else {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "store_error",
+            "Aède data could not be locked",
+        )
+    }
 }
 
-fn load_locked_personal(
-    data_dir: &Path,
-    guard: StoreLock,
-) -> Result<(StoreLock, Catalog, UserData), ApiError> {
-    let catalog = store::load(&store::catalog_path(data_dir))
+fn read_personal_catalog(data_dir: &Path) -> Result<Catalog, ApiError> {
+    store::load(&store::catalog_path(data_dir))
         .map_err(|failure| {
             eprintln!("API personal catalog read failed: {failure}");
             error(
@@ -561,7 +560,72 @@ fn load_locked_personal(
                 "the current catalog could not be read",
             )
         })?
-        .ok_or_else(unavailable)?;
+        .ok_or_else(unavailable)
+}
+
+/// Share the read lock while capturing a coherent store snapshot. The projection is
+/// read-only and need not hold the file lock once both versions have been captured.
+fn inspect_personal<T>(
+    state: &ApiState,
+    work: impl FnOnce(&Catalog, UserData) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    let directory = &state.data_dir;
+    let lock = StoreLock::try_read(directory).map_err(personal_lock_failure)?;
+    let path = store::catalog_path(directory);
+    let current = runtime::storage_stamp(&path);
+    // Check the stamp while holding the published catalogue. A reload must
+    // take this lock to replace the graph and invalidates its parental views.
+    let shared = state
+        .parental_scope
+        .as_ref()
+        .map_or(&state.catalog, |scope| &scope.shared_catalog)
+        .blocking_read();
+    if let Some(catalog) = shared.as_ref()
+        && current.is_some()
+        && current == *state.loaded_stamp.blocking_read()
+    {
+        let mut data = read_personal(directory)?;
+        drop(lock);
+        user::reconcile(&mut data, catalog);
+        let visible = crate::parental::visible(state, catalog)?;
+        return match visible {
+            Some(visible) => {
+                let visible = visible.blocking_read();
+                work(visible.as_ref().ok_or_else(unavailable)?, data)
+            }
+            None => work(catalog, data),
+        };
+    }
+    drop(shared);
+    if current.is_some_and(|stamp| stamp.sqlite) {
+        return Err(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "catalog_reloading",
+            "the SQLite catalog changed; retry after Aède refreshes it",
+        ));
+    }
+    // The disk can precede the next publication. Read both stores under the
+    // same lock instead of reconciling data against an older graph.
+    let catalog = read_personal_catalog(directory)?;
+    let mut data = read_personal(directory)?;
+    drop(lock);
+    user::reconcile(&mut data, &catalog);
+    work(&crate::parental::view_owned(state, catalog)?, data)
+}
+
+// Catalog and user data must describe the same completed writer operation.
+// A cached catalog can predate user.json and reconcile a new track's note onto
+// a different track. Keep the lock through validation and any resulting save.
+fn locked_personal_full(data_dir: &Path) -> Result<(StoreLock, Catalog, UserData), ApiError> {
+    let guard = StoreLock::try_acquire(data_dir).map_err(personal_lock_failure)?;
+    load_locked_personal(data_dir, guard)
+}
+
+fn load_locked_personal(
+    data_dir: &Path,
+    guard: StoreLock,
+) -> Result<(StoreLock, Catalog, UserData), ApiError> {
+    let catalog = read_personal_catalog(data_dir)?;
     let data = load_personal(data_dir, &catalog)?;
     Ok((guard, catalog, data))
 }
@@ -575,7 +639,7 @@ pub(super) fn locked_personal(
 }
 
 fn locked_playback_personal(state: &ApiState) -> Result<(StoreLock, Catalog, UserData), ApiError> {
-    let guard = playback_api::lock_for_playback(&state.data_dir, Duration::from_secs(2)).map_err(
+    let guard = playback_api::playback_read_lock(&state.data_dir, Duration::from_secs(2)).map_err(
         |failure| {
             if failure.kind() == std::io::ErrorKind::WouldBlock {
                 personal_busy()
@@ -624,7 +688,7 @@ fn locked_update<T>(
     Ok(result)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Hash, Serialize)]
 struct AnnotationView {
     reference: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -818,39 +882,67 @@ fn play_view_with_count(play: &Play, count: Option<&user::PlayCount>) -> PlayVie
 struct HistoryResponse {
     #[serde(flatten)]
     page: Page<PlayView>,
+    tracks: Vec<HistoryTrack>,
+}
+
+#[derive(Serialize)]
+struct HistoryTrack {
+    track: String,
+    title: String,
+    release: Option<String>,
+}
+
+fn history_tracks(catalog: &Catalog, mut targets: BTreeSet<&EntityRef>) -> Vec<HistoryTrack> {
+    let mut items = Vec::with_capacity(targets.len());
+    for track in &catalog.tracks {
+        if targets.is_empty() {
+            break;
+        }
+        let Some(reference) = EntityRef::of(catalog, EntityKind::Track, track.id) else {
+            continue;
+        };
+        if targets.remove(&reference) {
+            items.push(HistoryTrack {
+                track: reference.to_token(),
+                title: track.title.clone(),
+                release: track
+                    .release_id
+                    .and_then(|id| crate::catalog::reference(catalog, EntityKind::Release, id)),
+            });
+        }
+    }
+    items
 }
 
 fn history_page(
     data: &UserData,
-    catalog: &Catalog,
+    scanned_at: u64,
     owner: &str,
     offset: usize,
     limit: usize,
-) -> HistoryResponse {
+    project: impl FnOnce(BTreeSet<&EntityRef>) -> Result<Vec<HistoryTrack>, ApiError>,
+) -> Result<HistoryResponse, ApiError> {
     let plays = data.plays.iter().filter(|play| play.owner == owner);
     let total = plays.clone().count();
+    let plays: Vec<_> = plays.rev().skip(offset).take(limit).collect();
+    let targets: BTreeSet<_> = plays.iter().map(|play| &play.track).collect();
     let mut counts = BTreeMap::new();
-    for count in data.counts.iter().filter(|count| count.owner == owner) {
+    for count in data
+        .counts
+        .iter()
+        .filter(|count| count.owner == owner && targets.contains(&count.track))
+    {
         // Keep the core's first-row behavior for legacy duplicates.
         counts.entry(&count.track).or_insert(count);
     }
     let items = plays
-        .rev()
-        .skip(offset)
-        .take(limit)
+        .into_iter()
         .map(|play| play_view_with_count(play, counts.get(&play.track).copied()))
         .collect();
-    HistoryResponse {
-        page: Page {
-            total,
-            items,
-            offset,
-            limit,
-            scanned_at: catalog.scanned_at,
-            catalog_revision: None,
-            catalogue_on_demand: None,
-        },
-    }
+    Ok(HistoryResponse {
+        page: Page::new(items, total, offset, limit, scanned_at),
+        tracks: project(targets)?,
+    })
 }
 
 fn page(query: PageQuery) -> Result<(usize, usize), ApiError> {
@@ -865,17 +957,73 @@ async fn history(
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
     let (offset, limit) = page(parsed_query(input)?)?;
-    spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, mut data) = locked_personal(&state)?;
-        owner.recheck(&state)?;
-        if crate::parental::supervised(&state) {
-            data.plays
-                .retain(|play| play.track.resolve(&catalog).is_some());
+    if !crate::parental::supervised(&state) {
+        let indexed_state = state.clone();
+        let id = owner.id.clone();
+        let indexed = spawn_personal(state.inspection_slots.clone(), move || {
+            let lock =
+                StoreLock::try_read(&indexed_state.data_dir).map_err(personal_lock_failure)?;
+            runtime::sqlite_page(&indexed_state, |reader| {
+                let data = read_personal(&indexed_state.data_dir)?;
+                drop(lock);
+                let identities: BTreeSet<_> = data
+                    .track_identities
+                    .iter()
+                    .map(|row| row.path.as_str())
+                    .collect();
+                let evidenced_paths: BTreeSet<_> = data
+                    .plays
+                    .iter()
+                    .filter(|play| play.owner == id && identities.contains(play.track.key.as_str()))
+                    .map(|play| play.track.key.as_str())
+                    .collect();
+                // A visit with durable relocation evidence may need global
+                // ambiguity checks. Ordinary pages need no catalogue graph.
+                for path in evidenced_paths {
+                    if !reader
+                        .has_ordinary_track(path)
+                        .map_err(runtime::sqlite_read_failed)?
+                    {
+                        return Ok(None);
+                    }
+                }
+                history_page(&data, reader.scanned_at, &id, offset, limit, |targets| {
+                    let references: Vec<_> = targets.iter().map(|&target| target.clone()).collect();
+                    let catalog = reader
+                        .track_sources(&references)
+                        .map_err(runtime::sqlite_read_failed)?;
+                    Ok(history_tracks(&catalog, targets))
+                })
+                .map(Some)
+            })
+            .map(Option::flatten)
+        })?
+        .await
+        .map_err(|_| unavailable())??;
+        if let Some(page) = indexed {
+            // Routing revalidates the captured authenticated account and policy.
+            return Ok(Json(page));
         }
-        owner.admit(
-            &state,
-            Json(history_page(&data, &catalog, &owner.id, offset, limit)),
-        )
+    }
+    runtime::ensure_graph(&state).await?;
+    spawn_personal(state.inspection_slots.clone(), move || {
+        inspect_personal(&state, |catalog, mut data| {
+            if crate::parental::supervised(&state) {
+                data.plays
+                    .retain(|play| play.owner == owner.id && play.track.resolve(catalog).is_some());
+            }
+            owner.admit(
+                &state,
+                Json(history_page(
+                    &data,
+                    catalog.scanned_at,
+                    &owner.id,
+                    offset,
+                    limit,
+                    |targets| Ok(history_tracks(catalog, targets)),
+                )?),
+            )
+        })
     })?
     .await
     .map_err(|_| {
@@ -974,6 +1122,9 @@ struct CollectionView {
     can_restore_rule: bool,
     id: String,
     name: String,
+    favourite: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    listen_later: Option<bool>,
     expression: String,
     created_at: u64,
     updated_at: u64,
@@ -1002,6 +1153,8 @@ fn collection_view(collection: &user::Collection) -> Result<CollectionView, ApiE
         can_restore_rule: manual.as_ref().is_some_and(|m| m.rule.is_some()),
         id: collection.id.clone(),
         name: collection.name.clone(),
+        favourite: collection.favourite,
+        listen_later: None,
         // Clients never parse the private definition or accidentally replay the retained rule.
         expression: if manual.is_some() {
             String::new()
@@ -1024,8 +1177,8 @@ async fn collection(
     let query = parsed_query(input)?;
     query.validate()?;
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, _catalog, data) = locked_personal(&state)?;
-        owner.recheck(&state)?;
+        let _guard = StoreLock::try_read(&state.data_dir).map_err(personal_lock_failure)?;
+        let data = read_personal(&state.data_dir)?;
         let prepared = query
             .find(&data, &owner.id)
             .map(collection_view)
@@ -1177,109 +1330,245 @@ async fn collection_albums(
     empty_body(&body(request).await?)?;
     let query = parsed_query(input)?;
     query.validate()?;
-    let data_dir = state.data_dir.clone();
-    spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
-        owner.recheck(&state)?;
-        let saved = query.find(&data, &owner.id).ok_or_else(|| {
-            error(
-                StatusCode::NOT_FOUND,
-                "collection_not_found",
-                "collection is unavailable",
-            )
-        })?;
+    let (for_read, for_owner, selector) = (state.clone(), owner.clone(), query.clone());
+    if let Some(reply) = spawn_personal(state.inspection_slots.clone(), move || {
+        let lock = StoreLock::try_read(&for_read.data_dir).map_err(personal_lock_failure)?;
+        let data = read_personal(&for_read.data_dir)?;
+        let saved = selector
+            .find(&data, &for_owner.id)
+            .ok_or_else(collection_unavailable)?;
+        if !saved.expression.starts_with(aede_core::collections::PREFIX) {
+            return Ok(None);
+        }
         let parsed = aede_core::query::parse(&saved.expression)
             .map_err(|failure| invalid_query(failure.to_string()))?;
-        let sources = inspection::held_sources(&data_dir)?;
-        let context =
-            aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
-        let releases: BTreeSet<_> = aede_core::query::run(&parsed, &context)
-            .into_iter()
-            .filter_map(|id| catalog.track(id).and_then(|t| t.release_id))
-            .collect();
-        let items = releases
-            .into_iter()
-            .map(|id| {
-                EntityRef::of(&catalog, EntityKind::Release, id)
-                    .map(|r| r.to_token())
-                    .ok_or_else(unavailable)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        owner.admit(
-            &state,
-            Json(serde_json::json!({"items":items,"scanned_at":catalog.scanned_at})),
-        )
+        let aede_core::query::Query::Manual(tracks) = &parsed else {
+            return Err(invalid_query("invalid manual collection"));
+        };
+        runtime::sqlite_page(&for_read, |reader| {
+            drop(lock);
+            let catalog = reader
+                .collection_member_evidence(tracks.iter())
+                .map_err(runtime::sqlite_read_failed)?;
+            let context = aede_core::query::Context::new(&catalog, &data, &for_owner.id);
+            for_owner.admit(&for_read, collection_album_projection(&context, &parsed)?)
+        })
+    })?
+    .await
+    .map_err(|_| unavailable())??
+    {
+        return Ok(reply);
+    }
+    runtime::ensure_graph(&state).await?;
+    let data_dir = state.data_dir.clone();
+    spawn_personal(state.inspection_slots.clone(), move || {
+        inspect_personal(&state, |catalog, data| {
+            owner.recheck(&state)?;
+            let saved = query
+                .find(&data, &owner.id)
+                .ok_or_else(collection_unavailable)?;
+            let parsed = aede_core::query::parse(&saved.expression)
+                .map_err(|failure| invalid_query(failure.to_string()))?;
+            let sources = inspection::held_sources(&data_dir)?;
+            let context =
+                aede_core::query::Context::new(catalog, &data, &owner.id).with_sources(&sources);
+            owner.admit(&state, collection_album_projection(&context, &parsed)?)
+        })
     })?
     .await
     .map_err(|_| unavailable())?
 }
 
+fn collection_unavailable() -> ApiError {
+    error(
+        StatusCode::NOT_FOUND,
+        "collection_not_found",
+        "collection is unavailable",
+    )
+}
+
+fn collection_album_projection(
+    context: &aede_core::query::Context<'_>,
+    query: &aede_core::query::Query,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let catalog = context.catalog;
+    let releases: BTreeSet<_> = aede_core::query::run(query, context)
+        .into_iter()
+        .filter_map(|id| catalog.track(id).and_then(|track| track.release_id))
+        .collect();
+    let items = releases
+        .into_iter()
+        .map(|id| {
+            EntityRef::of(catalog, EntityKind::Release, id)
+                .map(|r| r.to_token())
+                .ok_or_else(unavailable)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(
+        serde_json::json!({"items":items,"scanned_at":catalog.scanned_at}),
+    ))
+}
+
 #[derive(Serialize)]
 struct CollectionsResponse {
     #[serde(flatten)]
-    page: Page<CollectionView>,
+    page: Page<serde_json::Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectionListQuery {
+    offset: Option<String>,
+    limit: Option<String>,
+    #[serde(default)]
+    directory: bool,
+    #[serde(default)]
+    favourites: bool,
+}
+
+fn ordered_collections<'a>(
+    data: &'a UserData,
+    owner: &str,
+    favourites: bool,
+) -> Vec<&'a user::Collection> {
+    let mut rows: Vec<_> = data
+        .collections
+        .iter()
+        .filter(|row| row.owner == owner && (!favourites || row.favourite))
+        .collect();
+    rows.sort_by_cached_key(|row| (text::normalize(&row.name), row.name.as_str()));
+    rows
+}
+
+fn collection_directory(
+    data: &UserData,
+    owner: &str,
+    offset: usize,
+    limit: usize,
+    scanned_at: u64,
+    favourites: bool,
+) -> Json<CollectionsResponse> {
+    let rows = ordered_collections(data, owner, favourites);
+    let total = rows.len();
+    let items = rows
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|row| serde_json::json!({"id": row.id, "name": row.name}))
+        .collect();
+    Json(CollectionsResponse {
+        page: Page::new(items, total, offset, limit, scanned_at),
+    })
 }
 
 async fn collections(
     State(state): State<ApiState>,
-    input: Result<Query<PageQuery>, QueryRejection>,
+    input: Result<Query<CollectionListQuery>, QueryRejection>,
     request: Request,
 ) -> Result<Json<CollectionsResponse>, ApiError> {
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
-    let (offset, limit) = page(parsed_query(input)?)?;
+    let CollectionListQuery {
+        offset,
+        limit,
+        directory,
+        favourites,
+    } = parsed_query(input)?;
+    let (offset, limit) = page(PageQuery { offset, limit })?;
+    if directory || favourites {
+        let (for_read, for_owner) = (state.clone(), owner.clone());
+        if let Some(reply) = spawn_personal(state.inspection_slots.clone(), move || {
+            let guard = StoreLock::try_read(&for_read.data_dir).map_err(personal_lock_failure)?;
+            let data = read_personal(&for_read.data_dir)?;
+            if !directory
+                && data
+                    .collections
+                    .iter()
+                    .any(|row| row.owner == for_owner.id && row.favourite)
+            {
+                return Ok(None);
+            }
+            runtime::sqlite_page(&for_read, |reader| {
+                drop(guard);
+                for_owner.admit(
+                    &for_read,
+                    collection_directory(
+                        &data,
+                        &for_owner.id,
+                        offset,
+                        limit,
+                        reader.scanned_at,
+                        favourites,
+                    ),
+                )
+            })
+        })?
+        .await
+        .map_err(|_| unavailable())??
+        {
+            return Ok(reply);
+        }
+    }
+    runtime::ensure_graph(&state).await?;
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
-        owner.recheck(&state)?;
-        let mut items: Vec<_> = data
-            .collections
-            .iter()
-            .filter(|collection| collection.owner == owner.id)
-            .map(collection_view)
-            .collect::<Result<_, _>>()?;
-        items.sort_by(|left, right| {
-            text::normalize(&left.name)
-                .cmp(&text::normalize(&right.name))
-                .then_with(|| left.name.cmp(&right.name))
-        });
-        let total = items.len();
-        let sources = inspection::held_sources(&data_dir)?;
-        let context =
-            aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
-        let items = items
-            .into_iter()
-            .skip(offset)
-            .take(limit)
-            .map(|mut row| {
-                let definition = data
-                    .collection_by_id(&owner.id, &row.id)
-                    .ok_or_else(unavailable)?;
-                if let Some(summary) =
-                    collection_duration::summary(&context, &definition.expression)
-                {
-                    row.duration_ms = summary.duration_ms;
-                    row.release_refs = Some(summary.release_refs);
-                    row.album_count = Some(summary.album_count);
-                    row.track_count = Some(summary.track_count);
-                }
-                Ok(row)
-            })
-            .collect::<Result<_, ApiError>>()?;
-        owner.admit(
-            &state,
-            Json(CollectionsResponse {
-                page: Page {
-                    total,
-                    items,
-                    offset,
-                    limit,
-                    scanned_at: catalog.scanned_at,
-                    catalog_revision: None,
-                    catalogue_on_demand: None,
-                },
-            }),
-        )
+        inspect_personal(&state, |catalog, data| {
+            owner.recheck(&state)?;
+            if directory {
+                return owner.admit(
+                    &state,
+                    collection_directory(
+                        &data,
+                        &owner.id,
+                        offset,
+                        limit,
+                        catalog.scanned_at,
+                        favourites,
+                    ),
+                );
+            }
+            let rows = ordered_collections(&data, &owner.id, favourites);
+            let total = rows.len();
+            let sources = inspection::held_sources(&data_dir)?;
+            let context =
+                aede_core::query::Context::new(catalog, &data, &owner.id).with_sources(&sources);
+            let listen_later_selection = user::AlbumSelection::new(&data, &owner.id);
+            let queued: BTreeSet<_> = data
+                .listen_later
+                .iter()
+                .filter(|item| item.owner == owner.id)
+                .map(|item| item.reference.as_str())
+                .collect();
+            let items = rows
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(|definition| {
+                    let mut row = collection_view(definition)?;
+                    if let Some(summary) = collection_duration::summary(
+                        &context,
+                        &definition.expression,
+                        &listen_later_selection,
+                    ) {
+                        row.duration_ms = summary.duration_ms;
+                        row.release_refs = Some(summary.release_refs);
+                        row.album_count = Some(summary.album_count);
+                        row.track_count = Some(summary.track_count);
+                        row.listen_later = summary.listen_later.map(|refs| {
+                            refs.iter()
+                                .all(|reference| queued.contains(reference.as_str()))
+                        });
+                    }
+                    serde_json::to_value(row).map_err(|_| unavailable())
+                })
+                .collect::<Result<_, ApiError>>()?;
+            owner.admit(
+                &state,
+                Json(CollectionsResponse {
+                    page: Page::new(items, total, offset, limit, catalog.scanned_at),
+                }),
+            )
+        })
     })?
     .await
     .map_err(|_| {
@@ -1313,29 +1602,98 @@ fn own_annotations(data: &UserData, catalog: &Catalog, owner: &str) -> Vec<Annot
     rows.sort_by(|left, right| left.reference.cmp(&right.reference));
     rows
 }
+#[derive(Serialize)]
+struct AnnotationPage {
+    #[serde(flatten)]
+    page: Page<AnnotationView>,
+    annotation_revision: String,
+}
+
 async fn annotations(
     State(state): State<ApiState>,
     input: Result<Query<PageQuery>, QueryRejection>,
     request: Request,
-) -> Result<Json<Page<AnnotationView>>, ApiError> {
+) -> Result<Json<AnnotationPage>, ApiError> {
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
     let (offset, limit) = page(parsed_query(input)?)?;
+    if let Some(result) = indexed_annotations(&state, &owner, false, move |catalog, data, owner| {
+        Ok(annotation_page(&data, catalog, owner, offset, limit))
+    })
+    .await?
+    {
+        return Ok(Json(result));
+    }
+    runtime::ensure_graph(&state).await?;
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
-        owner.recheck(&state)?;
-        let rows = own_annotations(&data, &catalog, &owner.id);
-        let total = rows.len();
-        owner.admit(
-            &state,
-            Json(Page::new(
-                rows.into_iter().skip(offset).take(limit).collect(),
-                total,
-                offset,
-                limit,
-                catalog.scanned_at,
-            )),
-        )
+        inspect_personal(&state, |catalog, data| {
+            owner.recheck(&state)?;
+            owner.admit(
+                &state,
+                Json(annotation_page(&data, catalog, &owner.id, offset, limit)),
+            )
+        })
+    })?
+    .await
+    .map_err(|_| unavailable())?
+}
+
+fn annotation_page(
+    data: &UserData,
+    catalog: &Catalog,
+    owner: &str,
+    offset: usize,
+    limit: usize,
+) -> AnnotationPage {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let rows = own_annotations(data, catalog, owner);
+    let mut revision = DefaultHasher::new();
+    // A same-size edit or reattachment can change the selection within one scan.
+    owner.hash(&mut revision);
+    rows.hash(&mut revision);
+    let total = rows.len();
+    AnnotationPage {
+        page: Page::new(
+            rows.into_iter().skip(offset).take(limit).collect(),
+            total,
+            offset,
+            limit,
+            catalog.scanned_at,
+        ),
+        annotation_revision: format!("{:016x}", revision.finish()),
+    }
+}
+
+async fn indexed_annotations<T: Send + 'static>(
+    state: &ApiState,
+    owner: &PersonalOwner,
+    tracks_only: bool,
+    work: impl FnOnce(&Catalog, UserData, &str) -> Result<T, ApiError> + Send + 'static,
+) -> Result<Option<T>, ApiError> {
+    if state.sqlite_scan.read().await.is_none() || crate::parental::supervised(state) {
+        return Ok(None);
+    }
+    let state = state.clone();
+    let owner = owner.clone();
+    spawn_personal(state.inspection_slots.clone(), move || {
+        let lock = StoreLock::try_read(&state.data_dir).map_err(personal_lock_failure)?;
+        let data = read_personal(&state.data_dir)?;
+        let catalog = runtime::sqlite_page(&state, |reader| {
+            drop(lock);
+            reader
+                .annotation_evidence(
+                    &data,
+                    &owner.id,
+                    tracks_only.then_some(state.data_dir.as_path()),
+                )
+                .map_err(runtime::sqlite_read_failed)
+        })?
+        .flatten();
+        let answer = catalog
+            .as_ref()
+            .map(|catalog| work(catalog, data, &owner.id))
+            .transpose()?;
+        owner.admit(&state, answer)
     })?
     .await
     .map_err(|_| unavailable())?

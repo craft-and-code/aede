@@ -23,7 +23,7 @@ impl Reason {
     }
 }
 struct Selected<'a> {
-    reference: &'a aede_core::user::EntityRef,
+    evidence: &'a Evidence,
     reason: Reason,
     priority: u8,
     distance: f32,
@@ -40,7 +40,8 @@ fn personal<'a>(
     catalog: &Catalog,
     rows: &'a [Evidence],
     rule: &RuleView,
-) -> (Vec<Selected<'a>>, Option<AcousticModel>) {
+    retain: bool,
+) -> (usize, Vec<Selected<'a>>, Option<AcousticModel>) {
     let rule = domain(rule);
     let mut seen = std::collections::BTreeSet::new();
     let seeds = rows
@@ -53,6 +54,13 @@ fn personal<'a>(
         .collect::<Vec<_>>();
     let model = AcousticModel::new(&seeds);
     let mut selected = Vec::new();
+    let mut total = 0;
+    let mut add = |entry| {
+        total += 1;
+        if retain {
+            selected.push(entry);
+        }
+    };
     for row in rows {
         let tag = if row.scope == TagScope::Genre {
             None
@@ -66,8 +74,8 @@ fn personal<'a>(
                 TagScope::Artist => "artist",
                 TagScope::Genre => "genre",
             };
-            selected.push(Selected {
-                reference: &row.reference,
+            add(Selected {
+                evidence: row,
                 reason: Reason::Known(reason, scope),
                 priority: row.scope as u8,
                 distance: 0.,
@@ -82,8 +90,8 @@ fn personal<'a>(
         });
         if let (Some(model), Some(distance)) = (&model, distance) {
             if distance <= model.radius() {
-                selected.push(Selected {
-                    reference: &row.reference,
+                add(Selected {
+                    evidence: row,
                     reason: Reason::Neighbor {
                         distance,
                         examples: model.examples(),
@@ -93,8 +101,8 @@ fn personal<'a>(
                 });
             }
         } else if let Some(reason) = rule.matches(&[], &row.genres) {
-            selected.push(Selected {
-                reference: &row.reference,
+            add(Selected {
+                evidence: row,
                 reason: Reason::Known(reason, "genre"),
                 priority: 4,
                 distance: 0.,
@@ -106,11 +114,11 @@ fn personal<'a>(
             .cmp(&b.priority)
             .then_with(|| a.distance.total_cmp(&b.distance))
     });
-    (selected, model)
+    (total, selected, model)
 }
-fn expand(
+fn expand<'a>(
     catalog: &Catalog,
-    selected: Vec<Selected<'_>>,
+    selected: impl IntoIterator<Item = Selected<'a>>,
     offset: usize,
     limit: usize,
 ) -> Result<Vec<serde_json::Value>, ApiError> {
@@ -120,7 +128,7 @@ fn expand(
         .take(limit)
         .map(|entry| {
             let mut row =
-                crate::presentation::playback_rows(catalog, &entry.reference.to_token())?.remove(0);
+                crate::presentation::playback_track_row(catalog, entry.evidence.track_id)?;
             row["reason"] = entry.reason.value();
             Ok(row)
         })
@@ -161,31 +169,32 @@ pub(crate) fn projection(
         .iter()
         .filter(|rule| !aede_moods::is_audio_recipe_id(&rule.id))
     {
-        let (selected, model) = personal(&facts, catalog, rows, rule);
-        summaries.push(serde_json::json!({"rule":rule,"count":selected.len(),"model":model.as_ref().map(|m|serde_json::json!({"examples":m.examples(),"radius":m.radius()}))}));
-        if chosen == Some(rule.id.as_str()) {
-            total = selected.len();
+        let chosen = chosen == Some(rule.id.as_str());
+        let (count, selected, model) = personal(&facts, catalog, rows, rule, chosen);
+        summaries.push(serde_json::json!({"rule":rule,"count":count,"model":model.as_ref().map(|m|serde_json::json!({"examples":m.examples(),"radius":m.radius()}))}));
+        if chosen {
+            total = count;
             items = expand(catalog, selected, offset, limit)?;
         }
     }
     for recipe in aede_moods::audio_recipes() {
-        let selected = rows
-            .iter()
-            .filter_map(|row| {
+        let measured = || {
+            rows.iter().filter_map(|row| {
                 let feature = descriptor(&facts, catalog, row)?;
                 let (value, unit) = recipe.measure(feature)?;
                 Some(Selected {
-                    reference: &row.reference,
+                    evidence: row,
                     reason: Reason::Descriptor { value, unit },
                     priority: 0,
                     distance: 0.,
                 })
             })
-            .collect::<Vec<_>>();
-        summaries.push(serde_json::json!({"rule":{"id":recipe.id,"name":recipe.name,"tags":[],"genres":[],"acoustic":recipe.kind},"count":selected.len()}));
+        };
+        let count = measured().count();
+        summaries.push(serde_json::json!({"rule":{"id":recipe.id,"name":recipe.name,"tags":[],"genres":[],"acoustic":recipe.kind},"count":count}));
         if chosen == Some(recipe.id) {
-            total = selected.len();
-            items = expand(catalog, selected, offset, limit)?;
+            total = count;
+            items = expand(catalog, measured(), offset, limit)?;
         }
     }
     Ok(

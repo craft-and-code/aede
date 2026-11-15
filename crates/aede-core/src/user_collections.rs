@@ -80,6 +80,12 @@ pub(super) fn read(root: &Json) -> Result<Vec<Collection>, StoreError> {
             owner,
             name,
             expression,
+            favourite: match row.get("favourite") {
+                None => false,
+                Some(value) => value
+                    .as_bool()
+                    .ok_or(StoreError::Invalid("invalid collection favourite"))?,
+            },
             created_at,
             updated_at: row.field_u64("updated_at").unwrap_or(0),
         });

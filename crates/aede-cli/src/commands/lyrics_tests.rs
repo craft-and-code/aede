@@ -164,7 +164,7 @@ fn metadata_only_lyrics_do_not_hide_missing_or_readable_words_during_acquisition
         std::fs::read_to_string(&existing_sidecar).unwrap(),
         "Existing words stay mine\n"
     );
-    let (targets, skipped) = survey(&catalog, &[], &crate::commands::fetch::EVERYTHING);
+    let (targets, skipped) = survey(&catalog, &[], &crate::commands::fetch::EVERYTHING, false);
     assert!(
         targets.is_empty(),
         "the new sidecar suppresses another request"
@@ -320,7 +320,7 @@ fn lyrics_need_a_positive_whole_second_duration_for_matching() {
         })
         .collect();
     let catalog = shelf(&dir, files);
-    let (targets, skipped) = survey(&catalog, &[], &crate::commands::fetch::EVERYTHING);
+    let (targets, skipped) = survey(&catalog, &[], &crate::commands::fetch::EVERYTHING, false);
     assert!(targets.is_empty());
     assert_eq!(skipped.unaskable, 2);
     let _ = std::fs::remove_dir_all(dir);
@@ -451,14 +451,14 @@ fn a_folder_narrows_the_pass_to_the_tracks_under_it() {
 
     let scope = crate::commands::fetch::Scope::of(&catalog, &[one.to_string_lossy().to_string()])
         .expect("a folder the catalog holds");
-    let (targets, _) = survey(&catalog, &[], &scope);
+    let (targets, _) = survey(&catalog, &[], &scope, false);
     assert_eq!(
         targets.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
         vec!["Slaves of Rot"]
     );
 
     // And without one, the whole shelf — the folder narrowed it, nothing else.
-    let (all, _) = survey(&catalog, &[], &crate::commands::fetch::EVERYTHING);
+    let (all, _) = survey(&catalog, &[], &crate::commands::fetch::EVERYTHING, false);
     assert_eq!(all.len(), 2);
 }
 
@@ -591,6 +591,7 @@ fn lyrics_album_names_select_tracks_without_bypassing_folder_or_existing_words()
             &catalog,
             &[name.into()],
             &crate::commands::fetch::EVERYTHING,
+            false,
         );
         assert_eq!(
             targets
@@ -606,7 +607,10 @@ fn lyrics_album_names_select_tracks_without_bypassing_folder_or_existing_words()
         crate::commands::fetch::Scope::of(&catalog, &[second.to_string_lossy().into_owned()])
             .unwrap();
     for (name, expected) in [("blizzard of ozz", 0), ("other album", 1)] {
-        assert_eq!(survey(&catalog, &[name.into()], &scope).0.len(), expected);
+        assert_eq!(
+            survey(&catalog, &[name.into()], &scope, false).0.len(),
+            expected
+        );
     }
     let sidecar = first.join("Crazy Train.lrc");
     let words = "[00:01]Words retained on disk\n";
@@ -615,6 +619,7 @@ fn lyrics_album_names_select_tracks_without_bypassing_folder_or_existing_words()
         &catalog,
         &["blizzard of ozz".into()],
         &crate::commands::fetch::EVERYTHING,
+        false,
     );
     assert!(targets.is_empty());
     assert_eq!(skipped.sidecar, 1);
@@ -634,7 +639,7 @@ fn isolated_sacd_tracks_cannot_publish_lyrics_to_one_shared_file_sidecar() {
         first_frame: 150,
         frames: 22200,
     });
-    let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING);
+    let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, false);
     assert!(
         targets.is_empty(),
         "per-track lyrics need their own destination before any provider request"
@@ -649,8 +654,9 @@ fn synchronized_alternatives_win_before_plain_text_is_saved() {
         artist: "Artist".into(),
         title: "Song".into(),
         album: "Album".into(),
-        duration_secs: 120,
+        duration_ms: 120_000,
         sidecar: std::path::PathBuf::new(),
+        hint: None,
     };
     let plain = r#"{"instrumental":false,"plainLyrics":"plain fallback","syncedLyrics":null}"#;
     let compatible = r#"[{"artistName":"Artist","trackName":"Song","albumName":"Album","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]LRCLIB alternative"}]"#;
@@ -701,4 +707,186 @@ fn synchronized_alternatives_win_before_plain_text_is_saved() {
         Err(Refusal::TooManyRequests)
     );
     assert_eq!(transport.asked.len(), 2);
+
+    let misaligned = r#"{"id":20,"artistName":"Artist","trackName":"Song","albumName":"Album","duration":120,"instrumental":false,"plainLyrics":"Plain fallback","syncedLyrics":"[03:10]Wrong timeline"}"#;
+    for (fallback, expected) in [
+        (
+            Ok(better.into()),
+            "[by:Aède via Better Lyrics / Kugou]\n[00:02]Second source",
+        ),
+        (Err(Refusal::Missing), "Plain fallback"),
+    ] {
+        let mut transport = Canned {
+            answers: vec![Ok("[]".into()), Ok(misaligned.into()), fallback],
+            asked: vec![],
+        };
+        let Version::Found(Found::Words(words)) =
+            version_lookup(&mut transport, &target, 120_000, 0, &[]).unwrap()
+        else {
+            panic!("the usable lyrics should survive an invalid LRCLIB timeline");
+        };
+        assert_eq!(words.text, expected);
+        assert_eq!(transport.asked.len(), 3);
+    }
+}
+
+#[test]
+fn track_version_lookup_uses_missing_duration_from_file_before_musicbrainz() {
+    let dir = scratch("duration_fallback");
+    let mut file = track(
+        &dir,
+        "Song",
+        &[(
+            "musicbrainz_recordingid",
+            "3a596a84-3060-4c0b-9769-b91fb8d35163",
+        )],
+    );
+    // A valid FLAC STREAMINFO with 96,000 samples at 48 kHz.
+    let mut bytes = b"fLaC\x80\x00\x00\x22".to_vec();
+    bytes.resize(42, 0);
+    let info = (48_000_u64 << 44) | (1_u64 << 41) | (15_u64 << 36) | 96_000;
+    bytes[18..26].copy_from_slice(&info.to_be_bytes());
+    std::fs::write(&file.path, bytes).unwrap();
+    let metadata = std::fs::metadata(&file.path).unwrap();
+    let source = PlaybackSource::from_metadata(&metadata).unwrap();
+    file.size = source.size;
+    file.mtime = source.mtime;
+    file.tags.properties.duration_ms = None;
+    let mut catalog = shelf(&dir, vec![file]);
+    let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, true);
+    let target = &targets[0];
+    let mut transport = Canned {
+        answers: vec![],
+        asked: vec![],
+    };
+    assert_eq!(
+        duration(&mut transport, target, target.hint.as_ref().unwrap(), &[]).unwrap(),
+        2_000
+    );
+    assert!(transport.asked.is_empty());
+
+    // If no duration is readable, the exact recording is consulted.
+    std::fs::write(
+        &target.hint.as_ref().unwrap().path,
+        b"no interpretable audio header",
+    )
+    .unwrap();
+    let metadata = std::fs::metadata(&target.hint.as_ref().unwrap().path).unwrap();
+    let source = PlaybackSource::from_metadata(&metadata).unwrap();
+    catalog.files[0].size = source.size;
+    catalog.files[0].mtime = source.mtime;
+    let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, true);
+    let target = &targets[0];
+    transport.answers.push(Ok(
+        r#"{"id":"3a596a84-3060-4c0b-9769-b91fb8d35163","length":120000}"#.into(),
+    ));
+    assert_eq!(
+        duration(&mut transport, target, target.hint.as_ref().unwrap(), &[]).unwrap(),
+        120_000
+    );
+    assert_eq!(transport.asked.len(), 1);
+    assert!(transport.asked[0].contains("/recording/3a596a84"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_single_timed_match_still_requires_confirmation_without_a_duration() {
+    let target = Target {
+        url: lrclib::get_url("Artist", "Song", "Album", 0),
+        title: "Song".into(),
+        artist: "Artist".into(),
+        album: "Album".into(),
+        duration_ms: 0,
+        sidecar: std::path::PathBuf::new(),
+        hint: None,
+    };
+    let mut transport = Canned {
+        answers: vec![Ok(r#"[{"id":20,"artistName":"Artist","trackName":"Song","albumName":"Album","duration":122.5,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]Words"}]"#.into())],
+        asked: vec![],
+    };
+    match version_lookup(&mut transport, &target, 0, 0, &[]).unwrap() {
+        Version::Options(matches) => assert_eq!(matches[0].id, 20),
+        Version::Found(_) => {
+            panic!("a lone search hit without a known duration requires confirmation")
+        }
+    }
+    assert_eq!(transport.asked.len(), 1);
+    transport.answers.push(Ok("[]".into()));
+    assert!(matches!(
+        version_lookup(&mut transport, &target, 0, 0, &[]).unwrap(),
+        Version::Found(Found::Nothing)
+    ));
+    assert_eq!(
+        transport.asked.len(),
+        2,
+        "unknown durations should not reach the optional cache"
+    );
+}
+
+#[test]
+fn track_lyrics_wait_for_explicit_choice_and_revalidate_it_before_save() {
+    let dir = scratch("choose").canonicalize().unwrap();
+    let mut file = track(&dir, "Song", &[]);
+    let info = PlaybackSource::from_metadata(&std::fs::metadata(&file.path).unwrap()).unwrap();
+    file.size = info.size;
+    file.mtime = info.mtime;
+    file.tags.properties.duration_ms = Some(120_000);
+    let path = file.path.clone();
+    let catalog = shelf(&dir, vec![file]);
+    let reference = aede_core::user::EntityRef::of(
+        &catalog,
+        aede_core::model::EntityKind::Track,
+        catalog.tracks[0].id,
+    )
+    .unwrap();
+    aede_core::store::save_catalog_only(&catalog, &aede_core::store::catalog_path(&dir)).unwrap();
+    assert!(aede_core::store::sqlite::migrate(&dir).unwrap());
+    let sidecar = aede_core::lyrics::sidecar_of(std::path::Path::new(&path));
+    let answer = r#"[
+      {"id":10,"artistName":"Ozzy Osbourne","trackName":"Song","albumName":"Blizzard of Ozz","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]Album timing"},
+      {"id":11,"artistName":"Ozzy Osbourne","trackName":"Song","albumName":"Another edition","duration":121,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:02]Alt timing"},
+      {"id":12,"artistName":"Ozzy Osbourne","trackName":"Song","albumName":"Different take","duration":200,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:03]Other take"}
+    ]"#;
+    let different_take = r#"{"id":12,"artistName":"Ozzy Osbourne","trackName":"Song","albumName":"Different take","duration":200,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:03]Other take"}"#;
+    let selected = r#"{"id":11,"artistName":"Ozzy Osbourne","trackName":"Song","albumName":"Another edition","duration":121,"instrumental":false,"plainLyrics":null,"syncedLyrics":"\ufeff[00:02]Alt timing"}"#;
+    for (choice, response, success) in [
+        (0, answer, true),
+        (12, different_take, false),
+        (11, selected, true),
+    ] {
+        let args = Args::parse(vec![
+            "fetch".into(),
+            "--lyrics".into(),
+            format!("--lyrics-choice={choice}"),
+            format!("--lyrics-track={}", reference.to_token()),
+            format!("--data={}", dir.display()),
+            "--".into(),
+            path.clone(),
+        ]);
+        let mut transport = Canned {
+            answers: vec![Ok(response.into())],
+            asked: vec![],
+        };
+        let verdict = super::super::fetch::run_with(&args, &mut transport, &[]);
+        assert_eq!(
+            verdict.is_ok(),
+            success,
+            "choice {choice}: {verdict:?}; {:?}",
+            transport.asked
+        );
+        assert_eq!(transport.asked.len(), 1);
+        if choice != 0 {
+            assert!(transport.asked[0].ends_with(&format!("/get/{choice}")));
+        }
+        if choice != 11 {
+            assert!(!sidecar.exists());
+        }
+    }
+    let words = std::fs::read_to_string(sidecar).unwrap();
+    let lines = aede_core::lyrics::parse(&words);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].at_ms, Some(2000));
+    assert_eq!(lines[0].text, "Alt timing");
+    assert_eq!(std::fs::read(&path).unwrap(), b"not really audio");
+    std::fs::remove_dir_all(dir).unwrap();
 }

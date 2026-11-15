@@ -93,6 +93,12 @@ impl Conclusions {
 
     /// Matches results to bytes, never to scan-local numeric identifiers.
     pub fn attach(&self, catalog: &mut Catalog) {
+        self.attach_files(catalog);
+        catalog.analyses = self.analyses.clone();
+    }
+
+    /// Attach byte-verified fingerprints and integrity results without copying analysis rows.
+    pub fn attach_files(&self, catalog: &mut Catalog) {
         for file in &mut catalog.files {
             file.integrity = None;
             file.fingerprint = None;
@@ -108,7 +114,6 @@ impl Conclusions {
                 file.fingerprint = record.fingerprint.clone();
             }
         }
-        catalog.analyses = self.analyses.clone();
     }
 }
 

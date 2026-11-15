@@ -136,6 +136,14 @@ Un POST dont la réponse a été perdue peut déjà avoir démarré. Les soumiss
 
 Un administrateur authentifié peut envoyer `{track:"track:..."}`. Le serveur valide le fichier actuel de cette piste et transmet uniquement celui-ci au worker d'enrichissement annulable existant avec `lyrics:true,yes:true`. La capacité `fetch_track_lyrics` annonce cette route. Aucun chemin arbitraire fourni par le client n'est accepté ; les références d'album ou d'artiste sont refusées. LRCLIB et le cache public facultatif de Better Lyrics sont utilisés sans clé API configurée ; un cache manquant ne remplace pas une réponse texte valide. Les erreurs du fournisseur et absences de correspondance restent dans le résultat de la tâche. Les paroles existantes, fichiers audio et tags sont conservés. `/api/v1/lyrics` découvre un nouveau LRC adjacent sans rescanner le catalogue. HTTPS exige une session administrateur nominative.
 
+La capacité `lyrics_versions` ajoute le type de tâche `lyrics` et le champ
+optionnel `candidate_id` (entier positif). La sortie bornée d’une tâche terminée
+contient une ligne `AEDE_LYRICS_RESULT <json>` de statut `written`, `missing`,
+`instrumental` ou `choose`. Ce dernier ne crée aucun fichier et fournit jusqu’à
+20 versions avec `id`, `album`, `duration_secs` et éventuellement `first_cue_ms`.
+Renvoyez la même piste avec l’identifiant choisi : le worker vérifie à nouveau la
+correspondance. Le résultat de la tâche n’inclut aucune parole.
+
 ## POST /api/admin/v1/generate
 
 Un administrateur local peut soumettre `{"steps":["analyze","spectrum","m3u","lyrics"]}` pour traiter la bibliothèque par étapes successives. `library_generations` annonce ce contrat. Il faut une à quatre étapes distinctes ; les champs inconnus, chemins et arguments arbitraires sont refusés. Les dossiers surveillés viennent du catalogue du serveur. Les analyses FlacCompagnon et les spectrogrammes utilisent un seul worker ; les M3U sont générés dans les dossiers d’albums, sans dériver un dossier d’artiste hors des racines. Les paroles utilisent explicitement la passe existante, avec priorité aux réponses synchronisées de LRCLIB et au cache public de Better Lyrics. Les fichiers audio et leurs tags restent intacts.

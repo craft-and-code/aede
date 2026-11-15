@@ -4,6 +4,15 @@ use std::io::{Read, Write};
 
 #[tokio::test]
 async fn opted_in_export_plans_omit_unchecked_tracks_and_recheck_before_original_download() {
+    check_export_visibility(false).await;
+}
+
+#[tokio::test]
+async fn cold_sqlite_export_plans_keep_explicit_and_filtered_selections_available() {
+    check_export_visibility(true).await;
+}
+
+async fn check_export_visibility(sqlite: bool) {
     let fixture = Fixture::new();
     crate::playback_test_support::install_wav(&fixture, 400).await;
     let mut catalog = fixture.0.catalog.read().await.clone().unwrap();
@@ -43,6 +52,14 @@ async fn opted_in_export_plans_omit_unchecked_tracks_and_recheck_before_original
     data.entry(&bob_id, &second, 1).album_hidden = true;
     user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
     let directory = fixture.0.data_dir.clone();
+    if sqlite {
+        let legacy = store::catalog_path(&directory);
+        let mut publication = runtime::storage_stamp(&legacy);
+        *fixture.0.loaded_stamp.write().await = publication;
+        assert!(store::sqlite::migrate(&directory).unwrap());
+        runtime::refresh_catalog(&legacy, &fixture.0, &mut publication, &mut None).await;
+        assert!(fixture.0.catalog.read().await.is_none());
+    }
     let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
     tokio::task::spawn_blocking(move || {
         let alice = login(address, "alice");
@@ -104,5 +121,8 @@ async fn opted_in_export_plans_omit_unchecked_tracks_and_recheck_before_original
     })
     .await
     .unwrap();
+    if sqlite {
+        assert!(fixture.0.catalog.read().await.is_none());
+    }
     server.abort();
 }

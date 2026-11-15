@@ -4,6 +4,92 @@ use crate::test_support::{start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn private_annotations_and_unfiltered_personal_search_keep_sqlite_cold() {
+    use aede_core::store_lock::StoreLock;
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let accounts = fixture.accounts();
+    let alice_id = &accounts.find("alice").unwrap().id;
+    let bob_id = &accounts.find("bob").unwrap().id;
+    let (track, release, title) = {
+        let current = state.catalog.blocking_read();
+        let catalog = current.as_ref().unwrap();
+        (
+            EntityRef::of(catalog, EntityKind::Track, 0).unwrap(),
+            EntityRef::of(catalog, EntityKind::Release, 0).unwrap(),
+            catalog.tracks[0].title.clone(),
+        )
+    };
+    let mut data = UserData::default();
+    data.entry(alice_id, &track, 10).rating = Some(4);
+    data.entry(alice_id, &track, 10).loved = true;
+    data.entry(alice_id, &release, 20)
+        .tags
+        .insert("mine".into());
+    data.entry(bob_id, &track, 20).rating = Some(1);
+    data.entry(
+        alice_id,
+        &EntityRef::new(EntityKind::Track, "/missing.flac"),
+        30,
+    )
+    .loved = true;
+    let legacy = store::catalog_path(&state.data_dir);
+    let mut publication = runtime::storage_stamp(&legacy);
+    *state.loaded_stamp.blocking_write() = publication;
+    {
+        let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+        user::save(&data, &user::user_path(&state.data_dir)).unwrap();
+        store::sqlite::migrate(&state.data_dir).unwrap();
+    }
+    runtime.block_on(runtime::refresh_catalog(
+        &legacy,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let _shared_reader = StoreLock::try_read(&state.data_dir).unwrap();
+    let list = "/api/me/v1/annotations?limit=1&offset=1";
+    let (status, page, _) = http(address, "GET", list, Some(&alice), "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["items"][0]["reference"], track.to_token());
+    assert_eq!(page["items"][0]["catalogue_title"], title);
+    assert!(state.catalog.blocking_read().is_none());
+    let (_, first, _) = http(
+        address,
+        "GET",
+        "/api/me/v1/annotations?limit=1",
+        Some(&alice),
+        "",
+    );
+    let revision = first["annotation_revision"].as_str().unwrap();
+    assert_eq!(page["annotation_revision"], revision);
+    let (_, empty, _) = http(address, "GET", list, Some(&bob), "");
+    assert_eq!(empty["total"], 1);
+    assert_eq!(empty["items"], json!([]));
+    assert_ne!(empty["annotation_revision"], revision);
+    for expression in ["track.loved:true", "rating:>=4 rating:<=5"] {
+        let route = format!(
+            "/api/me/v1/search?expression={}&sort=annotation_created-",
+            crate::test_support::encoded(expression)
+        );
+        let (status, page, _) = http(address, "GET", &route, Some(&alice), "");
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["items"][0]["reference"], track.to_token());
+        let (_, empty, _) = http(address, "GET", &route, Some(&bob), "");
+        assert_eq!(empty["total"], 0);
+    }
+    assert!(state.catalog.blocking_read().is_none());
+    server.abort();
+}
+
+#[test]
 fn private_track_sort_applies_before_paging_and_preserves_annotation_dates() {
     use aede_core::model::{AudioFile, Recording, Track};
 

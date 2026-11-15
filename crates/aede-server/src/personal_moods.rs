@@ -82,6 +82,7 @@ fn resolved_rules(data: &UserData, owner: &str) -> Result<(Vec<RuleView>, Vec<St
 pub(crate) struct Evidence {
     // Preserve the validated graph link instead of repeatedly resolving a path for every recipe.
     pub(crate) file_id: Id,
+    pub(crate) track_id: Id,
     pub(crate) reference: EntityRef,
     pub(crate) tags: Vec<String>,
     pub(crate) genres: Vec<String>,
@@ -155,6 +156,7 @@ pub(crate) fn evidence(
         };
         rows.push(Evidence {
             file_id: track.file_id,
+            track_id: track.id,
             reference,
             tags: own_tags,
             genres: own_genres,
@@ -163,19 +165,25 @@ pub(crate) fn evidence(
     }
     Ok(rows)
 }
-fn matches(rows: &[Evidence], rule: &Rule) -> Vec<(EntityRef, aede_moods::Match, TagScope)> {
-    let mut selected: Vec<_> = rows
-        .iter()
-        .filter_map(|row| {
-            let genres = if row.scope == TagScope::Genre {
-                row.genres.as_slice()
-            } else {
-                &[]
-            };
-            rule.matches(&row.tags, genres)
-                .map(|reason| (row.reference.clone(), reason, row.scope))
-        })
-        .collect();
+fn matching<'a>(
+    rows: &'a [Evidence],
+    rule: &'a Rule,
+) -> impl Iterator<Item = (&'a Evidence, aede_moods::Match, TagScope)> {
+    rows.iter().filter_map(|row| {
+        let genres = if row.scope == TagScope::Genre {
+            row.genres.as_slice()
+        } else {
+            &[]
+        };
+        rule.matches(&row.tags, genres)
+            .map(|reason| (row, reason, row.scope))
+    })
+}
+fn matches<'a>(
+    rows: &'a [Evidence],
+    rule: &'a Rule,
+) -> Vec<(&'a Evidence, aede_moods::Match, TagScope)> {
+    let mut selected: Vec<_> = matching(rows, rule).collect();
     // Stable ties preserve chronological release and track order; rank before pagination.
     selected.sort_by_key(|row| row.2);
     selected
@@ -192,14 +200,12 @@ fn legacy_projection(
     let mut items = Vec::new();
     let mut total = 0;
     for rule in rules {
-        let selected = matches(rows, &domain(rule));
-        summaries.push(serde_json::json!({"rule":rule,"count":selected.len()}));
-        if chosen == Some(rule.id.as_str()) {
+        let domain = domain(rule);
+        let count = if chosen == Some(rule.id.as_str()) {
+            let selected = matches(rows, &domain);
             total = selected.len();
-            for (reference, reason, scope) in selected.into_iter().skip(offset).take(limit) {
-                let mut row =
-                    super::super::presentation::playback_rows(catalog, &reference.to_token())?
-                        .remove(0);
+            for (evidence, reason, scope) in selected.into_iter().skip(offset).take(limit) {
+                let mut row = crate::presentation::playback_track_row(catalog, evidence.track_id)?;
                 let scope = match scope {
                     TagScope::Track => "track",
                     TagScope::Album => "album",
@@ -210,7 +216,11 @@ fn legacy_projection(
                     serde_json::json!({"tag":reason.tag,"genre":reason.genre,"scope":scope});
                 items.push(row);
             }
-        }
+            total
+        } else {
+            matching(rows, &domain).count()
+        };
+        summaries.push(serde_json::json!({"rule":rule,"count":count}));
     }
     Ok(
         serde_json::json!({"moods":summaries,"items":items,"total":total,"offset":offset,"scanned_at":catalog.scanned_at}),
@@ -238,44 +248,46 @@ async fn read(
         super::super::audio_features::warm(&state);
     }
     let (offset, limit) = page_bounds(query.offset.as_deref(), query.limit.as_deref())?;
+    runtime::ensure_graph(&state).await?;
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_lock, catalog, data) = locked_personal(&state)?;
-        owner.recheck(&state)?;
-        let (rules, reserved) = resolved_rules(&data, &owner.id)?;
-        if query.mood.as_ref().is_some_and(|id| {
-            !(rules.iter().any(|row| &row.id == id)
-                || query.audio && aede_moods::audio_recipes().iter().any(|row| row.id == id))
-        }) {
-            return Err(invalid_query("unknown atmosphere"));
-        }
-        let evidence = evidence(&catalog, &data, &owner.id)?;
-        let mut response = if query.audio {
-            super::super::audio_features::projection(
-                &state,
-                &catalog,
-                &evidence,
-                &rules,
-                super::super::audio_features::Window {
-                    chosen: query.mood.as_deref(),
+        inspect_personal(&state, |catalog, data| {
+            owner.recheck(&state)?;
+            let (rules, reserved) = resolved_rules(&data, &owner.id)?;
+            if query.mood.as_ref().is_some_and(|id| {
+                !(rules.iter().any(|row| &row.id == id)
+                    || query.audio && aede_moods::audio_recipes().iter().any(|row| row.id == id))
+            }) {
+                return Err(invalid_query("unknown atmosphere"));
+            }
+            let evidence = evidence(catalog, &data, &owner.id)?;
+            let mut response = if query.audio {
+                super::super::audio_features::projection(
+                    &state,
+                    catalog,
+                    &evidence,
+                    &rules,
+                    super::super::audio_features::Window {
+                        chosen: query.mood.as_deref(),
+                        offset,
+                        limit,
+                        expected: query.revision.as_deref(),
+                    },
+                )?
+            } else {
+                legacy_projection(
+                    catalog,
+                    &evidence,
+                    &rules,
+                    query.mood.as_deref(),
                     offset,
                     limit,
-                    expected: query.revision.as_deref(),
-                },
-            )?
-        } else {
-            legacy_projection(
-                &catalog,
-                &evidence,
-                &rules,
-                query.mood.as_deref(),
-                offset,
-                limit,
-            )?
-        };
-        if !reserved.is_empty() {
-            response["reserved_rule_ids"] = serde_json::json!(reserved);
-        }
-        owner.admit(&state, Json(response))
+                )?
+            };
+            if !reserved.is_empty() {
+                response["reserved_rule_ids"] = serde_json::json!(reserved);
+            }
+            owner.admit(&state, Json(response))
+        })
     })?
     .await
     .map_err(|_| {
@@ -338,7 +350,9 @@ async fn write(
                     || data
                         .client_preferences
                         .iter()
-                        .filter(|entry| entry.owner == owner.id)
+                        .filter(|entry| {
+                            entry.owner == owner.id && entry.key.starts_with("phemios.")
+                        })
                         .count()
                         >= 64
                 {

@@ -14,7 +14,10 @@ fn logo_import_is_scoped_to_the_catalogue_identity_and_keeps_its_provenance() {
     ));
     let identity = Identity {
         key: "a/label".into(),
+        kind: EntityKind::Label,
         mbid: None,
+        #[cfg(feature = "fetch")]
+        editions: None,
         #[cfg(feature = "fetch")]
         wikidata: None,
     };
@@ -26,9 +29,9 @@ fn logo_import_is_scoped_to_the_catalogue_identity_and_keeps_its_provenance() {
     assert_eq!(origin(&dir, &identity.key), Some(Origin::Manual));
     assert_eq!(image(&dir, &identity.key, None).unwrap().bytes, PNG);
     assert!(origin(&dir, "another label").is_none());
-    let stored = path(&dir, &identity.key).unwrap();
+    let stored = path(&dir, identity.kind, &identity.key).unwrap();
     let body = std::fs::read(&stored).unwrap();
-    let new = path(&dir, "another label").unwrap();
+    let new = path(&dir, identity.kind, "another label").unwrap();
     std::fs::create_dir_all(new.parent().unwrap()).unwrap();
     std::fs::write(&new, body).unwrap();
     assert!(image(&dir, "another label", None).is_err());

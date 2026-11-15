@@ -6,6 +6,25 @@ use std::io::Read;
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TRACKS: usize = 4096;
 
+#[derive(PartialEq, Eq)]
+pub(super) struct CanonicalScope {
+    roots: Vec<Option<PathBuf>>,
+    excluded: Vec<Option<PathBuf>>,
+}
+
+pub(super) fn canonical_scope(roots: &[String], excluded: &[String]) -> CanonicalScope {
+    let resolved = |paths: &[String]| {
+        paths
+            .iter()
+            .map(|path| Path::new(path).canonicalize().ok())
+            .collect()
+    };
+    CanonicalScope {
+        roots: resolved(roots),
+        excluded: resolved(excluded),
+    }
+}
+
 /// Exact original text and a count of nonempty, noncomment entry lines.
 pub struct Document {
     /// Currently permitted file identity and path.
@@ -73,18 +92,43 @@ pub fn read_batch(
     if ids.len() > 50 {
         return Err(Error::TooLarge);
     }
-    let scope = || {
-        roots
-            .iter()
-            .chain(excluded)
-            .map(|path| Path::new(path).canonicalize().ok())
-            .collect::<Vec<_>>()
-    };
-    let before = scope();
     let started = Instant::now();
-    let mut files: BTreeMap<String, Vec<File>> = BTreeMap::new();
-    for file in discover(roots, excluded)?.files {
-        files.entry(file.id.clone()).or_default().push(file);
+    let found = discover(roots, excluded)?;
+    read_after_discovery(&found, roots, excluded, ids, started)
+}
+
+impl Discovery {
+    /// Read a page from this inventory without traversing its watched folders again.
+    pub fn read_page(
+        &self,
+        roots: &[String],
+        excluded: &[String],
+        ids: &[String],
+    ) -> Result<Vec<Result<Document, Error>>, Error> {
+        read_after_discovery(self, roots, excluded, ids, Instant::now())
+    }
+}
+
+fn read_after_discovery(
+    found: &Discovery,
+    roots: &[String],
+    excluded: &[String],
+    ids: &[String],
+    started: Instant,
+) -> Result<Vec<Result<Document, Error>>, Error> {
+    if ids.len() > 50 {
+        return Err(Error::TooLarge);
+    }
+    let scope = || canonical_scope(roots, excluded);
+    if found.scope != scope() {
+        return Err(Error::Changed);
+    }
+    let mut files = BTreeMap::<&str, Option<&File>>::new();
+    for file in &found.files {
+        files
+            .entry(&file.id)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(file));
     }
     let mut bytes = 0usize;
     let mut documents = Vec::with_capacity(ids.len());
@@ -92,8 +136,8 @@ pub fn read_batch(
         if started.elapsed() >= LIMITS.elapsed {
             return Err(Error::Timeout);
         }
-        let result = match files.get(id).map(Vec::as_slice) {
-            Some([file]) => {
+        let result = match files.get(id.as_str()) {
+            Some(Some(file)) => {
                 // Charge even invalid text against the aggregate read budget.
                 let size = fs::symlink_metadata(&file.path)
                     .map(|m| m.len())
@@ -101,14 +145,14 @@ pub fn read_batch(
                 if size > 16 * 1024 * 1024 - bytes as u64 {
                     return Err(Error::TooLarge);
                 }
-                let result = read_file(file.clone(), |path| fs::File::open(path));
+                let result = read_file((*file).clone(), |path| fs::File::open(path));
                 bytes += result
                     .as_ref()
                     .map(|d| d.content.len())
                     .unwrap_or(size as usize);
                 result
             }
-            Some(_) => Err(Error::Changed),
+            Some(None) => Err(Error::Changed),
             None => Err(Error::NotFound),
         };
         if bytes > 16 * 1024 * 1024 {
@@ -116,7 +160,7 @@ pub fn read_batch(
         }
         documents.push(result);
     }
-    if before != scope() {
+    if found.scope != scope() {
         return Err(Error::Changed);
     }
     if started.elapsed() >= LIMITS.elapsed {

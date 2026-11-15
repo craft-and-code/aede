@@ -21,18 +21,79 @@ struct Selection {
 
 fn with_catalog<T>(
     state: &ApiState,
-    read: impl FnOnce(&Catalog, &aede_core::sources::Sources) -> Result<T, ApiError>,
+    kind: EntityKind,
+    key: Option<&str>,
+    read: impl Fn(
+        &Catalog,
+        &aede_core::sources::Sources,
+        Option<&store::sqlite::browse::Reader>,
+    ) -> Result<T, ApiError>,
 ) -> Result<T, ApiError> {
-    let projected = runtime::sqlite_page(state, |reader| {
-        reader.labels().map_err(runtime::sqlite_read_failed)
-    })?;
-    let guard = state.catalog.blocking_read();
-    let catalog = projected
-        .as_ref()
-        .or(guard.as_ref())
-        .ok_or_else(unavailable)?;
     let sources = inspection::held_sources(&state.data_dir)?;
-    read(catalog, &sources)
+    let projected = runtime::sqlite_page(state, |reader| {
+        let catalog = match kind {
+            EntityKind::Artist => reader
+                .select_artists(
+                    0,
+                    1,
+                    &store::sqlite::browse::Selection {
+                        reference: key,
+                        ..Default::default()
+                    },
+                )
+                .map(|page| page.catalog),
+            _ => match key {
+                Some(key) => reader.label_metadata(key),
+                None => reader.labels(),
+            },
+        }
+        .map_err(runtime::sqlite_read_failed)?;
+        read(&catalog, &sources, Some(reader))
+    })?;
+    if let Some(result) = projected {
+        return Ok(result);
+    }
+    let guard = state.catalog.blocking_read();
+    read(guard.as_ref().ok_or_else(unavailable)?, &sources, None)
+}
+
+fn resolve(
+    catalog: &Catalog,
+    sources: &aede_core::sources::Sources,
+    reader: Option<&store::sqlite::browse::Reader>,
+    kind: EntityKind,
+    id: Id,
+) -> Result<Option<Identity>, ApiError> {
+    let identity = match kind {
+        EntityKind::Artist => Identity::artist(catalog, sources, id),
+        _ => Identity::resolve(catalog, sources, id),
+    };
+    #[cfg(feature = "fetch")]
+    let mut identity = identity;
+    #[cfg(feature = "fetch")]
+    if let Some(identity) = &mut identity
+        && let Some(reader) = reader
+        && kind == EntityKind::Label
+        && identity.uses_editions()
+    {
+        let editions = reader
+            .label_logo_editions(id)
+            .map_err(runtime::sqlite_read_failed)?;
+        identity.set_editions(&editions);
+    }
+    #[cfg(not(feature = "fetch"))]
+    let _ = reader;
+    Ok(identity)
+}
+
+fn searchable(identity: Option<Identity>) -> bool {
+    #[cfg(feature = "fetch")]
+    return identity.is_some_and(|identity| identity.searchable());
+    #[cfg(not(feature = "fetch"))]
+    {
+        let _ = identity;
+        false
+    }
 }
 
 async fn missing(
@@ -42,21 +103,20 @@ async fn missing(
     let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
     let (offset, limit) = page_bounds(query.offset.as_deref(), query.limit.as_deref())?;
     inspection::inspect(state, move |state| {
-        with_catalog(state, |catalog, sources| {
+        with_catalog(state, EntityKind::Label, None, |catalog, sources, reader| {
             let mut missing: Vec<_> = catalog.labels.iter().filter(|label| {
                 !artwork::has_label_logo(catalog, sources, label.id, &state.data_dir)
             }).collect();
             missing.sort_by(|a,b| a.key.cmp(&b.key));
             let total = missing.len();
-            let items: Vec<_> = missing.into_iter().skip(offset).take(limit).map(|label| {
+            let items = missing.into_iter().skip(offset).take(limit).map(|label| {
                 let reference = EntityRef::new(EntityKind::Label, label.key.clone());
-                json!({
+                Ok(json!({
                     "reference": reference.to_token(),
                     "name": label.name,
-                    "searchable": cfg!(feature = "fetch")
-                        && Identity::resolve(catalog, sources, label.id).is_some_and(|identity| identity.mbid.is_some())
-                })
-            }).collect();
+                    "searchable": searchable(resolve(catalog, sources, reader, EntityKind::Label, label.id)?)
+                }))
+            }).collect::<Result<Vec<_>, ApiError>>()?;
             Ok(json!({"offset":offset,"limit":limit,"total":total,"items":items,
                 "max_import_bytes":label_logo::MAX_IMPORT_BYTES,
                 "import_supported":state.admin.is_some()}))
@@ -74,22 +134,39 @@ struct Update {
 }
 
 fn target(state: &ApiState, reference: &EntityRef) -> Result<(Identity, Option<Origin>), ApiError> {
-    with_catalog(state, |catalog, sources| {
-        let id = reference.resolve(catalog).ok_or_else(|| {
-            error(
-                StatusCode::NOT_FOUND,
-                "label_not_found",
-                "no matching label in this catalogue",
-            )
-        })?;
-        let identity = Identity::resolve(catalog, sources, id).ok_or_else(unavailable)?;
-        let retained = label_logo::origin(&state.data_dir, &reference.key).or_else(|| {
-            artwork::label_logo(catalog, sources, id, &state.data_dir).map(|_| Origin::Fanart {
-                source: "https://fanart.tv/".into(),
-            })
-        });
-        Ok((identity, retained))
-    })
+    with_catalog(
+        state,
+        reference.kind,
+        Some(&reference.key),
+        |catalog, sources, reader| {
+            let id = reference.resolve(catalog).ok_or_else(|| {
+                error(
+                    StatusCode::NOT_FOUND,
+                    "label_not_found",
+                    "no matching identity in this catalogue",
+                )
+            })?;
+            let identity =
+                resolve(catalog, sources, reader, reference.kind, id)?.ok_or_else(unavailable)?;
+            let retained = identity.retained_origin(&state.data_dir).or_else(|| {
+                if reference.kind == EntityKind::Artist {
+                    artwork::artist_folders(catalog, sources, id, &state.data_dir)
+                        .into_iter()
+                        .any(|path| {
+                            artwork::beside(path, aede_core::coverart::Kind::Logo).is_some()
+                        })
+                        .then_some(Origin::Manual)
+                } else {
+                    artwork::label_logo(catalog, sources, id, &state.data_dir).map(|_| {
+                        Origin::Fanart {
+                            source: "https://fanart.tv/".into(),
+                        }
+                    })
+                }
+            });
+            Ok((identity, retained))
+        },
+    )
 }
 
 async fn update(
@@ -128,8 +205,8 @@ async fn update(
     let update: Update = serde_json::from_slice(&body).map_err(|_| invalid_image())?;
     bounded_text(&update.reference, "ref", MAX_REFERENCE_BYTES)?;
     let reference = EntityRef::parse_token(&update.reference)
-        .filter(|reference| reference.kind == EntityKind::Label)
-        .ok_or_else(|| invalid_query("provide a label reference"))?;
+        .filter(|reference| matches!(reference.kind, EntityKind::Label | EntityKind::Artist))
+        .ok_or_else(|| invalid_query("provide a label or artist reference"))?;
 
     let before = reference.clone();
     let Json((identity, existing)) =
@@ -178,7 +255,8 @@ async fn update(
                 storage_error()
             })?
         {
-            return label_logo::origin(&state.data_dir, &reference.key)
+            return identity
+                .retained_origin(&state.data_dir)
                 .map(|origin| Json(Some(origin)))
                 .ok_or_else(storage_error);
         }
@@ -209,7 +287,7 @@ fn find(identity: &Identity, update: Update) -> Result<Option<Logo>, ApiError> {
         .and_then(|keys| keys.fanarttv)
         .or_else(fanarttv::key);
     identity.fetch_logo(key.as_deref()).map_err(|failure| {
-        eprintln!("Label logo lookup failed: {failure}");
+        eprintln!("Logo lookup failed: {failure}");
         error(
             StatusCode::BAD_GATEWAY,
             "label_logo_lookup",

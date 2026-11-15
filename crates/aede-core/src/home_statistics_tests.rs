@@ -52,6 +52,11 @@ fn rankings_use_owner_counters_while_durations_and_completion_use_native_evidenc
     assert_eq!(result["top_albums"][0]["title"], "Alpha");
     assert_eq!(result["top_albums"][0]["play_count"], 3);
     assert_eq!(result["top_tracks"][0]["play_count"], 2);
+    assert_eq!(
+        result["top_tracks"][0]["release"],
+        result["top_albums"][0]["reference"]
+    );
+    assert!(result["top_artists"][0].get("release").is_none());
     assert_eq!(result["duration"]["recorded_native_ms"], 3000);
     assert_eq!(result["duration"]["since_account_creation_ms"], Value::Null);
     assert_eq!(result["completed_albums"].as_array().unwrap().len(), 1);
@@ -66,6 +71,145 @@ fn rankings_use_owner_counters_while_durations_and_completion_use_native_evidenc
     assert_eq!(result["coverage"]["retained_native_events"], 2);
     assert_eq!(result["coverage"]["retained_scrobbles"], 1);
     assert_eq!(result["external"]["radios"], json!([]));
+}
+
+#[test]
+fn a_completion_proof_without_visits_counts_only_toward_album_completion() {
+    let catalog = library();
+    let mut data = UserData::default();
+    data.record_play(listen(&catalog, "alice", 0, 10, 1000, false));
+    let id = catalog.releases[1].track_ids[0];
+    let file = catalog.file(catalog.track(id).unwrap().file_id).unwrap();
+    data.listen_later
+        .completed
+        .push(crate::listen_later::Completion {
+            owner: "alice".into(),
+            reference: EntityRef::of(&catalog, EntityKind::Track, id)
+                .unwrap()
+                .to_token(),
+            revision: format!("{}:{}:0:0", file.size, file.mtime),
+            at: 30,
+        });
+
+    let answer = report(&catalog, &data, "alice", Some(1), 100, Options::default()).unwrap();
+    assert_eq!(answer["completed_albums"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["completed_albums"][0]["title"], "Beta");
+    assert_eq!(answer["completed_albums"][0]["last_completed_track_at"], 30);
+    assert_eq!(answer["coverage"]["native_duration_complete"], true);
+    assert_eq!(answer["duration"]["recorded_native_ms"], 1000);
+    assert_eq!(answer["personal_summary"]["unique_played_tracks"], 1);
+    assert_eq!(answer["personal_summary"]["unique_played_albums"], 1);
+    assert_eq!(answer["personal_summary"]["unique_played_artists"], 1);
+
+    data.listen_later.completed[0].at = 0;
+    let answer = report(&catalog, &data, "alice", Some(1), 100, Options::default()).unwrap();
+    assert_eq!(answer["completed_albums"][0]["title"], "Beta");
+    assert_eq!(
+        answer["completed_albums"][0]["last_completed_track_at"],
+        Value::Null
+    );
+}
+
+#[test]
+fn sqlite_home_uses_only_owner_evidence_and_matches_the_complete_report() {
+    let directory = crate::store_lock::test_support::Directory::new("sqlite_home");
+    let data_dir = directory.path();
+    let mut catalog = library();
+    let first = catalog.releases[0].track_ids[0];
+    let second = catalog.releases[0].track_ids[1];
+    let unrelated = catalog.releases[1].track_ids[0];
+    let artist = catalog.releases[0].album_artist_id.take().unwrap();
+    // Exercise performing-credit attribution and a sparse, nonzero genre ID.
+    catalog
+        .credits
+        .retain(|credit| credit.entity_kind != EntityKind::Track);
+    catalog.credits.push(model::Credit {
+        entity_kind: EntityKind::Track,
+        entity_id: first,
+        artist_id: artist,
+        role: "main".into(),
+        credited_as: None,
+        attributes: Vec::new(),
+        began: None,
+        ended: None,
+        order: None,
+        source: "test".into(),
+        source_id: None,
+    });
+    let genre = catalog.genres.last().unwrap().id;
+    assert_ne!(genre, 0);
+    catalog.genre_links = vec![model::GenreLink {
+        entity_kind: EntityKind::Recording,
+        entity_id: catalog.track(first).unwrap().recording_id,
+        genre_id: genre,
+    }];
+    let mut data = UserData::default();
+    data.record_play(listen(&catalog, "alice", first, 10, 1000, true));
+    data.record_play(listen(&catalog, "bob", unrelated, 20, 2000, true));
+    data.remember_played_file(catalog.file(catalog.track(first).unwrap().file_id).unwrap());
+    data.annotations.push(crate::user::Annotation {
+        owner: "alice".into(),
+        target: EntityRef::of(&catalog, EntityKind::Release, 1).unwrap(),
+        loved: true,
+        ..Default::default()
+    });
+    crate::store::save_catalog_only(&catalog, &crate::store::catalog_path(data_dir)).unwrap();
+    crate::store::sqlite::migrate(data_dir).unwrap();
+    let reader = crate::store::sqlite::browse::Reader::open(&crate::store::catalog_path(data_dir))
+        .unwrap()
+        .unwrap();
+    let expected = |catalog: &Catalog, data: &UserData| {
+        report(catalog, data, "alice", Some(1), 100, Options::default()).unwrap()
+    };
+    let projected = reader
+        .home_statistics_evidence(&data, "alice")
+        .unwrap()
+        .unwrap();
+    assert_eq!(projected.tracks.len(), 1);
+    assert_eq!(projected.releases.len(), 2);
+    let answer = expected(&projected, &data);
+    assert_eq!(answer, expected(&catalog, &data));
+    assert_eq!(answer["top_genres"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["top_artists"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["completed_albums"], json!([]));
+    assert_eq!(answer["personal_summary"]["favourite_albums"], 1);
+
+    let file = catalog
+        .file(catalog.track(second).unwrap().file_id)
+        .unwrap();
+    data.listen_later
+        .completed
+        .push(crate::listen_later::Completion {
+            owner: "alice".into(),
+            reference: EntityRef::of(&catalog, EntityKind::Track, second)
+                .unwrap()
+                .to_token(),
+            revision: format!("{}:{}:0:0", file.size, file.mtime),
+            at: 30,
+        });
+    let projected = reader
+        .home_statistics_evidence(&data, "alice")
+        .unwrap()
+        .unwrap();
+    let answer = expected(&projected, &data);
+    assert_eq!(answer, expected(&catalog, &data));
+    assert_eq!(answer["completed_albums"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["completed_albums"][0]["last_completed_track_at"], 30);
+
+    let previous = data.track_identities[0].path.clone();
+    let missing = "/moved/01.flac";
+    data.track_identities[0].path = missing.into();
+    for count in &mut data.counts {
+        if count.track.key == previous {
+            count.track.key = missing.into();
+        }
+    }
+    assert!(
+        reader
+            .home_statistics_evidence(&data, "alice")
+            .unwrap()
+            .is_none()
+    );
 }
 #[test]
 fn legacy_counts_keep_unknown_duration_and_retention_does_not_invent_complete_days() {

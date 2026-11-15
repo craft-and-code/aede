@@ -23,18 +23,19 @@ pub(super) async fn sources(
     let principal = principal.clone();
     let bindings = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let _guard = lock_for_playback(&state.data_dir, AUTH_CHECK_TIMEOUT).map_err(|failure| {
-            if failure.kind() == ErrorKind::WouldBlock {
-                if state.jobs.enrichment_running() {
-                    StreamFailure::ENRICHMENT_PLAYBACK_BUSY
+        let _guard =
+            playback_read_lock(&state.data_dir, AUTH_CHECK_TIMEOUT).map_err(|failure| {
+                if failure.kind() == ErrorKind::WouldBlock {
+                    if state.jobs.enrichment_running() {
+                        StreamFailure::ENRICHMENT_PLAYBACK_BUSY
+                    } else {
+                        StreamFailure::ALBUM_PROFILE_BUSY
+                    }
                 } else {
-                    StreamFailure::ALBUM_PROFILE_BUSY
+                    eprintln!("API album DSP profile lock failed: {failure}");
+                    StreamFailure::ALBUM_PROFILE_UNAVAILABLE
                 }
-            } else {
-                eprintln!("API album DSP profile lock failed: {failure}");
-                StreamFailure::ALBUM_PROFILE_UNAVAILABLE
-            }
-        })?;
+            })?;
         if state.shutdown.subscribe().try_recv().is_ok() {
             return Err(StreamFailure::SERVER_SHUTDOWN);
         }

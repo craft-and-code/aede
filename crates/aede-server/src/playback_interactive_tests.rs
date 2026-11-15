@@ -379,6 +379,15 @@ fn future_queue_edit_discards_buffered_removed_tracks_and_preserves_stable_occur
 
 #[test]
 fn named_resume_survives_server_state_recreation_and_stays_private_to_its_owner() {
+    check_named_resume(false);
+}
+
+#[test]
+fn named_resume_survives_sqlite_publication_without_loading_the_graph() {
+    check_named_resume(true);
+}
+
+fn check_named_resume(sqlite: bool) {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
         let installed = install_wav(&fixture, 24_000).await;
@@ -406,9 +415,22 @@ fn named_resume_survives_server_state_recreation_and_stays_private_to_its_owner(
         server.abort();
         let mut restarted = sample_state();
         restarted.data_dir = fixture.0.data_dir.clone();
-        *restarted.catalog.write().await =
-            store::load(&store::catalog_path(&restarted.data_dir)).unwrap();
-        let (address, server) = start_server(restarted).await;
+        if sqlite {
+            let legacy = store::catalog_path(&restarted.data_dir);
+            let mut publication = runtime::storage_stamp(&legacy);
+            *restarted.loaded_stamp.write().await = publication;
+            {
+                let _writer = StoreLock::try_acquire(&restarted.data_dir).unwrap();
+                assert!(store::sqlite::migrate(&restarted.data_dir).unwrap());
+            }
+            let path = store::catalog_path(&restarted.data_dir);
+            runtime::refresh_catalog(&path, &restarted, &mut publication, &mut None).await;
+            assert!(restarted.catalog.read().await.is_none());
+        } else {
+            *restarted.catalog.write().await =
+                store::load(&store::catalog_path(&restarted.data_dir)).unwrap();
+        }
+        let (address, server) = start_server(restarted.clone()).await;
         let token = login(address, "bob");
         let mut foreign = upgraded_socket(address, &token);
         send(
@@ -452,6 +474,9 @@ fn named_resume_survives_server_state_recreation_and_stays_private_to_its_owner(
             150
         );
         assert!(data.plays.iter().all(|listen| listen.owner == alice));
+        if sqlite {
+            assert!(restarted.catalog.read().await.is_none());
+        }
         server.abort();
     });
 }

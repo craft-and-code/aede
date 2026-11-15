@@ -101,6 +101,9 @@ fn arguments(request: &JobRequest) -> Vec<String> {
         }
         JobRequest::Fetch(fetch) => {
             args.push("fetch".into());
+            if let Some(choice) = fetch.lyrics_choice {
+                args.push(format!("--lyrics-choice={choice}"));
+            }
             for (enabled, flag) in [
                 (fetch.summaries, "summaries"),
                 (fetch.discography, "discography"),
@@ -136,6 +139,7 @@ fn arguments(request: &JobRequest) -> Vec<String> {
                 ("lang", &fetch.lang),
                 ("artist-ref", &fetch.artist),
                 ("credit-ref", &fetch.reference),
+                ("lyrics-track", &fetch.lyrics_track),
             ] {
                 if let Some(value) = value {
                     args.push(format!("--{name}={value}"));

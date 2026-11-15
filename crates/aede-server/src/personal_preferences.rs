@@ -57,8 +57,12 @@ fn snapshot(data: &UserData, owner: &str) -> Result<View, ApiError> {
     Ok(View { values })
 }
 fn locked(state: &ApiState, owner: &PersonalOwner, patch: Option<Patch>) -> Result<View, ApiError> {
-    let _guard = StoreLock::try_acquire(&state.data_dir)
-        .map_err(|_| error(StatusCode::CONFLICT, "store_busy", "personal store is busy"))?;
+    let _guard = if patch.is_some() {
+        StoreLock::try_acquire(&state.data_dir)
+    } else {
+        StoreLock::try_read(&state.data_dir)
+    }
+    .map_err(personal_lock_failure)?;
     owner.recheck(state)?;
     let path = user::user_path(&state.data_dir);
     let mut data = user::load(&path)
@@ -71,6 +75,7 @@ fn locked(state: &ApiState, owner: &PersonalOwner, patch: Option<Patch>) -> Resu
         })?
         .unwrap_or_default();
     if let Some(patch) = patch {
+        let mut changed = false;
         for (key, value) in patch.values {
             let value = value.to_string();
             if let Some(row) = data
@@ -78,33 +83,39 @@ fn locked(state: &ApiState, owner: &PersonalOwner, patch: Option<Patch>) -> Resu
                 .iter_mut()
                 .find(|row| row.owner == owner.id && row.key == key)
             {
-                row.value = value;
+                if row.value != value {
+                    row.value = value;
+                    changed = true;
+                }
             } else {
                 data.client_preferences.push(user::ClientPreference {
                     owner: owner.id.clone(),
                     key,
                     value,
                 });
+                changed = true;
             }
         }
         if data.client_preferences.len() > 8192
             || data
                 .client_preferences
                 .iter()
-                .filter(|row| row.owner == owner.id)
+                .filter(|row| row.owner == owner.id && row.key.starts_with("phemios."))
                 .count()
                 > 64
         {
             return Err(invalid_query("too many preferences"));
         }
-        owner.recheck(state)?;
-        user::save(&data, &path).map_err(|_| {
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "store_error",
-                "preferences could not be saved",
-            )
-        })?;
+        if changed {
+            owner.recheck(state)?;
+            user::save(&data, &path).map_err(|_| {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "store_error",
+                    "preferences could not be saved",
+                )
+            })?;
+        }
     }
     owner.admit(state, snapshot(&data, &owner.id)?)
 }

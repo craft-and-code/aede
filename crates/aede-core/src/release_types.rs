@@ -30,6 +30,26 @@ pub enum ReleaseCategory {
     Unknown,
 }
 impl ReleaseCategory {
+    /// Parse the public catalogue value without accepting local tag aliases.
+    pub fn parse(name: &str) -> Option<Self> {
+        use ReleaseCategory::*;
+        [
+            Album,
+            Ep,
+            Single,
+            Live,
+            Compilation,
+            Soundtrack,
+            Remix,
+            Demo,
+            Broadcast,
+            Other,
+            Unknown,
+        ]
+        .into_iter()
+        .find(|category| category.as_str() == name)
+    }
+
     /// Stable public projection value, independent of the interface language.
     pub fn as_str(self) -> &'static str {
         match self {

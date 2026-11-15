@@ -245,6 +245,8 @@ These transitional administrative routes always address `local`, accepting only 
 
 The reference must name a current catalog entity and contain at most 16384 UTF-8 bytes. The response is `{reference,annotation}`, where `annotation` is `null` when no values remain. This API never writes audio tags or audio files.
 
+`GET /api/me/v1/radio-note?station=UUID` returns the authenticated account's private station note, or `{ "note": "" }` if none exists. `PUT` accepts `{expected,note}` and clears the note when `note` is blank. A concurrent incompatible edit returns `409 radio_note_changed`. See the [personal API guide](../../docs/server/personal.md) for limits and compatibility.
+
 `POST /history` accepts `{track,at?,ms_played,completed}`. `track` is a current track reference; `at` defaults to the server time and cannot be over one day in the future; `ms_played` is capped at 24 hours. Each accepted event updates the bounded recent-history log and the all-time per-track count together. Delayed events are ordered by `at`, not receipt time: the log retains the newest events by date, while every accepted event still increments its all-time count. Existing arrival-ordered history is sorted when loaded without dropping events or changing counts. `GET /history?offset=&limit=` returns `{items,total,offset,limit,scanned_at}` with each item containing `track,at,ms_played,completed,play_count,last_played`. Sorting happens before pagination, newest first; equal-time events remain distinct and the last received appears first.
 
 A collection stores a **query expression**, not a static list of tracks: its result evolves with the catalog. `PUT /collection?name=<name>` validates the current Aède query grammar before saving a non-empty expression of up to 8192 bytes. Optional `create_only: true` refuses a same-name collection with `409 collection_exists` rather than replacing it. Names are matched case/accent-insensitively, like the CLI, and must contain non-whitespace text within 256 UTF-8 bytes for GET, PUT and DELETE. `GET /collections` uses normal `offset`/`limit` pagination.
@@ -286,6 +288,7 @@ See [native presentation](../../docs/server/presentation.md) for complete contra
 | Route | Purpose |
 | --- | --- |
 | `GET /api/v1/presentation/artists` | Paged attributed artist presentation and contributions |
+| `POST /api/v1/presentation/biography-links` | Resolve biography mentions in the visible catalogue without storing the text |
 | `GET /api/v1/presentation/albums` | Paged editions, compilations and broad tag search |
 | `GET /api/v1/presentation/facets` | Paged country and genre choices for SQLite catalogue views |
 | `GET /api/v1/presentation/tracks` | Lightweight track pages for a release or the complete catalog |

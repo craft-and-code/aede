@@ -60,6 +60,8 @@ curl 'http://127.0.0.1:8787/api/v1/stats?limit=10'
 
 Top-level fields are `scanned_at,files,tracks,albums,compilations,artists,album_artists,labels,genres,duration_ms,bytes,tracks_without_album,completeness`. Completeness gives `covers,years,genres,mbid` as ratios, not percentages. `by_codec,by_quality,by_sample_rate,by_decade,by_country,roles` and `top.artists,top.writers` are separately paginated tables: the same offset/limit applies to **each**, not the top-level totals.
 
+`catalog_revision` is an opaque decimal string covering the catalogue publication and the country breakdown derived from retained source claims. Clients compare it together with `scanned_at` when combining pages for a report or an export.
+
 Ordinary bucket rows contain `label,count,bytes`; country buckets count artists and their `bytes:0` means not measured, not that artists' files take no space. Role rows contain `role,artists,credits`; top-artist/writer rows contain `reference,name,tracks`. Durations/bytes are local catalog totals. Source failure returns `sources_unavailable`; worker saturation returns `429 inspection_busy`.
 
 ### HEAD /api/v1/stats

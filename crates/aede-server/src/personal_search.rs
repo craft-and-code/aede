@@ -1,6 +1,6 @@
 //! Owner-scoped advanced search reuses the canonical saved-query evaluator.
 use super::*;
-use aede_core::query::{Sort, SortKey};
+use aede_core::query::{Field, Query as Expression, Scope, Sort, SortKey, Test};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Parameters {
@@ -57,6 +57,22 @@ async fn search(
         input.offset.map(|v| v.to_string()).as_deref(),
         input.limit.map(|v| v.to_string()).as_deref(),
     )?;
+    if let Some(expression) = parsed
+        .as_ref()
+        .filter(|value| direct_track_annotations(value))
+    {
+        let expression = expression.clone();
+        if let Some(page) =
+            indexed_annotations(&state, &owner, true, move |catalog, data, owner| {
+                let context = aede_core::query::Context::new(catalog, &data, owner);
+                search_page(catalog, &context, &expression, sort, offset, limit)
+            })
+            .await?
+        {
+            return Ok(Json(page));
+        }
+    }
+    runtime::ensure_graph(&state).await?;
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         let (_guard, catalog, data) = locked_personal(&state)?;
@@ -86,19 +102,47 @@ async fn search(
                     .map_err(|e| invalid_query(e.to_string()))?
             }
         };
-        let mut rows = aede_core::query::run(&parsed, &context);
-        if let Some(sort) = sort {
-            aede_core::query::sort(&mut rows, sort, &context);
-        }
         owner.admit(
             &state,
-            Json(crate::presentation::track_pages::render_rows(
-                &catalog, &rows, offset, limit,
+            Json(search_page(
+                &catalog, &context, &parsed, sort, offset, limit,
             )?),
         )
     })?
     .await
     .map_err(|_| unavailable())?
+}
+
+// Only expressions requiring a direct positive annotation can omit every
+// unannotated track. Text, negative predicates and inherited fields remain full queries.
+fn direct_track_annotations(value: &Expression) -> bool {
+    match value {
+        Expression::And(terms) => !terms.is_empty() && terms.iter().all(direct_track_annotations),
+        Expression::Term(term) => matches!(
+            (&term.field, &term.test),
+            (Field::Loved(Scope::Track), Test::Set)
+                | (
+                    Field::Rating(Scope::Track),
+                    Test::Compare(_, _) | Test::Between(_, _)
+                )
+        ),
+        _ => false,
+    }
+}
+
+fn search_page(
+    catalog: &Catalog,
+    context: &aede_core::query::Context<'_>,
+    expression: &Expression,
+    sort: Option<Sort>,
+    offset: usize,
+    limit: usize,
+) -> Result<serde_json::Value, ApiError> {
+    let mut rows = aede_core::query::run(expression, context);
+    if let Some(sort) = sort {
+        aede_core::query::sort(&mut rows, sort, context);
+    }
+    crate::presentation::track_pages::render_rows(catalog, &rows, offset, limit, None)
 }
 
 #[cfg(test)]
