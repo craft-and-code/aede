@@ -110,7 +110,7 @@ fn work_pages_preserve_accepted_match_scores_and_each_sources_provenance() {
         } else {
             assert!(pending.contains("no work matches"));
             assert_eq!(
-                read(&["query", &format!("work:{WORK}"), "--json"], true).trim(),
+                read(&["query", &format!("work.mbid:={WORK}"), "--json"], true).trim(),
                 "[]"
             );
         }
@@ -161,7 +161,7 @@ fn work_pages_preserve_accepted_match_scores_and_each_sources_provenance() {
         } else {
             assert!(rejected.contains("no work matches"));
             assert_eq!(
-                read(&["query", &format!("work:{WORK}"), "--json"], true).trim(),
+                read(&["query", &format!("work.mbid:={WORK}"), "--json"], true).trim(),
                 "[]"
             );
         }

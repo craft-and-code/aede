@@ -204,7 +204,9 @@ fn parse_term(word: &str) -> Result<Term, QueryError> {
             test: Test::Contains(value.to_string()),
         });
     }
-    let Some(field) = field_named(name) else {
+    let name = name.to_ascii_lowercase();
+    let mbid_field = name.strip_suffix(".mbid");
+    let Some(field) = field_named(mbid_field.unwrap_or(&name)) else {
         return Err(error(format!(
             "\"{name}\" is not a field.\nFields: {}",
             FIELD_NAMES
@@ -214,7 +216,18 @@ fn parse_term(word: &str) -> Result<Term, QueryError> {
                 .join(", ")
         )));
     };
-    let test = parse_test(&field, value)?;
+    let test = if mbid_field.is_some() {
+        if !supports_mbid(&field) {
+            return Err(error("this field has no MusicBrainz identifier"));
+        }
+        let exact = value
+            .strip_prefix('=')
+            .filter(|exact| !exact.trim().is_empty())
+            .ok_or_else(|| error("a MusicBrainz identifier requires an exact comparison (:=)"))?;
+        Test::MusicBrainz(exact.to_owned())
+    } else {
+        parse_test(&field, value)?
+    };
     Ok(Term { field, test })
 }
 

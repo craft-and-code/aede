@@ -30,7 +30,7 @@ La [référence des options](options.md) explique `--data`, `--no-color`, `--hel
 
 ```sh
 aede work MUSICBRAINZ_WORK_ID
-aede query "work:MUSICBRAINZ_WORK_ID"
+aede query "work.mbid:=MUSICBRAINZ_WORK_ID"
 ```
 
 Les valeurs ID en majuscules sont des exemples. Copier le vrai identifiant affiché ; ne pas saisir l’exemple ni des chevrons.

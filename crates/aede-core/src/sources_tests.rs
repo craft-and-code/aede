@@ -2138,12 +2138,12 @@ fn work_credit_scope_reaches_exact_performances_without_inventing_observations()
     assert_eq!(composer_edge.weight, 1);
     let edge_id = composer_edge.reference.id();
     assert_eq!(
-        query_ids(&held, "composer:composer-id"),
+        query_ids(&held, "composer.mbid:=composer-id"),
         [0, 1],
         "a composition credit covers both exact local realizations"
     );
     assert_eq!(
-        query_ids(&held, "producer:producer-id"),
+        query_ids(&held, "producer.mbid:=producer-id"),
         [0],
         "recording credits stay on their recording"
     );
@@ -2169,7 +2169,7 @@ fn work_credit_scope_reaches_exact_performances_without_inventing_observations()
         decision: ReviewDecision::Accepted,
         reviewed_at: 9,
     });
-    assert_eq!(query_ids(&held, "composer:composer-id"), [0, 1, 3]);
+    assert_eq!(query_ids(&held, "composer.mbid:=composer-id"), [0, 1, 3]);
     held.set_review(SourceReview {
         entity: membership.entity(),
         source: MUSICBRAINZ.into(),
@@ -2177,16 +2177,16 @@ fn work_credit_scope_reaches_exact_performances_without_inventing_observations()
         decision: ReviewDecision::Rejected,
         reviewed_at: 10,
     });
-    assert_eq!(query_ids(&held, "composer:composer-id"), [0, 1]);
+    assert_eq!(query_ids(&held, "composer.mbid:=composer-id"), [0, 1]);
 
     held.exclude_credit_in(&catalog, composer_edge.reference.clone(), 11);
-    assert!(query_ids(&held, "composer:composer-id").is_empty());
+    assert!(query_ids(&held, "composer.mbid:=composer-id").is_empty());
     let excluded = graph::select(&graph::edges(&catalog, &held), &edge_id).unwrap();
     assert!(excluded.excluded && !excluded.trusted);
     assert_eq!(excluded.weight, 1);
     assert!(held.restore_credit_in(&catalog, &excluded.reference));
     let restored = from_json(&to_json(&held)).unwrap();
-    assert_eq!(query_ids(&restored, "composer:composer-id"), [0, 1]);
+    assert_eq!(query_ids(&restored, "composer.mbid:=composer-id"), [0, 1]);
     assert_eq!(
         graph::select(&graph::edges(&catalog, &restored), &edge_id)
             .unwrap()
@@ -2214,7 +2214,7 @@ fn work_credit_scope_reaches_exact_performances_without_inventing_observations()
             .iter()
             .all(|link| { !link.trusted && link.applicable_recording_ids.as_ref() == [0] })
     );
-    assert!(query_ids(&rejected, "composer:composer-id").is_empty());
+    assert!(query_ids(&rejected, "composer.mbid:=composer-id").is_empty());
     let mut waiting = restored.clone();
     waiting
         .records
@@ -2224,7 +2224,7 @@ fn work_credit_scope_reaches_exact_performances_without_inventing_observations()
         .key = "/not-in-this-catalog/host.flac".into();
     let waiting_before = to_json(&waiting);
     assert!(waiting.credit_links(&catalog).is_empty());
-    assert!(query_ids(&waiting, "composer:composer-id").is_empty());
+    assert!(query_ids(&waiting, "composer.mbid:=composer-id").is_empty());
     assert!(contributors::sourced(&catalog, &waiting).is_empty());
     assert_eq!(
         to_json(&waiting),
@@ -2444,7 +2444,10 @@ fn work_parent_scope_reaches_exact_performances_without_reassigning_observations
     let data = UserData::default();
     let selected = |sources: &Sources, mbid: &str| {
         let context = query::Context::new(&catalog, &data, "local").with_sources(sources);
-        query::run(&query::parse(&format!("work:{mbid}")).unwrap(), &context)
+        query::run(
+            &query::parse(&format!("work.mbid:={mbid}")).unwrap(),
+            &context,
+        )
     };
     let before = to_json(&held);
     let raw = held.work_parent_links(&catalog);

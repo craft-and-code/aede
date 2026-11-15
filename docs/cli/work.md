@@ -30,7 +30,7 @@ The shared [options reference](options.md) explains `--data`, `--no-color`, `--h
 
 ```sh
 aede work MUSICBRAINZ_WORK_ID
-aede query "work:MUSICBRAINZ_WORK_ID"
+aede query "work.mbid:=MUSICBRAINZ_WORK_ID"
 ```
 
 Uppercase ID tokens are placeholders. Copy the real identifier from Aède’s output; do not type the placeholder or angle brackets.

@@ -24,9 +24,9 @@ La recherche parcourt la structure relationnelle du catalogue. Un préfixe préc
 | `title` | Texte | Titre de piste | `title:Interstellar` |
 | `artist` / `albumartist` | Texte | Interprète ou artiste de l’album | `artist:Coltrane`, `albumartist:Metallica` |
 | `album` | Texte | Titre d’album | `album:"Kind of Blue"` |
-| `recording` | Texte/ID | Identité de l’interprétation enregistrée | `recording:9f…`, `recording:"So What"` |
-| `work` | Texte/ID | Œuvre interprétée | `work:"All Along the Watchtower"` |
-| `releasegroup` | Texte/ID | Identité de l’album commune à ses éditions | `releasegroup:5c…` |
+| `recording` | Texte | Titre de l’interprétation enregistrée | `recording:"So What"` |
+| `work` | Texte | Titre de l’œuvre interprétée | `work:"All Along the Watchtower"` |
+| `releasegroup` | Texte | Titre commun aux éditions d’un album | `releasegroup:"Kind of Blue"` |
 | `genre` | Texte | Genre musical | `genre:=Jazz`, `genre:metal` |
 | `label` | Texte | Label discographique | `label:"Blue Note"` |
 | `year` | Intervalle/nombre | Année de parution | `year:1994`, `year:1985..1995` |
@@ -48,6 +48,8 @@ La recherche parcourt la structure relationnelle du catalogue. Un préfixe préc
 | `tag` | Texte | Étiquette personnelle | `tag:vinyl`, `album.tag:audiophile` |
 | `note` | Texte | Texte de la note Markdown personnelle | `note:remaster`, `artist.note:concert` |
 
+Les comparaisons textuelles utilisent les titres ou les noms du champ choisi, y compris les alias d’artistes. `album:13` trouve les titres d’album contenant `13`, tandis que `album:=13` exige le titre exact `13`. Pour comparer un identifiant MusicBrainz, utilisez une comparaison exacte explicite comme `album.mbid:=<ID>` ou `performer.mbid:=<ID>`. Les règles existantes qui utilisaient des identifiants comme texte peuvent être adaptées à cette syntaxe.
+
 <div id="credits-and-who-did-what" data-legacy-anchor></div>
 
 ### Crédits : qui a fait quoi ?
@@ -66,11 +68,11 @@ aede query "guest:\"zakk wylde\""               # invité sur un album hors comp
 aede query "compilationartist:\"miles davis\""  # interprète sur une compilation
 aede query "contributor:\"rick rubin\""         # contribution hors interprétation
 aede query "with:\"zakk wylde\""                # co-interprète sur la même piste
-aede query 'work:MUSICBRAINZ_PARENT_WORK_ID soloist:"A Soloist"' # mouvements identifiés
+aede query 'work.mbid:=MUSICBRAINZ_PARENT_WORK_ID soloist:"A Soloist"' # mouvements identifiés
 aede query 'work:"Symphony No. 5" movement:Allegro'       # tags WORK/mouvement locaux
 ```
 
-Les champs d’identité (`recording`, `work`, `releasegroup`) acceptent le titre affiché ou l’identifiant MusicBrainz. `instrument` recherche les attributs d’un crédit. `guest`, `compilationartist`, `contributor` et `with` suivent les liens de participation pour retrouver les pistes correspondantes. Les alias `collaborator` et `compilation-artist` sont aussi acceptés.
+`instrument` recherche les attributs d’un crédit. `guest`, `compilationartist`, `contributor` et `with` suivent les liens de participation pour retrouver les pistes correspondantes. Les alias `collaborator` et `compilation-artist` sont aussi acceptés.
 
 Ces champs consultent les tags locaux explicites et les relations obtenues par `aede fetch --credits`. Une donnée de source rattachée par identifiant exact et sans conflit est utilisable automatiquement. Une proposition approximative ou contradictoire ne l’est qu’après `aede review --accept=<ID>`. Les propositions en attente ou rejetées restent des preuves visibles ; elles ne deviennent pas discrètement des relations de recherche. L’index des sources est construit une fois par requête, sans reparcourir toute la bibliothèque pour chaque piste et chaque terme.
 

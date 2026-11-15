@@ -22,9 +22,9 @@ Use `*:"AC:DC"` or `*:"OR"` to search across fields without interpreting a colon
 | `title`                  | Text         | Track title                   | `title:Interstellar`                       |
 | `artist` / `albumartist` | Text         | Performer or release artist   | `artist:Coltrane`, `albumartist:Metallica` |
 | `album`                  | Text         | Album title                   | `album:"Kind of Blue"`                     |
-| `recording`              | Text/ID      | Canonical recorded performance | `recording:9f…`, `recording:"So What"`      |
-| `work`                   | Text/ID      | Composition realised by it    | `work:"All Along the Watchtower"`           |
-| `releasegroup`           | Text/ID      | Album identity across editions | `releasegroup:5c…`                           |
+| `recording`              | Text         | Recorded performance title    | `recording:"So What"`                      |
+| `work`                   | Text         | Composition title              | `work:"All Along the Watchtower"`           |
+| `releasegroup`           | Text         | Title shared by editions       | `releasegroup:"Kind of Blue"`              |
 | `genre`                  | Text         | Musical genre                 | `genre:=Jazz`, `genre:metal`               |
 | `label`                  | Text         | Record label imprint          | `label:"Blue Note"`                        |
 | `year`                   | Range/Number | Release year                  | `year:1994`, `year:1985..1995`             |
@@ -46,7 +46,7 @@ Use `*:"AC:DC"` or `*:"OR"` to search across fields without interpreting a colon
 | `tag`                    | Text         | User tag/label                | `tag:vinyl`, `album.tag:audiophile`        |
 | `note`                   | Text         | User Markdown note content    | `note:remaster`, `artist.note:concert`     |
 
-`album:13` searches for `13` within the album title. To select an edition by its MusicBrainz identifier, supply the complete identifier. `album:=13` requires the full album title to be `13`.
+Text comparisons search the named field’s titles or names, including artist aliases. `album:13` matches any album title containing `13`, while `album:=13` requires the full title to be `13`. To compare a MusicBrainz identifier, use an explicit exact comparison such as `album.mbid:=<ID>` or `performer.mbid:=<ID>`. Existing rules that used identifiers as text can be updated to this syntax.
 
 ### Credits and Who Did What
 
@@ -64,12 +64,11 @@ aede query "guest:\"zakk wylde\""               # guest on a non-compilation rel
 aede query "compilationartist:\"miles davis\""  # performer on a compilation
 aede query "contributor:\"rick rubin\""         # non-performing contribution
 aede query "with:\"zakk wylde\""                # co-performer on the same track
-aede query 'work:MUSICBRAINZ_PARENT_WORK_ID soloist:"A Soloist"' # identified movements
+aede query 'work.mbid:=MUSICBRAINZ_PARENT_WORK_ID soloist:"A Soloist"' # identified movements
 aede query 'work:"Symphony No. 5" movement:Allegro'       # local WORK/movement tags
 ```
 
-The graph identity fields (`recording`, `work`, `releasegroup`) accept either
-the displayed title or the MusicBrainz identifier. `instrument` searches the
+`instrument` searches the
 attributes attached to a credit, while `guest`, `compilationartist`,
 `contributor` and `with` project the corresponding participation links back to
 the tracks they explain. The aliases `collaborator` and `compilation-artist`

@@ -65,6 +65,8 @@ pub enum Test {
     Contains(String),
     /// The text is exactly this, compared normalized.
     Is(String),
+    /// The MusicBrainz identifier equals this, independently of display text.
+    MusicBrainz(String),
     /// The number satisfies the comparison.
     Compare(Compare, f64),
     /// The number falls in the range, either end open.
@@ -319,6 +321,25 @@ fn field_named(name: &str) -> Option<Field> {
         .map(|(_, f)| f.clone())
 }
 
+fn supports_mbid(field: &Field) -> bool {
+    matches!(
+        field,
+        Field::Album
+            | Field::Artist
+            | Field::AlbumArtist
+            | Field::Recording
+            | Field::Work
+            | Field::ReleaseGroup
+            | Field::Label
+            | Field::Credit(_)
+            | Field::Performing
+            | Field::Guest
+            | Field::CompilationArtist
+            | Field::Contributor
+            | Field::Collaborator
+    )
+}
+
 fn is_numeric(field: &Field) -> bool {
     matches!(
         field,
@@ -471,8 +492,9 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
             let Some(what) = closed_vocabulary(&term.field) else {
                 return;
             };
-            let wanted = match &term.test {
-                Test::Contains(value) | Test::Is(value) => text::normalize(value),
+            let (wanted, by_mbid) = match &term.test {
+                Test::Contains(value) | Test::Is(value) => (text::normalize(value), false),
+                Test::MusicBrainz(id) => (id.clone(), true),
                 _ => return,
             };
             if wanted.is_empty() {
@@ -484,17 +506,22 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                     .genres
                     .iter()
                     .any(|g| g.key.contains(&wanted)),
-                Field::Label => context.catalog.labels.iter().any(|l| {
-                    l.key.contains(&wanted)
-                        || l.mbid
-                            .as_deref()
-                            .is_some_and(|mbid| text::normalize(mbid).contains(&wanted))
+                Field::Label if by_mbid => context.catalog.labels.iter().any(|label| {
+                    label
+                        .mbid
+                        .as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case(&wanted))
                         || context
                             .sourced
                             .label_mbids
-                            .get(&l.id)
-                            .is_some_and(|mbid| text::normalize(mbid).contains(&wanted))
+                            .get(&label.id)
+                            .is_some_and(|id| id.eq_ignore_ascii_case(&wanted))
                 }),
+                Field::Label => context
+                    .catalog
+                    .labels
+                    .iter()
+                    .any(|l| l.key.contains(&wanted)),
                 // A role field names a person, and a person who is in the
                 // library but never credited that way is an empty result, not
                 // a misunderstanding.
@@ -505,13 +532,16 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                 | Field::Contributor
                 | Field::Collaborator => {
                     context.catalog.artists.iter().any(|a| {
-                        a.key.contains(&wanted)
-                            || a.aliases
-                                .iter()
-                                .any(|alias| text::normalize(alias).contains(&wanted))
-                            || a.mbid
+                        if by_mbid {
+                            a.mbid
                                 .as_deref()
-                                .is_some_and(|mbid| text::normalize(mbid) == wanted)
+                                .is_some_and(|id| id.eq_ignore_ascii_case(&wanted))
+                        } else {
+                            a.key.contains(&wanted)
+                                || a.aliases
+                                    .iter()
+                                    .any(|alias| text::normalize(alias).contains(&wanted))
+                        }
                     }) || context
                         .sourced
                         .credits
@@ -519,12 +549,15 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                         .chain(context.sourced.edition_credits.values())
                         .flatten()
                         .any(|credit| {
-                            text::normalize(&credit.artist_name).contains(&wanted)
-                                || text::normalize(&credit.artist_mbid) == wanted
-                                || credit
-                                    .credited_as
-                                    .as_deref()
-                                    .is_some_and(|name| text::normalize(name).contains(&wanted))
+                            if by_mbid {
+                                credit.artist_mbid.eq_ignore_ascii_case(&wanted)
+                            } else {
+                                text::normalize(&credit.artist_name).contains(&wanted)
+                                    || credit
+                                        .credited_as
+                                        .as_deref()
+                                        .is_some_and(|name| text::normalize(name).contains(&wanted))
+                            }
                         })
                 }
                 _ => true,
@@ -742,37 +775,29 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
                 low.map(|l| value >= l).unwrap_or(true) && high.map(|h| value <= h).unwrap_or(true)
             }
         },
-        Test::Contains(wanted) if term.field == Field::Album => {
-            let Some(release) = context
-                .catalog
-                .track(track)
-                .and_then(|track| track.release_id)
-                .and_then(|id| context.catalog.release(id))
-            else {
-                return false;
-            };
-            let wanted = text::normalize(wanted);
-            text::normalize(&release.title).contains(&wanted)
-                || release
-                    .mbid
-                    .as_ref()
-                    .is_some_and(|id| text::normalize(id) == wanted)
-        }
         Test::Contains(wanted) => {
             let wanted = text::normalize(wanted);
-            texts_of(&term.field, context, track)
+            values_of(&term.field, context, track, false)
                 .iter()
                 .any(|value| text::normalize(value).contains(&wanted))
         }
-        Test::Is(wanted) if term.field == Field::Member => texts_of(&term.field, context, track)
-            .iter()
-            .any(|value| value == wanted),
+        Test::Is(wanted) if term.field == Field::Member => {
+            values_of(&term.field, context, track, false)
+                .iter()
+                .any(|value| value == wanted)
+        }
         Test::Is(wanted) => {
             let wanted = text::normalize(wanted);
-            texts_of(&term.field, context, track)
+            values_of(&term.field, context, track, false)
                 .iter()
                 .any(|value| text::normalize(value) == wanted)
         }
+        Test::MusicBrainz(wanted) if supports_mbid(&term.field) => {
+            values_of(&term.field, context, track, true)
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(wanted))
+        }
+        Test::MusicBrainz(_) => false,
     }
 }
 
@@ -850,7 +875,7 @@ fn flag_of(field: &Field, context: &Context, track: Id) -> bool {
             .any(|scope| annotation(scope, context, track).is_some_and(|a| a.loved)),
         // Any other field used as a bare flag asks whether it holds anything.
         _ => {
-            !texts_of(field, context, track).is_empty()
+            !values_of(field, context, track, false).is_empty()
                 || number_of(field, context, track).is_some()
         }
     }
@@ -891,13 +916,12 @@ fn number_of(field: &Field, context: &Context, track: Id) -> Option<f64> {
     }
 }
 
-fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
+fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<String> {
     let catalog = context.catalog;
     let Some(track_row) = catalog.track(track) else {
         return Vec::new();
     };
-    let file_view = catalog.file_of_track(track_row);
-    let file = file_view.as_deref();
+    let file = || catalog.file_of_track(track_row);
     let release = track_row.release_id.and_then(|r| catalog.release(r));
     match field {
         Field::Title => vec![track_row.title.clone()],
@@ -908,8 +932,8 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
                 .credits(context.catalog, EntityKind::Track, track)
                 .iter()
             {
-                extend_artist_values(catalog, credit.artist_id, &mut values);
-                if let Some(credited_as) = &credit.credited_as {
+                extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
+                if !mbids && let Some(credited_as) = &credit.credited_as {
                     push_unique(&mut values, credited_as.clone());
                 }
             }
@@ -919,33 +943,25 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
                     .credits(context.catalog, EntityKind::Release, release_id)
                     .iter()
                 {
-                    extend_artist_values(catalog, credit.artist_id, &mut values);
+                    extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
                 }
             }
             for credit in sourced_credits(context, track) {
-                extend_sourced_credit_values(credit, &mut values);
+                extend_sourced_credit_values(credit, &mut values, mbids);
             }
             values
         }
         Field::Album => release
-            .map(|r| {
-                let mut values = vec![r.title.clone()];
-                if let Some(mbid) = &r.mbid {
-                    values.push(mbid.clone());
-                }
-                values
-            })
-            .unwrap_or_default(),
+            .and_then(|r| name_or_mbid(&r.title, r.mbid.as_deref(), mbids))
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
         Field::Recording => catalog
             .recording(track_row.recording_id)
-            .map(|recording| {
-                let mut values = vec![recording.title.clone()];
-                if let Some(mbid) = &recording.mbid {
-                    values.push(mbid.clone());
-                }
-                values
-            })
-            .unwrap_or_default(),
+            .and_then(|r| name_or_mbid(&r.title, r.mbid.as_deref(), mbids))
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
         Field::Work => {
             let mut values = catalog
                 .recording(track_row.recording_id)
@@ -954,30 +970,38 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
                         .work_ids
                         .iter()
                         .filter_map(|&id| catalog.work(id))
-                        .flat_map(|work| vec![work.title.clone(), work.mbid.clone()])
+                        .map(|work| if mbids { &work.mbid } else { &work.title })
+                        .cloned()
                         .collect()
                 })
                 .unwrap_or_default();
             // A local WORK/grouping tag is searchable even without an MBID.
             // This is text on one file, not a new canonical work identity.
-            if let Some(work_tag) = file.and_then(|file| file.first_tag("grouping")) {
-                push_unique(&mut values, work_tag.to_string());
+            if !mbids
+                && let Some(work_tag) =
+                    file().and_then(|file| file.first_tag("grouping").map(str::to_owned))
+            {
+                push_unique(&mut values, work_tag);
             }
             if let Some(works) = context.sourced.works.get(&track_row.recording_id) {
                 for work in works {
-                    push_unique(&mut values, work.title.clone());
-                    push_unique(&mut values, work.mbid.clone());
+                    push_unique(
+                        &mut values,
+                        if mbids { &work.mbid } else { &work.title }.clone(),
+                    );
                 }
             }
             if let Some(parents) = context.sourced.work_parents.get(&track_row.recording_id) {
                 for parent in parents {
-                    push_unique(&mut values, parent.title.clone());
-                    push_unique(&mut values, parent.mbid.clone());
+                    push_unique(
+                        &mut values,
+                        if mbids { &parent.mbid } else { &parent.title }.clone(),
+                    );
                 }
             }
             values
         }
-        Field::Movement => file
+        Field::Movement => file()
             .map(|file| {
                 ["movement", "movementnumber"]
                     .into_iter()
@@ -988,11 +1012,11 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
         Field::ReleaseGroup => release
             .and_then(|r| r.release_group_id)
             .and_then(|id| catalog.release_group(id))
-            .map(|group| vec![group.title.clone(), group.mbid.clone()])
+            .map(|group| vec![if mbids { &group.mbid } else { &group.title }.clone()])
             .unwrap_or_default(),
         Field::AlbumArtist => release
             .and_then(|r| r.album_artist_id)
-            .map(|a| artist_values(catalog, a))
+            .map(|a| artist_values(catalog, a, mbids))
             .unwrap_or_default(),
         Field::Genre => {
             let mut names: Vec<String> = context
@@ -1016,11 +1040,11 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
             .map(|r| {
                 r.label_ids.iter().fold(Vec::new(), |mut values, &id| {
                     if let Some(label) = catalog.label(id) {
-                        values.push(label.name.clone());
-                        if let Some(mbid) = &label.mbid {
-                            values.push(mbid.clone());
+                        if let Some(value) = name_or_mbid(&label.name, label.mbid.as_deref(), mbids)
+                        {
+                            values.push(value.to_owned());
                         }
-                        if let Some(mbid) = context.sourced.label_mbids.get(&id) {
+                        if mbids && let Some(mbid) = context.sourced.label_mbids.get(&id) {
                             push_unique(&mut values, mbid.clone());
                         }
                     }
@@ -1028,9 +1052,8 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
                 })
             })
             .unwrap_or_default(),
-        Field::Comment => file
-            .and_then(|f| f.tags.get("comment"))
-            .cloned()
+        Field::Comment => file()
+            .and_then(|f| f.tags.get("comment").cloned())
             .unwrap_or_default(),
         // The tag first, because it costs nothing — raw tags are in the
         // catalog. The sidecar is only opened when the tag holds nothing, and
@@ -1081,11 +1104,14 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
         Field::Reference => EntityRef::of(catalog, EntityKind::Track, track)
             .map(|r| vec![r.to_token()])
             .unwrap_or_default(),
-        Field::Container => file
+        Field::Container => file()
             .map(|f| vec![f.properties.container.clone()])
             .unwrap_or_default(),
-        Field::Path => file.map(|f| vec![f.path.clone()]).unwrap_or_default(),
-        Field::Codec => file
+        Field::Path => catalog
+            .file(track_row.file_id)
+            .map(|f| vec![f.path.clone()])
+            .unwrap_or_default(),
+        Field::Codec => file()
             .map(|f| {
                 vec![
                     f.properties.codec.clone(),
@@ -1094,10 +1120,10 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
                 ]
             })
             .unwrap_or_default(),
-        Field::Performing => credits_as_text(context, track, |role, _| {
+        Field::Performing => credit_values(context, track, mbids, |role, _| {
             crate::model::is_performing_role(role)
         }),
-        Field::Credit(role) => credits_as_text(context, track, |credited, attributes| {
+        Field::Credit(role) => credit_values(context, track, mbids, |credited, attributes| {
             credited == *role
                 || (*role == "orchestra" && credited == "performing orchestra")
                 || (*role == "soloist"
@@ -1135,7 +1161,7 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
             values
         }
         Field::Guest | Field::CompilationArtist | Field::Contributor | Field::Collaborator => {
-            participation_values(field, context, track, release)
+            participation_values(field, context, track, release, mbids)
         }
         Field::Tag(scope) => annotation(*scope, context, track)
             .map(|a| a.tags.iter().cloned().collect())
@@ -1147,8 +1173,8 @@ fn texts_of(field: &Field, context: &Context, track: Id) -> Vec<String> {
         // A bare word searches where a person would expect it to.
         Field::Anything => {
             let mut all = vec![track_row.title.clone()];
-            all.extend(texts_of(&Field::Artist, context, track));
-            all.extend(texts_of(&Field::Album, context, track));
+            all.extend(values_of(&Field::Artist, context, track, false));
+            all.extend(values_of(&Field::Album, context, track, false));
             all
         }
         _ => Vec::new(),
@@ -1161,20 +1187,24 @@ fn push_unique(values: &mut Vec<String>, value: String) {
     }
 }
 
-fn artist_values(catalog: &Catalog, artist_id: Id) -> Vec<String> {
+fn name_or_mbid<'a>(name: &'a str, mbid: Option<&'a str>, mbids: bool) -> Option<&'a str> {
+    if mbids { mbid } else { Some(name) }
+}
+
+fn artist_values(catalog: &Catalog, artist_id: Id, mbids: bool) -> Vec<String> {
     let Some(artist) = catalog.artist(artist_id) else {
         return Vec::new();
     };
-    let mut values = vec![artist.name.clone()];
-    if let Some(mbid) = &artist.mbid {
-        values.push(mbid.clone());
+    if mbids {
+        return artist.mbid.iter().cloned().collect();
     }
+    let mut values = vec![artist.name.clone()];
     values.extend(artist.aliases.iter().cloned());
     values
 }
 
-fn extend_artist_values(catalog: &Catalog, artist_id: Id, values: &mut Vec<String>) {
-    for value in artist_values(catalog, artist_id) {
+fn extend_artist_values(catalog: &Catalog, artist_id: Id, values: &mut Vec<String>, mbids: bool) {
+    for value in artist_values(catalog, artist_id, mbids) {
         push_unique(values, value);
     }
 }
@@ -1202,17 +1232,25 @@ fn sourced_credits<'a>(
         .collect()
 }
 
-fn extend_sourced_credit_values(credit: &crate::sources::CreditLink, values: &mut Vec<String>) {
+fn extend_sourced_credit_values(
+    credit: &crate::sources::CreditLink,
+    values: &mut Vec<String>,
+    mbids: bool,
+) {
+    if mbids {
+        push_unique(values, credit.artist_mbid.clone());
+        return;
+    }
     push_unique(values, credit.artist_name.clone());
-    push_unique(values, credit.artist_mbid.clone());
     if let Some(credited_as) = &credit.credited_as {
         push_unique(values, credited_as.clone());
     }
 }
 
-fn credits_as_text(
+fn credit_values(
     context: &Context,
     track: Id,
+    mbids: bool,
     wanted: impl Fn(&str, &[crate::model::CreditAttribute]) -> bool,
 ) -> Vec<String> {
     let catalog = context.catalog;
@@ -1221,8 +1259,8 @@ fn credits_as_text(
         .into_iter()
         .filter(|credit| wanted(&credit.role, &credit.attributes))
     {
-        extend_artist_values(catalog, credit.artist_id, &mut values);
-        if let Some(credited_as) = &credit.credited_as {
+        extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
+        if !mbids && let Some(credited_as) = &credit.credited_as {
             push_unique(&mut values, credited_as.clone());
         }
     }
@@ -1230,7 +1268,7 @@ fn credits_as_text(
         .into_iter()
         .filter(|credit| wanted(&credit.role, &credit.attributes))
     {
-        extend_sourced_credit_values(credit, &mut values);
+        extend_sourced_credit_values(credit, &mut values, mbids);
     }
     values
 }
@@ -1240,6 +1278,7 @@ fn participation_values(
     context: &Context,
     track: Id,
     release: Option<&crate::model::Release>,
+    mbids: bool,
 ) -> Vec<String> {
     let catalog = context.catalog;
     if catalog.track(track).is_none() {
@@ -1271,19 +1310,19 @@ fn participation_values(
             .into_iter()
             .filter(|credit| !crate::model::is_performing_role(&credit.role))
         {
-            extend_artist_values(catalog, credit.artist_id, &mut values);
+            extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
         }
         for credit in sourced_credits(context, track)
             .into_iter()
             .filter(|credit| !crate::model::is_performing_role(&credit.role))
         {
-            extend_sourced_credit_values(credit, &mut values);
+            extend_sourced_credit_values(credit, &mut values, mbids);
         }
         return values;
     }
     let Some(release) = release else {
         return if matches!(field, Field::Collaborator) && distinct_performers.len() > 1 {
-            performer_values(catalog, &performing, &sourced_performing)
+            performer_values(catalog, &performing, &sourced_performing, mbids)
         } else {
             Vec::new()
         };
@@ -1294,12 +1333,12 @@ fn participation_values(
             if !release.is_compilation {
                 for credit in performing {
                     if release.album_artist_id != Some(credit.artist_id) {
-                        extend_artist_values(catalog, credit.artist_id, &mut values);
+                        extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
                     }
                 }
                 for credit in sourced_performing {
                     if !is_album_artist(catalog, release, credit) {
-                        extend_sourced_credit_values(credit, &mut values);
+                        extend_sourced_credit_values(credit, &mut values, mbids);
                     }
                 }
             }
@@ -1308,19 +1347,19 @@ fn participation_values(
             if release.is_compilation {
                 for credit in performing {
                     if release.album_artist_id != Some(credit.artist_id) {
-                        extend_artist_values(catalog, credit.artist_id, &mut values);
+                        extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
                     }
                 }
                 for credit in sourced_performing {
                     if !is_album_artist(catalog, release, credit) {
-                        extend_sourced_credit_values(credit, &mut values);
+                        extend_sourced_credit_values(credit, &mut values, mbids);
                     }
                 }
             }
         }
         Field::Contributor => unreachable!("contributors are handled before release lookup"),
         Field::Collaborator if distinct_performers.len() > 1 => {
-            return performer_values(catalog, &performing, &sourced_performing);
+            return performer_values(catalog, &performing, &sourced_performing, mbids);
         }
         _ => {}
     }
@@ -1368,16 +1407,17 @@ fn performer_values(
     catalog: &Catalog,
     local: &[&crate::model::Credit],
     sourced: &[&crate::sources::CreditLink],
+    mbids: bool,
 ) -> Vec<String> {
     let mut values = Vec::new();
     let mut seen = BTreeSet::new();
     for credit in local {
         if seen.insert(credit.artist_id) {
-            extend_artist_values(catalog, credit.artist_id, &mut values);
+            extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
         }
     }
     for credit in sourced {
-        extend_sourced_credit_values(credit, &mut values);
+        extend_sourced_credit_values(credit, &mut values, mbids);
     }
     values
 }

@@ -770,7 +770,8 @@ fn track_parent_navigation_keeps_the_trusted_snapshot_and_independent_evidence()
                 .len(),
             2
         );
-        let query = json::parse(&read(&["query", &format!("work:{parent}"), "--json"])).unwrap();
+        let query =
+            json::parse(&read(&["query", &format!("work.mbid:={parent}"), "--json"])).unwrap();
         assert_eq!(
             query.as_arr().unwrap().len(),
             if trusted { 2 } else { 0 },

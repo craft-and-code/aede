@@ -6,6 +6,7 @@ fn visual_documents_round_trip_every_condition_without_losing_scope_or_grouping(
         "NOT (title:=\"A 'quoted' title\" OR note)",
         "duration:1000..90000 size:>=1048576 bitdepth:24",
         "composer:Bach performer:Gould instrument:piano",
+        "album:13 OR work.mbid:=11111111-2222-4333-8444-555555555555",
         "ref:=\"track:/album/one.flac\"",
         "\"a bare phrase\"",
         "title:\"a\"'\"'\"b\"",
@@ -78,6 +79,7 @@ fn invalid_or_ambiguous_visual_documents_are_not_silently_simplified() {
     for node in [
         serde_json::json!({"kind":"term","field":"bogus","operator":"contains","value":"x"}),
         serde_json::json!({"kind":"term","field":"title","operator":"contains","value":"=exact"}),
+        serde_json::json!({"kind":"term","field":"title","operator":"mbid","value":"123"}),
         serde_json::json!({"kind":"and","children":[]}),
         serde_json::json!({"kind":"term","field":"title","operator":"contains","value":"x","unknown":true}),
     ] {

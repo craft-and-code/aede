@@ -659,6 +659,14 @@ fn relational_fields_project_the_graph_back_onto_tracks() {
                     ("title", "Song One"),
                     ("artist", "A Band"),
                     ("albumartist", "A Band"),
+                    (
+                        "musicbrainz_artistid",
+                        "00000000-0000-0000-0000-000000000013",
+                    ),
+                    (
+                        "musicbrainz_albumartistid",
+                        "00000000-0000-0000-0000-000000000013",
+                    ),
                     ("album", "Album"),
                     ("musicbrainz_recordingid", "rec-1"),
                     ("musicbrainz_workid", "work-1"),
@@ -708,10 +716,50 @@ fn relational_fields_project_the_graph_back_onto_tracks() {
     );
     let d = UserData::default();
 
-    assert_eq!(titles("recording:rec-1", &c, &d), ["Song One"]);
+    for (field, identifier, name, matching) in [
+        (
+            "artist",
+            "00000000-0000-0000-0000-000000000013",
+            "A Band",
+            "Song One",
+        ),
+        (
+            "albumartist",
+            "00000000-0000-0000-0000-000000000013",
+            "A Band",
+            "Song One",
+        ),
+        ("recording", "rec-1", "Song One", "Song One"),
+        ("releasegroup", "group-1", "Album", "Song One"),
+        ("label", "label-1", "Epic", "Song One"),
+    ] {
+        assert!(
+            titles(
+                &format!("{field}:{}", &identifier[identifier.len() - 2..]),
+                &c,
+                &d
+            )
+            .is_empty(),
+            "{field}"
+        );
+        assert!(
+            titles(&format!("{field}:={identifier}"), &c, &d).is_empty(),
+            "{field}"
+        );
+        assert_eq!(
+            titles(&format!("{field}:\"{name}\""), &c, &d),
+            [matching],
+            "{field}"
+        );
+        assert_eq!(
+            titles(&format!("{field}.mbid:={identifier}"), &c, &d),
+            [matching],
+            "{field}"
+        );
+    }
+    assert!(titles("work:work-1", &c, &d).is_empty());
+    assert_eq!(titles("work.mbid:=work-1", &c, &d).len(), 3);
     assert_eq!(titles("work:\"Shared Work\"", &c, &d).len(), 3);
-    assert_eq!(titles("releasegroup:group-1", &c, &d), ["Song One"]);
-    assert_eq!(titles("label:label-1", &c, &d), ["Song One"]);
     assert_eq!(
         titles("instrument:\"electric guitar\"", &c, &d),
         ["Song One"]
@@ -802,7 +850,7 @@ fn relational_fields_include_certain_source_evidence_without_promoting_it() {
                 },
             ],
             works: vec![WorkLink {
-                mbid: "sourced-work".to_string(),
+                mbid: "sourced-work-13".to_string(),
                 title: "A Sourced Work".to_string(),
                 parents: vec![WorkParentLink {
                     mbid: "parent-work".into(),
@@ -849,8 +897,8 @@ fn relational_fields_include_certain_source_evidence_without_promoting_it() {
 
     for expression in [
         "work:\"A Sourced Work\"",
-        "work:sourced-work",
-        "work:parent-work",
+        "work.mbid:=sourced-work-13",
+        "work.mbid:=parent-work",
         "work:\"A Complete Symphony\"",
         "instrument:guitar",
         "soloist:\"Source Guitarist\"",
@@ -860,11 +908,17 @@ fn relational_fields_include_certain_source_evidence_without_promoting_it() {
         "with:\"Source Guitarist\"",
         "composer:\"Source Writer\"",
         "contributor:\"Source Writer\"",
-        "label:label-id",
+        "label.mbid:=label-id",
     ] {
         assert_eq!(
             titles_with_sources(expression, &c, &d, &sources),
             ["A Recording"],
+            "{expression}"
+        );
+    }
+    for expression in ["work:13", "work:parent-work", "label:label-id"] {
+        assert!(
+            titles_with_sources(expression, &c, &d, &sources).is_empty(),
             "{expression}"
         );
     }
@@ -944,7 +998,7 @@ fn exact_and_contains_are_different_questions() {
 }
 
 #[test]
-fn album_contains_matches_the_title_and_requires_a_complete_edition_identifier() {
+fn album_matches_only_the_title_even_when_given_a_complete_edition_identifier() {
     let mut catalog = catalog();
     let actual = "1182917b-cbf8-4cee-869c-0bacb13bb1fb";
     catalog
@@ -962,15 +1016,16 @@ fn album_contains_matches_the_title_and_requires_a_complete_edition_identifier()
     let data = UserData::default();
 
     assert_eq!(titles("album:13", &catalog, &data), ["Satan Spawn"]);
+    assert_eq!(titles("13", &catalog, &data), ["Satan Spawn"]);
     assert!(titles("album:=13", &catalog, &data).is_empty());
+    assert!(titles(&format!("album:{actual}"), &catalog, &data).is_empty());
+    assert!(titles(&format!("album:={actual}"), &catalog, &data).is_empty());
+    assert!(titles(actual, &catalog, &data).is_empty());
     assert_eq!(
-        titles(&format!("album:{actual}"), &catalog, &data),
+        titles(&format!("album.mbid:={actual}"), &catalog, &data),
         ["So What"]
     );
-    assert_eq!(
-        titles(&format!("album:={actual}"), &catalog, &data),
-        ["So What"]
-    );
+    assert!(titles("album.mbid:=13", &catalog, &data).is_empty());
 }
 
 #[test]
@@ -1218,11 +1273,29 @@ fn sourced_performer_ids_distinguish_namesakes_and_preserve_identity_fallbacks()
         let selector = if mbid.is_empty() { name } else { mbid };
         let selected = |sources: &Sources, field: &str| {
             let context = Context::new(&catalog, &data, LOCAL_USER).with_sources(sources);
+            let comparison = if mbid.is_empty() { ":" } else { ".mbid:=" };
             run(
-                &parse(&format!("{field}:\"{selector}\"")).unwrap(),
+                &parse(&format!("{field}{comparison}\"{selector}\"")).unwrap(),
                 &context,
             )
         };
+        if !mbid.is_empty() {
+            for field in [
+                "artist",
+                "albumartist",
+                "performer",
+                "performing",
+                "with",
+                "guest",
+                "compilationartist",
+            ] {
+                assert!(
+                    titles_with_sources(&format!("{field}:{mbid}"), &catalog, &data, &sources)
+                        .is_empty(),
+                    "{field}"
+                );
+            }
+        }
         assert_eq!(selected(&sources, "performer"), [0, 1, 2]);
         assert_eq!(
             selected(&sources, "with"),

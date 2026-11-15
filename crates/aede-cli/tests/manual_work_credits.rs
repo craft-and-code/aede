@@ -198,10 +198,10 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
         "Sourced Work Song",
     ];
     assert_eq!(
-        library.titles("composer:90000000-0000-4000-8000-000000000001"),
+        library.titles("composer.mbid:=90000000-0000-4000-8000-000000000001"),
         expected
     );
-    assert_eq!(library.titles(&format!("work:{WORK}")), expected);
+    assert_eq!(library.titles(&format!("work.mbid:={WORK}")), expected);
 
     for args in [vec!["recording", "recording-two"], vec!["album", "Album B"]] {
         assert!(library.text(&args, false).contains("Manual Writer"));
@@ -264,11 +264,11 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
         true,
     );
     assert_eq!(
-        library.titles("producer:90000000-0000-4000-8000-000000000002"),
+        library.titles("producer.mbid:=90000000-0000-4000-8000-000000000002"),
         ["First Song", "First Song"]
     );
     assert_eq!(
-        library.titles("engineer:90000000-0000-4000-8000-000000000003"),
+        library.titles("engineer.mbid:=90000000-0000-4000-8000-000000000003"),
         ["Second Song"]
     );
     let before_duplicate = library.snapshot();
@@ -330,13 +330,13 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
     library.text(&["review", "--accept", &pending], true);
     assert_eq!(
         library
-            .titles("composer:90000000-0000-4000-8000-000000000001")
+            .titles("composer.mbid:=90000000-0000-4000-8000-000000000001")
             .len(),
         5
     );
     library.text(&["review", "--reject", &pending], true);
     assert_eq!(
-        library.titles("composer:90000000-0000-4000-8000-000000000001"),
+        library.titles("composer.mbid:=90000000-0000-4000-8000-000000000001"),
         expected
     );
     library.text(&["credit", "--exclude", &credit_id], true);
@@ -345,7 +345,7 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
             .run(
                 &[
                     "query",
-                    "composer:90000000-0000-4000-8000-000000000001",
+                    "composer.mbid:=90000000-0000-4000-8000-000000000001",
                     "--json"
                 ],
                 false
@@ -377,7 +377,7 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
     );
     library.text(&["credit", "--undo", &credit_id], true);
     assert_eq!(
-        library.titles("composer:90000000-0000-4000-8000-000000000001"),
+        library.titles("composer.mbid:=90000000-0000-4000-8000-000000000001"),
         expected
     );
     for (command, path) in [
@@ -390,7 +390,7 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
                 .run(
                     &[
                         "query",
-                        "composer:90000000-0000-4000-8000-000000000001",
+                        "composer.mbid:=90000000-0000-4000-8000-000000000001",
                         "--json"
                     ],
                     false
@@ -400,7 +400,7 @@ fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() 
         );
         library.text(&["credit", "--undo", &credit_id], true);
         assert_eq!(
-            library.titles("composer:90000000-0000-4000-8000-000000000001"),
+            library.titles("composer.mbid:=90000000-0000-4000-8000-000000000001"),
             expected
         );
     }
@@ -766,7 +766,7 @@ fn parent_work_navigation_reaches_exact_child_performances_without_new_observati
     library.text(&["sources", "--import", document.to_str().unwrap()], true);
     let source_before = std::fs::read(sources::sources_path(&library.data())).unwrap();
     let graph_before = library.text(&["export", "--graph"], false);
-    let parent_titles = library.titles(&format!("work:{PARENT}"));
+    let parent_titles = library.titles(&format!("work.mbid:={PARENT}"));
     let second =
         json::parse(&library.text(&["track", "Second Performance", "--json"], false)).unwrap();
     let second_parents = second.as_arr().unwrap()[0]
@@ -936,7 +936,7 @@ fn an_attached_manual_credit_cannot_be_duplicated_after_its_representative_chang
         );
         assert_eq!(
             library
-                .titles("composer:90000000-0000-4000-8000-000000000001")
+                .titles("composer.mbid:=90000000-0000-4000-8000-000000000001")
                 .len(),
             2,
             "{kind}"
@@ -973,7 +973,7 @@ fn an_attached_manual_credit_cannot_be_duplicated_after_its_representative_chang
         library.text(&["credit", "--undo", id], true);
         assert_eq!(
             library
-                .titles("composer:90000000-0000-4000-8000-000000000001")
+                .titles("composer.mbid:=90000000-0000-4000-8000-000000000001")
                 .len(),
             2
         );
@@ -1010,7 +1010,7 @@ fn an_attached_manual_credit_cannot_be_duplicated_after_its_representative_chang
         store::save(&catalog(&["A"]), &store::catalog_path(&library.data())).unwrap();
         assert_eq!(
             library
-                .titles("composer:90000000-0000-4000-8000-000000000001")
+                .titles("composer.mbid:=90000000-0000-4000-8000-000000000001")
                 .len(),
             1
         );
@@ -1108,7 +1108,7 @@ fn adding_an_edition_credit_cannot_retarget_retained_credits_to_another_edition(
         let first = add("producer");
         assert!(first.status.success(), "{first:?}");
         assert_eq!(
-            library.titles("producer:90000000-0000-4000-8000-000000000004"),
+            library.titles("producer.mbid:=90000000-0000-4000-8000-000000000004"),
             ["A Song"]
         );
         let retained = std::fs::read(sources::sources_path(&library.data())).unwrap();
@@ -1132,11 +1132,11 @@ fn adding_an_edition_credit_cannot_retarget_retained_credits_to_another_edition(
         );
         if allowed {
             assert_eq!(
-                library.titles("producer:90000000-0000-4000-8000-000000000004"),
+                library.titles("producer.mbid:=90000000-0000-4000-8000-000000000004"),
                 ["A Song"]
             );
             assert_eq!(
-                library.titles("engineer:90000000-0000-4000-8000-000000000004"),
+                library.titles("engineer.mbid:=90000000-0000-4000-8000-000000000004"),
                 ["A Song"]
             );
         } else {
@@ -1542,7 +1542,7 @@ fn manual_recording_credits_keep_their_known_performance_when_file_identity_chan
             }
             assert_eq!(library.titles("producer:Local Player"), ["One Song"]);
             assert_eq!(
-                library.titles("composer:90000000-0000-4000-8000-000000000001"),
+                library.titles("composer.mbid:=90000000-0000-4000-8000-000000000001"),
                 ["One Song"]
             );
             let retained = std::fs::read(sources::sources_path(&library.data())).unwrap();
@@ -1569,7 +1569,7 @@ fn manual_recording_credits_keep_their_known_performance_when_file_identity_chan
                 if allowed { vec!["One Song"] } else { vec![] }
             );
             assert_eq!(
-                library.titles("composer:90000000-0000-4000-8000-000000000001"),
+                library.titles("composer.mbid:=90000000-0000-4000-8000-000000000001"),
                 ["One Song"]
             );
             assert_eq!(

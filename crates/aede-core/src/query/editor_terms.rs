@@ -20,6 +20,9 @@ pub(super) fn fields() -> Vec<Value> {
         if asks_whether_it_holds_anything(field) && !operators.contains(&"set") {
             operators.push("set");
         }
+        if supports_mbid(field) {
+            operators.push("mbid");
+        }
         out.push(json!({"name":name,"operators":operators}));
     }
     out
@@ -46,6 +49,7 @@ pub(super) fn project(term: &Term) -> Result<Value, String> {
     let (operator, value) = match &term.test {
         Test::Contains(text) => ("contains", json!(text)),
         Test::Is(text) => ("is", json!(text)),
+        Test::MusicBrainz(id) => ("mbid", json!(id)),
         Test::Compare(compare, number) => (
             match compare {
                 Compare::Equal => "eq",
@@ -93,13 +97,13 @@ pub(super) fn emit(value: &Value) -> Result<String, String> {
     };
     let operator = value["operator"].as_str().ok_or("Missing comparison.")?;
     let (allowed, suffix) = match operator {
-        "contains" | "is" => {
+        "contains" | "is" | "mbid" => {
             let text = value["value"].as_str().ok_or("Missing condition text.")?;
             (
                 vec!["kind", "field", "operator", "value"],
                 format!(
                     "{}{}",
-                    if operator == "is" { "=" } else { "" },
+                    if operator == "contains" { "" } else { "=" },
                     quoted(text)
                 ),
             )
@@ -142,6 +146,8 @@ pub(super) fn emit(value: &Value) -> Result<String, String> {
         format!("*:{suffix}")
     } else if operator == "set" && !is_flag(&field) {
         field_name.to_owned()
+    } else if operator == "mbid" {
+        format!("{field_name}.mbid:{suffix}")
     } else {
         format!("{field_name}:{suffix}")
     };
@@ -151,7 +157,7 @@ pub(super) fn emit(value: &Value) -> Result<String, String> {
     };
     if actual.field != field
         || project(&actual)?["operator"] != operator
-        || matches!(&actual.test,Test::Contains(t)|Test::Is(t) if Some(t.as_str())!=value["value"].as_str())
+        || matches!(&actual.test, Test::Contains(t) | Test::Is(t) | Test::MusicBrainz(t) if Some(t.as_str()) != value["value"].as_str())
     {
         return Err("The condition cannot be represented without changing its meaning.".into());
     }
