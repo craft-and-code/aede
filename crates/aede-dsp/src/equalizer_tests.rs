@@ -212,6 +212,24 @@ fn sample_peak_reserve_covers_impulses_at_extreme_widths_and_clocks() {
 }
 
 #[test]
+fn near_critical_bell_cuts_keep_a_finite_conservative_impulse_bound() {
+    for gain in [-11.99, -12., -12.01] {
+        let p = profile(FilterKind::Bell, 31.25, gain, 1.);
+        let rate = 44_100;
+        let bound = p.peak_bound(rate).unwrap();
+        let mut impulse = vec![0.; 16_384];
+        impulse[0] = 1.;
+        ParametricEqualizer::new(rate, 1, &p)
+            .unwrap()
+            .process_interleaved(&mut impulse)
+            .unwrap();
+        let measured: f64 = impulse.iter().map(|sample| f64::from(sample.abs())).sum();
+        assert!(measured <= bound * (1. + 1e-6));
+        assert!(bound < 4., "{gain} dB: impulse bound {bound}");
+    }
+}
+
+#[test]
 fn unrounded_controls_cannot_cross_a_band_boundary_or_hide_an_inapplicable_gain() {
     for (frequency, gain, q) in [
         (9.99999999, 0., 1.),

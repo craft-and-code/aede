@@ -70,7 +70,7 @@ impl LivePipeline {
     pub fn new(rate: u32, profile: &Profile) -> Result<Self, Error> {
         Ok(Self {
             rate,
-            reference_bound: profile.filter_bound(rate)?,
+            reference_bound: profile.playback_filter_bound(rate)?,
             ceiling: profile.ceiling_db,
             requested: profile.clone(),
             current: Branch::new(rate, profile, 1.)?,
@@ -108,7 +108,7 @@ impl LivePipeline {
         if self.finished || profile.ceiling_db != self.ceiling {
             return Err(Error::InvalidProfile);
         }
-        profile.filter_bound(self.rate)?;
+        profile.playback_filter_bound(self.rate)?;
         Ok(())
     }
     /// Prepare a replacement and warm bounded past input; never interpolate IIR coefficients.
@@ -126,7 +126,8 @@ impl LivePipeline {
         self.begin(profile)
     }
     fn begin(&mut self, profile: Profile) -> Result<(), Error> {
-        let gain = (self.reference_bound / profile.filter_bound(self.rate)?).min(1.) as f32;
+        let gain =
+            (self.reference_bound / profile.playback_filter_bound(self.rate)?).min(1.) as f32;
         let mut next = Branch::new(self.rate, &profile, gain)?;
         let base = self.inputs.saturating_sub(self.history.len() as u64);
         next.skip = self.emitted.checked_sub(base).ok_or(Error::InvalidPcm)?;

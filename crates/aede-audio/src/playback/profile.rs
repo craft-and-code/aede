@@ -250,19 +250,21 @@ impl PlaybackProfile {
         self.validate()?;
         ToneControls::new(self.bass, self.treble).map_err(|e| e.to_string())
     }
-    /// Preamp plus the existing tone reserve, without normalization or peak evidence.
+    /// Conservative legacy gain for sinks that do not own a complete output protector.
     pub fn gain(&self) -> Result<f32, String> {
         Ok(self.preamp + self.tone()?.safe_preamp_db())
     }
-    /// Additional reserve for a peak that already includes source normalization.
+    /// Fixed reserve for normalized source peaks and prepared output resources.
+    /// Tone and preamp act on the signal before the final output protector.
     pub fn headroom(&self, rate: u32, peak: Option<f32>) -> Result<Headroom, String> {
         self.validate()?;
         effects::preventive_headroom(
             peak,
             self.effects.preventive_ceiling_db(),
-            self.preamp,
-            self.effects.filter_bound(rate).map_err(|e| e.to_string())?
-                * 10_f64.powf(-f64::from(self.tone()?.safe_preamp_db()) / 20.),
+            0.,
+            self.effects
+                .playback_filter_bound(rate)
+                .map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())
     }

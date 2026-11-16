@@ -29,20 +29,38 @@ impl Profile {
         super::eq_level::gain_db(&self.equalizer, rate, self.equalizer_compensation)
     }
     pub fn filter_bound(&self, rate: u32) -> Result<f64, Error> {
-        let equalizer = self
-            .equalizer
+        let equalizer = self.equalizer_peak_bound(rate)?;
+        Ok((self.resource_bound(rate)?
+            * equalizer
+            * 10_f64.powf(f64::from(self.equalizer_compensation_db(rate)?) / 20.))
+        .max(1.))
+    }
+    /// Fixed reserve for a playback stage with a final limiter or sample guard.
+    ///
+    /// Use conservative FIR/crossfeed bounds. Ordinary EQ uses the available signal
+    /// headroom; the final protector sees actual filtered peaks. Stacked extreme
+    /// filters still reserve numeric range before the biquad output reaches f32 PCM.
+    pub fn playback_filter_bound(&self, rate: u32) -> Result<f64, Error> {
+        const MAX_UNSCALED_EQ_GAIN: f64 = 1e6;
+        let equalizer = self.equalizer_peak_bound(rate)?;
+        let compensation = 10_f64.powf(f64::from(self.equalizer_compensation_db(rate)?) / 20.);
+        // Also bound the intermediate EQ output before level compensation is applied.
+        let numeric_reserve = (equalizer * compensation.max(1.) / MAX_UNSCALED_EQ_GAIN).max(1.);
+        Ok(self.resource_bound(rate)?.max(1.) * numeric_reserve)
+    }
+    fn equalizer_peak_bound(&self, rate: u32) -> Result<f64, Error> {
+        self.equalizer
             .peak_bound(rate)
-            .map_err(|_| Error::InvalidProfile)?;
+            .map_err(|_| Error::InvalidProfile)
+    }
+    fn resource_bound(&self, rate: u32) -> Result<f64, Error> {
         Ok(self
             .impulse
             .as_ref()
             .map(|p| p.peak_bound_at_rate(rate))
             .transpose()?
             .unwrap_or(1.)
-            * self.crossfeed_config.peak_bound(rate, self.crossfeed)?
-            * equalizer
-            * 10_f64.powf(f64::from(self.equalizer_compensation_db(rate)?) / 20.))
-        .map(|v| v.max(1.))
+            * self.crossfeed_config.peak_bound(rate, self.crossfeed)?)
     }
 }
 /// Captured stereo processor outside device callbacks; finish drains all FIR and lookahead once.

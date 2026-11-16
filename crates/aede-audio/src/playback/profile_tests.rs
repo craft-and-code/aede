@@ -115,6 +115,20 @@ fn measured_normalization_preserves_scope_and_conservative_peak_reserve() {
 }
 
 #[test]
+fn an_equalizer_already_selected_at_start_keeps_the_source_gain() {
+    let mut corrected = PlaybackProfile::neutral();
+    corrected.effects.equalizer.enabled = true;
+    let bands = corrected.effects.equalizer.band_count;
+    for band in corrected.effects.equalizer.bands.iter_mut().take(bands) {
+        band.gain_db = -12.;
+    }
+    assert!(corrected.effects.filter_bound(44_100).unwrap() > 5.);
+
+    let source = SourceGain::AlreadyApplied { peak: Some(0.2) };
+    assert_eq!(corrected.prepare(44_100, source).unwrap().gain_db, 0.);
+}
+
+#[test]
 fn live_filter_admission_keeps_source_clock_gain_and_protection_ownership() {
     let base = PlaybackProfile::neutral();
     let mut next = base.clone();
@@ -217,52 +231,62 @@ fn live_broad_controls_keep_captured_lifecycle_and_album_evidence_until_reopen()
 }
 
 #[test]
-fn measured_tone_boost_uses_available_headroom_instead_of_muting_the_other_bands() {
+fn measured_or_unknown_source_peaks_do_not_cancel_tone_or_preamp_intent() {
     for legacy in [false, true] {
         let profile = PlaybackProfile {
             legacy,
             bass: 6.,
+            treble: 6.,
+            preamp: 3.,
             ..PlaybackProfile::neutral()
         };
-        let quiet = profile
-            .prepare(48000, SourceGain::AlreadyApplied { peak: Some(0.1) })
-            .unwrap();
-        assert!(
-            quiet.gain_db.abs() < 1e-5,
-            "quiet bass boost unexpectedly attenuated: {quiet:?}"
-        );
-        let hot = profile
-            .prepare(48000, SourceGain::AlreadyApplied { peak: Some(1.) })
-            .unwrap();
-        assert!((hot.gain_db + 6.).abs() < 1e-5);
-        let unknown = profile
-            .prepare(48000, SourceGain::AlreadyApplied { peak: None })
-            .unwrap();
-        assert!((unknown.gain_db + 6.).abs() < 1e-5);
-        assert!(!unknown.headroom.unwrap().measured);
+        for peak in [Some(0.1), Some(1.), None] {
+            let controls = profile
+                .prepare(48000, SourceGain::AlreadyApplied { peak })
+                .unwrap();
+            assert_eq!(controls.gain_db, 3., "source peak {peak:?}");
+            assert_eq!(controls.tone.bass_db(), 6.);
+            assert_eq!(controls.tone.treble_db(), 6.);
+            assert_eq!(controls.headroom.unwrap().measured, peak.is_some());
+        }
     }
 }
 
 #[test]
 fn prepared_shelf_controls_boost_the_requested_band_without_cutting_the_other_band_when_safe() {
     use std::f64::consts::TAU;
-    for (bass, treble, frequency, expected) in [
-        (6., 0., 40., 6.),
-        (6., 0., 12000., 0.),
-        (0., 6., 100., 0.),
-        (0., 6., 16000., 6.),
+    for (bass, treble, preamp, frequency, expected) in [
+        (6., 0., 0., 40., 6.),
+        (-6., 0., 0., 40., -6.),
+        (6., 0., 0., 12000., 0.),
+        (0., 6., 0., 100., 0.),
+        (0., 6., 0., 16000., 6.),
+        (0., -6., 0., 16000., -6.),
+        (0., 0., 6., 40., 6.),
+        (0., 0., 6., 16000., 6.),
+        (0., 0., -6., 40., -6.),
+        (0., 0., -6., 16000., -6.),
     ] {
         let profile = PlaybackProfile {
             bass,
             treble,
+            preamp,
             ..PlaybackProfile::neutral()
         };
-        let prepared = profile
-            .prepare(48000, SourceGain::AlreadyApplied { peak: Some(0.1) })
-            .unwrap();
+        let source = SourceGain::AlreadyApplied { peak: None };
+        let prepared = profile.prepare(48000, source).unwrap();
+        #[cfg(feature = "profiles-json")]
+        {
+            let live = PlaybackProfile::neutral()
+                .live_source_controls(&profile, 48000, source, None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(live.tone, prepared.tone);
+            assert_eq!(live.gain_db, prepared.gain_db);
+        }
         let mut dsp = crate::dsp::Dsp::new(crate::dsp::PcmFormat::new(48000, 1).unwrap());
-        dsp.set_tone(prepared.tone).unwrap();
-        dsp.set_gain_db(prepared.gain_db, 0).unwrap();
+        dsp.transition_controls(prepared.tone, prepared.gain_db)
+            .unwrap();
         let input = (0..48000)
             .map(|i| (0.1 * (TAU * frequency * i as f64 / 48000.).sin()) as f32)
             .collect::<Vec<_>>();
@@ -277,7 +301,7 @@ fn prepared_shelf_controls_boost_the_requested_band_without_cutting_the_other_ba
         let gain = 10. * (energy(&output) / energy(&input)).log10();
         assert!(
             (gain - expected).abs() < 0.5,
-            "bass={bass}, treble={treble}, frequency={frequency}: {gain} dB"
+            "bass={bass}, treble={treble}, preamp={preamp}, frequency={frequency}: {gain} dB"
         );
     }
 }

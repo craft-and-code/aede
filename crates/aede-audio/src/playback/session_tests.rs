@@ -269,6 +269,38 @@ fn empty_and_short_source_visits_complete_once_without_inventing_audio() {
 }
 
 #[test]
+fn boosted_tone_and_preamp_reach_the_selected_output_limiter() {
+    let format = PcmFormat::new(48000, 2).unwrap();
+    let mut profile = PlaybackProfile::neutral();
+    profile.bass = 6.;
+    profile.preamp = 6.;
+    profile.effects.ceiling_db = Some(-1.);
+    let mut session = PlaybackSession::new(format, 48000, profile, 1.).unwrap();
+    session
+        .begin_track(0, SourceGain::AlreadyApplied { peak: None })
+        .unwrap();
+    let input = (0..4800)
+        .flat_map(|i| {
+            let phase = std::f64::consts::TAU * f64::from(i) / 1200.;
+            let sample = 0.75 * phase.sin() as f32;
+            [sample, sample]
+        })
+        .collect::<Vec<_>>();
+    let mut output = session.push_source(&input, 1.).unwrap().samples.to_vec();
+    output.extend(session.end_track(1.).unwrap().samples);
+    output.extend(session.finish(1.).unwrap().samples);
+    assert_eq!(output.len(), input.len());
+    let d = session.diagnostics();
+    assert!(
+        d.input_peak[0] > 1.5,
+        "tone gain was cancelled before protection"
+    );
+    assert!(d.limiter.unwrap().maximum_reduction_db > 4.);
+    assert!(d.output_peak[0] <= 10_f32.powf(-1. / 20.));
+    assert_eq!(d.guarded_samples, 0);
+}
+
+#[test]
 fn diagnostics_report_applied_local_source_gain_and_post_volume_input() {
     let format = crate::dsp::PcmFormat::new(48000, 2).unwrap();
     let mut profile = PlaybackProfile::neutral();

@@ -98,6 +98,121 @@ fn live_updates_refuse_protector_changes_without_mutating_the_admitted_profile()
 }
 
 #[test]
+fn editing_a_bell_changes_the_selected_frequency_without_lowering_quiet_off_band_pcm() {
+    use crate::equalizer::{Band, PointEdit};
+
+    const RATE: u32 = 44_100;
+    let oscillator =
+        |frame: usize, hz: f64| (std::f64::consts::TAU * hz * frame as f64 / f64::from(RATE)).sin();
+    let input = (0..13_230)
+        .map(|frame| [(0.04 * (oscillator(frame, 1000.) + oscillator(frame, 8000.))) as f32; 2])
+        .collect::<Vec<_>>();
+    let magnitude = |frames: &[[f32; 2]], hz: f64| {
+        let end = frames.len();
+        let begin = end - 4410;
+        let (real, imaginary) =
+            frames[begin..]
+                .iter()
+                .enumerate()
+                .fold((0., 0.), |(real, imaginary), (i, frame)| {
+                    let phase = std::f64::consts::TAU * hz * (begin + i) as f64 / f64::from(RATE);
+                    let sample = f64::from(frame[0]);
+                    (
+                        real + sample * phase.cos(),
+                        imaginary + sample * phase.sin(),
+                    )
+                });
+        2. * real.hypot(imaginary) / 4410.
+    };
+    for ceiling_db in [None, Some(-1.)] {
+        let mut base = Profile {
+            ceiling_db,
+            ..Default::default()
+        };
+        base.equalizer.bands[0] = Band::default();
+        for db in [-6., 6.] {
+            let mut live = LivePipeline::new(RATE, &base).unwrap();
+            let mut output = live.push(&input[..4410]).unwrap().to_vec();
+            let next = Profile {
+                equalizer: base
+                    .equalizer
+                    .edit_curve_point(
+                        RATE,
+                        0,
+                        0,
+                        PointEdit::Position {
+                            x: None,
+                            y: Some((24. - db) / 48.),
+                        },
+                    )
+                    .unwrap(),
+                ..base.clone()
+            };
+            live.transition_to(next).unwrap();
+            for chunk in input[4410..].chunks(257) {
+                output.extend_from_slice(live.push(chunk).unwrap());
+            }
+            output.extend_from_slice(live.finish().unwrap());
+            assert_eq!(output.len(), input.len());
+            let off_band_db = 20. * (magnitude(&output, 8000.) / 0.04).log10();
+            assert!(
+                off_band_db.abs() < 0.2,
+                "{db:+} dB: off-band {off_band_db:+.2} dB"
+            );
+            let center_db = 20. * (magnitude(&output, 1000.) / 0.04).log10();
+            assert!(
+                (center_db - db).abs() < 0.1,
+                "expected {db:+} dB, heard {center_db:+.2} dB"
+            );
+            assert_eq!(live.guarded_samples(), 0);
+        }
+    }
+}
+
+#[test]
+fn live_eq_boosts_are_limited_only_when_the_rendered_signal_needs_it() {
+    use crate::equalizer::Band;
+
+    const RATE: u32 = 48_000;
+    let input: Vec<_> = (0..4800)
+        .map(|i| {
+            let sample = 0.8 * (std::f64::consts::TAU * f64::from(i) / 48.).sin() as f32;
+            [sample, -sample]
+        })
+        .collect();
+    for ceiling_db in [None, Some(-1.)] {
+        let base = Profile {
+            ceiling_db,
+            ..Default::default()
+        };
+        let mut profile = base.clone();
+        profile.equalizer.enabled = true;
+        profile.equalizer.bands[0] = Band {
+            gain_db: 12.,
+            ..Band::default()
+        };
+        let mut live = LivePipeline::new(RATE, &base).unwrap();
+        let passage = live.push(&input[..960]).unwrap().len();
+        live.transition_to(profile).unwrap();
+        let mut follows = Vec::new();
+        for block in input[960..].chunks(256) {
+            follows.extend_from_slice(live.push(block).unwrap());
+        }
+        follows.extend_from_slice(live.finish().unwrap());
+        assert_eq!(passage + follows.len(), input.len());
+        let peak = follows.iter().flatten().map(|v| v.abs()).fold(0., f32::max);
+        if let Some(ceiling) = ceiling_db {
+            assert!(peak <= 10_f32.powf(ceiling / 20.));
+            assert!(live.stats().unwrap().maximum_reduction_db > 6.);
+            assert_eq!(live.guarded_samples(), 0);
+        } else {
+            assert_eq!(peak, 1.);
+            assert!(live.guarded_samples() > 0);
+        }
+    }
+}
+
+#[test]
 fn stronger_filters_keep_one_final_protector_and_report_extra_headroom() {
     let base = Profile {
         ceiling_db: Some(-1.),
