@@ -81,10 +81,7 @@ impl NativeOutput {
             let output = aede_audio::integer_output::StreamOutput::open(
                 source,
                 &format!("coreaudio:{id}"),
-                aede_audio::integer_output::Settings {
-                    buffer_ms: render.buffer_ms,
-                    prefill_ms: render.buffer_ms / 5,
-                },
+                render.into(),
             )?;
             Ok(Self::Exact(Box::new(Exact {
                 source,

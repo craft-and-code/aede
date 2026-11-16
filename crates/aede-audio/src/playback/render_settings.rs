@@ -1,7 +1,8 @@
 //! Portable renderer admission; consumers select devices without duplicating policy.
 use crate::dsp::ResamplingQuality;
 pub const TARGET_LUFS_LIMITS: [f64; 2] = [-30., -9.];
-pub const BUFFER_MS_LIMITS: [u32; 2] = [250, 4000];
+pub const BUFFER_MS_LIMITS: [u32; 2] = [100, 4000];
+const MIN_PREFILL_MS: u32 = 50;
 pub const OUTPUT_RATES: [u32; 13] = [
     8000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000,
 ];
@@ -61,9 +62,15 @@ impl RenderSettings {
         usize::try_from((u64::from(rate) * u64::from(self.buffer_ms)).div_ceil(1000))
             .map_err(|_| "Output buffer is too large.".into())
     }
-    /// Rebuffer a larger reserve for robust settings; keep the original 100 ms default.
+    /// Rebuffer one fifth of capacity, with at least 50 ms ready before restarting output.
     pub fn prefill_frames(&self, rate: u32) -> Result<usize, String> {
-        Ok(self.buffer_frames(rate)? / 5)
+        let floor = (u64::from(rate) * u64::from(MIN_PREFILL_MS)).div_ceil(1000) as usize;
+        Ok((self.buffer_frames(rate)? / 5).max(floor))
+    }
+
+    /// Startup and recovery reserve for transports configured in whole milliseconds.
+    pub fn prefill_ms(&self) -> u32 {
+        (self.buffer_ms / 5).max(MIN_PREFILL_MS)
     }
 }
 #[cfg(test)]

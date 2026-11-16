@@ -1,5 +1,23 @@
 use super::*;
 #[test]
+fn shorter_reserve_reduces_processed_queue_without_shrinking_source_window() {
+    let short = RenderSettings {
+        buffer_ms: 100,
+        ..RenderSettings::default()
+    };
+    assert_eq!(short.buffer_frames(48000).unwrap(), 4800);
+    assert_eq!(short.prefill_frames(48000).unwrap(), 2400);
+    assert_eq!(short.transport_window_ms(), 1000);
+    assert!(
+        RenderSettings {
+            buffer_ms: 99,
+            ..short
+        }
+        .validate()
+        .is_err()
+    );
+}
+#[test]
 fn defaults_preserve_the_prior_reference_clock_and_buffer_budget() {
     let defaults = RenderSettings::default();
     assert_eq!(defaults.target_lufs, -18.);

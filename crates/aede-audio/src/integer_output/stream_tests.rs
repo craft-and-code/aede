@@ -29,6 +29,14 @@ impl driver::Driver for Device {
     }
 }
 #[test]
+fn integer_output_accepts_short_pcm_reserve_with_the_same_recovery_floor() {
+    let settings = Settings::from(RenderSettings {
+        buffer_ms: 100,
+        ..RenderSettings::default()
+    });
+    assert_eq!(settings.frames(48000).unwrap(), (4800, 2400));
+}
+#[test]
 fn one_shared_engine_prefills_drains_restores_and_never_reopens_after_completion() {
     let opened = Arc::new(AtomicUsize::new(0));
     let closed = Arc::new(AtomicUsize::new(0));

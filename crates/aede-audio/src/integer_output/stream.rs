@@ -6,6 +6,7 @@ use crate::{
         driver::{self, FactoryFor},
         state::{Fault, Signals},
     },
+    playback::{BUFFER_MS_LIMITS, RenderSettings},
     queue::{PcmConsumer, PcmProducer},
 };
 use std::{
@@ -19,16 +20,21 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
+        RenderSettings::default().into()
+    }
+}
+impl From<RenderSettings> for Settings {
+    fn from(render: RenderSettings) -> Self {
         Self {
-            buffer_ms: 500,
-            prefill_ms: 100,
+            buffer_ms: render.buffer_ms,
+            prefill_ms: render.prefill_ms(),
         }
     }
 }
 impl Settings {
     pub fn frames(self, rate: u32) -> Result<(usize, usize), String> {
         if !(8000..=384000).contains(&rate)
-            || !(250..=4000).contains(&self.buffer_ms)
+            || !(BUFFER_MS_LIMITS[0]..=BUFFER_MS_LIMITS[1]).contains(&self.buffer_ms)
             || self.prefill_ms == 0
             || self.prefill_ms > self.buffer_ms
         {
