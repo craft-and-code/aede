@@ -156,11 +156,15 @@ pub fn artist_albums(catalog: &Catalog, id: Id) -> BTreeSet<Id> {
         .collect()
 }
 fn targets(catalog: &Catalog, target: &EntityRef) -> Result<Vec<EntityRef>, &'static str> {
-    if target.kind == EntityKind::Artist {
-        let id = target.resolve(catalog).ok_or("artist unavailable")?;
-        let albums = artist_albums(catalog, id);
+    if matches!(target.kind, EntityKind::Artist | EntityKind::Label) {
+        let id = target.resolve(catalog).ok_or("selection unavailable")?;
+        let albums: Vec<_> = if target.kind == EntityKind::Label {
+            catalog.releases_of_label(id)
+        } else {
+            artist_albums(catalog, id).into_iter().collect()
+        };
         if albums.is_empty() {
-            return Err("artist has no available albums");
+            return Err("selection has no available albums");
         }
         albums
             .into_iter()
@@ -418,8 +422,18 @@ pub fn observe(
 }
 /// Read-only projection; no stale content, other owner's data or historical completion is credited.
 pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
+    project_with_label_totals(catalog, data, owner, &BTreeMap::new())
+}
+
+pub(crate) fn project_with_label_totals(
+    catalog: &Catalog,
+    data: &UserData,
+    owner: &str,
+    label_totals: &BTreeMap<Id, usize>,
+) -> Value {
     let mut items = Vec::new();
     let mut selected_releases = BTreeSet::new();
+    let mut selected_ids = BTreeSet::new();
     let mut entries = data
         .listen_later
         .iter()
@@ -465,6 +479,7 @@ pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
         });
         if title.is_some() && target.is_some_and(|target| target.kind == EntityKind::Release) {
             selected_releases.insert(entry.reference.as_str());
+            selected_ids.extend(id);
         }
         let mut item = json!({"reference":entry.reference,"title":title,"available":title.is_some(),"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":entry.tracks.iter().any(|track|track.limited)});
         if let Some(release) = release {
@@ -472,17 +487,18 @@ pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
         }
         items.push(item);
     }
-    items.sort_by(|a, b| {
-        b["added_at"]
-            .as_u64()
-            .cmp(&a["added_at"].as_u64())
-            .then_with(|| a["reference"].as_str().cmp(&b["reference"].as_str()))
-    });
     if selected_releases.is_empty() {
-        return json!({"version":1,"items":items,"artists":[]});
+        return json!({"version":1,"order":"insertion","items":items,"artists":[]});
     }
     let mut by_artist = BTreeMap::<Id, BTreeSet<Id>>::new();
+    let mut by_label = BTreeMap::<Id, (usize, usize)>::new();
     for release in &catalog.releases {
+        let selected = usize::from(selected_ids.contains(&release.id));
+        for &label in &release.label_ids {
+            let (total, pending) = by_label.entry(label).or_default();
+            *total += 1;
+            *pending += selected;
+        }
         if let Some(artist) = release.album_artist_id {
             by_artist.entry(artist).or_default().insert(release.id);
         }
@@ -509,7 +525,18 @@ pub fn project(catalog: &Catalog, data: &UserData, owner: &str) -> Value {
       let count=albums.iter().filter(|id|EntityRef::of(catalog,EntityKind::Release,**id).is_some_and(|r|selected_releases.contains(r.to_token().as_str()))).count();
       (count>0).then(||EntityRef::of(catalog,EntityKind::Artist,id).map(|r|json!({"reference":r.to_token(),"selected":count==albums.len(),"partial":count<albums.len()}))).flatten()
     }).collect();
-    json!({"version":1,"items":items,"artists":artists})
+    let labels: Vec<_> = by_label
+        .into_iter()
+        .filter_map(|(label, (available, pending))| {
+            if pending == 0 {
+                return None;
+            }
+            let reference = EntityRef::of(catalog, EntityKind::Label, label)?;
+            let total = label_totals.get(&label).copied().unwrap_or(available);
+            Some(json!({"reference":reference.to_token(),"selected":pending == total,"partial":pending < total}))
+        })
+        .collect();
+    json!({"version":1,"order":"insertion","items":items,"artists":artists,"labels":labels})
 }
 #[cfg(test)]
 #[path = "listen_later_tests.rs"]

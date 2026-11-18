@@ -77,10 +77,9 @@ async fn read(
         runtime::sqlite_page(&for_read, |reader| {
             // The transaction pins the matching catalogue publication.
             drop(guard);
-            let catalog = reader
-                .listen_later_evidence(&references)
-                .map_err(runtime::sqlite_read_failed)?;
-            Ok(aede_core::listen_later::project(&catalog, &data, &owner_id))
+            reader
+                .listen_later_projection(&references, &data, &owner_id)
+                .map_err(runtime::sqlite_read_failed)
         })
     })?
     .await

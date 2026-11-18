@@ -3,6 +3,38 @@ use super::*;
 mod fixtures;
 
 #[test]
+fn projection_appends_entries_in_insertion_order_even_with_equal_timestamps() {
+    let catalog = fixtures::collection_library();
+    let mut refs: Vec<_> = catalog
+        .tracks
+        .iter()
+        .map(|track| EntityRef::of(&catalog, EntityKind::Track, track.id).unwrap())
+        .collect();
+    refs.sort_by_key(|reference| std::cmp::Reverse(reference.to_token()));
+    let mut data = UserData::default();
+    for (target, stamp) in refs
+        .iter()
+        .zip([1_000_000_002, 1_000_000_001, 1_000_000_003])
+    {
+        set(&catalog, &mut data, "alice", target, true, stamp).unwrap();
+    }
+    let result = project(&catalog, &data, "alice");
+    assert_eq!(result["order"], "insertion");
+    assert_eq!(
+        result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["reference"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        refs.iter()
+            .take(3)
+            .map(EntityRef::to_token)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn collection_groups_complete_eligible_editions_and_keeps_partial_tracks_explicit() {
     let catalog = fixtures::collection_library();
     let complete = catalog

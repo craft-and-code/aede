@@ -1,6 +1,10 @@
 //! Catalogue evidence for pending Listen Later items and their artist badges.
 use super::*;
-use crate::{model::is_performing_role, user::EntityRef};
+use crate::{
+    listen_later,
+    model::is_performing_role,
+    user::{EntityRef, UserData},
+};
 
 #[cfg(test)]
 #[path = "store_sqlite_listen_later_tests.rs"]
@@ -28,12 +32,17 @@ impl Reader {
         }
         let mut artists = BTreeSet::new();
         let mut selected_tracks = BTreeSet::new();
+        let mut labels = BTreeSet::new();
         for id in selected_releases {
             let row = &tables["release"][&id];
             artists.extend(row.field_u32("album_artist_id"));
+            labels.extend(navigation::json_ids(row, "label_ids"));
             let members = navigation::json_ids(row, "track_ids");
             selected_tracks.extend(members);
             self.credit_target(&mut tables, EntityKind::Release, id)?;
+        }
+        for label in labels {
+            self.get(&mut tables, "label", label)?;
         }
         for id in selected_tracks {
             self.get(&mut tables, "track", id)?;
@@ -73,6 +82,27 @@ impl Reader {
         }
         self.releases(&mut tables, releases)?;
         self.graph(tables)
+    }
+
+    /// Resolve label badges by indexed counts without loading a label's full discography.
+    pub fn listen_later_projection(
+        &self,
+        references: &[EntityRef],
+        data: &UserData,
+        owner: &str,
+    ) -> Result<serde_json::Value, StoreError> {
+        let catalog = self.listen_later_evidence(references)?;
+        let mut totals = BTreeMap::new();
+        let mut count = self
+            .sql
+            .prepare("SELECT COUNT(*) FROM browse_label_release WHERE label=?")?;
+        for label in &catalog.labels {
+            let release_count: u32 = count.query_row([label.id], |row| row.get(0))?;
+            totals.insert(label.id, release_count as usize);
+        }
+        Ok(listen_later::project_with_label_totals(
+            &catalog, data, owner, &totals,
+        ))
     }
 }
 

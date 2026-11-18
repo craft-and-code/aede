@@ -54,3 +54,47 @@ fn projected_album_keeps_guest_discography_and_excludes_writing_only_credits() {
             .any(|row| row.title == "Unrelated")
     );
 }
+
+#[test]
+fn label_bookmark_projects_partial_and_complete_states_without_loading_other_editions() {
+    let directory = Directory::new("sqlite_listen_later_label");
+    let catalog = model::build(
+        ["First", "Second"]
+            .into_iter()
+            .map(|title| {
+                model::tests::track(
+                    &format!("/library/{title}/01.flac"),
+                    &[("album", title), ("artist", title), ("label", "Fiction")],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/library".into()],
+        10,
+        &[],
+    );
+    let label = EntityRef::of(&catalog, EntityKind::Label, catalog.labels[0].id).unwrap();
+    let album = EntityRef::of(&catalog, EntityKind::Release, catalog.releases[0].id).unwrap();
+    let mut data = UserData::default();
+    listen_later::set(&catalog, &mut data, "alice", &album, true, 1).unwrap();
+    store::save_catalog_only(&catalog, &store::catalog_path(directory.path())).unwrap();
+    store::sqlite::migrate(directory.path()).unwrap();
+    let reader = Reader::open(&store::catalog_path(directory.path()))
+        .unwrap()
+        .unwrap();
+    let references = [album];
+    let projected = reader.listen_later_evidence(&references).unwrap();
+    assert_eq!(projected.releases.len(), 1);
+    let response = reader
+        .listen_later_projection(&references, &data, "alice")
+        .unwrap();
+    assert_eq!(response, listen_later::project(&catalog, &data, "alice"));
+    assert_eq!(response["labels"][0]["partial"], true);
+    listen_later::set(&catalog, &mut data, "alice", &label, true, 2).unwrap();
+    let complete = listen_later::project(&catalog, &data, "alice");
+    assert_eq!(complete["items"].as_array().unwrap().len(), 2);
+    assert_eq!(complete["labels"][0]["reference"], label.to_token());
+    assert_eq!(complete["labels"][0]["selected"], true);
+    listen_later::set(&catalog, &mut data, "alice", &label, false, 3).unwrap();
+    assert!(data.listen_later.entries.is_empty());
+}
