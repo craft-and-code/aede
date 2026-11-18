@@ -134,6 +134,8 @@ curl 'http://127.0.0.1:8787/api/admin/v1/collections?limit=20' \
 
 Returns HTTP 200 with a page of collection summaries, including `{name,expression,created_at,updated_at}`. The default listing evaluates the rules on the requested page for durations, counts and preview artwork. With the `collection_directory_v1` capability, `directory=true` returns only the stable `id` and canonical `name` for each entry. It skips evaluating music rules and can use a cold SQLite catalogue, including when the directory contains smart collections. An empty list means no saved collections. Unsupported filters give 400.
 
+The `collection_kind_filter_v1` capability adds optional `kind=smart|manual` to collection listings. The filter applies before pagination and summary evaluation.
+
 `collection_cover_actions_v1` adds the saved `favourite` flag to summaries. An authenticated `PATCH /api/me/v1/collection?id=…` with `{"favourite":true}` sets that flag. Use `favourites=true` to page through the flagged collections. Detailed listing rows also expose `listen_later` when the collection can be selected and all matching tracks can fit within a single account's limit.
 
 ### HEAD /api/admin/v1/collections

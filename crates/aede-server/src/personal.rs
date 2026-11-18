@@ -1415,6 +1415,13 @@ struct CollectionsResponse {
     page: Page<serde_json::Value>,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CollectionListKind {
+    Smart,
+    Manual,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CollectionListQuery {
@@ -1424,17 +1431,26 @@ struct CollectionListQuery {
     directory: bool,
     #[serde(default)]
     favourites: bool,
+    kind: Option<CollectionListKind>,
 }
 
 fn ordered_collections<'a>(
     data: &'a UserData,
     owner: &str,
     favourites: bool,
+    kind: Option<CollectionListKind>,
 ) -> Vec<&'a user::Collection> {
     let mut rows: Vec<_> = data
         .collections
         .iter()
-        .filter(|row| row.owner == owner && (!favourites || row.favourite))
+        .filter(|row| {
+            row.owner == owner
+                && (!favourites || row.favourite)
+                && kind.is_none_or(|kind| {
+                    row.expression.starts_with(aede_core::collections::PREFIX)
+                        == matches!(kind, CollectionListKind::Manual)
+                })
+        })
         .collect();
     rows.sort_by_cached_key(|row| (text::normalize(&row.name), row.name.as_str()));
     rows
@@ -1447,8 +1463,9 @@ fn collection_directory(
     limit: usize,
     scanned_at: u64,
     favourites: bool,
+    kind: Option<CollectionListKind>,
 ) -> Json<CollectionsResponse> {
-    let rows = ordered_collections(data, owner, favourites);
+    let rows = ordered_collections(data, owner, favourites, kind);
     let total = rows.len();
     let items = rows
         .into_iter()
@@ -1473,6 +1490,7 @@ async fn collections(
         limit,
         directory,
         favourites,
+        kind,
     } = parsed_query(input)?;
     let (offset, limit) = page(PageQuery { offset, limit })?;
     if directory || favourites {
@@ -1499,6 +1517,7 @@ async fn collections(
                         limit,
                         reader.scanned_at,
                         favourites,
+                        kind,
                     ),
                 )
             })
@@ -1524,10 +1543,11 @@ async fn collections(
                         limit,
                         catalog.scanned_at,
                         favourites,
+                        kind,
                     ),
                 );
             }
-            let rows = ordered_collections(&data, &owner.id, favourites);
+            let rows = ordered_collections(&data, &owner.id, favourites, kind);
             let total = rows.len();
             let sources = inspection::held_sources(&data_dir)?;
             let context =

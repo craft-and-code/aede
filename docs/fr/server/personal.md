@@ -128,6 +128,8 @@ curl 'http://127.0.0.1:8787/api/admin/v1/collections?limit=20' \
 
 Renvoie HTTP 200 et une page de résumés incluant `{name,expression,created_at,updated_at}`. Par défaut, les règles de la page demandée sont évaluées pour calculer la durée, les compteurs et les aperçus. Avec la capacité `collection_directory_v1`, `directory=true` renvoie uniquement l’identifiant stable `id` et le `name` canonique. Ce mode ne calcule aucune règle musicale et ne charge pas le catalogue SQLite complet, même en présence de collections intelligentes. Une liste vide signifie qu’aucune collection n’est enregistrée. Les filtres inconnus sont refusés avec le statut 400.
 
+La capacité `collection_kind_filter_v1` ajoute le paramètre facultatif `kind=smart|manual` aux listes de collections. Le filtre s’applique avant la pagination et le calcul des résumés.
+
 ### HEAD /api/admin/v1/collections
 
 Même validation authentifiée de pagination/stockage, sans JSON.

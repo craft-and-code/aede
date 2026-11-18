@@ -171,6 +171,14 @@ fn manual_collections_are_atomic_private_editable_and_reversible() {
     );
     assert_eq!(empty["kind"], "manual");
     assert_eq!(empty["member_count"], 0);
+    for (kind, expected) in [("manual", &empty), ("smart", &restored)] {
+        let path = format!("/api/me/v1/collections?kind={kind}&limit=1");
+        let (status, filtered, _) = http(address, "GET", &path, Some(&alice), "");
+        assert_eq!(status, 200, "{filtered}");
+        assert_eq!(filtered["total"], 1);
+        assert_eq!(filtered["items"][0]["id"], expected["id"]);
+        assert_eq!(filtered["items"][0]["kind"], kind);
+    }
     let (_, rows, _) = http(address, "GET", "/api/me/v1/collections", Some(&alice), "");
     assert_eq!(
         rows["items"]

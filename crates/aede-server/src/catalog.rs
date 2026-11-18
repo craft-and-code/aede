@@ -96,6 +96,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "collection_cover_actions_v1",
         "collection_identity",
         "collection_directory_v1",
+        "collection_kind_filter_v1",
         "manual_collections_v1",
         "manual_collection_radios_v1",
         "collection_rule_edit_v1",
