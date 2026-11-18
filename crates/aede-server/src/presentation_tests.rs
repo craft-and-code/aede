@@ -1245,14 +1245,19 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
 async fn running_server_switches_to_sqlite_and_waits_for_a_matching_catalog_revision() {
     use crate::accounts_test_support::{Fixture, http, login};
     use crate::test_support::start_server;
+    use tower::ServiceExt;
 
     let fixture = Fixture::new();
     let state = &fixture.0;
     let old_path = store::catalog_path(&state.data_dir);
     let folder = state.data_dir.join("Édition | Archive");
     std::fs::create_dir(&folder).unwrap();
-    let cover = folder.join("cover.jpg");
-    std::fs::write(&cover, b"cover fixture").unwrap();
+    let cover = folder.join("cover.png");
+    std::fs::write(
+        &cover,
+        include_bytes!("../../aede-core/tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
     {
         let mut guard = state.catalog.write().await;
         let catalog = guard.as_mut().unwrap();
@@ -1301,6 +1306,28 @@ async fn running_server_switches_to_sqlite_and_waits_for_a_matching_catalog_revi
     assert_eq!(indexed["tracks_on_demand"], true);
     assert_eq!(indexed["items"], legacy["items"]);
     assert_eq!(indexed["total"], legacy["total"]);
+    let release = legacy["items"][0]["release"].as_str().unwrap();
+    {
+        let _graph_writer = state.catalog.write().await;
+        let route = format!(
+            "/api/v1/artwork?kind=cover&ref={}",
+            crate::test_support::encoded(release)
+        );
+        let request = Request::builder()
+            .uri(route)
+            .header(header::HOST, address.to_string())
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::router(state.clone(), address).oneshot(request),
+        )
+        .await
+        .expect("indexed artwork must finish without waiting for the graph lock")
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
     let filter = crate::test_support::encoded(
         r#"{"mode":"alphabet","years":[1900,2100],"alphabet":[0,0],"includeUnknownYear":true,"query":"","view":"tracks"}"#,
     );
@@ -1312,7 +1339,6 @@ async fn running_server_switches_to_sqlite_and_waits_for_a_matching_catalog_revi
         json!([{"value":8,"count":1}])
     );
     assert_eq!(filtered["tracks_revision"], indexed["tracks_revision"]);
-    let release = legacy["items"][0]["release"].as_str().unwrap();
     let route = format!("{TRACKS}&ref={}", crate::test_support::encoded(release));
     let (status, album_tracks, _) = read(route).await;
     assert_eq!(status, 200, "{album_tracks}");

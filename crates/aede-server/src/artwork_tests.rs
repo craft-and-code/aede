@@ -83,7 +83,8 @@ fn cancelled_native_artwork_waiters_keep_transfer_admission_until_the_worker_fin
         .await;
         assert_eq!(
             state.inspection_slots.available_permits(),
-            inspection_capacity - 1
+            inspection_capacity,
+            "a queued artwork transfer must leave catalogue inspection slots available"
         );
         drop(pending);
         let retained = state.artwork_slots.available_permits();
@@ -421,9 +422,9 @@ fn native_artwork_rechecks_anonymous_activation_and_revoked_sessions_before_publ
     use crate::accounts_test_support::{ADMIN_TOKEN, Fixture};
     use tower::ServiceExt;
 
-    async fn worker_started(state: &ApiState) {
+    async fn worker_started(state: &ApiState, artwork_capacity: usize) {
         tokio::time::timeout(Duration::from_secs(3), async {
-            while state.inspection_slots.available_permits() != 1 {
+            while state.artwork_slots.available_permits() == artwork_capacity {
                 tokio::task::yield_now().await;
             }
         })
@@ -485,9 +486,10 @@ fn native_artwork_rechecks_anonymous_activation_and_revoked_sessions_before_publ
         );
 
         // Admit anonymously, then activate account mode while the real worker waits.
+        let artwork_capacity = fixture.0.artwork_slots.available_permits();
         let gate = fixture.0.catalog.write().await;
         let waiting = tokio::spawn(app.clone().oneshot(request(None)));
-        worker_started(&fixture.0).await;
+        worker_started(&fixture.0, artwork_capacity).await;
         aede_core::accounts::save(&accounts, &accounts_path).unwrap();
         assert!(auth::load_accounts(&fixture.0).unwrap().is_some());
         drop(gate);
@@ -519,7 +521,7 @@ fn native_artwork_rechecks_anonymous_activation_and_revoked_sessions_before_publ
             app.clone()
                 .oneshot(request(Some(auth::session_token(&principal)))),
         );
-        worker_started(&fixture.0).await;
+        worker_started(&fixture.0, artwork_capacity).await;
         auth::end_session(&fixture.0, &principal).unwrap();
         drop(gate);
         assert_eq!(

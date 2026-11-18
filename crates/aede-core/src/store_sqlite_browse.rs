@@ -484,6 +484,22 @@ impl Reader {
         self.graph(tables)
     }
 
+    /// Artwork location needs the artist and their principal release folders.
+    pub fn artist_artwork(&self, key: &str) -> Result<Catalog, StoreError> {
+        let mut tables = Tables::new();
+        if let Some(id) = self.artist_id(key)? {
+            self.get(&mut tables, "artist", id)?;
+            self.rows(
+                &mut tables,
+                "release",
+                "SELECT ordinal,payload FROM catalog_row
+                 WHERE kind='release' AND json_extract(payload,'$.album_artist_id')=?",
+                [id],
+            )?;
+        }
+        self.graph(tables)
+    }
+
     fn selected(
         &self,
         kind: &'static str,

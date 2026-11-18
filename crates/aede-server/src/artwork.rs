@@ -230,23 +230,19 @@ async fn read(
     if indexed.is_none() {
         runtime::ensure_graph(&state).await?;
     }
-    let for_worker = state.clone();
-    let Json((rendered, transfer)) = tokio::time::timeout(
+    // Image reads and resizing already have bounded transfer admission. Holding
+    // a general inspection slot here lets visible thumbnails delay catalogue pages.
+    let (rendered, transfer) = tokio::time::timeout(
         Duration::from_secs(10),
-        inspection::inspect(for_worker, move |state| {
+        tokio::task::spawn_blocking(move || {
+            let state = &state;
             let projected = indexed
                 .as_ref()
                 .map(|reference| {
                     runtime::sqlite_page(state, |reader| {
-                        let selection = store::sqlite::browse::Selection {
-                            reference: Some(&reference.key),
-                            ..Default::default()
-                        };
                         match reference.kind {
                             EntityKind::Release => reader.release_artwork(&reference.key),
-                            EntityKind::Artist => reader
-                                .select_artists(0, 1, &selection)
-                                .map(|page| page.catalog),
+                            EntityKind::Artist => reader.artist_artwork(&reference.key),
                             EntityKind::Label => reader.label_metadata(&reference.key),
                             _ => unreachable!("only indexed artwork entities"),
                         }
@@ -255,10 +251,10 @@ async fn read(
                 })
                 .transpose()?
                 .flatten();
-            let guard = state.catalog.blocking_read();
+            let guard = projected.is_none().then(|| state.catalog.blocking_read());
             let catalog = projected
                 .as_ref()
-                .or(guard.as_ref())
+                .or_else(|| guard.as_ref().and_then(|graph| graph.as_ref()))
                 .ok_or_else(unavailable)?;
             let rendered = if parameters.kind == "contributor-portrait" {
                 let reference = EntityRef::parse_token(&parameters.reference)
@@ -314,6 +310,14 @@ async fn read(
             StatusCode::REQUEST_TIMEOUT,
             "artwork_timeout",
             "artwork rendering did not finish",
+        )
+    })?
+    .map_err(|failure| {
+        eprintln!("API artwork rendering failed: {failure}");
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "artwork_failed",
+            "artwork rendering could not finish",
         )
     })??;
     let mime = if rendered.format == "jpg" {
