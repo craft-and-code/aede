@@ -16,6 +16,12 @@ pub const REQUEST_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 /// Keep a margin below the API terms' six-hour display limit.
 pub const MAX_AGE_SECONDS: u64 = 5 * 60 * 60;
 
+#[cfg(feature = "fetch")]
+#[path = "discogs_artwork.rs"]
+mod artwork;
+#[cfg(feature = "fetch")]
+pub use artwork::download_label_image;
+
 /// Whether a stored answer is young enough to display under the API terms.
 pub fn fresh(fetched_at: u64, now: u64) -> bool {
     fetched_at != 0 && now >= fetched_at && now - fetched_at < MAX_AGE_SECONDS

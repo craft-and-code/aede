@@ -102,6 +102,9 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "query_editor_v1",
         "label_logos",
         "missing_label_logos_v1",
+        "label_logo_discogs_page_v1",
+        #[cfg(feature = "fetch")]
+        "label_logo_discogs_image_v1",
         "missing_artist_artwork_v1",
         "missing_artist_artwork_v2",
         "album_track_pages",

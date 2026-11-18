@@ -1,6 +1,6 @@
 //! Missing label artwork and explicit administrator imports.
 use super::*;
-use aede_core::label_logo::{self, Identity, Logo, Origin};
+use aede_core::label_logo::{self, Identity, Logo, Origin, SearchResult};
 use serde_json::{Value, json};
 
 pub(super) fn routes(admin_enabled: bool) -> Router<ApiState> {
@@ -129,8 +129,72 @@ async fn missing(
 struct Update {
     reference: String,
     bytes: Option<Vec<u8>>,
+    #[serde(default)]
+    discogs_fallback: bool,
+    #[serde(default)]
+    discogs_image: bool,
     #[cfg(feature = "fetch")]
     service_keys: Option<FetchServiceKeys>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum UpdateResult {
+    Saved(Origin),
+    Discogs {
+        discogs_url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        preview: Option<DiscogsPreview>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        discogs_status: Option<&'static str>,
+    },
+}
+
+#[derive(Serialize)]
+struct DiscogsPreview {
+    mime: &'static str,
+    bytes: Vec<u8>,
+    ttl_seconds: u32,
+}
+
+fn discogs_result(id: u64, include_preview: bool) -> UpdateResult {
+    #[cfg(feature = "fetch")]
+    let (preview, discogs_status) = if include_preview {
+        match std::env::var("AEDE_DISCOGS_TOKEN")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        {
+            Some(token) => match aede_core::discogs::download_label_image(id, token.trim()) {
+                Ok(Some(image)) => (
+                    Some(DiscogsPreview {
+                        mime: if image.format == "png" {
+                            "image/png"
+                        } else {
+                            "image/jpeg"
+                        },
+                        bytes: image.bytes,
+                        ttl_seconds: 3600,
+                    }),
+                    None,
+                ),
+                Ok(None) => (None, Some("missing")),
+                Err(_) => (None, Some("unavailable")),
+            },
+            None => (None, Some("token_required")),
+        }
+    } else {
+        (None, None)
+    };
+    #[cfg(not(feature = "fetch"))]
+    let (preview, discogs_status) = {
+        let _ = include_preview;
+        (None, None)
+    };
+    UpdateResult::Discogs {
+        discogs_url: aede_core::discogs::label_url(id),
+        preview,
+        discogs_status,
+    }
 }
 
 fn target(state: &ApiState, reference: &EntityRef) -> Result<(Identity, Option<Origin>), ApiError> {
@@ -172,7 +236,7 @@ fn target(state: &ApiState, reference: &EntityRef) -> Result<(Identity, Option<O
 async fn update(
     State(state): State<ApiState>,
     request: Request,
-) -> Result<Json<Option<Origin>>, ApiError> {
+) -> Result<Json<Option<UpdateResult>>, ApiError> {
     require_admin(&state, &request)?;
     personal::no_query(&request)?;
     let access = auth::SocketIdentity {
@@ -213,17 +277,37 @@ async fn update(
         inspection::inspect(state.clone(), move |state| target(state, &before)).await?;
     if existing.is_some() {
         auth::confirm_access(&state, &access)?;
-        return Ok(Json(existing));
+        return Ok(Json(existing.map(UpdateResult::Saved)));
     }
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let logo = match update.bytes {
-            Some(bytes) => Some(Logo::manual(&bytes).map_err(|_| invalid_image())?),
+        let discogs_fallback = update.discogs_fallback;
+        let discogs_image = update.discogs_image;
+        let search = match update.bytes {
+            Some(bytes) => SearchResult::Logo(Logo::manual(&bytes).map_err(|_| invalid_image())?),
             None => find(&identity, update)?,
         };
-        let Some(logo) = logo else {
-            auth::confirm_access(&state, &access)?;
-            return Ok(Json(None));
+        let logo = match search {
+            SearchResult::Logo(logo) => logo,
+            SearchResult::DiscogsPage(id) if discogs_fallback => {
+                let result = discogs_result(id, discogs_image);
+                auth::confirm_access(&state, &access)?;
+                let (latest, existing) = target(&state, &reference)?;
+                if identity != latest {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "label_logo_changed",
+                        "label identity changed; retry after refreshing",
+                    ));
+                }
+                return Ok(Json(Some(
+                    existing.map(UpdateResult::Saved).unwrap_or(result),
+                )));
+            }
+            _ => {
+                auth::confirm_access(&state, &access)?;
+                return Ok(Json(None));
+            }
         };
         let _lock = StoreLock::try_acquire(&state.data_dir).map_err(|failure| {
             if failure.kind() == std::io::ErrorKind::WouldBlock {
@@ -246,7 +330,7 @@ async fn update(
             ));
         }
         if let Some(existing) = existing {
-            return Ok(Json(Some(existing)));
+            return Ok(Json(Some(UpdateResult::Saved(existing))));
         }
         if !logo
             .publish(&state.data_dir, &identity)
@@ -257,21 +341,21 @@ async fn update(
         {
             return identity
                 .retained_origin(&state.data_dir)
-                .map(|origin| Json(Some(origin)))
+                .map(|origin| Json(Some(UpdateResult::Saved(origin))))
                 .ok_or_else(storage_error);
         }
         state.artwork_revision.fetch_add(1, Ordering::Release);
         let _ = state
             .events
             .send(CatalogEvent::CatalogChanged { scanned_at: None });
-        Ok(Json(Some(logo.origin)))
+        Ok(Json(Some(UpdateResult::Saved(logo.origin))))
     })
     .await
     .map_err(|_| unavailable())?
 }
 
 #[cfg(feature = "fetch")]
-fn find(identity: &Identity, update: Update) -> Result<Option<Logo>, ApiError> {
+fn find(identity: &Identity, update: Update) -> Result<SearchResult, ApiError> {
     use aede_core::fanarttv;
     if update
         .service_keys
@@ -297,7 +381,7 @@ fn find(identity: &Identity, update: Update) -> Result<Option<Logo>, ApiError> {
 }
 
 #[cfg(not(feature = "fetch"))]
-fn find(_identity: &Identity, _update: Update) -> Result<Option<Logo>, ApiError> {
+fn find(_identity: &Identity, _update: Update) -> Result<SearchResult, ApiError> {
     Err(error(
         StatusCode::NOT_IMPLEMENTED,
         "label_logo_lookup",

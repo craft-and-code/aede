@@ -52,6 +52,10 @@ The HTTP 202 response returns a task ID. Task status uses `task_kind:"fingerprin
 
 An administrator can POST `{"reference":"label:example"}` to `/api/admin/v1/label-logo`. It tries Fanart.tv when a key is configured, then follows the exact MusicBrainz label’s Wikidata P154 claim to Commons. Commons origin and licence are retained with the image. SVG artwork from Commons is admitted as a provider-rendered PNG. A POST with `bytes` (an array of octets) instead imports a local JPEG or PNG of at most 1 MiB. This also works for a label without a MusicBrainz identity. The response returns provenance, or `null` when a completed search found nothing. Existing images are reused and audio folders remain untouched.
 
+Clients that see `label_logo_discogs_page_v1` can add `"discogs_fallback":true` to an explicit logo search. After a completed search without a logo, Aède may return `{"discogs_url":"https://www.discogs.com/label/33088"}` if MusicBrainz identifies exactly one active Discogs label page. The response supplies a page link for the user to consult. Discogs images have separate attribution and freshness requirements and are outside the persistent artwork store. Legacy requests keep the existing provenance-or-null response.
+
+Fetch-enabled engines also advertise `label_logo_discogs_image_v1`. Send `"discogs_image":true` with the fallback flag to request the exact label's primary Discogs artwork. Set a personal API token as `AEDE_DISCOGS_TOKEN` in the environment of the Aède process. The engine sends it only to the fixed Discogs API origin. A successful result adds `preview` with validated JPEG or PNG bytes, MIME type and a `ttl_seconds` of 3600. Missing token, missing artwork and provider failures return distinct statuses beside the page link. Neither the preview nor the token enters Aède’s persistent artwork; Phémios retains the preview in session memory and displays the required linked Discogs attribution.
+
 ## POST /api/admin/v1/fetch
 
 Requires a JSON object. Fetch is the explicitly requested online step: it obtains attributed information without replacing local tags.

@@ -30,3 +30,25 @@ fn exact_logo_ignores_photos_historical_links_and_spoofed_file_urls() {
     ]}"#).unwrap();
     assert_eq!(direct_logo(&response).as_deref(), Some("Mon Édition.svg"));
 }
+
+#[test]
+fn discogs_fallback_uses_only_one_active_exact_label_page() {
+    let held = |relations: &str| {
+        crate::json::parse(&format!(
+            r#"{{"id":"11111111-1111-4111-8111-111111111111","relations":[{relations}]}}"#
+        ))
+        .unwrap()
+    };
+    let one =
+        r#"{"type":"discogs","url":{"resource":"https://www.discogs.com/label/33088-Example"}}"#;
+    let retired =
+        r#"{"type":"discogs","ended":true,"url":{"resource":"https://www.discogs.com/label/2"}}"#;
+    let artist = r#"{"type":"discogs","url":{"resource":"https://www.discogs.com/artist/7"}}"#;
+    let other = r#"{"type":"discogs","url":{"resource":"https://www.discogs.com/label/2"}}"#;
+    assert_eq!(
+        label_links(&held(&format!("{one},{retired},{artist}"))).1,
+        Some(33088)
+    );
+    assert_eq!(label_links(&held(&format!("{one},{other}"))).1, None);
+    assert_eq!(label_links(&held(artist)).1, None);
+}

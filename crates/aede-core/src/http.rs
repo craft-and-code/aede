@@ -120,14 +120,27 @@ impl Client {
     /// whole point: a caller that could forget to wait is a caller that will.
     /// Bodies over 32 MiB and JSON that is not UTF-8 are refused.
     pub fn get_json(&mut self, url: &str) -> Result<Json, Error> {
+        self.get_json_with_auth(url, None)
+    }
+
+    /// Use an explicit authorization header with a fixed provider client.
+    pub(crate) fn get_json_with_auth(
+        &mut self,
+        url: &str,
+        authorization: Option<&str>,
+    ) -> Result<Json, Error> {
         self.wait_turn();
-        let mut response = self
+        let request = self
             .agent
             .get(url)
             .header("User-Agent", &self.user_agent)
-            .header("Accept", "application/json")
-            .call()
-            .map_err(from_ureq)?;
+            .header("Accept", "application/json");
+        let request = if let Some(value) = authorization {
+            request.header("Authorization", value)
+        } else {
+            request
+        };
+        let mut response = request.call().map_err(from_ureq)?;
         read_json_body(response.body_mut())
     }
 

@@ -36,6 +36,16 @@ pub enum Origin {
     },
 }
 
+/// Outcome of looking for a logo without changing the local artwork store.
+pub enum SearchResult {
+    /// A logo that can be published to the local store.
+    Logo(Logo),
+    /// An exact Discogs label page the listener can consult separately.
+    DiscogsPage(u64),
+    /// No logo or exact fallback page was found.
+    Missing,
+}
+
 /// Exact catalogue identity and any trusted provider lookup information.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Identity {

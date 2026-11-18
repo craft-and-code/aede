@@ -7,9 +7,9 @@ use crate::{
 };
 
 impl Identity {
-    /// Try Fanart.tv, then a declared MusicBrainz or Wikidata logo on Commons.
+    /// Try Fanart.tv, Commons and finally an exact Discogs label page.
     /// A provider failure remains distinct from a successful search with no logo.
-    pub fn fetch_logo(&self, fanart_key: Option<&str>) -> Result<Option<Logo>, String> {
+    pub fn fetch_logo(&self, fanart_key: Option<&str>) -> Result<SearchResult, String> {
         let mut client = client();
         let edition_label;
         let mbid = if let Some(mbid) = self.mbid.as_deref() {
@@ -17,19 +17,21 @@ impl Identity {
         } else {
             edition_label = self.label_from_editions(&mut client)?;
             let Some(id) = edition_label.as_deref() else {
-                return Ok(None);
+                return Ok(SearchResult::Missing);
             };
             id
         };
         let kind = self.kind.as_str();
         let fanart = fanart_key.map_or(Ok(None), |key| fanart_logo(&mut client, kind, mbid, key));
         if let Ok(Some(logo)) = fanart {
-            return Ok(Some(logo));
+            return Ok(SearchResult::Logo(logo));
         }
-        match commons_logo(&mut client, kind, mbid, self.wikidata.as_deref()) {
-            Ok(None) => fanart,
-            result => result,
+        let (logo, discogs) = commons_logo(&mut client, kind, mbid, self.wikidata.as_deref())?;
+        if let Some(logo) = logo {
+            return Ok(SearchResult::Logo(logo));
         }
+        fanart?;
+        Ok(discogs.map_or(SearchResult::Missing, SearchResult::DiscogsPage))
     }
 
     fn label_from_editions(&self, client: &mut http::Client) -> Result<Option<String>, String> {
@@ -146,33 +148,66 @@ fn commons_logo(
     kind: &str,
     mbid: &str,
     wikidata: Option<&str>,
-) -> Result<Option<Logo>, String> {
+) -> Result<(Option<Logo>, Option<u64>), String> {
     let known = wikidata.and_then(wikipedia::entity_id);
     if let Some(id) = &known
         && let Some(logo) = wikidata_logo(client, id)?
     {
-        return Ok(Some(logo));
+        return Ok((Some(logo), None));
     }
     let url = format!(
         "{}/{kind}/{mbid}?inc=url-rels&fmt=json",
         musicbrainz::WEB_SERVICE
     );
     let Some(response) = lookup(client, &url, mbid)? else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if let Some(filename) = direct_logo(&response) {
-        return download_logo(&filename).map(Some);
+        return download_logo(&filename).map(|logo| (Some(logo), None));
     }
-    let link = if kind == "label" {
-        musicbrainz::label(&response).and_then(|label| label.facts.wikidata)
+    let (link, discogs) = if kind == "label" {
+        label_links(&response)
     } else {
-        musicbrainz::artist(&response).and_then(|artist| artist.facts.wikidata)
+        (
+            musicbrainz::artist(&response).and_then(|artist| artist.facts.wikidata),
+            None,
+        )
     };
     let id = link.as_deref().and_then(wikipedia::entity_id);
     match id {
-        Some(id) if Some(&id) != known.as_ref() => wikidata_logo(client, &id),
-        _ => Ok(None),
+        Some(id) if Some(&id) != known.as_ref() => Ok((wikidata_logo(client, &id)?, discogs)),
+        _ => Ok((None, discogs)),
     }
+}
+
+fn label_links(response: &Json) -> (Option<String>, Option<u64>) {
+    let Some(label) = musicbrainz::label(response) else {
+        return (None, None);
+    };
+    let mut discogs = None;
+    for relation in response
+        .get("relations")
+        .and_then(Json::as_arr)
+        .unwrap_or_default()
+    {
+        if relation.field_str("type").as_deref() != Some("discogs")
+            || relation.get("ended").and_then(Json::as_bool) == Some(true)
+        {
+            continue;
+        }
+        let Some(id) = relation
+            .get("url")
+            .and_then(|url| url.field_str("resource"))
+            .and_then(|url| crate::discogs::label_id(&url))
+        else {
+            continue;
+        };
+        if discogs.is_some_and(|previous| previous != id) {
+            return (label.facts.wikidata, None);
+        }
+        discogs = Some(id);
+    }
+    (label.facts.wikidata, discogs)
 }
 
 fn direct_logo(response: &Json) -> Option<String> {

@@ -1,0 +1,95 @@
+//! Explicit, authenticated preview of an exact Discogs label's primary artwork.
+use super::*;
+use crate::{coverart, http};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const MAX_PREVIEW_BYTES: usize = 192 * 1024;
+
+/// Return bounded JPEG/PNG data for a temporary preview, without publishing artwork.
+pub fn download_label_image(
+    id: u64,
+    token: &str,
+) -> Result<Option<coverart::RenderedImage>, &'static str> {
+    if !(10..=128).contains(&token.len())
+        || !token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte))
+    {
+        return Err("invalid Discogs access token");
+    }
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST
+            .lock()
+            .map_err(|_| "Discogs request throttle unavailable")?;
+        if let Some(started) = *last {
+            std::thread::sleep(REQUEST_INTERVAL.saturating_sub(started.elapsed()));
+        }
+        *last = Some(Instant::now());
+    }
+    let mut client = http::Client::fixed_provider(
+        http::Client::identify(
+            "Aede",
+            env!("CARGO_PKG_VERSION"),
+            env!("CARGO_PKG_REPOSITORY"),
+        ),
+        Duration::from_secs(5),
+    );
+    let answer =
+        match client.get_json_with_auth(&api_url(id), Some(&format!("Discogs token={token}"))) {
+            Ok(answer) => answer,
+            Err(http::Error::Status(404)) => return Ok(None),
+            Err(_) => return Err("Discogs refused the label lookup"),
+        };
+    let Some(url) = label_image(&answer, id)? else {
+        return Ok(None);
+    };
+    let bytes = client
+        .get_bytes_limited(&url, 1024 * 1024)
+        .map_err(|_| "Discogs could not return the label image")?;
+    let image = coverart::render_image(&bytes, Some(256))
+        .map_err(|_| "Discogs did not return a valid label image")?;
+    if image.bytes.len() > MAX_PREVIEW_BYTES {
+        return Err("Discogs label thumbnail is too large");
+    }
+    Ok(Some(image))
+}
+
+fn label_image(answer: &Json, id: u64) -> Result<Option<String>, &'static str> {
+    if label_name(answer, id).is_none() {
+        return Err("Discogs returned a different label");
+    }
+    let Some(images) = answer.get("images").and_then(Json::as_arr) else {
+        return Ok(None);
+    };
+    let image = images
+        .iter()
+        .find(|image| image.field_str("type").as_deref() == Some("primary"))
+        .or_else(|| images.first());
+    Ok(image.and_then(|image| {
+        ["uri", "uri150"]
+            .into_iter()
+            .filter_map(|field| image.field_str(field))
+            .find(|url| image_url(url))
+    }))
+}
+
+fn image_url(url: &str) -> bool {
+    let Some(path) = ["https://i.discogs.com/", "https://img.discogs.com/"]
+        .into_iter()
+        .find_map(|prefix| url.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    !path.is_empty()
+        && path.len() <= 2048
+        && !path.contains(['\\', '#'])
+        && !path
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+}
+
+#[cfg(test)]
+#[path = "discogs_artwork_tests.rs"]
+mod tests;
