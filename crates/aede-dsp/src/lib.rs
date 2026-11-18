@@ -20,6 +20,8 @@ mod quantization;
 pub use quantization::{OutputQuantizer, QuantizationMode, QuantizationStats};
 mod spectrum;
 pub use spectrum::{SPECTRUM_BANDS, Spectrum};
+mod programme_peak;
+pub use programme_peak::TypeIiPpm;
 #[cfg(feature = "loudness")]
 pub mod loudness;
 #[cfg(feature = "loudness")]
