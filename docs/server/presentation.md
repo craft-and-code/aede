@@ -101,7 +101,7 @@ SQLite album pages accept the inclusive pair `added_min` and `added_max` (Unix s
 
 Indexed artist browsing consistently uses administrator-entered sort names for ordering, alphabet landmarks and name matching. The SQLite name query also searches aliases retained in the catalogue. Artist results can match their MusicBrainz ID, and album results can match the principal artist's aliases or the edition year.
 
-The `album_picker_sort_v1` capability adds `sort=picker` to SQLite album pages without a specialised `view`. It sorts by the display title with leading punctuation first and retains articles; this order is applied before pagination and does not change the normal catalogue sort.
+Album title ordering puts titles beginning with punctuation first in ascending order, before page slicing. The alphabet landmarks and initial filters associate those titles with `#`. Composer pages still order by composer first and label discographies by year when requested. The `album_picker_sort_v1` capability adds `sort=picker` to SQLite album pages without a specialised `view`. It applies the same punctuation rule and also retains leading articles when sorting.
 
 With `catalogue_browse_histogram_v1`, SQLite album and artist pages can add `histogram=true` to retrieve the complete selection's counts independently of the page limit. The optional `histogram` uses the same year and initial bins as track browsing. Each dimension ignores its own interval; an artist counts once per associated year. Exact reference and discography requests do not accept this option.
 

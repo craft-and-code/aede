@@ -547,6 +547,35 @@ impl Reader {
                 "json_extract(r.payload,'$.key')",
             )
         };
+        let mut order_name = name;
+        if album {
+            // Keep the search key independent from the display order. Ordinary titles retain
+            // their catalogue key; punctuation-led titles use the same order as the picker.
+            self.sql.create_scalar_function(
+                "aede_album_title",
+                2,
+                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                |context| {
+                    let title = context.get_raw(0).as_str()?.trim();
+                    let alphanumeric = title.starts_with(char::is_alphanumeric);
+                    let catalogue_key = context.get_raw(1).as_str_or_null()?;
+                    let mut key = String::from(match catalogue_key {
+                        Some(key) if alphanumeric || title.is_empty() => return Ok(key.to_owned()),
+                        Some(_) => "\u{1}",
+                        None if alphanumeric => "1",
+                        None => "0",
+                    });
+                    key.extend(
+                        title
+                            .chars()
+                            .flat_map(char::to_lowercase)
+                            .flat_map(text::fold_char),
+                    );
+                    Ok(key)
+                },
+            )?;
+            order_name = "aede_album_title(json_extract(r.payload,'$.title'),json_extract(r.payload,'$.key'))";
+        }
         if !album && let Some(sources) = selection.artist_display {
             let mut names = BTreeMap::new();
             for record in &sources.records {
@@ -564,6 +593,7 @@ impl Reader {
                     move |context| Ok(names.get(context.get::<String>(0)?.as_str()).cloned()),
                 )?;
                 name = "coalesce(aede_manual_artist_sort(json_extract(r.payload,'$.key')),nullif(aede_normalize(json_extract(r.payload,'$.sort_name')),''),aede_normalize(json_extract(r.payload,'$.name')))";
+                order_name = name;
             }
         }
         let release_filter = if album {
@@ -616,7 +646,7 @@ impl Reader {
             ""
         };
         let initial = format!(
-            "CASE WHEN substr({name},1,1) BETWEEN 'a' AND 'z' THEN unicode({name})-96 ELSE 0 END"
+            "CASE WHEN substr({order_name},1,1) BETWEEN 'a' AND 'z' THEN unicode({order_name})-96 ELSE 0 END"
         );
         let identity = if reference_id.is_some() {
             "AND r.ordinal=:reference"
@@ -717,7 +747,7 @@ impl Reader {
         let sort_key = if selection.composers.is_some() {
             "composer.name"
         } else {
-            name
+            order_name
         };
         let (total, alphabet) = if selection.alphabet_index {
             let (total, entries) = self.alphabet_landmarks(&from, sort_key, direction, &args)?;
@@ -731,37 +761,16 @@ impl Reader {
             (total as usize, None)
         };
         let order = if selection.composers.is_some() {
-            format!("{sort_key} {direction}, {name} {direction}, r.ordinal {direction}")
+            format!("{sort_key} {direction}, {order_name} {direction}, r.ordinal {direction}")
         } else if album && selection.picker_order {
-            self.sql.create_scalar_function(
-                "aede_picker_title",
-                1,
-                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
-                |context| {
-                    let title = context.get::<String>(0)?;
-                    let title = title.trim();
-                    let mut key = String::from(if title.starts_with(char::is_alphanumeric) {
-                        "1"
-                    } else {
-                        "0"
-                    });
-                    key.extend(
-                        title
-                            .chars()
-                            .flat_map(char::to_lowercase)
-                            .flat_map(text::fold_char),
-                    );
-                    Ok(key)
-                },
-            )?;
             format!(
-                "aede_picker_title(json_extract(r.payload,'$.title')) {direction}, r.ordinal {direction}"
+                "aede_album_title(json_extract(r.payload,'$.title'),NULL) {direction}, r.ordinal {direction}"
             )
         } else if selection.chronological {
             format!(
                 "json_extract(r.payload,'$.year') IS NULL, \
              json_extract(r.payload,'$.year') {direction}, \
-             aede_normalize(json_extract(r.payload,'$.title')) {direction}, r.ordinal"
+             aede_album_title(json_extract(r.payload,'$.title'),aede_normalize(json_extract(r.payload,'$.title'))) {direction}, r.ordinal"
             )
         } else if selection.by_name {
             format!("{sort_key} {direction}, r.ordinal {direction}")
@@ -777,7 +786,7 @@ impl Reader {
         ]);
         let ordered = selection.by_name || selection.composers.is_some();
         let columns = if selection.composers.is_some() {
-            format!(", {sort_key}, {name}")
+            format!(", {sort_key}, {order_name}")
         } else if ordered {
             format!(", {sort_key}, NULL")
         } else {

@@ -1092,10 +1092,23 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
         let picker = "/api/v1/presentation/albums?sort=picker&limit=1";
         assert_eq!(read(picker)["items"][0]["title"], "...Zeppelin");
         assert_eq!(read(&format!("{picker}&offset=1"))["items"][0]["title"], "1984");
+        let named = "/api/v1/presentation/albums?sort=name&limit=1";
+        let punctuated = read(&format!("{named}&alphabet=true"));
+        assert_eq!(punctuated["items"][0]["title"], "...Zeppelin");
+        assert_eq!(punctuated["items"][0]["browse_initial"], "#");
+        assert_eq!(punctuated["alphabet"][0], json!({"letter":"#","offset":0,"count":3}));
+        assert_eq!(read(&format!("{named}&offset=1"))["items"][0]["title"], "1984");
         assert_eq!(
-            read("/api/v1/presentation/albums?sort=name&limit=1")["items"][0]["title"],
-            "1984"
+            read(&format!("{named}&order=desc&offset=4"))["items"][0]["title"],
+            "...Zeppelin"
         );
+        assert_eq!(
+            read(&format!("{named}&q=Zeppelin&initial_min=0&initial_max=0"))["total"],
+            1
+        );
+        let ancient = read(&format!("{named}&view=composers"));
+        assert_eq!(ancient["items"][0]["title"], "...Zeppelin");
+        assert_eq!(ancient["items"][0]["browse_initial"], "A");
         let first = read(&format!("{base}&alphabet=true"));
         let histogram = read(&format!("{base}&initial_min=5&initial_max=5&histogram=true"));
         assert_eq!(histogram["total"], 1);
