@@ -293,6 +293,12 @@ pub(crate) fn render_rows(
         if let Some(synced) = lyrics_synced {
             row["lyrics_synced"] = json!(synced);
         }
+        let (container, codec, sample_rate, bit_depth) = source_format(&file.properties);
+        if !container.is_empty() || !codec.is_empty() || sample_rate.is_some() || bit_depth.is_some() {
+            row["audio_format"] = json!({
+                "container": container, "codec": codec, "sample_rate": sample_rate, "bit_depth": bit_depth
+            });
+        }
         Ok(row)
     }).collect::<Result<Vec<_>,ApiError>>()?;
     Ok(

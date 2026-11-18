@@ -97,6 +97,8 @@ pub(super) enum EntityDetail {
         reference: String,
         title: String,
         release: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        album_year: Option<u32>,
         recording: Option<String>,
         duration_ms: Option<u64>,
         path: String,

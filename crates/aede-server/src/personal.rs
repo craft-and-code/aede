@@ -890,10 +890,19 @@ struct HistoryTrack {
     track: String,
     title: String,
     release: Option<String>,
+    album: Option<String>,
+    artist: Option<String>,
+    artists: Vec<HistoryArtist>,
+}
+
+#[derive(Serialize)]
+struct HistoryArtist {
+    reference: String,
+    name: String,
 }
 
 fn history_tracks(catalog: &Catalog, mut targets: BTreeSet<&EntityRef>) -> Vec<HistoryTrack> {
-    let mut items = Vec::with_capacity(targets.len());
+    let mut selected = BTreeMap::new();
     for track in &catalog.tracks {
         if targets.is_empty() {
             break;
@@ -902,16 +911,76 @@ fn history_tracks(catalog: &Catalog, mut targets: BTreeSet<&EntityRef>) -> Vec<H
             continue;
         };
         if targets.remove(&reference) {
-            items.push(HistoryTrack {
-                track: reference.to_token(),
-                title: track.title.clone(),
-                release: track
-                    .release_id
-                    .and_then(|id| crate::catalog::reference(catalog, EntityKind::Release, id)),
+            selected.insert(track.id, (track, reference));
+        }
+    }
+    let mut billing = BTreeMap::<_, Vec<HistoryArtist>>::new();
+    for credit in catalog.credits.iter().filter(|credit| {
+        credit.entity_kind == EntityKind::Track
+            && credit.role == "main"
+            && selected.contains_key(&credit.entity_id)
+    }) {
+        let Some(artist) = catalog.artist(credit.artist_id) else {
+            continue;
+        };
+        let Some(reference) = crate::catalog::reference(catalog, EntityKind::Artist, artist.id)
+        else {
+            continue;
+        };
+        let name = credit
+            .credited_as
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&artist.name);
+        let artists = billing.entry(credit.entity_id).or_default();
+        if !artists.iter().any(|artist| artist.reference == reference) {
+            artists.push(HistoryArtist {
+                reference,
+                name: name.to_owned(),
             });
         }
     }
-    items
+    selected
+        .into_values()
+        .map(|(track, reference)| {
+            let album = track.release_id.and_then(|id| catalog.release(id));
+            let artists = billing.remove(&track.id).unwrap_or_else(|| {
+                album
+                    .and_then(|album| album.album_artist_id)
+                    .and_then(|id| catalog.artist(id))
+                    .and_then(|artist| {
+                        Some(HistoryArtist {
+                            reference: crate::catalog::reference(
+                                catalog,
+                                EntityKind::Artist,
+                                artist.id,
+                            )?,
+                            name: artist.name.clone(),
+                        })
+                    })
+                    .into_iter()
+                    .collect()
+            });
+            let artist = (!artists.is_empty()).then(|| {
+                artists
+                    .iter()
+                    .map(|artist| artist.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            });
+            HistoryTrack {
+                track: reference.to_token(),
+                title: track.title.clone(),
+                release: album.and_then(|album| {
+                    crate::catalog::reference(catalog, EntityKind::Release, album.id)
+                }),
+                album: album.map(|album| album.title.clone()),
+                artist,
+                artists,
+            }
+        })
+        .collect()
 }
 
 fn history_page(
@@ -990,7 +1059,7 @@ async fn history(
                 history_page(&data, reader.scanned_at, &id, offset, limit, |targets| {
                     let references: Vec<_> = targets.iter().map(|&target| target.clone()).collect();
                     let catalog = reader
-                        .track_sources(&references)
+                        .track_sources_with_credits(&references)
                         .map_err(runtime::sqlite_read_failed)?;
                     Ok(history_tracks(&catalog, targets))
                 })

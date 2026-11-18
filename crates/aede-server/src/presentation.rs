@@ -803,7 +803,7 @@ pub(super) fn playback_rows(catalog: &Catalog, token: &str) -> Result<Vec<Value>
                 return Err(invalid_query("selection exceeds 4096 tracks"));
             }
             let track = catalog.track(*id).ok_or_else(unavailable)?;
-            rows.push(json!({"reference": reference_of(catalog, EntityKind::Track, *id)?, "title": track.title, "release": reference, "number": index + 1, "album_total": release.track_ids.len(), "album": playback_album(catalog, release, &reference)}));
+            rows.push(json!({"reference": reference_of(catalog, EntityKind::Track, *id)?, "title": track.title, "duration_ms": track.duration_ms, "release": reference, "number": index + 1, "album_total": release.track_ids.len(), "album": playback_album(catalog, release, &reference)}));
         }
     }
     Ok(rows)
@@ -832,7 +832,7 @@ pub(super) fn playback_track_row(catalog: &Catalog, id: Id) -> Result<Value, Api
         .transpose()?;
     Ok(
         json!({"reference":reference_of(catalog,EntityKind::Track,id)?,"title":track.title,
-        "release":reference,"album":release.zip(reference.as_deref()).map(|(release, reference)| playback_album(catalog, release, reference)),
+        "duration_ms":track.duration_ms,"release":reference,"album":release.zip(reference.as_deref()).map(|(release, reference)| playback_album(catalog, release, reference)),
         "number":position.map_or(1, |p| p+1), "album_total":release.map_or(1, |r| r.track_ids.len())}),
     )
 }

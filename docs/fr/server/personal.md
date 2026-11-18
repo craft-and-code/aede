@@ -56,7 +56,7 @@ curl 'http://127.0.0.1:8787/api/admin/v1/history?limit=20' \
   -H "Authorization: Bearer $AEDE_ADMIN_TOKEN"
 ```
 
-Renvoie HTTP 200 et une page de `track,at,ms_played,completed,play_count,last_played`. Dates at/last_played en secondes Unix ; durée en millisecondes. Les compteurs sont les totaux historiques du propriétaire par piste, pas ceux de cette page. Chaque propriétaire conserve ses 500 événements natifs les plus récents ; les écoutes d’un autre propriétaire ne les suppriment pas. Tri par date ; dates égales distinctes, avec dernier événement reçu en premier. Les compteurs survivent à la sortie d’anciens événements du journal de ce propriétaire.
+Renvoie HTTP 200 et une page de `track,at,ms_played,completed,play_count,last_played`. Dates at/last_played en secondes Unix ; durée en millisecondes. Les compteurs sont les totaux historiques du propriétaire par piste, pas ceux de cette page. Chaque propriétaire conserve ses 500 événements natifs les plus récents ; les écoutes d’un autre propriétaire ne les suppriment pas. Tri par date ; dates égales distinctes, avec dernier événement reçu en premier. Les compteurs survivent à la sortie d’anciens événements du journal de ce propriétaire. La projection `tracks` conserve la référence de l’édition et associe les crédits principaux de la piste à leurs références d’artiste. Lorsque ces crédits manquent, elle utilise l’artiste de l’édition s’il est connu.
 
 Avec SQLite, une page d’historique ordinaire prend un verrou de lecture partagé et vérifie les références exactes des sources. Les comptes supervisés et les anciennes écoutes qui pourraient être réassociées utilisent le catalogue complet pour conserver les règles de visibilité et de correspondance.
 

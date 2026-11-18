@@ -252,7 +252,6 @@ fn suggestions(
                 .and_then(|id| catalog.artist(id))
                 .map(|artist| &artist.name)
         );
-        row["duration_ms"] = json!(track.duration_ms);
         row["reasons"] = json!(
             reason_rows
                 .into_iter()

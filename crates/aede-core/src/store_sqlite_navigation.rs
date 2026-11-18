@@ -190,7 +190,15 @@ impl Reader {
 
     /// Read a lyrics lookup's exact file and credited performer, including on compilations.
     pub fn lyrics_track(&self, reference: &EntityRef) -> Result<Catalog, StoreError> {
-        let mut tables = self.track_source_tables(std::slice::from_ref(reference))?;
+        self.track_sources_with_credits(std::slice::from_ref(reference))
+    }
+
+    /// Read exact track sources with their release and track-level performer credits.
+    pub fn track_sources_with_credits(
+        &self,
+        references: &[EntityRef],
+    ) -> Result<Catalog, StoreError> {
+        let mut tables = self.track_source_tables(references)?;
         let ids: Vec<_> = tables.entry("track").or_default().keys().copied().collect();
         for id in ids {
             self.credit_target(&mut tables, EntityKind::Track, id)?;

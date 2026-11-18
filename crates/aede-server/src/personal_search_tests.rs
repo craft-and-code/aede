@@ -14,8 +14,15 @@ fn private_annotations_and_unfiltered_personal_search_keep_sqlite_cold() {
     let alice_id = &accounts.find("alice").unwrap().id;
     let bob_id = &accounts.find("bob").unwrap().id;
     let (track, release, title) = {
-        let current = state.catalog.blocking_read();
-        let catalog = current.as_ref().unwrap();
+        let mut current = state.catalog.blocking_write();
+        let catalog = current.as_mut().unwrap();
+        catalog.releases[0].year = Some(2004);
+        let properties = &mut catalog.files[0].properties;
+        properties.container = "flac".into();
+        properties.codec = "flac".into();
+        properties.sample_rate = Some(44_100);
+        properties.bit_depth = Some(16);
+        store::save_catalog_only(catalog, &store::catalog_path(&state.data_dir)).unwrap();
         (
             EntityRef::of(catalog, EntityKind::Track, 0).unwrap(),
             EntityRef::of(catalog, EntityKind::Release, 0).unwrap(),
@@ -82,6 +89,11 @@ fn private_annotations_and_unfiltered_personal_search_keep_sqlite_cold() {
         assert_eq!(status, 200, "{page}");
         assert_eq!(page["total"], 1);
         assert_eq!(page["items"][0]["reference"], track.to_token());
+        assert_eq!(page["items"][0]["album"]["year"], 2004);
+        assert_eq!(
+            page["items"][0]["audio_format"],
+            json!({"container":"flac","codec":"flac","sample_rate":44100,"bit_depth":16})
+        );
         let (_, empty, _) = http(address, "GET", &route, Some(&bob), "");
         assert_eq!(empty["total"], 0);
     }

@@ -377,10 +377,26 @@ fn sqlite_history_page_uses_a_shared_read_without_hydrating_the_catalogue() {
     let accounts = fixture.accounts();
     let owner = &accounts.find("alice").unwrap().id;
     let other = &accounts.find("bob").unwrap().id;
-    let key = {
+    let (key, performer) = {
         let _writer = StoreLock::try_acquire(path).unwrap();
-        let catalogue = state.catalog.blocking_read();
-        let catalogue = catalogue.as_ref().unwrap();
+        let mut guard = state.catalog.blocking_write();
+        let catalogue = guard.as_mut().unwrap();
+        catalogue.releases[0].title = "Fictional Edition".to_owned();
+        let id = catalogue.tracks[0].id;
+        catalogue.credits.push(aede_core::model::Credit {
+            artist_id: 0,
+            entity_kind: EntityKind::Track,
+            entity_id: id,
+            role: "main".into(),
+            credited_as: Some("Credited Performer".into()),
+            attributes: vec![],
+            began: None,
+            ended: None,
+            order: None,
+            source: "tags".into(),
+            source_id: None,
+        });
+        store::save_catalog_only(catalogue, &legacy).unwrap();
         let reference = EntityRef::of(catalogue, EntityKind::Track, 0).unwrap();
         let mut data = UserData::default();
         for (owner, at) in [(owner, 1), (other, 2), (owner, 3)] {
@@ -396,7 +412,12 @@ fn sqlite_history_page_uses_a_shared_read_without_hydrating_the_catalogue() {
         data.remember_played_file(catalogue.file(catalogue.track(0).unwrap().file_id).unwrap());
         user::save(&data, &user::user_path(path)).unwrap();
         store::sqlite::migrate(path).unwrap();
-        reference.to_token()
+        (
+            reference.to_token(),
+            EntityRef::of(catalogue, EntityKind::Artist, 0)
+                .unwrap()
+                .to_token(),
+        )
     };
     runtime.block_on(runtime::refresh_catalog(
         &legacy, state, &mut known, &mut None,
@@ -418,6 +439,12 @@ fn sqlite_history_page_uses_a_shared_read_without_hydrating_the_catalogue() {
     assert_eq!(page["items"][0]["play_count"], 2);
     assert_eq!(page["tracks"].as_array().unwrap().len(), 1);
     assert_eq!(page["tracks"][0]["track"], key);
+    assert_eq!(page["tracks"][0]["album"], "Fictional Edition");
+    assert_eq!(page["tracks"][0]["artist"], "Credited Performer");
+    assert_eq!(
+        page["tracks"][0]["artists"],
+        serde_json::json!([{"reference": performer, "name": "Credited Performer"}])
+    );
     assert!(page["tracks"][0]["title"].as_str().is_some());
     assert!(
         page["tracks"][0]["release"]

@@ -638,6 +638,10 @@ pub(super) fn entity_detail(
                 release: track
                     .release_id
                     .and_then(|id| reference(catalog, EntityKind::Release, id)),
+                album_year: track
+                    .release_id
+                    .and_then(|id| catalog.release(id))
+                    .and_then(|release| release.year),
                 recording: reference(catalog, EntityKind::Recording, track.recording_id),
                 duration_ms: track.duration_ms,
                 disc_no: track.disc_no,

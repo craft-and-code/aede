@@ -268,8 +268,9 @@ fn stale_cover_metadata_does_not_advertise_an_available_image() {
 #[test]
 fn playback_selection_keeps_album_track_positions_and_rejects_wrong_reference_kinds() {
     let state = sample_state();
-    let c = state.catalog.blocking_read();
-    let c = c.as_ref().unwrap();
+    let mut catalog = state.catalog.blocking_read().clone().unwrap();
+    catalog.tracks[0].duration_ms = Some(178_321);
+    let c = &catalog;
     let token = reference_of(c, EntityKind::Release, 0).unwrap();
     let rows = playback_rows(c, &token).unwrap();
     assert_eq!(rows.len(), c.releases[0].track_ids.len());
@@ -277,19 +278,31 @@ fn playback_selection_keeps_album_track_positions_and_rejects_wrong_reference_ki
         assert_eq!(row["number"], index + 1);
         assert_eq!(row["album_total"], rows.len());
         assert_eq!(row["release"], token);
+        assert_eq!(
+            row.get("duration_ms"),
+            Some(&json!(
+                c.track(c.releases[0].track_ids[index]).unwrap().duration_ms
+            ))
+        );
     }
     let single = playback_rows(c, &reference_of(c, EntityKind::Track, 0).unwrap()).unwrap();
     assert_eq!(single.len(), 1);
     assert_eq!(single[0]["number"], 1);
     assert_eq!(single[0]["release"], token);
+    assert_eq!(
+        single[0].get("duration_ms"),
+        Some(&json!(c.tracks[0].duration_ms))
+    );
     let mut detached = c.clone();
     detached.tracks[0].release_id = None;
+    detached.tracks[0].duration_ms = None;
     let single = playback_rows(
         &detached,
         &reference_of(&detached, EntityKind::Track, 0).unwrap(),
     )
     .unwrap();
     assert!(single[0]["release"].is_null());
+    assert_eq!(single[0].get("duration_ms"), Some(&Value::Null));
     assert_eq!(single[0]["album_total"], 1);
     assert!(playback_rows(c, &reference_of(c, EntityKind::Recording, 0).unwrap()).is_err());
 }

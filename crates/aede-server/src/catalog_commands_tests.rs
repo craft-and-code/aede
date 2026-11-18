@@ -249,6 +249,7 @@ fn track_detail_preserves_credit_instruments_and_attribution() {
         {
             let mut guard = state.catalog.write().await;
             let catalog = guard.as_mut().unwrap();
+            catalog.releases[0].year = Some(2004);
             catalog.credits.push(aede_core::model::Credit {
                 artist_id: catalog.artists[0].id,
                 entity_kind: EntityKind::Track,
@@ -270,6 +271,7 @@ fn track_detail_preserves_credit_instruments_and_attribution() {
         }
         let (address, server) = start(state).await;
         let detail = json_response(address, "/api/v1/track?name=Hells%20Bells");
+        assert_eq!(detail["album_year"], 2004);
         let credit = detail["credits"]
             .as_array()
             .unwrap()
