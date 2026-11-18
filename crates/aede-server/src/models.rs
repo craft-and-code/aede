@@ -23,6 +23,9 @@ pub(super) struct ScanResult {
 pub(super) struct Library {
     /// Process-local publication marker; unlike scan dates it also changes within one second.
     pub(super) catalog_revision: String,
+    /// Persistent revision used by paged SQLite presentation responses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) indexed_catalogue_revision: Option<String>,
     /// Artwork changes can be observed without invalidating the playback graph.
     pub(super) artwork_revision: String,
     pub(super) scanned_at: u64,

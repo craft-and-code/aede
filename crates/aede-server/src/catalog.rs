@@ -231,6 +231,7 @@ pub(super) async fn library(State(state): State<ApiState>) -> Result<Json<Librar
                 let count = |kind| reader.count(kind).map_err(runtime::sqlite_read_failed);
                 Ok(Library {
                     catalog_revision,
+                    indexed_catalogue_revision: Some(reader.revision.to_string()),
                     artwork_revision,
                     scanned_at: reader.scanned_at,
                     files: count("file")?,
@@ -248,6 +249,7 @@ pub(super) async fn library(State(state): State<ApiState>) -> Result<Json<Librar
     let catalog = guard.as_ref().ok_or_else(unavailable)?;
     Ok(Json(Library {
         catalog_revision,
+        indexed_catalogue_revision: None,
         artwork_revision,
         scanned_at: catalog.scanned_at,
         files: catalog.files.len(),

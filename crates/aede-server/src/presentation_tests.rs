@@ -1306,6 +1306,12 @@ async fn running_server_switches_to_sqlite_and_waits_for_a_matching_catalog_revi
     assert_eq!(indexed["tracks_on_demand"], true);
     assert_eq!(indexed["items"], legacy["items"]);
     assert_eq!(indexed["total"], legacy["total"]);
+    let (status, summary, _) = read("/api/v1/library".into()).await;
+    assert_eq!(status, 200, "{summary}");
+    assert_eq!(
+        summary["indexed_catalogue_revision"],
+        indexed["tracks_revision"]
+    );
     let release = legacy["items"][0]["release"].as_str().unwrap();
     {
         let _graph_writer = state.catalog.write().await;
