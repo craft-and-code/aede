@@ -813,9 +813,15 @@ fn album_presentation_exposes_the_shared_present_disc_count() {
 #[tokio::test]
 async fn album_pages_expose_owned_local_publication_types_without_fetching_metadata() {
     let state = sample_state();
-    state.catalog.write().await.as_mut().unwrap().files[0]
-        .tags
-        .insert("releasetype".into(), vec!["EP".into()]);
+    {
+        let mut guard = state.catalog.write().await;
+        let catalog = guard.as_mut().unwrap();
+        catalog.files[0]
+            .tags
+            .insert("releasetype".into(), vec!["EP".into()]);
+        catalog.releases[0].year = Some(2004);
+        catalog.releases[0].date = Some("2004-11-18".to_owned());
+    }
     let AlbumPageResponse::Catalogue(page) =
         albums(State(state), Ok(Query(CataloguePaging::default())))
             .await
@@ -825,6 +831,7 @@ async fn album_pages_expose_owned_local_publication_types_without_fetching_metad
         panic!("expected an album catalogue page");
     };
     assert_eq!(page.items[0]["release_category"], json!("ep"));
+    assert_eq!(page.items[0]["release_date"], json!("2004-11-18"));
 }
 
 #[test]
