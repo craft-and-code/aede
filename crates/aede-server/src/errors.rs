@@ -39,6 +39,13 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let limited = self.code == "login_limited";
+        let busy = matches!(
+            self.status,
+            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+        ) && matches!(
+            self.code,
+            "authentication_busy" | "inspection_busy" | "personal_busy" | "playback_busy"
+        );
         let mut response = (
             self.status,
             Json(ErrorBody {
@@ -56,9 +63,20 @@ impl IntoResponse for ApiError {
                 axum::http::HeaderValue::from_static("60"),
             );
         }
+        // The WebSocket client can receive an upgrade refusal before its JSON body.
+        if busy {
+            response.headers_mut().insert(
+                "aede-error-code",
+                axum::http::HeaderValue::from_static(self.code),
+            );
+        }
         response
     }
 }
+
+#[cfg(test)]
+#[path = "errors_tests.rs"]
+mod tests;
 
 pub(super) fn error(
     status: StatusCode,
