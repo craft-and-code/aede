@@ -135,6 +135,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "listen_later_label_v1",
         "listen_later_clear_v1",
         "external_listening_v1",
+        "radio_history_v1",
+        "podcast_history_v1",
         "album_track_visibility",
         "preferred_album_editions",
         "track_discovery",

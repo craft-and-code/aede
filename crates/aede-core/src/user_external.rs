@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "user_external_codec.rs"]
 mod codec;
-pub(super) use codec::{read, write};
+pub(super) use codec::{read, read_history, write};
 
 /// A cumulative client session. Its identity is immutable and expires for admission after one day.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub struct ExternalListen {
     pub key: String,
     /// Client-supplied display label, without active markup.
     pub title: String,
+    /// Station-declared track labels, in broadcast order.
+    pub broadcasts: Vec<String>,
     /// Original client session start in Unix seconds.
     pub started_at: u64,
     /// Last server reception in Unix seconds.
@@ -55,6 +57,10 @@ fn invalid() -> StoreError {
 fn text(value: &str, limit: usize) -> bool {
     !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }
+fn valid_programme(row: &ExternalListen) -> bool {
+    let maximum = if row.kind == "podcast" { 1 } else { 32 };
+    row.broadcasts.len() <= maximum && row.broadcasts.iter().all(|label| text(label, 256))
+}
 fn identity(owner: &str, kind: &str, key: &str, title: &str) -> bool {
     text(owner, 256) && matches!(kind, "radio" | "podcast") && text(key, 256) && text(title, 512)
 }
@@ -62,6 +68,8 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
     if data.external_listens.len() > 32_768 || data.external_totals.len() > 16_384 {
         return Err(invalid());
     }
+    validate_history(&data.radio_history, "radio")?;
+    validate_history(&data.podcast_history, "podcast")?;
     let mut sessions = BTreeSet::new();
     let mut totals = BTreeSet::new();
     let mut owner_sessions = BTreeMap::new();
@@ -100,6 +108,30 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
     }
     Ok(())
 }
+fn validate_history(rows: &[ExternalListen], kind: &str) -> Result<(), StoreError> {
+    if rows.len() > super::HISTORY_STORE_LIMIT {
+        return Err(invalid());
+    }
+    let mut visits = BTreeSet::new();
+    let mut per_owner = BTreeMap::new();
+    for row in rows {
+        let count = per_owner.entry(&row.owner).or_insert(0);
+        *count += 1;
+        if *count > super::HISTORY_LIMIT
+            || !valid_programme(row)
+            || row.kind != kind
+            || !identity(&row.owner, &row.kind, &row.key, &row.title)
+            || !text(&row.event_id, 128)
+            || row.duration_ms > DAY * 1000
+            || row.updated_at > MAX_SAFE_INTEGER
+            || row.started_at > row.updated_at.saturating_add(300)
+            || !visits.insert((&row.owner, &row.event_id))
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
 /// Admit monotone cumulative evidence once. Delayed/repeated responses cannot add the same time twice.
 /// Retired session IDs can be forgotten because their original start is no longer admissible.
 pub fn record(
@@ -109,6 +141,9 @@ pub fn record(
 ) -> Result<(), StoreError> {
     validate(data)?;
     incoming.updated_at = now;
+    if !valid_programme(&incoming) {
+        return Err(invalid());
+    }
     if !identity(
         &incoming.owner,
         &incoming.kind,
@@ -193,6 +228,26 @@ pub fn record(
             "external listening storage limit reached",
         ));
     }
+    let history = match incoming.kind.as_str() {
+        "radio" => Some(&mut data.radio_history),
+        "podcast" if !incoming.broadcasts.is_empty() => Some(&mut data.podcast_history),
+        _ => None,
+    };
+    if let Some(history) = history {
+        if let Some(visit) = history
+            .iter_mut()
+            .find(|row| row.owner == incoming.owner && row.event_id == incoming.event_id)
+        {
+            visit.duration_ms = incoming.duration_ms;
+            visit.updated_at = now;
+            if !incoming.broadcasts.is_empty() {
+                visit.broadcasts.clone_from(&incoming.broadcasts);
+            }
+        } else if existing.is_none() {
+            retain_visit(history, incoming.clone());
+        }
+    }
+    incoming.broadcasts.clear();
     sessions.push(incoming);
     data.external_listens = sessions;
     if let Some(at) = total_at {
@@ -217,6 +272,33 @@ pub fn top(data: &UserData, owner: &str, kind: &str, limit: usize) -> Vec<Extern
     });
     rows.truncate(limit.min(100));
     rows
+}
+fn retain_visit(rows: &mut Vec<ExternalListen>, visit: ExternalListen) {
+    rows.push(visit);
+    let owner = &rows[rows.len() - 1].owner;
+    let owned = rows.iter().enumerate().filter(|(_, v)| &v.owner == owner);
+    if owned.clone().count() > super::HISTORY_LIMIT
+        && let Some((oldest, _)) = owned.min_by_key(|(_, v)| v.started_at)
+    {
+        rows.remove(oldest);
+    }
+}
+pub(super) fn merge_history(rows: &mut Vec<ExternalListen>, incoming: Vec<ExternalListen>) {
+    for visit in incoming {
+        if let Some(held) = rows
+            .iter_mut()
+            .find(|r| r.owner == visit.owner && r.event_id == visit.event_id)
+        {
+            if held.key == visit.key
+                && held.started_at == visit.started_at
+                && visit.duration_ms > held.duration_ms
+            {
+                *held = visit;
+            }
+        } else {
+            retain_visit(rows, visit);
+        }
+    }
 }
 pub(super) fn merge(
     data: &mut UserData,

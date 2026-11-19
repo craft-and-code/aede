@@ -322,6 +322,10 @@ Child symlinks are visible but never followed. Current exclusions and Aède's co
 
 `POST /api/me/v1/external-listening` (`external_listening_v1`) accepts an authenticated user's monotone radio/podcast session declarations separately from music history. It has no owner selector; retries cannot add the same duration twice. See [the bounded update contract](../design/home-statistics.md#external-listening-update) for payload, roles, expiry and retention limits.
 
+When the server advertises `radio_history_v1`, `GET /api/me/v1/history?radio=true` also returns radio visits in chronological page order (newest first). Each radio item identifies the station, visit and up to 32 broadcast labels. Up to 500 visits are retained per account. Clearing history removes these visits while preserving cumulative listening statistics.
+
+The `podcast_history_v1` capability adds `podcast=true` to the same history route. A single row groups the retained listening visits by hashed feed identity, with its latest visit date, retained time and distinct episode titles ordered by latest listen. The client sends one episode title in `broadcasts` for this kind. Feed URLs remain private. When a supervised policy blocks particular podcasts, the history projection is omitted because the stored hash cannot be reliably matched to every equivalent URL.
+
 `GET /api/me/v1/radio-note?station=UUID` (`radio_note_v1`) returns `{"note":""}` if the authenticated owner has no text for that Radio Browser station. `PUT` on the same route accepts `{"expected":"previous note","note":"new note"}`. A blank note removes the record. An incompatible edit returns `409 radio_note_changed`; reissuing a write after the same text has already been saved is harmless. The route admits at most 2,000 characters per note and 256 notes per account. Auditors can only read. Notes use the existing private user store and are included in engine backups. The route neither loads the catalogue nor contacts Radio Browser.
 
 ## Account-private Listen later

@@ -2,6 +2,20 @@
 
 use super::*;
 
+#[tokio::test]
+async fn personal_read_can_outlast_a_brief_burst_without_adding_workers() {
+    let slots = Arc::new(Semaphore::new(1));
+    let occupied = slots.clone().acquire_owned().await.unwrap();
+    let (result, ()) = tokio::join!(read_personal_slot(&slots), async {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        drop(occupied);
+    });
+    let permit = result.unwrap_or_else(|_| panic!("brief read contention is absorbed"));
+    assert_eq!(slots.available_permits(), 0);
+    drop(permit);
+    assert_eq!(slots.available_permits(), 1);
+}
+
 #[test]
 fn admitted_personal_workers_keep_their_read_budget_after_caller_cancellation() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -343,9 +357,11 @@ fn personal_history_pages_follow_event_time_including_legacy_out_of_order_events
         user::save(&saved, &path).unwrap();
         let response = history(
             State(state.clone()),
-            Ok(Query(PageQuery {
+            Ok(Query(HistoryQuery {
                 offset: Some("0".into()),
                 limit: Some("2".into()),
+                radio: false,
+                podcast: false,
             })),
             request("/api/admin/v1/history", ""),
         )
@@ -745,7 +761,7 @@ fn cli_and_server_listens_share_one_history_and_count() {
 
         let before = history(
             State(state.clone()),
-            Ok(Query(PageQuery::default())),
+            Ok(Query(HistoryQuery::default())),
             request("/api/admin/v1/history", ""),
         )
         .await

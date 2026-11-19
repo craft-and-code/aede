@@ -9,6 +9,7 @@ fn event(owner: &str, id: &str, at: u64, duration: u64) -> ExternalListen {
         started_at: at,
         updated_at: at,
         duration_ms: duration,
+        broadcasts: Vec::new(),
     }
 }
 #[test]
@@ -50,4 +51,56 @@ fn persistence_and_backup_merge_preserve_evidence_without_recounting_it() {
     let mut broken = super::super::to_json(&data);
     broken.set("external_listens", crate::json::Json::Bool(false));
     assert!(super::super::from_json(&broken).is_err());
+}
+
+#[test]
+fn radio_visit_keeps_broadcasts_after_journal_expiry_and_respects_reset() {
+    let mut data = UserData::default();
+    let mut first = event("alice", "one", 100, 4000);
+    first.broadcasts = vec!["Artist — Track".into()];
+    record(&mut data, first.clone(), 105).unwrap();
+    record(&mut data, event("bob", "one", 100, 3000), 105).unwrap();
+    assert_eq!(
+        super::super::from_json(&super::super::to_json(&data))
+            .unwrap()
+            .radio_history,
+        data.radio_history
+    );
+    record(&mut data, event("alice", "two", DAY + 101, 2000), DAY + 104).unwrap();
+    assert_eq!(data.radio_history[0].broadcasts, first.broadcasts);
+    let mut restored = UserData::default();
+    super::super::merge(&mut restored, data.clone());
+    assert_eq!(restored.radio_history.len(), 3);
+    assert_eq!(data.forget_history("alice").0, 2);
+    record(&mut data, event("alice", "two", DAY + 101, 3000), DAY + 105).unwrap();
+    assert_eq!(data.radio_history.len(), 1);
+    assert_eq!(data.radio_history[0].owner, "bob");
+}
+
+#[test]
+fn podcast_history_keeps_episode_labels_beyond_expiry_and_can_be_cleared() {
+    let mut data = UserData::default();
+    let mut podcast = event("alice", "episode-one", 100, 5000);
+    podcast.kind = "podcast".into();
+    podcast.broadcasts = vec!["Episode One".into()];
+    record(&mut data, podcast.clone(), 105).unwrap();
+    record(
+        &mut data,
+        event("alice", "radio", DAY + 101, 1000),
+        DAY + 102,
+    )
+    .unwrap();
+    let saved = super::super::from_json(&super::super::to_json(&data)).unwrap();
+    assert_eq!(saved.podcast_history[0].broadcasts, podcast.broadcasts);
+    assert!(
+        saved
+            .external_listens
+            .iter()
+            .all(|r| r.broadcasts.is_empty())
+    );
+    let mut restored = UserData::default();
+    super::super::merge(&mut restored, saved);
+    assert_eq!(restored.forget_history("alice").0, 2);
+    assert!(restored.podcast_history.is_empty());
+    assert_eq!(top(&restored, "alice", "podcast", 5)[0].duration_ms, 5000);
 }

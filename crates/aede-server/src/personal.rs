@@ -154,6 +154,19 @@ fn spawn_personal<T: Send + 'static>(
     Ok(spawn_personal_admitted(permit, work))
 }
 
+/// Short read bursts can wait asynchronously for the same bounded worker pool.
+async fn read_personal_slot(
+    slots: &Arc<Semaphore>,
+) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
+    tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        slots.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| personal_busy())?
+    .map_err(|_| personal_busy())
+}
+
 fn personal_busy() -> ApiError {
     error(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -266,6 +279,17 @@ impl NameQuery {
 struct PageQuery {
     offset: Option<String>,
     limit: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryQuery {
+    offset: Option<String>,
+    limit: Option<String>,
+    #[serde(default)]
+    radio: bool,
+    #[serde(default)]
+    podcast: bool,
 }
 
 /// Distinguishes an omitted field from an explicit JSON null.
@@ -847,7 +871,26 @@ async fn update_annotation(
 }
 
 #[derive(Serialize)]
+struct RadioVisit {
+    station: String,
+    name: String,
+    visit: String,
+    broadcasts: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct PodcastVisit {
+    name: String,
+    feed: String,
+    episodes: Vec<String>,
+}
+#[derive(Serialize)]
 struct PlayView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    radio: Option<RadioVisit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    podcast: Option<PodcastVisit>,
+    #[serde(skip_serializing_if = "String::is_empty")]
     track: String,
     at: u64,
     ms_played: u64,
@@ -868,6 +911,8 @@ fn play_view(data: &UserData, play: &Play) -> PlayView {
 
 fn play_view_with_count(play: &Play, count: Option<&user::PlayCount>) -> PlayView {
     PlayView {
+        radio: None,
+        podcast: None,
         track: play.track.to_token(),
         at: play.at,
         ms_played: play.ms_played,
@@ -983,18 +1028,100 @@ fn history_tracks(catalog: &Catalog, mut targets: BTreeSet<&EntityRef>) -> Vec<H
         .collect()
 }
 
+/// One feed row summarises its retained visits before history pagination.
+fn podcast_visits<'a>(data: &'a UserData, owner: &str) -> impl Iterator<Item = PlayView> + 'a {
+    let mut by_feed: BTreeMap<&str, Vec<&user::ExternalListen>> = BTreeMap::new();
+    for row in data.podcast_history.iter().filter(|row| row.owner == owner) {
+        by_feed.entry(&row.key).or_default().push(row);
+    }
+    by_feed.into_values().filter_map(|mut visits| {
+        visits.sort_by_key(|row| std::cmp::Reverse((row.started_at, &row.event_id)));
+        let latest = *visits.first()?;
+        let mut seen = BTreeSet::new();
+        let episodes = visits
+            .iter()
+            .flat_map(|row| &row.broadcasts)
+            .filter(|label| seen.insert(label.as_str()))
+            .cloned()
+            .collect();
+        Some(PlayView {
+            podcast: Some(PodcastVisit {
+                name: latest.title.clone(),
+                feed: latest.key.clone(),
+                episodes,
+            }),
+            radio: None,
+            track: String::new(),
+            at: latest.started_at,
+            ms_played: visits.iter().map(|row| row.duration_ms).sum(),
+            position_ms: None,
+            completed: false,
+            play_count: 0,
+            last_played: visits
+                .iter()
+                .map(|row| row.updated_at)
+                .max()
+                .unwrap_or(latest.updated_at),
+        })
+    })
+}
+
 fn history_page(
     data: &UserData,
     scanned_at: u64,
     owner: &str,
     offset: usize,
     limit: usize,
+    (include_radio, include_podcast): (bool, bool),
     project: impl FnOnce(BTreeSet<&EntityRef>) -> Result<Vec<HistoryTrack>, ApiError>,
 ) -> Result<HistoryResponse, ApiError> {
     let plays = data.plays.iter().filter(|play| play.owner == owner);
-    let total = plays.clone().count();
-    let plays: Vec<_> = plays.rev().skip(offset).take(limit).collect();
-    let targets: BTreeSet<_> = plays.iter().map(|play| &play.track).collect();
+    enum Visit<'a> {
+        Track(&'a Play),
+        Radio(&'a user::ExternalListen),
+        Podcast(Box<PlayView>),
+    }
+    let (page, total): (Vec<_>, _) = if include_radio || include_podcast {
+        let mut visits: Vec<_> = plays.rev().map(Visit::Track).collect();
+        if include_radio {
+            visits.extend(
+                data.radio_history
+                    .iter()
+                    .filter(|row| row.owner == owner)
+                    .map(Visit::Radio),
+            );
+        }
+        if include_podcast {
+            visits.extend(podcast_visits(data, owner).map(|row| Visit::Podcast(Box::new(row))));
+        }
+        visits.sort_by_key(|row| {
+            std::cmp::Reverse(match row {
+                Visit::Track(play) => play.at,
+                Visit::Radio(visit) => visit.started_at,
+                Visit::Podcast(row) => row.at,
+            })
+        });
+        let total = visits.len();
+        (visits.into_iter().skip(offset).take(limit).collect(), total)
+    } else {
+        let total = plays.clone().count();
+        (
+            plays
+                .rev()
+                .skip(offset)
+                .take(limit)
+                .map(Visit::Track)
+                .collect(),
+            total,
+        )
+    };
+    let targets: BTreeSet<_> = page
+        .iter()
+        .filter_map(|row| match row {
+            Visit::Track(p) => Some(&p.track),
+            Visit::Radio(_) | Visit::Podcast(_) => None,
+        })
+        .collect();
     let mut counts = BTreeMap::new();
     for count in data
         .counts
@@ -1004,9 +1131,28 @@ fn history_page(
         // Keep the core's first-row behavior for legacy duplicates.
         counts.entry(&count.track).or_insert(count);
     }
-    let items = plays
+    let items = page
         .into_iter()
-        .map(|play| play_view_with_count(play, counts.get(&play.track).copied()))
+        .map(|row| match row {
+            Visit::Track(play) => play_view_with_count(play, counts.get(&play.track).copied()),
+            Visit::Podcast(row) => *row,
+            Visit::Radio(visit) => PlayView {
+                podcast: None,
+                radio: Some(RadioVisit {
+                    station: visit.key.clone(),
+                    name: visit.title.clone(),
+                    visit: visit.event_id.clone(),
+                    broadcasts: visit.broadcasts.clone(),
+                }),
+                track: String::new(),
+                at: visit.started_at,
+                ms_played: visit.duration_ms,
+                position_ms: None,
+                completed: false,
+                play_count: 0,
+                last_played: visit.updated_at,
+            },
+        })
         .collect();
     Ok(HistoryResponse {
         page: Page::new(items, total, offset, limit, scanned_at),
@@ -1020,16 +1166,30 @@ fn page(query: PageQuery) -> Result<(usize, usize), ApiError> {
 
 async fn history(
     State(state): State<ApiState>,
-    input: Result<Query<PageQuery>, QueryRejection>,
+    input: Result<Query<HistoryQuery>, QueryRejection>,
     request: Request,
 ) -> Result<Json<HistoryResponse>, ApiError> {
     let owner = PersonalOwner::from_request(&state, &request)?;
+    let options = parsed_query(input)?;
+    let include_radio = options.radio
+        && state
+            .parental_scope
+            .as_ref()
+            .is_none_or(|scope| !scope.policy.enabled || scope.policy.radio_allowed);
+    // History retains only hashed feed identities. Hide this projection when a
+    // supervised policy needs individual feed checks that cannot be verified here.
+    let include_podcast = options.podcast
+        && state.parental_scope.as_ref().is_none_or(|scope| {
+            !scope.policy.enabled
+                || (scope.policy.podcasts_allowed && scope.policy.blocked_podcasts.is_empty())
+        });
     empty_body(&body(request).await?)?;
-    let (offset, limit) = page(parsed_query(input)?)?;
+    let (offset, limit) = page_bounds(options.offset.as_deref(), options.limit.as_deref())?;
     if !crate::parental::supervised(&state) {
         let indexed_state = state.clone();
         let id = owner.id.clone();
-        let indexed = spawn_personal(state.inspection_slots.clone(), move || {
+        let permit = read_personal_slot(&state.inspection_slots).await?;
+        let indexed = spawn_personal_admitted(permit, move || {
             let lock =
                 StoreLock::try_read(&indexed_state.data_dir).map_err(personal_lock_failure)?;
             runtime::sqlite_page(&indexed_state, |reader| {
@@ -1056,17 +1216,26 @@ async fn history(
                         return Ok(None);
                     }
                 }
-                history_page(&data, reader.scanned_at, &id, offset, limit, |targets| {
-                    let references: Vec<_> = targets.iter().map(|&target| target.clone()).collect();
-                    let catalog = reader
-                        .track_sources_with_credits(&references)
-                        .map_err(runtime::sqlite_read_failed)?;
-                    Ok(history_tracks(&catalog, targets))
-                })
+                history_page(
+                    &data,
+                    reader.scanned_at,
+                    &id,
+                    offset,
+                    limit,
+                    (include_radio, include_podcast),
+                    |targets| {
+                        let references: Vec<_> =
+                            targets.iter().map(|&target| target.clone()).collect();
+                        let catalog = reader
+                            .track_sources_with_credits(&references)
+                            .map_err(runtime::sqlite_read_failed)?;
+                        Ok(history_tracks(&catalog, targets))
+                    },
+                )
                 .map(Some)
             })
             .map(Option::flatten)
-        })?
+        })
         .await
         .map_err(|_| unavailable())??;
         if let Some(page) = indexed {
@@ -1075,7 +1244,8 @@ async fn history(
         }
     }
     runtime::ensure_graph(&state).await?;
-    spawn_personal(state.inspection_slots.clone(), move || {
+    let permit = read_personal_slot(&state.inspection_slots).await?;
+    spawn_personal_admitted(permit, move || {
         inspect_personal(&state, |catalog, mut data| {
             if crate::parental::supervised(&state) {
                 data.plays
@@ -1089,11 +1259,12 @@ async fn history(
                     &owner.id,
                     offset,
                     limit,
+                    (include_radio, include_podcast),
                     |targets| Ok(history_tracks(catalog, targets)),
                 )?),
             )
         })
-    })?
+    })
     .await
     .map_err(|_| {
         error(
@@ -1564,7 +1735,8 @@ async fn collections(
     let (offset, limit) = page(PageQuery { offset, limit })?;
     if directory || favourites {
         let (for_read, for_owner) = (state.clone(), owner.clone());
-        if let Some(reply) = spawn_personal(state.inspection_slots.clone(), move || {
+        let permit = read_personal_slot(&state.inspection_slots).await?;
+        if let Some(reply) = spawn_personal_admitted(permit, move || {
             let guard = StoreLock::try_read(&for_read.data_dir).map_err(personal_lock_failure)?;
             let data = read_personal(&for_read.data_dir)?;
             if !directory
@@ -1590,7 +1762,7 @@ async fn collections(
                     ),
                 )
             })
-        })?
+        })
         .await
         .map_err(|_| unavailable())??
         {
@@ -1599,7 +1771,8 @@ async fn collections(
     }
     runtime::ensure_graph(&state).await?;
     let data_dir = state.data_dir.clone();
-    spawn_personal(state.inspection_slots.clone(), move || {
+    let permit = read_personal_slot(&state.inspection_slots).await?;
+    spawn_personal_admitted(permit, move || {
         inspect_personal(&state, |catalog, data| {
             owner.recheck(&state)?;
             if directory {
@@ -1658,7 +1831,7 @@ async fn collections(
                 }),
             )
         })
-    })?
+    })
     .await
     .map_err(|_| {
         error(

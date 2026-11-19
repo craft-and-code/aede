@@ -278,6 +278,10 @@ Les événements d’écoute peuvent exposer `position_ms`, la dernière positio
 
 `POST /api/me/v1/external-listening` (`external_listening_v1`) reçoit les déclarations cumulatives de radio/podcast du compte authentifié, séparément de l’historique musical. Aucun propriétaire ne peut être choisi dans la requête et une relance ne recompte pas une durée déjà admise. Le [contrat de mise à jour bornée](../../design/home-statistics.md#external-listening-update) précise le corps, les rôles, l’expiration et les limites de conservation.
 
+Lorsque le serveur annonce `radio_history_v1`, `GET /api/me/v1/history?radio=true` inclut aussi les écoutes de radio, des plus récentes aux plus anciennes. Chaque écoute fournit la station, son identifiant de visite et jusqu’à 32 titres annoncés. Aède conserve jusqu’à 500 écoutes radio par compte. Effacer l’historique supprime ces visites et conserve les statistiques cumulées.
+
+La capacité `podcast_history_v1` ajoute `podcast=true` au même historique. Le résultat regroupe les écoutes par identifiant de flux haché, avec leur date la plus récente, la durée conservée et les titres distincts des épisodes par ordre de dernière écoute. Pour ce type, le client transmet un seul titre d’épisode dans `broadcasts`. Si un compte supervisé bloque certains podcasts, la projection est masquée car les différentes formes d’une même URL ne peuvent pas être vérifiées à partir du hachage.
+
 `GET /api/me/v1/radio-note?station=UUID` (`radio_note_v1`) renvoie `{"note":""}` si le compte authentifié n’a pas de note pour cette station Radio Browser. `PUT` sur la même route accepte `{"expected":"ancienne note","note":"nouvelle note"}`. Une note vide supprime l’entrée. Une modification concurrente incompatible renvoie `409 radio_note_changed` ; une relance dont le texte a déjà été enregistré est sans effet. La limite est de 2 000 caractères par note et 256 notes par compte. Les comptes en lecture seule ne peuvent pas écrire. Les notes sont incluses dans la sauvegarde du moteur. La route ne charge pas le catalogue et ne contacte pas Radio Browser.
 
 ## À écouter plus tard

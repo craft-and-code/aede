@@ -117,7 +117,7 @@ fn external_measurements_are_private_idempotent_and_not_library_visits() {
     let alice = login(address, "alice");
     let bob = login(address, "bob");
     let auditor = login(address, "auditor");
-    let input=serde_json::json!({"kind":"radio","key":"station-one","title":"Example radio","event_id":"session-one","started_at":clock::now_seconds(),"duration_ms":5000}).to_string();
+    let input=serde_json::json!({"kind":"radio","key":"station-one","title":"Example radio","broadcasts":["Artist — Title"],"event_id":"session-one","started_at":clock::now_seconds(),"duration_ms":5000}).to_string();
     let path = "/api/me/v1/external-listening";
     assert_eq!(http(address, "POST", path, None, &input).0, 401);
     assert_eq!(http(address, "POST", path, Some(&auditor), &input).0, 403);
@@ -136,11 +136,75 @@ fn external_measurements_are_private_idempotent_and_not_library_visits() {
     assert!(user::external::top(&data, "alice", "radio", 5).is_empty());
     assert!(data.plays.is_empty());
     assert!(data.counts.is_empty());
+    let mixed = "/api/me/v1/history?radio=true";
+    let (status, answer, _) = http(address, "GET", mixed, Some(&alice), "");
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["total"], 1);
+    assert_eq!(
+        answer["items"][0]["radio"]["broadcasts"][0],
+        "Artist — Title"
+    );
+    assert_eq!(http(address, "GET", mixed, Some(&bob), "").1["total"], 0);
+    assert_eq!(
+        http(address, "GET", "/api/me/v1/history", Some(&alice), "").1["total"],
+        0
+    );
     let mut bad: serde_json::Value = serde_json::from_str(&input).unwrap();
     bad["owner"] = serde_json::json!("bob");
     assert_eq!(
         http(address, "POST", path, Some(&bob), &bad.to_string()).0,
         400
+    );
+    server.abort();
+}
+
+#[test]
+fn podcast_history_groups_before_pagination_and_keeps_older_clients_and_accounts_separate() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let (address, server) = runtime.block_on(crate::test_support::start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let now = clock::now_seconds();
+    for (index, episode) in ["First episode", "Second episode", "First episode"]
+        .iter()
+        .enumerate()
+    {
+        let body = serde_json::json!({
+            "kind": "podcast", "key": "feed-key", "title": "Example series",
+            "event_id": format!("episode-{index}"), "started_at": now - 10 + index as u64,
+            "duration_ms": 5000, "broadcasts": [episode],
+        });
+        let (status, answer, _) = http(
+            address,
+            "POST",
+            "/api/me/v1/external-listening",
+            Some(&alice),
+            &body.to_string(),
+        );
+        assert_eq!(status, 200, "{answer}");
+    }
+    let mixed = "/api/me/v1/history?podcast=true&limit=1";
+    let (status, answer, _) = http(address, "GET", mixed, Some(&alice), "");
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["total"], 1);
+    assert_eq!(answer["items"][0]["podcast"]["name"], "Example series");
+    assert_eq!(
+        answer["items"][0]["podcast"]["episodes"],
+        serde_json::json!(["First episode", "Second episode"])
+    );
+    assert_eq!(answer["items"][0]["ms_played"], 15000);
+    assert_eq!(http(address, "GET", mixed, Some(&bob), "").1["total"], 0);
+    assert_eq!(
+        http(
+            address,
+            "GET",
+            "/api/me/v1/history?radio=true",
+            Some(&alice),
+            ""
+        )
+        .1["total"],
+        0
     );
     server.abort();
 }

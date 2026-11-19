@@ -9,6 +9,8 @@ struct Update {
     title: String,
     started_at: u64,
     duration_ms: u64,
+    #[serde(default)]
+    broadcasts: Vec<String>,
 }
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/me/v1/external-listening", axum::routing::post(record))
@@ -47,6 +49,7 @@ async fn record(
                 started_at: input.started_at,
                 updated_at: now,
                 duration_ms: input.duration_ms,
+                broadcasts: input.broadcasts,
             },
             now,
         )

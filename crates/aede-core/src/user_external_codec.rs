@@ -11,11 +11,15 @@ fn table<'a>(root: &'a Json, key: &str) -> Result<&'a [Json], StoreError> {
     root.get(key)
         .map_or(Ok(&[]), |rows| rows.as_arr().ok_or_else(invalid))
 }
-pub(crate) fn read(root: &Json) -> Result<(Vec<ExternalListen>, Vec<ExternalTotal>), StoreError> {
-    let sessions = table(root, "external_listens")?
+pub(crate) fn read_sessions(root: &Json, key: &str) -> Result<Vec<ExternalListen>, StoreError> {
+    table(root, key)?
         .iter()
         .map(|row| {
             Ok(ExternalListen {
+                broadcasts: table(row, "broadcasts")?
+                    .iter()
+                    .map(|s| s.as_string().ok_or_else(invalid))
+                    .collect::<Result<_, _>>()?,
                 owner: string(row, "owner")?,
                 kind: string(row, "kind")?,
                 event_id: string(row, "event_id")?,
@@ -26,7 +30,11 @@ pub(crate) fn read(root: &Json) -> Result<(Vec<ExternalListen>, Vec<ExternalTota
                 duration_ms: number(row, "duration_ms")?,
             })
         })
-        .collect::<Result<_, StoreError>>()?;
+        .collect()
+}
+pub(crate) use read_sessions as read_history;
+pub(crate) fn read(root: &Json) -> Result<(Vec<ExternalListen>, Vec<ExternalTotal>), StoreError> {
+    let sessions = read_sessions(root, "external_listens")?;
     let totals = table(root, "external_totals")?
         .iter()
         .map(|row| {
@@ -45,12 +53,18 @@ pub(crate) fn read(root: &Json) -> Result<(Vec<ExternalListen>, Vec<ExternalTota
     Ok((sessions, totals))
 }
 pub(crate) fn write(data: &UserData, root: &mut Json) {
-    if !data.external_listens.is_empty() {
+    for (key, rows) in [
+        ("external_listens", &data.external_listens),
+        ("radio_history", &data.radio_history),
+        ("podcast_history", &data.podcast_history),
+    ] {
+        if rows.is_empty() {
+            continue;
+        }
         root.set(
-            "external_listens",
+            key,
             Json::Arr(
-                data.external_listens
-                    .iter()
+                rows.iter()
                     .map(|row| {
                         let mut out = Json::obj();
                         for (key, value) in [
@@ -68,6 +82,12 @@ pub(crate) fn write(data: &UserData, root: &mut Json) {
                             ("duration_ms", row.duration_ms),
                         ] {
                             out.set(key, value.into());
+                        }
+                        if !row.broadcasts.is_empty() {
+                            out.set(
+                                "broadcasts",
+                                Json::Arr(row.broadcasts.iter().cloned().map(Json::from).collect()),
+                            );
                         }
                         out
                     })

@@ -562,6 +562,10 @@ pub struct UserData {
     pub native_coverage: Vec<NativeCoverage>,
     /// Recent external event identities for bounded idempotent duration updates.
     pub external_listens: Vec<ExternalListen>,
+    /// Recent radio visits and their station-declared programme, independent of the retry journal.
+    pub radio_history: Vec<ExternalListen>,
+    /// Recent labelled podcast episode visits, independent of the retry journal.
+    pub podcast_history: Vec<ExternalListen>,
     /// Durable radio/podcast totals; explicit client declarations, not native playback evidence.
     pub external_totals: Vec<ExternalTotal>,
     /// Saved queries, by name.
@@ -854,10 +858,10 @@ impl UserData {
         true
     }
 
-    /// Forgets an owner's native-play and client-scrobble history.
+    /// Forgets an owner's native plays, external history and client scrobbles.
     ///
     /// Native events, declared scrobbles and counters are cleared together;
-    /// external radio/podcast declarations have their own separate lifetime.
+    /// external duration totals and retry protection have their own separate lifetime.
     /// Returns how many events/declarations and how many counters went,
     /// because "your history is cleared" is a claim nobody
     /// can check and a number is.
@@ -877,7 +881,14 @@ impl UserData {
             }
         }
 
-        let plays = self.plays.iter().filter(|p| p.owner == owner).count()
+        let mut external_count = 0;
+        for visits in [&mut self.radio_history, &mut self.podcast_history] {
+            let before = visits.len();
+            visits.retain(|row| row.owner != owner);
+            external_count += before - visits.len();
+        }
+        let plays = external_count
+            + self.plays.iter().filter(|p| p.owner == owner).count()
             + self.scrobbles.iter().filter(|p| p.owner == owner).count();
         let counts = self.counts.iter().filter(|c| c.owner == owner).count();
         self.plays.retain(|p| p.owner != owner);
@@ -1327,6 +1338,8 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
         ..Default::default()
     };
     (data.external_listens, data.external_totals) = external::read(value)?;
+    data.radio_history = external::read_history(value, "radio_history")?;
+    data.podcast_history = external::read_history(value, "podcast_history")?;
     data.listen_later = crate::listen_later::codec::read(value)?;
     (data.native_buckets, data.native_coverage) = listening_buckets::read(value)?;
 
@@ -1627,6 +1640,8 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
     }
     playlists::merge(into, incoming.playlists, incoming.scrobbles, &mut report);
     playback::merge(into, incoming.playback_states, &mut report);
+    external::merge_history(&mut into.radio_history, incoming.radio_history);
+    external::merge_history(&mut into.podcast_history, incoming.podcast_history);
     external::merge(
         into,
         incoming.external_listens,
