@@ -27,7 +27,47 @@ pub(super) struct Run {
     owner: String,
     cancelled: Arc<AtomicBool>,
     status: &'static str,
+    failure: Option<&'static str>,
     last_seen: Instant,
+}
+impl Run {
+    fn summary(&self) -> serde_json::Value {
+        let mut value = serde_json::json!({"id": self.id, "status": self.status});
+        if let Some(code) = self.failure {
+            value["failure"] = code.into();
+        }
+        value
+    }
+}
+
+// Device errors can contain URLs and peer-provided strings. Only fixed categories cross the API.
+fn receiver_failure(message: &str) -> &'static str {
+    if message.starts_with("Cast TLS:") {
+        "tls_failed"
+    } else if message.starts_with("Cast connection:") || message.starts_with("device HTTP connect:")
+    {
+        "unreachable"
+    } else if message.starts_with("selection exceeds the initial Google Cast") {
+        "unsupported_media"
+    } else if message.starts_with("another controller changed") {
+        "session_changed"
+    } else if message.starts_with("renderer is active;")
+        || message.starts_with("Google Cast already has an application session;")
+    {
+        "receiver_busy"
+    } else if message.contains("timed out") {
+        "timeout"
+    } else if message.starts_with("Cast receiver rejected")
+        || message.starts_with("device HTTP status ")
+    {
+        "receiver_refused"
+    } else if message.starts_with("Cast receiver reported a media error")
+        || message.starts_with("renderer reported a transport error")
+    {
+        "media_failed"
+    } else {
+        "receiver_failed"
+    }
 }
 impl NetworkAudio {
     pub(super) fn maintenance_ready(
@@ -73,14 +113,14 @@ impl NetworkAudio {
             run.cancelled.store(true, Ordering::Release);
             run.status = "stopping";
         }
-        Ok(serde_json::json!({"id":run.id,"status":run.status}))
+        Ok(run.summary())
     }
     fn snapshot(&self, owner: &str) -> Result<serde_json::Value, ApiError> {
         let mut run = self.run.lock().map_err(|_| unavailable())?;
         Ok(match run.as_mut().filter(|run| run.owner == owner) {
             Some(run) => {
                 run.last_seen = Instant::now();
-                serde_json::json!({"id": run.id, "status": run.status})
+                run.summary()
             }
             None => serde_json::Value::Null,
         })
@@ -207,7 +247,7 @@ async fn discover(
         error(
             StatusCode::BAD_REQUEST,
             "network_audio_discovery_failed",
-            "UPnP discovery failed; check the selected LAN interface",
+            "network audio discovery failed; check the selected LAN interface",
         )
     })?;
     auth::recheck(&state, &principal)?;
@@ -336,6 +376,7 @@ async fn play(
             owner: auth::session_token(&principal).into(),
             cancelled: cancelled.clone(),
             status: "running",
+            failure: None,
             last_seen: Instant::now(),
         });
     }
@@ -410,6 +451,11 @@ fn supervise(
         if let Ok(mut held) = state.network_audio.run.lock()
             && let Some(run) = held.as_mut().filter(|run| run.id == id)
         {
+            run.failure = match &outcome {
+                Ok(Ok(())) => None,
+                Ok(Err(message)) => Some(receiver_failure(message)),
+                Err(_) => Some("worker_failed"),
+            };
             run.status = match (
                 matches!(outcome, Ok(Ok(()))),
                 cancelled.load(Ordering::Acquire),

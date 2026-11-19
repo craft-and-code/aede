@@ -9,6 +9,49 @@ use axum::{
 use tower::ServiceExt;
 
 #[test]
+fn subsonic_authentication_failures_survive_http_200_without_logging_credentials() {
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let (tx, rx) = mpsc::sync_channel(4);
+        let router = crate::subsonic::routes()
+            .with_state(fixture.0.clone())
+            .layer(middleware::from_fn(label))
+            .layer(middleware::from_fn_with_state(AccessLog(tx), record));
+        for (path, operation, code) in [
+            (
+                "/rest/ping.view?u=private&p=secret&v=1.16.1&c=Submariner&f=json",
+                "connection",
+                Some(42),
+            ),
+            (
+                "/rest/stream?u=private&p=secret&v=1.16.1&c=Submariner",
+                "stream",
+                Some(42),
+            ),
+            ("/rest/getOpenSubsonicExtensions?f=json", "connection", None),
+        ] {
+            let response = router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let entry = rx.try_recv().unwrap();
+            assert_eq!(entry.subsonic_operation, Some(operation));
+            assert_eq!(entry.subsonic_error_code, code);
+            let encoded = serde_json::to_string(&entry).unwrap();
+            for private in ["private", "secret", "Submariner", "apiKey"] {
+                assert!(!encoded.contains(private));
+            }
+        }
+        assert_eq!(
+            subsonic_operation("/rest/private-station.view"),
+            Some("other")
+        );
+    });
+}
+
+#[test]
 fn summaries_keep_route_templates_and_status_without_user_supplied_secrets() {
     crate::test_support::test_runtime().block_on(async {
         let (tx, rx) = mpsc::sync_channel(4);

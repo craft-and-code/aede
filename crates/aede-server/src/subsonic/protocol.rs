@@ -26,6 +26,7 @@ impl ProtocolError {
 }
 
 pub(super) fn response(format: Format, result: Result<Value, ProtocolError>) -> Response {
+    let error_code = result.as_ref().err().map(|failure| failure.code);
     let (status, payload) = match result {
         Ok(payload) => ("ok", payload),
         Err(failure) => (
@@ -54,6 +55,11 @@ pub(super) fn response(format: Format, result: Result<Value, ProtocolError>) -> 
                 .into_response()
         }
     };
+    if let Some(code) = error_code {
+        response
+            .extensions_mut()
+            .insert(crate::access_log::SubsonicFailure(code));
+    }
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"),

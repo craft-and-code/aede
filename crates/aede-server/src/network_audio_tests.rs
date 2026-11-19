@@ -114,6 +114,7 @@ fn network_sessions_are_visible_only_to_the_exact_login() {
         owner: "first-login".into(),
         cancelled: Arc::new(AtomicBool::new(false)),
         status: "running",
+        failure: None,
         last_seen: Instant::now(),
     });
     assert_eq!(registry.snapshot("first-login").unwrap()["id"], 7);
@@ -147,6 +148,7 @@ fn stopping_requires_the_exact_session_and_waits_for_worker_confirmation() {
         owner: "first-login".into(),
         cancelled: flag.clone(),
         status: "running",
+        failure: None,
         last_seen: Instant::now(),
     });
     assert!(registry.stop("another-login", 7).is_err());
@@ -170,6 +172,7 @@ fn only_the_owner_heartbeat_renews_the_bounded_playback_lease() {
         owner: "first-login".into(),
         cancelled: Arc::new(AtomicBool::new(false)),
         status: "running",
+        failure: None,
         last_seen: Instant::now() - Duration::from_secs(6),
     });
     assert!(registry.expired(7));
@@ -255,6 +258,7 @@ fn queued_network_authentication_cannot_delay_shutdown_or_lease_expiry() {
                 owner: auth::session_token(&principal).into(),
                 cancelled: cancelled.clone(),
                 status: "running",
+                failure: None,
                 last_seen: Instant::now(),
             });
             let options = aede_devices::CastOptions {
@@ -339,6 +343,7 @@ fn shutdown_before_network_supervision_first_poll_cancels_accepted_playback() {
             owner: auth::session_token(&principal).into(),
             cancelled: cancelled.clone(),
             status: "running",
+            failure: None,
             last_seen: Instant::now(),
         });
         let options = aede_devices::CastOptions {
@@ -405,6 +410,7 @@ fn logout_during_network_status_cannot_publish_or_extend_a_playback_lease() {
             owner: auth::session_token(principal).into(),
             cancelled: Arc::new(AtomicBool::new(false)),
             status: "running",
+            failure: None,
             last_seen: seen,
         });
         let result = status(State(fixture.0.clone()), request).await;
@@ -433,6 +439,7 @@ fn logout_during_network_stop_cannot_change_a_playback_run() {
             owner: auth::session_token(principal).into(),
             cancelled: cancelled.clone(),
             status: "running",
+            failure: None,
             last_seen: Instant::now(),
         });
         let result = stop(State(fixture.0.clone()), request).await;
@@ -482,4 +489,36 @@ fn logout_during_device_request_admission_cannot_reach_the_discovery_slot() {
             );
         }
     });
+}
+
+#[test]
+fn receiver_failure_reports_the_stage_without_peer_or_media_identifiers() {
+    let mut run = Run {
+        id: 1,
+        owner: "private-owner".into(),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        status: "failed",
+        failure: None,
+        last_seen: Instant::now(),
+    };
+    for (input, expected) in [
+        ("Cast TLS: private/certificate", "tls_failed"),
+        ("device HTTP connect: private-host", "unreachable"),
+        ("Cast heartbeat timed out", "timeout"),
+        (
+            "another controller changed the Cast media",
+            "session_changed",
+        ),
+        (
+            "selection exceeds the initial Google Cast mono/stereo codec",
+            "unsupported_media",
+        ),
+        ("file private/track.flac", "receiver_failed"),
+    ] {
+        run.failure = Some(receiver_failure(input));
+        assert_eq!(
+            run.summary(),
+            serde_json::json!({"id":1,"status":"failed","failure":expected})
+        );
+    }
 }

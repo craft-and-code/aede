@@ -20,6 +20,33 @@ pub(super) struct Record {
     route: String,
     status: u16,
     elapsed_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subsonic_operation: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subsonic_error_code: Option<u32>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct SubsonicFailure(pub(crate) u32);
+
+fn subsonic_operation(path: &str) -> Option<&'static str> {
+    let method = path.strip_prefix("/rest/")?;
+    Some(match method.strip_suffix(".view").unwrap_or(method) {
+        "ping" | "getOpenSubsonicExtensions" | "tokenInfo" | "getUser" | "getLicense" => {
+            "connection"
+        }
+        "stream" => "stream",
+        "download" => "download",
+        "getCoverArt" => "artwork",
+        "scrobble" | "getNowPlaying" => "playback_report",
+        "getPlaylist" | "getPlaylists" | "createPlaylist" | "updatePlaylist" | "deletePlaylist" => {
+            "playlist"
+        }
+        "star" | "unstar" | "setRating" | "getStarred2" => "annotation",
+        "getArtists" | "getArtist" | "getAlbum" | "getAlbumList2" | "getSong" | "search3"
+        | "getMusicFolders" | "getGenres" | "getSongsByGenre" | "getRandomSongs"
+        | "getScanStatus" => "catalog",
+        _ => "other",
+    })
 }
 #[derive(Clone)]
 struct RouteLabel(String);
@@ -65,6 +92,7 @@ pub(super) async fn record(State(log): State<AccessLog>, request: Request, next:
         _ => "OTHER",
     };
     let start = Instant::now();
+    let operation = subsonic_operation(request.uri().path());
     let response = next.run(request).await;
     let record = Record {
         method,
@@ -73,6 +101,11 @@ pub(super) async fn record(State(log): State<AccessLog>, request: Request, next:
             .get::<RouteLabel>()
             .map_or_else(|| "unmatched/rejected".into(), |label| label.0.clone()),
         status: response.status().as_u16(),
+        subsonic_operation: operation,
+        subsonic_error_code: response
+            .extensions()
+            .get::<SubsonicFailure>()
+            .map(|error| error.0),
         elapsed_ms: start.elapsed().as_millis().min(u64::MAX as u128) as u64,
     };
     // Logs are diagnostic, not an audit ledger: saturated queues drop summaries.

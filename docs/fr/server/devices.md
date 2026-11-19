@@ -122,7 +122,7 @@ La capacité `network_audio_upnp` donne accès à un premier contrôle UPnP fini
 - `POST /api/admin/v1/network-audio/discover` reçoit `{ "bind": "192.168.1.10" }` : c’est l’interface du serveur Aède. Une seule découverte est admise à la fois ; `items` contient les noms et descriptions validées.
 - `POST /api/admin/v1/network-audio/play` reçoit `bind`, `device` (URL de description) et 1 à 64 références exactes dans `tracks`. Aucun chemin libre n’est accepté et une session active ne peut pas être remplacée implicitement.
 - `GET /api/admin/v1/network-audio` donne `{id,status}` pour la connexion propriétaire uniquement, ou `null`. Cette consultation renouvelle son bail de cinq secondes.
-- `POST /api/admin/v1/network-audio/stop` reçoit `{id}` et exige la même connexion propriétaire. `stopping` désigne une demande, pas un arrêt confirmé ; les résultats terminaux distinguent `completed`, `stopped`, `failed` et `stop_unconfirmed`.
+- `POST /api/admin/v1/network-audio/stop` reçoit `{id}` et exige la même connexion propriétaire. `stopping` désigne une demande, pas un arrêt confirmé ; les résultats terminaux distinguent `completed`, `stopped`, `failed` et `stop_unconfirmed`. En cas d’échec, les réponses de suivi et d’arrêt incluent aussi un code `failure`. Par exemple, `tls_failed` signale un échec TLS, `unreachable` un récepteur injoignable et `unsupported_media` un format refusé. Un échec non identifié porte le code `receiver_failed`.
 
 Toutes les routes de contrôle réseau revérifient la session administrateur après réception du corps de la requête. Une déconnexion ou un changement de droits pendant cette réception interdit de consulter ou renouveler une session, lancer une découverte ou une inspection de certificat, préparer la lecture ou demander Stop.
 
