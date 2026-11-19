@@ -16,11 +16,11 @@ Local playback defaults to without-effects. A nonzero tone value selects DSP whe
 
 The ordinary shelf midpoints are **120 Hz** for bass and **4 kHz** for treble. A midpoint is the transition region, not a brick-wall cutoff. At unusually low sample rates these midpoints are reduced to remain below Nyquist (half the sample rate). Frequencies/slope/Q are not user-configurable in this version. Coefficients follow the Audio EQ Cookbook shelves through the `biquad` implementation; state is separate for each channel.
 
-## Why boost also reduces the preamp
+## How tone and preamp interact
 
-Boost needs space before full scale. Aède conservatively reserves the sum of positive boosts: bass +6 dB and treble +3 dB reserve **9 dB** of preamp attenuation. Bass +3 and treble −2 reserve 3 dB. Cuts do not return a positive boost allowance. This reserve is additional to normalization's peak-aware cap, not a limiter constantly chasing peaks.
+In Phémios, a bass or treble boost uses the available headroom in that frequency range. With sufficient headroom, adding 6 dB of bass leaves high frequencies at their previous level. The preamp changes the level of all frequencies. Near full scale the optional true-peak limiter can reduce peaks, and the final sample guard can clip them. See [Headroom](headroom.md).
 
-That can make the overall programme quieter while its tonal balance changes. Raise your system volume if needed; do not assume missing overall loudness means the bass filter failed. Filter transients or wrong peak metadata can still overrun a static estimate, so the final sample guard remains active and reports interventions. See [Headroom](headroom.md).
+The CLI path using the broad tone flags reserves the sum of positive boosts. For example, a bass boost of 6 dB and a treble boost of 3 dB reserve 9 dB of preamp attenuation. The animated example illustrates this conservative reserve.
 
 ## Continuous processing
 

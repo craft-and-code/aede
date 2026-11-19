@@ -8,9 +8,9 @@ Aède uses the declared ReplayGain peak, a valid measured true peak, or a conser
 
 This is a **static** decision based on available information. A tag can be wrong; a sample peak can underestimate an inter-sample peak. The cap does not prove true-peak safety. Requested −18 LUFS can therefore remain unattained without this being an error.
 
-## Then reserve tone headroom
+## How tone uses headroom
 
-Positive bass/treble boosts reserve their summed gain as preamp attenuation. +6/+3 dB reserves 9 dB; cuts alone reserve zero. This margin is distinct from normalization's cap. It reduces overload risk without dynamically changing music's loud/quiet contrast. See [Tone](tone.md).
+The command-line bass and treble flags reserve the sum of positive boosts. For example, +6 dB of bass and +3 dB of treble reserve 9 dB. In Phémios, the native DSP applies these gains to their respective frequency ranges. Peaks that reach the output ceiling are handled by the selected protection. See [Tone](tone.md).
 
 ## Finally, protect submitted samples
 

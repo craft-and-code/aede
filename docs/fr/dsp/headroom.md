@@ -8,9 +8,9 @@ Aède utilise la crête ReplayGain déclarée, une crête vraie mesurée valide 
 
 C’est une décision **statique**, fondée sur l’information disponible. Un tag peut être erroné ; une crête d’échantillon sous-estimer celle entre échantillons. Ce plafond ne garantit pas la sécurité en crête vraie. La cible −18 LUFS peut rester hors d’atteinte sans erreur.
 
-## Réserver ensuite la tonalité
+## Marge des réglages de tonalité
 
-Les hausses de graves/aigus réservent leur somme en atténuation préalable : +6/+3 dB réservent 9 dB ; des baisses seules réservent zéro. Cette marge est distincte du plafond de normalisation. Elle réduit le risque sans modifier dynamiquement le contraste calme/fort. Voir [Tonalité](tone.md).
+Les options de graves et d’aigus en ligne de commande réservent la somme des hausses. Par exemple, +6 dB de graves et +3 dB d’aigus réservent 9 dB. Dans Phémios, le DSP natif applique ces gains à leurs bandes de fréquences respectives. La protection choisie intervient sur les crêtes qui atteignent le plafond de sortie. Voir [Tonalité](tone.md).
 
 ## Protéger enfin les échantillons transmis
 
