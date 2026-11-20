@@ -258,6 +258,22 @@
     }
   },
   {
+    "slug": "dsp/bench-rew",
+    "section": "dsp",
+    "title": {
+      "en": "REW measurement bench",
+      "fr": "Banc de mesure REW"
+    },
+    "description": {
+      "en": "Compare original REW signals, rendered DSP and analog captures to measure filter response, live latency and playback continuity.",
+      "fr": "Comparer les signaux originaux de REW, le rendu DSP et le retour analogique pour mesurer les filtres, les délais et la continuité."
+    },
+    "source": {
+      "en": "docs/dsp/bench-rew.md",
+      "fr": "docs/fr/dsp/bench-rew.md"
+    }
+  },
+  {
     "slug": "dsp/normalization",
     "section": "dsp",
     "title": {
