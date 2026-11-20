@@ -386,3 +386,74 @@ fn strict_selection_refuses_ffplay_and_survives_abort_without_fallback() {
     assert!(output.write_exact(&[1], &[1, 0, 0, 0], 1).is_err());
     assert!(output.write_exact(&[1], &[], 0).is_err());
 }
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", target_env = "gnu")
+))]
+#[test]
+fn stereo_on_wider_devices_prefers_two_channels_then_the_narrowest_supported_interface() {
+    use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
+    let range = |channels| {
+        SupportedStreamConfigRange::new(
+            channels,
+            44100,
+            96000,
+            SupportedBufferSize::Unknown,
+            SampleFormat::F32,
+        )
+    };
+    let widths = |channels, options: &[u16]| {
+        let ranges: Vec<_> = options.iter().copied().map(range).collect();
+        super::native::channel_configs(channels, &ranges)
+            .into_iter()
+            .map(|c| c.channels())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(widths(2, &[8, 4]), [4]);
+    assert_eq!(widths(2, &[8, 4, 2]), [2]);
+    assert_eq!(widths(1, &[2, 1]), [1]);
+    assert!(widths(1, &[4]).is_empty());
+    assert!(widths(2, &[1, 9]).is_empty());
+    assert!(widths(6, &[4, 8]).is_empty());
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", target_env = "gnu")
+))]
+#[test]
+fn a_required_clock_takes_priority_over_preferred_sample_format_and_channel_width() {
+    use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
+    let range = |channels, rate, sample| {
+        SupportedStreamConfigRange::new(channels, rate, rate, SupportedBufferSize::Unknown, sample)
+    };
+    let request = super::route::NativeRequest {
+        output_rate: Some(96_000),
+        ..Default::default()
+    };
+    let stereo =
+        super::PcmStreamFormat::with_layout(48_000, aede_dsp::ChannelLayout::STEREO).unwrap();
+    for width in [2, 4] {
+        let ranges = vec![
+            range(2, 48_000, SampleFormat::F32),
+            range(width, 96_000, SampleFormat::I24),
+        ];
+        let (hardware, logical) = super::native::matching_config(stereo, &request, ranges).unwrap();
+        assert_eq!(
+            (
+                hardware.sample_rate(),
+                hardware.channels(),
+                hardware.sample_format()
+            ),
+            (96_000, width, SampleFormat::I24)
+        );
+        assert_eq!(logical.layout(), stereo.layout());
+        assert_eq!(logical.sample_rate(), 96_000);
+    }
+    assert!(
+        super::native::matching_config(stereo, &request, vec![range(2, 48_000, SampleFormat::F32)])
+            .is_err()
+    );
+}

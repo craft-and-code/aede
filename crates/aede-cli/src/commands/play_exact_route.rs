@@ -17,6 +17,7 @@ pub(super) struct NativeRequest {
     pub(super) device: Option<DeviceId>,
     pub(super) strict: bool,
     pub(super) without_effects: bool,
+    pub(super) output_rate: Option<u32>,
 }
 
 pub(super) struct SelectedDevice {

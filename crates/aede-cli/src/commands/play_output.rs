@@ -213,6 +213,25 @@ mod native {
             .map(|(index, rate, _)| (index, rate))
     }
 
+    pub(super) fn channel_configs(
+        channels: u16,
+        configs: &[cpal::SupportedStreamConfigRange],
+    ) -> Vec<cpal::SupportedStreamConfigRange> {
+        // The DSP and the queue keep their logical stereo layout. Only the final
+        // device buffer gains spare silent slots when no stereo stream exists.
+        let width = configs
+            .iter()
+            .filter(|c| format_rank(c.sample_format()).is_some())
+            .map(|c| c.channels())
+            .filter(|&width| width == channels || channels == 2 && (3..=8).contains(&width))
+            .min();
+        configs
+            .iter()
+            .copied()
+            .filter(|c| Some(c.channels()) == width)
+            .collect()
+    }
+
     fn matching_output(
         input: PcmStreamFormat,
         request: &NativeRequest,
@@ -232,12 +251,26 @@ mod native {
             .supported_output_configs()
             .map_err(|error| format!("cannot query audio device: {error}"))?
             .collect();
+        let (config, format) = matching_config(input, request, all_configs)?;
+        Ok((device, config, format, id))
+    }
+
+    pub(super) fn matching_config(
+        input: PcmStreamFormat,
+        request: &NativeRequest,
+        mut all_configs: Vec<cpal::SupportedStreamConfigRange>,
+    ) -> Result<(cpal::SupportedStreamConfig, PcmStreamFormat), String> {
+        let target_rate = request.output_rate.unwrap_or(input.sample_rate());
+        if request.output_rate.is_some() {
+            all_configs.retain(|c| c.try_with_sample_rate(target_rate).is_some());
+            if all_configs.is_empty() {
+                return Err(format!(
+                    "Requested {target_rate} Hz output clock is unavailable."
+                ));
+            }
+        }
         let mut input = input;
-        let mut configs: Vec<_> = all_configs
-            .iter()
-            .copied()
-            .filter(|c| c.channels() == input.channels())
-            .collect();
+        let mut configs = channel_configs(input.channels(), &all_configs);
         if configs.is_empty() && input.channels() > 2 {
             let layout = if all_configs.iter().any(|c| c.channels() == 8)
                 && input.layout().mask().is_some_and(|m| m & !0x63f == 0)
@@ -248,10 +281,7 @@ mod native {
             };
             input = PcmStreamFormat::with_layout(input.sample_rate(), layout)
                 .map_err(|e| e.to_string())?;
-            configs = all_configs
-                .into_iter()
-                .filter(|c| c.channels() == input.channels())
-                .collect();
+            configs = channel_configs(input.channels(), &all_configs);
         }
         let ranges = configs
             .iter()
@@ -264,9 +294,9 @@ mod native {
             })
             .collect::<Vec<_>>();
         let chosen = if request.without_effects {
-            select_config_without_effects(input.sample_rate(), &ranges)
+            select_config_without_effects(target_rate, &ranges)
         } else {
-            select_config(input.sample_rate(), &ranges)
+            select_config(target_rate, &ranges)
         };
         let (index, rate) = chosen.ok_or_else(|| {
             format!(
@@ -276,12 +306,7 @@ mod native {
         })?;
         let format = PcmStreamFormat::with_layout(rate, input.layout())
             .map_err(|error| error.to_string())?;
-        Ok((
-            device,
-            configs.swap_remove(index).with_sample_rate(rate),
-            format,
-            id,
-        ))
+        Ok((configs.swap_remove(index).with_sample_rate(rate), format))
     }
 
     pub(super) fn negotiated_format(
@@ -388,12 +413,6 @@ mod native {
             let (device, supported, format, device_id) = matching_output(format, &request)?;
             let sample_format = supported.sample_format();
             let config: StreamConfig = supported.into();
-            if render
-                .output_rate
-                .is_some_and(|r| r != format.sample_rate())
-            {
-                return Err("Requested output clock is unavailable.".into());
-            }
             let capacity_frames = render.buffer_frames(format.sample_rate())?;
             let (producer, pending) =
                 pcm_queue(usize::from(format.channels()), capacity_frames, false)
@@ -409,8 +428,19 @@ mod native {
             let mut callback_ramp = super::ramp::Ramp::new(
                 format.sample_rate(),
                 usize::from(format.channels()),
+                usize::from(config.channels),
                 ramp_ms,
                 ramp.clone(),
+            )?;
+            let clock_start = std::time::Instant::now();
+            aede_audio::device_events::prepare_pcm_clock(&device, config.sample_rate).map_err(
+                |error| {
+                    format!(
+                        "cannot confirm {} Hz output clock after {} ms: {error}",
+                        config.sample_rate,
+                        clock_start.elapsed().as_millis()
+                    )
+                },
             )?;
             macro_rules! build_stream {
                 ($sample:ty, $silence:expr, $convert:expr) => {{
@@ -910,6 +940,7 @@ impl NativeSelection {
             device: self.device.as_deref().map(str::parse).transpose()?,
             strict: self.strict,
             without_effects: self.without_effects,
+            output_rate: self.render.output_rate,
         })
     }
 }
