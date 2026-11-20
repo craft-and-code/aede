@@ -17,6 +17,33 @@ fn shorter_reserve_reduces_processed_queue_without_shrinking_source_window() {
         .is_err()
     );
 }
+
+#[test]
+fn live_render_ahead_is_independent_of_the_source_reserve_and_adapts_to_the_device_period() {
+    for buffer_ms in [100, 500, 4000] {
+        let render = RenderSettings {
+            buffer_ms,
+            ..Default::default()
+        };
+        for (rate, floor) in [(8000, 320), (44100, 1764), (48000, 1920), (192000, 7680)] {
+            let capacity = render.buffer_frames(rate).unwrap();
+            assert_eq!(RenderSettings::live_output_frames(rate, capacity, 0), floor);
+            assert_eq!(
+                RenderSettings::live_output_frames(rate, capacity, floor / 3),
+                floor
+            );
+            assert_eq!(
+                RenderSettings::live_output_frames(rate, capacity, floor),
+                (3 * floor).min(capacity)
+            );
+            assert_eq!(
+                RenderSettings::live_output_frames(rate, capacity, usize::MAX),
+                capacity
+            );
+        }
+    }
+    assert_eq!(RenderSettings::live_output_frames(48000, 0, 512), 0);
+}
 #[test]
 fn defaults_preserve_the_prior_reference_clock_and_buffer_budget() {
     let defaults = RenderSettings::default();

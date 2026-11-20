@@ -322,6 +322,10 @@ The generic editor exposes `album_load`, `album_extract` and `album_preamp`. Hos
 
 An acknowledged `ChannelTransport` reset preserves consumed old-epoch evidence, drains the discarded ring after the configured stop ramp, and admits the new segment once ten milliseconds of PCM are available (or the smaller configured reserve). This one-shot threshold does not alter ordinary startup or starvation recovery; a real underrun restores the full configured margin. Two- and eight-channel adapters share this gate, with unchanged natural joins, quantization and resume ramps. The threshold measures samples, not a guaranteed end-to-end wall-clock delay.
 
+### Live DSP render-ahead
+
+A renderer with a decoded source reserve can call `RenderSettings::live_output_frames` to bound the PCM already carrying its previous filter settings. Its target is the larger of 40 ms and three observed device periods, capped at the physical queue capacity. The decoded reserve absorbs source stalls. A stall in the rendering thread itself can still exhaust the smaller filtered queue. Device latency and filter lookahead contribute separately to the response measured at the output.
+
 ## Development DSP scheduling
 
 The root development profile optimizes the owned `aede-dsp` package at level 3 while preserving debug assertions and overflow checks. Consumer workspaces must retain the same package override because Cargo ignores dependency-workspace profiles. Unoptimized 8× true-peak detection and verification can miss real-time deadlines even at 44.1 kHz; enlarging buffers cannot correct a worker that is consistently slower than the audio clock. Release settings, detector taps, oversampling, limiter envelope and PCM semantics are unchanged.

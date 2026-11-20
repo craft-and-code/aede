@@ -3,6 +3,7 @@ use crate::dsp::ResamplingQuality;
 pub const TARGET_LUFS_LIMITS: [f64; 2] = [-30., -9.];
 pub const BUFFER_MS_LIMITS: [u32; 2] = [100, 4000];
 const MIN_PREFILL_MS: u32 = 50;
+const LIVE_RENDER_AHEAD_MS: u32 = 40;
 pub const OUTPUT_RATES: [u32; 13] = [
     8000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000,
 ];
@@ -66,6 +67,14 @@ impl RenderSettings {
     pub fn prefill_frames(&self, rate: u32) -> Result<usize, String> {
         let floor = (u64::from(rate) * u64::from(MIN_PREFILL_MS)).div_ceil(1000) as usize;
         Ok((self.buffer_frames(rate)? / 5).max(floor))
+    }
+
+    /// Maximum already-filtered PCM when the renderer retains its main reserve before live DSP.
+    /// Keep three observed device periods available for callback scheduling and filter updates.
+    /// Pass zero until the first callback reports its size. The physical ring remains the upper bound.
+    pub fn live_output_frames(rate: u32, capacity_frames: usize, callback_frames: usize) -> usize {
+        let floor = (u64::from(rate) * u64::from(LIVE_RENDER_AHEAD_MS)).div_ceil(1000) as usize;
+        capacity_frames.min(floor.max(callback_frames.saturating_mul(3)))
     }
 
     /// Startup and recovery reserve for transports configured in whole milliseconds.
