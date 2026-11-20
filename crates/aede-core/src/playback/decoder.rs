@@ -109,6 +109,7 @@ enum Source {
     Flac(flac::FlacStream),
     Native(PcmStreamDecoder),
     Ffmpeg(FfmpegStream),
+    CueApe(crate::cue::Playback),
 }
 
 impl FileDecoder {
@@ -239,8 +240,19 @@ impl FileDecoder {
         member: &crate::data_image::Entry,
         options: aede_audio::decode::DecodeOptions,
         rate: aede_audio::dsd::ListeningRate,
-        cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> bool,
     ) -> Result<Self, Error> {
+        if let Some(range) = &member.cue {
+            if cancelled() {
+                return Err(Error::SeekCancelled);
+            }
+            let clip = crate::cue::Playback::open(image, member, range.clone())
+                .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?;
+            if cancelled() {
+                return Err(Error::SeekCancelled);
+            }
+            return Self::from_parts(Source::CueApe(clip), 44_100, 2);
+        }
         let source = crate::data_image::Materialized::open_cancellable(
             image,
             &member.path,
@@ -275,6 +287,7 @@ impl FileDecoder {
                 ChannelLayout::from_mask(mask).map_err(|_| Error::InvalidFormat)?
             }
             (_, Source::Ffmpeg(_)) => ChannelLayout::Unknown(channels),
+            (_, Source::CueApe(_)) => return Err(Error::InvalidFormat),
         };
         Ok(Self {
             inner,
@@ -314,7 +327,7 @@ impl FileDecoder {
         let mut report = match &self.inner {
             Source::Flac(source) => source.integrity(),
             Source::Native(source) => source.integrity(),
-            Source::Ffmpeg(_) => return None,
+            Source::Ffmpeg(_) | Source::CueApe(_) => return None,
         };
         if self.image_source.is_some() {
             report.scope = "image_selection";
@@ -361,6 +374,18 @@ impl FileDecoder {
             return Err(Error::SeekCancelled);
         }
         let origin = match &mut self.inner {
+            Source::CueApe(clip) => {
+                let actual = clip
+                    .seek(frames)
+                    .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?;
+                self.pending.clear();
+                self.pending_offset = 0;
+                self.finished = false;
+                return Ok(SeekResult {
+                    frames: actual,
+                    reached_eof: actual < frames,
+                });
+            }
             Source::Flac(source) => source.seek_frame(frames)?.unwrap_or(0),
             _ => 0,
         };
@@ -421,6 +446,9 @@ impl FileDecoder {
                     .next_chunk()
                     .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?,
                 Source::Ffmpeg(external) => external.next_chunk()?,
+                Source::CueApe(clip) => clip
+                    .next_chunk()
+                    .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?,
             };
             let Some(chunk) = chunk else {
                 self.finished = true;

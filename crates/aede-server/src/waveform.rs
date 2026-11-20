@@ -73,6 +73,13 @@ async fn read(
             source.sacd,
         )
             .hash(&mut hash);
+        if let Some(frames) = source
+            .image_member
+            .as_ref()
+            .and_then(aede_core::data_image::Entry::cue_frames)
+        {
+            frames.hash(&mut hash);
+        }
         let path = state.data_dir.join("waveforms").join(format!(
             "v1-{}-{}-{:016x}.json",
             aede_core::PCM_DECODER_PROVENANCE,

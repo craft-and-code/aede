@@ -19,7 +19,7 @@ default = ["fetch"]
 fetch = ["dep:ureq"]
 
 [dependencies]
-aede-audio = { path = "../aede-audio", features = ["decode", "dsp", "profiles-json", "loudness-json", "integrity-sha256"] }
+aede-audio = { path = "../aede-audio", features = ["ape-pcm16", "dsp", "profiles-json", "loudness-json", "integrity-sha256"] }
 lofty = { workspace = true }
 ureq = { workspace = true, optional = true }
 flaccompagnon-core = { workspace = true }

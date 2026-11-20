@@ -99,8 +99,10 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             .iter()
             .filter_map(|&id| catalog.track(id))
             .collect();
+        let mut seen_files = BTreeSet::new();
         let files: Vec<&crate::model::AudioFile> = tracks
             .iter()
+            .filter(|track| seen_files.insert(track.file_id))
             .filter_map(|t| catalog.file(t.file_id))
             .collect();
 

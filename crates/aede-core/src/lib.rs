@@ -41,6 +41,7 @@ pub mod copy;
 pub mod coverart;
 pub mod credit_coverage;
 pub mod credit_edit;
+mod cue;
 pub mod data_image;
 pub mod discogs;
 pub mod doctor;

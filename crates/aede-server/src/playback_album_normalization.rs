@@ -143,9 +143,14 @@ pub(super) fn spawn(
                 true,
             )
             .await?;
-            if programme.iter().any(|source| source.image_member.is_some()) {
+            if programme.iter().any(|source| {
+                source.image_member.as_ref().is_some_and(|member| !member.is_cue())
+            }) {
                 return Err(FAILED);
             }
+            let cue_programme = programme.iter().any(|source| {
+                source.image_member.as_ref().is_some_and(aede_core::data_image::Entry::is_cue)
+            });
             let native_channels = settings.native_channels;
             let prep_cancelled = cancelled.clone();
             let progress = sender.clone();
@@ -220,47 +225,53 @@ pub(super) fn spawn(
                         advance();
                     }
                 }
-                let paths = programme
-                    .iter()
-                    .map(|source| source.path.clone())
-                    .collect::<Vec<_>>();
-                let mut normalization =
-                    ReadyNormalization::new(&paths, false, Some(&catalog), &data_dir, Mode::Album)
-                        .and_then(|ready| {
-                            ready.with_selections(
-                                &programme.iter().map(|s| s.sacd).collect::<Vec<_>>(),
-                            )
-                        })
-                        .and_then(|ready| {
-                            ready.with_image_members(
-                                &programme
-                                    .iter()
-                                    .map(|s| s.image_member.clone())
-                                    .collect::<Vec<_>>(),
-                            )
-                        })
-                        .and_then(|ready| ready.with_decode_options(options))
-                        .and_then(|ready| ready.with_dsd_rate(rate))
-                        .map_err(|_| FAILED)?;
-                let mut gain = if measure_missing { normalization
-                    .prepare_album_gain(&data_dir, current, advance, || {
-                        auth::recheck(&state, &principal).map_err(|_| {
-                            reason.set(Some(StreamFailure::AUTHENTICATION_EXPIRED));
-                            "album normalization authorization expired before publication".to_string()
-                        })?;
-                        crate::parental::finish(&state).map_err(|_| {
-                            reason.set(Some(StreamFailure::parental("parental_policy_unavailable")));
-                            "album normalization parental admission expired before publication".to_string()
-                        })
-                    }) } else { normalization.reuse_album_gain() }
-                    .map_err(|failure| {
-                        eprintln!("API album normalization preparation failed: {failure}");
-                        if failure.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == ErrorKind::WouldBlock) {
-                            BUSY
-                        } else {
-                            reason.get().unwrap_or(FAILED)
-                        }
-                    })?;
+                // The source contains selected PCM intervals. Whole-file loudness
+                // and a programme cache keyed only by file paths cannot describe them.
+                let mut gain = if cue_programme {
+                    None
+                } else {
+                    let paths = programme
+                        .iter()
+                        .map(|source| source.path.clone())
+                        .collect::<Vec<_>>();
+                    let mut normalization =
+                        ReadyNormalization::new(&paths, false, Some(&catalog), &data_dir, Mode::Album)
+                            .and_then(|ready| {
+                                ready.with_selections(
+                                    &programme.iter().map(|s| s.sacd).collect::<Vec<_>>(),
+                                )
+                            })
+                            .and_then(|ready| {
+                                ready.with_image_members(
+                                    &programme
+                                        .iter()
+                                        .map(|s| s.image_member.clone())
+                                        .collect::<Vec<_>>(),
+                                )
+                            })
+                            .and_then(|ready| ready.with_decode_options(options))
+                            .and_then(|ready| ready.with_dsd_rate(rate))
+                            .map_err(|_| FAILED)?;
+                    if measure_missing { normalization
+                        .prepare_album_gain(&data_dir, current, advance, || {
+                            auth::recheck(&state, &principal).map_err(|_| {
+                                reason.set(Some(StreamFailure::AUTHENTICATION_EXPIRED));
+                                "album normalization authorization expired before publication".to_string()
+                            })?;
+                            crate::parental::finish(&state).map_err(|_| {
+                                reason.set(Some(StreamFailure::parental("parental_policy_unavailable")));
+                                "album normalization parental admission expired before publication".to_string()
+                            })
+                        }) } else { normalization.reuse_album_gain() }
+                        .map_err(|failure| {
+                            eprintln!("API album normalization preparation failed: {failure}");
+                            if failure.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == ErrorKind::WouldBlock) {
+                                BUSY
+                            } else {
+                                reason.get().unwrap_or(FAILED)
+                            }
+                        })?
+                };
                 let peak_scope = if native_multichannel {
                     if let Some(plan) = &mut gain {
                         plan.source_peak = original_programme_peak(&catalog, &programme, options);

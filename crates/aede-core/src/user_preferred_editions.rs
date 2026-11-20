@@ -1,8 +1,8 @@
-//! Owner-private preferred editions, using explicit release-group identity only.
+//! Owner-private preferred editions and compatible local CUE pressings.
 use super::{Catalog, EntityKind, EntityRef, UserData};
 use std::collections::BTreeSet;
 
-/// Local editions explicitly grouped with the requested release, including itself.
+/// Local editions of the same group, including compatible CUE pressings.
 pub fn editions(catalog: &Catalog, anchor: &EntityRef) -> Result<Vec<EntityRef>, &'static str> {
     let release = anchor
         .resolve(catalog)
@@ -11,11 +11,12 @@ pub fn editions(catalog: &Catalog, anchor: &EntityRef) -> Result<Vec<EntityRef>,
         .ok_or("album unavailable")?;
     let Some(group) = release
         .release_group_id
+        .or_else(|| catalog.cue_edition_group(release))
         .and_then(|id| catalog.release_group(id))
     else {
         return Ok(vec![anchor.clone()]);
     };
-    Ok(group
+    let mut ids: BTreeSet<_> = group
         .release_ids
         .iter()
         .copied()
@@ -24,6 +25,29 @@ pub fn editions(catalog: &Catalog, anchor: &EntityRef) -> Result<Vec<EntityRef>,
                 .release(*id)
                 .is_some_and(|row| row.release_group_id == Some(group.id))
         })
+        .collect();
+    let evidence: BTreeSet<_> = ids
+        .iter()
+        .filter_map(|id| catalog.release(*id))
+        .map(|row| (row.album_artist_id, row.key.as_str(), row.year))
+        .collect();
+    ids.extend(
+        catalog
+            .releases
+            .iter()
+            .filter(|candidate| {
+                candidate.release_group_id.is_none()
+                    && evidence.contains(&(
+                        candidate.album_artist_id,
+                        candidate.key.as_str(),
+                        candidate.year,
+                    ))
+                    && catalog.cue_edition_group(candidate) == Some(group.id)
+            })
+            .map(|release| release.id),
+    );
+    Ok(ids
+        .into_iter()
         .filter_map(|id| EntityRef::of(catalog, EntityKind::Release, id))
         .collect())
 }

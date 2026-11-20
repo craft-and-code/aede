@@ -710,13 +710,18 @@ fn source_status(
 /// entity page carries: what a part of the library weighs should not depend on
 /// the command used to look at it.
 fn totals(catalog: &Catalog, tracks: &[Id]) -> (u64, u64) {
+    let mut files = std::collections::HashSet::new();
     tracks
         .iter()
         .filter_map(|&id| catalog.track(id))
         .fold((0, 0), |(duration, size), track| {
+            let bytes = catalog
+                .file(track.file_id)
+                .filter(|file| files.insert(file.id))
+                .map_or(0, |file| file.size);
             (
-                duration + track.duration_ms.unwrap_or(0),
-                size + catalog.file(track.file_id).map(|f| f.size).unwrap_or(0),
+                duration.saturating_add(track.duration_ms.unwrap_or(0)),
+                size.saturating_add(bytes),
             )
         })
 }

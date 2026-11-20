@@ -187,6 +187,7 @@ pub fn scan(
         reports: mut reports_found,
         folder_covers,
         sidecars,
+        cue_sheets,
         failures: traversal_failures,
         inaccessible,
         mut exclusions,
@@ -363,9 +364,10 @@ pub fn scan(
         .collect();
     report.failures = failures.into_inner().unwrap_or_else(|e| e.into_inner());
     report.failures.extend(traversal_failures.iter().cloned());
+    scanned.extend(reused);
+    crate::cue::attach(&mut scanned, &cue_sheets, &mut report.failures);
     report.failures.sort();
     report.failures.dedup();
-    scanned.extend(reused);
     // An unsuccessful walk cannot establish absence. Preserve only entries
     // below the failed paths, never excluded folders or intentionally removed
     // roots. An I/O failure while opening an audio file has the same meaning.
@@ -652,6 +654,7 @@ struct Walker<'a> {
     /// Best cover art found per folder.
     folder_covers: HashMap<PathBuf, PathBuf>,
     sidecars: HashMap<PathBuf, PathBuf>,
+    cue_sheets: Vec<PathBuf>,
     /// Folders already visited, so as not to go round in circles on a
     /// circular symbolic link.
     visited: HashSet<PathBuf>,
@@ -674,6 +677,7 @@ impl<'a> Walker<'a> {
             reports: Vec::new(),
             folder_covers: HashMap::new(),
             sidecars: HashMap::new(),
+            cue_sheets: Vec::new(),
             visited: HashSet::new(),
             failures: Vec::new(),
             inaccessible: HashSet::new(),
@@ -841,6 +845,12 @@ impl<'a> Walker<'a> {
                 continue;
             } else if tags::is_audio_path(&path) {
                 self.audio_files.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("cue"))
+                && !self.is_excluded(&path)
+            {
+                self.cue_sheets.push(path);
             } else if name.to_ascii_lowercase().ends_with(".json")
                 && analysis::looks_like_a_report(&path)
             {
@@ -944,3 +954,7 @@ mod nested_test_support;
 #[cfg(test)]
 #[path = "scan_file_alias_tests.rs"]
 mod file_alias_tests;
+
+#[cfg(test)]
+#[path = "scan_cue_tests.rs"]
+mod cue_tests;

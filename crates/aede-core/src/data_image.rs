@@ -44,6 +44,7 @@ pub struct Entry {
     pub size: u64,
     /// Metadata read from this member alone.
     pub tags: RawTags,
+    pub(crate) cue: Option<crate::cue::Range>,
 }
 
 /// Exact original-file export coordinates, separate from a host pathname.
@@ -58,6 +59,16 @@ pub struct Selection {
 }
 
 impl Entry {
+    /// Whether this selection is a timed track from a CUE sheet.
+    pub fn is_cue(&self) -> bool {
+        self.cue.is_some()
+    }
+
+    /// Source timing identity for caches and in-flight playback checks.
+    pub fn cue_frames(&self) -> Option<(u64, u64)> {
+        self.cue.as_ref().map(|range| (range.start, range.end))
+    }
+
     /// Retain lightweight coordinates for an original-file copy plan.
     pub fn selection(&self) -> Selection {
         Selection {
@@ -89,6 +100,7 @@ impl Entry {
             path: self.path.clone(),
             size: self.size,
             tags,
+            cue: self.cue.clone(),
         })
     }
 }
@@ -316,6 +328,7 @@ pub(crate) fn inspect_from_file(source: &mut File) -> Result<Metadata, crate::ta
             path: member.path.clone(),
             size: member.size,
             tags,
+            cue: None,
         });
     }
     Ok(Metadata {

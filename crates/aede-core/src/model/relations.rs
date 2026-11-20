@@ -341,6 +341,65 @@ fn track_list(catalog: &Catalog, release_id: Id) -> Vec<(u32, u32, String, Optio
     out
 }
 
+impl Catalog {
+    /// Match an untagged CUE edition to a single known local release group.
+    /// Compare ordered positions and durations against a tagged edition. Allow
+    /// one title spelling difference and one trailing bonus track, whose
+    /// INDEX 01 may place the preceding silence in a different track.
+    pub fn cue_edition_group(&self, cue: &super::Release) -> Option<Id> {
+        if cue.release_group_id.is_some()
+            || cue.mbid.is_some()
+            || cue.album_artist_id.is_none()
+            || cue.year.is_none()
+            || !cue
+                .track_ids
+                .first()
+                .and_then(|id| self.track(*id))
+                .and_then(|track| self.image_entry(track))
+                .is_some_and(crate::data_image::Entry::is_cue)
+        {
+            return None;
+        }
+        let cue_tracks = track_list(self, cue.id);
+        let mut groups = BTreeSet::new();
+        for edition in &self.releases {
+            let Some(group) = edition.release_group_id else {
+                continue;
+            };
+            if edition.album_artist_id != cue.album_artist_id
+                || edition.year != cue.year
+                || edition.key != cue.key
+                || edition.is_compilation != cue.is_compilation
+            {
+                continue;
+            }
+            let tracks = track_list(self, edition.id);
+            if tracks.len() != cue_tracks.len()
+                && tracks.len().checked_add(1) != Some(cue_tracks.len())
+            {
+                continue;
+            }
+            let mut same_titles = 0;
+            let aligned = tracks.iter().zip(&cue_tracks).enumerate().all(|(index, (a, b))| {
+                let same_title = a.2 == b.2;
+                same_titles += usize::from(same_title);
+                let tolerance = if same_title && index + 1 == tracks.len()
+                    && tracks.len() < cue_tracks.len() { 30_000 } else { 3_000 };
+                a.0 == b.0 && a.1 != 0 && a.1 == b.1
+                    && matches!((a.3, b.3), (Some(a), Some(b)) if a > 0 && b > 0 && a.abs_diff(b) <= tolerance)
+            });
+            let enough_titles = same_titles == tracks.len()
+                || (tracks.len() >= 10 && same_titles + 1 == tracks.len());
+            if !tracks.is_empty() && aligned && enough_titles {
+                groups.insert(group);
+            }
+        }
+        (groups.len() == 1)
+            .then(|| groups.first().copied())
+            .flatten()
+    }
+}
+
 /// How each corresponding track is encoded, which is what separates a wasted
 /// copy from a second one kept on purpose. Keeping positions and multiplicity
 /// avoids equating two releases merely because they contain the same set of

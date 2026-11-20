@@ -438,3 +438,72 @@ fn cached_album_preparation_is_explicit_and_never_admits_unscoped_measurement_co
     input["prepare_album_normalization"] = serde_json::json!(false);
     assert!(Start::parse(&input.to_string()).is_err());
 }
+
+#[test]
+fn cue_track_from_album_plays_with_default_album_normalization_without_spilling() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let music = fixture.0.data_dir.join("music");
+        std::fs::create_dir(&music).unwrap();
+        std::fs::write(
+            music.join("disc.ape"),
+            include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape"),
+        ).unwrap();
+        std::fs::write(
+            music.join("disc.cue"),
+            "TITLE \"Example Edition\"\nPERFORMER \"Example Artist\"\nFILE disc.ape WAVE\nTRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:01:00",
+        ).unwrap();
+        let (catalog, report) = aede_core::scan::scan(
+            &[music], None, &Default::default(), |_| {},
+        ).unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        let edition = EntityRef::of(&catalog, EntityKind::Release, catalog.releases[0].id).unwrap();
+        let path = fixture.0.data_dir.join(store::sqlite::FILE);
+        store::save_catalog_only(&catalog, &path).unwrap();
+        crate::runtime::refresh_catalog(&path, &fixture.0, &mut None, &mut None).await;
+        assert!(fixture.0.catalog.read().await.is_none());
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let url = format!("/api/v1/presentation/tracks?limit=50&ref={}", crate::test_support::encoded(&edition.to_token()));
+        let (status, body, _) = crate::accounts_test_support::http(address, "GET", &url, Some(&token), "");
+        assert_eq!(status, 200, "{body}");
+        let rows = body["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["title"], "First");
+        assert_eq!(rows[1]["title"], "Second");
+        assert_eq!(body["storage"]["total_bytes"], catalog.files[0].size);
+        let reference = rows[0]["reference"].as_str().unwrap();
+        let mut request = prepared_request(reference);
+        request["measure_album_normalization"] = false.into();
+        let mut socket = upgraded_socket(address, &token);
+        socket.send_text(&request.to_string());
+        let mut consumed = 0;
+        loop {
+            match socket.next() {
+                ServerFrame::Binary(samples) => {
+                    for frame in samples.as_chunks::<8>().0 {
+                        let expected = ((consumed % 30_001) as f32 - 15_000.0) / 32768.0;
+                        assert_eq!(f32::from_le_bytes(frame[..4].try_into().unwrap()), expected);
+                        consumed += 1;
+                    }
+                    socket.send_text(&serde_json::json!({"type":"ack","frames":consumed}).to_string());
+                }
+                ServerFrame::Text(value) if value["type"] == "error" => panic!("{value}"),
+                ServerFrame::Text(value) if value["type"] == "format" => {
+                    assert_eq!(value["duration_ms"], 1000);
+                    assert_eq!(value["sample_rate"], 44_100);
+                    assert_eq!(value["channels"], 2);
+                }
+                ServerFrame::Text(value) if value["type"] == "eof" => {
+                    assert_eq!(value["frames"], 44_100);
+                    assert_eq!(consumed, 44_100);
+                    break;
+                }
+                ServerFrame::Close => panic!("cue track closed before its verified EOF"),
+                _ => {}
+            }
+        }
+        drop(socket);
+        server.abort();
+    });
+}

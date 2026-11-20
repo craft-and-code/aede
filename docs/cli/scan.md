@@ -8,6 +8,12 @@ The summary reports scanned files, albums, artists and parse issues. A successfu
 
 Adjacent lyrics accept `.lrc` suffixes without regard to ASCII case, retaining the actual walked filename even when audio metadata is reused. If several suffix spellings coexist, the exact lowercase filename takes precedence; otherwise native sorted path order decides.
 
+## APE programmes with CUE sheets
+
+A regular UTF-8 CUE sheet beside a single stereo 16-bit 44.1 kHz APE programme gives that source distinct catalogue tracks. `FILE` names the APE by its exact basename. `INDEX 01` determines each start and the next track or the end of the source determines its end. Disc and track titles and performers come from the sheet, along with album date and genre when supplied. Other file formats and multiple-file sheets retain their ordinary scan behaviour. Invalid or ambiguous APE sheets leave the physical file indexed and appear in the scan diagnostics when recognized.
+
+An incremental scan picks up added, changed and removed sheets. Each track has a stable source reference and a relative PCM clock. Native playback seeks directly in the original APE. For these intervals, automatic album loudness preparation leaves the level unchanged until selection-scoped measurement is supported. Path-only M3U and individual original-file exports cannot represent an interval. Only catalogues with CUE selections use catalogue format 4. They require a compatible Aède engine.
+
 ## Syntax and arguments
 
 ```text

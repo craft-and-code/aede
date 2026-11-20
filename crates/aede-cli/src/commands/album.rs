@@ -429,19 +429,7 @@ fn print_album(
         print!("{}", people.render());
     }
 
-    let duration = release
-        .track_ids
-        .iter()
-        .filter_map(|&id| catalog.track(id))
-        .filter_map(|t| t.duration_ms)
-        .fold(0, u64::saturating_add);
-    let size = release
-        .track_ids
-        .iter()
-        .filter_map(|&id| catalog.track(id))
-        .filter_map(|t| catalog.file(t.file_id))
-        .map(|f| f.size)
-        .fold(0, u64::saturating_add);
+    let (duration, size) = super::totals(catalog, &release.track_ids);
     println!(
         "  {}",
         ui::dim(&summary(discs, release.track_ids.len(), duration, size))

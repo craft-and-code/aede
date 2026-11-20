@@ -2144,6 +2144,14 @@ fn current_history_source(catalog: &Catalog, original: &TrackSource) -> Option<T
             current.reference == original.reference
                 && current.path == original.path
                 && current.sacd == original.sacd
+                && current
+                    .image_member
+                    .as_ref()
+                    .and_then(aede_core::data_image::Entry::cue_frames)
+                    == original
+                        .image_member
+                        .as_ref()
+                        .and_then(aede_core::data_image::Entry::cue_frames)
                 && current.file.size == original.file.size
                 && current.file.mtime == original.file.mtime
                 && current.mtime_subseconds == original.mtime_subseconds

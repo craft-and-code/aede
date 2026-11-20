@@ -497,6 +497,13 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
         }
     }
     for ((path, _), (file, member)) in image_members {
+        if member.is_cue() {
+            out.rejected.push(Failed {
+                source: PathBuf::from(path),
+                reason: "a CUE track is not a separately encoded file".into(),
+            });
+            continue;
+        }
         let Some(relative) = under_a_root(catalog, path) else {
             out.rootless.push(PathBuf::from(path));
             continue;

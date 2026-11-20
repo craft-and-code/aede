@@ -136,23 +136,38 @@ impl Builder {
     /// and links its tags imply.
     fn add_file(&mut self, item: &ScannedFile) {
         if let Some(image) = &item.tags.data_image {
-            let file_id = self.add_entities(item).file_id;
+            let file_id = if image.filesystem == crate::cue::FORMAT {
+                self.add_physical_file(item)
+            } else {
+                self.add_entities(item).file_id
+            };
             for entry in &image.entries {
                 let child = ScannedFile {
-                    path: std::path::Path::new(&item.path)
-                        .join(&entry.path)
-                        .to_string_lossy()
-                        .into_owned(),
+                    path: if entry.is_cue() {
+                        // The track coordinate is synthetic, but the edition
+                        // and its cover still belong to the physical folder.
+                        std::path::Path::new(text::folder(&item.path))
+                    } else {
+                        std::path::Path::new(&item.path)
+                    }
+                    .join(&entry.path)
+                    .to_string_lossy()
+                    .into_owned(),
                     size: entry.size,
                     mtime: item.mtime,
                     tags: entry.tags.clone(),
-                    folder_cover: None,
+                    folder_cover: entry.is_cue().then(|| item.folder_cover.clone()).flatten(),
                     sidecar: None,
                     integrity: None,
                     fingerprint: None,
                 };
                 let entities = self.add_entities_for(&child, Some(file_id));
-                let track_id = self.add_track(&child, &entities, None);
+                let track_id = self.add_track(
+                    &child,
+                    &entities,
+                    None,
+                    entry.is_cue().then_some(entry.path.as_str()),
+                );
                 self.catalog.tracks[track_id as usize].image_member = Some(entry.path.clone());
                 let recording_id = self.catalog.tracks[track_id as usize].recording_id;
                 self.add_works(&child, recording_id);
@@ -171,7 +186,7 @@ impl Builder {
         let selections: Vec<_> =
             entries.map_or_else(|| vec![None], |entries| entries.iter().map(Some).collect());
         for entry in selections {
-            let track_id = self.add_track(item, &entities, entry);
+            let track_id = self.add_track(item, &entities, entry, None);
             let recording_id = self.catalog.tracks[track_id as usize].recording_id;
             self.add_works(item, recording_id);
             self.add_credits(item, &entities, track_id);
@@ -185,10 +200,10 @@ impl Builder {
         self.add_entities_for(item, None)
     }
 
-    fn add_entities_for(&mut self, item: &ScannedFile, physical: Option<Id>) -> FileEntities {
+    fn add_physical_file(&mut self, item: &ScannedFile) -> Id {
         let tags = &item.tags;
-        let file_id = physical.unwrap_or(self.catalog.files.len() as Id);
-        let file = AudioFile {
+        let file_id = self.catalog.files.len() as Id;
+        self.catalog.files.push(AudioFile {
             data_image: tags.data_image.clone(),
             id: file_id,
             path: item.path.clone(),
@@ -201,22 +216,24 @@ impl Builder {
             lyrics_path: item.sidecar.clone(),
             integrity: item.integrity.clone(),
             fingerprint: item.fingerprint.clone(),
-        };
+        });
+        file_id
+    }
+
+    fn add_entities_for(&mut self, item: &ScannedFile, physical: Option<Id>) -> FileEntities {
+        let tags = &item.tags;
+        let file_id = physical.unwrap_or_else(|| self.add_physical_file(item));
         // Where the *release* lives, which is not always where the file does.
         // A box set laid out as `Album/Disc 1`, `Album/Disc 2` is one album:
         // the disc folder is a subdivision of the release, not another edition
         // of it, and keying the release on it split one soundtrack into two
         // albums of the same name each numbering its tracks from one.
-        let file_folder = file.folder().to_string();
+        let file_folder = text::folder(&item.path).to_string();
         let disc_from_folder = text::disc_folder(text::file_name(&file_folder));
         let folder = match disc_from_folder {
             Some(_) => text::folder(&file_folder).to_string(),
             None => file_folder,
         };
-        if physical.is_none() {
-            self.catalog.files.push(file);
-        }
-
         let artist_names = credited(tags, "artists", "artist");
         let album_artist_names = credited(tags, "albumartists", "albumartist");
 
@@ -414,6 +431,7 @@ impl Builder {
         item: &ScannedFile,
         entities: &FileEntities,
         entry: Option<&crate::sacd::Entry>,
+        member: Option<&str>,
     ) -> Id {
         let tags = &item.tags;
         let title = entry
@@ -441,7 +459,14 @@ impl Builder {
         // made the file said.
         let disc_no = disc_no.or(entities.disc_from_folder);
 
-        let recording_id = self.recording_for(item, &title, entry.map(|entry| entry.selection));
+        let recording_id = self.recording_for(
+            item,
+            &title,
+            entry.map(|entry| entry.selection),
+            member.map(|name| {
+                crate::data_image::key(&self.catalog.files[entities.file_id as usize].path, name)
+            }),
+        );
         let track_id = self.catalog.tracks.len() as Id;
         self.catalog.tracks.push(Track {
             image_member: None,
@@ -482,6 +507,7 @@ impl Builder {
         item: &ScannedFile,
         title: &str,
         selection: Option<crate::sacd::Selection>,
+        member_key: Option<String>,
     ) -> Id {
         let mbid = item
             .tags
@@ -491,7 +517,9 @@ impl Builder {
             Some(id) => format!("mbid:{id}"),
             None => format!(
                 "local:{}",
-                selection.map_or_else(|| item.path.clone(), |s| s.key(&item.path))
+                member_key.unwrap_or_else(
+                    || selection.map_or_else(|| item.path.clone(), |s| s.key(&item.path))
+                )
             ),
         };
         if let Some(&id) = self.recordings.get(&key) {
@@ -968,8 +996,12 @@ fn finalize(catalog: &mut Catalog) {
             continue;
         };
         let file = &catalog.files[track.file_id as usize];
-        let raw = file
-            .first_tag("originaldate")
+        let cue_date = catalog
+            .image_entry(track)
+            .filter(|entry| entry.is_cue())
+            .and_then(|entry| entry.tags.first("date"));
+        let raw = cue_date
+            .or_else(|| file.first_tag("originaldate"))
             .or_else(|| file.first_tag("date"))
             .unwrap_or("");
         if raw.is_empty() {

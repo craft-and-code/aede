@@ -22,7 +22,7 @@ use crate::tags::AudioProperties;
 pub mod sqlite;
 
 /// On-disk format version. Every incompatible change increments it.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// Name of the catalog file inside the data folder.
 pub const CATALOG_FILE: &str = "catalog.json";
@@ -302,7 +302,7 @@ pub fn load_catalog_only(path: &Path) -> Result<Option<Catalog>, StoreError> {
 /// Turns a catalog into its JSON document, one array per table.
 ///
 /// Exposed apart from [`save`] so callers can inspect or divert the document
-/// without writing it. The result carries the current [`FORMAT_VERSION`], so a
+/// without writing it. The result uses a supported format version, so a
 /// round trip through [`from_json`] is always accepted.
 pub fn to_json(catalog: &Catalog) -> Json {
     let mut root = catalog_header(catalog);
@@ -315,7 +315,16 @@ pub fn to_json(catalog: &Catalog) -> Json {
 
 fn catalog_header(catalog: &Catalog) -> Json {
     let mut root = Json::obj();
-    root.set("format_version", FORMAT_VERSION.into());
+    let version = if catalog.files.iter().any(|file| {
+        file.data_image
+            .as_ref()
+            .is_some_and(|image| image.filesystem == crate::cue::FORMAT)
+    }) {
+        FORMAT_VERSION
+    } else {
+        3
+    };
+    root.set("format_version", version.into());
     root.set("relation_rules", model::RELATION_RULES.into());
     root.set("scanned_at", catalog.scanned_at.into());
     root.set(
@@ -409,7 +418,7 @@ fn file_to_json(file: &AudioFile) -> Json {
                     .iter()
                     .enumerate()
                     .map(|(index, entry)| {
-                        file_to_json(&AudioFile {
+                        let mut row = file_to_json(&AudioFile {
                             id: index as Id,
                             path: entry.path.clone(),
                             size: entry.size,
@@ -417,7 +426,16 @@ fn file_to_json(file: &AudioFile) -> Json {
                             properties: entry.tags.properties.clone(),
                             has_embedded_art: entry.tags.has_embedded_art,
                             ..AudioFile::default()
-                        })
+                        });
+                        if let Some(cue) = &entry.cue {
+                            let mut value = Json::obj();
+                            value.set("sheet", cue.sheet.clone().into());
+                            value.set("number", u32::from(cue.number).into());
+                            value.set("start", cue.start.into());
+                            value.set("end", cue.end.into());
+                            row.set("cue", value);
+                        }
+                        row
                     })
                     .collect(),
             ),
@@ -1210,13 +1228,20 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
                 if version >= 3
                     && track.sacd.is_none()
                     && file.sacd.is_none()
-                    && file.properties.container == "iso" =>
+                    && (file.properties.container == "iso"
+                        && metadata.filesystem != crate::cue::FORMAT
+                        || version >= 4
+                            && file.properties.container == "ape"
+                            && metadata.filesystem == crate::cue::FORMAT) =>
             {
                 let entry = metadata.entry(member).ok_or(StoreError::Invalid(
                     "image member absent from cached filesystem",
                 ))?;
                 if !image_sources.insert((file.id, member.as_str()))
                     || track.duration_ms != entry.tags.properties.duration_ms
+                    || entry.cue.as_ref().is_some_and(|range| {
+                        track.track_no != Some(u32::from(range.number)) || entry.size != file.size
+                    })
                     || track.source_key(&file.path).len() > 16384
                 {
                     return Err(StoreError::Invalid(
@@ -1604,13 +1629,23 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
                 let filesystem = value
                     .field_str("filesystem")
                     .filter(|s| {
-                        matches!(s.as_str(), "iso9660" | "joliet" | "rock-ridge" | "udf-1.02")
+                        matches!(
+                            s.as_str(),
+                            "iso9660" | "joliet" | "rock-ridge" | "udf-1.02" | crate::cue::FORMAT
+                        )
                     })
                     .ok_or(StoreError::Invalid("invalid image filesystem"))?;
+                let cue_image = filesystem == crate::cue::FORMAT;
                 let raw = value
                     .get("entries")
                     .and_then(Json::as_arr)
-                    .filter(|r| r.len() <= 100_000)
+                    .filter(|r| {
+                        if cue_image {
+                            (1..=99).contains(&r.len())
+                        } else {
+                            r.len() <= 100_000
+                        }
+                    })
                     .ok_or(StoreError::Invalid("invalid image entries"))?;
                 let mut entries: Vec<crate::data_image::Entry> = Vec::new();
                 for row in raw {
@@ -1625,9 +1660,48 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
                             "invalid or unordered image member path",
                         ));
                     }
+                    let cue = match (cue_image, row.get("cue")) {
+                        (false, None) => None,
+                        (true, Some(value)) => {
+                            let invalid = StoreError::Invalid("invalid stored CUE coordinates");
+                            let range = crate::cue::Range {
+                                sheet: value
+                                    .field_str("sheet")
+                                    .ok_or(StoreError::Invalid("invalid stored CUE name"))?,
+                                number: value
+                                    .field_u32("number")
+                                    .and_then(|n| u8::try_from(n).ok())
+                                    .ok_or(StoreError::Invalid("invalid stored CUE track"))?,
+                                start: value
+                                    .field_u64("start")
+                                    .ok_or(StoreError::Invalid("invalid stored CUE start"))?,
+                                end: value
+                                    .field_u64("end")
+                                    .ok_or(StoreError::Invalid("invalid stored CUE end"))?,
+                            };
+                            if !range.valid(&member.path)
+                                || member.properties.codec != "ape"
+                                || member.properties.channels != Some(2)
+                                || member.properties.sample_rate != Some(44_100)
+                                || member.properties.bit_depth != Some(16)
+                                || member.properties.duration_ms != Some(range.duration_ms())
+                                || entries
+                                    .last()
+                                    .and_then(|entry| entry.cue.as_ref())
+                                    .is_some_and(|previous| {
+                                        previous.end != range.start || previous.sheet != range.sheet
+                                    })
+                            {
+                                return Err(invalid);
+                            }
+                            Some(range)
+                        }
+                        _ => return Err(StoreError::Invalid("unexpected CUE coordinates")),
+                    };
                     entries.push(crate::data_image::Entry {
                         path: member.path,
                         size: member.size,
+                        cue,
                         tags: crate::tags::RawTags {
                             fields: member.tags,
                             properties: member.properties,

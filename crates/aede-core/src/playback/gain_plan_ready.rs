@@ -517,6 +517,15 @@ impl<'a> ReadyNormalization<'a> {
             .find(|group| group.contains(&index))
             .ok_or("playback album group is missing")?
             .clone();
+        if indices.iter().any(|&index| {
+            self.source_member(index)
+                .is_some_and(crate::data_image::Entry::is_cue)
+        }) {
+            for index in indices {
+                self.prepared[index] = true;
+            }
+            return Ok(());
+        }
         let files = indices
             .iter()
             .map(|&index| {
