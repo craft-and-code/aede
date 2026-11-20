@@ -1,4 +1,65 @@
 use super::*;
+
+#[test]
+fn primed_dense_stereo_fir_matches_a_full_replay_through_eq_and_the_last_tail_sample() {
+    use crate::equalizer::Band;
+    let input: Vec<_> = (0..5467)
+        .map(|n| {
+            [
+                (n as f32 * 0.071).sin() * 0.3,
+                (n as f32 * 0.038).cos() * 0.27,
+            ]
+        })
+        .collect();
+    let taps: Vec<_> = (0..803)
+        .flat_map(|n| {
+            [
+                (n as f32 * 0.12).cos() * 0.001,
+                (n as f32 * 0.201).sin() * 0.0007,
+            ]
+        })
+        .collect();
+    for crossfeed in [0., 0.5] {
+        let profile = Profile {
+            impulse: Some(Arc::new(Impulse::new(48000, 2, &taps).unwrap())),
+            equalizer: EqualizerProfile {
+                enabled: true,
+                band_count: 1,
+                bands: vec![Band {
+                    gain_db: 4.0,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            crossfeed,
+            ..Default::default()
+        };
+        let mut reference = Pipeline::filters(48000, &profile).unwrap();
+        let mut expected = Vec::new();
+        for packet in input.chunks(137) {
+            expected.extend_from_slice(reference.push(packet).unwrap());
+        }
+        expected.extend_from_slice(reference.finish().unwrap());
+        for discard in [1, 255, 256, 259, 780, 2403, 4398, 5024] {
+            let mut fresh = Pipeline::filters(48000, &profile).unwrap();
+            let (skipped, first) = fresh.push_skipping(&input[..4403], discard).unwrap();
+            // The reference crossfeed uses IIR history even with zero explicit delay.
+            let whole = discard.min(4403) as usize / 256 * 256;
+            assert_eq!(skipped, if crossfeed == 0. { whole } else { 0 });
+            let mut output = first.to_vec();
+            for packet in input[4403..].chunks(61) {
+                output.extend_from_slice(fresh.push(packet).unwrap());
+            }
+            output.extend_from_slice(fresh.finish().unwrap());
+            assert_eq!(expected.len(), input.len() + taps.len() / 2 - 1);
+            assert_eq!(
+                output,
+                expected[skipped..],
+                "discard {discard}, crossfeed {crossfeed}"
+            );
+        }
+    }
+}
 #[test]
 fn profile_is_continuous_across_track_cuts_and_drains_the_convolution_tail_once() {
     let mut ir = vec![0.; 777];

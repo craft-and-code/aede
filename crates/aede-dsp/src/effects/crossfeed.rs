@@ -80,6 +80,9 @@ impl Crossfeed {
     pub fn tail_frames(&self) -> usize {
         self.tail
     }
+    pub(super) fn bypassed(&self) -> bool {
+        self.strength == 0.
+    }
     pub fn process(&mut self, samples: &mut [[f32; 2]]) -> Result<(), Error> {
         super::validate(samples)?;
         if self.strength == 0. {

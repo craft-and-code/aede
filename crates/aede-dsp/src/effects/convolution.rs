@@ -198,6 +198,45 @@ impl Convolver {
             finished: false,
         }
     }
+    /// Prime a fresh FIR with whole input blocks whose output has already been heard.
+    /// Only the latest partition history and the overlap for the next block can affect its future.
+    pub(super) fn prime_discarded(
+        &mut self,
+        samples: &[[f32; 2]],
+        discard: u64,
+    ) -> Result<usize, Error> {
+        if self.input_frames != 0 || self.impulse.frames() == 1 {
+            return Ok(0);
+        }
+        let blocks = discard.min(samples.len() as u64) as usize / BLOCK;
+        if blocks == 0 {
+            return Ok(0);
+        }
+        let count = blocks * BLOCK;
+        validate(&samples[..count])?;
+        let start = blocks.saturating_sub(self.history.len());
+        for (index, block) in samples[start * BLOCK..count]
+            .as_chunks::<BLOCK>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            self.pending.extend_from_slice(block);
+            if start + index + 1 == blocks {
+                self.block()?;
+            } else {
+                for ch in 0..2 {
+                    self.store_input_spectrum(ch);
+                }
+                self.at = (self.at + 1) % self.history.len();
+            }
+            self.pending.clear();
+        }
+        self.output.clear();
+        self.input_frames = count as u64;
+        self.emitted = count as u64;
+        Ok(count)
+    }
     /// At most one partition is retained beyond the returned output.
     pub fn push(&mut self, samples: &[[f32; 2]]) -> Result<&[[f32; 2]], Error> {
         if self.finished {
@@ -249,17 +288,20 @@ impl Convolver {
         self.emitted = total;
         Ok(&self.output)
     }
+    fn store_input_spectrum(&mut self, ch: usize) {
+        self.work.fill(Complex::default());
+        for (i, v) in self.pending.iter().enumerate() {
+            self.work[i].re = f64::from(v[ch]);
+        }
+        self.forward
+            .process_with_scratch(&mut self.work, &mut self.scratch);
+        self.history[self.at][ch].copy_from_slice(&self.work);
+    }
     fn block(&mut self) -> Result<(), Error> {
         let start = self.output.len();
         self.output.resize(start + BLOCK, [0.; 2]);
         for ch in 0..2 {
-            self.work.fill(Complex::default());
-            for (i, v) in self.pending.iter().enumerate() {
-                self.work[i].re = f64::from(v[ch]);
-            }
-            self.forward
-                .process_with_scratch(&mut self.work, &mut self.scratch);
-            self.history[self.at][ch].copy_from_slice(&self.work);
+            self.store_input_spectrum(ch);
             self.sum.fill(Complex::default());
             for (k, h) in self.filters.iter().enumerate() {
                 let x = &self.history[(self.at + self.history.len() - k) % self.history.len()][ch];

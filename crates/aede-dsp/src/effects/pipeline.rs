@@ -157,6 +157,14 @@ impl Pipeline {
         self.limiter.as_ref().map(|l| l.stats())
     }
     pub fn push(&mut self, samples: &[[f32; 2]]) -> Result<&[[f32; 2]], Error> {
+        self.push_skipping(samples, 0).map(|(_, frames)| frames)
+    }
+    /// Warm a replacement branch. A stateful stage after the FIR needs its historical output.
+    pub(super) fn push_skipping(
+        &mut self,
+        samples: &[[f32; 2]],
+        discard: u64,
+    ) -> Result<(usize, &[[f32; 2]]), Error> {
         if self.finished {
             return Err(Error::Finished);
         }
@@ -176,14 +184,18 @@ impl Pipeline {
         } else {
             samples
         };
+        let mut skipped = 0;
         if let Some(c) = &mut self.convolver {
-            self.output.extend_from_slice(c.push(samples)?);
+            if discard > 0 && self.raw_filters && self.crossfeed.bypassed() {
+                skipped = c.prime_discarded(samples, discard)?;
+            }
+            self.output.extend_from_slice(c.push(&samples[skipped..])?);
         } else {
             self.output.extend_from_slice(samples);
         }
         self.post()?;
         self.output_meter.push(&self.output);
-        Ok(&self.output)
+        Ok((skipped, &self.output))
     }
     pub fn finish(&mut self) -> Result<&[[f32; 2]], Error> {
         self.output.clear();

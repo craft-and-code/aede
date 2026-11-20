@@ -28,7 +28,8 @@ impl Branch {
         self.scratch.clear();
         self.scratch
             .extend(frames.iter().map(|f| f.map(|v| v * self.gain)));
-        let output = self.filters.push(&self.scratch)?;
+        let (skipped, output) = self.filters.push_skipping(&self.scratch, self.skip)?;
+        self.skip -= skipped as u64;
         Self::retain(&mut self.skip, &mut self.ready, output);
         Ok(())
     }
