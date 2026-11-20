@@ -314,6 +314,8 @@ pub struct Annotation {
     pub loved: bool,
     /// Omit this track from implicit album selections; explicit track play remains allowed.
     pub album_hidden: bool,
+    /// Adjacent clip IDs omitted from implicit playback of this exact release.
+    pub excluded_videos: BTreeSet<String>,
     /// Prefer this local edition for implicit album playback within its explicit release group.
     pub preferred_edition: bool,
     /// Personal EQ/gain correction for this release only.
@@ -328,6 +330,14 @@ pub struct Annotation {
     pub created_at: u64,
     /// When it was last touched.
     pub updated_at: u64,
+}
+
+/// Validate a server-issued adjacent video identity without accepting filesystem paths.
+pub fn valid_video_id(id: &str) -> bool {
+    id.len() == 16
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 impl Default for EntityRef {
@@ -354,6 +364,7 @@ impl Annotation {
         // therefore visible, for having said nothing at all.
         !self.loved
             && !self.album_hidden
+            && self.excluded_videos.is_empty()
             && !self.preferred_edition
             && self.album_dsp.is_none()
             && self.rating.is_none()
@@ -566,6 +577,8 @@ pub struct UserData {
     pub radio_history: Vec<ExternalListen>,
     /// Recent labelled podcast episode visits, independent of the retry journal.
     pub podcast_history: Vec<ExternalListen>,
+    /// Recent local video visits, independent of the retry journal.
+    pub video_history: Vec<ExternalListen>,
     /// Durable radio/podcast totals; explicit client declarations, not native playback evidence.
     pub external_totals: Vec<ExternalTotal>,
     /// Saved queries, by name.
@@ -882,7 +895,11 @@ impl UserData {
         }
 
         let mut external_count = 0;
-        for visits in [&mut self.radio_history, &mut self.podcast_history] {
+        for visits in [
+            &mut self.radio_history,
+            &mut self.podcast_history,
+            &mut self.video_history,
+        ] {
             let before = visits.len();
             visits.retain(|row| row.owner != owner);
             external_count += before - visits.len();
@@ -1030,6 +1047,14 @@ pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store:
             "preferred edition requires a release",
         ));
     }
+    if data.annotations.iter().any(|a| {
+        !a.excluded_videos.is_empty()
+            && (a.target.kind != EntityKind::Release
+                || a.excluded_videos.len() > 256
+                || !a.excluded_videos.iter().all(|id| valid_video_id(id)))
+    }) {
+        return Err(crate::store::StoreError::Invalid("invalid excluded videos"));
+    }
     collections::validate(data)?;
     preferences::validate(&data.client_preferences)?;
     history::validate(data)?;
@@ -1086,6 +1111,12 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
             }
             if a.album_hidden {
                 o.set("album_hidden", Json::Bool(true));
+            }
+            if !a.excluded_videos.is_empty() {
+                o.set(
+                    "excluded_videos",
+                    Json::Arr(a.excluded_videos.iter().cloned().map(Json::from).collect()),
+                );
             }
             if a.preferred_edition {
                 o.set("preferred_edition", Json::Bool(true));
@@ -1340,6 +1371,7 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
     (data.external_listens, data.external_totals) = external::read(value)?;
     data.radio_history = external::read_history(value, "radio_history")?;
     data.podcast_history = external::read_history(value, "podcast_history")?;
+    data.video_history = external::read_history(value, "video_history")?;
     data.listen_later = crate::listen_later::codec::read(value)?;
     (data.native_buckets, data.native_coverage) = listening_buckets::read(value)?;
 
@@ -1366,6 +1398,21 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
                         "album_hidden must be a track-only boolean",
                     ));
                 }
+            },
+            excluded_videos: match row.get("excluded_videos") {
+                None => BTreeSet::new(),
+                Some(crate::json::Json::Arr(ids))
+                    if target.kind == EntityKind::Release && ids.len() <= 256 =>
+                {
+                    ids.iter()
+                        .map(|id| {
+                            id.as_string().filter(|id| valid_video_id(id)).ok_or(
+                                crate::store::StoreError::Invalid("invalid excluded video ID"),
+                            )
+                        })
+                        .collect::<Result<_, _>>()?
+                }
+                _ => return Err(crate::store::StoreError::Invalid("invalid excluded videos")),
             },
             preferred_edition: match row.get("preferred_edition") {
                 None | Some(crate::json::Json::Bool(false)) => false,
@@ -1642,6 +1689,7 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
     playback::merge(into, incoming.playback_states, &mut report);
     external::merge_history(&mut into.radio_history, incoming.radio_history);
     external::merge_history(&mut into.podcast_history, incoming.podcast_history);
+    external::merge_history(&mut into.video_history, incoming.video_history);
     external::merge(
         into,
         incoming.external_listens,

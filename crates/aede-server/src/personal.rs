@@ -290,6 +290,8 @@ struct HistoryQuery {
     radio: bool,
     #[serde(default)]
     podcast: bool,
+    #[serde(default)]
+    video: bool,
 }
 
 /// Distinguishes an omitted field from an explicit JSON null.
@@ -306,6 +308,13 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VideoExclusion {
+    id: String,
+    hidden: bool,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnnotationPatch {
@@ -313,6 +322,8 @@ struct AnnotationPatch {
     loved: Field<bool>,
     #[serde(default)]
     album_hidden: Field<bool>,
+    #[serde(default)]
+    video_exclusion: Field<VideoExclusion>,
     #[serde(default)]
     album_dsp: Field<String>,
     #[serde(default)]
@@ -332,6 +343,7 @@ impl AnnotationPatch {
             Self {
                 loved: Field::Missing,
                 album_hidden: Field::Missing,
+                video_exclusion: Field::Missing,
                 album_dsp: Field::Missing,
                 expected_album_dsp: Field::Missing,
                 rating: Field::Missing,
@@ -359,6 +371,11 @@ impl AnnotationPatch {
             && (revision.len() != 32 || !revision.bytes().all(|b| b.is_ascii_hexdigit()))
         {
             return Err(invalid_query("invalid album DSP revision"));
+        }
+        if let Field::Value(change) = &self.video_exclusion
+            && !change.as_ref().is_some_and(|v| user::valid_video_id(&v.id))
+        {
+            return Err(invalid_query("invalid video exclusion"));
         }
         if matches!(self.album_hidden, Field::Value(None)) {
             return Err(invalid_query("album_hidden must be true or false"));
@@ -720,6 +737,8 @@ struct AnnotationView {
     loved: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     album_hidden: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    excluded_videos: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     album_dsp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -743,6 +762,7 @@ fn annotation_view(annotation: &Annotation, catalogue_title: Option<&str>) -> An
         catalogue_title: catalogue_title.map(str::to_owned),
         loved: annotation.loved,
         album_hidden: annotation.album_hidden,
+        excluded_videos: annotation.excluded_videos.iter().cloned().collect(),
         album_dsp: annotation.album_dsp.as_ref().map(|p| p.document()),
         album_dsp_revision: user::album_dsp_revision(annotation.album_dsp.as_deref()),
         rating: annotation.rating,
@@ -807,6 +827,11 @@ async fn update_annotation(
             {
                 return Err(invalid_query("album_hidden applies only to tracks"));
             }
+            if !matches!(patch.video_exclusion, Field::Missing)
+                && reference.kind != EntityKind::Release
+            {
+                return Err(invalid_query("video exclusions apply only to a release"));
+            }
             if let Field::Value(expected) = &patch.expected_album_dsp {
                 if reference.kind != EntityKind::Release {
                     return Err(invalid_query("album DSP applies only to releases"));
@@ -831,6 +856,18 @@ async fn update_annotation(
                 Field::Missing => None,
             };
             let entry = data.entry(&owner.id, &reference, now);
+            if let Field::Value(Some(change)) = patch.video_exclusion {
+                if change.hidden {
+                    if entry.excluded_videos.len() >= 256
+                        && !entry.excluded_videos.contains(&change.id)
+                    {
+                        return Err(invalid_query("too many excluded videos"));
+                    }
+                    entry.excluded_videos.insert(change.id);
+                } else {
+                    entry.excluded_videos.remove(&change.id);
+                }
+            }
             if let Some(album_dsp) = album_dsp {
                 entry.album_dsp = album_dsp;
             }
@@ -885,11 +922,22 @@ struct PodcastVisit {
     episodes: Vec<String>,
 }
 #[derive(Serialize)]
+struct VideoVisit {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artist: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    album: Option<String>,
+    visit: String,
+}
+#[derive(Serialize)]
 struct PlayView {
     #[serde(skip_serializing_if = "Option::is_none")]
     radio: Option<RadioVisit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     podcast: Option<PodcastVisit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video: Option<VideoVisit>,
     #[serde(skip_serializing_if = "String::is_empty")]
     track: String,
     at: u64,
@@ -913,6 +961,7 @@ fn play_view_with_count(play: &Play, count: Option<&user::PlayCount>) -> PlayVie
     PlayView {
         radio: None,
         podcast: None,
+        video: None,
         track: play.track.to_token(),
         at: play.at,
         ms_played: play.ms_played,
@@ -1051,6 +1100,7 @@ fn podcast_visits<'a>(data: &'a UserData, owner: &str) -> impl Iterator<Item = P
                 episodes,
             }),
             radio: None,
+            video: None,
             track: String::new(),
             at: latest.started_at,
             ms_played: visits.iter().map(|row| row.duration_ms).sum(),
@@ -1072,7 +1122,7 @@ fn history_page(
     owner: &str,
     offset: usize,
     limit: usize,
-    (include_radio, include_podcast): (bool, bool),
+    (include_radio, include_podcast, include_video): (bool, bool, bool),
     project: impl FnOnce(BTreeSet<&EntityRef>) -> Result<Vec<HistoryTrack>, ApiError>,
 ) -> Result<HistoryResponse, ApiError> {
     let plays = data.plays.iter().filter(|play| play.owner == owner);
@@ -1080,8 +1130,9 @@ fn history_page(
         Track(&'a Play),
         Radio(&'a user::ExternalListen),
         Podcast(Box<PlayView>),
+        Video(&'a user::ExternalListen),
     }
-    let (page, total): (Vec<_>, _) = if include_radio || include_podcast {
+    let (page, total): (Vec<_>, _) = if include_radio || include_podcast || include_video {
         let mut visits: Vec<_> = plays.rev().map(Visit::Track).collect();
         if include_radio {
             visits.extend(
@@ -1094,10 +1145,19 @@ fn history_page(
         if include_podcast {
             visits.extend(podcast_visits(data, owner).map(|row| Visit::Podcast(Box::new(row))));
         }
+        if include_video {
+            visits.extend(
+                data.video_history
+                    .iter()
+                    .rev()
+                    .filter(|row| row.owner == owner)
+                    .map(Visit::Video),
+            );
+        }
         visits.sort_by_key(|row| {
             std::cmp::Reverse(match row {
                 Visit::Track(play) => play.at,
-                Visit::Radio(visit) => visit.started_at,
+                Visit::Radio(visit) | Visit::Video(visit) => visit.started_at,
                 Visit::Podcast(row) => row.at,
             })
         });
@@ -1119,7 +1179,7 @@ fn history_page(
         .iter()
         .filter_map(|row| match row {
             Visit::Track(p) => Some(&p.track),
-            Visit::Radio(_) | Visit::Podcast(_) => None,
+            Visit::Radio(_) | Visit::Podcast(_) | Visit::Video(_) => None,
         })
         .collect();
     let mut counts = BTreeMap::new();
@@ -1138,11 +1198,29 @@ fn history_page(
             Visit::Podcast(row) => *row,
             Visit::Radio(visit) => PlayView {
                 podcast: None,
+                video: None,
                 radio: Some(RadioVisit {
                     station: visit.key.clone(),
                     name: visit.title.clone(),
                     visit: visit.event_id.clone(),
                     broadcasts: visit.broadcasts.clone(),
+                }),
+                track: String::new(),
+                at: visit.started_at,
+                ms_played: visit.duration_ms,
+                position_ms: None,
+                completed: false,
+                play_count: 0,
+                last_played: visit.updated_at,
+            },
+            Visit::Video(visit) => PlayView {
+                radio: None,
+                podcast: None,
+                video: Some(VideoVisit {
+                    artist: visit.artist.clone(),
+                    album: visit.album.clone(),
+                    name: visit.title.clone(),
+                    visit: visit.event_id.clone(),
                 }),
                 track: String::new(),
                 at: visit.started_at,
@@ -1183,6 +1261,8 @@ async fn history(
             !scope.policy.enabled
                 || (scope.policy.podcasts_allowed && scope.policy.blocked_podcasts.is_empty())
         });
+    // Opaque video identities cannot be checked against a later artist filter.
+    let include_video = options.video && !crate::parental::filters_artists(&state);
     empty_body(&body(request).await?)?;
     let (offset, limit) = page_bounds(options.offset.as_deref(), options.limit.as_deref())?;
     if !crate::parental::supervised(&state) {
@@ -1222,7 +1302,7 @@ async fn history(
                     &id,
                     offset,
                     limit,
-                    (include_radio, include_podcast),
+                    (include_radio, include_podcast, include_video),
                     |targets| {
                         let references: Vec<_> =
                             targets.iter().map(|&target| target.clone()).collect();
@@ -1259,7 +1339,7 @@ async fn history(
                     &owner.id,
                     offset,
                     limit,
-                    (include_radio, include_podcast),
+                    (include_radio, include_podcast, include_video),
                     |targets| Ok(history_tracks(catalog, targets)),
                 )?),
             )

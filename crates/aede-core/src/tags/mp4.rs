@@ -61,7 +61,7 @@ fn walk(
             }
             // Video and chapter tracks have sample descriptions too. Their
             // layouts must never be interpreted as AudioSampleEntry fields.
-            b"trak" if track_is_audio(file, body, body_end)? => {
+            b"trak" if track_has_handler(file, body, body_end, b"soun")? => {
                 walk(file, body, body_end, depth + 1, tags)?;
             }
             // `meta` carries 4 bytes of version/flags before its children.
@@ -126,7 +126,12 @@ fn read_box_range(file: &mut File, offset: u64, end: u64) -> Result<Option<BoxRa
     Ok(Some(BoxRange { kind, body, end }))
 }
 
-fn track_is_audio(file: &mut File, start: u64, end: u64) -> Result<bool, TagError> {
+fn track_has_handler(
+    file: &mut File,
+    start: u64,
+    end: u64,
+    expected: &[u8; 4],
+) -> Result<bool, TagError> {
     let mut offset = start;
     while let Some(track_child) = read_box_range(file, offset, end)? {
         if &track_child.kind == b"mdia" {
@@ -138,7 +143,7 @@ fn track_is_audio(file: &mut File, start: u64, end: u64) -> Result<bool, TagErro
                         media_child.body,
                         (media_child.end - media_child.body).min(12) as usize,
                     )?;
-                    return Ok(handler.get(8..12) == Some(b"soun"));
+                    return Ok(handler.get(8..12) == Some(expected));
                 }
                 media_offset = media_child.end;
             }
@@ -146,6 +151,41 @@ fn track_is_audio(file: &mut File, start: u64, end: u64) -> Result<bool, TagErro
         offset = track_child.end;
     }
     Ok(false)
+}
+
+/// Verify a video track and read the movie duration without loading its payload.
+pub(crate) fn video_duration(file: &mut File, size: u64) -> Result<Option<u64>, TagError> {
+    let mut offset = 0;
+    for _ in 0..512 {
+        let Some(movie) = read_box_range(file, offset, size)? else {
+            break;
+        };
+        offset = movie.end;
+        if &movie.kind != b"moov" {
+            continue;
+        }
+        let mut offset = movie.body;
+        let mut video = false;
+        let mut tags = RawTags::default();
+        for _ in 0..512 {
+            let Some(child) = read_box_range(file, offset, movie.end)? else {
+                break;
+            };
+            offset = child.end;
+            if &child.kind == b"mvhd" {
+                let data =
+                    read_at_most(file, child.body, (child.end - child.body).min(120) as usize)?;
+                read_mvhd(&data, &mut tags);
+            } else if &child.kind == b"trak" && !video {
+                video = track_has_handler(file, child.body, child.end, b"vide")?;
+            }
+        }
+        if video {
+            return Ok(tags.properties.duration_ms);
+        }
+        break;
+    }
+    Err(TagError::Malformed("MP4 has no supported video track"))
 }
 
 fn read_mvhd(data: &[u8], tags: &mut RawTags) {

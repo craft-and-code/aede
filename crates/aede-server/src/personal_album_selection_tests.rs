@@ -308,6 +308,14 @@ async fn omissions_are_private_role_checked_and_do_not_rewrite_existing_playlist
         let auditor = login(address, "auditor");
         let route = format!("/api/me/v1/annotation?ref={}", encoded(&track));
         let private = format!("/api/me/v1/presentation/playback?ref={}", encoded(&album));
+        let album_annotation = format!("/api/me/v1/annotation?ref={}", encoded(&album));
+        for (id, hidden) in [("0000000000000001",true), ("0000000000000002",true), ("0000000000000001",false)] {
+            let patch = serde_json::json!({"video_exclusion":{"id":id,"hidden":hidden}}).to_string();
+            assert_eq!(http(address,"PUT",&album_annotation,Some(&alice),&patch).0,200);
+            assert_eq!(http(address,"PUT",&route,Some(&alice),&patch).0,400);
+        }
+        assert_eq!(http(address,"GET",&album_annotation,Some(&alice),"").1["annotation"]["excluded_videos"],serde_json::json!(["0000000000000002"]));
+        assert!(http(address,"GET",&album_annotation,Some(&bob),"").1["annotation"].is_null());
         let original_list = serde_json::json!({"name":"Existing", "tracks":[track]}).to_string();
         let (status, list, _) = http(
             address,

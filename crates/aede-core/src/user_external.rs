@@ -1,4 +1,4 @@
-//! Account-private, client-declared radio/podcast listening, separate from verified library playback.
+//! Account-private, client-declared media visits, separate from verified library audio playback.
 use super::{Merge, UserData};
 use crate::store::StoreError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,14 +12,18 @@ pub(super) use codec::{read, read_history, write};
 pub struct ExternalListen {
     /// Immutable account owner.
     pub owner: String,
-    /// Radio or podcast; never a library track.
+    /// Radio, podcast or video; never a library audio track.
     pub kind: String,
     /// Opaque client retry token scoped to this owner.
     pub event_id: String,
-    /// Station identity or stable podcast-feed key.
+    /// Station identity or opaque podcast-feed/video key.
     pub key: String,
     /// Client-supplied display label, without active markup.
     pub title: String,
+    /// Artist credited on the selected video album.
+    pub artist: Option<String>,
+    /// Album containing the video.
+    pub album: Option<String>,
     /// Station-declared track labels, in broadcast order.
     pub broadcasts: Vec<String>,
     /// Original client session start in Unix seconds.
@@ -58,11 +62,26 @@ fn text(value: &str, limit: usize) -> bool {
     !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }
 fn valid_programme(row: &ExternalListen) -> bool {
-    let maximum = if row.kind == "podcast" { 1 } else { 32 };
-    row.broadcasts.len() <= maximum && row.broadcasts.iter().all(|label| text(label, 256))
+    let maximum = match row.kind.as_str() {
+        "video" => 0,
+        "podcast" => 1,
+        _ => 32,
+    };
+    [&row.artist, &row.album]
+        .into_iter()
+        .flatten()
+        .all(|label| row.kind == "video" && text(label, 512))
+        && row.broadcasts.len() <= maximum
+        && row.broadcasts.iter().all(|label| text(label, 256))
 }
 fn identity(owner: &str, kind: &str, key: &str, title: &str) -> bool {
-    text(owner, 256) && matches!(kind, "radio" | "podcast") && text(key, 256) && text(title, 512)
+    text(owner, 256)
+        && text(title, 512)
+        && match kind {
+            "radio" | "podcast" => text(key, 256),
+            "video" => key.len() == 64 && key.bytes().all(|c| c.is_ascii_hexdigit()),
+            _ => false,
+        }
 }
 pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
     if data.external_listens.len() > 32_768 || data.external_totals.len() > 16_384 {
@@ -70,6 +89,7 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
     }
     validate_history(&data.radio_history, "radio")?;
     validate_history(&data.podcast_history, "podcast")?;
+    validate_history(&data.video_history, "video")?;
     let mut sessions = BTreeSet::new();
     let mut totals = BTreeSet::new();
     let mut owner_sessions = BTreeMap::new();
@@ -85,6 +105,7 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
             || row.duration_ms > DAY * 1000
             || row.updated_at > MAX_SAFE_INTEGER
             || row.started_at > row.updated_at.saturating_add(300)
+            || !valid_programme(row)
             || !sessions.insert((&row.owner, &row.event_id))
         {
             return Err(invalid());
@@ -96,7 +117,8 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
         if *count > 2048 {
             return Err(invalid());
         }
-        if !identity(&row.owner, &row.kind, &row.key, &row.title)
+        if row.kind == "video"
+            || !identity(&row.owner, &row.kind, &row.key, &row.title)
             || row.duration_ms > MAX_SAFE_INTEGER
             || row.listens > MAX_SAFE_INTEGER
             || row.first_at > row.last_at
@@ -172,34 +194,38 @@ pub fn record(
     if incoming.duration_ms <= previous {
         return Ok(());
     }
-    let delta = incoming.duration_ms - previous;
-    let total_at = data.external_totals.iter().position(|row| {
-        row.owner == incoming.owner && row.kind == incoming.kind && row.key == incoming.key
-    });
-    let mut total = total_at
-        .map(|at| data.external_totals[at].clone())
-        .unwrap_or_else(|| ExternalTotal {
-            owner: incoming.owner.clone(),
-            kind: incoming.kind.clone(),
-            key: incoming.key.clone(),
-            title: incoming.title.clone(),
-            duration_ms: 0,
-            listens: 0,
-            first_at: now,
-            last_at: now,
+    let total = if incoming.kind == "video" {
+        None
+    } else {
+        let total_at = data.external_totals.iter().position(|row| {
+            row.owner == incoming.owner && row.kind == incoming.kind && row.key == incoming.key
         });
-    total.duration_ms = total
-        .duration_ms
-        .checked_add(delta)
-        .filter(|n| *n <= MAX_SAFE_INTEGER)
-        .ok_or_else(invalid)?;
-    total.listens = total
-        .listens
-        .checked_add(u64::from(previous == 0))
-        .filter(|n| *n <= MAX_SAFE_INTEGER)
-        .ok_or_else(invalid)?;
-    total.last_at = now.max(total.last_at);
-    total.title.clone_from(&incoming.title);
+        let mut total = total_at
+            .map(|at| data.external_totals[at].clone())
+            .unwrap_or_else(|| ExternalTotal {
+                owner: incoming.owner.clone(),
+                kind: incoming.kind.clone(),
+                key: incoming.key.clone(),
+                title: incoming.title.clone(),
+                duration_ms: 0,
+                listens: 0,
+                first_at: now,
+                last_at: now,
+            });
+        total.duration_ms = total
+            .duration_ms
+            .checked_add(incoming.duration_ms - previous)
+            .filter(|n| *n <= MAX_SAFE_INTEGER)
+            .ok_or_else(invalid)?;
+        total.listens = total
+            .listens
+            .checked_add(u64::from(previous == 0))
+            .filter(|n| *n <= MAX_SAFE_INTEGER)
+            .ok_or_else(invalid)?;
+        total.last_at = now.max(total.last_at);
+        total.title.clone_from(&incoming.title);
+        Some((total_at, total))
+    };
     let mut sessions: Vec<_> = data
         .external_listens
         .iter()
@@ -215,7 +241,7 @@ pub fn record(
         .count()
         >= 4096
         || sessions.len() >= 32_768
-        || total_at.is_none()
+        || total.as_ref().is_some_and(|(at, _)| at.is_none())
             && (data
                 .external_totals
                 .iter()
@@ -231,9 +257,23 @@ pub fn record(
     let history = match incoming.kind.as_str() {
         "radio" => Some(&mut data.radio_history),
         "podcast" if !incoming.broadcasts.is_empty() => Some(&mut data.podcast_history),
+        "video" => Some(&mut data.video_history),
         _ => None,
     };
     if let Some(history) = history {
+        if incoming.kind == "video" && (incoming.artist.is_some() || incoming.album.is_some()) {
+            for previous in history
+                .iter_mut()
+                .filter(|row| row.owner == incoming.owner && row.key == incoming.key)
+            {
+                if previous.artist.is_none() {
+                    previous.artist.clone_from(&incoming.artist);
+                }
+                if previous.album.is_none() {
+                    previous.album.clone_from(&incoming.album);
+                }
+            }
+        }
         if let Some(visit) = history
             .iter_mut()
             .find(|row| row.owner == incoming.owner && row.event_id == incoming.event_id)
@@ -248,12 +288,16 @@ pub fn record(
         }
     }
     incoming.broadcasts.clear();
+    incoming.artist = None;
+    incoming.album = None;
     sessions.push(incoming);
     data.external_listens = sessions;
-    if let Some(at) = total_at {
-        data.external_totals[at] = total;
-    } else {
-        data.external_totals.push(total);
+    if let Some((at, total)) = total {
+        if let Some(at) = at {
+            data.external_totals[at] = total;
+        } else {
+            data.external_totals.push(total);
+        }
     }
     Ok(())
 }
@@ -284,16 +328,21 @@ fn retain_visit(rows: &mut Vec<ExternalListen>, visit: ExternalListen) {
     }
 }
 pub(super) fn merge_history(rows: &mut Vec<ExternalListen>, incoming: Vec<ExternalListen>) {
-    for visit in incoming {
+    for mut visit in incoming {
         if let Some(held) = rows
             .iter_mut()
             .find(|r| r.owner == visit.owner && r.event_id == visit.event_id)
         {
-            if held.key == visit.key
-                && held.started_at == visit.started_at
-                && visit.duration_ms > held.duration_ms
-            {
-                *held = visit;
+            if held.key == visit.key && held.started_at == visit.started_at {
+                if visit.duration_ms > held.duration_ms {
+                    std::mem::swap(held, &mut visit);
+                }
+                if held.artist.is_none() {
+                    held.artist = visit.artist;
+                }
+                if held.album.is_none() {
+                    held.album = visit.album;
+                }
             }
         } else {
             retain_visit(rows, visit);

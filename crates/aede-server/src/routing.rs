@@ -223,6 +223,7 @@ fn requires_graph(path: &str) -> bool {
                 | "/api/v1/presentation/tracks"
                 | "/api/v1/presentation/biography-links"
                 | "/api/v1/booklets"
+                | "/api/v1/album-videos"
                 | "/api/v1/lyrics"
                 | "/api/v1/waveform"
                 | "/api/v1/labels"

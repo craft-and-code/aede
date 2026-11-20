@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Visibility and authentication remain the caller's responsibility.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlbumSource {
-    folders: Vec<PathBuf>,
-    roots: Vec<String>,
-    excluded: Vec<String>,
+    pub(super) folders: Vec<PathBuf>,
+    pub(super) roots: Vec<String>,
+    pub(super) excluded: Vec<String>,
 }
 impl AlbumSource {
     /// Include the release folder and the physical parents of its visible tracks.

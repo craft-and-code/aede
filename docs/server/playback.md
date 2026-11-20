@@ -275,6 +275,12 @@ The `dsd_pcm_profiles` capability allows `dsd_pcm_rate: 88200`, `176400` or `352
 
 The `album_booklets` capability announces `GET /api/v1/booklets?ref=release:…`: adjacent Digital Booklet PDFs with opaque IDs, names and sizes. Add `id` to read one original PDF. Ordinary catalog authentication and parental projection apply; responses never expose filesystem paths. Native Phémios opens an authenticated cache copy through the OS default PDF viewer after an explicit click. See [the complete contract](../design/album-booklets.md).
 
+The `album_videos_v1` capability exposes `GET /api/v1/album-videos?ref=release:…` for adjacent MP4/M4V video files. Results report opaque IDs, filenames, byte counts and nullable movie durations in milliseconds. Pass an item ID and a 512 KiB-aligned `offset` to read a bounded chunk. `next_offset` is null at EOF. The read validates the file identity and current account visibility. Videos up to 128 MiB can be read without supplying a filesystem path or adding an audio track to the catalogue.
+
+The additive `album_video_ranges_v1` capability accepts the same release and video ID with `encoding=binary` and one unconditional HTTP `Range` header. The response carries up to 2 MiB of the original MP4 bytes with status 206 and its exact `Content-Range`. The next range can start at any offset. Unsatisfiable ranges return 416. The engine rechecks the session, catalogue and file before publishing each response.
+
+When the listing includes `chunk_encoding: "hex"`, clients can request `encoding=hex` with an item ID and a 2 MiB-aligned offset. The response's `hex` string contains the original bytes encoded as pairs of lowercase hexadecimal digits. This reduces request count and JSON overhead. The legacy byte-array response stays available to older clients.
+
 ### Optional renderer and integrity fields
 
 Interactive single-track PCM starts accept `pcm_window_ms` (1000–5000, default 1000). A DSP client may also request `target_lufs` (−30 to −9, default −18). Queue/DoP/noninteractive requests, nulls and out-of-range values are refused. A custom target additionally requires `client_dsp`. The shared SDK adjusts a resolved source gain to the requested reference before applying peak headroom. An unavailable gain remains unity; it is not treated as an implicit loudness measurement.

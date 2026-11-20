@@ -4,7 +4,9 @@ use aede_core::booklets::{self, Error};
 use axum::http::HeaderValue;
 const TIMEOUT: Duration = Duration::from_secs(20);
 pub(super) fn routes() -> Router<ApiState> {
-    Router::new().route("/api/v1/booklets", get(read))
+    Router::new()
+        .route("/api/v1/booklets", get(read))
+        .route("/api/v1/album-videos", get(videos))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,6 +60,125 @@ fn failure(error: Error) -> ApiError {
         Error::InvalidPdf => (StatusCode::UNPROCESSABLE_ENTITY, "booklet_invalid"),
     };
     super::error(status, code, error.to_string())
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VideoQuery {
+    #[serde(rename = "ref")]
+    release: String,
+    id: Option<String>,
+    offset: Option<u64>,
+    encoding: Option<String>,
+    formats: Option<String>,
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    text
+}
+
+async fn videos(
+    State(state): State<ApiState>,
+    query: Result<Query<VideoQuery>, QueryRejection>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let Query(query) = query.map_err(|e| invalid_query(e.body_text()))?;
+    bounded_text(&query.release, "release", MAX_REFERENCE_BYTES)?;
+    let binary = query.encoding.as_deref() == Some("binary");
+    let expanded = match query.formats.as_deref() {
+        None => false,
+        Some("all") if query.id.is_none() => true,
+        _ => return Err(invalid_query("invalid video format selection")),
+    };
+    if !(match query.encoding.as_deref() {
+        Some("binary") => query.id.is_some() && query.offset.is_none(),
+        Some("hex") => query.id.is_some() && query.offset.is_some(),
+        None => query.id.is_some() == query.offset.is_some(),
+        _ => false,
+    }) || query
+        .id
+        .as_ref()
+        .is_some_and(|id| id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(invalid_query("invalid video selection"));
+    }
+    if binary
+        && (!request.headers().contains_key(header::RANGE)
+            || request.headers().contains_key(header::IF_RANGE))
+    {
+        return Err(invalid_query("one unconditional byte range is required"));
+    }
+    let headers = request.headers().clone();
+    let identity = auth::SocketIdentity {
+        session: request.extensions().get::<auth::Principal>().cloned(),
+        administrative: request
+            .extensions()
+            .get::<auth::AdministrativeAccess>()
+            .is_some(),
+    };
+    let unavailable_video = |error: Error| match error {
+        Error::TooLarge => super::error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "video_too_large",
+            "video exceeds the supported limit",
+        ),
+        _ => super::error(
+            StatusCode::CONFLICT,
+            "video_unavailable",
+            "video is unavailable; refresh the album",
+        ),
+    };
+    tokio::time::timeout(TIMEOUT, inspection::inspect(state, move |state| {
+        auth::confirm_access(state, &identity)?;
+        let scope = select(state, &query.release)?;
+        let answer = if let Some(id) = query.id.as_deref().filter(|_| binary) {
+            let mut source = scope.source.open_video(id).map_err(unavailable_video)?;
+            let size = source.size();
+            let range = aede_devices::original::requested_range(&headers, size)
+                .map_err(invalid_query)?;
+            let response = Response::builder()
+                .header(header::CONTENT_TYPE, source.mime())
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CACHE_CONTROL, "no-store")
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+            if let Some(range) = range {
+                let bytes = source.read(range.start, range.length).map_err(unavailable_video)?;
+                let end = range.start + bytes.len() as u64 - 1;
+                response.status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_RANGE, format!("bytes {}-{end}/{size}", range.start))
+                    .header(header::CONTENT_LENGTH, bytes.len())
+                    .body(axum::body::Body::from(bytes))
+            } else {
+                response.status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+                    .body(axum::body::Body::empty())
+            }.map_err(|_| unavailable())?
+        } else if let (Some(id), Some(offset)) = (&query.id, query.offset) {
+            let compact = query.encoding.is_some();
+            let part = scope.source.video_chunk(id, offset, compact).map_err(unavailable_video)?;
+            if compact {
+                Json(serde_json::json!({"id": id, "offset": offset, "next_offset": part.next_offset, "hex": hex_bytes(&part.bytes)})).into_response()
+            } else {
+                Json(serde_json::json!({"id": id, "offset": offset, "next_offset": part.next_offset, "bytes": part.bytes})).into_response()
+            }
+        } else {
+            let items = scope.source.videos().map_err(unavailable_video)?.into_iter()
+                .filter(|row| expanded || (row.mime == "video/mp4" && !row.name.to_ascii_lowercase().ends_with(".f4v")))
+                .map(|row| serde_json::json!({"id": row.id, "selection_key": row.selection_key, "name": row.name, "duration_ms": row.duration_ms, "bytes": row.bytes, "mime": row.mime}))
+                .collect::<Vec<_>>();
+            Json(serde_json::json!({"release": query.release, "items": items, "chunk_encoding": "hex"})).into_response()
+        };
+        if scope != select(state, &query.release)? {
+            return Err(unavailable_video(Error::Changed));
+        }
+        auth::confirm_access(state, &identity)?;
+        Ok(answer)
+    })).await.map_err(|_| unavailable())?.map(|Json(response)| response)
 }
 fn payload(
     state: &ApiState,

@@ -208,3 +208,111 @@ fn podcast_history_groups_before_pagination_and_keeps_older_clients_and_accounts
     );
     server.abort();
 }
+
+#[test]
+fn video_visits_are_private_opt_in_and_cumulative() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let (address, server) = runtime.block_on(crate::test_support::start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let mut visit = serde_json::json!({
+        "kind": "video", "key": "a".repeat(64), "event_id": "first-screening",
+        "title": "Concert film", "artist": "Portishead", "album": "Magic Doors", "started_at": clock::now_seconds(),
+        "duration_ms": 1000,
+    });
+    for duration in [1000, 8000, 8000] {
+        visit["duration_ms"] = serde_json::json!(duration);
+        let (status, body, _) = http(
+            address,
+            "POST",
+            "/api/me/v1/external-listening",
+            Some(&alice),
+            &visit.to_string(),
+        );
+        assert_eq!(status, 200, "{body}");
+    }
+    let history = "/api/me/v1/history?video=true";
+    let (status, body, _) = http(address, "GET", history, Some(&alice), "");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["total"], 1);
+    let row = &body["items"][0];
+    assert_eq!(row["video"]["artist"], "Portishead");
+    assert_eq!(row["video"]["album"], "Magic Doors");
+    assert_eq!(row["video"]["name"], "Concert film");
+    assert_eq!(row["video"]["visit"], "first-screening");
+    assert_eq!(row["ms_played"], 8000);
+    assert!(row.get("track").is_none());
+    assert!(row["video"].get("key").is_none());
+    let mut next = visit.clone();
+    next["event_id"] = serde_json::json!("second-screening");
+    next["title"] = serde_json::json!("Second clip");
+    next["duration_ms"] = serde_json::json!(3250);
+    assert_eq!(
+        http(
+            address,
+            "POST",
+            "/api/me/v1/external-listening",
+            Some(&alice),
+            &next.to_string()
+        )
+        .0,
+        200
+    );
+    let recent = http(
+        address,
+        "GET",
+        &format!("{history}&limit=1"),
+        Some(&alice),
+        "",
+    )
+    .1;
+    assert_eq!(recent["total"], 2);
+    assert_eq!(recent["items"][0]["video"]["visit"], "second-screening");
+    assert_eq!(recent["items"][0]["ms_played"], 3250);
+    let older = http(
+        address,
+        "GET",
+        &format!("{history}&offset=1&limit=1"),
+        Some(&alice),
+        "",
+    )
+    .1;
+    assert_eq!(older["items"][0]["video"]["visit"], "first-screening");
+    assert_eq!(older["items"][0]["ms_played"], 8000);
+    assert_eq!(http(address, "GET", history, Some(&bob), "").1["total"], 0);
+    let plain = "/api/me/v1/history";
+    assert_eq!(http(address, "GET", plain, Some(&alice), "").1["total"], 0);
+    assert_eq!(
+        http(
+            address,
+            "DELETE",
+            plain,
+            Some(&alice),
+            r#"{"confirm":true}"#
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        http(address, "GET", history, Some(&alice), "").1["total"],
+        0
+    );
+    next["duration_ms"] = serde_json::json!(4000);
+    assert_eq!(
+        http(
+            address,
+            "POST",
+            "/api/me/v1/external-listening",
+            Some(&alice),
+            &next.to_string()
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        http(address, "GET", history, Some(&alice), "").1["total"],
+        0
+    );
+    server.abort();
+}

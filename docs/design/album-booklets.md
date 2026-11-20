@@ -20,3 +20,9 @@ No new dependency, database migration or automatic provider request is involved.
 ## Terminal album indicator
 
 The CLI reuses `aede-core::booklets::AlbumSource` for human album/detail/discography/facet/edition views. A `📄` prefix indicates a discovered adjacent Digital Booklet PDF; `[PDF?]` preserves an unknown answer when the discovery budget is exceeded. Only displayed/paginated rows are inspected, without opening the document or changing the catalogue. JSON/CSV/M3U retain raw source titles. Adding or removing a booklet is reflected without rescanning. The server uses the same source snapshot and discovery, while retaining its own authorization/publication rechecks.
+
+## Adjacent videos
+
+An authenticated client can list clips from the exact selected release through `GET /api/v1/album-videos?ref=release:…`. The `album_video_formats_v1` capability enables the optional `formats=all` listing parameter. The default listing keeps MP4 and M4V for older clients. The wider list admits Matroska, WebM, AVI/DivX, QuickTime, MPEG program and transport streams, Ogg Video, ASF/WMV, FLV/F4V, 3GP/3G2, MXF, RealMedia, NUT and DV after checking the container header. A listed format identifies the container. Decoding depends on the client and codecs installed there.
+
+Each row provides its media type, original size, opaque identity and the duration when available from the MPEG-4 movie header. Clients may read the exact original with `id=…&encoding=binary` and a single byte range. Responses preserve the original media type and the server rechecks the selected release, access and file identity. Adding an adjacent video does not modify the source or require a library scan.

@@ -10,6 +10,8 @@ fn event(owner: &str, id: &str, at: u64, duration: u64) -> ExternalListen {
         updated_at: at,
         duration_ms: duration,
         broadcasts: Vec::new(),
+        artist: None,
+        album: None,
     }
 }
 #[test]
@@ -103,4 +105,30 @@ fn podcast_history_keeps_episode_labels_beyond_expiry_and_can_be_cleared() {
     assert_eq!(restored.forget_history("alice").0, 2);
     assert!(restored.podcast_history.is_empty());
     assert_eq!(top(&restored, "alice", "podcast", 5)[0].duration_ms, 5000);
+}
+
+#[test]
+fn video_labels_follow_the_exact_clip_and_owner_across_legacy_visits_and_backups() {
+    let mut data = UserData::default();
+    let mut video = event("alice", "first", 100, 5000);
+    video.kind = "video".into();
+    video.key = "a".repeat(64);
+    record(&mut data, video.clone(), 106).unwrap();
+    let mut bob = video.clone();
+    bob.owner = "bob".into();
+    record(&mut data, bob, 106).unwrap();
+    let mut legacy = data.video_history.clone();
+    video.event_id = "again".into();
+    video.artist = Some("Portishead".into());
+    video.album = Some("Magic Doors".into());
+    record(&mut data, video, 109).unwrap();
+    let decoded = super::super::from_json(&super::super::to_json(&data)).unwrap();
+    assert_eq!(decoded.video_history, data.video_history);
+    legacy[0].duration_ms += 1000;
+    merge_history(&mut legacy, decoded.video_history);
+    assert_eq!(legacy[0].duration_ms, 6000);
+    assert_eq!(legacy[0].album.as_deref(), Some("Magic Doors"));
+    assert_eq!(legacy[0].artist.as_deref(), Some("Portishead"));
+    assert_eq!(legacy[1].album, None);
+    assert_eq!(legacy[2].album, legacy[0].album);
 }

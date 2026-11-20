@@ -68,6 +68,7 @@ A **page** is `{items,total,offset,limit,scanned_at}`. Pagination defaults to `o
 | `/tracks` | `q`, `release` (stable reference), `sort`, `order`. | Page of track summaries. |
 | `/track` | Exactly one of `ref` or `name`; no pagination. | One track, recording/album references, duration, local file facts and attributed analyses (including complete source data when available). |
 | `/booklets` | Required stable album `ref`; optional opaque document `id`. | Adjacent Digital Booklet PDF metadata, or the checked original PDF bytes for an explicit open. |
+| `/album-videos` | Required album `ref`. List with optional `formats=all`, or read an opaque video `id` with an aligned `offset` or a byte range and `encoding=binary`. | Video metadata for the selected edition, or a bounded portion of a visible video. See [Album videos](../../docs/design/album-booklets.md). |
 | `/lyrics` | Required stable `track` reference; no pagination. | Complete local lyrics, source and optional line timestamps, or explicit `lyrics: null`. |
 | `/genres` | `q` or `name`, `sort`, `order`. | Page of `{kind,reference,name,release_count,track_count}`. |
 | `/genre` | Exactly one of `ref` or `name`; no pagination. | One genre and its linked albums/tracks, including a track's inherited album genre. |

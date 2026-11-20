@@ -255,6 +255,12 @@ La capacité `alac_layout_assumption` permet `assume_alac_layout: true` dans une
 
 La capacité `album_booklets` annonce `GET /api/v1/booklets?ref=release:…` : les PDF adjacents dont le nom contient Digital Booklet, avec identifiants opaques, noms et tailles. Ajoutez `id` pour lire un PDF original. L’authentification du catalogue et sa projection parentale s’appliquent ; aucun chemin de fichier n’est exposé. Après un clic explicite, Phémios natif ouvre une copie authentifiée dans le lecteur PDF par défaut du système.
 
+La capacité `album_videos_v1` expose `GET /api/v1/album-videos?ref=release:…` pour les vidéos MP4 et M4V du dossier de l’édition. La liste fournit les identifiants opaques, noms, tailles et durées en millisecondes lorsqu’elles sont connues. Fournissez un identifiant et un `offset` aligné sur 512 Kio pour lire un bloc. `next_offset` vaut null à la fin du fichier. Chaque lecture vérifie l’identité du fichier et la visibilité de l’édition par le compte. Les vidéos jusqu’à 128 Mio sont lisibles depuis cette interface.
+
+Avec la capacité `album_video_ranges_v1`, la même route accepte l’identifiant de la vidéo, `encoding=binary` et un en-tête HTTP `Range` simple et inconditionnel. Une réponse 206 fournit jusqu’à 2 Mio d’octets originaux et précise la plage dans `Content-Range`. La lecture suivante peut repartir à n’importe quel offset. Une plage hors limites renvoie 416. Aède vérifie la session, le catalogue et le fichier avant chaque réponse.
+
+Quand la liste indique `chunk_encoding: "hex"`, le client peut demander `encoding=hex` avec un identifiant et un offset aligné sur 2 Mio. Le champ `hex` contient les octets d’origine par paires de chiffres hexadécimaux. Cette option réduit le nombre de requêtes et la taille du JSON. Les anciens clients peuvent toujours lire les tableaux d’octets.
+
 ### Champs facultatifs de rendu et d’intégrité
 
 Un lancement PCM interactif d’une seule piste accepte `pcm_window_ms` (1000–5000, 1000 par défaut). Un client DSP peut aussi demander `target_lufs` (−30 à −9, −18 par défaut). Les demandes pour une file/du DoP/un flux non interactif, les valeurs nulles et les dépassements sont refusés. Une cible personnalisée exige également `client_dsp`. Le SDK partagé adapte un gain source résolu à la référence demandée avant plafonnement de crête. Un gain indisponible reste unitaire ; il n’est pas interprété comme une mesure implicite.

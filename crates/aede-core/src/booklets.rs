@@ -10,6 +10,9 @@ use std::{
 #[path = "booklets_album.rs"]
 mod album;
 pub use album::AlbumSource;
+#[path = "album_videos.rs"]
+mod videos;
+pub use videos::{Video, VideoChunk};
 
 /// Largest PDF transferred by one explicit open operation.
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -121,6 +124,15 @@ pub fn discover(
     roots: &[String],
     excluded: &[String],
 ) -> Result<Vec<Booklet>, Error> {
+    discover_named(folder, roots, excluded, is_booklet)
+}
+
+fn discover_named(
+    folder: &Path,
+    roots: &[String],
+    excluded: &[String],
+    accepts: impl Fn(&str) -> bool,
+) -> Result<Vec<Booklet>, Error> {
     let folder = allowed(folder, roots, excluded)?;
     let mut result = Vec::new();
     for (count, item) in fs::read_dir(folder)
@@ -131,10 +143,14 @@ pub fn discover(
             return Err(Error::TooLarge);
         }
         let item = item.map_err(|_| Error::Unavailable)?;
-        if item.file_name().to_str().is_some_and(is_booklet)
+        if item.file_name().to_str().is_some_and(&accepts)
             && item.file_type().is_ok_and(|kind| kind.is_file())
         {
-            result.push(entry(item.path())?);
+            let path = item.path();
+            if excluded.iter().any(|excluded| path.starts_with(excluded)) {
+                continue;
+            }
+            result.push(entry(path)?);
             if result.len() > 32 {
                 return Err(Error::TooLarge);
             }

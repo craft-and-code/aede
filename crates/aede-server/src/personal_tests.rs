@@ -362,6 +362,7 @@ fn personal_history_pages_follow_event_time_including_legacy_out_of_order_events
                 limit: Some("2".into()),
                 radio: false,
                 podcast: false,
+                video: false,
             })),
             request("/api/admin/v1/history", ""),
         )

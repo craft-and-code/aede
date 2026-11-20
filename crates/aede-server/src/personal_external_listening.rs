@@ -7,6 +7,8 @@ struct Update {
     event_id: String,
     key: String,
     title: String,
+    artist: Option<String>,
+    album: Option<String>,
     started_at: u64,
     duration_ms: u64,
     #[serde(default)]
@@ -50,6 +52,8 @@ async fn record(
                 updated_at: now,
                 duration_ms: input.duration_ms,
                 broadcasts: input.broadcasts,
+                artist: input.artist,
+                album: input.album,
             },
             now,
         )
