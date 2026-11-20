@@ -1021,6 +1021,18 @@
       "navigation": true
     },
     {
+      "slug": "dsp/bench-rew",
+      "section": "dsp",
+      "command": null,
+      "source": {
+        "en": "docs/dsp/bench-rew.md",
+        "fr": "docs/fr/dsp/bench-rew.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
+    },
+    {
       "slug": "dsp/normalization",
       "section": "dsp",
       "command": null,
