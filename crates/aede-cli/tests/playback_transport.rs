@@ -5,6 +5,26 @@ mod playback_transport_support;
 use playback_transport_support::{Library, pcm};
 
 #[test]
+fn shared_playback_reports_the_admitted_gain_and_preventive_headroom() {
+    let mut library = Library::new();
+    let track = library.wav("quiet.wav", 4800, 1500);
+    let path = library.root.join("profile.json");
+    for (protected, gain, headroom) in [(false, "-3.00", "+0.00"), (true, "-4.50", "-1.50")] {
+        std::fs::write(&path, format!(r#"{{"version":1,"processing":"shared","normalize":"off","bass":6,"treble":0,"preamp":-3,"true_peak":{protected}}}"#)).unwrap();
+        let playback = library.play(&[&track], &["--dsp-profile", path.to_str().unwrap()], false);
+        playback.assert_success();
+        let report = String::from_utf8(playback.output.stdout).unwrap();
+        assert!(
+            report.contains(&format!(
+                "Applied source gain {gain} dB (preventive headroom {headroom} dB)"
+            )),
+            "{report}"
+        );
+        assert!(!report.contains("headroom preamp -6.0 dB"), "{report}");
+    }
+}
+
+#[test]
 fn flac_md5_mismatch_stops_the_queue_and_never_publishes_complete_bad_audio_or_loudness() {
     let mut library = Library::new();
     let valid = library.copy_core_fixture("track.flac");

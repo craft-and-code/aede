@@ -267,6 +267,7 @@ impl Processing {
             None,
             f64::from(aede_audio::playback::TARGET_LUFS),
         )
+        .map(|_| ())
     }
     pub(super) fn begin_profile_filtered(
         &mut self,
@@ -275,11 +276,17 @@ impl Processing {
         peak: Option<f32>,
         filter: Option<aede_dsp::multichannel::Profile>,
         reference_lufs: f64,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<aede_audio::playback::PreparedControls, Box<dyn Error>> {
         let Self::Profiled(session) = self else {
             return Err("Profile processing session is missing".into());
         };
-        Ok(session.begin_reference_track_filtered(token, gain_db, peak, reference_lufs, filter)?)
+        Ok(session.begin_reference_track_with_controls(
+            token,
+            gain_db,
+            peak,
+            reference_lufs,
+            filter,
+        )?)
     }
     pub(super) fn exact(
         input: IntegerPcmFormat,

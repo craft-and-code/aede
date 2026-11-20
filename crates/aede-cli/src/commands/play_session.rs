@@ -1152,7 +1152,7 @@ fn play_selection_with<O: SessionOutput>(
                     .as_mut()
                     .ok_or("PCM processing session is missing")?;
                 if let Some(profile) = &profile {
-                    session.begin_profile_filtered(
+                    let controls = session.begin_profile_filtered(
                         token,
                         selected_gain.map(|gain| gain.gain_db),
                         selected_gain.and_then(|gain| gain.source_peak),
@@ -1163,6 +1163,11 @@ fn play_selection_with<O: SessionOutput>(
                             f64::from(profile.render.target_lufs)
                         },
                     )?;
+                    println!(
+                        "Applied source gain {:+.2} dB (preventive headroom {:+.2} dB)",
+                        controls.gain_db,
+                        controls.headroom.map_or(0., |headroom| headroom.gain_db)
+                    );
                 } else {
                     session.source_filter(album_filter)?;
                     session.begin_track(token, gain_db)?;
@@ -1437,6 +1442,34 @@ fn describe_track(
             format.sample_rate()
         );
     }
+    if measuring {
+        println!(
+            "Loudness: measuring source during playback for a future listen; current gain stays fixed"
+        );
+    }
+    if let Some(profile) = profile {
+        if let Some(selection) = settings.selected_gain {
+            println!(
+                "Normalization source: {} ({:+.2} dB at source reference)",
+                selection.label, selection.gain_db
+            );
+        } else if settings.normalization_mode != NormalizationMode::Off {
+            println!("Normalization: no stored loudness or matching gain; decoded level retained");
+        }
+        println!("Playing: {label}");
+        println!(
+            "DSP profile: bass {:+.1} dB, treble {:+.1} dB, preamp {:+.2} dB, crossfeed {:.2}, equalizer {}, convolution {}, true-peak limiter {}",
+            profile.bass,
+            profile.treble,
+            profile.preamp,
+            profile.effects.crossfeed,
+            profile.effects.equalizer.enabled,
+            profile.effects.impulse.is_some(),
+            profile.effects.ceiling_db.is_some()
+        );
+        // The shared session admits and reports the actual gain when the occurrence begins.
+        return Ok(0.);
+    }
     let mut normalization_gain_db = 0.0;
     let mut normalization_headroom_db = 0.0;
     if let Some(selection) = settings.selected_gain {
@@ -1455,11 +1488,6 @@ fn describe_track(
     } else if settings.normalization_mode != NormalizationMode::Off {
         println!("Normalization: no stored loudness or matching gain; decoded level retained");
     }
-    if measuring {
-        println!(
-            "Loudness: measuring source during playback for a future listen; current gain stays fixed"
-        );
-    }
     let preamp_db = settings.tone.safe_preamp_db();
     if !settings.tone.is_flat() {
         println!(
@@ -1474,17 +1502,6 @@ fn describe_track(
         None if settings.normalization_mode == NormalizationMode::Off => "off".to_string(),
         None => "no gain available".to_string(),
     };
-    if let Some(profile) = profile {
-        println!(
-            "DSP profile: shared source conversion/tone, preamp {:+.2} dB, crossfeed {:.2}, equalizer {}, convolution {}, true-peak limiter {}",
-            profile.preamp,
-            profile.effects.crossfeed,
-            profile.effects.equalizer.enabled,
-            profile.effects.impulse.is_some(),
-            profile.effects.ceiling_db.is_some()
-        );
-        return Ok(normalization_gain_db + preamp_db);
-    }
     println!(
         "DSP stages: downmix {}; resample {}; normalization {}; tone {}; output guard on; limiter off; output {}; spectrum {}",
         if track.source_format().channels() > 2 {

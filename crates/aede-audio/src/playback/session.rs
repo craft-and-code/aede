@@ -172,6 +172,18 @@ impl PlaybackSession {
         reference: f64,
         filter: Option<crate::dsp::multichannel::Profile>,
     ) -> Result<(), String> {
+        self.begin_reference_track_with_controls(token, gain_db, peak, reference, filter)
+            .map(|_| ())
+    }
+    /// Begin the same occurrence and return its admitted source gain and preventive headroom.
+    pub fn begin_reference_track_with_controls(
+        &mut self,
+        token: usize,
+        gain_db: Option<f32>,
+        peak: Option<f32>,
+        reference: f64,
+        filter: Option<crate::dsp::multichannel::Profile>,
+    ) -> Result<super::PreparedControls, String> {
         let gain = self.profile.reference_gain(gain_db, peak, reference)?;
         self.begin_track_filtered(token, gain, filter)
     }
@@ -185,14 +197,14 @@ impl PlaybackSession {
     }
     /// Begin a distinct source occurrence with explicit normalization ownership.
     pub fn begin_track(&mut self, token: usize, gain: SourceGain) -> Result<(), String> {
-        self.begin_track_filtered(token, gain, None)
+        self.begin_track_filtered(token, gain, None).map(|_| ())
     }
     fn begin_track_filtered(
         &mut self,
         token: usize,
         gain: SourceGain,
         filter: Option<crate::dsp::multichannel::Profile>,
-    ) -> Result<(), String> {
+    ) -> Result<super::PreparedControls, String> {
         if self.finalizing || self.visits.iter().any(|visit| visit.token == token) {
             return Err("Invalid playback occurrence or finished session.".into());
         }
@@ -220,7 +232,7 @@ impl PlaybackSession {
             controls,
             filter,
         });
-        Ok(())
+        Ok(controls)
     }
     /// Submit original channel-order PCM. Local volume is applied once before the final protector.
     pub fn push_source(
