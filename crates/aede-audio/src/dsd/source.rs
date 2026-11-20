@@ -253,14 +253,15 @@ impl RawSource {
             bytes: [0; 6],
             valid_bits,
         };
-        for channel in 0..self.info().channels {
+        let channels = self.info().channels;
+        for (channel, output) in frame.bytes[..channels].iter_mut().enumerate() {
             let index = if self.layout.block == 1 {
-                at * self.info().channels + channel
+                at * channels + channel
             } else {
                 channel * self.layout.block + at
             };
             let byte = self.buffer[index];
-            frame.bytes[channel] = (if self.layout.lsb {
+            *output = (if self.layout.lsb {
                 byte
             } else {
                 byte.reverse_bits()
