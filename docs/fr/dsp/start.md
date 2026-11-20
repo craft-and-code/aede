@@ -2,6 +2,8 @@
 
 DSP signifie **traitement numérique du signal** : des calculs sur le son pendant la lecture. Le DSP actuel change le flux de lecture, jamais le fichier original ni ses tags. Il ne remplace pas le volume d’écoute. La commande locale `aede play` démarre sans effets ; `--playback=dsp` ou des effets explicites non neutres choisissent le traitement partagé. Son mode bit-perfect strict utilise plutôt des échantillons source typés et un chemin exact sans traitement. La route PCM native authentifiée garde son contrat distinct de PCM traité.
 
+Phémios donne accès au DSP partagé pendant l’écoute, avec égaliseur paramétrique et graphique, préampli, protection true peak, convolution et crossfeed casque. Consultez [les mesures de réactivité et les résultats du banc](effects.md#réactivité-mesurée-en-lecture).
+
 ## Trois modes de lecture locale
 
 La [liste des formats compatibles](formats.md) couvre FLAC32/Ogg FLAC, PCM, ALAC/AAC, codecs MPEG/Ogg, APE, WavPack, Musepack, DSD/DST, ISO SACD et Matroska. Elle distingue décodage, DSP et sortie périphérique. Les ajouts récents nécessitent une version de l’application et du moteur qui les inclut.

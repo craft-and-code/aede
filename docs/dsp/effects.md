@@ -20,6 +20,30 @@ Choose DSP before activating these effects. Without-effects, original-bit DoP, A
 
 Convolution and peak preview add bounded processing delay; they do not insert fake source frames. Compatible natural joins preserve processing history and programme EOF drains the impulse response tail. The source position does not advance through that tail.
 
+## Measured response during playback
+
+In Phémios stereo playback, the main reserve stores decoded PCM upstream of the adjustable effects. The player maintains a short queue of processed audio for the device. The source reserve can absorb delivery delays while the equalizer and preamp respond during playback. The player temporarily renders more audio ahead before preparing a costly filter, such as a long impulse response.
+
+| Reserve | Control | BlackHole, before → after | Apogee Duet 3, before → after |
+| --- | --- | --- | --- |
+| 100 ms | Equalizer | 107.0 → 47.6 ms | 110.7 → 49.4 ms |
+| 100 ms | Preamp | 150.4 → 57.6 ms | 158.6 → 61.4 ms |
+| 500 ms | Equalizer | 508.1 → 46.9 ms | 509.3 → 49.4 ms |
+| 500 ms | Preamp | 551.8 → 57.2 ms | 557.0 → 59.7 ms |
+
+The table gives median time from command dispatch to the native player until the first 1% of a 6 dB amplitude change. The bench used a 2 kHz carrier at 96 kHz, with digital capture through BlackHole and analog loopback through the Duet 3. On the Duet, all 16 changes reached 99% in 66 to 73 ms. Interface interaction time is outside the measurement.
+
+## What the bench verifies
+
+See [the REW measurement bench](bench-rew.md) for the three waveforms at the source, DSP output and analog return, and for the repeatable capture method.
+
+- **Control response.** On the Duet at 48 kHz, the largest difference between measured analog and digital responses relative to neutral was 0.005 dB from 20 Hz to 20 kHz across the tested tone, gain, and EQ profiles. This measures how closely the loopback follows the intended correction.
+- **Neutral playback.** Through BlackHole at 96 kHz and unity gain, 9,216,000 values from the 24-bit stereo PCM source were reproduced exactly. Measurements of active profiles compare the intended changes. The [strict bit-perfect mode](output.md#bit-perfect-acceptance-evidence) has a separate output contract.
+- **Track joins and rapid control changes.** At a fixed 96 kHz output rate, both joins in a 48 → 96 → 48 kHz queue matched the reference render through BlackHole. The sets of 242 rapid changes on BlackHole and on the Duet finished without missing frames or detected gaps.
+- **Convolution.** Four BlackHole captures after optimization verify the activation and removal of a 65,536-tap unit impulse at both reserves. This impulse allows a sample-by-sample comparison with the original PCM at the maximum convolution length.
+
+These results come from one Mac and two measurement paths, one virtual and one analog loopback. They apply to builds containing the revised processing path. The [continuity measurements](continuity.md) complement player counters. On the Duet, fifteen captures at a settled 96 kHz showed no phase step, including ten from Phémios with fixed settings. Direct CoreAudio playback reproduced the step after a 48-to-96 kHz switch, including runs with the Apogee utilities closed. This locates the phenomenon in the Duet path while leaving the USB driver and converters unresolved.
+
 ## PCM command ramps are independent
 
 The CLI's `--ramp-ms N` and Phémios's PCM transition setting accept integer 0–100 ms, default 5. Zero disables command ramps. They affect explicit start/resume/pause/stop edges, including without-effects PCM and local CDs in Phémios. They do not add a fade at compatible natural joins, process DoP words or change strict bit-perfect admission. An explicit CLI ramp requires the native output; forced ffplay, DoP and strict bit-perfect refuse that option.

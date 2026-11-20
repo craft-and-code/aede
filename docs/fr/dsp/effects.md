@@ -20,6 +20,30 @@ Choisissez DSP pour activer ces effets. Sans effets, DoP à bits originaux, Audi
 
 Convolution et anticipation des crêtes ajoutent un retard de traitement borné, sans inventer de trames source. Les jonctions naturelles compatibles conservent l’historique des filtres et la fin du programme restitue la queue de l’impulsion. La position source n’avance pas pendant cette queue.
 
+## Réactivité mesurée en lecture
+
+En stéréo dans Phémios, la réserve principale conserve du PCM décodé avant l’application des réglages. Le lecteur prépare une courte file de son traité pour le périphérique. Le tampon de réception garde ainsi sa fonction même quand on ajuste l’égaliseur ou le préampli en cours de lecture. Le lecteur prolonge la réserve de sortie lorsqu’un filtre coûteux doit être préparé, par exemple à l’import d’une longue réponse impulsionnelle.
+
+| Tampon | Réglage | BlackHole, avant → après | Apogee Duet 3, avant → après |
+| --- | --- | --- | --- |
+| 100 ms | Égaliseur | 107,0 → 47,6 ms | 110,7 → 49,4 ms |
+| 100 ms | Préampli | 150,4 → 57,6 ms | 158,6 → 61,4 ms |
+| 500 ms | Égaliseur | 508,1 → 46,9 ms | 509,3 → 49,4 ms |
+| 500 ms | Préampli | 551,8 → 57,2 ms | 557,0 → 59,7 ms |
+
+Le tableau indique le délai médian entre la commande reçue par le lecteur natif et le premier 1 % d’une variation d’amplitude de 6 dB. Les prises utilisent une porteuse de 2 kHz à 96 kHz, le retour numérique BlackHole et la boucle analogique de la Duet 3. Sur la Duet, les 16 changements atteignent 99 % de la variation en 66 à 73 ms. Le temps du geste dans l’interface ne figure pas dans ces valeurs.
+
+## Ce que le banc vérifie
+
+Le [banc de mesure REW](bench-rew.md) montre les formes d’onde à la source, à la sortie du DSP et au retour analogique, ainsi que le protocole utilisé pour comparer les trois.
+
+- **Réponse des réglages.** Sur la Duet à 48 kHz, l’écart maximal entre les réponses analogiques et numériques relatives au profil neutre est de 0,005 dB entre 20 Hz et 20 kHz, pour les profils de tonalité, de gain et d’EQ mesurés. Cette mesure décrit la précision de la correction appliquée.
+- **Lecture neutre.** Sur BlackHole à 96 kHz et au gain unité, 9 216 000 valeurs de la source stéréo PCM 24 bits ont été retrouvées exactement. Les mesures des profils actifs comparent la modification attendue. Le [mode bit-perfect strict](output.md#bit-perfect-acceptance-evidence) obéit à un contrat de sortie distinct.
+- **Enchaînement et variations rapides.** À 96 kHz fixes, les deux raccords d’une file 48 → 96 → 48 kHz correspondent au rendu de référence sur BlackHole. Les séries de 242 réglages rapides sur BlackHole et sur la Duet passent sans trame manquante ni blanc détecté.
+- **Convolution.** Après optimisation, quatre prises BlackHole vérifient l’activation puis le retrait d’une impulsion unité de 65 536 coefficients sur les deux tailles de tampon. Cette impulsion permet de comparer chaque échantillon au PCM d’origine à charge de convolution maximale.
+
+Ces résultats viennent d’un Mac et de deux trajets de mesure, l’un virtuel et l’autre en boucle analogique. Ils s’appliquent aux versions qui intègrent ce traitement. Les mesures de [continuité](continuity.md) complètent les compteurs du lecteur. Sur la Duet, quinze prises à 96 kHz stabilisés passent sans saut de phase, dont dix dans Phémios à DSP fixe. Le phénomène réapparaît en CoreAudio direct après une bascule de 48 à 96 kHz, y compris lorsque les utilitaires Apogee sont quittés. Le banc localise ainsi le phénomène sur le trajet de la Duet et laisse ouverte la part du pilote USB et des convertisseurs.
+
 ## Les rampes PCM sont indépendantes
 
 `--ramp-ms N` dans la CLI et les transitions PCM de Phémios acceptent un entier de 0 à 100 ms, avec 5 ms par défaut. Zéro désactive la rampe des commandes. Elles concernent les débuts/reprises/pauses/arrêts explicites, y compris le PCM sans effets et les CD locaux dans Phémios. Elles n’ajoutent pas de fondu aux jonctions naturelles compatibles, ne traitent pas les mots DoP et ne changent pas l’admission bit-perfect stricte. L’option CLI explicite exige la sortie native ; ffplay forcé, DoP et bit-perfect strict la refusent.

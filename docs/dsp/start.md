@@ -4,6 +4,8 @@ DSP means **digital signal processing**: calculations on the sound during playba
 
 The [compatible format list](formats.md) covers native FLAC32/Ogg FLAC, PCM, ALAC/AAC, MPEG/Ogg codecs, APE, WavPack, Musepack, DSD/DST, SACD ISO and Matroska. It distinguishes file decoding, DSP and device output. Recent source additions require an application/engine version that includes them.
 
+Phémios exposes the shared DSP during listening, including parametric and graphic EQ, preamp, true-peak protection, convolution and headphone crossfeed. See [the measured response and bench results](effects.md#measured-response-during-playback).
+
 ## Three local playback modes
 
 The diagrams show synthetic PCM samples, not a measurement of a device. They describe local `aede play`; network clients retain their separate playback contracts.
