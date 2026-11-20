@@ -41,9 +41,24 @@ fn document(
         .into_iter()
         .filter_map(|reference| {
             let release = catalog.release(reference.resolve(catalog)?)?;
+            let formats: std::collections::BTreeSet<_> = release
+                .track_ids
+                .iter()
+                .filter_map(|&id| catalog.track(id))
+                .filter_map(|track| catalog.file(track.file_id))
+                .map(|file| file.properties.codec.as_str())
+                .filter(|format| !format.is_empty())
+                .collect();
+            let format = (!formats.is_empty()).then(|| {
+                formats
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+                    .to_ascii_uppercase()
+            });
             Some(
                 json!({"reference":reference.to_token(),"title":release.title,"date":release.date,
-            "media":release.media,"catalog_number":release.catalog_number}),
+            "media":release.media,"catalog_number":release.catalog_number,"format":format}),
             )
         })
         .collect();

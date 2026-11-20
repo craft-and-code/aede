@@ -2,7 +2,7 @@ use super::*;
 use aede_core::model::{AudioFile, Recording};
 
 #[test]
-fn aligns_only_unique_shared_recordings_and_retains_original_positions() {
+fn aligns_unique_recordings_then_titles_and_disc_positions_without_losing_bonus_tracks() {
     let recordings = (0..4)
         .map(|id| Recording {
             id,
@@ -36,7 +36,7 @@ fn aligns_only_unique_shared_recordings_and_retains_original_positions() {
             ..Default::default()
         })
         .collect();
-    let catalog = Catalog {
+    let mut catalog = Catalog {
         files,
         tracks,
         recordings,
@@ -66,4 +66,34 @@ fn aligns_only_unique_shared_recordings_and_retains_original_positions() {
     assert_eq!(result["editions"][1]["formats"][0]["sample_rate"], 96000);
     assert_eq!(result["editions"][1]["current"], 0);
     assert!(result["editions"][1]["loudness_lufs"].is_null());
+    // Two editions with different wording at one position and no recording identifiers.
+    for (index, track) in catalog.tracks.iter_mut().enumerate() {
+        track.title = [
+            "Intro",
+            "First Song",
+            "Finale",
+            "Coda",
+            "Intro",
+            "Bonus",
+            "Finale",
+            "Coda",
+        ][index]
+            .into();
+        track.track_no = Some((index % 4 + 1) as u32);
+    }
+    for recording in &mut catalog.recordings {
+        recording.mbid = None;
+    }
+    let comparable =
+        comparison(&catalog, &catalog.releases[0], &catalog.releases[1], true).unwrap();
+    let pairs = comparable["rows"].as_array().unwrap();
+    assert_eq!(pairs.len(), 4);
+    assert_eq!(pairs[1][0]["title"], "First Song");
+    assert_eq!(pairs[1][1]["title"], "Bonus");
+    catalog.releases[0].track_ids.pop();
+    let result = comparison(&catalog, &catalog.releases[0], &catalog.releases[1], true).unwrap();
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows[3][0].is_null());
+    assert_eq!(rows[3][1]["title"], "Coda");
 }

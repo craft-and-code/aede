@@ -365,7 +365,7 @@ Capability `personal_reattachment_forget_all_v1` adds `{action:"preview_forget_a
 
 Conflicting imported choices keep the selector readable: the response returns `preferred:null`, `conflict:true` and the available `items`. Choosing an edition or explicitly clearing the preference repairs that group. Implicit preferred playback remains refused until the conflict is resolved.
 
-With `preferred_album_editions`, `GET /api/me/v1/preferred-edition?ref=release:…` returns the requesting owner's local choices and nullable preferred edition. `PUT` on the same route requires `{"preferred":"release:…"}` or `{"preferred":null}`. Only editions in the same explicit release group are admitted. The existing private playback projection accepts opt-in `preferred=true` for implicit whole-album playback, before applying the selected edition's omissions. Explicit tracks/discs, public projections, collection members, M3Us and exports remain exact. See [the ownership and selection contract](../design/preferred-editions.md).
+With `preferred_album_editions`, `GET /api/me/v1/preferred-edition?ref=release:…` returns the requesting owner's local choices and nullable preferred edition. `PUT` on the same route requires `{"preferred":"release:…"}` or `{"preferred":null}`. The choices follow the canonical group and include unambiguous local CUE variants. Each item can expose its audio format. The existing private playback projection accepts opt-in `preferred=true` for implicit whole-album playback, before applying the selected edition's omissions. Explicit tracks/discs, public projections, collection members, M3Us and exports remain exact. See [the ownership and selection contract](../design/preferred-editions.md).
 
 ### Folder publication choice
 

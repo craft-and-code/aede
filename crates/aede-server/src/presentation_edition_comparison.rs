@@ -76,6 +76,42 @@ fn track_row(track: &Track, index: usize) -> Value {
         "album_position":index + 1,"duration_ms":track.duration_ms})
 }
 
+fn align_remaining<K: Eq + std::hash::Hash>(
+    left: &[&Track],
+    right: &[&Track],
+    aligned: &mut [Option<usize>],
+    used: &mut [bool],
+    key: impl Fn(&Track) -> Option<K>,
+) {
+    let mut candidates = HashMap::new();
+    for (index, track) in right.iter().enumerate().filter(|(i, _)| !used[*i]) {
+        if let Some(key) = key(track) {
+            candidates
+                .entry(key)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+        }
+    }
+    let mut left_counts = HashMap::new();
+    for (index, track) in left.iter().enumerate() {
+        if aligned[index].is_none()
+            && let Some(key) = key(track)
+        {
+            *left_counts.entry(key).or_insert(0usize) += 1;
+        }
+    }
+    for (index, track) in left.iter().enumerate() {
+        if aligned[index].is_none()
+            && let Some(key) = key(track)
+            && left_counts.get(&key) == Some(&1)
+            && let Some(Some(position)) = candidates.get(&key)
+        {
+            aligned[index] = Some(*position);
+            used[*position] = true;
+        }
+    }
+}
+
 fn comparison(
     catalog: &Catalog,
     left: &Release,
@@ -87,19 +123,43 @@ fn comparison(
     let left_counts = recording_counts(catalog, &left_tracks);
     let right_counts = recording_counts(catalog, &right_tracks);
     let mut aligned_right = vec![None; left_tracks.len()];
-    let mut right_only = Vec::new();
+    let mut used = vec![false; right_tracks.len()];
     for (position, track) in right_tracks.iter().enumerate() {
-        match (
+        if let (Some((1, left_position)), Some((1, _))) = (
             left_counts.get(&track.recording_id),
             right_counts.get(&track.recording_id),
         ) {
-            (Some((1, left_position)), Some((1, _))) => {
-                aligned_right[*left_position] = Some(position);
-            }
-            _ => right_only.push(position),
+            aligned_right[*left_position] = Some(position);
+            used[position] = true;
         }
     }
-    let mut right_only = right_only.into_iter().peekable();
+    // Within two admitted editions this is a presentation comparison, not a claim
+    // that equal titles/slots identify the same MusicBrainz recording.
+    align_remaining(
+        &left_tracks,
+        &right_tracks,
+        &mut aligned_right,
+        &mut used,
+        |track| {
+            let title = aede_core::text::normalize(&track.title);
+            (!title.is_empty()).then_some((track.disc_no.unwrap_or(1), title))
+        },
+    );
+    align_remaining(
+        &left_tracks,
+        &right_tracks,
+        &mut aligned_right,
+        &mut used,
+        |track| {
+            track
+                .track_no
+                .filter(|n| *n > 0)
+                .map(|n| (track.disc_no.unwrap_or(1), n))
+        },
+    );
+    let mut right_only = (0..right_tracks.len())
+        .filter(|&position| !used[position])
+        .peekable();
     let mut rows = Vec::with_capacity(left_tracks.len() + right_tracks.len());
     for (index, track) in left_tracks.iter().enumerate() {
         let matched = aligned_right[index].map_or(Value::Null, |position| {

@@ -1,7 +1,7 @@
 //! Album windows and whole-discography publication counts share the same classification.
 use super::*;
 use aede_core::release_types::{ReleaseCategory, categories_for_releases};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize)]
 pub(super) struct DiscographyPage {
@@ -51,6 +51,7 @@ pub(super) fn read(
         })
         .transpose()?;
     let contributions = query.contribution_offset.take().unwrap_or(0);
+    let separate_editions = query.separate_editions.take().unwrap_or(false);
     if query.has_filters() || query.refs.is_some() {
         return Err(invalid());
     }
@@ -68,6 +69,7 @@ pub(super) fn read(
         offset,
         limit,
         contributions,
+        separate_editions,
     };
     if let Some(page) = runtime::sqlite_page(state, |reader| {
         let (id, catalog) = reader
@@ -95,6 +97,7 @@ struct Browse {
     offset: usize,
     limit: usize,
     contributions: usize,
+    separate_editions: bool,
 }
 
 impl Browse {
@@ -122,10 +125,19 @@ impl Browse {
         let mut categories = BTreeMap::new();
         let mut editions = Vec::new();
         let mut appearances = Vec::new();
+        let mut groups = BTreeSet::new();
         for release in releases {
             let category = classified[&release.id];
             let compilation = release.is_compilation || category == ReleaseCategory::Compilation;
             if !compilation && (!principal || release.album_artist_id == Some(artist)) {
+                if !self.separate_editions
+                    && (catalog.cue_edition_group(release).is_some()
+                        || release
+                            .release_group_id
+                            .is_some_and(|group| !groups.insert(group)))
+                {
+                    continue;
+                }
                 *categories.entry(category.as_str()).or_insert(0) += 1;
                 if self.category.is_none_or(|selected| selected == category) {
                     editions.push(release.id);

@@ -145,6 +145,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "catalogue_alphabet_v1",
         "album_disc_playback",
         "artist_discography_categories_v1",
+        "artist_discography_edition_layout_v1",
         "album_track_visibility_query",
         "album_dsp_profiles",
         "native_album_normalization",

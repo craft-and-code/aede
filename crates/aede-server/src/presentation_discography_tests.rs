@@ -25,6 +25,9 @@ async fn indexed_discography_applies_types_before_pagination() {
             tags.insert("albumartist", principal);
             tags.insert("releasetype", kind);
             tags.insert("date", (1960 + i).to_string());
+            if matches!(i, 49 | 50) {
+                tags.insert("musicbrainz_releasegroupid", "part-of-the-same-album");
+            }
             ScannedFile {
                 path: format!("/music/{title}/Track.flac"),
                 size: 100,
@@ -69,8 +72,8 @@ async fn indexed_discography_applies_types_before_pagination() {
         };
         let (status, first, _) = read("limit=50");
         assert_eq!(status, 200, "{first}");
-        assert_eq!(first["total"], 54);
-        assert_eq!(first["categories"], json!({"album":51,"ep":2,"single":1}));
+        assert_eq!(first["total"], 53);
+        assert_eq!(first["categories"], json!({"album":50,"ep":2,"single":1}));
         let first_rows = first["items"].as_array().unwrap();
         assert_eq!(first_rows.len(), 50);
         assert!(
@@ -79,6 +82,11 @@ async fn indexed_discography_applies_types_before_pagination() {
                 .all(|item| item["release_category"] == "album")
         );
         assert_eq!(first["contributions"]["total"], 2);
+        let (status, separate, _) = read("separate_editions=true&limit=1&offset=50");
+        assert_eq!(status, 200, "{separate}");
+        assert_eq!(separate["total"], 54);
+        assert_eq!(separate["categories"]["album"], 51);
+        assert_eq!(separate["items"][0]["title"], "Publication 50");
         let (status, ep, _) = read("release_category=ep&limit=1&offset=1&contribution_offset=1");
         assert_eq!(status, 200, "{ep}");
         assert_eq!(ep["total"], 2);

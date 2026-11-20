@@ -92,6 +92,7 @@ struct CataloguePaging {
     order: Option<String>,
     artist: Option<String>,
     discography: Option<bool>,
+    separate_editions: Option<bool>,
     release_category: Option<String>,
     contribution_offset: Option<usize>,
     label: Option<String>,
@@ -120,6 +121,7 @@ impl CataloguePaging {
             || self.order.is_some()
             || self.artist.is_some()
             || self.discography.is_some()
+            || self.separate_editions.is_some()
             || self.release_category.is_some()
             || self.contribution_offset.is_some()
             || self.label.is_some()
@@ -226,6 +228,7 @@ impl CataloguePaging {
         };
         if self.q.as_ref().is_some_and(|query| query.len() > 512)
             || self.discography.is_some()
+            || self.separate_editions.is_some()
             || self.release_category.is_some()
             || self.contribution_offset.is_some()
             || self.alphabet.unwrap_or(false)
