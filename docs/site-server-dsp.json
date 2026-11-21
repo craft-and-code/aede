@@ -42,6 +42,13 @@
     "source": { "en": "docs/server/remote.md", "fr": "docs/fr/server/remote.md" }
   },
   {
+    "slug": "server/mcp",
+    "section": "server",
+    "title": { "en": "MCP companion", "fr": "Compagnon MCP" },
+    "description": { "en": "Connect an MCP client to the local Aède catalogue and inspect credits or compare editions.", "fr": "Connecter un client MCP au catalogue local d’Aède pour consulter les crédits et comparer les éditions." },
+    "source": { "en": "docs/server/mcp.md", "fr": "docs/fr/server/mcp.md" }
+  },
+  {
     "slug": "server/accounts",
     "section": "server",
     "title": { "en": "Accounts and sessions", "fr": "Comptes et sessions" },
