@@ -557,7 +557,7 @@ async fn detail(
                         sources,
                         &canonical,
                         id,
-                        parental::filters_artists(state),
+                        parental::filters_catalogue(state),
                     )
                 }),
             artist_display_editable: (kind == EntityKind::Artist).then_some(state.admin.is_some()),

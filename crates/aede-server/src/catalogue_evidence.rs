@@ -79,7 +79,7 @@ async fn provenance(
                 .then_with(|| a.source.cmp(&b.source))
         });
         let total = records.len();
-        let hide_details = parental::filters_artists(state);
+        let hide_details = parental::filters_catalogue(state);
         let observations = records
             .into_iter()
             .take(32)

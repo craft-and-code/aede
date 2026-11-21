@@ -69,7 +69,7 @@ fn token(held: &Held, filter: &Filter) -> Result<String, ApiError> {
 }
 fn admission(state: &ApiState, access: &Access) -> Result<(), ApiError> {
     confirm(state, access)?;
-    if parental::filters_artists(state) {
+    if parental::filters_catalogue(state) {
         return Err(error(
             StatusCode::FORBIDDEN,
             "maintenance_filtered_account",

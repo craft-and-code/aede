@@ -1262,7 +1262,7 @@ async fn history(
                 || (scope.policy.podcasts_allowed && scope.policy.blocked_podcasts.is_empty())
         });
     // Opaque video identities cannot be checked against a later artist filter.
-    let include_video = options.video && !crate::parental::filters_artists(&state);
+    let include_video = options.video && !crate::parental::filters_catalogue(&state);
     empty_body(&body(request).await?)?;
     let (offset, limit) = page_bounds(options.offset.as_deref(), options.limit.as_deref())?;
     if !crate::parental::supervised(&state) {

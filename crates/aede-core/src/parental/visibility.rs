@@ -13,22 +13,35 @@ pub fn allows_reference(visible: &Catalog, token: &str) -> bool {
         .and_then(|reference| reference.resolve(visible))
         .is_some()
 }
-/// Derive a catalogue with restricted artists and all their credited audio removed.
-/// The original is never mutated or persisted. Dense identifiers are rebuilt only
-/// inside this view, while every surviving public key, path and MBID stays intact.
-pub fn filtered_catalog(catalog: &Catalog, blocked_artists: &[String]) -> Result<Catalog, String> {
-    let mut maps = Maps::new(catalog)?;
+fn resolved_restrictions(
+    catalog: &Catalog,
+    tokens: &[String],
+    kind: EntityKind,
+) -> Result<BTreeSet<crate::model::Id>, String> {
     let mut blocked = BTreeSet::new();
-    for token in blocked_artists {
-        let reference = EntityRef::parse_token(token).ok_or("invalid blocked artist reference")?;
-        if reference.kind != EntityKind::Artist || reference.key.is_empty() {
-            return Err("invalid blocked artist reference".into());
+    for token in tokens {
+        let reference =
+            EntityRef::parse_token(token).ok_or("invalid blocked catalogue reference")?;
+        if reference.kind != kind || reference.key.is_empty() {
+            return Err("invalid blocked catalogue reference".into());
         }
         if let Some(id) = reference.resolve(catalog) {
             blocked.insert(id);
         }
     }
-    if blocked.is_empty() {
+    Ok(blocked)
+}
+
+/// Derive a compact catalogue with restricted artists and exact editions removed.
+pub fn filtered_catalog(
+    catalog: &Catalog,
+    blocked_artists: &[String],
+    blocked_albums: &[String],
+) -> Result<Catalog, String> {
+    let mut maps = Maps::new(catalog)?;
+    let blocked = resolved_restrictions(catalog, blocked_artists, EntityKind::Artist)?;
+    let albums = resolved_restrictions(catalog, blocked_albums, EntityKind::Release)?;
+    if blocked.is_empty() && albums.is_empty() {
         return Ok(catalog.clone());
     }
     let mut tracks = vec![false; catalog.tracks.len()];
@@ -86,10 +99,11 @@ pub fn filtered_catalog(catalog: &Catalog, blocked_artists: &[String]) -> Result
         }
     }
     for track in &catalog.tracks {
-        tracks[track.id as usize] = recordings
-            .get(track.recording_id as usize)
-            .copied()
-            .unwrap_or(true);
+        tracks[track.id as usize] = track.release_id.is_some_and(|id| albums.contains(&id))
+            || recordings
+                .get(track.recording_id as usize)
+                .copied()
+                .unwrap_or(true);
     }
     for track in catalog
         .tracks

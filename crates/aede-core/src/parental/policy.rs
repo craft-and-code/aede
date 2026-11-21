@@ -43,6 +43,12 @@ pub struct Policy {
     pub timezone: String,
     /// Canonical, unfederated artist references, retained across catalogue scans.
     pub blocked_artists: Vec<String>,
+    /// Canonical release references. Other editions may remain visible.
+    #[serde(default)]
+    pub blocked_albums: Vec<String>,
+    /// Phémios navigation sections hidden for this account.
+    #[serde(default)]
+    pub hidden_menus: Vec<String>,
     /// Whether independent radio listening is permitted.
     pub radio_allowed: bool,
     /// Whether podcasts are available; older policies retain their allowed default.
@@ -61,6 +67,8 @@ impl Default for Policy {
             enabled: false,
             timezone: "UTC".into(),
             blocked_artists: Vec::new(),
+            blocked_albums: Vec::new(),
+            hidden_menus: Vec::new(),
             radio_allowed: true,
             podcasts_allowed: true,
             blocked_podcasts: Vec::new(),
@@ -72,29 +80,83 @@ impl Default for Policy {
 fn allow_podcasts() -> bool {
     true
 }
+const HIDEABLE_MENUS: &[&str] = &[
+    "artists",
+    "albums",
+    "tracks",
+    "countries",
+    "genres",
+    "composers",
+    "compilations",
+    "boxsets",
+    "labels",
+    "moods",
+    "favourites",
+    "rated",
+    "tags",
+    "collections",
+    "history",
+    "playlists",
+    "streaming",
+    "cd",
+    "relations",
+    "encyclopedia",
+    "doctor",
+    "analysis",
+    "statistics",
+    "folders",
+    "players",
+    "support",
+];
+fn validate_blocked(tokens: &[String], kind: EntityKind, error: &str) -> Result<(), String> {
+    for token in tokens {
+        let reference = EntityRef::parse_token(token).ok_or(error)?;
+        if reference.kind != kind
+            || reference.key.is_empty()
+            || token.len() > 16_384
+            || reference.key.starts_with("@phemios/")
+            || token.chars().any(char::is_control)
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
 impl Policy {
+    /// Whether the enabled policy removes any content from the catalogue graph.
+    pub fn filters_catalogue(&self) -> bool {
+        self.enabled && (!self.blocked_artists.is_empty() || !self.blocked_albums.is_empty())
+    }
+
     /// Validate every setting without accepting an unknown zone or excess budget.
     pub fn validate(&self) -> Result<(), String> {
         if self.timezone.len() > 128 || jiff::tz::TimeZone::get(&self.timezone).is_err() {
             return Err("invalid parental time zone".into());
         }
         if self.blocked_artists.len() > 256
+            || self.blocked_albums.len() > 256
+            || self.hidden_menus.len() > HIDEABLE_MENUS.len()
             || self.blocked_podcasts.len() > 128
             || self.week_limit_seconds.is_some_and(|limit| limit > 604_800)
         {
             return Err("parental policy exceeds its bounds".into());
         }
-        for token in &self.blocked_artists {
-            let reference =
-                EntityRef::parse_token(token).ok_or("invalid blocked artist reference")?;
-            if reference.kind != EntityKind::Artist
-                || reference.key.is_empty()
-                || token.len() > 16_384
-                || reference.key.starts_with("@phemios/")
-                || token.chars().any(char::is_control)
-            {
-                return Err("invalid blocked artist reference".into());
-            }
+        validate_blocked(
+            &self.blocked_artists,
+            EntityKind::Artist,
+            "invalid blocked artist reference",
+        )?;
+        validate_blocked(
+            &self.blocked_albums,
+            EntityKind::Release,
+            "invalid blocked album reference",
+        )?;
+        if self
+            .hidden_menus
+            .iter()
+            .any(|menu| !HIDEABLE_MENUS.contains(&menu.as_str()))
+        {
+            return Err("invalid hidden menu".into());
         }
         for feed in &self.blocked_podcasts {
             canonical_feed(feed)?;
@@ -131,6 +193,10 @@ impl Policy {
         }
         self.blocked_artists.sort();
         self.blocked_artists.dedup();
+        self.blocked_albums.sort();
+        self.blocked_albums.dedup();
+        self.hidden_menus.sort();
+        self.hidden_menus.dedup();
         self.blocked_podcasts.sort();
         self.blocked_podcasts.dedup();
         Ok(self)

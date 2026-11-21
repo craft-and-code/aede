@@ -230,3 +230,39 @@ fn podcast_policy_addresses_are_canonical_http_uris_without_credentials() {
         assert!(crate::parental::http::canonical_feed(invalid).is_err());
     }
 }
+
+#[tokio::test]
+async fn blocked_edition_is_private_and_survives_a_legacy_editor_save() {
+    let fixture = Fixture::new();
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let admin = login(address, "operator");
+        let alice = login(address, "alice");
+        let bob = login(address, "bob");
+        let list = "/api/v1/presentation/albums";
+        let page = http(address, "GET", list, Some(&admin), "").1;
+        let reference = page["items"][0]["reference"].as_str().unwrap();
+        let album = format!(
+            "/api/v1/album?ref={}",
+            crate::test_support::encoded(reference)
+        );
+        let mut rules = policy(vec![]);
+        rules["blocked_albums"] = json!([reference]);
+        rules["hidden_menus"] = json!(["streaming"]);
+        save_policy(address, &admin, "alice", rules);
+        assert_eq!(http(address, "GET", list, Some(&alice), "").1["total"], 0);
+        assert_eq!(http(address, "GET", &album, Some(&alice), "").0, 404);
+        assert_eq!(http(address, "GET", &album, Some(&bob), "").0, 200);
+        save_policy(address, &admin, "alice", policy(vec![]));
+        let configured = http(address, "GET", "/api/me/v1/parental", Some(&alice), "").1;
+        assert_eq!(configured["policy"]["blocked_albums"], json!([reference]));
+        assert_eq!(configured["policy"]["hidden_menus"], json!(["streaming"]));
+        let mut open = policy(vec![]);
+        open["blocked_albums"] = json!([]);
+        save_policy(address, &admin, "alice", open);
+        assert_eq!(http(address, "GET", &album, Some(&alice), "").0, 200);
+    })
+    .await
+    .unwrap();
+    server.abort();
+}

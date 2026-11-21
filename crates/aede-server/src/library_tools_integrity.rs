@@ -43,7 +43,7 @@ fn unavailable_integrity() -> ApiError {
 }
 fn snapshot(state: &ApiState, access: &Access) -> Result<(Catalog, Store, Physical), ApiError> {
     confirm(state, access)?;
-    if parental::filters_artists(state) {
+    if parental::filters_catalogue(state) {
         return Err(error(
             StatusCode::FORBIDDEN,
             "integrity_filtered_account",
@@ -127,7 +127,7 @@ async fn start(State(state): State<ApiState>, request: Request) -> Result<Respon
         if let Some(principal) = parts.extensions.get::<auth::Principal>() {
             auth::recheck(state, principal)?;
         }
-        if parental::filters_artists(state) {
+        if parental::filters_catalogue(state) {
             return Err(error(
                 StatusCode::FORBIDDEN,
                 "integrity_filtered_account",

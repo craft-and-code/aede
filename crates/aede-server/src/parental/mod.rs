@@ -109,10 +109,12 @@ pub(super) fn confirm(state: &ApiState) -> Result<(), ApiError> {
 pub(super) fn view_owned(state: &ApiState, catalog: Catalog) -> Result<Catalog, ApiError> {
     confirm(state)?;
     match &state.parental_scope {
-        Some(scope) if scope.policy.enabled && !scope.policy.blocked_artists.is_empty() => {
-            aede_core::parental::filtered_catalog(&catalog, &scope.policy.blocked_artists)
-                .map_err(|_| unavailable())
-        }
+        Some(scope) if scope.policy.filters_catalogue() => aede_core::parental::filtered_catalog(
+            &catalog,
+            &scope.policy.blocked_artists,
+            &scope.policy.blocked_albums,
+        )
+        .map_err(|_| unavailable()),
         _ => Ok(catalog),
     }
 }
@@ -123,11 +125,11 @@ pub(super) fn supervised(state: &ApiState) -> bool {
         .is_some_and(|scope| scope.policy.enabled)
 }
 
-pub(super) fn filters_artists(state: &ApiState) -> bool {
+pub(super) fn filters_catalogue(state: &ApiState) -> bool {
     state
         .parental_scope
         .as_ref()
-        .is_some_and(|scope| scope.policy.enabled && !scope.policy.blocked_artists.is_empty())
+        .is_some_and(|scope| scope.policy.filters_catalogue())
 }
 
 pub(super) fn media_status(

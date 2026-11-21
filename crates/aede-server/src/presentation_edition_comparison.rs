@@ -39,7 +39,7 @@ pub(super) async fn read(
         }
         let left = catalog.release(left).ok_or_else(unavailable)?;
         let right = catalog.release(right).ok_or_else(unavailable)?;
-        let result = comparison(catalog, left, right, !parental::filters_artists(state))?;
+        let result = comparison(catalog, left, right, !parental::filters_catalogue(state))?;
         parental::confirm(state)?;
         Ok(result)
     })

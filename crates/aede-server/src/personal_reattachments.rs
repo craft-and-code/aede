@@ -22,7 +22,7 @@ fn reference(raw: &str) -> Result<EntityRef, ApiError> {
 }
 fn allowed(state: &ApiState) -> Result<(), ApiError> {
     // An unresolved reference cannot be proven outside a blocked artist's graph.
-    if crate::parental::filters_artists(state) {
+    if crate::parental::filters_catalogue(state) {
         return Err(error(
             StatusCode::FORBIDDEN,
             "reattachment_filtered",

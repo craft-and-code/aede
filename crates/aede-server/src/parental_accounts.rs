@@ -13,7 +13,7 @@ pub(super) fn routes() -> Router<ApiState> {
 struct Change {
     expected_owner: String,
     expected_revision: u64,
-    policy: Policy,
+    policy: serde_json::Map<String, serde_json::Value>,
 }
 
 fn target<'a>(accounts: &'a Accounts, name: &str) -> Result<&'a Account, ApiError> {
@@ -51,12 +51,6 @@ async fn update(
     let captured = admin_capture(&state, &request)?;
     let name = path_name(input)?;
     let mut change: Change = personal::json_body(request).await?;
-    change.policy.blocked_podcasts = change
-        .policy
-        .blocked_podcasts
-        .iter()
-        .map(|feed| crate::parental::http::canonical_feed(feed))
-        .collect::<Result<_, _>>()?;
     let for_work = state.clone();
     crate::parental::blocking(&state, move || {
         let _guard = lock_accounts(&for_work)?;
@@ -80,27 +74,38 @@ async fn update(
         {
             return Err(locked());
         }
-        if change.policy.enabled && administrator.is_none() {
-            return Err(error(
-                StatusCode::FORBIDDEN,
-                "parental_administrator_required",
-                "sign in as an administrator to own the supervision lock",
-            ));
-        }
-        if data.policy(&account.id).revision != change.expected_revision {
+        if snapshot.revision != change.expected_revision {
             return Err(error(
                 StatusCode::CONFLICT,
                 "parental_conflict",
                 "the parental policy changed; reload before saving",
             ));
         }
+        // Older editors omit fields they cannot edit.
+        change
+            .policy
+            .entry("blocked_albums")
+            .or_insert_with(|| serde_json::json!(snapshot.policy.blocked_albums));
+        change
+            .policy
+            .entry("hidden_menus")
+            .or_insert_with(|| serde_json::json!(snapshot.policy.hidden_menus));
+        let mut policy: Policy = serde_json::from_value(serde_json::Value::Object(change.policy))
+            .map_err(|_| refused("invalid parental policy"))?;
+        policy.blocked_podcasts = policy
+            .blocked_podcasts
+            .iter()
+            .map(|feed| crate::parental::http::canonical_feed(feed))
+            .collect::<Result<_, _>>()?;
+        if policy.enabled && administrator.is_none() {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "parental_administrator_required",
+                "sign in as an administrator to own the supervision lock",
+            ));
+        }
         let saved = data
-            .set_policy_by(
-                &account.id,
-                administrator,
-                change.policy,
-                change.expected_revision,
-            )
+            .set_policy_by(&account.id, administrator, policy, change.expected_revision)
             .map_err(refused)?;
         check_capture(&for_work, captured.as_ref())?;
         crate::parental::save(&for_work, &data)?;

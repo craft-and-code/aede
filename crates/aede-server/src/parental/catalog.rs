@@ -5,7 +5,8 @@ struct Cached {
     owner: String,
     revision: u64,
     publication: u64,
-    blocked: Vec<String>,
+    blocked_artists: Vec<String>,
+    blocked_albums: Vec<String>,
     catalog: Arc<RwLock<Option<Catalog>>>,
 }
 pub(crate) struct ViewState {
@@ -58,14 +59,19 @@ fn view(
             entry.owner == scope.owner
                 && entry.revision == scope.revision
                 && entry.publication == publication
-                && entry.blocked == scope.policy.blocked_artists
+                && entry.blocked_artists == scope.policy.blocked_artists
+                && entry.blocked_albums == scope.policy.blocked_albums
         })
         .map(|entry| entry.catalog.clone())
     {
         return Ok(cached);
     }
-    let visible = aede_core::parental::filtered_catalog(full, &scope.policy.blocked_artists)
-        .map_err(|_| unavailable())?;
+    let visible = aede_core::parental::filtered_catalog(
+        full,
+        &scope.policy.blocked_artists,
+        &scope.policy.blocked_albums,
+    )
+    .map_err(|_| unavailable())?;
     if publication != state.parental.publication.load(Ordering::Acquire) {
         return Err(unavailable());
     }
@@ -79,7 +85,8 @@ fn view(
         owner: scope.owner.clone(),
         revision: scope.revision,
         publication,
-        blocked: scope.policy.blocked_artists.clone(),
+        blocked_artists: scope.policy.blocked_artists.clone(),
+        blocked_albums: scope.policy.blocked_albums.clone(),
         catalog: visible.clone(),
     });
     Ok(visible)
@@ -94,7 +101,7 @@ pub(crate) fn visible(
     match state
         .parental_scope
         .as_ref()
-        .filter(|scope| scope.policy.enabled && !scope.policy.blocked_artists.is_empty())
+        .filter(|scope| scope.policy.filters_catalogue())
     {
         Some(scope) => view(state, full, scope).map(Some),
         None => Ok(None),

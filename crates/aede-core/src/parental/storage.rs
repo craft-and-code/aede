@@ -218,6 +218,8 @@ impl ParentalStore {
                     .policy
                     .blocked_artists
                     .iter()
+                    .chain(&owner.policy.blocked_albums)
+                    .chain(&owner.policy.hidden_menus)
                     .chain(&owner.policy.blocked_podcasts)
                     .map(String::len)
                     .sum::<usize>(),

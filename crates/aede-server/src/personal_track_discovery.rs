@@ -285,7 +285,7 @@ pub(super) async fn read(
         let (guard, catalog, data) = locked_personal(&state)?;
         let id = crate::catalog::filter_reference(&catalog, &query.reference, EntityKind::Track)?;
         let seed = catalog.track(id).ok_or_else(unavailable)?;
-        let sources = if parental::filters_artists(&state) {
+        let sources = if parental::filters_catalogue(&state) {
             // Free-form claims can name artists absent from the restricted graph.
             Sources::default()
         } else {

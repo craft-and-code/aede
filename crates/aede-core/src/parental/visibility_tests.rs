@@ -60,7 +60,7 @@ fn catalogue() -> Catalog {
 #[test]
 fn blocked_groups_and_shared_recordings_disappear_without_changing_visible_keys() {
     let source = catalogue();
-    let visible = filtered_catalog(&source, &["artist:blue group".into()]).unwrap();
+    let visible = filtered_catalog(&source, &["artist:blue group".into()], &[]).unwrap();
     assert_eq!(visible.tracks.len(), 1);
     assert_eq!(
         visible
@@ -123,7 +123,7 @@ fn nonperforming_recording_and_work_credits_also_block_the_audio() {
         source: "tags".into(),
         source_id: None,
     });
-    let visible = filtered_catalog(&source, &["artist:blue group".into()]).unwrap();
+    let visible = filtered_catalog(&source, &["artist:blue group".into()], &[]).unwrap();
     assert!(visible.tracks.is_empty());
     assert!(visible.artists.is_empty());
     assert!(visible.labels.is_empty());
@@ -132,9 +132,9 @@ fn nonperforming_recording_and_work_credits_also_block_the_audio() {
 #[test]
 fn unknown_blocked_references_are_retained_for_future_scans_without_mutating_graph() {
     let source = catalogue();
-    let visible = filtered_catalog(&source, &["artist:future group".into()]).unwrap();
+    let visible = filtered_catalog(&source, &["artist:future group".into()], &[]).unwrap();
     assert_eq!(visible.tracks.len(), source.tracks.len());
-    assert!(filtered_catalog(&source, &["track:/wrong-kind".into()]).is_err());
+    assert!(filtered_catalog(&source, &["track:/wrong-kind".into()], &[]).is_err());
 }
 #[test]
 fn work_credits_and_path_keyed_measurements_follow_the_same_visibility() {
@@ -170,7 +170,7 @@ fn work_credits_and_path_keyed_measurements_follow_the_same_visibility() {
         source_id: None,
     });
     assert!(
-        filtered_catalog(&source, &["artist:blue group".into()])
+        filtered_catalog(&source, &["artist:blue group".into()], &[])
             .unwrap()
             .tracks
             .is_empty()
@@ -188,7 +188,7 @@ fn work_credits_and_path_keyed_measurements_follow_the_same_visibility() {
             ..Default::default()
         });
     }
-    let visible = filtered_catalog(&source, &["artist:blue group".into()]).unwrap();
+    let visible = filtered_catalog(&source, &["artist:blue group".into()], &[]).unwrap();
     assert_eq!(visible.analyses.len(), 1);
     assert_eq!(visible.file_added_at.len(), 1);
     assert_eq!(visible.file_mtime_subseconds.len(), 1);
@@ -200,5 +200,30 @@ fn work_credits_and_path_keyed_measurements_follow_the_same_visibility() {
 fn malformed_dense_identifiers_are_refused_before_indexing() {
     let mut source = catalogue();
     source.tracks[0].id = u32::MAX;
-    assert!(filtered_catalog(&source, &["artist:blue group".into()]).is_err());
+    assert!(filtered_catalog(&source, &["artist:blue group".into()], &[]).is_err());
+}
+
+#[test]
+fn unresolved_restrictions_still_refuse_malformed_catalogue_identities() {
+    let mut source = catalogue();
+    source.tracks[0].id = u32::MAX;
+    assert!(filtered_catalog(&source, &[], &["release:future edition".into()]).is_err());
+}
+
+#[test]
+fn hidden_edition_removes_its_placements_without_hiding_the_same_recording_in_another_album() {
+    let source = catalogue();
+    let blue = source
+        .releases
+        .iter()
+        .find(|release| release.title == "Blue")
+        .unwrap();
+    let reference = EntityRef::of(&source, EntityKind::Release, blue.id)
+        .unwrap()
+        .to_token();
+    let visible = filtered_catalog(&source, &[], std::slice::from_ref(&reference)).unwrap();
+    assert!(!allows_reference(&visible, &reference));
+    assert!(!allows_reference(&visible, "track:/library/Blue/02.flac"));
+    assert!(allows_reference(&visible, "track:/library/Mix/01.flac"));
+    assert!(allows_reference(&visible, "track:/library/Gold/01.flac"));
 }

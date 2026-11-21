@@ -47,7 +47,7 @@ async fn read(
         auth::confirm_access(state, &identity)?;
         let captured = source(state, &query.reference)?;
         // Raw free-form journals cannot be projected onto a filtered artist graph.
-        if parental::filters_artists(state) {
+        if parental::filters_catalogue(state) {
             return Ok(aede_core::rip_eac::Report {
                 reference: query.reference,
                 logs: vec![],
@@ -73,7 +73,7 @@ async fn verify(State(state): State<ApiState>, request: Request) -> Result<Respo
         if let Some(principal) = parts.extensions.get::<auth::Principal>() {
             auth::recheck(state, principal)?;
         }
-        if parental::filters_artists(state) {
+        if parental::filters_catalogue(state) {
             return Err(error(
                 StatusCode::FORBIDDEN,
                 "eac_filtered_account",
