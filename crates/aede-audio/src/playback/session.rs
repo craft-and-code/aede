@@ -16,9 +16,9 @@ struct Visit {
 /// Output samples, attribution and explicit causal tail; tails are not source/listening time.
 pub struct PlaybackBlock<'a> {
     /// Complete admitted-channel device-clock PCM after final protection.
-    pub samples: &'a [f32],
-    /// The same samples as f32le transport bytes.
-    pub f32le: &'a [u8],
+    pub samples: &'a [f64],
+    /// The same samples as f64le transport bytes.
+    pub f64le: &'a [u8],
     /// Source occurrence spans; a final tail has its own span.
     pub spans: &'a [TrackSpan],
     /// Sample indices of the causal tail in this block, empty outside finalization.
@@ -38,11 +38,11 @@ pub struct PlaybackSession {
     pre_source_active: bool,
     pre_tail: Option<(usize, super::PreparedControls)>,
     pre_last_controls: Option<super::PreparedControls>,
-    scratch: Vec<f32>,
+    scratch: Vec<f64>,
     visits: VecDeque<Visit>,
     finalizing: bool,
     tail_remaining: usize,
-    samples: Vec<f32>,
+    samples: Vec<f64>,
     bytes: Vec<u8>,
     spans: Vec<TrackSpan>,
     tail: Range<usize>,
@@ -53,7 +53,7 @@ impl PlaybackSession {
         input: PcmFormat,
         rate: u32,
         profile: PlaybackProfile,
-        volume: f32,
+        volume: f64,
     ) -> Result<Self, String> {
         Self::with_output_layout(
             input,
@@ -70,7 +70,7 @@ impl PlaybackSession {
         rate: u32,
         layout: crate::dsp::ChannelLayout,
         profile: PlaybackProfile,
-        volume: f32,
+        volume: f64,
     ) -> Result<Self, String> {
         if layout != crate::dsp::ChannelLayout::STEREO
             && (!(3..=8).contains(&layout.channels()) || layout.ffmpeg_name().is_none())
@@ -157,8 +157,8 @@ impl PlaybackSession {
     pub fn begin_reference_track(
         &mut self,
         token: usize,
-        gain_db: Option<f32>,
-        peak: Option<f32>,
+        gain_db: Option<f64>,
+        peak: Option<f64>,
         reference: f64,
     ) -> Result<(), String> {
         self.begin_reference_track_filtered(token, gain_db, peak, reference, None)
@@ -167,8 +167,8 @@ impl PlaybackSession {
     pub fn begin_reference_track_filtered(
         &mut self,
         token: usize,
-        gain_db: Option<f32>,
-        peak: Option<f32>,
+        gain_db: Option<f64>,
+        peak: Option<f64>,
         reference: f64,
         filter: Option<crate::dsp::multichannel::Profile>,
     ) -> Result<(), String> {
@@ -179,8 +179,8 @@ impl PlaybackSession {
     pub fn begin_reference_track_with_controls(
         &mut self,
         token: usize,
-        gain_db: Option<f32>,
-        peak: Option<f32>,
+        gain_db: Option<f64>,
+        peak: Option<f64>,
         reference: f64,
         filter: Option<crate::dsp::multichannel::Profile>,
     ) -> Result<super::PreparedControls, String> {
@@ -237,8 +237,8 @@ impl PlaybackSession {
     /// Submit original channel-order PCM. Local volume is applied once before the final protector.
     pub fn push_source(
         &mut self,
-        samples: &[f32],
-        volume: f32,
+        samples: &[f64],
+        volume: f64,
     ) -> Result<PlaybackBlock<'_>, String> {
         if self.finalizing
             || !volume.is_finite()
@@ -274,7 +274,7 @@ impl PlaybackSession {
         self.drain()?;
         Ok(self.block())
     }
-    fn submit_source(&mut self, samples: &[f32], volume: f32) -> Result<(), String> {
+    fn submit_source(&mut self, samples: &[f64], volume: f64) -> Result<(), String> {
         self.scratch.clear();
         if let Some(mapping) = &self.mapping {
             for source in samples.chunks_exact(usize::from(self.input.channels())) {
@@ -310,7 +310,7 @@ impl PlaybackSession {
         )?;
         Ok(())
     }
-    fn consume_pre(&mut self, volume: f32) -> Result<(), String> {
+    fn consume_pre(&mut self, volume: f64) -> Result<(), String> {
         let pre = self.pre.as_ref().ok_or("Missing source stage.")?;
         let samples = pre.samples.clone();
         let spans = pre.spans.clone();
@@ -358,7 +358,7 @@ impl PlaybackSession {
         Ok(())
     }
     /// Seal only the decoded source; keep converter/FIR/detector state for a natural join.
-    pub fn end_track(&mut self, volume: f32) -> Result<PlaybackBlock<'_>, String> {
+    pub fn end_track(&mut self, volume: f64) -> Result<PlaybackBlock<'_>, String> {
         validate_volume(volume)?;
         self.clear();
         if let Some(pre) = &mut self.pre {
@@ -380,7 +380,7 @@ impl PlaybackSession {
         Ok(self.block())
     }
     /// Drain converter, lookahead and one causal tail; repeated finish returns no additional output.
-    pub fn finish(&mut self, volume: f32) -> Result<PlaybackBlock<'_>, String> {
+    pub fn finish(&mut self, volume: f64) -> Result<PlaybackBlock<'_>, String> {
         validate_volume(volume)?;
         self.clear();
         if self.finalizing {
@@ -447,7 +447,7 @@ impl PlaybackSession {
     fn block(&self) -> PlaybackBlock<'_> {
         PlaybackBlock {
             samples: &self.samples,
-            f32le: &self.bytes,
+            f64le: &self.bytes,
             spans: &self.spans,
             tail_samples: self.tail.clone(),
         }
@@ -522,7 +522,7 @@ impl PlaybackSession {
                 frame[..usize::from(self.output.channels())]
                     .iter()
                     .map(|v| v.abs())
-                    .fold(0., f32::max),
+                    .fold(0., f64::max),
             );
             span.stats.overfull_samples += frame[..usize::from(self.output.channels())]
                 .iter()
@@ -539,7 +539,7 @@ impl PlaybackSession {
         Ok(())
     }
 }
-fn validate_volume(volume: f32) -> Result<(), String> {
+fn validate_volume(volume: f64) -> Result<(), String> {
     if volume.is_finite() && (0. ..=1.).contains(&volume) {
         Ok(())
     } else {
@@ -551,7 +551,7 @@ fn submit(
     post: &mut super::channel_post::ChannelPost,
     channels: usize,
     block: SessionBlock<'_>,
-    volume: f32,
+    volume: f64,
     tail_token: Option<(usize, super::PreparedControls)>,
     tail_remaining: &mut usize,
 ) -> Result<(), String> {

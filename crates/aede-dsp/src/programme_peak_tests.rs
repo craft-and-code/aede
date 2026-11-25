@@ -8,10 +8,10 @@ fn tone(
     milliseconds: f64,
     amplitude: f64,
     phase: f64,
-) -> [f32; 2] {
-    let mut highest = [0_f32; 2];
+) -> [f64; 2] {
+    let mut highest = [0_f64; 2];
     for frame in 0..(f64::from(rate) * milliseconds / 1000.).round() as u32 {
-        let x = (amplitude * (TAU * hz * f64::from(frame) / f64::from(rate) + phase).sin()) as f32;
+        let x = amplitude * (TAU * hz * f64::from(frame) / f64::from(rate) + phase).sin();
         meter.push([x, -x * 0.5]);
         for (held, current) in highest.iter_mut().zip(meter.levels()) {
             *held = held.max(current);
@@ -20,7 +20,7 @@ fn tone(
     highest
 }
 
-fn db(level: f32) -> f32 {
+fn db(level: f64) -> f64 {
     20. * level.log10()
 }
 
@@ -57,7 +57,7 @@ fn alignment_tone_reaches_the_reference_and_loses_24_db_in_2_8_seconds() {
             meter.reset();
             let amplitude = alignment * 10_f64.powf(relative / 20.);
             let peak = tone(&mut meter, rate, 1000., 250., amplitude, 0.)[0];
-            assert!((db(peak) + 18. - relative as f32).abs() < 0.3);
+            assert!((db(peak) + 18. - relative).abs() < 0.3);
         }
         let start = meter.levels()[0];
         for _ in 0..rate * 28 / 10 {
@@ -65,7 +65,7 @@ fn alignment_tone_reaches_the_reference_and_loses_24_db_in_2_8_seconds() {
         }
         assert!((db(meter.levels()[0] / start) + 24.).abs() < 0.05);
         meter.reset();
-        meter.push([f32::NAN, f32::INFINITY]);
+        meter.push([f64::NAN, f64::INFINITY]);
         assert_eq!(meter.levels(), [0., 0.]);
     }
 }

@@ -207,7 +207,7 @@ impl Stage {
         }
     }
 
-    fn gains(self) -> (f32, f32, f32) {
+    fn gains(self) -> (f64, f64, f64) {
         match self {
             Self::Gain => (-6.0, 0.0, 0.0),
             Self::Eq | Self::Pipeline => (-12.0, 6.0, -3.0),
@@ -282,8 +282,8 @@ impl Processor {
     fn process(
         &mut self,
         format: PcmFormat,
-        source_peak: f32,
-        samples: &mut [f32],
+        source_peak: f64,
+        samples: &mut [f64],
     ) -> Result<Work> {
         let channels = usize::from(format.channels());
         let frames = (samples.len() / channels) as u64;
@@ -310,8 +310,7 @@ impl Processor {
                 let levels = black_box(spectrum.push(black_box(samples))?);
                 return Ok(Work {
                     frames: 0,
-                    checksum: levels
-                        .map_or(0.0, |levels| levels.iter().copied().map(f64::from).sum()),
+                    checksum: levels.map_or(0.0, |levels| levels.iter().copied().sum()),
                 });
             }
             Self::Dither(quantizer, output) => {
@@ -367,30 +366,30 @@ impl Processor {
     }
 }
 
-fn probe(samples: &[f32]) -> f64 {
-    samples.first().map_or(0.0, |&value| f64::from(value))
+fn probe(samples: &[f64]) -> f64 {
+    samples.first().map_or(0.0, |&value| value)
         + samples
             .get(samples.len() / 2)
-            .map_or(0.0, |&value| 2.0 * f64::from(value))
-        + samples.last().map_or(0.0, |&value| 3.0 * f64::from(value))
+            .map_or(0.0, |&value| 2.0 * value)
+        + samples.last().map_or(0.0, |&value| 3.0 * value)
 }
 
 fn loudness_checksum(meter: &LoudnessProgramme) -> Result<f64> {
     Ok(black_box(meter.measurement()?).map_or(0.0, |result| {
-        f64::from(result.integrated_lufs) + result.true_peak.map_or(0.0, f64::from)
+        result.integrated_lufs + result.true_peak.map_or(0.0, f64::from)
     }))
 }
 
 fn meter_checksum(meter: &OutputMeter) -> Result<f64> {
     let result = black_box(meter.snapshot()?);
     Ok(result.frames as f64
-        + f64::from(result.output_sample_peak)
+        + result.output_sample_peak
         + result.output_true_peak.map_or(0.0, f64::from)
-        + f64::from(result.pre_guard_sample_peak)
+        + result.pre_guard_sample_peak
         + result.guarded_samples as f64)
 }
 
-fn synthetic(format: PcmFormat, seconds: u32) -> Result<Vec<f32>> {
+fn synthetic(format: PcmFormat, seconds: u32) -> Result<Vec<f64>> {
     let frames = usize::try_from(format.sample_rate())?
         .checked_mul(usize::try_from(seconds)?)
         .ok_or("source frame count overflow")?;
@@ -407,7 +406,7 @@ fn synthetic(format: PcmFormat, seconds: u32) -> Result<Vec<f32>> {
             let signal = 0.08 * (std::f64::consts::TAU * 120.0 * time + phase).sin()
                 + 0.10 * (std::f64::consts::TAU * 997.0 * time + phase).sin()
                 + 0.04 * (std::f64::consts::TAU * high * time + phase).sin();
-            source.push(signal as f32);
+            source.push(signal);
         }
     }
     Ok(source)
@@ -429,7 +428,7 @@ fn profile(
     stage: Stage,
     format: PcmFormat,
     block_frames: usize,
-    source: &[f32],
+    source: &[f64],
     output_rate: u32,
 ) -> Result<(Timings, Work)> {
     // Each stage and trial starts from the same source and fresh processing
@@ -437,7 +436,7 @@ fn profile(
     let mut samples = source.to_vec();
     let source_peak = source
         .iter()
-        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        .fold(0.0_f64, |peak, sample| peak.max(sample.abs()));
     let block_samples = block_frames
         .checked_mul(usize::from(format.channels()))
         .ok_or("block size overflow")?;

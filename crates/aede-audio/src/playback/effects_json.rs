@@ -27,7 +27,6 @@ pub(super) fn config(value: Option<&Value>) -> Result<CrossfeedConfig, String> {
         value[key]
             .as_f64()
             .filter(|v| v.is_finite() && (limits[0]..=limits[1]).contains(v))
-            .map(|v| v as f32)
             .ok_or_else(|| format!("Invalid crossfeed {key}."))
     };
     Ok(CrossfeedConfig {

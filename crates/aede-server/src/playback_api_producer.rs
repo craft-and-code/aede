@@ -35,11 +35,12 @@ struct Output<'a> {
     interactive: bool,
     first_position_ms: u64,
     client_dsp: bool,
+    float64: bool,
     album_client: bool,
     assume_alac_layout: bool,
     dsd_pcm_rate: u32,
-    pcm_peak: Option<f32>,
-    normalization_reference_lufs: Option<f32>,
+    pcm_peak: Option<f64>,
+    normalization_reference_lufs: Option<f64>,
     source_reports: Vec<Option<aede_audio::integrity::SourceReport>>,
 }
 
@@ -77,7 +78,7 @@ impl Output<'_> {
                 pcm_peak: self.pcm_peak,
                 kind: "format",
                 track: source.reference.to_token(),
-                encoding: "f32le",
+                encoding: if self.float64 { "f64le" } else { "f32le" },
                 original: None,
                 sample_rate: format.sample_rate(),
                 channels: format.channels(),
@@ -94,8 +95,19 @@ impl Output<'_> {
 
     fn block(&mut self, block: SessionBlock<'_>, format: PcmFormat) -> Result<(), ProducerStop> {
         let channels = usize::from(format.channels());
+        let sample_bytes = if self.float64 { 8 } else { 4 };
+        let legacy: Vec<u8> = if self.float64 {
+            Vec::new()
+        } else {
+            block
+                .samples
+                .iter()
+                .flat_map(|sample| (*sample as f32).to_le_bytes())
+                .collect()
+        };
+        let encoded = if self.float64 { block.f64le } else { &legacy };
         let frame_bytes = channels
-            .checked_mul(4)
+            .checked_mul(sample_bytes)
             .filter(|width| *width > 0)
             .ok_or(ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
         let max_frames = (MAX_AUDIO_BYTES / frame_bytes).min(format.sample_rate() as usize);
@@ -136,15 +148,14 @@ impl Output<'_> {
             let start = span
                 .samples
                 .start
-                .checked_mul(4)
+                .checked_mul(sample_bytes)
                 .ok_or(ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
             let end = span
                 .samples
                 .end
-                .checked_mul(4)
+                .checked_mul(sample_bytes)
                 .ok_or(ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
-            let bytes = block
-                .f32le
+            let bytes = encoded
                 .get(start..end)
                 .ok_or(ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
             for chunk in bytes.chunks(max_frames * frame_bytes) {
@@ -197,7 +208,7 @@ fn prepare_track(
     settings: &ProducerSettings,
     normalization: &mut ReadyNormalization,
     cancelled: &AtomicBool,
-) -> Result<(PcmTrack, f32), ProducerStop> {
+) -> Result<(PcmTrack, f64), ProducerStop> {
     validate_source(source).map_err(ProducerStop::Failed)?;
     let mut track = PcmTrack::open_catalogue_stereo_cancellable(
         &source.path,
@@ -270,7 +281,7 @@ fn prepare_track(
     Ok((track, gain))
 }
 
-fn output_gain(gain: Option<GainPlan>, tone: ToneControls) -> Result<f32, ProducerStop> {
+fn output_gain(gain: Option<GainPlan>, tone: ToneControls) -> Result<f64, ProducerStop> {
     let normalization = gain_with_headroom_db(
         gain.map_or(0.0, |gain| gain.gain_db),
         gain.and_then(|gain| gain.source_peak),
@@ -336,6 +347,7 @@ pub(super) fn produce(
         interactive: settings.interactive,
         first_position_ms: 0,
         client_dsp: settings.client_dsp,
+        float64: settings.float64,
         album_client: settings.album_client,
         assume_alac_layout: settings.assume_alac_layout,
         dsd_pcm_rate: settings.dsd_pcm_rate,
@@ -441,7 +453,7 @@ pub(super) fn produce(
                     .gain()
                     .map_err(ProducerStop::Failed)?
                     .and_then(|plan| plan.source_peak)
-                    .map(|peak| peak * 10_f32.powf(gain / 20.))
+                    .map(|peak| peak * 10_f64.powf(gain / 20.))
                     .filter(|peak| peak.is_finite())
             } else if settings.client_dsp
                 && source.sacd.is_none()
@@ -455,7 +467,7 @@ pub(super) fn produce(
                     &source.file,
                     settings.normalize == Mode::Album,
                 )
-                .map(|peak| peak * 10_f32.powf(gain / 20.))
+                .map(|peak| peak * 10_f64.powf(gain / 20.))
                 .filter(|p| p.is_finite())
             } else {
                 None
@@ -558,8 +570,8 @@ mod tests;
 pub(super) fn output_gain_at_target(
     gain: Option<GainPlan>,
     tone: ToneControls,
-    target: f32,
-) -> Result<f32, ProducerStop> {
+    target: f64,
+) -> Result<f64, ProducerStop> {
     let gain = gain
         .map(|mut plan| {
             let mut profile = aede_audio::playback::PlaybackProfile::default();
@@ -568,7 +580,7 @@ pub(super) fn output_gain_at_target(
                 .reference_gain(
                     Some(plan.gain_db),
                     plan.source_peak,
-                    f64::from(aede_audio::playback::TARGET_LUFS),
+                    aede_audio::playback::TARGET_LUFS,
                 )
                 .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
             let aede_audio::playback::SourceGain::Unprocessed { gain_db, .. } = source else {

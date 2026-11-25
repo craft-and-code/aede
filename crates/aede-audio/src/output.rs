@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 mod filter_updates;
@@ -15,20 +15,20 @@ mod worker;
 
 /// Independent mute and volume shared across successive preview streams.
 pub struct Gain {
-    volume: AtomicU32,
+    volume: AtomicU64,
     muted: AtomicBool,
 }
 impl Default for Gain {
     fn default() -> Self {
         Self {
-            volume: AtomicU32::new(1_f32.to_bits()),
+            volume: AtomicU64::new(1_f64.to_bits()),
             muted: AtomicBool::new(false),
         }
     }
 }
 impl Gain {
     /// Non-finite choices are ignored; finite volume is clamped to 0–1.
-    pub fn set_volume(&self, volume: f32) {
+    pub fn set_volume(&self, volume: f64) {
         if volume.is_finite() {
             self.volume
                 .store(volume.clamp(0., 1.).to_bits(), Ordering::Relaxed);
@@ -38,11 +38,11 @@ impl Gain {
     pub fn set_muted(&self, muted: bool) {
         self.muted.store(muted, Ordering::Relaxed);
     }
-    pub(super) fn value(&self) -> f32 {
+    pub(super) fn value(&self) -> f64 {
         if self.muted.load(Ordering::Relaxed) {
             0.
         } else {
-            f32::from_bits(self.volume.load(Ordering::Relaxed))
+            f64::from_bits(self.volume.load(Ordering::Relaxed))
         }
     }
 }
@@ -54,7 +54,7 @@ struct Signals {
     consumed: AtomicU64,
     processed: AtomicBool,
     programme_frames: AtomicU64,
-    level: AtomicU32,
+    level: AtomicU64,
     error: Mutex<Option<String>>,
     diagnostics: Mutex<Option<crate::dsp::effects::DspDiagnostics>>,
     source: Mutex<Option<crate::integrity::SourceReport>>,
@@ -73,7 +73,7 @@ impl Default for Signals {
             consumed: AtomicU64::new(0),
             processed: AtomicBool::new(false),
             programme_frames: AtomicU64::new(u64::MAX),
-            level: AtomicU32::new(0),
+            level: AtomicU64::new(0),
             error: Mutex::new(None),
             diagnostics: Mutex::new(None),
             source: Mutex::new(None),
@@ -94,7 +94,7 @@ pub struct Snapshot {
     /// Seconds actually consumed, plus the requested seek offset.
     pub position_secs: f64,
     /// Rough post-volume RMS display level, not an analysis measurement.
-    pub level: f32,
+    pub level: f64,
     /// Natural EOF after all admitted PCM has drained.
     pub finished: bool,
     /// Decode or device error. Never reinterpret it as natural completion.
@@ -200,7 +200,7 @@ impl MinimalPlayer {
         };
         // The existing half-second Phémios budget, expressed in complete frames.
         let (producer, consumer) =
-            crate::queue::pcm_queue::<f32>(channels as usize, render.buffer_frames(rate)?, false)
+            crate::queue::pcm_queue::<f64>(channels as usize, render.buffer_frames(rate)?, false)
                 .map_err(|e| e.to_string())?;
         let observer = producer.observer();
         let consumer = consumer
@@ -378,7 +378,7 @@ impl MinimalPlayer {
                     .min(self.signals.programme_frames.load(Ordering::Acquire))
                     as f64
                     / self.rate as f64,
-            level: f32::from_bits(self.signals.level.load(Ordering::Relaxed)),
+            level: f64::from_bits(self.signals.level.load(Ordering::Relaxed)),
             finished: !failed && self.signals.playback_finished(self.signals.tail.elapsed()),
             error: if failed {
                 self.signals

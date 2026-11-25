@@ -133,10 +133,10 @@ fn malformed_or_repeated_selected_tags_are_errors() {
 #[test]
 fn off_mode_and_absent_tags_need_no_gain() {
     let malformed = file("flac", &[("replaygain_track_gain", "wrong")]);
-    assert_eq!(select(&malformed, Mode::Off, f32::NAN), Ok(None));
+    assert_eq!(select(&malformed, Mode::Off, f64::NAN), Ok(None));
     assert_eq!(select(&file("flac", &[]), Mode::Track, -18.0), Ok(None));
     assert_eq!(
-        select(&file("flac", &[]), Mode::Track, f32::NAN),
+        select(&file("flac", &[]), Mode::Track, f64::NAN),
         Err(Error::InvalidTarget)
     );
 }

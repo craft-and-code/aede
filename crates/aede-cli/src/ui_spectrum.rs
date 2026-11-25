@@ -6,8 +6,8 @@ pub(crate) const MAX_COLUMNS: usize = 4096;
 pub(crate) const DISPLAY_BANDS: usize = 12;
 const ACCENT_SGR: &str = "38;2;216;243;106";
 pub(crate) fn rows(
-    levels: &[f32; SPECTRUM_BANDS],
-    peaks: &[f32; SPECTRUM_BANDS],
+    levels: &[f64; SPECTRUM_BANDS],
+    peaks: &[f64; SPECTRUM_BANDS],
     columns: usize,
     color: bool,
 ) -> [String; HEIGHT] {
@@ -31,13 +31,13 @@ pub(crate) fn rows(
             let level = levels[first_band..next_band]
                 .iter()
                 .copied()
-                .fold(0.0_f32, f32::max);
+                .fold(0.0_f64, f64::max);
             let peak = peaks[first_band..next_band]
                 .iter()
                 .copied()
-                .fold(0.0_f32, f32::max);
-            let full = (level.clamp(0.0, 1.0) * HEIGHT as f32).round() as usize;
-            let marker = (peak.clamp(0.0, 1.0) * HEIGHT as f32) as usize;
+                .fold(0.0_f64, f64::max);
+            let full = (level.clamp(0.0, 1.0) * HEIGHT as f64).round() as usize;
+            let marker = (peak.clamp(0.0, 1.0) * HEIGHT as f64) as usize;
             let (symbol, code) = if from_bottom < full {
                 ('▆', ACCENT_SGR)
             } else if peak > 0.0 && from_bottom == marker.min(HEIGHT - 1) {

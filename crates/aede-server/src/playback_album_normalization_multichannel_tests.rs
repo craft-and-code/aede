@@ -124,7 +124,7 @@ fn receive(
     (format.unwrap(), samples)
 }
 
-fn gain_db(actual: &[f32], original: &[f32]) -> f32 {
+fn gain_db(actual: &[f32], original: &[f32]) -> f64 {
     assert_eq!(actual.len(), original.len());
     let energy = |samples: &[f32]| {
         samples
@@ -132,7 +132,7 @@ fn gain_db(actual: &[f32], original: &[f32]) -> f32 {
             .map(|&sample| f64::from(sample).powi(2))
             .sum::<f64>()
     };
-    (10. * (energy(actual) / energy(original)).log10()) as f32
+    10. * (energy(actual) / energy(original)).log10()
 }
 
 async fn install_proof(
@@ -227,7 +227,7 @@ fn mixed_album_uses_listening_loudness_and_separate_complete_native_peak_evidenc
             let (format, pcm) = receive(address, &token, request(reference, true));
             assert_eq!(format["album_normalization"]["peak_scope"], "original_programme");
             assert_eq!(format["album_normalization"]["peak_measured"], true);
-            assert!((format["album_normalization"]["applied_gain_db"].as_f64().unwrap() - f64::from(expected_gain)).abs() < 0.001);
+            assert!((format["album_normalization"]["applied_gain_db"].as_f64().unwrap() - expected_gain).abs() < 0.001);
             assert!((format["pcm_peak"].as_f64().unwrap() - 1.).abs() < 0.001, "native format must use the raw 0.8 programme peak after its bounded gain");
             assert!((gain_db(&pcm, &originals[index]) - expected_gain).abs() < 0.001, "both layouts retain the same native album gain");
         }

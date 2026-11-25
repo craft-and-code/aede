@@ -7,7 +7,7 @@ fn unchanged_pipeline_preserves_existing_protection_and_sample_results() {
             ..Default::default()
         };
         let input: Vec<_> = (0..3000)
-            .map(|i| [(i as f32 * 0.17).sin() * 0.9, (i as f32 * 0.23).cos() * 0.7])
+            .map(|i| [(i as f64 * 0.17).sin() * 0.9, (i as f64 * 0.23).cos() * 0.7])
             .collect();
         let mut live = LivePipeline::new(48000, &profile).unwrap();
         let mut original = Pipeline::new(48000, &profile).unwrap();
@@ -27,7 +27,7 @@ fn unchanged_pipeline_preserves_existing_protection_and_sample_results() {
 fn impulse_transition_aligns_original_frames_across_different_filter_quanta() {
     let mut live = LivePipeline::new(48000, &Profile::default()).unwrap();
     let input: Vec<_> = (0..2200)
-        .map(|i| [(i as f32 * 0.13).sin() * 0.1, (i as f32 * 0.07).cos() * 0.2])
+        .map(|i| [(i as f64 * 0.13).sin() * 0.1, (i as f64 * 0.07).cos() * 0.2])
         .collect();
     let mut actual = live.push(&input[..700]).unwrap().to_vec();
     let next = Profile {
@@ -55,7 +55,7 @@ fn impulse_transition_aligns_original_frames_across_different_filter_quanta() {
             .copied()
             .unwrap_or([0.; 2]);
         for ch in 0..2 {
-            let expected = (f64::from(old[ch]) * (1. - t) + f64::from(new[ch]) * t) as f32;
+            let expected = old[ch] * (1. - t) + new[ch] * t;
             assert!(
                 (frame[ch] - expected).abs() < 2e-6,
                 "frame {n} channel {ch}"
@@ -105,9 +105,9 @@ fn editing_a_bell_changes_the_selected_frequency_without_lowering_quiet_off_band
     let oscillator =
         |frame: usize, hz: f64| (std::f64::consts::TAU * hz * frame as f64 / f64::from(RATE)).sin();
     let input = (0..13_230)
-        .map(|frame| [(0.04 * (oscillator(frame, 1000.) + oscillator(frame, 8000.))) as f32; 2])
+        .map(|frame| [(0.04 * (oscillator(frame, 1000.) + oscillator(frame, 8000.))); 2])
         .collect::<Vec<_>>();
-    let magnitude = |frames: &[[f32; 2]], hz: f64| {
+    let magnitude = |frames: &[[f64; 2]], hz: f64| {
         let end = frames.len();
         let begin = end - 4410;
         let (real, imaginary) =
@@ -116,7 +116,7 @@ fn editing_a_bell_changes_the_selected_frequency_without_lowering_quiet_off_band
                 .enumerate()
                 .fold((0., 0.), |(real, imaginary), (i, frame)| {
                     let phase = std::f64::consts::TAU * hz * (begin + i) as f64 / f64::from(RATE);
-                    let sample = f64::from(frame[0]);
+                    let sample = frame[0];
                     (
                         real + sample * phase.cos(),
                         imaginary + sample * phase.sin(),
@@ -176,7 +176,7 @@ fn live_eq_boosts_are_limited_only_when_the_rendered_signal_needs_it() {
     const RATE: u32 = 48_000;
     let input: Vec<_> = (0..4800)
         .map(|i| {
-            let sample = 0.8 * (std::f64::consts::TAU * f64::from(i) / 48.).sin() as f32;
+            let sample = 0.8 * (std::f64::consts::TAU * f64::from(i) / 48.).sin();
             [sample, -sample]
         })
         .collect();
@@ -200,9 +200,9 @@ fn live_eq_boosts_are_limited_only_when_the_rendered_signal_needs_it() {
         }
         follows.extend_from_slice(live.finish().unwrap());
         assert_eq!(passage + follows.len(), input.len());
-        let peak = follows.iter().flatten().map(|v| v.abs()).fold(0., f32::max);
+        let peak = follows.iter().flatten().map(|v| v.abs()).fold(0., f64::max);
         if let Some(ceiling) = ceiling_db {
-            assert!(peak <= 10_f32.powf(ceiling / 20.));
+            assert!(peak <= 10_f64.powf(ceiling / 20.));
             assert!(live.stats().unwrap().maximum_reduction_db > 6.);
             assert_eq!(live.guarded_samples(), 0);
         } else {
@@ -236,8 +236,8 @@ fn stronger_filters_keep_one_final_protector_and_report_extra_headroom() {
         .iter()
         .flatten()
         .map(|s| s.abs())
-        .fold(0_f32, f32::max);
-    assert!(peak <= 10_f32.powf(-1. / 20.));
+        .fold(0_f64, f64::max);
+    assert!(peak <= 10_f64.powf(-1. / 20.));
     assert_eq!(live.guarded_samples(), 0);
     assert_eq!(live.diagnostics().output_frames, 4100);
 }

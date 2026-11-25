@@ -45,7 +45,7 @@ fn loudness_identity_refuses_paths_that_cannot_be_persisted_without_collisions()
     assert!(error.to_string().contains("UTF-8"));
 }
 
-fn wave(path: &Path, rate: u32, amplitude: f32) {
+fn wave(path: &Path, rate: u32, amplitude: f64) {
     let frames = rate;
     let bytes = frames * 2;
     let mut wav = Vec::new();
@@ -62,9 +62,9 @@ fn wave(path: &Path, rate: u32, amplitude: f32) {
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&bytes.to_le_bytes());
     for index in 0..frames {
-        let sample = ((std::f32::consts::TAU * 1000.0 * index as f32 / rate as f32).sin()
+        let sample = ((std::f64::consts::TAU * 1000.0 * index as f64 / rate as f64).sin()
             * amplitude
-            * i16::MAX as f32) as i16;
+            * i16::MAX as f64) as i16;
         wav.extend_from_slice(&sample.to_le_bytes());
     }
     std::fs::write(path, wav).unwrap();
@@ -362,7 +362,7 @@ fn imported_true_peak_cannot_justify_gain_above_a_known_sample_peak() {
         let original = analysis.clone();
         let found = from_flaccompagnon(std::slice::from_ref(&analysis), &file).unwrap();
         let gain = aede_dsp::gain_with_headroom_db(18.0, found.true_peak).unwrap();
-        assert!((f64::from(gain) + expected_db).abs() < 0.0001);
+        assert!((gain + expected_db).abs() < 0.0001);
         assert_eq!(
             analysis, original,
             "source measurements retain their provenance"

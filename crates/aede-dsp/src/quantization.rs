@@ -25,7 +25,7 @@ pub struct OutputQuantizer {
 }
 macro_rules! integer {
     ($method:ident,$ty:ty,$bits:literal,$bias:expr) => {
-        pub fn $method(&mut self, sample: f32) -> $ty {
+        pub fn $method(&mut self, sample: f64) -> $ty {
             if !sample.is_finite() {
                 self.stats.non_finite_samples = self.stats.non_finite_samples.saturating_add(1);
                 return $bias as $ty;
@@ -56,7 +56,7 @@ impl OutputQuantizer {
     }
     /// Floating sinks preserve finite PCM, including full scale and signed zero.
     /// Invalid PCM is silenced and counted instead of reaching an unchecked device conversion.
-    pub fn floating(&mut self, sample: f32) -> f32 {
+    pub fn floating(&mut self, sample: f64) -> f64 {
         if sample.is_finite() {
             sample
         } else {
@@ -75,11 +75,11 @@ impl OutputQuantizer {
     integer!(u32, u32, 32, 1_i128 << 31);
     integer!(u64, u64, 64, 1_i128 << 63);
 }
-fn exact_signed(sample: f32, bits: u32) -> Option<i128> {
-    // Scaling by a power of two in f64 retains every f32 bit, even near integer endpoints.
+fn exact_signed(sample: f64, bits: u32) -> Option<i128> {
+    // Scaling by a power of two in f64 retains every f64 bit, even near integer endpoints.
     // +1 is outside signed PCM; a saturating converter must handle that endpoint.
     let half = 1_i128 << (bits - 1);
-    let scaled = f64::from(sample) * half as f64;
+    let scaled = sample * half as f64;
     ((-1. ..1.).contains(&sample) && scaled.fract() == 0.).then_some(scaled as i128)
 }
 #[cfg(test)]

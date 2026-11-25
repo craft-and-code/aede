@@ -45,7 +45,7 @@ fn eight_channel_output_keeps_speakers_and_drains_once() {
         .unwrap();
     let mut input = vec![0.; 8 * 100];
     for (ch, sample) in input.iter_mut().take(8).enumerate() {
-        *sample = (ch + 1) as f32 / 100.;
+        *sample = (ch + 1) as f64 / 100.;
     }
     let mut output = session.push_source(&input, 1.).unwrap().samples.to_vec();
     output.extend(session.end_track(1.).unwrap().samples);
@@ -85,7 +85,7 @@ fn eight_channel_resampling_preserves_split_visits_and_final_source_gain() {
         let source: Vec<_> = (0..257 * 8)
             .map(|i| {
                 if i / 8 == 256 {
-                    (i % 8 + 1) as f32 / 100.
+                    (i % 8 + 1) as f64 / 100.
                 } else {
                     0.
                 }
@@ -147,7 +147,7 @@ fn eight_channel_resampling_preserves_split_visits_and_final_source_gain() {
 }
 #[test]
 fn one_session_preserves_natural_join_samples_and_separates_tail_from_source_time() {
-    let source: Vec<f32> = (0..2002).map(|n| 0.1 * (n as f32 * 0.13).sin()).collect();
+    let source: Vec<f64> = (0..2002).map(|n| 0.1 * (n as f64 * 0.13).sin()).collect();
     let render = |cuts: &[usize]| {
         let profile = PlaybackProfile {
             effects: Profile {
@@ -228,7 +228,7 @@ fn local_and_already_normalized_remote_sources_render_identically() {
             SourceGain::AlreadyApplied { peak: Some(0.125) }
         } else {
             SourceGain::Unprocessed {
-                gain_db: 20. * 0.5_f32.log10(),
+                gain_db: 20. * 0.5_f64.log10(),
                 peak: Some(0.25),
             }
         };
@@ -239,7 +239,12 @@ fn local_and_already_normalized_remote_sources_render_identically() {
         out.extend(s.finish(0.5).unwrap().samples);
         out
     };
-    assert_eq!(render(false), render(true));
+    let local = render(false);
+    let remote = render(true);
+    assert_eq!(local.len(), remote.len());
+    for (local, remote) in local.iter().zip(remote) {
+        assert!((local - remote).abs() < 1e-15);
+    }
 }
 #[test]
 fn empty_and_short_source_visits_complete_once_without_inventing_audio() {
@@ -282,7 +287,7 @@ fn boosted_tone_and_preamp_reach_the_selected_output_limiter() {
     let input = (0..4800)
         .flat_map(|i| {
             let phase = std::f64::consts::TAU * f64::from(i) / 1200.;
-            let sample = 0.75 * phase.sin() as f32;
+            let sample = 0.75 * phase.sin();
             [sample, sample]
         })
         .collect::<Vec<_>>();
@@ -296,7 +301,7 @@ fn boosted_tone_and_preamp_reach_the_selected_output_limiter() {
         "tone gain was cancelled before protection"
     );
     assert!(d.limiter.unwrap().maximum_reduction_db > 4.);
-    assert!(d.output_peak[0] <= 10_f32.powf(-1. / 20.));
+    assert!(d.output_peak[0] <= 10_f64.powf(-1. / 20.));
     assert_eq!(d.guarded_samples, 0);
 }
 
@@ -319,7 +324,7 @@ fn diagnostics_report_applied_local_source_gain_and_post_volume_input() {
     let d = session.diagnostics();
     assert_eq!(d.source_gain_db, Some(-6.));
     assert!(d.measured_peak);
-    assert!((d.input_peak[0] - 0.25 * 0.5 * 10_f32.powf(-6. / 20.)).abs() < 1e-7);
+    assert!((d.input_peak[0] - 0.25 * 0.5 * 10_f64.powf(-6. / 20.)).abs() < 1e-7);
 }
 
 #[test]

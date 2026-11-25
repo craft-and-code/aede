@@ -53,7 +53,10 @@ pub fn decode_catalogue(
         .map_err(|error| error.to_string())?
     {
         envelope
-            .push_interleaved(block.samples, usize::from(format.channels()))
+            .push_interleaved(
+                &block.samples.iter().map(|v| *v as f32).collect::<Vec<_>>(),
+                usize::from(format.channels()),
+            )
             .map_err(|error| error.to_string())?;
         if start.elapsed() > budget || envelope.frames() > u64::from(format.sample_rate()) * 86400 {
             return Err("waveform decode budget exceeded".into());

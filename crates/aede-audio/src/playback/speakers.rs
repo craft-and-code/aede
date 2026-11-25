@@ -1,25 +1,25 @@
 //! Speaker association before mixing: one canonical bus, explicit stereo fallback.
 use crate::dsp::{ChannelLayout, StereoDownmixer};
-/// Decode bounded f32le source frames to an eight-slot bus, preserving their original order.
+/// Decode bounded f64le source frames to an eight-slot bus, preserving their original order.
 pub fn decode_bus_frames(
     bytes: &[u8],
     channels: usize,
     unclipped: bool,
-) -> Result<Vec<[f32; 8]>, String> {
+) -> Result<Vec<[f64; 8]>, String> {
     if !(1..=8).contains(&channels)
         || bytes.is_empty()
         || bytes.len() > 32768
-        || !bytes.len().is_multiple_of(4 * channels)
+        || !bytes.len().is_multiple_of(8 * channels)
     {
         return Err("Invalid PCM frame.".into());
     }
     let limit = if unclipped { 1e6 } else { 1.000001 };
     bytes
-        .chunks_exact(4 * channels)
+        .chunks_exact(8 * channels)
         .map(|bytes| {
             let mut frame = [0.; 8];
-            for (sample, bytes) in frame.iter_mut().zip(bytes.as_chunks::<4>().0) {
-                let value = f32::from_le_bytes(*bytes);
+            for (sample, bytes) in frame.iter_mut().zip(bytes.as_chunks::<8>().0) {
+                let value = f64::from_le_bytes(*bytes);
                 if !value.is_finite() || value.abs() > limit {
                     return Err("Invalid PCM sample.".into());
                 }
@@ -74,7 +74,7 @@ impl SpeakerMapper {
         })
     }
     /// Input uses original mask order in its first slots; output's unused slots are zero.
-    pub fn frame(&self, frame: [f32; 8]) -> Result<[f32; 8], String> {
+    pub fn frame(&self, frame: [f64; 8]) -> Result<[f64; 8], String> {
         if frame.iter().any(|v| !v.is_finite() || v.abs() > 1e12)
             || frame[self.source..].iter().any(|v| *v != 0.)
         {

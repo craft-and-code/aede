@@ -5,8 +5,8 @@ use std::sync::Arc;
 /// Machine-local optional PCM effects, disabled by default.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
-    pub ceiling_db: Option<f32>,
-    pub crossfeed: f32,
+    pub ceiling_db: Option<f64>,
+    pub crossfeed: f64,
     pub crossfeed_config: CrossfeedConfig,
     pub impulse: Option<Arc<Impulse>>,
     pub equalizer: EqualizerProfile,
@@ -15,7 +15,7 @@ pub struct Profile {
 }
 impl Profile {
     /// Include the final protector’s explicit verification reserve in the fixed gain.
-    pub fn preventive_ceiling_db(&self) -> f32 {
+    pub fn preventive_ceiling_db(&self) -> f64 {
         self.ceiling_db.map_or(0., |db| db - super::RESERVE_DB)
     }
     pub fn active(&self) -> bool {
@@ -25,25 +25,25 @@ impl Profile {
             || self.equalizer.active()
     }
     /// Stereo-linked fixed pink-response estimate, bounded to +/-12 dB; not programme loudness.
-    pub fn equalizer_compensation_db(&self, rate: u32) -> Result<f32, Error> {
+    pub fn equalizer_compensation_db(&self, rate: u32) -> Result<f64, Error> {
         super::eq_level::gain_db(&self.equalizer, rate, self.equalizer_compensation)
     }
     pub fn filter_bound(&self, rate: u32) -> Result<f64, Error> {
         let equalizer = self.equalizer_peak_bound(rate)?;
         Ok((self.resource_bound(rate)?
             * equalizer
-            * 10_f64.powf(f64::from(self.equalizer_compensation_db(rate)?) / 20.))
+            * 10_f64.powf(self.equalizer_compensation_db(rate)? / 20.))
         .max(1.))
     }
     /// Fixed reserve for a playback stage with a final limiter or sample guard.
     ///
     /// Use conservative FIR/crossfeed bounds. Ordinary EQ uses the available signal
     /// headroom; the final protector sees actual filtered peaks. Stacked extreme
-    /// filters still reserve numeric range before the biquad output reaches f32 PCM.
+    /// filters still reserve numeric range before the biquad output reaches f64 PCM.
     pub fn playback_filter_bound(&self, rate: u32) -> Result<f64, Error> {
         const MAX_UNSCALED_EQ_GAIN: f64 = 1e6;
         let equalizer = self.equalizer_peak_bound(rate)?;
-        let compensation = 10_f64.powf(f64::from(self.equalizer_compensation_db(rate)?) / 20.);
+        let compensation = 10_f64.powf(self.equalizer_compensation_db(rate)? / 20.);
         // Also bound the intermediate EQ output before level compensation is applied.
         let numeric_reserve = (equalizer * compensation.max(1.) / MAX_UNSCALED_EQ_GAIN).max(1.);
         Ok(self.resource_bound(rate)?.max(1.) * numeric_reserve)
@@ -67,12 +67,12 @@ impl Profile {
 pub struct Pipeline {
     convolver: Option<Convolver>,
     equalizer: ParametricEqualizer,
-    eq_gain: f32,
+    eq_gain: f64,
     crossfeed_tail: usize,
-    equalized: Vec<[f32; 2]>,
+    equalized: Vec<[f64; 2]>,
     crossfeed: Crossfeed,
     limiter: Option<Limiter>,
-    output: Vec<[f32; 2]>,
+    output: Vec<[f64; 2]>,
     finished: bool,
     raw_filters: bool,
     tail: usize,
@@ -94,7 +94,7 @@ impl Pipeline {
         Ok(Self {
             equalizer: ParametricEqualizer::new(rate, 2, &profile.equalizer)
                 .map_err(|_| Error::InvalidProfile)?,
-            eq_gain: 10_f32.powf(profile.equalizer_compensation_db(rate)? / 20.),
+            eq_gain: 10_f64.powf(profile.equalizer_compensation_db(rate)? / 20.),
             crossfeed_tail,
             equalized: Vec::new(),
             convolver: impulse.map(Convolver::new),
@@ -156,15 +156,15 @@ impl Pipeline {
     pub fn stats(&self) -> Option<LimiterStats> {
         self.limiter.as_ref().map(|l| l.stats())
     }
-    pub fn push(&mut self, samples: &[[f32; 2]]) -> Result<&[[f32; 2]], Error> {
+    pub fn push(&mut self, samples: &[[f64; 2]]) -> Result<&[[f64; 2]], Error> {
         self.push_skipping(samples, 0).map(|(_, frames)| frames)
     }
     /// Warm a replacement branch. A stateful stage after the FIR needs its historical output.
     pub(super) fn push_skipping(
         &mut self,
-        samples: &[[f32; 2]],
+        samples: &[[f64; 2]],
         discard: u64,
-    ) -> Result<(usize, &[[f32; 2]]), Error> {
+    ) -> Result<(usize, &[[f64; 2]]), Error> {
         if self.finished {
             return Err(Error::Finished);
         }
@@ -197,7 +197,7 @@ impl Pipeline {
         self.output_meter.push(&self.output);
         Ok((skipped, &self.output))
     }
-    pub fn finish(&mut self) -> Result<&[[f32; 2]], Error> {
+    pub fn finish(&mut self) -> Result<&[[f64; 2]], Error> {
         self.output.clear();
         if self.finished {
             return Ok(&self.output);

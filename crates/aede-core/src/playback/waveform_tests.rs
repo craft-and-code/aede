@@ -19,8 +19,8 @@ fn source_at(path: &Path, rate: u32, frames: u32) -> Vec<u8> {
     wave.extend(b"data");
     wave.extend(bytes.to_le_bytes());
     for _ in 0..frames {
-        wave.extend(1.25f32.to_le_bytes());
-        wave.extend((-0.25f32).to_le_bytes());
+        wave.extend(1.25f64.to_le_bytes());
+        wave.extend((-0.25f64).to_le_bytes());
     }
     std::fs::write(path, &wave).unwrap();
     wave

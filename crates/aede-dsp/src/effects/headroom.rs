@@ -4,16 +4,16 @@ use super::Error;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Headroom {
     /// Additional fixed attenuation, never positive.
-    pub gain_db: f32,
+    pub gain_db: f64,
     /// Whether an attributed measured source peak was available.
     pub measured: bool,
 }
 /// Include intentional preamp and a conservative filter bound before applying DSP.
 /// Unknown peaks use full scale; final protection remains necessary for new peaks.
 pub fn preventive_headroom(
-    peak: Option<f32>,
-    ceiling_db: f32,
-    preamp_db: f32,
+    peak: Option<f64>,
+    ceiling_db: f64,
+    preamp_db: f64,
     filter_bound: f64,
 ) -> Result<Headroom, Error> {
     if !ceiling_db.is_finite()
@@ -26,14 +26,14 @@ pub fn preventive_headroom(
     {
         return Err(Error::InvalidProfile);
     }
-    let magnitude = f64::from(peak.unwrap_or(1.)) * filter_bound;
+    let magnitude = peak.unwrap_or(1.) * filter_bound;
     let excess = if magnitude == 0. {
         0.
     } else {
-        (f64::from(ceiling_db) - 20. * magnitude.log10() - f64::from(preamp_db)).min(0.)
+        (ceiling_db - 20. * magnitude.log10() - preamp_db).min(0.)
     };
     Ok(Headroom {
-        gain_db: excess as f32,
+        gain_db: excess,
         measured: peak.is_some(),
     })
 }

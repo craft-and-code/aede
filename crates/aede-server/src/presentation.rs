@@ -251,9 +251,10 @@ impl CataloguePaging {
             by_name: match self.sort.as_deref() {
                 None | Some("catalog") => false,
                 Some("name") => true,
-                Some("picker") if album && self.view.is_none() => false,
+                Some("picker" | "added") if album && self.view.is_none() => false,
                 _ => return Err(bad()),
             },
+            by_added: self.sort.as_deref() == Some("added"),
             picker_order: self.sort.as_deref() == Some("picker"),
             chronological: self.label.is_some() && self.sort.is_none(),
             descending: match self.order.as_deref() {

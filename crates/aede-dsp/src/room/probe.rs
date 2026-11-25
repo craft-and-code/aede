@@ -3,7 +3,7 @@ use super::{Error, Measurement, Point};
 use rustfft::{FftPlanner, num_complex::Complex};
 /// A quiet, periodic, bin-aligned signal; the audio host supplies startup/shutdown ramps.
 pub struct Probe {
-    pub samples: Vec<f32>,
+    pub samples: Vec<f64>,
     bins: Vec<usize>,
     rate: u32,
 }
@@ -20,18 +20,17 @@ impl Probe {
                 bins.push(bin);
             }
         }
-        let mut samples = vec![0_f32; SIZE];
+        let mut samples = vec![0_f64; SIZE];
         for (i, &bin) in bins.iter().enumerate() {
             // Quadratic phases spread peaks deterministically; peak normalization is authoritative.
             let phase = std::f64::consts::PI * (i * i) as f64 / bins.len() as f64;
             for (n, v) in samples.iter_mut().enumerate() {
-                *v += (std::f64::consts::TAU * bin as f64 * n as f64 / SIZE as f64 + phase).sin()
-                    as f32;
+                *v += (std::f64::consts::TAU * bin as f64 * n as f64 / SIZE as f64 + phase).sin();
             }
         }
-        let peak = samples.iter().fold(0_f32, |a, v| a.max(v.abs()));
+        let peak = samples.iter().fold(0_f64, |a, v| a.max(v.abs()));
         for v in &mut samples {
-            *v *= 10_f32.powf(-30. / 20.) / peak;
+            *v *= 10_f64.powf(-30. / 20.) / peak;
         }
         Self {
             samples,
@@ -49,7 +48,7 @@ impl Probe {
     /// Average complete Hann windows after device startup. Silence/clip/insufficient SNR refuse.
     pub fn analyze(
         &self,
-        samples: &[f32],
+        samples: &[f64],
         calibration: Option<&Measurement>,
     ) -> Result<Measurement, Error> {
         if samples.len() < SIZE * 2
@@ -60,14 +59,13 @@ impl Probe {
         }
         let mut planner = FftPlanner::new();
         let fft = planner.plan_fft_forward(SIZE);
-        let power = |source: &[f32]| {
+        let power = |source: &[f64]| {
             let mut values: Vec<_> = source
                 .iter()
                 .enumerate()
                 .map(|(i, &v)| {
                     Complex::new(
-                        f64::from(v)
-                            * (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / SIZE as f64).cos()),
+                        v * (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / SIZE as f64).cos()),
                         0.,
                     )
                 })

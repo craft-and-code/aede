@@ -130,8 +130,8 @@ enum InitialFrame {
         #[serde(default)]
         dsd_output: DsdOutput,
         sample_rate: Option<u32>,
-        bass: Option<f32>,
-        treble: Option<f32>,
+        bass: Option<f64>,
+        treble: Option<f64>,
         #[serde(default)]
         interactive: bool,
         #[serde(default)]
@@ -160,6 +160,8 @@ enum InitialFrame {
     },
     Resume {
         profile: String,
+        #[serde(default, deserialize_with = "non_null_field")]
+        pcm_encoding: Option<String>,
     },
 }
 
@@ -211,7 +213,8 @@ struct Start {
     pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
     native_channels: bool,
     integer_pcm: bool,
-    target_lufs: f32,
+    float64: bool,
+    target_lufs: f64,
     pcm_window_ms: u32,
     dsd_pcm_rate: u32,
     assume_alac_layout: bool,
@@ -254,15 +257,26 @@ impl Start {
             native_channels,
         } = initial
         else {
-            let InitialFrame::Resume { profile } = initial else {
+            let InitialFrame::Resume {
+                profile,
+                pcm_encoding,
+            } = initial
+            else {
                 return Err(StreamFailure::INVALID_START);
             };
+            if pcm_encoding
+                .as_deref()
+                .is_some_and(|value| value != "f64le")
+            {
+                return Err(StreamFailure::INVALID_START);
+            }
             return Ok(Self {
                 prepare_album_normalization: false,
                 measure_album_normalization: false,
                 pre_downmix: None,
                 native_channels: false,
                 integer_pcm: false,
+                float64: pcm_encoding.is_some(),
                 dsd_pcm_rate: 88200,
                 assume_alac_layout: false,
                 client_dsp: false,
@@ -306,7 +320,7 @@ impl Start {
             return Err(StreamFailure::INVALID_START);
         }
         let target_lufs = aede_audio::playback::RenderSettings::admit_target(
-            target_lufs.unwrap_or(f64::from(aede_audio::playback::TARGET_LUFS)),
+            target_lufs.unwrap_or(aede_audio::playback::TARGET_LUFS),
         )
         .map_err(|_| StreamFailure::INVALID_START)?;
         let references = tracks
@@ -350,16 +364,13 @@ impl Start {
         }
         let pre_downmix = aede_audio::playback::parse_pre_downmix(pre_downmix.as_ref())
             .map_err(|_| StreamFailure::INVALID_START)?;
+        let float64 = pcm_encoding.as_deref() == Some("f64le");
+        let integer_pcm = pcm_encoding.is_some() && !float64;
         if pre_downmix.is_some()
-            && (!client_dsp
-                || !interactive
-                || queue
-                || pcm_encoding.is_some()
-                || dsd_output == DsdOutput::Dop)
+            && (!client_dsp || !interactive || queue || integer_pcm || dsd_output == DsdOutput::Dop)
         {
             return Err(StreamFailure::INVALID_START);
         }
-        let integer_pcm = pcm_encoding.is_some();
         if measure_album_normalization.is_some() && !prepare_album_normalization {
             return Err(StreamFailure::INVALID_START);
         }
@@ -392,7 +403,7 @@ impl Start {
         if native_channels
             && (!interactive
                 || queue
-                || pcm_encoding.is_some()
+                || integer_pcm
                 || dsd_output != DsdOutput::Pcm
                 || sample_rate.is_some()
                 || profile.is_some())
@@ -405,6 +416,7 @@ impl Start {
             native_channels,
             pre_downmix,
             integer_pcm,
+            float64,
             target_lufs,
             pcm_window_ms: pcm_window_ms.unwrap_or(1000),
             dsd_pcm_rate: dsd_pcm_rate.unwrap_or(88200),
@@ -696,8 +708,9 @@ struct ProducerSettings {
     pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
     native_channels: bool,
     integer_pcm: bool,
+    float64: bool,
     transport_epoch: u64,
-    target_lufs: f32,
+    target_lufs: f64,
     pcm_window_ms: u32,
     dsd_pcm_rate: u32,
     assume_alac_layout: bool,
@@ -721,6 +734,7 @@ fn settings(normalization_catalog: Catalog, data_dir: PathBuf, start: &Start) ->
         pre_downmix: start.pre_downmix.clone(),
         native_channels: start.native_channels,
         integer_pcm: start.integer_pcm,
+        float64: start.float64,
         transport_epoch: 0,
         target_lufs: start.target_lufs,
         pcm_window_ms: start.pcm_window_ms,
@@ -889,7 +903,7 @@ struct FormatFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
     pcm_integrity: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    normalization_reference_lufs: Option<f32>,
+    normalization_reference_lufs: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dsd_pcm_rate: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -897,7 +911,7 @@ struct FormatFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
     assume_alac_layout: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pcm_peak: Option<f32>,
+    pcm_peak: Option<f64>,
     #[serde(rename = "type")]
     kind: &'static str,
     track: String,
@@ -1558,7 +1572,10 @@ async fn drive_inner(
         return DriveEnd::stopped(&acknowledgements, Some(format.sample_rate), None, false);
     }
     let mut transport_digest = if format.pcm_integrity == Some("sha256") {
-        match aede_audio::integrity::TransportDigest::new(0, usize::from(format.channels) * 4) {
+        match aede_audio::integrity::TransportDigest::new(
+            0,
+            usize::from(format.channels) * if format.encoding == "f64le" { 8 } else { 4 },
+        ) {
             Ok(digest) => Some(digest),
             Err(_) => {
                 return DriveEnd::stopped(

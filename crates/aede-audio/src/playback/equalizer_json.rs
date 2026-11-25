@@ -110,7 +110,7 @@ fn parse_channel(value: Option<&Value>, allow_right: bool) -> Result<EqualizerPr
     profile.validate().map_err(|e| e.to_string())?;
     Ok(profile)
 }
-fn read_gains(value: Option<&Value>, gains: &mut [f32]) -> Result<(), String> {
+fn read_gains(value: Option<&Value>, gains: &mut [f64]) -> Result<(), String> {
     let Some(value) = value else { return Ok(()) };
     let values = value
         .as_array()
@@ -125,7 +125,7 @@ fn read_gains(value: Option<&Value>, gains: &mut [f32]) -> Result<(), String> {
                         ..=crate::dsp::equalizer::GAIN_DB_LIMITS[1])
                         .contains(v)
             })
-            .ok_or("Invalid graphic equalizer gain.")? as f32;
+            .ok_or("Invalid graphic equalizer gain.")?;
     }
     Ok(())
 }

@@ -1,0 +1,133 @@
+//! Explicit administrator-selected images use catalogue-derived artist folders only.
+use super::*;
+use aede_core::{coverart, store_lock::StoreLock};
+use serde_json::{Value, json};
+use std::time::Duration;
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Upload {
+    reference: String,
+    kind: String,
+    bytes: Vec<u8>,
+}
+fn target(state: &ApiState, reference: &EntityRef) -> Result<PathBuf, ApiError> {
+    let resolve = |catalog: &Catalog| {
+        let id = reference
+            .resolve(catalog)
+            .ok_or_else(|| invalid_query("unknown artist"))?;
+        let releases = catalog
+            .releases
+            .iter()
+            .filter(|row| row.album_artist_id == Some(id))
+            .collect::<Vec<_>>();
+        let folder = coverart::shared_artist_folder(&releases).ok_or_else(|| {
+            error(
+                StatusCode::CONFLICT,
+                "artist_folder_unavailable",
+                "artist editions do not share a folder",
+            )
+        })?;
+        let folder = folder.canonicalize().map_err(|_| storage_error())?;
+        if !folder.is_dir()
+            || !catalog
+                .roots
+                .iter()
+                .filter_map(|root| Path::new(root).canonicalize().ok())
+                .any(|root| folder != root && folder.starts_with(root))
+        {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "artist_folder_unavailable",
+                "artist folder must be inside a watched root",
+            ));
+        }
+        Ok(folder)
+    };
+    if let Some(folder) = runtime::sqlite_page(state, |reader| {
+        let catalog = reader
+            .artist_artwork(&reference.key)
+            .map_err(runtime::sqlite_read_failed)?;
+        resolve(&catalog)
+    })? {
+        return Ok(folder);
+    }
+    let guard = state.catalog.blocking_read();
+    resolve(guard.as_ref().ok_or_else(unavailable)?)
+}
+pub(super) async fn update(
+    State(state): State<ApiState>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    require_admin(&state, &request)?;
+    personal::no_query(&request)?;
+    let access = auth::SocketIdentity {
+        session: request.extensions().get::<auth::Principal>().cloned(),
+        administrative: request
+            .extensions()
+            .get::<auth::AdministrativeAccess>()
+            .is_some(),
+    };
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = SLOTS.try_acquire().map_err(|_| inspection::busy())?;
+    let body = tokio::time::timeout(
+        Duration::from_secs(10),
+        axum::body::to_bytes(request.into_body(), 4 * MAX_BYTES + 16 * 1024),
+    )
+    .await
+    .map_err(|_| invalid_query("image upload timed out"))?
+    .map_err(|_| invalid_query("image upload too large"))?;
+    let upload: Upload =
+        serde_json::from_slice(&body).map_err(|_| invalid_query("invalid image upload"))?;
+    bounded_text(&upload.reference, "ref", MAX_REFERENCE_BYTES)?;
+    let reference = EntityRef::parse_token(&upload.reference)
+        .filter(|row| row.kind == EntityKind::Artist)
+        .ok_or_else(|| invalid_query("provide an artist reference"))?;
+    let kind = match upload.kind.as_str() {
+        "portrait" => Kind::Artist,
+        "logo" => Kind::Logo,
+        "banner" => Kind::Banner,
+        "background" => Kind::Background,
+        _ => return Err(invalid_query("invalid image kind")),
+    };
+    if upload.bytes.is_empty() || upload.bytes.len() > MAX_BYTES {
+        return Err(invalid_query("invalid image size"));
+    }
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let _lock = StoreLock::try_acquire(&state.data_dir)
+            .map_err(|_| error(StatusCode::CONFLICT, "store_busy", "Aede data is busy"))?;
+        auth::confirm_access(&state, &access)?;
+        let folder = target(&state, &reference)?;
+        if beside(folder.clone(), kind).is_some() {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "artwork_exists",
+                "an image already exists for this artist and kind",
+            ));
+        }
+        auth::confirm_access(&state, &access)?;
+        let saved = coverart::write_image(&folder, kind, (0, 1), &upload.bytes)
+            .map_err(|_| invalid_query("invalid image or unwritable artist folder"))?;
+        match saved {
+            coverart::Written::New(path) => Ok(Json(
+                json!({"saved":true,"filename":path.file_name().and_then(|name|name.to_str())}),
+            )),
+            coverart::Written::Already(_) => Err(error(
+                StatusCode::CONFLICT,
+                "artwork_exists",
+                "an image already exists",
+            )),
+        }
+    })
+    .await
+    .map_err(|_| storage_error())?
+}
+
+fn storage_error() -> ApiError {
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "artwork_storage",
+        "artist artwork storage is unavailable",
+    )
+}

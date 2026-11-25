@@ -17,7 +17,7 @@ pub struct ChannelTransport<const N: usize> {
     length: u32,
     remaining: u32,
     rising: u32,
-    last: [f32; N],
+    last: [f64; N],
     quiet: bool,
     played: bool,
     gate: crate::buffering::BufferGate,
@@ -78,7 +78,7 @@ impl<const N: usize> ChannelTransport<N> {
     pub fn starved(&mut self) {
         self.gate.starved();
     }
-    pub fn sample(&mut self, sample: Option<[f32; N]>, paused: bool) -> [f32; N] {
+    pub fn sample(&mut self, sample: Option<[f64; N]>, paused: bool) -> [f64; N] {
         if let Some(sample) = sample {
             if self.quiet && self.played {
                 self.rising = self.length;
@@ -87,7 +87,7 @@ impl<const N: usize> ChannelTransport<N> {
             self.played = true;
             let gain = if self.rising > 0 {
                 self.rising -= 1;
-                1. - self.rising as f32 / self.length as f32
+                1. - self.rising as f64 / self.length as f64
             } else {
                 1.
             };
@@ -105,12 +105,12 @@ impl<const N: usize> ChannelTransport<N> {
         if self.remaining > 0 {
             self.remaining -= 1;
             self.last
-                .map(|value| value * self.remaining as f32 / self.length as f32)
+                .map(|value| value * self.remaining as f64 / self.length as f64)
         } else {
             [0.; N]
         }
     }
-    pub fn flush(&mut self, ring: &mut Consumer<[f32; N]>, consumed: &AtomicU64) -> bool {
+    pub fn flush(&mut self, ring: &mut Consumer<[f64; N]>, consumed: &AtomicU64) -> bool {
         let requested = self.reset.requested.load(Ordering::Acquire);
         if requested == self.reset.applied.load(Ordering::Relaxed)
             || !self.quiet

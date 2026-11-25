@@ -10,11 +10,11 @@ use std::fmt;
 use crate::model::AudioFile;
 use crate::tags::RawTags;
 
-const REPLAYGAIN_REFERENCE_LUFS: f32 = -18.0;
-const OPUS_R128_REFERENCE_LUFS: f32 = -23.0;
+const REPLAYGAIN_REFERENCE_LUFS: f64 = -18.0;
+const OPUS_R128_REFERENCE_LUFS: f64 = -23.0;
 
 /// Default playback target shared by metadata gain schemes.
-pub const DEFAULT_TARGET_LUFS: f32 = aede_audio::playback::TARGET_LUFS;
+pub const DEFAULT_TARGET_LUFS: f64 = aede_audio::playback::TARGET_LUFS;
 
 /// Which loudness metadata to use for playback.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -45,12 +45,12 @@ pub enum Source {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Selection {
     /// Gain to apply after decoding, in dB, adjusted to `target_lufs`.
-    pub gain_db: f32,
+    pub gain_db: f64,
     /// Which tag supplied the gain.
     pub source: Source,
     /// Linear peak supplied by ReplayGain, before applying `gain_db`.
     /// Opus R128 has no corresponding peak tag.
-    pub source_peak: Option<f32>,
+    pub source_peak: Option<f64>,
 }
 
 /// Invalid metadata is reported rather than replaced by another tag.
@@ -87,12 +87,12 @@ impl std::error::Error for Error {}
 /// This returns `None` when normalization is off or no supported tag exists.
 /// A returned gain can produce samples above full scale; the output adapter
 /// must handle them when it converts floating-point PCM for the audio device.
-pub fn select(file: &AudioFile, mode: Mode, target_lufs: f32) -> Result<Option<Selection>, Error> {
+pub fn select(file: &AudioFile, mode: Mode, target_lufs: f64) -> Result<Option<Selection>, Error> {
     select_values(&file.properties.codec, &file.tags, mode, target_lufs)
 }
 
 /// Select gain from freshly read tags, including a file outside the catalog.
-pub fn select_raw(raw: &RawTags, mode: Mode, target_lufs: f32) -> Result<Option<Selection>, Error> {
+pub fn select_raw(raw: &RawTags, mode: Mode, target_lufs: f64) -> Result<Option<Selection>, Error> {
     select_values(&raw.properties.codec, &raw.fields, mode, target_lufs)
 }
 
@@ -100,7 +100,7 @@ fn select_values(
     codec: &str,
     tags: &BTreeMap<String, Vec<String>>,
     mode: Mode,
-    target_lufs: f32,
+    target_lufs: f64,
 ) -> Result<Option<Selection>, Error> {
     if mode == Mode::Off {
         return Ok(None);
@@ -180,18 +180,18 @@ fn one_value<'a>(
     }
 }
 
-fn parse_db(raw: &str) -> Option<f32> {
+fn parse_db(raw: &str) -> Option<f64> {
     let value = raw.trim();
     let number = if value.to_ascii_lowercase().ends_with("db") {
         value.get(..value.len() - 2)?.trim_end()
     } else {
         value
     };
-    let gain = number.parse::<f32>().ok()?;
+    let gain = number.parse::<f64>().ok()?;
     (gain.is_finite() && (-128.0..=128.0).contains(&gain)).then_some(gain)
 }
 
-fn parse_r128(raw: &str) -> Option<f32> {
+fn parse_r128(raw: &str) -> Option<f64> {
     if raw.is_empty() || raw.len() > 6 {
         return None;
     }
@@ -200,11 +200,11 @@ fn parse_r128(raw: &str) -> Option<f32> {
         return None;
     }
     let fixed = raw.parse::<i16>().ok()?;
-    Some(f32::from(fixed) / 256.0)
+    Some(f64::from(fixed) / 256.0)
 }
 
-fn parse_peak(raw: &str) -> Option<f32> {
-    let peak = raw.parse::<f32>().ok()?;
+fn parse_peak(raw: &str) -> Option<f64> {
+    let peak = raw.parse::<f64>().ok()?;
     (peak.is_finite() && peak >= 0.0).then_some(peak)
 }
 

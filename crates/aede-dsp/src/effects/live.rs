@@ -4,13 +4,13 @@ use std::collections::VecDeque;
 const HISTORY: usize = 131_072;
 struct Branch {
     filters: Pipeline,
-    gain: f32,
+    gain: f64,
     skip: u64,
-    ready: VecDeque<[f32; 2]>,
-    scratch: Vec<[f32; 2]>,
+    ready: VecDeque<[f64; 2]>,
+    scratch: Vec<[f64; 2]>,
 }
 impl Branch {
-    fn new(rate: u32, profile: &Profile, gain: f32) -> Result<Self, Error> {
+    fn new(rate: u32, profile: &Profile, gain: f64) -> Result<Self, Error> {
         Ok(Self {
             filters: Pipeline::filters(rate, profile)?,
             gain,
@@ -19,12 +19,12 @@ impl Branch {
             scratch: Vec::new(),
         })
     }
-    fn retain(skip: &mut u64, ready: &mut VecDeque<[f32; 2]>, frames: &[[f32; 2]]) {
+    fn retain(skip: &mut u64, ready: &mut VecDeque<[f64; 2]>, frames: &[[f64; 2]]) {
         let count = (*skip).min(frames.len() as u64) as usize;
         *skip -= count as u64;
         ready.extend(&frames[count..]);
     }
-    fn push(&mut self, frames: &[[f32; 2]]) -> Result<(), Error> {
+    fn push(&mut self, frames: &[[f64; 2]]) -> Result<(), Error> {
         self.scratch.clear();
         self.scratch
             .extend(frames.iter().map(|f| f.map(|v| v * self.gain)));
@@ -49,21 +49,21 @@ struct Fade {
 pub struct LivePipeline {
     rate: u32,
     reference_bound: f64,
-    ceiling: Option<f32>,
+    ceiling: Option<f64>,
     requested: Profile,
     current: Branch,
     fade: Option<Fade>,
     queued: Option<Profile>,
     limiter: Option<Limiter>,
-    history: VecDeque<[f32; 2]>,
+    history: VecDeque<[f64; 2]>,
     input: Meter,
     output_meter: Meter,
     inputs: u64,
     emitted: u64,
     guarded: u64,
     raw: bool,
-    output: Vec<[f32; 2]>,
-    mixed: Vec<[f32; 2]>,
+    output: Vec<[f64; 2]>,
+    mixed: Vec<[f64; 2]>,
     finished: bool,
 }
 impl LivePipeline {
@@ -127,8 +127,7 @@ impl LivePipeline {
         self.begin(profile)
     }
     fn begin(&mut self, profile: Profile) -> Result<(), Error> {
-        let gain =
-            (self.reference_bound / profile.playback_filter_bound(self.rate)?).min(1.) as f32;
+        let gain = (self.reference_bound / profile.playback_filter_bound(self.rate)?).min(1.);
         let mut next = Branch::new(self.rate, &profile, gain)?;
         let base = self.inputs.saturating_sub(self.history.len() as u64);
         next.skip = self.emitted.checked_sub(base).ok_or(Error::InvalidPcm)?;
@@ -152,9 +151,8 @@ impl LivePipeline {
                 let old = self.current.ready.pop_front().unwrap_or([0.; 2]);
                 let new = fade.next.ready.pop_front().unwrap_or([0.; 2]);
                 let t = fade.position as f64 / (fade.length - 1) as f64;
-                self.mixed.push(std::array::from_fn(|i| {
-                    (f64::from(old[i]) * (1. - t) + f64::from(new[i]) * t) as f32
-                }));
+                self.mixed
+                    .push(std::array::from_fn(|i| old[i] * (1. - t) + new[i] * t));
                 self.emitted += 1;
                 fade.position += 1;
                 if fade.position == fade.length
@@ -169,7 +167,7 @@ impl LivePipeline {
             }
         }
     }
-    fn protect(&mut self) -> Result<&[[f32; 2]], Error> {
+    fn protect(&mut self) -> Result<&[[f64; 2]], Error> {
         self.output.clear();
         if let Some(limiter) = &mut self.limiter {
             self.output.extend_from_slice(limiter.push(&self.mixed)?);
@@ -186,7 +184,7 @@ impl LivePipeline {
         Ok(&self.output)
     }
     /// Feed complete source-aligned stereo frames. Output may wait for a filter quantum.
-    pub fn push(&mut self, frames: &[[f32; 2]]) -> Result<&[[f32; 2]], Error> {
+    pub fn push(&mut self, frames: &[[f64; 2]]) -> Result<&[[f64; 2]], Error> {
         if self.finished {
             return Err(Error::Finished);
         }
@@ -217,7 +215,7 @@ impl LivePipeline {
         self.protect()
     }
     /// Drain programme and causal filter tails once, without inserting programme silence.
-    pub fn finish(&mut self) -> Result<&[[f32; 2]], Error> {
+    pub fn finish(&mut self) -> Result<&[[f64; 2]], Error> {
         self.output.clear();
         if self.finished {
             return Ok(&self.output);

@@ -95,9 +95,9 @@ pub struct TrackSpan {
 /// Processed samples and their exact track attribution.
 pub struct SessionBlock<'a> {
     /// Finite interleaved output PCM; guarded unless explicitly constructed with `unclipped`.
-    pub samples: &'a [f32],
-    /// The same samples encoded as little-endian `f32`.
-    pub f32le: &'a [u8],
+    pub samples: &'a [f64],
+    /// The same samples encoded as little-endian `f64`.
+    pub f64le: &'a [u8],
     /// Ordered spans covering every output sample exactly once. Empty spans
     /// report track completion without introducing samples.
     pub spans: &'a [TrackSpan],
@@ -105,9 +105,9 @@ pub struct SessionBlock<'a> {
 
 struct PendingTrack {
     token: usize,
-    captured_gain_db: f32,
+    captured_gain_db: f64,
     captured_tone: ToneControls,
-    gain_db: f32,
+    gain_db: f64,
     tone: ToneControls,
     started: bool,
     end_frame: Option<u64>,
@@ -137,7 +137,7 @@ pub struct PcmSession {
     output: PcmFormat,
     tone: ToneControls,
     dsp: Dsp,
-    applied_gain: Option<f32>,
+    applied_gain: Option<f64>,
     guard: bool,
     converter: Option<RateConverter>,
     source_filter: Option<(crate::multichannel::Profile, crate::multichannel::Processor)>,
@@ -146,7 +146,7 @@ pub struct PcmSession {
     source_frames: u64,
     output_frames: u64,
     finished: bool,
-    samples: Vec<f32>,
+    samples: Vec<f64>,
     bytes: Vec<u8>,
     spans: Vec<TrackSpan>,
 }
@@ -202,7 +202,7 @@ impl PcmSession {
         &mut self,
         token: usize,
         tone: ToneControls,
-        gain_db: f32,
+        gain_db: f64,
     ) -> Result<bool, SessionError> {
         let mut validation = Dsp::new(self.output);
         validation.set_gain_db(gain_db, 0)?;
@@ -273,7 +273,7 @@ impl PcmSession {
     /// Start a new source track using a fixed final gain in dB. The driver
     /// includes any normalization and tone headroom reserve in this gain.
     /// Pending output from earlier tracks retains their own gains.
-    pub fn begin_track(&mut self, token: usize, gain_db: f32) -> Result<(), SessionError> {
+    pub fn begin_track(&mut self, token: usize, gain_db: f64) -> Result<(), SessionError> {
         if self.finished {
             return Err(SessionError::Finished);
         }
@@ -297,7 +297,7 @@ impl PcmSession {
 
     /// Supply complete finite source frames. A converter may retain source
     /// frames and return no output until more PCM arrives or the group ends.
-    pub fn push_source(&mut self, samples: &[f32]) -> Result<SessionBlock<'_>, SessionError> {
+    pub fn push_source(&mut self, samples: &[f64]) -> Result<SessionBlock<'_>, SessionError> {
         if self.finished {
             return Err(SessionError::Finished);
         }
@@ -394,7 +394,7 @@ impl PcmSession {
     fn block(&self) -> SessionBlock<'_> {
         SessionBlock {
             samples: &self.samples,
-            f32le: &self.bytes,
+            f64le: &self.bytes,
             spans: &self.spans,
         }
     }
@@ -493,7 +493,7 @@ impl PcmSession {
             offset = end;
             self.complete_ready_tracks(offset)?;
         }
-        self.bytes.reserve(self.samples.len() * 4);
+        self.bytes.reserve(self.samples.len() * 8);
         for sample in &self.samples {
             self.bytes.extend_from_slice(&sample.to_le_bytes());
         }

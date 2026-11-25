@@ -294,7 +294,7 @@ pub fn pcm(path: &Path) -> Vec<u8> {
         .read_block(|_| Ok::<(), std::convert::Infallible>(()))
         .expect("reference PCM")
     {
-        output.extend_from_slice(block.f32le);
+        output.extend_from_slice(block.f64le);
     }
     output
 }

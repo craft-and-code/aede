@@ -1,4 +1,4 @@
-//! Explicit Cast V2 sender for a finite queue on the Default Media Receiver.
+//! Explicit Cast V2 sender for original-file queues and caller-owned live HLS on the Default Media Receiver.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
@@ -8,7 +8,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout};
 
-use super::{DeviceTrack, cast_tls, cast_wire};
+use super::{CastLiveReport, CastOptions, DeviceTrack, cast_tls, cast_wire};
+use crate::cast_report::{PlayerState, Rejection};
 use cast_wire::Message;
 
 const CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
@@ -68,6 +69,20 @@ impl Drop for ReaderTask {
     }
 }
 
+// Summarize only owned media statuses, without retaining receiver payloads or URLs.
+struct LoadProgress {
+    sent: Instant,
+    statuses: u32,
+    last: Option<PlayerState>,
+}
+
+impl LoadProgress {
+    fn observe(&mut self, status: &Value) {
+        self.statuses = self.statuses.saturating_add(1);
+        self.last = Some(PlayerState::from_status(status));
+    }
+}
+
 struct Controller {
     writer: mpsc::Sender<(Message, oneshot::Sender<Result<(), String>>)>,
     messages: mpsc::Receiver<Result<Message, String>>,
@@ -76,6 +91,8 @@ struct Controller {
     application: Option<String>,
     session: Option<u64>,
     owns_application: bool,
+    live_load: Option<LoadProgress>,
+    rejection: Option<Rejection>,
     next_ping: Instant,
     last_pong: Instant,
     _reader: ReaderTask,
@@ -139,6 +156,8 @@ impl Controller {
             application: None,
             session: None,
             owns_application: false,
+            live_load: None,
+            rejection: None,
             next_ping: Instant::now(),
             last_pong: Instant::now(),
             _reader: ReaderTask(task),
@@ -249,11 +268,30 @@ impl Controller {
                 continue;
             }
             if message.payload["type"] != kind {
-                return Err("Cast receiver rejected the requested operation".into());
+                return Err(self.receiver_error(
+                    &message.payload,
+                    "Cast receiver rejected the requested operation",
+                ));
             }
             return Ok(message.payload);
         }
         Err("Cast status message budget exceeded".into())
+    }
+
+    fn receiver_error(&mut self, payload: &Value, context: &str) -> String {
+        let rejection = Rejection::receiver(payload);
+        self.rejection = Some(rejection);
+        format!("{context} ({rejection})")
+    }
+
+    async fn connect_application(&mut self, transport: &str) -> Result<(), String> {
+        self.application = Some(transport.to_owned());
+        self.send(
+            transport,
+            CONNECTION,
+            json!({"type":"CONNECT", "origin":{}}),
+        )
+        .await
     }
 
     async fn play(
@@ -261,6 +299,8 @@ impl Controller {
         tracks: &[DeviceTrack],
         urls: &[String],
         replace: bool,
+        live: bool,
+        started: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(), String> {
         self.send(
             "receiver-0",
@@ -280,49 +320,80 @@ impl Controller {
             )
             .await?;
         let apps = applications(&status)?;
-        if !apps.is_empty() && !replace {
-            return Err("Google Cast already has an application session; use --replace only to explicitly replace its playback".into());
-        }
-        let id = self
-            .request(
-                "receiver-0",
-                RECEIVER,
-                json!({"type":"LAUNCH", "appId": APPLICATION}),
-            )
-            .await?;
-        // From this point LAUNCH may have taken effect even if its reply is lost.
-        // Never STOP receiver-0 indiscriminately: it may now host somebody else.
-        let status = self
-            .reply(
-                id,
-                RECEIVER,
-                "RECEIVER_STATUS",
-                Instant::now() + Duration::from_secs(30),
-            )
-            .await?;
-        let app = applications(&status)?
-            .iter()
-            .find(|app| app["appId"] == APPLICATION)
-            .ok_or("Cast Default Media Receiver did not launch")?;
-        let transport = routing_id(&app["transportId"])?;
-        self.application = Some(transport.clone());
-        self.send(
-            &transport,
-            CONNECTION,
-            json!({"type":"CONNECT", "origin":{}}),
-        )
-        .await?;
+        let occupied = "Google Cast already has an application session; use --replace only to explicitly replace its playback";
+        let transport = if !apps.is_empty() && !replace {
+            if apps.len() != 1 || apps[0]["appId"] != APPLICATION {
+                return Err(occupied.into());
+            }
+            let transport = routing_id(&apps[0]["transportId"])?;
+            self.connect_application(&transport).await?;
+            let id = self
+                .request(&transport, MEDIA, json!({"type":"GET_STATUS"}))
+                .await?;
+            let status = self
+                .reply(id, MEDIA, "MEDIA_STATUS", Instant::now() + REQUEST_TIMEOUT)
+                .await?;
+            if !idle_receiver(&status) {
+                return Err(occupied.into());
+            }
+            // A failed/stopped LOAD can leave the Default Media Receiver open with no playback.
+            // Reuse that idle transport without relaunching an app or stopping a foreign session.
+            transport
+        } else {
+            let id = self
+                .request(
+                    "receiver-0",
+                    RECEIVER,
+                    json!({"type":"LAUNCH", "appId": APPLICATION}),
+                )
+                .await?;
+            // From this point LAUNCH may have taken effect even if its reply is lost.
+            // Never STOP receiver-0 indiscriminately: it may now host somebody else.
+            let status = self
+                .reply(
+                    id,
+                    RECEIVER,
+                    "RECEIVER_STATUS",
+                    Instant::now() + Duration::from_secs(30),
+                )
+                .await?;
+            let app = applications(&status)?
+                .iter()
+                .find(|app| app["appId"] == APPLICATION)
+                .ok_or("Cast Default Media Receiver did not launch")?;
+            let transport = routing_id(&app["transportId"])?;
+            self.connect_application(&transport).await?;
+            transport
+        };
         // Only polls allocate IDs between LOADs, so one range per occurrence
         // retains correlation without growing with playback duration.
         let mut retired_polls: Vec<(u32, u32)> = Vec::new();
         for (track, url) in tracks.iter().zip(urls) {
             self.session = None;
             self.owns_application = true;
-            let id = self.request(&transport, MEDIA, json!({
-                "type":"LOAD", "autoplay":true, "currentTime":0,
-                "media": {"contentId":url, "contentType":track.mime, "streamType":"BUFFERED",
-                    "metadata":{"metadataType":3, "title":track.title}}
-            })).await?;
+            let mut load = json!({
+                "type":"LOAD", "autoplay":true,
+                "media": {"contentId":url, "contentType":track.mime, "streamType":if live { "LIVE" } else { "BUFFERED" },
+                    "metadata":{"metadataType":if live { 0 } else { 3 }, "title":track.title}}
+            });
+            if live {
+                // The native source muxes both tracks in fragmented MP4, not transport streams.
+                load["media"]["hlsSegmentFormat"] = "fmp4".into();
+                load["media"]["hlsVideoSegmentFormat"] = "fmp4".into();
+                load["media"]["duration"] = (-1).into();
+                // Omitting currentTime starts at the live edge after the rolling window has advanced.
+            } else {
+                load["currentTime"] = 0.into();
+            }
+            let id = self.request(&transport, MEDIA, load).await?;
+            if live {
+                self.live_load = Some(LoadProgress {
+                    sent: Instant::now(),
+                    statuses: 0,
+                    last: None,
+                });
+            }
+            let startup_deadline = Instant::now() + Duration::from_secs(30);
             let status = self
                 .reply(
                     id,
@@ -332,8 +403,8 @@ impl Controller {
                 )
                 .await?;
             let first = media_status(&status)?;
-            let session = first["mediaSessionId"]
-                .as_u64()
+            let session = media_field(first, "mediaSessionId")
+                .and_then(Value::as_u64)
                 .filter(|id| *id > 0)
                 .ok_or("Cast media session ID is missing")?;
             self.session = Some(session);
@@ -341,11 +412,21 @@ impl Controller {
                 self.owns_application = false;
                 return Err(error);
             }
-            let mut finished = playback_state(first)?;
+            if let Some(progress) = &mut self.live_load {
+                progress.observe(first);
+            }
+            let mut playing = first["playerState"] == "PLAYING";
+            if playing && let Some(started) = started {
+                started.store(true, std::sync::atomic::Ordering::Release);
+            }
+            let mut finished = playback_state(first, &mut self.rejection)?;
             let mut next_poll = Instant::now() + Duration::from_secs(2);
             let mut last_status = Instant::now();
             let mut polls = None;
             while !finished {
+                if live && !playing && Instant::now() >= startup_deadline {
+                    return Err("Cast live start timed out before PLAYING acknowledgement".into());
+                }
                 if Instant::now() >= next_poll {
                     let id = self
                         .request(
@@ -357,10 +438,11 @@ impl Controller {
                     polls.get_or_insert((id, id)).1 = id;
                     next_poll = Instant::now() + Duration::from_secs(2);
                 }
-                let message = match self
-                    .next(next_poll.min(last_status + REQUEST_TIMEOUT))
-                    .await?
-                {
+                let mut deadline = next_poll.min(last_status + REQUEST_TIMEOUT);
+                if live && !playing {
+                    deadline = deadline.min(startup_deadline);
+                }
+                let message = match self.next(deadline).await? {
                     Some(message) => message,
                     None if last_status.elapsed() >= REQUEST_TIMEOUT => {
                         return Err("Cast media status timed out".into());
@@ -389,10 +471,11 @@ impl Controller {
                     continue;
                 }
                 if message.payload["type"] != "MEDIA_STATUS" {
-                    return Err("Cast receiver reported a media error".into());
+                    return Err(self
+                        .receiver_error(&message.payload, "Cast receiver reported a media error"));
                 }
                 let status = media_status(&message.payload)?;
-                if status["mediaSessionId"].as_u64() != Some(session) {
+                if media_field(status, "mediaSessionId").and_then(Value::as_u64) != Some(session) {
                     self.owns_application = false;
                     return Err("another controller changed the Cast media session".into());
                 }
@@ -400,8 +483,17 @@ impl Controller {
                     self.owns_application = false;
                     return Err("another controller changed the Cast media".into());
                 }
+                if let Some(progress) = &mut self.live_load {
+                    progress.observe(status);
+                }
                 last_status = Instant::now();
-                finished = playback_state(status)?;
+                if status["playerState"] == "PLAYING" {
+                    playing = true;
+                    if let Some(started) = started {
+                        started.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                }
+                finished = playback_state(status, &mut self.rejection)?;
             }
             if let Some(polls) = polls {
                 retired_polls.push(polls);
@@ -476,6 +568,26 @@ fn routing_id(value: &Value) -> Result<String, String> {
     Ok(text.into())
 }
 
+fn idle_receiver(payload: &Value) -> bool {
+    match payload["status"].as_array().map(Vec::as_slice) {
+        Some([]) => true,
+        Some([status]) => {
+            status["playerState"] == "IDLE"
+                && [
+                    "loadingItemId",
+                    "preloadedItemId",
+                    "currentItemId",
+                    "items",
+                    "queueData",
+                    "extendedStatus",
+                ]
+                .iter()
+                .all(|key| status.get(key).is_none_or(Value::is_null))
+        }
+        _ => false,
+    }
+}
+
 fn media_status(payload: &Value) -> Result<&Value, String> {
     let statuses = payload["status"]
         .as_array()
@@ -487,8 +599,16 @@ fn media_status(payload: &Value) -> Result<&Value, String> {
         .ok_or_else(|| "invalid Cast media status".into())
 }
 
+fn media_field<'a>(status: &'a Value, field: &str) -> Option<&'a Value> {
+    // CAF overlays these fields while the main status may still describe the old media.
+    (status["playerState"] == "IDLE" && status["extendedStatus"]["playerState"] == "LOADING")
+        .then_some(&status["extendedStatus"])
+        .and_then(|extended| extended.get(field))
+        .or_else(|| status.get(field))
+}
+
 fn check_content(status: &Value, url: &str) -> Result<(), String> {
-    if let Some(media) = status.get("media")
+    if let Some(media) = media_field(status, "media")
         && media["contentId"].as_str() != Some(url)
     {
         return Err("Cast media identity changed".into());
@@ -496,11 +616,19 @@ fn check_content(status: &Value, url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn playback_state(status: &Value) -> Result<bool, String> {
+fn playback_state(status: &Value, rejection: &mut Option<Rejection>) -> Result<bool, String> {
     match status["playerState"].as_str() {
         Some("PLAYING" | "BUFFERING" | "PAUSED") => Ok(false),
+        // CAF's extended LOADING state overrides IDLE and its previous idleReason.
+        Some("IDLE") if status["extendedStatus"]["playerState"] == "LOADING" => Ok(false),
         Some("IDLE") if status["idleReason"] == "FINISHED" => Ok(true),
-        Some("IDLE") => Err("Cast playback ended without a FINISHED acknowledgement".into()),
+        Some("IDLE") => {
+            let idle = Rejection::idle(status);
+            *rejection = Some(idle);
+            Err(format!(
+                "Cast playback ended without a FINISHED acknowledgement ({idle})"
+            ))
+        }
         _ => Err("invalid Cast playback state".into()),
     }
 }
@@ -547,7 +675,7 @@ async fn run_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let result = tokio::select! {
         biased;
         _ = cancelled(&mut shutdown) => Ok(()),
-        result = controller.play(tracks, urls, replace) => result,
+        result = controller.play(tracks, urls, replace, false, None) => result,
     };
     match timeout(Duration::from_secs(3), controller.stop()).await {
         Ok(Ok(())) => result,
@@ -567,3 +695,73 @@ async fn run_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 #[cfg(test)]
 #[path = "googlecast_tests.rs"]
 mod tests;
+
+/// Reuse ownership, TLS pinning, heartbeat and bounded Stop for an explicitly supplied live HLS source.
+pub(super) async fn live(
+    options: &CastOptions,
+    url: &str,
+    mut shutdown: watch::Receiver<bool>,
+    started: &std::sync::atomic::AtomicBool,
+    report: &mut CastLiveReport,
+) -> Result<(), String> {
+    let peer = endpoint(&options.device)?;
+    let pin = options
+        .certificate_sha256
+        .as_deref()
+        .ok_or("missing Cast certificate pin")?;
+    let stream = tokio::select! {
+        biased;
+        _ = cancelled(&mut shutdown) => return Ok(()),
+        result = cast_tls::connect(options.bind, *peer.ip(), peer.port(), cast_tls::parse_pin(pin)?) => result?,
+    };
+    let mut controller = Controller::new(
+        stream,
+        format!("sender-{}", aede_core::accounts::random_token()?),
+    );
+    let tracks = [DeviceTrack {
+        path: std::path::PathBuf::new(),
+        title: "Phémios".into(),
+        mime: "application/vnd.apple.mpegurl",
+        properties: Default::default(),
+    }];
+    let urls = [url.to_owned()];
+    let result = tokio::select! {
+        biased;
+        _ = cancelled(&mut shutdown) => Ok(()),
+        result = controller.play(&tracks, &urls, options.replace, true, Some(started)) => result,
+    };
+    report.playback = controller.rejection.take();
+    let result = if let Some(progress) = &controller.live_load {
+        let elapsed = u64::try_from(progress.sent.elapsed().as_millis()).unwrap_or(u64::MAX);
+        report.elapsed_ms = Some(elapsed);
+        report.media_status_count = Some(progress.statuses);
+        report.last_player_state = progress.last;
+        result.map_err(|error| {
+            let last = progress
+                .last
+                .map_or_else(|| "none".to_owned(), |state| state.to_string());
+            format!(
+                "{error} [{elapsed} ms after LOAD, MEDIA_STATUS={}, last={last}]",
+                progress.statuses
+            )
+        })
+    } else {
+        result
+    };
+    let stop = timeout(Duration::from_secs(3), controller.stop()).await;
+    report.stop = controller.rejection;
+    report.stop_unconfirmed = !matches!(stop, Ok(Ok(())));
+    match stop {
+        Ok(Ok(())) => result,
+        stop => {
+            let stop = match stop {
+                Ok(Err(error)) => format!("Cast live Stop was not confirmed: {error}"),
+                _ => "Cast live Stop was not confirmed: timed out".into(),
+            };
+            match result {
+                Ok(()) => Err(stop),
+                Err(playback) => Err(format!("{playback}; {stop}")),
+            }
+        }
+    }
+}

@@ -20,6 +20,8 @@ Les analyses et spectres créent des fichiers dérivés à côté de la musique 
 
 Les albums exposent aussi `audio_formats` : les tuples source `(container, codec, sample_rate, bit_depth)` des fichiers de l’édition, dédupliqués et triés de façon déterministe. La fréquence est en Hz et la profondeur en bits ; les valeurs inconnues restent nulles. Les couples fréquence/profondeur restent associés, sans remplacer les formats mixtes par deux maxima indépendants. Une édition vide fournit un tableau vide. Cette projection publique lit uniquement le catalogue, sans ouvrir l’audio ni modifier les fichiers. Les clients peuvent accepter l’absence du champ pour les anciens moteurs et caches.
 
+La capacité `catalogue_added_order_v1` annonce `sort=added&order=asc|desc` pour les pages ordinaires d’albums. Le tri porte sur la plus ancienne date d’ajout connue des fichiers de l’édition, avant pagination, avec l’ordre du catalogue pour départager les égalités. Les dates inconnues restent en dernier dans les deux sens. Les bornes existantes `added_min`/`added_max` permettent de limiter le résultat aux dates connues. Cette chronologie d’import est indépendante de l’année de parution ; les pages d’artistes et les vues incompatibles refusent ce tri.
+
 ## Téléchargement des rapports FlacCompagnon
 
 `GET /api/v1/analysis/report?ref=TOKEN` sélectionne une piste ou un album du catalogue actuel. `HEAD` valide la même sélection sans corps. Le JSON reprend l’enveloppe FlacCompagnon d’origine : `format`, `version`, `report.root`, `report.files`, `report.has_flac`, avec un nom de pièce jointe. Une piste fournit uniquement l’entrée de son fichier ; un album réunit les fichiers distincts dans l’ordre des pistes du catalogue, que les rapports initiaux couvrent un titre, un album ou un artiste. Tous les champs conservés de l’entrée source, y compris les champs inconnus et les anciens chemins après déplacement, restent présents. La racine décrit le dossier sélectionné du catalogue. Aucun sidecar n’est rouvert, aucun scan, enrichissement, analyse ou écriture ne démarre.
@@ -32,7 +34,7 @@ Un administrateur peut envoyer un rapport JSON FlacCompagnon existant dans le ch
 
 ## Couverture des crédits
 
-`GET /api/v1/credit-audit` compte séparément les enregistrements canoniques et les éditions locales. Le filtre facultatif `status` sélectionne les éditions selon leur propre état ou celui de l’un de leurs enregistrements. Les totaux restent limités au catalogue visible et indépendants du filtre et de la pagination. Cette consultation utilise les données déjà enregistrées.
+`GET /api/v1/credit-audit` compte séparément les enregistrements canoniques et les éditions locales. Le filtre facultatif `status` sélectionne les éditions selon leur propre état ou celui de l’un de leurs enregistrements. Les totaux restent limités au catalogue visible et indépendants du filtre et de la pagination. Cette consultation utilise les données déjà enregistrées. Chaque édition peut aussi fournir `artist_reference`, la référence de son artiste principal visible, en complément du nom `artist`. Les clients peuvent ainsi créer un lien sans rechercher un artiste par son nom ; les anciennes réponses peuvent omettre ce champ.
 
 ## Collections dynamiques depuis les filtres
 
@@ -136,6 +138,10 @@ La capacité additive `label_logos` expose la présence `logo` sur les lignes de
 ## Portraits des contributeurs
 
 Un import explicite sans nom de fichier suit l’image déclarée sur la fiche Wikidata de l’artiste MusicBrainz. Il renvoie `null` quand aucune image compatible n’est liée. Le téléchargement sur sélection manuelle reste disponible. La passe `portraits` traite aussi les contributeurs et membres identifiés par des crédits et relations fiables. La progression indique les étapes terminées et les portraits de contributeurs traités.
+
+La capacité additive `artist_artwork_import_v1` expose `POST /api/admin/v1/artist-artwork` pour l’import explicite d’une image PNG/JPEG choisie par un administrateur. Le JSON contient la `reference` de l’artiste, le `kind` (`portrait`, `logo`, `banner` ou `background`) et un tableau `bytes` limité à 8 Mio. Champs inconnus, références autres qu’un artiste et images non prises en charge sont refusés. Cette opération ne lance aucune recherche en ligne.
+
+Aède détermine le dossier commun aux éditions de l’artiste dans le catalogue actuel et exige que son chemin canonique soit strictement à l’intérieur d’une racine surveillée. Le client ne fournit aucun chemin de destination. L’écriture choisit le nom canonique compatible FanArt et refuse tout remplacement ; une image déjà présente pour ce type provoque un conflit. Le verrou du magasin et une nouvelle vérification de la session administrateur protègent la publication. La réponse fournit `saved: true` et le nom du fichier, sans chemin arbitraire.
 
 Le champ `portrait` de la réponse à `GET /api/v1/music` indique l’identifiant MusicBrainz du contributeur ou du membre, l’attribution éventuelle et la disponibilité de l’import. Un administrateur peut soumettre le nom d’un fichier JPEG ou PNG de Commons à `POST /api/admin/v1/contributor-portrait` avec `{"reference":"artist:mbid:…","filename":"Portrait.jpg"}`. La personne doit être connue du catalogue, de ses crédits ou de ses relations d’appartenance à un groupe.
 

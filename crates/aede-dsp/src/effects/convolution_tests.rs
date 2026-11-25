@@ -2,11 +2,11 @@ use super::*;
 #[test]
 fn partitioned_convolution_matches_direct_stereo_reference_and_keeps_the_final_tail() {
     let input: Vec<_> = (0..1501)
-        .map(|i| [(i as f32 * 0.17).sin() * 0.2, (i as f32 * 0.23).cos() * 0.1])
+        .map(|i| [(i as f64 * 0.17).sin() * 0.2, (i as f64 * 0.23).cos() * 0.1])
         .collect();
     let ir: Vec<_> = (0..777)
         .flat_map(|i| {
-            let a = (-0.005 * i as f32).exp() * 0.01;
+            let a = (-0.005 * i as f64).exp() * 0.01;
             [a, if i % 2 == 0 { a } else { -a }]
         })
         .collect();
@@ -15,7 +15,7 @@ fn partitioned_convolution_matches_direct_stereo_reference_and_keeps_the_final_t
     for (i, x) in input.iter().enumerate() {
         for (k, h) in impulse.taps.iter().enumerate() {
             for ch in 0..2 {
-                reference[i + k][ch] += f64::from(x[ch]) * f64::from(h[ch]);
+                reference[i + k][ch] += x[ch] * h[ch];
             }
         }
     }
@@ -34,7 +34,7 @@ fn partitioned_convolution_matches_direct_stereo_reference_and_keeps_the_final_t
     assert_eq!(out, render(1000));
     for (a, b) in out.iter().zip(reference) {
         for ch in 0..2 {
-            assert!((f64::from(a[ch]) - b[ch]).abs() < 1e-7);
+            assert!((a[ch] - b[ch]).abs() < 1e-7);
         }
     }
 }
@@ -43,7 +43,7 @@ fn identity_and_invalid_input_do_not_change_signal_or_state() {
     let ir = Arc::new(Impulse::new(48000, 1, &[1.]).unwrap());
     let mut c = Convolver::new(ir);
     let x = [[0.125, -0.375], [0., 1.]];
-    assert!(c.push(&[[f32::NAN, 0.]]).is_err());
+    assert!(c.push(&[[f64::NAN, 0.]]).is_err());
     assert_eq!(c.push(&x).unwrap(), x);
     assert!(c.finish().unwrap().is_empty());
     assert!(Impulse::new(48000, 3, &[1., 1., 1.]).is_err());
@@ -62,7 +62,7 @@ fn adapting_an_impulse_preserves_dc_gain_and_physical_frequency_response() {
                 rustfft::num_complex::Complex::<f64>::default(),
                 |sum, (n, v)| {
                     sum + rustfft::num_complex::Complex::from_polar(
-                        f64::from(v[0]),
+                        v[0],
                         -std::f64::consts::TAU * hz * n as f64 / f64::from(ir.rate),
                     )
                 },

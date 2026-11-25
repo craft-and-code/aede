@@ -1,6 +1,6 @@
 //! Sample processing between a decoder and an audio output.
 //!
-//! The decoder supplies finite, interleaved `f32` PCM. `Dsp` processes
+//! The decoder supplies finite, interleaved `f64` PCM. `Dsp` processes
 //! complete frames in place without allocating. The sample rate and channel
 //! count stay fixed for the lifetime of a [`Dsp`]; a format change requires a
 //! new instance. Values above full scale remain available until the final
@@ -119,7 +119,7 @@ impl fmt::Display for DspError {
             }
             Self::IncompleteFrame => "PCM buffer does not contain complete frames",
             Self::NonFiniteSample => "PCM buffer contains a non-finite sample",
-            Self::SampleOverflow => "processing would overflow an f32 sample",
+            Self::SampleOverflow => "processing would overflow an f64 sample",
         };
         f.write_str(message)
     }
@@ -133,9 +133,9 @@ impl std::error::Error for DspError {}
 /// This cannot catch inaccurate metadata or inter-sample peaks; call
 /// [`protect_output`] after all DSP stages before sending PCM to a sink.
 pub fn gain_with_headroom_db(
-    requested_gain_db: f32,
-    source_peak: Option<f32>,
-) -> Result<f32, DspError> {
+    requested_gain_db: f64,
+    source_peak: Option<f64>,
+) -> Result<f64, DspError> {
     if !requested_gain_db.is_finite() {
         return Err(DspError::InvalidGain);
     }
@@ -143,17 +143,14 @@ pub fn gain_with_headroom_db(
     if !peak.is_finite() || peak < 0.0 {
         return Err(DspError::InvalidPeak);
     }
-    let requested_scale = 10.0_f64.powf(f64::from(requested_gain_db) / 20.0);
-    if !requested_scale.is_finite()
-        || requested_scale <= 0.0
-        || requested_scale > f64::from(f32::MAX)
-    {
+    let requested_scale = 10.0_f64.powf(requested_gain_db / 20.0);
+    if !requested_scale.is_finite() || requested_scale <= 0.0 || requested_scale > f64::MAX {
         return Err(DspError::InvalidGain);
     }
-    if peak == 0.0 || f64::from(peak) * requested_scale <= 1.0 {
+    if peak == 0.0 || peak * requested_scale <= 1.0 {
         return Ok(requested_gain_db);
     }
-    Ok((20.0 * (1.0 / f64::from(peak)).log10()) as f32)
+    Ok(20.0 * (1.0 / peak).log10())
 }
 
 /// Apply the final sample-peak safety ceiling before any output format.
@@ -161,7 +158,7 @@ pub fn gain_with_headroom_db(
 /// Returns the number of hard-clamped samples, so the caller can report any
 /// audible intervention. In-range samples are untouched. An invalid buffer is
 /// rejected without partial mutation. This does not guarantee true-peak safety.
-pub fn protect_output(samples: &mut [f32]) -> Result<usize, DspError> {
+pub fn protect_output(samples: &mut [f64]) -> Result<usize, DspError> {
     if samples.iter().any(|sample| !sample.is_finite()) {
         return Err(DspError::NonFiniteSample);
     }
@@ -182,7 +179,7 @@ pub fn protect_output(samples: &mut [f32]) -> Result<usize, DspError> {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ProcessStats {
     /// Highest absolute sample, including values above full scale.
-    pub sample_peak: f32,
+    pub sample_peak: f64,
     /// Number of samples whose absolute value exceeds 1.0.
     pub overfull_samples: usize,
 }
@@ -232,7 +229,7 @@ impl Dsp {
     pub fn transition_controls(
         &mut self,
         controls: ToneControls,
-        gain_db: f32,
+        gain_db: f64,
     ) -> Result<(), DspError> {
         self.tone
             .transition_controls(self.format, controls, gain_db)
@@ -247,7 +244,7 @@ impl Dsp {
     /// An immediate change rebases all branches to the new source level while
     /// preserving their relative protective gains; an unrepresentable rebase
     /// is rejected before mutation. No output is clipped or silently limited.
-    pub fn set_gain_db(&mut self, gain_db: f32, ramp_frames: u64) -> Result<(), DspError> {
+    pub fn set_gain_db(&mut self, gain_db: f64, ramp_frames: u64) -> Result<(), DspError> {
         self.tone.set_gain_db(gain_db, ramp_frames)
     }
 
@@ -259,13 +256,13 @@ impl Dsp {
     /// limiting or conversion. An unexpected filter-result overflow may be
     /// detected after earlier frames have changed; discard the block and
     /// processor after any processing failure.
-    pub fn process(&mut self, samples: &mut [f32]) -> Result<ProcessStats, DspError> {
+    pub fn process(&mut self, samples: &mut [f64]) -> Result<ProcessStats, DspError> {
         self.process_block(samples, false)
     }
 
     fn process_block(
         &mut self,
-        samples: &mut [f32],
+        samples: &mut [f64],
         guard: bool,
     ) -> Result<ProcessStats, DspError> {
         let channels = usize::from(self.format.channels);
@@ -277,7 +274,7 @@ impl Dsp {
             if !sample.is_finite() {
                 return Err(DspError::NonFiniteSample);
             }
-            if f64::from(sample.abs()) * maximum_gain > f64::from(f32::MAX) {
+            if sample.abs() * maximum_gain > f64::MAX {
                 return Err(DspError::SampleOverflow);
             }
         }
@@ -286,11 +283,11 @@ impl Dsp {
         for frame in samples.chunks_exact_mut(channels) {
             self.tone.begin_frame();
             for (channel, sample) in frame.iter_mut().enumerate() {
-                let processed = self.tone.run(channel, f64::from(*sample));
-                if !processed.is_finite() || processed.abs() > f64::from(f32::MAX) {
+                let processed = self.tone.run(channel, *sample);
+                if !processed.is_finite() || processed.abs() > f64::MAX {
                     return Err(DspError::SampleOverflow);
                 }
-                *sample = processed as f32;
+                *sample = processed;
                 let magnitude = sample.abs();
                 stats.sample_peak = stats.sample_peak.max(magnitude);
                 stats.overfull_samples += usize::from(magnitude > 1.0);
@@ -308,7 +305,7 @@ impl Dsp {
     /// Statistics describe the signal before the guard. The returned buffer
     /// is ready for a full-scale floating PCM sink; any hard-clamped samples
     /// are counted by `overfull_samples` for a visible warning.
-    pub fn process_for_output(&mut self, samples: &mut [f32]) -> Result<ProcessStats, DspError> {
+    pub fn process_for_output(&mut self, samples: &mut [f64]) -> Result<ProcessStats, DspError> {
         self.process_block(samples, true)
     }
 }
@@ -323,3 +320,7 @@ mod reference_api_tests;
 
 /// Optional post-mix PCM processing and preventive peak policy.
 pub mod effects;
+
+#[cfg(test)]
+#[path = "precision_tests.rs"]
+mod precision_tests;

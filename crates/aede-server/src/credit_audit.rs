@@ -63,6 +63,7 @@ pub(super) async fn read(
                     "reference":reference.to_token(),
                     "title":release.title,
                     "artist":release.album_artist_id.and_then(|id| catalog.artist(id)).map(|artist| &artist.name),
+                    "artist_reference": release.album_artist_id.and_then(|id| EntityRef::of(catalog, EntityKind::Artist, id)).map(|reference| reference.to_token()),
                     "recordings":counts,
                     "edition_status":edition_status
                 }));

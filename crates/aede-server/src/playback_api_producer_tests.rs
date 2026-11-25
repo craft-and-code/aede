@@ -3,7 +3,7 @@ use aede_dsp::Dsp;
 use std::io::Write;
 
 use crate::accounts_test_support::Fixture;
-use crate::playback_test_support::{additional_flac, install_wav};
+use crate::playback_test_support::{additional_flac, install_wav, legacy_pcm};
 use crate::test_support::test_runtime;
 
 async fn producer_events(
@@ -32,6 +32,7 @@ async fn producer_events_with_channels(
         pre_downmix: pre.clone(),
         native_channels: false,
         integer_pcm: false,
+        float64: false,
         transport_epoch: 0,
         pcm_window_ms: 1000,
         target_lufs: -18.,
@@ -99,7 +100,7 @@ fn remote_seek_discards_only_the_first_source_prefix_and_reports_its_actual_posi
         let mut source = PcmTrack::open(&installed.path).unwrap();
         let mut full = Vec::new();
         while let Some(block) = source.read_block(|_| Ok::<(), Infallible>(())).unwrap() {
-            full.extend_from_slice(block.f32le);
+            full.extend(legacy_pcm(block.samples));
         }
         let mut expected = full[1_000 * 4..].to_vec();
         expected.extend_from_slice(&full);
@@ -271,7 +272,7 @@ fn native_alac_missing_layout_is_opt_in_and_confirmed_in_the_stream() {
                 let mut expected = Vec::new();
                 let mut track = PcmTrack::open_selected_stereo_with_options(&path, None, aede_audio::decode::DecodeOptions { assume_alac_layout: true }).unwrap();
                 while let Some(block) = track.read_block(|_| Ok::<(), Infallible>(())).unwrap() {
-                    expected.extend_from_slice(block.f32le);
+                    expected.extend(legacy_pcm(block.samples));
                 }
                 assert!(!expected.is_empty());
                 assert_eq!(audio, expected);
@@ -332,7 +333,7 @@ fn dsd_clock_preferences_preserve_measured_headroom_for_ordinary_pcm() {
             while let Some(event) = receiver.recv().await {
                 match event {
                 ProducerEvent::Preparing => panic!("legacy producer must not prepare loudness"),
-                    ProducerEvent::Format(format) => {assert_eq!(format.sample_rate,8000);assert_eq!(format.dsd_pcm_rate,Some(rate));assert!((format.pcm_peak.expect("PCM peak evidence remains available")-10_f32.powf(-3./20.)).abs()<1e-6);confirmed=true},
+                    ProducerEvent::Format(format) => {assert_eq!(format.sample_rate,8000);assert_eq!(format.dsd_pcm_rate,Some(rate));assert!((format.pcm_peak.expect("PCM peak evidence remains available")-10_f64.powf(-3./20.)).abs()<1e-6);confirmed=true},
                     ProducerEvent::Error(error) => panic!("unexpected failure: {}",error.code),
                     _ => {}
                 }
@@ -481,7 +482,7 @@ fn remote_source_controls_process_original_channels_and_mark_the_causal_tail() {
             .unwrap()
             .unwrap();
         for (actual, source) in pcm[8..].iter().zip(block.samples) {
-            assert!((actual + source * 10_f32.powf(-6. / 20.)).abs() < 1e-6);
+            assert!((f64::from(*actual) + source * 10_f64.powf(-6. / 20.)).abs() < 1e-6);
         }
     });
 }

@@ -1411,3 +1411,79 @@ async fn replacement_handshake_waits_for_retiring_audio_without_bypassing_its_bu
 
 #[path = "playback_history_benchmark.rs"]
 mod history_benchmark;
+
+#[test]
+fn explicit_float64_transport_keeps_double_precision_processed_samples() {
+    test_runtime().block_on(async {
+        for interactive in [false, true] {
+            let fixture = Fixture::new();
+            let installed = install_wav(&fixture, 400).await;
+            let (address, server) = start_server(fixture.0.clone()).await;
+            let token = login(address, "alice");
+            let mut socket = upgraded_socket(address, &token);
+            socket.send_text(
+                &serde_json::json!({
+                    "type": "start", "track": installed.reference,
+                    "normalize": "off", "bass": 6, "pcm_encoding": "f64le",
+                    "interactive": interactive
+                })
+                .to_string(),
+            );
+            let format = loop {
+                match socket.next() {
+                    ServerFrame::Text(value) if value["type"] == "format" => break value,
+                    ServerFrame::Text(value) => assert_ne!(value["type"], "error", "{value}"),
+                    _ => panic!("PCM or close before format"),
+                }
+            };
+            assert_eq!(format["encoding"], "f64le");
+            // Interactive queues retain their existing unadvertised checksum contract.
+            let checksummed = format["pcm_integrity"] == "sha256";
+            assert_eq!(checksummed, !interactive);
+            let epoch = format["epoch"].as_u64().unwrap_or(0);
+            let mut digest = aede_audio::integrity::TransportDigest::new(epoch, 8).unwrap();
+            let mut frames = 0_u64;
+            let mut double_precision = false;
+            let mut eof = false;
+            loop {
+                match socket.next() {
+                    ServerFrame::Binary(bytes) => {
+                        assert!(bytes.len() <= 32 * 1024);
+                        assert_eq!(bytes.len() % 8, 0);
+                        for word in bytes.as_chunks::<8>().0 {
+                            let sample = f64::from_le_bytes(*word);
+                            assert!(sample.is_finite() && sample.abs() <= 1.);
+                            double_precision |= sample != f64::from(sample as f32);
+                        }
+                        digest.push(epoch, &bytes).unwrap();
+                        frames += (bytes.len() / 8) as u64;
+                        let mut ack = serde_json::json!({"type": "ack", "frames": frames});
+                        if interactive {
+                            ack["epoch"] = epoch.into();
+                        }
+                        socket.send_text(&ack.to_string());
+                    }
+                    ServerFrame::Text(value) if value["type"] == "eof" => {
+                        assert_eq!(value["frames"], frames);
+                        if checksummed {
+                            assert_eq!(value["pcm_sha256"], digest.digest());
+                        } else {
+                            assert!(value["pcm_sha256"].is_null());
+                        }
+                        eof = true;
+                    }
+                    ServerFrame::Text(value) => assert_ne!(value["type"], "error", "{value}"),
+                    ServerFrame::Close => {
+                        assert!(eof, "closed before EOF");
+                        socket.close();
+                        break;
+                    }
+                }
+            }
+            assert_eq!(frames, 400);
+            assert_eq!(digest.frames(), frames);
+            assert!(double_precision, "processed PCM was narrowed to float32");
+            server.abort();
+        }
+    });
+}

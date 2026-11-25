@@ -36,12 +36,12 @@ pub struct OutputSnapshot {
     /// Complete PCM frames submitted to the sink.
     pub frames: u64,
     /// Highest sample after gain/EQ but before the hard output guard.
-    pub pre_guard_sample_peak: f32,
+    pub pre_guard_sample_peak: f64,
     /// Highest sample actually submitted to the sink, before any dither.
-    pub output_sample_peak: f32,
+    pub output_sample_peak: f64,
     /// Estimated inter-sample peak before any dither/device conversion.
     /// Unavailable when this meter cannot provide an oversampled estimate.
-    pub output_true_peak: Option<f32>,
+    pub output_true_peak: Option<f64>,
     /// Samples changed by the hard full-scale guard.
     pub guarded_samples: u64,
 }
@@ -56,8 +56,8 @@ pub struct OutputMeter {
     true_peak: Option<EbuR128>,
     peak_tail: PeakTail,
     frames: u64,
-    pre_guard_sample_peak: f32,
-    output_sample_peak: f32,
+    pre_guard_sample_peak: f64,
+    output_sample_peak: f64,
     guarded_samples: u64,
 }
 
@@ -109,7 +109,7 @@ impl OutputMeter {
     /// disables true-peak capture; the caller must report that error.
     pub fn observe(
         &mut self,
-        guarded_samples: &[f32],
+        guarded_samples: &[f64],
         stats: ProcessStats,
     ) -> Result<(), OutputMeterError> {
         let channels = usize::from(self.format.channels());
@@ -125,7 +125,7 @@ impl OutputMeter {
         }
         let sample_peak = guarded_samples
             .iter()
-            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+            .fold(0.0_f64, |peak, sample| peak.max(sample.abs()));
         if stats.sample_peak < sample_peak {
             return Err(OutputMeterError::InvalidBuffer);
         }
@@ -138,7 +138,7 @@ impl OutputMeter {
             .guarded_samples
             .saturating_add(stats.overfull_samples as u64);
         if let Some(meter) = &mut self.true_peak {
-            if let Err(error) = meter.add_frames_f32(guarded_samples) {
+            if let Err(error) = meter.add_frames_f64(guarded_samples) {
                 self.true_peak = None;
                 return Err(OutputMeterError::Meter(error));
             }

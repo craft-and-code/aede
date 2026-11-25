@@ -4,11 +4,11 @@ use crate::{
     test_support::Wave,
 };
 use std::{cell::Cell, path::PathBuf, sync::Arc};
-fn wave(rate: u32, amplitude: f32, seconds: f32) -> Wave {
-    let samples: Vec<_> = (0..(rate as f32 * seconds) as usize)
-        .map(|n| amplitude * (std::f32::consts::TAU * 1000. * n as f32 / rate as f32).sin())
+fn wave(rate: u32, amplitude: f64, seconds: f64) -> Wave {
+    let samples: Vec<_> = (0..(rate as f64 * seconds) as usize)
+        .map(|n| amplitude * (std::f64::consts::TAU * 1000. * n as f64 / rate as f64).sin())
         .collect();
-    let wave = Wave::new(&samples, 1);
+    let wave = Wave::new_f64(&samples, 1);
     let mut bytes = std::fs::read(&wave.0).unwrap();
     bytes[24..28].copy_from_slice(&rate.to_le_bytes());
     bytes[28..32].copy_from_slice(&(rate * 4).to_le_bytes());
@@ -112,7 +112,7 @@ fn short_members_share_one_gate_and_cached_proof_is_reused_until_any_member_chan
 #[test]
 fn cancellation_and_late_decode_failure_never_publish_a_partial_programme() {
     let valid = wave(48000, 0.2, 1.);
-    let bad = Wave::new(&[0.; 8], 1);
+    let bad = Wave::new_f64(&[0.; 8], 1);
     std::fs::write(&bad.0, b"broken source").unwrap();
     let mut cache = ProgrammeCache::default();
     let previous = cache
@@ -187,7 +187,7 @@ fn silent_album_has_no_invented_normalization_gain() {
 }
 
 struct PrimedReader {
-    samples: Vec<f32>,
+    samples: Vec<f64>,
     stage: usize,
 }
 impl ProgrammeReader for PrimedReader {
@@ -197,7 +197,7 @@ impl ProgrammeReader for PrimedReader {
     fn next_pcm(
         &mut self,
         current: &dyn Fn() -> Result<(), String>,
-    ) -> Result<Option<&[f32]>, String> {
+    ) -> Result<Option<&[f64]>, String> {
         current()?;
         self.stage += 1;
         Ok(match self.stage {
@@ -210,7 +210,7 @@ impl ProgrammeReader for PrimedReader {
 #[test]
 fn decoder_priming_without_pcm_does_not_truncate_or_poison_album_loudness() {
     let samples = (0..48000)
-        .map(|n| 0.2 * (std::f32::consts::TAU * 1000. * n as f32 / 48000.).sin())
+        .map(|n| 0.2 * (std::f64::consts::TAU * 1000. * n as f64 / 48000.).sin())
         .collect();
     let mut samples = Some(samples);
     let measurement = measure_readers(

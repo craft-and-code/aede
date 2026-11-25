@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::super::{Error, FileDecoder, FlacMd5Status};
-use flaccompagnon_core::decode::PcmStreamDecoder;
+use aede_audio::decode::PcmStreamDecoder;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -48,7 +48,7 @@ impl Drop for TemporaryFlac {
     }
 }
 
-fn read_to_end(decoder: &mut FileDecoder) -> Result<Vec<f32>, Error> {
+fn read_to_end(decoder: &mut FileDecoder) -> Result<Vec<f64>, Error> {
     let mut samples = Vec::new();
     let mut buffer = vec![0.0; 127 * usize::from(decoder.channels())];
     loop {
@@ -87,7 +87,7 @@ fn signed_source_samples_verify_before_float_conversion_without_changing_pcm() {
         assert_eq!(decoder.flac_md5_status(), Some(FlacMd5Status::Verified));
         let mut original = PcmStreamDecoder::open(&fixture(name)).unwrap();
         let mut reference = Vec::new();
-        while let Some(chunk) = original.next_chunk().unwrap() {
+        while let Some(chunk) = original.next_chunk_f64().unwrap() {
             reference.extend(chunk);
         }
         assert_eq!(

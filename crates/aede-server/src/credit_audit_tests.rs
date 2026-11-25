@@ -22,6 +22,17 @@ fn credit_audit_keeps_catalogue_totals_while_filtering_editions() {
             .unwrap()
             .starts_with("release:")
     );
+    let artist = all["items"][0]["artist_reference"].as_str().unwrap();
+    assert!(artist.starts_with("artist:"));
+    let (status, detail, _) = http(
+        address,
+        "GET",
+        &format!("/api/v1/artist?ref={artist}"),
+        Some(&user),
+        "",
+    );
+    assert_eq!(status, 200, "{detail}");
+    assert_eq!(detail["name"], all["items"][0]["artist"]);
     let (_, empty, _) = http(
         address,
         "GET",

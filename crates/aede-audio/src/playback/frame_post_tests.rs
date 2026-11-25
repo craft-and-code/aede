@@ -24,7 +24,7 @@ fn live_ready_neutral_legacy_outputs_keep_one_volume_owner_and_exact_frame_count
 #[test]
 fn refused_wide_pcm_cannot_leak_partial_channels_or_advance_volume() {
     for channels in [8, 6, 3, 2] {
-        for bad in [f32::NAN, f32::INFINITY, 2e12] {
+        for bad in [f64::NAN, f64::INFINITY, 2e12] {
             let mut post =
                 FramePostProcessor::with_channels(48000, channels, Profile::default(), 1.).unwrap();
             let mut invalid = [0.25; 8];

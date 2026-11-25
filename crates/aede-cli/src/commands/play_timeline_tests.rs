@@ -10,11 +10,11 @@ fn consumed_position_keeps_the_heard_occurrence_and_corrects_its_metadata_durati
     timeline
         .begin(1, format(), 10_000, Some(10_100), "first")
         .unwrap();
-    timeline.submitted(1, 48_000 * 8 * 2, 500).unwrap();
+    timeline.submitted(1, 48_000 * 16 * 2, 500).unwrap();
     timeline.set_duration(1, 12_000).unwrap();
     timeline.completed(1).unwrap();
     timeline.begin(2, format(), 0, None, "second").unwrap();
-    timeline.submitted(2, 48_000 * 8, 500).unwrap();
+    timeline.submitted(2, 48_000 * 16, 500).unwrap();
     timeline.completed(2).unwrap();
 
     let first = timeline.position(Some(48_000), 90_000).unwrap();
@@ -54,7 +54,7 @@ fn ffplay_position_starts_at_submission_and_preserves_its_estimated_final_snapsh
     let mut timeline = PlaybackTimeline::new();
     timeline.begin(1, format(), 0, Some(200), "first").unwrap();
     assert!(timeline.position(None, 9_000).is_none());
-    timeline.submitted(1, 48_000 * 8, 9_000).unwrap();
+    timeline.submitted(1, 48_000 * 16, 9_000).unwrap();
     assert_eq!(timeline.position(None, 9_000).unwrap().position_ms, 0);
     let heard = timeline.position(None, 9_500).unwrap();
     assert_eq!(
@@ -78,7 +78,7 @@ fn ffplay_position_starts_at_submission_and_preserves_its_estimated_final_snapsh
     assert_eq!(final_position.position_ms, 1_000);
     assert!(final_position.completed);
     assert!(final_position.estimated);
-    timeline.submitted(2, 48_000 * 8, 12_000).unwrap();
+    timeline.submitted(2, 48_000 * 16, 12_000).unwrap();
     assert_eq!(timeline.position(None, 12_000).unwrap().token, 2);
 }
 
@@ -112,7 +112,7 @@ fn zero_length_occurrences_release_the_bound_and_resets_discard_the_previous_out
     timeline
         .begin(MAX_PENDING, changed, 0, None, "changed")
         .unwrap();
-    timeline.submitted(MAX_PENDING, 44_100 * 4, 10_000).unwrap();
+    timeline.submitted(MAX_PENDING, 44_100 * 8, 10_000).unwrap();
     assert_eq!(timeline.position(Some(0), 10_000).unwrap().position_ms, 0);
 }
 
@@ -128,7 +128,7 @@ fn partial_frame_writes_count_only_complete_audio_and_labels_are_safe_before_ren
             "\u{1b}[2J unsafe\nlabel\t".repeat(20).as_str(),
         )
         .unwrap();
-    timeline.submitted(1, 48_000 * 8 - 1, 0).unwrap();
+    timeline.submitted(1, 48_000 * 16 - 1, 0).unwrap();
     let position = timeline.position(Some(u64::MAX), 0).unwrap();
     assert_eq!(position.position_ms, 999);
     assert!(!position.label.contains(['\u{1b}', '\n', '\t']));

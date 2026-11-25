@@ -56,7 +56,7 @@ pub(super) struct Ramp {
     rate: u32,
     channels: usize,
     device_channels: usize,
-    last: [f32; 8],
+    last: [f64; 8],
 }
 impl Ramp {
     pub(super) fn elapsed(&self) -> Duration {
@@ -92,7 +92,7 @@ impl Ramp {
         pending: &mut PcmConsumer,
         output: &mut [T],
         silence: T,
-        mut convert: impl FnMut(f32) -> T,
+        mut convert: impl FnMut(f64) -> T,
         at: Duration,
         latency: Duration,
     ) {

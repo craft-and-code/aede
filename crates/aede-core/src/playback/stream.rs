@@ -1,6 +1,6 @@
 //! Reusable decoded PCM blocks for local and server playback drivers.
 //!
-//! This layer owns decoding and `f32le` encoding. The caller supplies optional
+//! This layer owns decoding and `f64le` encoding. The caller supplies optional
 //! sample processing, an output sink, and any transport or progress controls.
 //! It never opens a device or sends data over a network.
 
@@ -18,9 +18,9 @@ const BLOCK_FRAMES: usize = 4096;
 /// A decoded block after caller-supplied processing.
 pub struct PcmBlock<'a> {
     /// Interleaved floating-point samples for meters and visualization.
-    pub samples: &'a [f32],
-    /// The same samples encoded as little-endian `f32` for an output sink.
-    pub f32le: &'a [u8],
+    pub samples: &'a [f64],
+    /// The same samples encoded as little-endian `f64` for an output sink.
+    pub f64le: &'a [u8],
     /// Complete PCM frames in the block.
     pub frames: usize,
 }
@@ -77,14 +77,14 @@ pub struct PcmTrack {
     downmix: Option<StereoDownmixer>,
     resampler: Option<RateConverter>,
     pre: Option<aede_dsp::multichannel::Processor>,
-    pending: std::collections::VecDeque<f32>,
+    pending: std::collections::VecDeque<f64>,
     source_eof: bool,
     original_frames: u64,
     started: bool,
     ended: bool,
-    samples: Vec<f32>,
-    stereo: Vec<f32>,
-    converted: Vec<f32>,
+    samples: Vec<f64>,
+    stereo: Vec<f64>,
+    converted: Vec<f64>,
     bytes: Vec<u8>,
 }
 
@@ -162,7 +162,7 @@ impl PcmTrack {
             samples: vec![0.0; sample_capacity],
             stereo: Vec::new(),
             converted: Vec::new(),
-            bytes: vec![0; sample_capacity * 4],
+            bytes: vec![0; sample_capacity * 8],
         })
     }
 
@@ -234,7 +234,7 @@ impl PcmTrack {
             track.format = PcmStreamFormat::new(track.format.sample_rate(), 2)?;
             track.decode_format = track.format;
             track.stereo = vec![0.0; BLOCK_FRAMES * 2];
-            track.bytes = vec![0; BLOCK_FRAMES * 2 * 4];
+            track.bytes = vec![0; BLOCK_FRAMES * 2 * 8];
             track.downmix = Some(downmix);
         }
         Ok(track)
@@ -342,7 +342,7 @@ impl PcmTrack {
     /// returned views are valid until the next call to `read_block`.
     pub fn read_block<E>(
         &mut self,
-        process: impl FnOnce(&mut [f32]) -> Result<(), E>,
+        process: impl FnOnce(&mut [f64]) -> Result<(), E>,
     ) -> Result<Option<PcmBlock<'_>>, StreamError<E>> {
         self.read_block_observed(|_, _| {}, process)
     }
@@ -357,8 +357,8 @@ impl PcmTrack {
     /// errors without interrupting playback.
     pub fn read_block_observed<E>(
         &mut self,
-        mut observe: impl FnMut(PcmStreamFormat, &[f32]),
-        process: impl FnOnce(&mut [f32]) -> Result<(), E>,
+        mut observe: impl FnMut(PcmStreamFormat, &[f64]),
+        process: impl FnOnce(&mut [f64]) -> Result<(), E>,
     ) -> Result<Option<PcmBlock<'_>>, StreamError<E>> {
         if self.ended {
             return Ok(None);
@@ -393,7 +393,7 @@ impl PcmTrack {
     }
     fn read_source_stage<E>(
         &mut self,
-        observe: &mut impl FnMut(PcmStreamFormat, &[f32]),
+        observe: &mut impl FnMut(PcmStreamFormat, &[f64]),
     ) -> Result<(), StreamError<E>> {
         let channels = usize::from(self.source_format.channels());
         while self.pending.is_empty() && !self.source_eof {
@@ -441,22 +441,22 @@ impl PcmTrack {
 }
 
 fn finish_block<'a, E>(
-    samples: &'a mut [f32],
+    samples: &'a mut [f64],
     bytes: &'a mut Vec<u8>,
     channels: u16,
-    process: impl FnOnce(&mut [f32]) -> Result<(), E>,
+    process: impl FnOnce(&mut [f64]) -> Result<(), E>,
 ) -> Result<PcmBlock<'a>, StreamError<E>> {
     process(samples).map_err(StreamError::Process)?;
     if samples.iter().any(|sample| !sample.is_finite()) {
         return Err(StreamError::NonFiniteSample);
     }
-    bytes.resize(samples.len() * 4, 0);
-    for (sample, encoded) in samples.iter().zip(bytes.as_chunks_mut::<4>().0.iter_mut()) {
+    bytes.resize(samples.len() * 8, 0);
+    for (sample, encoded) in samples.iter().zip(bytes.as_chunks_mut::<8>().0.iter_mut()) {
         encoded.copy_from_slice(&sample.to_le_bytes());
     }
     Ok(PcmBlock {
         samples,
-        f32le: bytes,
+        f64le: bytes,
         frames: samples.len() / usize::from(channels),
     })
 }

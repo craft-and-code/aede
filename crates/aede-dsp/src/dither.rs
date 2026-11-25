@@ -22,53 +22,53 @@ impl TpdfQuantizer {
         }
     }
 
-    pub fn i8(&mut self, sample: f32) -> i8 {
+    pub fn i8(&mut self, sample: f64) -> i8 {
         self.signed(sample, 8) as i8
     }
 
-    pub fn i16(&mut self, sample: f32) -> i16 {
+    pub fn i16(&mut self, sample: f64) -> i16 {
         self.signed(sample, 16) as i16
     }
 
-    pub fn i24(&mut self, sample: f32) -> i32 {
+    pub fn i24(&mut self, sample: f64) -> i32 {
         self.signed(sample, 24) as i32
     }
 
-    pub fn i32(&mut self, sample: f32) -> i32 {
+    pub fn i32(&mut self, sample: f64) -> i32 {
         self.signed(sample, 32) as i32
     }
 
     /// Quantize a normalized float for a signed 64-bit device format.
-    pub fn i64(&mut self, sample: f32) -> i64 {
+    pub fn i64(&mut self, sample: f64) -> i64 {
         self.signed(sample, 64) as i64
     }
 
     /// Quantize a normalized float for an unsigned 64-bit device format.
-    pub fn u64(&mut self, sample: f32) -> u64 {
+    pub fn u64(&mut self, sample: f64) -> u64 {
         self.unsigned(sample, 64) as u64
     }
 
-    pub fn u8(&mut self, sample: f32) -> u8 {
+    pub fn u8(&mut self, sample: f64) -> u8 {
         self.unsigned(sample, 8) as u8
     }
 
-    pub fn u16(&mut self, sample: f32) -> u16 {
+    pub fn u16(&mut self, sample: f64) -> u16 {
         self.unsigned(sample, 16) as u16
     }
 
-    pub fn u24(&mut self, sample: f32) -> u32 {
+    pub fn u24(&mut self, sample: f64) -> u32 {
         self.unsigned(sample, 24) as u32
     }
 
-    pub fn u32(&mut self, sample: f32) -> u32 {
+    pub fn u32(&mut self, sample: f64) -> u32 {
         self.unsigned(sample, 32) as u32
     }
 
-    fn unsigned(&mut self, sample: f32, bits: u32) -> i128 {
+    fn unsigned(&mut self, sample: f64, bits: u32) -> i128 {
         self.signed(sample, bits) + (1_i128 << (bits - 1))
     }
 
-    fn signed(&mut self, sample: f32, bits: u32) -> i128 {
+    fn signed(&mut self, sample: f64, bits: u32) -> i128 {
         let half_range = 1_i128 << (bits - 1);
         if sample <= -1.0 {
             return -half_range;
@@ -76,7 +76,7 @@ impl TpdfQuantizer {
         if sample >= 1.0 {
             return half_range - 1;
         }
-        let scaled = f64::from(sample) * half_range as f64;
+        let scaled = sample * half_range as f64;
         let dither = self.uniform() - self.uniform();
         // A large 64-bit grid value has no f64 room for an added one-LSB noise.
         // Keep its integral part in i128 so the final dither is not rounded away.

@@ -7,7 +7,7 @@ pub struct PostProcessor {
     /// Captured filter configuration, immutable until the output is reopened.
     profile: Profile,
     pipeline: LivePipeline,
-    ready: VecDeque<[f32; 2]>,
+    ready: VecDeque<[f64; 2]>,
     volume: f64,
     step: f64,
     target: f64,
@@ -20,7 +20,7 @@ pub struct PostProcessor {
 }
 impl PostProcessor {
     /// Prepare off the callback and validate the initial volume.
-    pub fn new(rate: u32, profile: Profile, volume: f32) -> Result<Self, String> {
+    pub fn new(rate: u32, profile: Profile, volume: f64) -> Result<Self, String> {
         if !volume.is_finite() || !(0. ..=1.).contains(&volume) {
             return Err("Invalid playback volume.".into());
         }
@@ -30,9 +30,9 @@ impl PostProcessor {
             profile,
             pipeline,
             ready: VecDeque::new(),
-            volume: f64::from(volume),
+            volume,
             step: 0.,
-            target: f64::from(volume),
+            target: volume,
             remaining: 0,
             finished: false,
             input: 0,
@@ -40,7 +40,7 @@ impl PostProcessor {
             controls: None,
         })
     }
-    pub(super) fn filters(rate: u32, profile: Profile, volume: f32) -> Result<Self, String> {
+    pub(super) fn filters(rate: u32, profile: Profile, volume: f64) -> Result<Self, String> {
         let mut post = Self::new(rate, profile.clone(), volume)?;
         post.pipeline = LivePipeline::filters(rate, &profile).map_err(|e| e.to_string())?;
         Ok(post)
@@ -49,7 +49,7 @@ impl PostProcessor {
     pub fn for_profile(
         rate: u32,
         profile: &super::PlaybackProfile,
-        volume: f32,
+        volume: f64,
     ) -> Result<Option<Self>, String> {
         profile.validate()?;
         if profile.requires_post() {
@@ -77,12 +77,12 @@ impl PostProcessor {
         self.finished
     }
     /// Apply a smoothed local volume once before the final filters/protection.
-    pub fn push(&mut self, frame: [f32; 2], volume: f32) -> Result<(), String> {
+    pub fn push(&mut self, frame: [f64; 2], volume: f64) -> Result<(), String> {
         if self.finished {
             return Err("Playback output is already finalized.".into());
         }
         validate_input(&frame, volume)?;
-        let target = f64::from(volume);
+        let target = volume;
         if target != self.target {
             self.target = target;
             self.remaining = (self.rate as usize / 200).max(1);
@@ -95,7 +95,7 @@ impl PostProcessor {
                 self.volume = self.target;
             }
         }
-        let frame = frame.map(|v| (f64::from(v) * self.volume) as f32);
+        let frame = frame.map(|v| v * self.volume);
         self.input = self
             .input
             .checked_add(1)
@@ -109,7 +109,7 @@ impl PostProcessor {
         Ok(())
     }
     /// Take one produced device frame, retaining detector latency internally.
-    pub fn pop(&mut self) -> Option<[f32; 2]> {
+    pub fn pop(&mut self) -> Option<[f64; 2]> {
         self.ready.pop_front()
     }
     /// Number of ready frames waiting for the device queue.
@@ -141,7 +141,7 @@ impl PostProcessor {
     /// Observed levels are post-source/post-volume input and protected output, before the device.
     pub fn diagnostics(&self) -> crate::dsp::effects::DspDiagnostics {
         let mut snapshot = self.pipeline.diagnostics();
-        snapshot.volume = self.volume as f32;
+        snapshot.volume = self.volume;
         if let Some(controls) = self.controls {
             snapshot.source_gain_db = Some(controls.gain_db);
             snapshot.preventive_headroom_db = controls.headroom.map(|h| h.gain_db);
@@ -169,7 +169,7 @@ impl PostProcessor {
     }
 }
 // Validate the entire active frame before any pair can advance its gain or filter state.
-pub(super) fn validate_input(frame: &[f32], volume: f32) -> Result<(), String> {
+pub(super) fn validate_input(frame: &[f64], volume: f64) -> Result<(), String> {
     if frame.iter().any(|v| !v.is_finite() || v.abs() > 1e12) {
         return Err("Invalid playback samples.".into());
     }

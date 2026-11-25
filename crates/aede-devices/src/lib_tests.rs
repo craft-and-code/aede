@@ -75,3 +75,45 @@ fn cancelled_embedded_cast_never_opens_a_source_or_network_listener() {
             .contains("cancelled before admission")
     );
 }
+
+#[test]
+fn live_hls_refuses_foreign_or_malformed_urls_and_a_cancelled_owner_before_network_admission() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let options = CastOptions {
+        bind: Ipv4Addr::LOCALHOST,
+        protocol: DeviceProtocol::Googlecast,
+        device: "127.0.0.1:8009".into(),
+        port: None,
+        replace: false,
+        volume: None,
+        certificate_sha256: Some("a".repeat(64)),
+    };
+    for url in [
+        "https://127.0.0.1:80/cap/index.m3u8",
+        "http://192.168.1.20:80/cap/index.m3u8",
+        "http://127.0.0.1:0/cap/index.m3u8",
+        "http://127.0.0.1:80/cap/index.m3u8?secret",
+        "http://127.0.0.1:80@192.168.1.20/cap/index.m3u8",
+    ] {
+        assert!(
+            cast_hls_controlled(
+                options.clone(),
+                url.into(),
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false))
+            )
+            .is_err(),
+            "{url}"
+        );
+    }
+    assert!(
+        cast_hls_controlled(
+            options,
+            "http://127.0.0.1:80/cap/index.m3u8".into(),
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicBool::new(false))
+        )
+        .unwrap_err()
+        .contains("cancelled before admission")
+    );
+}

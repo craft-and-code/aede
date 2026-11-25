@@ -11,16 +11,16 @@ pub(crate) fn current_report(a: &FileAnalysis, path: &str, size: u64, mtime: u64
         && a.still_applies(size, mtime)
         && a.decoder_is_current()
 }
-pub(crate) fn report_peak(a: &FileAnalysis) -> Option<f32> {
+pub(crate) fn report_peak(a: &FileAnalysis) -> Option<f64> {
     let linear = |db: f64| {
         let p = 10_f64.powf(db / 20.);
-        (db.is_finite() && p.is_finite() && p <= f64::from(f32::MAX)).then_some(p as f32)
+        (db.is_finite() && p.is_finite() && p <= f64::MAX).then_some(p)
     };
     let peak = linear(a.true_peak_dbtp?)?;
     Some(a.peak_dbfs.and_then(linear).map_or(peak, |p| peak.max(p)))
 }
 /// True peak including the stored sample floor; clipping-only reports need no LUFS value.
-pub fn analysis_peak(analyses: &[FileAnalysis], file: &AudioFile) -> Option<f32> {
+pub fn analysis_peak(analyses: &[FileAnalysis], file: &AudioFile) -> Option<f64> {
     analyses.iter().rev().find_map(|a| {
         current_report(a, &file.path, file.size, file.mtime)
             .then(|| report_peak(a))
@@ -34,7 +34,7 @@ pub fn source_peak(
     cache: &Conclusions,
     file: &AudioFile,
     album: bool,
-) -> Option<f32> {
+) -> Option<f64> {
     let peak = |f: &AudioFile| {
         analysis_peak(&cache.analyses, f).or_else(|| analysis_peak(&catalog.analyses, f))
     };
@@ -47,7 +47,7 @@ pub fn source_peak(
         else {
             return peak(file);
         };
-        let mut maximum = 0_f32;
+        let mut maximum = 0_f64;
         let mut found = false;
         for track in catalog
             .tracks

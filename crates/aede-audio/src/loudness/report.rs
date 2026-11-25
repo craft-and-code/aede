@@ -113,23 +113,20 @@ impl ProgrammeCache {
             } else {
                 let Some(lufs) = value["measurement"]["integrated_lufs"]
                     .as_f64()
-                    .filter(|v| v.is_finite() && v.abs() <= f32::MAX as f64)
+                    .filter(|v| v.is_finite() && 10_f64.powf(*v / 20.).is_finite())
                 else {
                     return Ok(None);
                 };
                 let peak = match value["measurement"].get("true_peak") {
                     Some(Value::Null) => None,
-                    Some(v) => match v
-                        .as_f64()
-                        .filter(|n| n.is_finite() && (*n as f32) > 0. && *n <= f32::MAX as f64)
-                    {
-                        Some(n) => Some(n as f32),
+                    Some(v) => match v.as_f64().filter(|n| n.is_finite() && *n > 0.) {
+                        Some(n) => Some(n),
                         None => return Ok(None),
                     },
                     None => return Ok(None),
                 };
                 Some(Measurement {
-                    integrated_lufs: lufs as f32,
+                    integrated_lufs: lufs,
                     true_peak: peak,
                 })
             };

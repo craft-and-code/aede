@@ -15,7 +15,7 @@ fn render<T: DeviceSample>(
 ) {
     if signals.paused.load(Ordering::Acquire) || signals.failed.load(Ordering::Acquire) {
         data.fill(T::EQUILIBRIUM);
-        signals.level.store(0_f32.to_bits(), Ordering::Relaxed);
+        signals.level.store(0_f64.to_bits(), Ordering::Relaxed);
         return;
     }
     let processed = signals.processed.load(Ordering::Acquire);
@@ -37,14 +37,14 @@ fn render<T: DeviceSample>(
     let mut energy = 0_f64;
     ring.render_mapped(data, T::EQUILIBRIUM, |sample| {
         let value = sample * volume;
-        energy += f64::from(value).powi(2);
+        energy += value.powi(2);
         T::from_pcm(value, quantizer)
     });
     // This meter includes output silence; clock counts only actual source consumption.
     let level = if data.is_empty() {
         0.
     } else {
-        ((energy / data.len() as f64).sqrt() as f32 * 4.).min(1.)
+        ((energy / data.len() as f64).sqrt() * 4.).min(1.)
     };
     signals.level.store(level.to_bits(), Ordering::Relaxed);
     // The consumer's snapshot is callback-local except for atomic counters.

@@ -140,7 +140,7 @@ impl PlaybackProfile {
             next.preamp = value["preamp"]
                 .as_f64()
                 .filter(|v| v.is_finite())
-                .ok_or("Invalid album preamp.")? as f32;
+                .ok_or("Invalid album preamp.")? as f64;
             next.validate()?;
             return Ok(
                 json!({"version":1,"profile":next.document()?,"view":next.equalizer_view(rate)?}),

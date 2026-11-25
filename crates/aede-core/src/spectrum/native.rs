@@ -31,7 +31,12 @@ pub(super) fn analyze(
             if read == 0 {
                 break;
             }
-            sink(&packet[..read * channels])?;
+            sink(
+                &packet[..read * channels]
+                    .iter()
+                    .map(|v| *v as f32)
+                    .collect::<Vec<_>>(),
+            )?;
             frames = frames
                 .checked_add(read as u64)
                 .ok_or("spectrogram frame count overflow")?;

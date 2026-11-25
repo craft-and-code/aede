@@ -59,7 +59,6 @@ impl PlaybackProfile {
             value[key]
                 .as_f64()
                 .filter(|n| n.is_finite() && (min..=max).contains(n))
-                .map(|n| n as f32)
                 .ok_or_else(|| format!("Invalid DSP value: {key}."))
         };
         let enabled = value
@@ -311,7 +310,6 @@ pub(super) fn read_impulse(value: &Value) -> Result<Arc<Impulse>, String> {
         .map(|v| {
             v.as_f64()
                 .filter(|v| v.is_finite() && v.abs() <= 1e6)
-                .map(|v| v as f32)
                 .ok_or("Invalid IR coefficient.")
         })
         .collect();

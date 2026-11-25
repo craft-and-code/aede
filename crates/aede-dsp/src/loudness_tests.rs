@@ -1,9 +1,9 @@
 use super::*;
 
-fn sine(rate: u32, amplitude: f32) -> Vec<f32> {
+fn sine(rate: u32, amplitude: f64) -> Vec<f64> {
     (0..rate)
         .map(|frame| {
-            (std::f32::consts::TAU * 1000.0 * frame as f32 / rate as f32).sin() * amplitude
+            (std::f64::consts::TAU * 1000.0 * frame as f64 / rate as f64).sin() * amplitude
         })
         .collect()
 }
@@ -52,7 +52,7 @@ fn invalid_pcm_is_refused_without_changing_the_measurement() {
     meter.push(format, &samples).unwrap();
     let previous = meter.measurement().unwrap();
     assert!(matches!(
-        meter.push(format, &[f32::NAN]),
+        meter.push(format, &[f64::NAN]),
         Err(LoudnessError::InvalidBuffer)
     ));
     assert!(matches!(
@@ -116,18 +116,18 @@ fn format_changes_release_completed_pcm_windows_without_changing_gating() {
             EbuR128::new(u32::from(channels), rate, Mode::I | Mode::TRUE_PEAK).unwrap();
         let mut tail = PeakTail::new(format);
         for block in samples.chunks(usize::from(channels) * 733) {
-            section.add_frames_f32(block).unwrap();
+            section.add_frames_f64(block).unwrap();
             tail.push(block);
             programme.push(format, block).unwrap();
         }
         reference.push((section, tail));
     }
     let expected_lufs =
-        EbuR128::loudness_global_multiple(reference.iter().map(|(meter, _)| meter)).unwrap() as f32;
+        EbuR128::loudness_global_multiple(reference.iter().map(|(meter, _)| meter)).unwrap();
     let expected_peak = reference
         .iter()
         .map(|(meter, tail)| tail.peak(meter).unwrap().unwrap())
-        .fold(0.0_f32, f32::max);
+        .fold(0.0_f64, f64::max);
     let actual = programme.measurement().unwrap().unwrap();
     assert_eq!(actual.integrated_lufs, expected_lufs);
     assert_eq!(actual.true_peak, Some(expected_peak));
@@ -254,8 +254,8 @@ fn low_rate_invalid_buffers_are_refused_before_starting_a_programme() {
             let format = PcmFormat::new(rate, channels).expect("positive PCM format");
             let mut invalid = vec![
                 Vec::new(),
-                vec![f32::NAN; usize::from(channels)],
-                vec![f32::INFINITY; usize::from(channels)],
+                vec![f64::NAN; usize::from(channels)],
+                vec![f64::INFINITY; usize::from(channels)],
             ];
             if channels == 2 {
                 invalid.push(vec![0.0]);

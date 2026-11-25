@@ -478,10 +478,10 @@ impl Args {
 
     /// Validate tone values with the same domain rules used by processing.
     pub(crate) fn playback_tone(&self) -> Result<ToneControls, String> {
-        let level = |name| -> Result<f32, String> {
+        let level = |name| -> Result<f64, String> {
             self.playback_value(name)?
                 .map(|raw| {
-                    raw.parse::<f32>()
+                    raw.parse::<f64>()
                         .map_err(|_| format!("--{name} needs a numeric dB value"))
                 })
                 .transpose()

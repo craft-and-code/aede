@@ -5,14 +5,14 @@ fn eight_channel_limiter_uses_one_gain_and_observes_every_speaker() {
         .map(|n| {
             std::array::from_fn::<_, 8, _>(|ch| {
                 let signal =
-                    if (200..300).contains(&n) { 3. } else { 0.1 } * (n as f32 * 0.2).sin();
-                signal * (ch + 1) as f32 / 8.
+                    if (200..300).contains(&n) { 3. } else { 0.1 } * (n as f64 * 0.2).sin();
+                signal * (ch + 1) as f64 / 8.
             })
         })
         .collect();
     let run = |size| {
         let mut limiter = LinkedLimiter::<8>::new(48000, -1.).unwrap();
-        let mut output: Vec<[f32; 8]> = Vec::new();
+        let mut output: Vec<[f64; 8]> = Vec::new();
         for chunk in source.chunks(size) {
             output.extend(limiter.push(chunk).unwrap());
         }
@@ -24,7 +24,7 @@ fn eight_channel_limiter_uses_one_gain_and_observes_every_speaker() {
         for frame in &output {
             peak.push(*frame).unwrap();
             for (ch, value) in frame.iter().take(7).enumerate() {
-                assert!((*value - frame[7] * (ch + 1) as f32 / 8.).abs() < 1e-6);
+                assert!((*value - frame[7] * (ch + 1) as f64 / 8.).abs() < 1e-6);
             }
         }
         assert!(peak.finish().unwrap() <= 10_f64.powf(-1. / 20.) + 1e-6);
@@ -40,7 +40,7 @@ fn linked_limiter_keeps_frame_count_and_ceiling_across_block_boundaries() {
             .map(|n| {
                 let amplitude = if (700..900).contains(&n) { 3. } else { 0.2 };
                 let v = amplitude
-                    * (std::f32::consts::FRAC_PI_2 * (n % 4) as f32 + std::f32::consts::FRAC_PI_4)
+                    * (std::f64::consts::FRAC_PI_2 * (n % 4) as f64 + std::f64::consts::FRAC_PI_4)
                         .sin();
                 [v, v * 0.25]
             })
@@ -70,7 +70,7 @@ fn linked_limiter_keeps_frame_count_and_ceiling_across_block_boundaries() {
 #[test]
 fn quiet_audio_is_only_delayed_internally_and_invalid_input_does_not_advance() {
     let mut l = Limiter::new(48000, -1.).unwrap();
-    assert!(l.push(&[[f32::NAN, 0.]]).is_err());
+    assert!(l.push(&[[f64::NAN, 0.]]).is_err());
     let input = vec![[0.125, -0.25]; 1000];
     let mut out = l.push(&input).unwrap().to_vec();
     out.extend_from_slice(l.finish().unwrap());
@@ -106,7 +106,7 @@ fn deterministic_transient_and_phase_stress_never_exposes_an_over_ceiling_block(
                                 + 0.73)
                                 .sin()
                         }
-                    } as f32;
+                    };
                     [a, if kind % 2 == 0 { a } else { -0.7 * a }]
                 })
                 .collect();
@@ -122,7 +122,7 @@ fn deterministic_transient_and_phase_stress_never_exposes_an_over_ceiling_block(
                 let mut meter = ebur128::EbuR128::new(2, rate, ebur128::Mode::TRUE_PEAK).unwrap();
                 let mut samples: Vec<_> = output.iter().flatten().copied().collect();
                 samples.extend([0.; 128]);
-                meter.add_frames_f32(&samples).unwrap();
+                meter.add_frames_f64(&samples).unwrap();
                 for ch in 0..2 {
                     let peak = meter.true_peak(ch).unwrap();
                     assert!(

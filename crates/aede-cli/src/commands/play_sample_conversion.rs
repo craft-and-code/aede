@@ -20,7 +20,7 @@ impl SampleConversion {
             quantized,
         }
     }
-    pub(super) fn convert<T: DeviceSample>(&mut self, sample: f32) -> T {
+    pub(super) fn convert<T: DeviceSample>(&mut self, sample: f64) -> T {
         let before = self.quantizer.stats().quantized_samples;
         let value = T::from_pcm(sample, &mut self.quantizer);
         let count = self.quantizer.stats().quantized_samples - before;

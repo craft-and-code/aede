@@ -39,7 +39,7 @@ fn visit(
         frames = frames
             .checked_add((samples.len() / usize::from(channels)) as u64)
             .ok_or("spectrogram frame count overflow")?;
-        sink(&samples)?;
+        sink(&samples.iter().map(|v| *v as f32).collect::<Vec<_>>())?;
     }
     if frames == 0 {
         return Err("external decoder returned no audio".into());

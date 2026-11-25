@@ -6,13 +6,13 @@ use super::{LoudnessProgramme, Measurement};
 use crate::PcmFormat;
 use crate::reference_signals::{sine, stereo};
 
-fn final_burst(rate: u32) -> Vec<f32> {
+fn final_burst(rate: u32) -> Vec<f64> {
     let mut samples = sine(rate, rate as usize, 0.001, 1000.0, 0.0);
     samples.extend(sine(rate, 4, 0.5, f64::from(rate) / 4.0, 45.0));
     samples
 }
 
-fn programme(rate: u32, channels: u16, mono: &[f32]) -> LoudnessProgramme {
+fn programme(rate: u32, channels: u16, mono: &[f64]) -> LoudnessProgramme {
     let mut meter = LoudnessProgramme::new();
     let samples = if channels == 2 {
         stereo(mono)

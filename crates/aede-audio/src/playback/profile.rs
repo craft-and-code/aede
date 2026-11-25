@@ -6,18 +6,18 @@ use crate::dsp::{
 /// Version of the portable playback profile document.
 pub const PROFILE_VERSION: u64 = 1;
 /// Shared programme loudness target for source adapters supplying measured levels.
-pub const TARGET_LUFS: f32 = -18.;
+pub const TARGET_LUFS: f64 = -18.;
 /// Intentional global preamp range; importers must refuse rather than clip.
 pub const PREAMP_DB_LIMITS: [f64; 2] = [-12., 12.];
 /// Loudness/peak evidence from the admitted, unprocessed source; album evidence is explicit.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SourceLevels {
     /// Integrated track loudness in LUFS.
-    pub track_lufs: Option<f32>,
+    pub track_lufs: Option<f64>,
     /// Integrated album loudness in LUFS, never an average of track LUFS values.
-    pub album_lufs: Option<f32>,
+    pub album_lufs: Option<f64>,
     /// Linear peak before normalization.
-    pub peak: Option<f32>,
+    pub peak: Option<f64>,
 }
 
 /// Normalization is resolved by a source owner, independently of the output device.
@@ -64,11 +64,11 @@ pub struct PlaybackProfile {
     /// Source normalization scope; gain resolution stays with the source owner.
     pub normalize: Normalization,
     /// Low-shelf gain in dB.
-    pub bass: f32,
+    pub bass: f64,
     /// High-shelf gain in dB.
-    pub treble: f32,
+    pub treble: f64,
     /// Intentional fixed preamp in dB, distinct from preventive headroom.
-    pub preamp: f32,
+    pub preamp: f64,
     /// Immutable imported baselines for left/right controls; not audio processing stages.
     #[cfg(feature = "profiles-json")]
     pub room_corrections: [Option<std::sync::Arc<super::RoomOrigin>>; 2],
@@ -97,14 +97,14 @@ pub enum SourceGain {
     /// Local raw source; peak is before this source gain.
     Unprocessed {
         /// Resolved normalization gain in dB; zero means no normalization.
-        gain_db: f32,
+        gain_db: f64,
         /// Current original source peak, if available.
-        peak: Option<f32>,
+        peak: Option<f64>,
     },
     /// Remote PCM already contains source normalization; peak includes that gain.
     AlreadyApplied {
         /// Current post-normalization peak reported by the source owner.
-        peak: Option<f32>,
+        peak: Option<f64>,
     },
 }
 /// Admission result shared by local sessions and separate voices of a post-mix renderer.
@@ -113,7 +113,7 @@ pub struct PreparedControls {
     /// Captured shared tone profile.
     pub tone: ToneControls,
     /// Gain to apply exactly once before the final post-mix stage.
-    pub gain_db: f32,
+    pub gain_db: f64,
     /// Fixed additional attenuation and whether its peak was measured.
     pub headroom: Option<Headroom>,
 }
@@ -138,7 +138,7 @@ impl PlaybackProfile {
             }
         }
         if !self.preamp.is_finite()
-            || !(PREAMP_DB_LIMITS[0]..=PREAMP_DB_LIMITS[1]).contains(&f64::from(self.preamp))
+            || !(PREAMP_DB_LIMITS[0]..=PREAMP_DB_LIMITS[1]).contains(&self.preamp)
         {
             return Err("Invalid DSP preamp.".into());
         }
@@ -251,12 +251,12 @@ impl PlaybackProfile {
         ToneControls::new(self.bass, self.treble).map_err(|e| e.to_string())
     }
     /// Conservative legacy gain for sinks that do not own a complete output protector.
-    pub fn gain(&self) -> Result<f32, String> {
+    pub fn gain(&self) -> Result<f64, String> {
         Ok(self.preamp + self.tone()?.safe_preamp_db())
     }
     /// Fixed reserve for normalized source peaks and prepared output resources.
     /// Tone and preamp act on the signal before the final output protector.
-    pub fn headroom(&self, rate: u32, peak: Option<f32>) -> Result<Headroom, String> {
+    pub fn headroom(&self, rate: u32, peak: Option<f64>) -> Result<Headroom, String> {
         self.validate()?;
         effects::preventive_headroom(
             peak,
@@ -300,8 +300,8 @@ impl PlaybackProfile {
     /// Adjust a gain resolved at an explicitly known reference, before any source processing.
     pub fn reference_gain(
         &self,
-        gain_db: Option<f32>,
-        peak: Option<f32>,
+        gain_db: Option<f64>,
+        peak: Option<f64>,
         reference_lufs: f64,
     ) -> Result<SourceGain, String> {
         self.validate()?;
@@ -319,7 +319,7 @@ impl PlaybackProfile {
                 + if self.normalize == Normalization::Off {
                     0.
                 } else {
-                    (f64::from(self.render.target_lufs) - reference_lufs) as f32
+                    self.render.target_lufs - reference_lufs
                 },
             peak,
         })
@@ -327,7 +327,7 @@ impl PlaybackProfile {
     /// Confirm the requested source reference; never undo unknown headroom caps.
     pub fn received_gain(
         &self,
-        peak: Option<f32>,
+        peak: Option<f64>,
         reference_lufs: Option<f64>,
     ) -> Result<SourceGain, String> {
         self.validate()?;
@@ -336,7 +336,7 @@ impl PlaybackProfile {
         }
         if self.normalize == Normalization::Off
             || self.render.target_lufs == TARGET_LUFS && reference_lufs.is_none()
-            || reference_lufs.is_some_and(|v| v as f32 == self.render.target_lufs)
+            || reference_lufs.is_some_and(|v| v == self.render.target_lufs)
         {
             return Ok(SourceGain::AlreadyApplied { peak });
         }
@@ -356,7 +356,7 @@ impl PlaybackProfile {
                 } else {
                     gain_db
                 };
-                let factor = 10_f32.powf(gain_db / 20.);
+                let factor = 10_f64.powf(gain_db / 20.);
                 (gain_db, Some(peak.unwrap_or(1.) * factor), peak.is_some())
             }
         };

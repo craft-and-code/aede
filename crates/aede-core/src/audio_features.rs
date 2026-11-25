@@ -21,7 +21,10 @@ pub fn extract(
     track.set_output_rate(RATE).map_err(|e| e.to_string())?;
     let origin = Instant::now();
     extract_source(
-        &mut track,
+        &mut AnalysisSource {
+            track,
+            samples: Vec::new(),
+        },
         usize::from(format.channels()),
         checkpoint,
         || origin.elapsed(),
@@ -31,11 +34,24 @@ pub fn extract(
 trait Source {
     fn read_samples(&mut self) -> Result<Option<&[f32]>, String>;
 }
-impl Source for PcmTrack {
+struct AnalysisSource {
+    track: PcmTrack,
+    samples: Vec<f32>,
+}
+impl Source for AnalysisSource {
     fn read_samples(&mut self) -> Result<Option<&[f32]>, String> {
-        self.read_block::<std::convert::Infallible>(|_| Ok(()))
-            .map(|block| block.map(|block| block.samples))
-            .map_err(|error| error.to_string())
+        let Some(block) = self
+            .track
+            .read_block::<std::convert::Infallible>(|_| Ok(()))
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok(None);
+        };
+        // The descriptor API consumes float32; this branch never returns samples to playback.
+        self.samples.clear();
+        self.samples
+            .extend(block.samples.iter().map(|sample| *sample as f32));
+        Ok(Some(&self.samples))
     }
 }
 

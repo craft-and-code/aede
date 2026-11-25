@@ -9,11 +9,11 @@ fn unchanged_album_filters_are_identical_across_arbitrary_natural_track_cuts() {
         channel.equalizer.bands[0].enabled = true;
         channel.equalizer.bands[0].gain_db = 6.;
     }
-    let input: Vec<f32> = (0..8192).map(|n| (n as f32 * 0.027).sin() * 0.2).collect();
+    let input: Vec<f64> = (0..8192).map(|n| (n as f64 * 0.027).sin() * 0.2).collect();
     let render = |split: bool| {
         let mut session = PcmSession::unclipped(format, 44100, ToneControls::FLAT).unwrap();
         let mut result = Vec::new();
-        let chunks: Vec<&[f32]> = if split {
+        let chunks: Vec<&[f64]> = if split {
             vec![&input[..1234], &input[1234..5678], &input[5678..]]
         } else {
             vec![&input]

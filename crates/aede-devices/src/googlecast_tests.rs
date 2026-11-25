@@ -4,6 +4,22 @@ use super::*;
 mod fixtures;
 use fixtures::{Scenario, receiver};
 
+fn live_options(target: String, pin: String) -> CastOptions {
+    CastOptions {
+        bind: Ipv4Addr::LOCALHOST,
+        device: target,
+        certificate_sha256: Some(pin),
+        protocol: crate::DeviceProtocol::Googlecast,
+        replace: false,
+        port: None,
+        volume: None,
+    }
+}
+
+fn playback_state(status: &Value) -> Result<bool, String> {
+    super::playback_state(status, &mut None)
+}
+
 #[tokio::test]
 async fn a_pinned_tls_receiver_fetches_exact_original_bytes_without_touching_the_source() {
     use std::sync::Arc;
@@ -347,6 +363,8 @@ async fn cast_current_poll_replies_still_reject_foreign_session_or_content() {
     for case in [
         poll_fixtures::StatusCase::CurrentPollForeignSession,
         poll_fixtures::StatusCase::CurrentPollForeignContent,
+        poll_fixtures::StatusCase::CurrentPollLoadingForeignSession,
+        poll_fixtures::StatusCase::CurrentPollLoadingForeignContent,
     ] {
         let (result, observed) = poll_fixtures::exercise(case).await;
         assert_eq!(observed.polls.len(), 1, "{case:?}; {observed:?}");
@@ -396,4 +414,295 @@ async fn cast_broadcast_takeover_cannot_hide_behind_a_retired_own_poll_id() {
             .unwrap_err()
             .contains("another controller changed the Cast media session")
     );
+}
+
+#[tokio::test]
+async fn caller_owned_hls_uses_pinned_cast_tls_reports_playing_and_stops_its_own_session() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let (endpoint, pin, server) = fixtures::tls_receiver(Scenario::Live).await;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let started = Arc::new(AtomicBool::new(false));
+    let stop = cancelled.clone();
+    let playing = started.clone();
+    let worker = tokio::task::spawn_blocking(move || {
+        crate::cast_hls_controlled(
+            crate::CastOptions {
+                bind: Ipv4Addr::LOCALHOST,
+                device: endpoint,
+                protocol: crate::DeviceProtocol::Googlecast,
+                port: None,
+                replace: false,
+                volume: None,
+                certificate_sha256: Some(pin),
+            },
+            "http://127.0.0.1:10000/cap/index.m3u8".into(),
+            cancelled,
+            started,
+        )
+    });
+    timeout(Duration::from_secs(8), async {
+        while !playing.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.store(true, Ordering::Release);
+    timeout(Duration::from_secs(4), worker)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(server.await.unwrap().last().unwrap(), "STOP");
+}
+
+#[tokio::test]
+async fn live_load_failure_keeps_the_receiver_code_when_stop_cannot_confirm() {
+    let (endpoint, pin, server) = fixtures::tls_receiver(Scenario::LiveRefuse).await;
+    let (_stop, signal) = watch::channel(false);
+    let started = std::sync::atomic::AtomicBool::new(false);
+    let error = live(
+        &live_options(endpoint, pin),
+        "http://127.0.0.1:10000/private-cap/index.m3u8",
+        signal,
+        &started,
+        &mut CastLiveReport::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("LOAD_FAILED"), "{error}");
+    assert!(error.contains("code 104"), "{error}");
+    assert!(!error.contains("code 999"), "{error}");
+    assert!(error.contains("player code 4001"), "{error}");
+    assert!(error.contains("reason UNKNOWN"), "{error}");
+    assert!(error.contains("MEDIA_STATUS=0, last=none"), "{error}");
+    assert!(error.contains("Stop"), "{error}");
+    assert!(!error.contains("private-cap"), "{error}");
+    assert!(!started.load(std::sync::atomic::Ordering::Acquire));
+    assert!(!server.await.unwrap().iter().any(|event| event == "STOP"));
+}
+
+#[tokio::test]
+async fn live_failure_reports_load_progress_and_distinguishes_the_stop_rejection() {
+    let (endpoint, pin, server) = fixtures::tls_receiver(Scenario::LiveRefuseAfterLoading).await;
+    let (error, report) = tokio::task::spawn_blocking(move || {
+        let mut report = CastLiveReport::default();
+        let result = crate::cast_hls_controlled_with_report(
+            live_options(endpoint, pin),
+            "http://127.0.0.1:10000/private-cap/index.m3u8".into(),
+            Default::default(),
+            Default::default(),
+            &mut report,
+        );
+        (result.unwrap_err(), report)
+    })
+    .await
+    .unwrap();
+    let mut encoded = serde_json::to_value(&report).unwrap();
+    let decoded: CastLiveReport = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
+    assert!(
+        encoded
+            .as_object_mut()
+            .unwrap()
+            .remove("elapsedMs")
+            .unwrap()
+            .is_u64()
+    );
+    assert_eq!(
+        encoded,
+        json!({
+            "mediaStatusCount":1, "lastPlayerState":"IDLE/LOADING",
+            "playback":{"kind":"LOAD_FAILED","reason":"GENERIC_LOAD_ERROR","detailedErrorCode":411,
+                        "playerErrorCode":4017,"severity":"CRITICAL"},
+            "stop":{"kind":"INVALID_REQUEST","reason":"INVALID_MEDIA_SESSION_ID"},"stopUnconfirmed":true
+        })
+    );
+    encoded["playback"]["reason"] = "private-cap".into();
+    assert!(serde_json::from_value::<CastLiveReport>(encoded).is_err());
+    let (load, stop) = error.split_once("; Cast live Stop").unwrap();
+    for detail in [
+        "LOAD_FAILED",
+        "GENERIC_LOAD_ERROR",
+        "code 411",
+        "player code 4017",
+        "CRITICAL",
+        "ms after LOAD",
+        "MEDIA_STATUS=1",
+        "last=IDLE/LOADING",
+    ] {
+        assert!(load.contains(detail), "{detail}: {load}");
+    }
+    assert!(stop.contains("INVALID_MEDIA_SESSION_ID"), "{stop}");
+    assert!(!error.contains("private-cap"), "{error}");
+    assert_eq!(server.await.unwrap().last().unwrap(), "STOP");
+}
+
+#[tokio::test]
+async fn live_initial_idle_loading_waits_for_playing_before_stopping_its_owned_session() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let (endpoint, pin, server) = fixtures::tls_receiver(Scenario::LiveLoading).await;
+    let (stop, signal) = watch::channel(false);
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = started.clone();
+    let worker = tokio::spawn(async move {
+        live(
+            &live_options(endpoint, pin),
+            "http://127.0.0.1:10000/private-cap/index.m3u8",
+            signal,
+            &started,
+            &mut CastLiveReport::default(),
+        )
+        .await
+    });
+    timeout(Duration::from_secs(8), async {
+        while !observed.load(Ordering::Acquire) {
+            assert!(
+                !worker.is_finished(),
+                "initial LOADING was treated as a terminal failure"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.send(true).unwrap();
+    worker.await.unwrap().unwrap();
+    let events = server.await.unwrap();
+    assert_eq!(&events[events.len() - 2..], ["PLAYING_STATUS", "STOP"]);
+}
+
+#[test]
+fn loading_is_not_an_idle_receiver_and_terminal_idle_reasons_remain_explicit() {
+    let mut status =
+        json!({"mediaSessionId":1,"playerState":"IDLE","extendedStatus":{"playerState":"LOADING"}});
+    assert_eq!(playback_state(&status), Ok(false));
+    assert!(!idle_receiver(&json!({"status":[status.clone()]})));
+    for reason in ["ERROR", "CANCELLED", "INTERRUPTED", "FINISHED"] {
+        status["idleReason"] = reason.into();
+        assert_eq!(playback_state(&status), Ok(false));
+    }
+    status.as_object_mut().unwrap().remove("extendedStatus");
+    for reason in ["ERROR", "CANCELLED", "INTERRUPTED"] {
+        status["idleReason"] = reason.into();
+        status["detailedErrorCode"] = 104.into();
+        let error = playback_state(&status).unwrap_err();
+        assert!(error.contains(&format!("IDLE/{reason}")), "{error}");
+        assert!(error.contains("code 104"), "{error}");
+    }
+    status["idleReason"] = "http://127.0.0.1/private-cap/index.m3u8".into();
+    let error = playback_state(&status).unwrap_err();
+    assert!(error.contains("IDLE/UNKNOWN"), "{error}");
+    assert!(!error.contains("private-cap"), "{error}");
+    status.as_object_mut().unwrap().remove("idleReason");
+    assert!(playback_state(&status).is_err());
+    status["idleReason"] = "FINISHED".into();
+    assert_eq!(playback_state(&status), Ok(true));
+}
+
+#[tokio::test]
+async fn live_buffering_cannot_renew_the_initial_playing_deadline_forever() {
+    let (endpoint, pin, server) = fixtures::tls_receiver(Scenario::LiveBuffering).await;
+    let (_stop, signal) = watch::channel(false);
+    let started = std::sync::atomic::AtomicBool::new(false);
+    let result = timeout(
+        Duration::from_secs(35),
+        live(
+            &live_options(endpoint, pin),
+            "http://127.0.0.1:10000/private-cap/index.m3u8",
+            signal,
+            &started,
+            &mut CastLiveReport::default(),
+        ),
+    )
+    .await;
+    let error = result
+        .expect("buffering renewed the startup deadline")
+        .unwrap_err();
+    assert!(error.contains("start timed out"), "{error}");
+    assert!(!started.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(server.await.unwrap().last().unwrap(), "STOP");
+}
+
+#[tokio::test]
+async fn a_default_receiver_left_idle_can_be_reused_without_replacing_playback() {
+    for state in [
+        "EMPTY",
+        "IDLE",
+        "PLAYING",
+        "PAUSED",
+        "BUFFERING",
+        "UNKNOWN",
+        "MALFORMED",
+        "MULTIPLE",
+        "QUEUED",
+    ] {
+        let (sender, peer) = tokio::io::duplex(4096);
+        let task = tokio::spawn(receiver(peer, Scenario::Existing(state), None));
+        let (_stop, signal) = watch::channel(false);
+        let result = run_stream(
+            sender,
+            &[crate::test_support::track()],
+            &["http://127.0.0.1/cap/0".into()],
+            false,
+            signal,
+        )
+        .await;
+        let events = task.await.unwrap();
+        assert!(
+            !events
+                .iter()
+                .any(|event| event == "LAUNCH" || event == "STOP"),
+            "{state}: {events:?}"
+        );
+        if matches!(state, "EMPTY" | "IDLE") {
+            assert!(result.is_ok(), "{state}: {result:?}");
+            assert_eq!(
+                events,
+                [
+                    "CONNECT:receiver-0",
+                    "CONNECT:web-test",
+                    "CHECK_EXISTING",
+                    "LOAD:http://127.0.0.1/cap/0"
+                ]
+            );
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .starts_with("Google Cast already has an application session"),
+                "{state}"
+            );
+            assert_eq!(
+                events,
+                ["CONNECT:receiver-0", "CONNECT:web-test", "CHECK_EXISTING"],
+                "{state}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn replacing_active_default_receiver_playback_still_requires_the_explicit_flag() {
+    for state in ["PLAYING", "PAUSED", "BUFFERING"] {
+        let (sender, peer) = tokio::io::duplex(4096);
+        let task = tokio::spawn(receiver(peer, Scenario::Existing(state), None));
+        let (_stop, signal) = watch::channel(false);
+        run_stream(
+            sender,
+            &[crate::test_support::track()],
+            &["http://127.0.0.1/cap/0".into()],
+            true,
+            signal,
+        )
+        .await
+        .unwrap();
+        assert!(task.await.unwrap().iter().any(|event| event == "LAUNCH"));
+    }
 }

@@ -62,7 +62,7 @@ fn exact_source_session_preserves_real_pcm_and_observes_only_a_separate_view() {
             {
                 assert_eq!(
                     *observed,
-                    *integer as f32 / (1_u32 << (format.bits_per_sample() - 1)) as f32
+                    *integer as f64 / (1_u32 << (format.bits_per_sample() - 1)) as f64
                 );
                 assert_eq!(
                     i32::from_le_bytes(*bytes),
@@ -135,7 +135,7 @@ fn session_reuse_includes_source_depth_and_rejects_gain_or_wrong_source_policy()
 #[test]
 fn profiled_cli_keeps_shared_samples_and_exposes_tail_separately() {
     use aede_audio::playback::{PlaybackProfile, PlaybackSession, SourceGain};
-    let input: Vec<f32> = (0..1002).map(|n| 0.1 * (n as f32 * 0.1).sin()).collect();
+    let input: Vec<f64> = (0..1002).map(|n| 0.1 * (n as f64 * 0.1).sin()).collect();
     let mut profile = PlaybackProfile::neutral();
     profile.effects.ceiling_db = Some(-1.);
     profile.effects.crossfeed = 0.5;

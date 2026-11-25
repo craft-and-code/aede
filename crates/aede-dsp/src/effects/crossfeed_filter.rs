@@ -3,7 +3,7 @@ use super::Error;
 use biquad::{Biquad, Coefficients, DirectForm2Transposed, ToHertz, Type};
 pub(super) fn coefficients(
     rate: u32,
-    cutoff: f32,
+    cutoff: f64,
     slope: u8,
 ) -> Result<Vec<Coefficients<f64>>, Error> {
     // Fourth-order Butterworth Q values are 1/(2*cos(pi/8)) and 1/(2*cos(3*pi/8)).
@@ -15,17 +15,12 @@ pub(super) fn coefficients(
     };
     qs.iter()
         .map(|&q| {
-            Coefficients::from_params(
-                Type::LowPass,
-                f64::from(rate).hz(),
-                f64::from(cutoff).hz(),
-                q,
-            )
-            .map_err(|_| Error::InvalidProfile)
+            Coefficients::from_params(Type::LowPass, f64::from(rate).hz(), cutoff.hz(), q)
+                .map_err(|_| Error::InvalidProfile)
         })
         .collect()
 }
-pub(super) fn bound(rate: u32, cutoff: f32, slope: u8) -> Result<f64, Error> {
+pub(super) fn bound(rate: u32, cutoff: f64, slope: u8) -> Result<f64, Error> {
     coefficients(rate, cutoff, slope)?
         .into_iter()
         .try_fold(1., |a, c| {
@@ -38,7 +33,7 @@ pub(super) struct FeedFilter {
     sections: Vec<[DirectForm2Transposed<f64>; 2]>,
 }
 impl FeedFilter {
-    pub fn new(rate: u32, cutoff: f32, slope: u8) -> Result<Self, Error> {
+    pub fn new(rate: u32, cutoff: f64, slope: u8) -> Result<Self, Error> {
         Ok(Self {
             sections: coefficients(rate, cutoff, slope)?
                 .into_iter()

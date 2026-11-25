@@ -284,6 +284,7 @@ pub(crate) fn render_rows(
             "disc_no":track.disc_no,"track_no":track.track_no,
             "album_position":release.and_then(|r| r.track_ids.iter().position(|id| *id == track.id)).map(|p| p+1),
             "duration_ms":track.duration_ms,
+            "source_file":{"id":file.id,"bytes":file.size},
             "image_member":track.image_member,
             "analysis_current":track.sacd.is_none() && track.image_member.is_none() && super::analysis_coverage::status(&file, (!analyses.is_empty()).then_some(&analyses)) == "current",
             "analysis_available":track.sacd.is_none() && track.image_member.is_none() && c.analyses_of(&file).next().is_some(),

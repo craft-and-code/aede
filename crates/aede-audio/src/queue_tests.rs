@@ -130,7 +130,7 @@ fn integer_source_depth_and_layout_are_checked_before_any_prefix_is_published() 
     }
 }
 
-fn f32le(samples: &[f32]) -> Vec<u8> {
+fn f64le(samples: &[f64]) -> Vec<u8> {
     samples
         .iter()
         .flat_map(|sample| sample.to_le_bytes())
@@ -139,7 +139,7 @@ fn f32le(samples: &[f32]) -> Vec<u8> {
 
 #[test]
 fn frame_aligned_prefixes_preserve_channel_order_through_wrap_and_retry() {
-    let (mut producer, mut consumer) = pcm_queue::<f32>(2, 3, false).expect("queue");
+    let (mut producer, mut consumer) = pcm_queue::<f64>(2, 3, false).expect("queue");
     let source = [0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4, 0.5, -0.5];
     assert_eq!(producer.write_samples(&source).expect("prefix"), 6);
     assert_eq!(producer.snapshot().queued_frames, 3);
@@ -167,17 +167,17 @@ fn frame_aligned_prefixes_preserve_channel_order_through_wrap_and_retry() {
 }
 
 #[test]
-fn f32le_prefixes_report_bytes_and_keep_exact_pcm() {
-    let (mut producer, mut consumer) = pcm_queue::<f32>(2, 2, false).expect("queue");
+fn f64le_prefixes_report_bytes_and_keep_exact_pcm() {
+    let (mut producer, mut consumer) = pcm_queue::<f64>(2, 2, false).expect("queue");
     let source = [0.1, -0.2, 0.3, -0.4, 0.5, -0.6];
-    let bytes = f32le(&source);
-    assert_eq!(producer.write_f32le(&bytes).expect("prefix bytes"), 16);
+    let bytes = f64le(&source);
+    assert_eq!(producer.write_f64le(&bytes).expect("prefix bytes"), 32);
     let mut first = [0.0; 2];
     consumer.render_mapped(&mut first, 0.0, |sample| sample);
     assert_eq!(first, source[..2]);
     assert_eq!(
-        producer.write_f32le(&bytes[16..]).expect("wrapped bytes"),
-        8
+        producer.write_f64le(&bytes[32..]).expect("wrapped bytes"),
+        16
     );
     let mut remaining = [0.0; 4];
     consumer.render_mapped(&mut remaining, 0.0, |sample| sample);
@@ -187,11 +187,11 @@ fn f32le_prefixes_report_bytes_and_keep_exact_pcm() {
 
 #[test]
 fn whole_input_is_validated_before_a_prefix_can_be_published() {
-    let (mut producer, mut consumer) = pcm_queue::<f32>(2, 1, false).expect("queue");
+    let (mut producer, mut consumer) = pcm_queue::<f64>(2, 1, false).expect("queue");
     for bad in [
         vec![0.1],
-        vec![0.1, -0.1, f32::NAN, 0.0],
-        vec![0.1, -0.1, f32::INFINITY, 0.0],
+        vec![0.1, -0.1, f64::NAN, 0.0],
+        vec![0.1, -0.1, f64::INFINITY, 0.0],
         vec![0.1, -0.1, 1.001, 0.0],
         vec![0.1, -0.1, -1.001, 0.0],
     ] {
@@ -207,12 +207,12 @@ fn whole_input_is_validated_before_a_prefix_can_be_published() {
     }
     for bad in [
         vec![0; 3],
-        f32le(&[0.1]),
-        f32le(&[0.1, -0.1, 0.0, f32::NAN]),
+        f64le(&[0.1]),
+        f64le(&[0.1, -0.1, 0.0, f64::NAN]),
     ] {
         assert_eq!(
             producer
-                .write_f32le(&bad)
+                .write_f64le(&bad)
                 .expect_err("invalid bytes")
                 .kind(),
             io::ErrorKind::InvalidInput
@@ -222,7 +222,7 @@ fn whole_input_is_validated_before_a_prefix_can_be_published() {
     producer.write_samples(&[0.2, -0.3]).expect("valid frame");
     assert_eq!(
         producer
-            .write_samples(&[0.1, f32::NAN])
+            .write_samples(&[0.1, f64::NAN])
             .expect_err("invalid even while full")
             .kind(),
         io::ErrorKind::InvalidInput
@@ -235,7 +235,7 @@ fn whole_input_is_validated_before_a_prefix_can_be_published() {
 
 #[test]
 fn partial_callback_frames_are_silent_and_never_shift_channels() {
-    let (mut producer, mut consumer) = pcm_queue::<f32>(2, 3, false).expect("queue");
+    let (mut producer, mut consumer) = pcm_queue::<f64>(2, 3, false).expect("queue");
     producer
         .write_samples(&[0.1, -0.1, 0.2, -0.2])
         .expect("two frames");
@@ -265,7 +265,7 @@ fn partial_callback_frames_are_silent_and_never_shift_channels() {
 
 #[test]
 fn startup_empty_output_and_closed_tail_silence_are_not_underruns() {
-    let (mut producer, mut consumer) = pcm_queue::<f32>(2, 2, false).expect("queue");
+    let (mut producer, mut consumer) = pcm_queue::<f64>(2, 2, false).expect("queue");
     let mut calls = 0;
     let mut startup = [7u16; 8];
     consumer.render_mapped(&mut startup, 32_768, |_| {
@@ -306,7 +306,7 @@ fn startup_empty_output_and_closed_tail_silence_are_not_underruns() {
 
 #[test]
 fn underruns_count_missing_complete_frames_and_resume_after_refill() {
-    let (mut producer, mut consumer) = pcm_queue::<f32>(2, 3, false).expect("queue");
+    let (mut producer, mut consumer) = pcm_queue::<f64>(2, 3, false).expect("queue");
     producer
         .write_samples(&[0.1, -0.1, 0.2, -0.2, 0.3, -0.3])
         .expect("three frames");
@@ -333,7 +333,7 @@ fn underruns_count_missing_complete_frames_and_resume_after_refill() {
 
 #[test]
 fn eof_closure_during_the_callback_excludes_programme_padding() {
-    let (mut producer, mut consumer) = pcm_queue::<f32>(1, 2, false).expect("queue");
+    let (mut producer, mut consumer) = pcm_queue::<f64>(1, 2, false).expect("queue");
     producer.write_samples(&[0.1, 0.2]).expect("source");
     let mut output = [0.0; 4];
     consumer.render_mapped(&mut output, 0.0, |sample| {
@@ -350,10 +350,10 @@ fn eof_closure_during_the_callback_excludes_programme_padding() {
 
 #[test]
 fn unusable_capacity_and_an_abandoned_consumer_are_rejected() {
-    assert!(pcm_queue::<f32>(0, 1, false).is_err());
-    assert!(pcm_queue::<f32>(2, 0, false).is_err());
-    assert!(pcm_queue::<f32>(2, usize::MAX, false).is_err());
-    let (mut producer, consumer) = pcm_queue::<f32>(2, 1, false).expect("queue");
+    assert!(pcm_queue::<f64>(0, 1, false).is_err());
+    assert!(pcm_queue::<f64>(2, 0, false).is_err());
+    assert!(pcm_queue::<f64>(2, usize::MAX, false).is_err());
+    let (mut producer, consumer) = pcm_queue::<f64>(2, 1, false).expect("queue");
     drop(consumer);
     assert_eq!(
         producer
@@ -369,12 +369,12 @@ fn concurrent_handoff_keeps_exact_frame_order_without_losing_partial_writes() {
     let frames = 8_193;
     let source = (0..frames)
         .flat_map(|index| {
-            let sample = 0.1 + index as f32 / frames as f32 * 0.7;
+            let sample = 0.1 + index as f64 / frames as f64 * 0.7;
             [sample, -sample]
         })
         .collect::<Vec<_>>();
     let sent = source.clone();
-    let (mut producer, mut consumer) = pcm_queue::<f32>(2, 127, false).expect("queue");
+    let (mut producer, mut consumer) = pcm_queue::<f64>(2, 127, false).expect("queue");
     let worker = thread::spawn(move || {
         for chunk in sent.chunks(373 * 2) {
             let mut pending = chunk;
@@ -396,7 +396,7 @@ fn concurrent_handoff_keeps_exact_frame_order_without_losing_partial_writes() {
     while received.len() < source.len() {
         assert!(Instant::now() < deadline, "handoff stalled");
         let samples = (iteration % 67 + 1) * 2;
-        consumer.render_mapped(&mut output[..samples], f32::NAN, |sample| sample);
+        consumer.render_mapped(&mut output[..samples], f64::NAN, |sample| sample);
         for frame in output[..samples].as_chunks::<2>().0 {
             if frame[0].is_nan() {
                 assert!(frame[1].is_nan());
@@ -679,7 +679,7 @@ fn concurrent_integer_handoff_preserves_low_bits_and_every_source_frame() {
 
 #[test]
 fn configurable_reserve_waits_at_start_and_recovers_without_consuming_silence() {
-    let (mut writer, reader) = pcm_queue::<f32>(2, 8, false).unwrap();
+    let (mut writer, reader) = pcm_queue::<f64>(2, 8, false).unwrap();
     let mut reader = reader.with_reserve_frames(4).unwrap();
     writer.write_samples(&[0.25; 4]).unwrap();
     let mut block = [1.; 4];
@@ -706,7 +706,7 @@ fn configurable_reserve_waits_at_start_and_recovers_without_consuming_silence() 
 
 #[test]
 fn a_reserve_larger_than_the_queue_is_refused_instead_of_waiting_forever() {
-    let (_writer, reader) = pcm_queue::<f32>(2, 8, false).unwrap();
+    let (_writer, reader) = pcm_queue::<f64>(2, 8, false).unwrap();
     assert!(reader.with_reserve_frames(9).is_err());
 }
 

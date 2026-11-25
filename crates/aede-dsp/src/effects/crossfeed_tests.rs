@@ -16,7 +16,7 @@ fn bypass_is_exact_and_reference_dc_feed_is_45_db_with_unity_mono_sum() {
             signal
                 .iter()
                 .flatten()
-                .all(|v| f64::from(v.abs()) <= Crossfeed::peak_bound(1.))
+                .all(|v| v.abs() <= Crossfeed::peak_bound(1.))
         );
     }
 }
@@ -67,13 +67,9 @@ fn default_advanced_configuration_preserves_pcm_from_the_previous_reference() {
         [998772139, 1003770479],
         [998544589, 1003086981],
     ];
-    assert_eq!(
-        frames
-            .iter()
-            .map(|f| f.map(f32::to_bits))
-            .collect::<Vec<_>>(),
-        expected
-    );
+    for (actual, expected) in frames.iter().flatten().zip(expected.into_iter().flatten()) {
+        assert!((*actual - f64::from(f32::from_bits(expected))).abs() < 2e-7);
+    }
 }
 
 #[test]
@@ -88,7 +84,7 @@ fn manual_crossfeed_rejects_an_active_shelf_above_the_actual_clock() {
     assert!(Crossfeed::with_config(8000, 0., config).is_ok());
     assert!(Crossfeed::with_config(48000, 1., config).is_ok());
     let mut bad = config;
-    bad.direct_db = Some(f32::NAN);
+    bad.direct_db = Some(f64::NAN);
     assert!(Crossfeed::with_config(48000, 0., bad).is_err());
 }
 
@@ -121,24 +117,22 @@ fn opposite_ear_delay_preserves_the_direct_path_and_is_independent_of_block_spli
                     .unwrap()
                     .process(&mut output)
                     .unwrap();
-                let shift = f64::from(delay_us) * f64::from(rate) / 1e6;
+                let shift = delay_us * f64::from(rate) / 1e6;
                 let whole = shift.floor() as usize;
                 let fraction = shift.fract();
                 for n in 0..output.len() {
                     assert_eq!(output[n][0], reference[n][0]);
                     let a = if n >= whole {
-                        f64::from(reference[n - whole][1])
+                        reference[n - whole][1]
                     } else {
                         0.
                     };
                     let b = if n > whole {
-                        f64::from(reference[n - whole - 1][1])
+                        reference[n - whole - 1][1]
                     } else {
                         0.
                     };
-                    assert!(
-                        (f64::from(output[n][1]) - a * (1. - fraction) - b * fraction).abs() < 2e-8
-                    );
+                    assert!((output[n][1] - a * (1. - fraction) - b * fraction).abs() < 2e-8);
                 }
                 let mut split = input;
                 let mut p = Crossfeed::with_config(rate, 1., config).unwrap();
@@ -165,10 +159,7 @@ fn steeper_head_shadow_rejects_more_treble_and_respects_its_actual_impulse_bound
         let mut impulse = vec![[0.; 2]; rate as usize / 5];
         impulse[0] = [1., 0.];
         p.process(&mut impulse).unwrap();
-        let absolute: f64 = impulse
-            .iter()
-            .map(|f| f64::from(f[0].abs() + f[1].abs()))
-            .sum();
+        let absolute: f64 = impulse.iter().map(|f| f[0].abs() + f[1].abs()).sum();
         assert!(absolute <= bound + 1e-5);
         let mut p = Crossfeed::with_config(
             rate,
@@ -182,8 +173,7 @@ fn steeper_head_shadow_rejects_more_treble_and_respects_its_actual_impulse_bound
         let mut sine: Vec<_> = (0..rate / 5)
             .map(|n| {
                 [
-                    (std::f64::consts::TAU * 5600. * f64::from(n) / f64::from(rate)).sin() as f32
-                        * 0.1,
+                    (std::f64::consts::TAU * 5600. * f64::from(n) / f64::from(rate)).sin() * 0.1,
                     0.,
                 ]
             })
@@ -192,7 +182,7 @@ fn steeper_head_shadow_rejects_more_treble_and_respects_its_actual_impulse_bound
         amplitudes.push(
             sine[sine.len() / 2..]
                 .iter()
-                .map(|f| f64::from(f[1]).powi(2))
+                .map(|f| f[1].powi(2))
                 .sum::<f64>(),
         );
     }
@@ -200,7 +190,7 @@ fn steeper_head_shadow_rejects_more_treble_and_respects_its_actual_impulse_bound
     assert!(amplitudes[2] < amplitudes[1] / 100.);
     for bad in [
         CrossfeedConfig {
-            delay_us: f32::NAN,
+            delay_us: f64::NAN,
             ..Default::default()
         },
         CrossfeedConfig {

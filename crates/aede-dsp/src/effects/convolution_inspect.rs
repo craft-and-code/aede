@@ -13,7 +13,7 @@ pub struct ImpulseInspection {
     pub dominant_tap_frames: [usize; 2],
     pub peak_bound: f64,
     /// Each output bin covers [start, end), with left/right extrema in source amplitude units.
-    pub envelope: Vec<(usize, usize, [f32; 2], [f32; 2])>,
+    pub envelope: Vec<(usize, usize, [f64; 2], [f64; 2])>,
     pub frequencies_hz: Vec<f64>,
     pub magnitude_db: [Vec<f64>; 2],
 }
@@ -42,13 +42,13 @@ impl Impulse {
                     taps[start..end]
                         .iter()
                         .map(|v| v[ch])
-                        .fold(f32::INFINITY, f32::min)
+                        .fold(f64::INFINITY, f64::min)
                 });
                 let high = std::array::from_fn(|ch| {
                     taps[start..end]
                         .iter()
                         .map(|v| v[ch])
-                        .fold(f32::NEG_INFINITY, f32::max)
+                        .fold(f64::NEG_INFINITY, f64::max)
                 });
                 (start, end, low, high)
             })
@@ -63,7 +63,7 @@ impl Impulse {
             let mut sums = [Complex::new(0., 0.); 2];
             for tap in taps {
                 for ch in 0..2 {
-                    sums[ch] += z * f64::from(tap[ch]);
+                    sums[ch] += z * tap[ch];
                 }
                 z *= step;
             }

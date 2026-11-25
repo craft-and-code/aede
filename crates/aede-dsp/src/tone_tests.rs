@@ -12,12 +12,12 @@ fn response_at_rate_db(controls: ToneControls, frequency: f64, sample_rate: u32)
     let mut dsp = Dsp::new(PcmFormat::new(rate as u32, 1).expect("format"));
     dsp.set_tone(controls).expect("valid tone");
     let mut samples = (0..sample_rate)
-        .map(|frame| (0.1 * (TAU * frequency * frame as f64 / rate).sin()) as f32)
+        .map(|frame| 0.1 * (TAU * frequency * frame as f64 / rate).sin())
         .collect::<Vec<_>>();
     dsp.process(&mut samples).expect("valid signal");
     let output_energy: f64 = samples[sample_rate as usize / 2..]
         .iter()
-        .map(|sample| f64::from(*sample).powi(2))
+        .map(|sample| (*sample).powi(2))
         .sum();
     let input_energy: f64 = (sample_rate / 2..sample_rate)
         .map(|frame| (0.1 * (TAU * frequency * frame as f64 / rate).sin()).powi(2))
@@ -37,7 +37,7 @@ fn shelf_midpoints_and_opposite_plateaus_follow_gain_at_each_playback_clock() {
                 let controls = ToneControls::new(bass, treble).expect("tone");
                 let measured = response_at_rate_db(controls, midpoint, rate);
                 assert!(
-                    (measured - f64::from(gain) / 2.).abs() < 0.002,
+                    (measured - gain / 2.).abs() < 0.002,
                     "rate={rate}, bass={bass}, treble={treble}: midpoint={measured} dB"
                 );
                 let unchanged = response_at_rate_db(controls, opposite, rate);
@@ -115,7 +115,7 @@ fn gain_limits_and_preamp_are_explicit() {
         0.0
     );
     assert_eq!(ToneControls::new(12.1, 0.0), Err(DspError::InvalidTone));
-    assert_eq!(ToneControls::new(0.0, f32::NAN), Err(DspError::InvalidTone));
+    assert_eq!(ToneControls::new(0.0, f64::NAN), Err(DspError::InvalidTone));
 }
 
 #[test]
@@ -134,8 +134,8 @@ fn tone_transient_overflow_is_reported_without_producing_non_finite_pcm() {
     let mut dsp = Dsp::new(PcmFormat::new(48_000, 1).expect("format"));
     dsp.set_tone(ToneControls::new(-12.0, 0.0).expect("tone"))
         .expect("filter");
-    let mut samples = vec![f32::MAX; 1_001];
-    samples[1_000] = -f32::MAX;
+    let mut samples = vec![f64::MAX; 1_001];
+    samples[1_000] = -f64::MAX;
     assert_eq!(dsp.process(&mut samples), Err(DspError::SampleOverflow));
     assert!(samples.iter().all(|sample| sample.is_finite()));
 }

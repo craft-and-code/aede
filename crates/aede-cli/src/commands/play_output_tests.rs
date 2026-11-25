@@ -5,7 +5,7 @@
 ))]
 #[test]
 fn native_callback_preserves_samples_across_buffer_boundaries() {
-    let (mut producer, mut pending) = super::queue::pcm_queue::<f32>(1, 5, false).unwrap();
+    let (mut producer, mut pending) = super::queue::pcm_queue::<f64>(1, 5, false).unwrap();
     assert_eq!(producer.write_samples(&[0.1, 0.2, 0.3]).unwrap(), 3);
     assert_eq!(producer.write_samples(&[0.4, 0.5]).unwrap(), 2);
     let mut first = [0.0; 2];
@@ -130,7 +130,7 @@ fn without_effects_prefers_the_source_rate_before_sample_format() {
 ))]
 #[test]
 fn integer_callback_dithers_audio_but_keeps_underrun_silence_exact() {
-    let (mut producer, mut pending) = super::queue::pcm_queue::<f32>(1, 2, false).unwrap();
+    let (mut producer, mut pending) = super::queue::pcm_queue::<f64>(1, 2, false).unwrap();
     assert_eq!(producer.write_samples(&[0.5, 0.0]).unwrap(), 2);
     let mut quantizer = aede_dsp::OutputQuantizer::new(aede_dsp::QuantizationMode::Tpdf);
     let mut output = [0_i16; 4];
@@ -149,12 +149,12 @@ fn integer_callback_dithers_audio_but_keeps_underrun_silence_exact() {
 ))]
 #[test]
 fn native_integer_path_rejects_non_finite_and_overfull_pcm() {
-    let (mut producer, _consumer) = super::queue::pcm_queue::<f32>(1, 4, false).unwrap();
-    let sample = |value: f32| value.to_le_bytes();
-    assert!(producer.write_f32le(&sample(0.5)).is_ok());
-    assert!(producer.write_f32le(&sample(f32::NAN)).is_err());
-    assert!(producer.write_f32le(&sample(1.1)).is_err());
-    assert!(producer.write_f32le(&[0, 1, 2]).is_err());
+    let (mut producer, _consumer) = super::queue::pcm_queue::<f64>(1, 4, false).unwrap();
+    let sample = |value: f64| value.to_le_bytes();
+    assert!(producer.write_f64le(&sample(0.5)).is_ok());
+    assert!(producer.write_f64le(&sample(f64::NAN)).is_err());
+    assert!(producer.write_f64le(&sample(1.1)).is_err());
+    assert!(producer.write_f64le(&[0, 1, 2]).is_err());
 }
 
 #[cfg(any(
@@ -171,7 +171,7 @@ fn a_slow_next_file_counts_only_the_silence_beyond_buffered_audio_and_recovers_i
     let next_frames = 4_096;
     for delay_ms in [200, 600] {
         let (mut producer, mut pending) =
-            super::queue::pcm_queue::<f32>(2, capacity_frames, false).unwrap();
+            super::queue::pcm_queue::<f64>(2, capacity_frames, false).unwrap();
         let first = [0.125, -0.25].repeat(capacity_frames);
         let next = [0.375, -0.5].repeat(next_frames);
         assert_eq!(producer.write_samples(&first).unwrap(), first.len());
@@ -276,10 +276,7 @@ fn exact_callback_representations_preserve_low_bits_and_signed_endpoints() {
         ] {
             assert_eq!(mapping.i24(sample).inner(), sample << (24 - bits));
             assert_eq!(mapping.i32(sample), sample << (32 - bits));
-            assert_eq!(
-                f64::from(mapping.f32(sample)),
-                f64::from(sample) / f64::from(edge)
-            );
+            assert_eq!(mapping.f64(sample), f64::from(sample) / f64::from(edge));
             assert_eq!(mapping.f64(sample), f64::from(sample) / f64::from(edge));
             if bits == 16 {
                 assert_eq!(i32::from(mapping.i16(sample)), sample);

@@ -204,7 +204,7 @@ fn initial_seek_submits_the_exact_suffix_and_counts_only_audio_actually_played()
     for time in ["0.137", "00:00.137", "00:00:00.137"] {
         let result = library.play(&[&track], &["--normalize", "off", "--seek", time], false);
         result.assert_success();
-        assert_eq!(result.pcm, original[6_576 * 4..]);
+        assert_eq!(result.pcm, original[6_576 * 8..]);
         let history = result.history().expect("played suffix is recorded");
         assert_eq!(history.plays.len(), 1);
         assert_eq!(history.plays[0].ms_played, 863);
@@ -224,13 +224,13 @@ fn seeking_into_a_track_never_publishes_suffix_loudness_as_a_whole_track_measure
     let original = pcm(&track);
     let result = library.play(&[&track], &["--playback", "dsp", "--seek", "0.1"], false);
     result.assert_success();
-    assert_eq!(result.pcm, original[4_410 * 2 * 4..]);
+    assert_eq!(result.pcm, original[4_410 * 2 * 8..]);
     result.assert_no_loudness_cache();
     let history = result.history().expect("suffix listen");
     assert_eq!(history.plays.len(), 1);
     assert_eq!(
         history.plays[0].ms_played,
-        (original.len() / 8 - 4_410) as u64 * 1000 / 44_100
+        (original.len() / 16 - 4_410) as u64 * 1000 / 44_100
     );
     assert!(!history.plays[0].completed);
 }
@@ -263,7 +263,7 @@ fn initial_seek_applies_only_to_the_first_entry_and_clamped_eof_advances_the_que
         );
         result.assert_success();
         let mut expected = if seek == "0.02" {
-            pcm(&first)[960 * 4..].to_vec()
+            pcm(&first)[960 * 8..].to_vec()
         } else {
             Vec::new()
         };
@@ -297,7 +297,7 @@ fn terminal_next_before_playback_keeps_initial_seek_for_the_first_started_entry(
         let expected_track = &paths[next_count];
         let result = library.terminal(&entries, scenario);
         result.assert_success();
-        let expected = pcm(expected_track)[960 * 4..].to_vec();
+        let expected = pcm(expected_track)[960 * 8..].to_vec();
         assert_eq!(
             result.pcm.len(),
             expected.len(),
@@ -344,7 +344,7 @@ fn classic_shuffle_is_seeded_and_keeps_every_playlist_entry_including_repeated_f
     expected.sort();
     let mut actual = first
         .pcm
-        .chunks(4_800 * 4)
+        .chunks(4_800 * 8)
         .map(<[u8]>::to_vec)
         .collect::<Vec<_>>();
     actual.sort();
@@ -411,7 +411,7 @@ fn smart_shuffle_drives_a_reproducible_complete_catalogued_selection() {
         expected.sort();
         let mut actual = first
             .pcm
-            .chunks(4_800 * 4)
+            .chunks(4_800 * 8)
             .map(<[u8]>::to_vec)
             .collect::<Vec<_>>();
         actual.sort();

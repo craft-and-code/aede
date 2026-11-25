@@ -12,10 +12,9 @@ fn object<'a>(v: &'a Value, keys: &[&str]) -> Result<&'a serde_json::Map<String,
     }
     Ok(o)
 }
-fn number(v: &Value, lo: f64, hi: f64) -> Result<f32, String> {
+fn number(v: &Value, lo: f64, hi: f64) -> Result<f64, String> {
     v.as_f64()
         .filter(|v| v.is_finite() && (lo..=hi).contains(v))
-        .map(|v| v as f32)
         .ok_or("Invalid source-channel value.".into())
 }
 pub fn parse(v: Option<&Value>) -> Result<Option<Arc<Profile>>, String> {

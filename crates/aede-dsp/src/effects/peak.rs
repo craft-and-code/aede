@@ -43,13 +43,13 @@ impl<const N: usize> LinkedTruePeak<N> {
         }
     }
     /// One frame returns the largest estimate resolved at this input instant.
-    pub fn push(&mut self, frame: [f32; N]) -> Result<f64, Error> {
+    pub fn push(&mut self, frame: [f64; N]) -> Result<f64, Error> {
         super::validate(&[frame])?;
         let mut peak = 0_f64;
         for (ch, &value) in frame.iter().enumerate() {
             self.delay[ch].copy_within(0..HISTORY - 1, 1);
-            self.delay[ch][0] = f64::from(value);
-            peak = peak.max(f64::from(value).abs());
+            self.delay[ch][0] = value;
+            peak = peak.max(value.abs());
             for taps in &self.taps {
                 let value: f64 = taps.iter().zip(&self.delay[ch]).map(|(a, b)| a * b).sum();
                 peak = peak.max(value.abs());
@@ -68,11 +68,11 @@ impl<const N: usize> LinkedTruePeak<N> {
     pub fn peak(&self) -> f64 {
         self.peak
     }
-    pub fn dbtp(&self) -> f32 {
+    pub fn dbtp(&self) -> f64 {
         if self.peak == 0. {
-            f32::NEG_INFINITY
+            f64::NEG_INFINITY
         } else {
-            (20. * self.peak.log10()) as f32
+            20. * self.peak.log10()
         }
     }
 }

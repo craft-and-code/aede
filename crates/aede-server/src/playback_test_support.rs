@@ -341,3 +341,11 @@ pub(super) async fn install_native_fixture(
     *fixture.0.catalog.write().await = Some(catalog);
     (path, references)
 }
+
+/// Legacy transport converts only at its explicit float32 wire boundary.
+pub(super) fn legacy_pcm(samples: &[f64]) -> Vec<u8> {
+    samples
+        .iter()
+        .flat_map(|&sample| (sample as f32).to_le_bytes())
+        .collect()
+}

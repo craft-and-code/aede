@@ -35,9 +35,9 @@ impl FfmpegStream {
         }
         let args = vec![
             "-f".into(),
-            "f32le".into(),
+            "f64le".into(),
             "-acodec".into(),
-            "pcm_f32le".into(),
+            "pcm_f64le".into(),
             "-ar".into(),
             sample_rate.to_string(),
             "-ac".into(),
@@ -54,15 +54,15 @@ impl FfmpegStream {
             "-rf64",
             "never",
             "-acodec",
-            "pcm_f32le",
+            "pcm_f64le",
             "-map_metadata",
             "-1",
         ]
         .map(String::from);
         let mut stream = Self::spawn(path, ffmpeg, &args, 1)?;
-        let (rate, channels) = aede_audio::pcm_wave::read_format(&mut stream.stdout)
+        let (rate, channels) = aede_audio::pcm_wave::read_format_f64(&mut stream.stdout)
             .map_err(|error| Error::External(error.to_string()))?;
-        stream.frame_bytes = usize::from(channels) * 4;
+        stream.frame_bytes = usize::from(channels) * 8;
         Ok((stream, rate, channels))
     }
     fn spawn(path: &Path, ffmpeg: &str, args: &[String], channels: u16) -> Result<Self, Error> {
@@ -122,22 +122,22 @@ impl FfmpegStream {
             stdout,
             stderr: Some(stderr),
             pending_bytes: Vec::new(),
-            frame_bytes: usize::from(channels) * 4,
+            frame_bytes: usize::from(channels) * 8,
             done: false,
         })
     }
 
-    pub(crate) fn next_chunk(&mut self) -> Result<Option<Vec<f32>>, Error> {
+    pub(crate) fn next_chunk(&mut self) -> Result<Option<Vec<f64>>, Error> {
         let mut buffer = [0; 16_384];
         loop {
             let complete = self.pending_bytes.len() / self.frame_bytes * self.frame_bytes;
             if complete > 0 {
                 let bytes = self.pending_bytes.drain(..complete).collect::<Vec<_>>();
                 let chunk = bytes
-                    .as_chunks::<4>()
+                    .as_chunks::<8>()
                     .0
                     .iter()
-                    .map(|bytes| f32::from_le_bytes(*bytes))
+                    .map(|bytes| f64::from_le_bytes(*bytes))
                     .collect();
                 return Ok(Some(chunk));
             }

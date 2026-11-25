@@ -61,10 +61,9 @@ pub enum PointEdit {
     },
 }
 fn handle(rate: u32, index: usize, band: Band, mode: Mode) -> Result<PointHandle, Error> {
-    let raw_x = (f64::from(band.frequency_hz) / 10.).ln()
-        / (super::curve::display_upper_hz(rate)? / 10.).ln();
+    let raw_x = (band.frequency_hz / 10.).ln() / (super::curve::display_upper_hz(rate)? / 10.).ln();
     let span = (super::curve::display_upper_hz(rate)? / 10.).ln();
-    let width = (1. / (2. * f64::from(band.q))).asinh() / span;
+    let width = (1. / (2. * band.q)).asinh() / span;
     let endpoint = |x: f64| {
         (mode == Mode::Parametric && (0. ..=1.).contains(&raw_x) && (0. ..=1.).contains(&x))
             .then_some(x)
@@ -72,7 +71,7 @@ fn handle(rate: u32, index: usize, band: Band, mode: Mode) -> Result<PointHandle
     Ok(PointHandle {
         band: index,
         x: raw_x.clamp(0., 1.),
-        y: (GAIN_DB_LIMITS[1] - f64::from(band.gain_db)) / (GAIN_DB_LIMITS[1] - GAIN_DB_LIMITS[0]),
+        y: (GAIN_DB_LIMITS[1] - band.gain_db) / (GAIN_DB_LIMITS[1] - GAIN_DB_LIMITS[0]),
         move_x: mode == Mode::Parametric,
         move_y: band.kind.has_gain(),
         adjust_q: mode == Mode::Parametric,
@@ -161,7 +160,7 @@ impl EqualizerProfile {
                 .enumerate()
                 .filter(|(i, _)| *i != index)
                 .try_fold(0., |sum, (_, b)| {
-                    super::curve::band_db(*b, rate, f64::from(band.frequency_hz)).map(|v| sum + v)
+                    super::curve::band_db(*b, rate, band.frequency_hz).map(|v| sum + v)
                 })?;
             let total = 24. - 48. * y.clamp(0., 1.);
             let factor = if matches!(
@@ -267,9 +266,9 @@ impl EqualizerProfile {
             .get(index)
             .ok_or(Error::InvalidProfile)?;
         let h = handle(rate, index, original, self.channel_settings(channel).mode)?;
-        let mut frequency = f64::from(original.frequency_hz);
-        let mut gain = f64::from(original.gain_db);
-        let mut q = f64::from(original.q);
+        let mut frequency = original.frequency_hz;
+        let mut gain = original.gain_db;
+        let mut q = original.q;
         match edit {
             PointEdit::Position { x, y } => {
                 if x.is_none() && y.is_none() {

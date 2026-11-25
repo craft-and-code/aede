@@ -612,7 +612,7 @@ impl<'a> ReadyNormalization<'a> {
     pub fn observe_source(
         &mut self,
         format: PcmFormat,
-        samples: &[f32],
+        samples: &[f64],
     ) -> Result<(), Box<dyn Error>> {
         if let Some(capture) = &mut self.capture
             && let Some(meter) = &mut capture.meter

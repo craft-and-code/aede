@@ -21,17 +21,16 @@ pub struct Crossfeed {
 }
 impl Crossfeed {
     /// 0 is an exact bypass; 1 uses the documented moderate reference profile.
-    pub fn new(rate: u32, strength: f32) -> Result<Self, Error> {
+    pub fn new(rate: u32, strength: f64) -> Result<Self, Error> {
         Self::with_config(rate, strength, CrossfeedConfig::default())
     }
     /// Prepare the captured advanced model; subsequent changes require a new processor.
-    pub fn with_config(rate: u32, strength: f32, config: CrossfeedConfig) -> Result<Self, Error> {
+    pub fn with_config(rate: u32, strength: f64, config: CrossfeedConfig) -> Result<Self, Error> {
         config.validate_rate(rate, strength)?;
         let (low, high, normalization) = config.parameters();
-        let lo_pole =
-            (-std::f64::consts::TAU * f64::from(config.cutoff_hz) / f64::from(rate)).exp();
+        let lo_pole = (-std::f64::consts::TAU * config.cutoff_hz / f64::from(rate)).exp();
         let hi_pole = (-std::f64::consts::TAU * config.high_cutoff_hz() / f64::from(rate)).exp();
-        let delay = f64::from(config.delay_us) * f64::from(rate) / 1_000_000.;
+        let delay = config.delay_us * f64::from(rate) / 1_000_000.;
         let tail = if strength == 0. || (config.delay_us == 0. && config.slope_db_oct == 6) {
             0
         } else {
@@ -49,7 +48,7 @@ impl Crossfeed {
             delay_frames: delay.floor() as usize,
             fraction: delay.fract(),
             tail,
-            strength: f64::from(strength),
+            strength,
             lo_pole,
             hi_pole,
             lo_gain: low * (1. - lo_pole),
@@ -73,7 +72,7 @@ impl Crossfeed {
         feed
     }
     /// Conservative sample-domain bound used by preventive gain preparation.
-    pub fn peak_bound(strength: f32) -> f64 {
+    pub fn peak_bound(strength: f64) -> f64 {
         CrossfeedConfig::default().bound(strength)
     }
     /// Bounded causal flush for explicitly delayed/steeper modes; legacy mode retains its tail policy.
@@ -83,7 +82,7 @@ impl Crossfeed {
     pub(super) fn bypassed(&self) -> bool {
         self.strength == 0.
     }
-    pub fn process(&mut self, samples: &mut [[f32; 2]]) -> Result<(), Error> {
+    pub fn process(&mut self, samples: &mut [[f64; 2]]) -> Result<(), Error> {
         super::validate(samples)?;
         if self.strength == 0. {
             return Ok(());
@@ -91,18 +90,16 @@ impl Crossfeed {
         for frame in samples {
             let input = *frame;
             for (ch, &value) in input.iter().enumerate() {
-                self.low[ch] = self.lo_gain * f64::from(value) + self.lo_pole * self.low[ch];
-                self.high[ch] = self.hi_gain * f64::from(value) + self.hi_pole * self.high[ch];
+                self.low[ch] = self.lo_gain * value + self.lo_pole * self.low[ch];
+                self.high[ch] = self.hi_gain * value + self.hi_pole * self.high[ch];
             }
             if let Some(filtered) = self.feed_filter.process(input.map(f64::from)) {
                 self.low = filtered.map(|v| v * self.feed_gain);
             }
             let feed = self.delayed_feed();
             for ch in 0..2 {
-                let wet =
-                    self.normalization * (f64::from(input[ch]) - self.high[ch] + feed[1 - ch]);
-                frame[ch] =
-                    ((1. - self.strength) * f64::from(input[ch]) + self.strength * wet) as f32;
+                let wet = self.normalization * (input[ch] - self.high[ch] + feed[1 - ch]);
+                frame[ch] = (1. - self.strength) * input[ch] + self.strength * wet;
             }
         }
         Ok(())

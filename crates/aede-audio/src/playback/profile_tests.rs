@@ -23,7 +23,7 @@ fn normalized_remote_pcm_and_raw_local_pcm_receive_the_same_final_level_without_
         .prepare(
             48000,
             SourceGain::AlreadyApplied {
-                peak: Some(10_f32.powf(-6. / 20.)),
+                peak: Some(10_f64.powf(-6. / 20.)),
             },
         )
         .unwrap();
@@ -34,7 +34,7 @@ fn normalized_remote_pcm_and_raw_local_pcm_receive_the_same_final_level_without_
             .prepare(
                 48000,
                 SourceGain::AlreadyApplied {
-                    peak: Some(f32::NAN)
+                    peak: Some(f64::NAN)
                 }
             )
             .is_err()
@@ -44,7 +44,7 @@ fn normalized_remote_pcm_and_raw_local_pcm_receive_the_same_final_level_without_
 fn invalid_typed_profiles_and_gain_evidence_are_refused_before_source_processing() {
     for invalid in [
         PlaybackProfile {
-            preamp: f32::NAN,
+            preamp: f64::NAN,
             ..Default::default()
         },
         PlaybackProfile {
@@ -64,7 +64,7 @@ fn invalid_typed_profiles_and_gain_evidence_are_refused_before_source_processing
             .prepare(
                 48000,
                 SourceGain::Unprocessed {
-                    gain_db: f32::INFINITY,
+                    gain_db: f64::INFINITY,
                     peak: None
                 }
             )
@@ -288,16 +288,11 @@ fn prepared_shelf_controls_boost_the_requested_band_without_cutting_the_other_ba
         dsp.transition_controls(prepared.tone, prepared.gain_db)
             .unwrap();
         let input = (0..48000)
-            .map(|i| (0.1 * (TAU * frequency * i as f64 / 48000.).sin()) as f32)
+            .map(|i| 0.1 * (TAU * frequency * i as f64 / 48000.).sin())
             .collect::<Vec<_>>();
         let mut output = input.clone();
         dsp.process(&mut output).unwrap();
-        let energy = |samples: &[f32]| {
-            samples[24000..]
-                .iter()
-                .map(|v| f64::from(*v).powi(2))
-                .sum::<f64>()
-        };
+        let energy = |samples: &[f64]| samples[24000..].iter().map(|v| (*v).powi(2)).sum::<f64>();
         let gain = 10. * (energy(&output) / energy(&input)).log10();
         assert!(
             (gain - expected).abs() < 0.5,

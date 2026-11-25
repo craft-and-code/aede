@@ -20,7 +20,8 @@ struct MissingQuery {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Decision {
-    release_group: String,
+    release_group: Option<String>,
+    release_groups: Option<Vec<String>>,
     set_aside: bool,
 }
 fn rows(
@@ -86,61 +87,91 @@ async fn update(State(state): State<ApiState>, request: Request) -> Result<Json<
     let owner = PersonalOwner::from_request(&state, &request)?;
     owner.require_mutation()?;
     let input: Decision = json_body(request).await?;
-    if input.release_group.len() != 36
-        || !input.release_group.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
+    let batch = input.release_groups.is_some();
+    let groups = match (input.release_group, input.release_groups) {
+        (Some(group), None) => vec![group],
+        (None, Some(groups)) if !groups.is_empty() && groups.len() <= 200 => groups,
+        _ => {
+            return Err(invalid_query(
+                "supply one release_group or 1 to 200 release_groups",
+            ));
+        }
+    };
+    if groups
+        .iter()
+        .any(|group| !crate::missing_cover_cache::valid_group(group))
+        || groups.iter().collect::<BTreeSet<_>>().len() != groups.len()
     {
-        return Err(invalid_query("release_group must be a MusicBrainz UUID"));
+        return Err(invalid_query(
+            "release groups must be distinct MusicBrainz UUIDs",
+        ));
     }
     let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         locked_update(&data_dir, &state, &owner, |catalog, data| {
-            let sources = crate::inspection::held_sources(&data_dir)?;
-            let found = rows(catalog, &sources, data, &owner.id, true)?
-                .into_iter()
-                .find(|row| row["release_group"] == input.release_group);
             if input.set_aside {
-                let row = found.ok_or_else(|| {
-                    error(
+                let sources = crate::inspection::held_sources(&data_dir)?;
+                let known = rows(catalog, &sources, data, &owner.id, true)?
+                    .into_iter()
+                    .map(|row| {
+                        Ok((
+                            row["release_group"]
+                                .as_str()
+                                .ok_or_else(unavailable)?
+                                .to_owned(),
+                            row["title"].as_str().ok_or_else(unavailable)?.to_owned(),
+                        ))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, ApiError>>()?;
+                if groups.iter().any(|group| !known.contains_key(group)) {
+                    return Err(error(
                         StatusCode::NOT_FOUND,
                         "missing_not_found",
                         "no missing studio album matches this identifier",
-                    )
-                })?;
-                if !data
+                    ));
+                }
+                let existing: BTreeSet<_> = data
                     .set_aside
                     .iter()
-                    .any(|row| row.owner == owner.id && row.release_group == input.release_group)
+                    .filter(|row| row.owner == owner.id)
+                    .map(|row| row.release_group.as_str())
+                    .collect();
+                let additions = groups
+                    .iter()
+                    .filter(|group| !existing.contains(group.as_str()))
+                    .count();
+                if data
+                    .set_aside
+                    .iter()
+                    .filter(|row| row.owner == owner.id)
+                    .count()
+                    + additions
+                    > 4096
                 {
-                    if data
-                        .set_aside
-                        .iter()
-                        .filter(|row| row.owner == owner.id)
-                        .count()
-                        >= 4096
-                    {
-                        return Err(invalid_query("too many set-aside decisions"));
-                    }
+                    return Err(invalid_query("too many set-aside decisions"));
+                }
+                let additions: Vec<_> = groups
+                    .iter()
+                    .filter(|group| !existing.contains(group.as_str()))
+                    .collect();
+                let now = clock::now_seconds();
+                for group in additions {
                     data.set_aside.push(user::SetAside {
                         owner: owner.id.clone(),
-                        release_group: input.release_group.clone(),
-                        title: row["title"].as_str().ok_or_else(unavailable)?.into(),
-                        created_at: clock::now_seconds(),
+                        release_group: group.clone(),
+                        title: known.get(group).ok_or_else(unavailable)?.clone(),
+                        created_at: now,
                     });
                 }
             } else {
-                data.set_aside.retain(|row| {
-                    row.owner != owner.id || row.release_group != input.release_group
-                });
+                data.set_aside
+                    .retain(|row| row.owner != owner.id || !groups.contains(&row.release_group));
             }
-            Ok(Json(
-                json!({"release_group":input.release_group,"set_aside":input.set_aside}),
-            ))
+            Ok(Json(if batch {
+                json!({"release_groups":groups,"set_aside":input.set_aside})
+            } else {
+                json!({"release_group":groups[0],"set_aside":input.set_aside})
+            }))
         })
     })?
     .await

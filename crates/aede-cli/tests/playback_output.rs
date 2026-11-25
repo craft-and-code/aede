@@ -14,7 +14,7 @@ fn pcm(path: &std::path::Path) -> Vec<u8> {
         .read_block(|_| Ok::<(), std::convert::Infallible>(()))
         .unwrap()
     {
-        bytes.extend_from_slice(block.f32le);
+        bytes.extend_from_slice(block.f64le);
     }
     bytes
 }
@@ -154,14 +154,14 @@ fn missing_loudness_on_later_tracks_does_not_delay_or_prevent_the_first_output()
     std::fs::remove_dir_all(root).expect("cleanup");
 }
 
-fn played_pcm(fixture: &str, normalization: Option<&str>) -> (Vec<f32>, user::UserData, String) {
+fn played_pcm(fixture: &str, normalization: Option<&str>) -> (Vec<f64>, user::UserData, String) {
     match normalization {
         Some(mode) => played_pcm_options(fixture, &["--normalize", mode]),
         None => played_pcm_options(fixture, &[]),
     }
 }
 
-fn played_pcm_options(fixture: &str, options: &[&str]) -> (Vec<f32>, user::UserData, String) {
+fn played_pcm_options(fixture: &str, options: &[&str]) -> (Vec<f64>, user::UserData, String) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let root = std::env::temp_dir().join(format!(
         "aede_normalization_{}_{}",
@@ -198,10 +198,10 @@ fn played_pcm_options(fixture: &str, options: &[&str]) -> (Vec<f32>, user::UserD
     );
     let bytes = std::fs::read(ffplay.with_extension("data")).unwrap();
     let samples = bytes
-        .as_chunks::<4>()
+        .as_chunks::<8>()
         .0
         .iter()
-        .map(|bytes| f32::from_le_bytes(*bytes))
+        .map(|bytes| f64::from_le_bytes(*bytes))
         .collect();
     let history = user::load(&user::user_path(&data_dir)).unwrap().unwrap();
     let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
@@ -209,9 +209,9 @@ fn played_pcm_options(fixture: &str, options: &[&str]) -> (Vec<f32>, user::UserD
     (samples, history, stderr)
 }
 
-fn assert_scaled(reference: &[f32], actual: &[f32], gain_db: f32) {
+fn assert_scaled(reference: &[f64], actual: &[f64], gain_db: f64) {
     assert_eq!(actual.len(), reference.len());
-    let gain = 10.0_f32.powf(gain_db / 20.0);
+    let gain = 10.0_f64.powf(gain_db / 20.0);
     assert!(reference.iter().any(|sample| sample.abs() > 0.001));
     for (before, after) in reference.iter().zip(actual) {
         assert!((after - before * gain).abs() < 0.000_02);
@@ -284,7 +284,7 @@ fn missing_peak_keeps_normalization_from_boosting_above_full_scale() {
 fn replaygain_peak_allows_only_a_safe_positive_gain() {
     let (original, _, _) = played_pcm("normalization-peak.flac", Some("off"));
     let (protected, _, stderr) = played_pcm("normalization-peak.flac", Some("track"));
-    assert_scaled(&original, &protected, 20.0 * (1.0_f32 / 0.05).log10());
+    assert_scaled(&original, &protected, 20.0 * (1.0_f64 / 0.05).log10());
     assert!(protected.iter().all(|sample| sample.abs() <= 1.0));
     assert!(!stderr.contains("hard-clamped"), "{stderr}");
 }

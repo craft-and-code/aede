@@ -1,5 +1,9 @@
 //! CLI-shaped navigation over the catalog, without executing command-line code.
 
+#[cfg(test)]
+#[path = "artist_report_tests.rs"]
+mod artist_report_tests;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use aede_core::query as catalog_query;
@@ -28,6 +32,7 @@ struct SelectionQuery {
     reference: Option<String>,
     name: Option<String>,
     metadata_only: Option<bool>,
+    full_relations: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -78,6 +83,8 @@ struct NavigationDetail {
     artist_display_editable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     portrait: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relations_complete: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -475,6 +482,11 @@ async fn detail(
     if query.metadata_only.is_some() && kind != EntityKind::Label {
         return Err(invalid_query("metadata_only applies only to labels"));
     }
+    if query.full_relations.is_some() && kind != EntityKind::Artist {
+        return Err(invalid_query(
+            "full_relations applies only to artist details",
+        ));
+    }
 
     let mut preparation = headers.get_all("x-aede-playback-preparation").iter();
     let prepare = match preparation.next() {
@@ -528,6 +540,37 @@ async fn detail(
         };
         let id = requested.resolve(catalog).ok_or_else(unavailable)?;
         let canonical = EntityRef::of(catalog, kind, id).ok_or_else(unavailable)?;
+        let full_relations = query.full_relations == Some(true);
+        let relation_limit = if full_relations { 4096 } else { 100 };
+        let memberships = sources
+            .as_ref()
+            .filter(|_| kind == EntityKind::Artist)
+            .map(|sources| music_links::memberships_limited(catalog, sources, id, relation_limit));
+        let credit_contributions =
+            sources
+                .as_ref()
+                .filter(|_| kind == EntityKind::Artist)
+                .map(|sources| {
+                    music_links::contributions_limited(catalog, sources, id, relation_limit)
+                });
+        if full_relations
+            && [
+                memberships.as_ref().map(|value| &value["total"]),
+                credit_contributions
+                    .as_ref()
+                    .map(|value| &value["tracks"]["total"]),
+                credit_contributions
+                    .as_ref()
+                    .map(|value| &value["editions"]["total"]),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|value| value.as_u64().is_some_and(|total| total > 4096))
+        {
+            return Err(invalid_query(
+                "artist export exceeds 4096 relations per section",
+            ));
+        }
         let mut entity = entity_detail(catalog, &requested, &state.lyrics_timing)?;
         if let (
             EntityDetail::Artist {
@@ -602,14 +645,9 @@ async fn detail(
                 .as_ref()
                 .filter(|_| kind == EntityKind::Label)
                 .and_then(|sources| label_biography(catalog, &requested, sources)),
-            memberships: sources
-                .as_ref()
-                .filter(|_| kind == EntityKind::Artist)
-                .map(|sources| music_links::memberships(catalog, sources, id)),
-            credit_contributions: sources
-                .as_ref()
-                .filter(|_| kind == EntityKind::Artist)
-                .map(|sources| music_links::contributions(catalog, sources, id)),
+            memberships,
+            credit_contributions,
+            relations_complete: full_relations.then_some(true),
             track_versions: sources
                 .as_ref()
                 .filter(|_| kind == EntityKind::Track && !prepare)
@@ -644,6 +682,11 @@ async fn artist_from(
     let query = selection(query)?;
     if query.metadata_only.is_some() {
         return Err(invalid_query("metadata_only applies only to labels"));
+    }
+    if query.full_relations.is_some() {
+        return Err(invalid_query(
+            "full_relations applies only to artist details",
+        ));
     }
     crate::inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();

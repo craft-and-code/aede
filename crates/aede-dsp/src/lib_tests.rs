@@ -16,8 +16,8 @@ fn fused_output_guard_matches_separate_processing_for_tone_and_gain_ramps() {
                 output.set_tone(tone).unwrap();
                 output.set_gain_db(6.0, 177).unwrap();
                 let mut reference = output.clone();
-                let mut source = vec![0.0, -0.0, 1.0, -1.0, f32::MIN_POSITIVE, -f32::MIN_POSITIVE];
-                source.extend((0..2_042).map(|frame| (frame as f32 * 0.13).sin() * 0.9));
+                let mut source = vec![0.0, -0.0, 1.0, -1.0, f64::MIN_POSITIVE, -f64::MIN_POSITIVE];
+                source.extend((0..2_042).map(|frame| (frame as f64 * 0.13).sin() * 0.9));
                 for (index, block) in source.chunks(62 * usize::from(channels)).enumerate() {
                     if index == 3 {
                         output.set_gain_db(-3.0, 239).unwrap();
@@ -44,7 +44,7 @@ fn fused_output_guard_matches_separate_processing_for_tone_and_gain_ramps() {
 #[test]
 fn headroom_caps_positive_gain_using_the_declared_peak() {
     let capped = gain_with_headroom_db(6.0, Some(0.75)).expect("valid peak");
-    assert!((capped - 20.0 * (1.0_f32 / 0.75).log10()).abs() < 0.000_01);
+    assert!((capped - 20.0 * (1.0_f64 / 0.75).log10()).abs() < 0.000_01);
     assert_eq!(gain_with_headroom_db(-6.0, Some(0.75)), Ok(-6.0));
 }
 
@@ -56,7 +56,7 @@ fn missing_peak_assumes_full_scale_and_an_overfull_peak_requires_attenuation() {
     assert!((capped + 6.0206).abs() < 0.0001);
     assert_eq!(gain_with_headroom_db(12.0, Some(0.0)), Ok(12.0));
     assert_eq!(
-        gain_with_headroom_db(0.0, Some(f32::NAN)),
+        gain_with_headroom_db(0.0, Some(f64::NAN)),
         Err(DspError::InvalidPeak)
     );
     assert_eq!(
@@ -70,7 +70,7 @@ fn output_guard_only_clamps_unexpected_overfull_samples() {
     let mut samples = [-1.5, -1.0, 0.25, 1.0, 1.25];
     assert_eq!(protect_output(&mut samples), Ok(2));
     assert_eq!(samples, [-1.0, -1.0, 0.25, 1.0, 1.0]);
-    let mut bad = [0.25, f32::NAN, 1.5];
+    let mut bad = [0.25, f64::NAN, 1.5];
     assert_eq!(protect_output(&mut bad), Err(DspError::NonFiniteSample));
     assert_eq!(bad[0], 0.25);
     assert!(bad[1].is_nan());
@@ -159,7 +159,7 @@ fn rejected_buffer_does_not_change_samples_or_advance_ramp() {
     let mut incomplete = [0.1];
     assert_eq!(dsp.process(&mut incomplete), Err(DspError::IncompleteFrame));
     assert_eq!(incomplete, [0.1]);
-    let mut bad = [0.1, f32::NAN];
+    let mut bad = [0.1, f64::NAN];
     assert_eq!(dsp.process(&mut bad), Err(DspError::NonFiniteSample));
     assert_eq!(bad[0], 0.1);
     assert!(bad[1].is_nan());
@@ -172,8 +172,8 @@ fn rejected_buffer_does_not_change_samples_or_advance_ramp() {
 fn invalid_gain_keeps_previous_setting() {
     let mut dsp = Dsp::new(PcmFormat::new(48_000, 1).expect("format"));
     dsp.set_gain_db(20.0, 0).expect("gain");
-    assert_eq!(dsp.set_gain_db(f32::NAN, 0), Err(DspError::InvalidGain));
-    assert_eq!(dsp.set_gain_db(1000.0, 0), Err(DspError::InvalidGain));
+    assert_eq!(dsp.set_gain_db(f64::NAN, 0), Err(DspError::InvalidGain));
+    assert_eq!(dsp.set_gain_db(10000.0, 0), Err(DspError::InvalidGain));
     let mut samples = [0.1];
     dsp.process(&mut samples).expect("previous gain remains");
     assert_eq!(samples, [1.0]);
@@ -183,9 +183,9 @@ fn invalid_gain_keeps_previous_setting() {
 fn overflow_is_rejected_before_any_sample_is_changed() {
     let mut dsp = Dsp::new(PcmFormat::new(48_000, 1).expect("format"));
     dsp.set_gain_db(20.0, 0).expect("gain");
-    let mut samples = [0.1, f32::MAX];
+    let mut samples = [0.1, f64::MAX];
     assert_eq!(dsp.process(&mut samples), Err(DspError::SampleOverflow));
-    assert_eq!(samples, [0.1, f32::MAX]);
+    assert_eq!(samples, [0.1, f64::MAX]);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn live_tone_changes_are_frame_linked_smoothed_and_keep_the_last_queued_target()
     let mut rest = vec![0.1; 10000];
     dsp.process(&mut rest).unwrap();
     assert!(rest.iter().all(|v| v.is_finite()));
-    assert!((rest[9999] - 0.1 * 10_f32.powf(-6. / 20.)).abs() < 1e-5);
+    assert!((rest[9999] - 0.1 * 10_f64.powf(-6. / 20.)).abs() < 1e-5);
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn gain_only_profile_edits_preserve_the_existing_filter_tail_and_ramp() {
     dsp.set_tone(ToneControls::FLAT).unwrap();
     let mut rest = vec![0.1; 360 * 2];
     dsp.process(&mut rest).unwrap();
-    let target = 0.1 * 10_f32.powf(6. / 20.);
+    let target = 0.1 * 10_f64.powf(6. / 20.);
     assert!((rest.last().unwrap() - target).abs() < 0.000001);
     assert!(
         rest.as_chunks::<2>()
@@ -243,7 +243,7 @@ fn rejected_joint_profiles_and_buffers_leave_all_fade_branches_unchanged() {
     dsp.transition_controls(ToneControls::new(-6., 3.).unwrap(), 0.)
         .unwrap();
     let mut reference = dsp.clone();
-    for gain in [f32::NAN, f32::INFINITY, 1000.] {
+    for gain in [f64::NAN, f64::INFINITY, 10000.] {
         assert_eq!(
             dsp.transition_controls(ToneControls::FLAT, gain),
             Err(DspError::InvalidGain),
@@ -251,11 +251,11 @@ fn rejected_joint_profiles_and_buffers_leave_all_fade_branches_unchanged() {
     }
     let mut incomplete = [0.1];
     assert_eq!(dsp.process(&mut incomplete), Err(DspError::IncompleteFrame));
-    let mut invalid = [0.1, f32::NAN];
+    let mut invalid = [0.1, f64::NAN];
     assert_eq!(dsp.process(&mut invalid), Err(DspError::NonFiniteSample));
-    let mut overflow = [0.1, f32::MAX];
+    let mut overflow = [0.1, f64::MAX];
     assert_eq!(dsp.process(&mut overflow), Err(DspError::SampleOverflow));
-    assert_eq!(overflow, [0.1, f32::MAX]);
+    assert_eq!(overflow, [0.1, f64::MAX]);
     let mut actual = vec![0.1; 2000];
     let mut expected = actual.clone();
     dsp.process(&mut actual).unwrap();
@@ -289,7 +289,7 @@ fn an_unrepresentable_source_gain_rebase_leaves_every_branch_unchanged() {
             .unwrap();
         dsp.process(&mut [0.1; 34]).unwrap();
         let mut reference = dsp.clone();
-        assert_eq!(dsp.set_gain_db(700., 0), Err(DspError::InvalidGain));
+        assert_eq!(dsp.set_gain_db(10000., 0), Err(DspError::InvalidGain));
         let mut actual = vec![0.1; 2000];
         let mut expected = actual.clone();
         dsp.process(&mut actual).unwrap();

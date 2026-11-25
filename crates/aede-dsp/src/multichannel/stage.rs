@@ -13,9 +13,9 @@ pub struct Stage {
     visits: VecDeque<Visit>,
     last: Option<usize>,
     finished: bool,
-    pub samples: Vec<f32>,
+    pub samples: Vec<f64>,
     pub spans: Vec<TrackSpan>,
-    pub tail: Vec<f32>,
+    pub tail: Vec<f64>,
 }
 impl Stage {
     pub fn new(processor: Processor) -> Self {
@@ -43,7 +43,7 @@ impl Stage {
         self.last = Some(token);
         Ok(())
     }
-    pub fn push(&mut self, samples: &[f32]) -> Result<(), Error> {
+    pub fn push(&mut self, samples: &[f64]) -> Result<(), Error> {
         if self.finished
             || !samples.len().is_multiple_of(self.channels)
             || !self.visits.back().is_some_and(|v| !v.sealed)
@@ -91,7 +91,7 @@ impl Stage {
         }
         Ok(())
     }
-    fn collect(&mut self, out: &[f32], ending: bool) -> Result<(), Error> {
+    fn collect(&mut self, out: &[f64], ending: bool) -> Result<(), Error> {
         self.samples.clear();
         self.spans.clear();
         self.tail.clear();

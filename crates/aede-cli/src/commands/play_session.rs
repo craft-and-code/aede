@@ -216,7 +216,7 @@ impl<'a> PlaybackRecords<'a> {
                     .as_ref()
                     .map_or(Duration::ZERO, |listen| listen.played),
                 had_seek: resumed.is_some() || had_seek || offset_ms > 0,
-                start_frame: self.stream_submitted_bytes / (u64::from(format.channels()) * 4),
+                start_frame: self.stream_submitted_bytes / (u64::from(format.channels()) * 8),
             },
         );
         Ok(())
@@ -242,7 +242,7 @@ impl<'a> PlaybackRecords<'a> {
                     .checked_add(count as u64)
                     .ok_or("playback output counter exhausted")?;
                 record.submitted_bytes = record.submitted_bytes.saturating_add(count as u64);
-                record.frames = record.submitted_bytes / (u64::from(record.format.channels()) * 4);
+                record.frames = record.submitted_bytes / (u64::from(record.format.channels()) * 8);
                 Ok(())
             }
             Submitted::Padding { count } => {
@@ -256,7 +256,7 @@ impl<'a> PlaybackRecords<'a> {
         }
     }
 
-    fn accepted(&mut self, span: &TrackSpan, samples: &[f32]) -> Res {
+    fn accepted(&mut self, span: &TrackSpan, samples: &[f64]) -> Res {
         let record = self
             .pending
             .get_mut(&span.token)
@@ -485,7 +485,7 @@ pub(super) enum Submitted<'a> {
     },
     Complete {
         span: &'a TrackSpan,
-        samples: &'a [f32],
+        samples: &'a [f64],
     },
 }
 
@@ -501,7 +501,9 @@ pub(super) fn submit_block<'a>(
     let block = block.into();
     for span in block.spans {
         let samples = &block.samples[span.samples.clone()];
-        let bytes = &block.bytes[span.samples.start * 4..span.samples.end * 4];
+        let sample_bytes = if block.integers.is_some() { 4 } else { 8 };
+        let bytes =
+            &block.bytes[span.samples.start * sample_bytes..span.samples.end * sample_bytes];
         let integers = block.integers.map(|values| &values[span.samples.clone()]);
         let mut byte_offset = 0;
         while byte_offset < bytes.len() {
@@ -525,17 +527,23 @@ pub(super) fn submit_block<'a>(
                     if !block.tail_samples.is_empty()
                         && span.samples.start >= block.tail_samples.start
                     {
-                        submitted(Submitted::Padding { count })?;
+                        submitted(Submitted::Padding {
+                            count: count * 8 / sample_bytes,
+                        })?;
                     } else {
                         if let Some(timeline) = &mut clock.timeline {
-                            timeline.submitted(span.token, count, active_ms)?;
+                            timeline.submitted(span.token, count * 8 / sample_bytes, active_ms)?;
                         }
                         submitted(Submitted::Bytes {
                             token: span.token,
-                            count,
+                            count: count * 8 / sample_bytes,
                         })?;
                     }
-                    clock.observe_visualizer(samples, byte_offset, byte_offset + count);
+                    clock.observe_visualizer(
+                        samples,
+                        byte_offset * 8 / sample_bytes,
+                        (byte_offset + count) * 8 / sample_bytes,
+                    );
                     byte_offset += count;
                 }
                 Ok(_) => return Err("audio output reported an invalid write length".into()),
@@ -1158,9 +1166,9 @@ fn play_selection_with<O: SessionOutput>(
                         selected_gain.and_then(|gain| gain.source_peak),
                         album_filter,
                         if normalization_available {
-                            f64::from(aede_audio::playback::TARGET_LUFS)
+                            aede_audio::playback::TARGET_LUFS
                         } else {
-                            f64::from(profile.render.target_lufs)
+                            profile.render.target_lufs
                         },
                     )?;
                     println!(
@@ -1408,7 +1416,7 @@ fn describe_track(
     settings: &PlaybackSettings,
     measuring: bool,
     display: TrackDisplay<'_>,
-) -> Result<f32, Box<dyn Error>> {
+) -> Result<f64, Box<dyn Error>> {
     let TrackDisplay {
         label,
         spectrum,

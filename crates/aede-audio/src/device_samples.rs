@@ -6,12 +6,12 @@ use cpal::{Sample, SizedSample};
 /// hosts submit those samples without adding TPDF noise or advancing its sequence.
 /// This is a silence-gated output policy, not an unconditional noise-floor claim.
 pub trait DeviceSample: SizedSample {
-    fn from_pcm(value: f32, quantizer: &mut OutputQuantizer) -> Self;
+    fn from_pcm(value: f64, quantizer: &mut OutputQuantizer) -> Self;
 }
 macro_rules! integer {
     ($ty:ty,$method:ident) => {
         impl DeviceSample for $ty {
-            fn from_pcm(value: f32, quantizer: &mut OutputQuantizer) -> Self {
+            fn from_pcm(value: f64, quantizer: &mut OutputQuantizer) -> Self {
                 if value == 0. {
                     Self::EQUILIBRIUM
                 } else {
@@ -30,7 +30,7 @@ integer!(u16, u16);
 integer!(u32, u32);
 integer!(u64, u64);
 impl DeviceSample for cpal::I24 {
-    fn from_pcm(value: f32, quantizer: &mut OutputQuantizer) -> Self {
+    fn from_pcm(value: f64, quantizer: &mut OutputQuantizer) -> Self {
         // Raw quantization is bounded before CPAL's checked 24-bit packing.
         if value == 0. {
             Self::EQUILIBRIUM
@@ -40,7 +40,7 @@ impl DeviceSample for cpal::I24 {
     }
 }
 impl DeviceSample for cpal::U24 {
-    fn from_pcm(value: f32, quantizer: &mut OutputQuantizer) -> Self {
+    fn from_pcm(value: f64, quantizer: &mut OutputQuantizer) -> Self {
         if value == 0. {
             Self::EQUILIBRIUM
         } else {
@@ -49,13 +49,13 @@ impl DeviceSample for cpal::U24 {
     }
 }
 impl DeviceSample for f32 {
-    fn from_pcm(value: f32, quantizer: &mut OutputQuantizer) -> Self {
-        quantizer.floating(value)
+    fn from_pcm(value: f64, quantizer: &mut OutputQuantizer) -> Self {
+        quantizer.floating(value) as f32
     }
 }
 impl DeviceSample for f64 {
-    fn from_pcm(value: f32, quantizer: &mut OutputQuantizer) -> Self {
-        f64::from(quantizer.floating(value))
+    fn from_pcm(value: f64, quantizer: &mut OutputQuantizer) -> Self {
+        quantizer.floating(value)
     }
 }
 #[cfg(test)]

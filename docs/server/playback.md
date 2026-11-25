@@ -55,7 +55,7 @@ The additive login capability `native_album_normalization_reuse: true` admits `m
 
 ## Audio and acknowledgements
 
-Each binary message contains complete interleaved frames of IEEE 754 little-endian `f32`, at most 32 KiB. One frame contains one sample per channel, so its byte length is `channels × 4`. Preserve message order and channel alignment. Binary message boundaries have no musical meaning.
+Each binary message contains complete interleaved IEEE 754 little-endian frames, at most 32 KiB. Servers advertise `pcm_f64_v1`; a start or resume with `pcm_encoding: "f64le"` receives `format.encoding: "f64le"`, with `channels × 8` bytes per frame. Ordinary source decode and DSP stay float64 through this transport. An omitted encoding retains the legacy `f32le` format (`channels × 4` bytes per frame), converted at the wire boundary for existing clients. Original integer and DoP encodings remain separate. Preserve message order and channel alignment. Binary message boundaries have no musical meaning.
 
 The client sends cumulative text acknowledgements only after its output consumes those frames:
 
@@ -285,7 +285,7 @@ When the listing includes `chunk_encoding: "hex"`, clients can request `encoding
 
 Interactive single-track PCM starts accept `pcm_window_ms` (1000–5000, default 1000). A DSP client may also request `target_lufs` (−30 to −9, default −18). Queue/DoP/noninteractive requests, nulls and out-of-range values are refused. A custom target additionally requires `client_dsp`. The shared SDK adjusts a resolved source gain to the requested reference before applying peak headroom. An unavailable gain remains unity; it is not treated as an implicit loudness measurement.
 
-`format.normalization_reference_lufs` confirms the configured source reference, not an achieved loudness measurement; missing source evidence may still leave the level unchanged. The source owns this decision. `format.max_unacknowledged_frames` confirms the bounded window; ACK semantics remain consumed source frames. Single-stream PCM advertises `pcm_integrity: "sha256"`. EOF provides `pcm_sha256` of precisely its transmitted f32le bytes and optional scoped `source_integrity`; queue track-end frames can provide per-source evidence. No SHA is advertised for queue streams or DoP. Client comparisons must match epoch and complete frame coverage before verification. These fields establish neither original integer bit identity after conversion nor DAC output integrity.
+`format.normalization_reference_lufs` confirms the configured source reference, not an achieved loudness measurement; missing source evidence may still leave the level unchanged. The source owns this decision. `format.max_unacknowledged_frames` confirms the bounded window; ACK semantics remain consumed source frames. Single-stream PCM advertises `pcm_integrity: "sha256"`. EOF provides `pcm_sha256` of precisely its transmitted PCM bytes in the negotiated encoding and optional scoped `source_integrity`; queue track-end frames can provide per-source evidence. No SHA is advertised for queue streams or DoP. Client comparisons must match epoch and complete frame coverage before verification. These fields establish neither original integer bit identity after conversion nor DAC output integrity.
 
 ## Explicit original-integer PCM extension
 

@@ -3,15 +3,15 @@ use crate::{ChannelLayout, effects::Pipeline};
 use std::collections::VecDeque;
 struct Channel {
     filter: Pipeline,
-    delay: Vec<f32>,
+    delay: Vec<f64>,
     cursor: usize,
     whole: usize,
-    fraction: f32,
-    gain: f32,
-    ready: VecDeque<f32>,
+    fraction: f64,
+    gain: f64,
+    ready: VecDeque<f64>,
 }
 impl Channel {
-    fn emit(&mut self, frames: &[[f32; 2]]) {
+    fn emit(&mut self, frames: &[[f64; 2]]) {
         for frame in frames {
             let value = frame[0];
             self.delay[self.cursor] = value;
@@ -37,12 +37,12 @@ impl Channel {
 pub struct Processor {
     profile: Profile,
     channels: Vec<Channel>,
-    scratch: Vec<[f32; 2]>,
-    output: Vec<f32>,
+    scratch: Vec<[f64; 2]>,
+    output: Vec<f64>,
     input: u64,
     emitted: u64,
     finished: bool,
-    headroom_db: f32,
+    headroom_db: f64,
 }
 impl Processor {
     pub fn new(rate: u32, layout: ChannelLayout, profile: Profile) -> Result<Self, Error> {
@@ -51,10 +51,10 @@ impl Processor {
             return Err(Error::InvalidProfile);
         }
         let bound = profile.peak_bound(rate)?;
-        let headroom_db = (-20. * bound.log10()) as f32;
+        let headroom_db = -20. * bound.log10();
         let mut channels = Vec::new();
         for c in &profile.channels {
-            let delay = f64::from(c.delay_ms) * f64::from(rate) / 1000.;
+            let delay = c.delay_ms * f64::from(rate) / 1000.;
             let mut filter = c.effects();
             filter.ceiling_db = None;
             channels.push(Channel {
@@ -62,9 +62,8 @@ impl Processor {
                 delay: vec![0.; delay.floor() as usize + 2],
                 cursor: 0,
                 whole: delay.floor() as usize,
-                fraction: delay.fract() as f32,
-                gain: (10_f64.powf(f64::from(c.gain_db) / 20.) / bound) as f32
-                    * if c.inverted { -1. } else { 1. },
+                fraction: delay.fract(),
+                gain: (10_f64.powf(c.gain_db / 20.) / bound) * if c.inverted { -1. } else { 1. },
                 ready: VecDeque::new(),
             });
         }
@@ -82,7 +81,7 @@ impl Processor {
     pub fn channels(&self) -> usize {
         self.channels.len()
     }
-    pub fn headroom_db(&self) -> f32 {
+    pub fn headroom_db(&self) -> f64 {
         self.headroom_db
     }
     pub fn input_frames(&self) -> u64 {
@@ -113,7 +112,7 @@ impl Processor {
         }
         self.emitted += n as u64;
     }
-    pub fn push(&mut self, input: &[f32]) -> Result<&[f32], Error> {
+    pub fn push(&mut self, input: &[f64]) -> Result<&[f64], Error> {
         if self.finished {
             return Err(Error::Finished);
         }
@@ -134,8 +133,8 @@ impl Processor {
                 let value = frame
                     .iter()
                     .zip(&self.profile.matrix[index])
-                    .map(|(v, m)| f64::from(*v) * f64::from(*m))
-                    .sum::<f64>() as f32
+                    .map(|(v, m)| (*v) * (*m))
+                    .sum::<f64>()
                     * channel.gain;
                 self.scratch.push([value, value]);
             }
@@ -145,7 +144,7 @@ impl Processor {
         self.collect(false);
         Ok(&self.output)
     }
-    pub fn finish(&mut self) -> Result<&[f32], Error> {
+    pub fn finish(&mut self) -> Result<&[f64], Error> {
         self.output.clear();
         if self.finished {
             return Ok(&self.output);

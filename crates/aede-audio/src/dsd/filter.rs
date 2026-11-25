@@ -52,7 +52,7 @@ impl BitFilter {
             next: 0,
         }
     }
-    pub fn push(&mut self, byte: u8) -> f32 {
+    pub fn push(&mut self, byte: u8) -> f64 {
         self.history[self.next] = byte;
         self.next = (self.next + 1) % BYTES;
         // Index 0 of the convolution is the newest bit, bit 7 of the
@@ -62,13 +62,13 @@ impl BitFilter {
             let index = (self.next + BYTES - 1 - group) % BYTES;
             result += values[self.history[index].reverse_bits() as usize];
         }
-        result as f32
+        result
     }
 }
 
 pub(super) struct ListeningFilter {
     taps: Vec<f64>,
-    history: Vec<Vec<f32>>,
+    history: Vec<Vec<f64>>,
     next: usize,
     fed: usize,
     factor: usize,
@@ -90,7 +90,7 @@ impl ListeningFilter {
             factor,
         }
     }
-    pub fn push(&mut self, frame: &[f32], out: &mut [f32]) -> bool {
+    pub fn push(&mut self, frame: &[f64], out: &mut [f64]) -> bool {
         for (channel, &sample) in self.history.iter_mut().zip(frame) {
             channel[self.next] = sample;
         }
@@ -109,10 +109,9 @@ impl ListeningFilter {
                 .iter()
                 .enumerate()
                 .map(|(i, tap)| {
-                    f64::from(channel[(self.next + self.taps.len() - 1 - i) % self.taps.len()])
-                        * tap
+                    channel[(self.next + self.taps.len() - 1 - i) % self.taps.len()] * tap
                 })
-                .sum::<f64>() as f32;
+                .sum::<f64>();
         }
         true
     }

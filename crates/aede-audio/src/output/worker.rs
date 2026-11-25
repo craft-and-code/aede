@@ -10,7 +10,7 @@ pub(super) struct Converter {
     output_channels: usize,
     downmix: Option<StereoDownmixer>,
     rate: Option<RateConverter>,
-    scratch: Vec<f32>,
+    scratch: Vec<f64>,
     session: Option<crate::playback::PlaybackSession>,
     programme: u64,
 }
@@ -19,7 +19,7 @@ impl Converter {
         decoder: &PcmStreamDecoder,
         rate: u32,
         channels: u16,
-        volume: f32,
+        volume: f64,
     ) -> Result<Self, String> {
         if channels > 2 {
             return Self::profiled(
@@ -64,7 +64,7 @@ impl Converter {
         channels: u16,
         profile: crate::playback::PlaybackProfile,
         gain: crate::playback::SourceGain,
-        volume: f32,
+        volume: f64,
     ) -> Result<Self, String> {
         if !(1..=8).contains(&channels) {
             return Err("Unsupported native output channel count.".into());
@@ -110,7 +110,7 @@ impl Converter {
             programme: 0,
         })
     }
-    fn adapt_profile(&mut self, input: &[f32], last: bool, volume: f32) -> Result<&[f32], String> {
+    fn adapt_profile(&mut self, input: &[f64], last: bool, volume: f64) -> Result<&[f64], String> {
         let session = self
             .session
             .as_mut()
@@ -143,9 +143,9 @@ impl Converter {
     fn emit(
         &mut self,
         producer: &mut PcmProducer,
-        input: &[f32],
+        input: &[f64],
         last: bool,
-        volume: f32,
+        volume: f64,
         signals: &Signals,
     ) -> Result<(), String> {
         if self.session.is_some() {
@@ -173,14 +173,14 @@ impl Converter {
         }
     }
     #[cfg(test)]
-    fn adapt_volume(&mut self, input: &[f32], last: bool, volume: f32) -> Result<&[f32], String> {
+    fn adapt_volume(&mut self, input: &[f64], last: bool, volume: f64) -> Result<&[f64], String> {
         if self.session.is_some() {
             self.adapt_profile(input, last, volume)
         } else {
             self.adapt(input, last)
         }
     }
-    fn adapt(&mut self, input: &[f32], last: bool) -> Result<&[f32], String> {
+    fn adapt(&mut self, input: &[f64], last: bool) -> Result<&[f64], String> {
         self.scratch.clear();
         let frames = input.len() / self.input_channels;
         if let Some(downmix) = &self.downmix {
@@ -215,7 +215,7 @@ impl Converter {
 }
 fn publish(
     producer: &mut PcmProducer,
-    mut samples: &[f32],
+    mut samples: &[f64],
     signals: &Signals,
 ) -> Result<(), String> {
     while !samples.is_empty() {
@@ -247,7 +247,7 @@ pub(super) fn produce_with_gain(
     let mut frames = 0_u64;
     while !signals.cancel.load(Ordering::Acquire) {
         let next = decoder
-            .next_chunk_admitted(|| {
+            .next_chunk_f64_admitted(|| {
                 if signals.cancel.load(Ordering::Acquire) || signals.failed.load(Ordering::Acquire)
                 {
                     Err(crate::decode::DecodeError("Audio decoding retired.".into()))

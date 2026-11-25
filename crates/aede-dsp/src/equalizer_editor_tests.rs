@@ -23,7 +23,7 @@ fn keyboard_frequency_edits_follow_parameter_bounds_instead_of_the_visible_grid(
                 },
             )
             .unwrap();
-        assert!((f64::from(changed.bands[0].frequency_hz) - 30000. * ratio).abs() < 0.01);
+        assert!((changed.bands[0].frequency_hz - 30000. * ratio).abs() < 0.01);
         assert_eq!(changed.bands[0].gain_db, 3.);
         assert_eq!(changed.bands[0].q, p.bands[0].q);
         assert!(changed.point_handles(192000, 0).unwrap()[0].clipped);
@@ -78,7 +78,7 @@ fn normalized_positions_use_log_frequency_and_the_requested_gain_without_touchin
             },
         )
         .unwrap();
-    assert!((f64::from(changed.bands[0].frequency_hz) - (10_f64 * 20000.).sqrt()).abs() < 0.001);
+    assert!((changed.bands[0].frequency_hz - (10_f64 * 20000.).sqrt()).abs() < 0.001);
     assert_eq!(changed.bands[0].gain_db, 12.);
     assert_eq!(changed.bands[0].q, p.bands[0].q);
     assert_eq!(changed.bands[1..], p.bands[1..]);
@@ -225,7 +225,7 @@ fn unsupported_axes_indices_and_active_nyquist_fail_atomically() {
             },
         )
         .unwrap();
-    assert!((f64::from(q.bands[0].q) - 2_f64.powf(1. / 120.)).abs() < 1e-6);
+    assert!((q.bands[0].q - 2_f64.powf(1. / 120.)).abs() < 1e-6);
     p.enabled = true;
     p.band_count = 8;
     p.bands.resize(8, Band::default());

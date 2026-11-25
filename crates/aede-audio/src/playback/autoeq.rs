@@ -7,7 +7,7 @@ pub const MAX_AUTOEQ_BYTES: usize = 65536;
 /// Prepared AutoEq-style controls, not source audio measurements.
 pub struct AutoEqSettings {
     /// Explicit global preamp in dB, never silently clipped.
-    pub preamp: f32,
+    pub preamp: f64,
     /// Ordered slots including bypassed filters.
     pub bands: Vec<Band>,
     /// Source comments retained for attribution.
@@ -45,7 +45,7 @@ impl AutoEqSettings {
                     if !(super::PREAMP_DB_LIMITS[0]..=super::PREAMP_DB_LIMITS[1]).contains(&n) {
                         return Err("AutoEq preamp must be between -12 and +12 dB.".into());
                     }
-                    preamp = Some(n as f32);
+                    preamp = Some(n);
                 }
                 [
                     "Filter",

@@ -1,6 +1,6 @@
 //! Progressive file decoding for local and remote playback drivers.
 //!
-//! The decoder yields complete, finite, interleaved `f32` frames in the
+//! The decoder yields complete, finite, interleaved `f64` frames in the
 //! source sample rate and channel layout. It does not own an audio device.
 //! [`IntegerFileDecoder`] separately preserves source-depth integer PCM for
 //! native 16/24/32-bit mono/stereo FLAC and WAV, without changing that float API.
@@ -98,7 +98,7 @@ pub struct FileDecoder {
     sample_rate: u32,
     channels: u16,
     layout: ChannelLayout,
-    pending: Vec<f32>,
+    pending: Vec<f64>,
     pending_offset: usize,
     finished: bool,
     // Declared after the decoder so all handles close before Windows cleanup.
@@ -347,7 +347,7 @@ impl FileDecoder {
     /// The buffer must be nonempty and its length divisible by `channels()`.
     /// A rejected buffer is unchanged and does not advance decoding. A valid
     /// buffer may receive fewer frames than it can hold, even before EOF.
-    pub fn read_frames(&mut self, output: &mut [f32]) -> Result<usize, Error> {
+    pub fn read_frames(&mut self, output: &mut [f64]) -> Result<usize, Error> {
         let channels = usize::from(self.channels);
         if output.is_empty() || !output.len().is_multiple_of(channels) {
             return Err(Error::InvalidBuffer);
@@ -443,7 +443,7 @@ impl FileDecoder {
             let chunk = match &mut self.inner {
                 Source::Flac(native) => native.next_chunk()?,
                 Source::Native(native) => native
-                    .next_chunk()
+                    .next_chunk_f64()
                     .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?,
                 Source::Ffmpeg(external) => external.next_chunk()?,
                 Source::CueApe(clip) => clip

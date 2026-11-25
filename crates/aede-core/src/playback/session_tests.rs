@@ -61,16 +61,16 @@ impl Drop for WavFixtures {
 
 #[derive(Default)]
 struct Received {
-    samples: Vec<f32>,
+    samples: Vec<f64>,
     track_frames: BTreeMap<usize, usize>,
     completed: Vec<usize>,
 }
 
 impl Received {
     fn collect(&mut self, block: SessionBlock<'_>, channels: usize) {
-        assert_eq!(block.f32le.len(), block.samples.len() * 4);
-        for (sample, encoded) in block.samples.iter().zip(block.f32le.as_chunks::<4>().0) {
-            assert_eq!(*sample, f32::from_le_bytes(*encoded));
+        assert_eq!(block.f64le.len(), block.samples.len() * 8);
+        for (sample, encoded) in block.samples.iter().zip(block.f64le.as_chunks::<8>().0) {
+            assert_eq!(*sample, f64::from_le_bytes(*encoded));
         }
         let mut next = 0;
         for span in block.spans {
@@ -93,7 +93,7 @@ fn render(
     format: PcmFormat,
     output_rate: u32,
     tone: ToneControls,
-    tracks: &[(usize, &[f32], f32)],
+    tracks: &[(usize, &[f64], f64)],
 ) -> Received {
     let mut session = PcmSession::new(format, output_rate, tone).expect("session");
     let channels = usize::from(format.channels());
@@ -108,7 +108,7 @@ fn render(
     received.collect(session.finish().expect("session tail"), channels);
     let repeated = session.finish().expect("repeated finish");
     assert!(repeated.samples.is_empty());
-    assert!(repeated.f32le.is_empty());
+    assert!(repeated.f64le.is_empty());
     assert!(repeated.spans.is_empty());
     received
 }
@@ -117,7 +117,7 @@ fn decode_observed_session(
     paths: &[&Path],
     format: PcmFormat,
     tone: ToneControls,
-) -> (Received, Vec<Vec<f32>>) {
+) -> (Received, Vec<Vec<f64>>) {
     let mut session = PcmSession::new(format, 48_000, tone).expect("session");
     let mut received = Received::default();
     let mut observed = vec![Vec::new(); paths.len()];
@@ -160,7 +160,7 @@ fn compatible_tracks_share_exact_continuous_src_and_equalizer_output() {
     let gain = tone.safe_preamp_db();
     let pcm = (0..10_001)
         .flat_map(|index| {
-            let sample = (index as f32 * 0.003).sin() * 0.3;
+            let sample = (index as f64 * 0.003).sin() * 0.3;
             [sample, -sample * 0.7]
         })
         .collect::<Vec<_>>();
@@ -192,7 +192,7 @@ fn pending_src_frames_use_their_own_tracks_gain_after_conversion() {
     let format = PcmFormat::new(44_100, 1).expect("format");
     let tone = ToneControls::new(3.0, -4.0).expect("tone");
     let pcm = (0..5_007)
-        .map(|index| (index as f32 * 0.071).sin() * 0.2)
+        .map(|index| (index as f64 * 0.071).sin() * 0.2)
         .collect::<Vec<_>>();
     let first_frames = 1_001;
     let actual = render(
@@ -319,12 +319,12 @@ fn invalid_input_and_lifecycle_calls_do_not_consume_the_session() {
     let mut session = PcmSession::new(format, 48_000, ToneControls::FLAT).expect("session");
     assert!(session.push_source(&[0.1, 0.2]).is_err());
     assert!(session.end_track().is_err());
-    assert!(session.begin_track(0, f32::NAN).is_err());
+    assert!(session.begin_track(0, f64::NAN).is_err());
     session.begin_track(0, 0.0).expect("begin");
     assert!(session.begin_track(1, 0.0).is_err());
     assert!(session.finish().is_err());
     assert!(session.push_source(&[0.1]).is_err());
-    assert!(session.push_source(&[f32::NAN, 0.0]).is_err());
+    assert!(session.push_source(&[f64::NAN, 0.0]).is_err());
     let mut received = Received::default();
     received.collect(
         session
@@ -357,14 +357,14 @@ fn wav_boundaries_preserve_source_observation_and_continuous_src_equalization() 
     let short_frames = 101;
     let pcm = (0..first_frames + short_frames)
         .flat_map(|index| {
-            let left = ((index as f32 * 0.019).sin() * 10_000.0) as i16;
-            let right = ((index as f32 * 0.027).cos() * 8_000.0) as i16;
+            let left = ((index as f64 * 0.019).sin() * 10_000.0) as i16;
+            let right = ((index as f64 * 0.027).cos() * 8_000.0) as i16;
             [left, right]
         })
         .collect::<Vec<_>>();
     let expected_source = pcm
         .iter()
-        .map(|&sample| f32::from(sample) / 32_768.0)
+        .map(|&sample| f64::from(sample) / 32_768.0)
         .collect::<Vec<_>>();
     let tone = ToneControls::new(6.0, -4.0).expect("tone");
     for rate in [44_100, 44_101] {

@@ -15,7 +15,7 @@ fn integer_endpoints_and_unsigned_silence_are_bounded() {
     assert_eq!(quantizer.u24(1.0), 16_777_215);
     assert_eq!(quantizer.u32(-1.0), 0);
     assert_eq!(quantizer.u32(1.0), u32::MAX);
-    let below_one = f32::from_bits(1.0_f32.to_bits() - 1);
+    let below_one = f64::from_bits(1.0_f64.to_bits() - 1);
     for _ in 0..100 {
         assert!(quantizer.i16(below_one) > 0);
         assert!(quantizer.u32(below_one) > 1_u32 << 31);
@@ -36,7 +36,7 @@ fn dither_is_zero_mean_and_decorrelates_zero_level_quantization() {
 #[test]
 fn dither_sequence_is_continuous_across_blocks() {
     let pcm = (0..10_000)
-        .map(|index| (index as f32 * 0.002).sin() * 0.2)
+        .map(|index| (index as f64 * 0.002).sin() * 0.2)
         .collect::<Vec<_>>();
     let mut one = TpdfQuantizer::new();
     let all = pcm
@@ -58,7 +58,7 @@ fn wide_integer_endpoints_and_sub_lsb_values_remain_bounded_and_unbiased() {
     assert_eq!(q.i64(1.), i64::MAX);
     assert_eq!(q.u64(-1.), 0);
     assert_eq!(q.u64(1.), u64::MAX);
-    let input = (0.25_f64 / 2_f64.powi(63)) as f32;
+    let input = 0.25_f64 / 2_f64.powi(63);
     let mean = (0..100000).map(|_| q.i64(input) as f64).sum::<f64>() / 100000.;
     assert!((mean - 0.25).abs() < 0.01, "{mean}");
 }

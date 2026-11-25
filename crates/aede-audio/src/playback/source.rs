@@ -10,7 +10,7 @@ pub struct ChannelPart<const N: usize> {
     /// Caller-owned source occurrence identity.
     pub token: usize,
     /// Complete bus frames after source gain, rate and tone.
-    pub frames: Vec<[f32; N]>,
+    pub frames: Vec<[f64; N]>,
     /// Final source frame has left the converter; device consumption is separate.
     pub complete: bool,
 }
@@ -56,7 +56,7 @@ impl<const N: usize> ChannelSourceProcessor<N> {
         token: usize,
         rate: u32,
         tone: ToneControls,
-        gain: f32,
+        gain: f64,
     ) -> Result<Vec<ChannelPart<N>>, String> {
         self.begin_output(token, rate, tone, gain, false)
     }
@@ -66,7 +66,7 @@ impl<const N: usize> ChannelSourceProcessor<N> {
         token: usize,
         rate: u32,
         tone: ToneControls,
-        gain: f32,
+        gain: f64,
         unclipped: bool,
     ) -> Result<Vec<ChannelPart<N>>, String> {
         self.begin_output_filtered(token, rate, tone, gain, unclipped, None)
@@ -77,7 +77,7 @@ impl<const N: usize> ChannelSourceProcessor<N> {
         token: usize,
         rate: u32,
         tone: ToneControls,
-        gain: f32,
+        gain: f64,
         unclipped: bool,
         filter: Option<crate::dsp::multichannel::Profile>,
     ) -> Result<Vec<ChannelPart<N>>, String> {
@@ -115,7 +115,7 @@ impl<const N: usize> ChannelSourceProcessor<N> {
         Ok(output)
     }
     /// Convert complete stereo source frames with their active visit gain.
-    pub fn push(&mut self, frames: &[[f32; N]]) -> Result<Vec<ChannelPart<N>>, String> {
+    pub fn push(&mut self, frames: &[[f64; N]]) -> Result<Vec<ChannelPart<N>>, String> {
         let samples: Vec<_> = frames.iter().flatten().copied().collect();
         self.session
             .as_mut()
@@ -129,7 +129,7 @@ impl<const N: usize> ChannelSourceProcessor<N> {
         &mut self,
         token: usize,
         tone: ToneControls,
-        gain_db: f32,
+        gain_db: f64,
     ) -> Result<bool, String> {
         self.session.as_mut().map_or(Ok(false), |session| {
             session

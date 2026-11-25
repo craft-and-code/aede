@@ -176,11 +176,11 @@ impl ExactPcmSession {
         self.spans.clear();
         if !samples.is_empty() {
             // Metering is an approximate observation copy, never a playback conversion.
-            let scale = 2_f32.powi(1 - self.input_format().bits_per_sample() as i32);
+            let scale = 2_f64.powi(1 - self.input_format().bits_per_sample() as i32);
             let sample_peak = samples
                 .iter()
-                .map(|&sample| (sample as f32 * scale).abs())
-                .fold(0.0, f32::max);
+                .map(|&sample| (sample as f64 * scale).abs())
+                .fold(0.0, f64::max);
             self.spans.push(TrackSpan {
                 token,
                 samples: 0..samples.len(),

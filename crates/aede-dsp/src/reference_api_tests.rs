@@ -22,7 +22,7 @@ impl Workspace {
         fs::create_dir(&path).unwrap();
         Self(path)
     }
-    fn compare(&self, rate: u32, filter: &str, expected: &[f32]) -> f64 {
+    fn compare(&self, rate: u32, filter: &str, expected: &[f64]) -> f64 {
         let result = Command::new("ffmpeg")
             .args([
                 "-v",
@@ -30,16 +30,16 @@ impl Workspace {
                 "-nostdin",
                 "-y",
                 "-f",
-                "f32le",
+                "f64le",
                 "-ar",
                 &rate.to_string(),
                 "-ac",
                 "2",
                 "-i",
             ])
-            .arg(self.0.join("input.f32"))
-            .args(["-af", filter, "-f", "f32le"])
-            .arg(self.0.join("output.f32"))
+            .arg(self.0.join("input.f64"))
+            .args(["-af", filter, "-f", "f64le"])
+            .arg(self.0.join("output.f64"))
             .output()
             .unwrap();
         assert!(
@@ -47,16 +47,14 @@ impl Workspace {
             "{filter}: {}",
             String::from_utf8_lossy(&result.stderr)
         );
-        let bytes = fs::read(self.0.join("output.f32")).unwrap();
-        assert_eq!(bytes.len(), expected.len() * 4);
+        let bytes = fs::read(self.0.join("output.f64")).unwrap();
+        assert_eq!(bytes.len(), expected.len() * 8);
         let difference = bytes
-            .as_chunks::<4>()
+            .as_chunks::<8>()
             .0
             .iter()
             .zip(expected)
-            .map(|(sample, expected)| {
-                (f64::from(f32::from_le_bytes(*sample)) - f64::from(*expected)).abs()
-            })
+            .map(|(sample, expected)| (f64::from_le_bytes(*sample) - (*expected)).abs())
             .fold(0., f64::max);
         assert!(
             difference < 1e-6,
@@ -95,20 +93,19 @@ fn rendered_shelves_and_parametric_shapes_match_the_independent_ffmpeg_api() {
     let mut maximum = 0_f64;
     for rate in [8000, 44100, 48000, 96000, 192000] {
         // Different tones/phase in each channel expose shared-state/channel-order mistakes.
-        let input: Vec<f32> = (0..4096)
+        let input: Vec<f64> = (0..4096)
             .flat_map(|n| {
                 let t = f64::from(n) / f64::from(rate);
                 let tau = std::f64::consts::TAU;
                 [
-                    ((tau * 37. * t).sin() * 0.02 + (tau * 997. * t).sin() * 0.01) as f32,
+                    ((tau * 37. * t).sin() * 0.02 + (tau * 997. * t).sin() * 0.01),
                     ((tau * 83. * t).cos() * 0.017
-                        + (tau * f64::from(rate) * 0.27 * t).sin() * 0.01)
-                        as f32,
+                        + (tau * f64::from(rate) * 0.27 * t).sin() * 0.01),
                 ]
             })
             .collect();
         fs::write(
-            work.0.join("input.f32"),
+            work.0.join("input.f64"),
             input
                 .iter()
                 .flat_map(|v| v.to_le_bytes())
@@ -140,7 +137,7 @@ fn rendered_shelves_and_parametric_shapes_match_the_independent_ffmpeg_api() {
             (FilterKind::HighPass, "highpass", 0.),
             (FilterKind::Notch, "bandreject", 0.),
         ] {
-            for q in [0.1, std::f32::consts::FRAC_1_SQRT_2, 20.] {
+            for q in [0.1, std::f64::consts::FRAC_1_SQRT_2, 20.] {
                 let profile = EqualizerProfile {
                     enabled: true,
                     band_count: 1,
@@ -156,8 +153,7 @@ fn rendered_shelves_and_parametric_shapes_match_the_independent_ffmpeg_api() {
                 let mut eq = ParametricEqualizer::new(rate, 2, &profile).unwrap();
                 let mut actual = input.clone();
                 eq.process_interleaved(&mut actual).unwrap();
-                // Convert the retained f32 Q without losing digits in the reference request.
-                let q = f64::from(q);
+                // Convert the retained f64 Q without losing digits in the reference request.
                 let gain_option = if kind.has_gain() {
                     format!(":g={gain}")
                 } else {

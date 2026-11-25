@@ -965,7 +965,7 @@ fn invalid_source_pcm_abandons_capture_instead_of_caching_unavailability() {
             .expect("session");
     session.prepare(0).expect("prepare");
     let format = PcmFormat::new(44_100, 2).expect("format");
-    assert!(session.observe_source(format, &[f32::NAN, 0.0]).is_err());
+    assert!(session.observe_source(format, &[f64::NAN, 0.0]).is_err());
     assert!(!session.is_measuring());
     assert!(session.finish_track(0, true).expect("finish").is_none());
     assert!(!conclusions::conclusions_path(&directory).exists());

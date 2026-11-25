@@ -33,9 +33,9 @@ impl Clock {
     }
     pub fn collect(
         &mut self,
-        queue: &mut rtrb::Consumer<f32>,
+        queue: &mut rtrb::Consumer<f64>,
         blocks: &mut rtrb::Consumer<Block>,
-        samples: &mut Vec<f32>,
+        samples: &mut Vec<f64>,
     ) -> Result<(), String> {
         while let Ok(block) = blocks.pop() {
             if samples.len().saturating_add(block.frames) > 240000 {
@@ -55,7 +55,7 @@ impl Clock {
     pub fn finish(
         &self,
         now: cpal::StreamInstant,
-        queue: &rtrb::Consumer<f32>,
+        queue: &rtrb::Consumer<f64>,
     ) -> Result<(), String> {
         if !queue.is_empty() {
             return Err("Incomplete microphone capture block.".into());

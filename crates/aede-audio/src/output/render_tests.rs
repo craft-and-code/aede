@@ -2,12 +2,12 @@ use super::*;
 use crate::queue::pcm_queue;
 #[test]
 fn pause_consumes_no_pcm_and_gain_does_not_mutate_queued_source() {
-    let (mut tx, mut rx) = pcm_queue::<f32>(2, 4, false).unwrap();
+    let (mut tx, mut rx) = pcm_queue::<f64>(2, 4, false).unwrap();
     tx.write_samples(&[0.5, -0.5, 0.25, -0.25]).unwrap();
     tx.close_input();
     let signals = Signals::default();
     let gain = Gain::default();
-    let mut out = [9_f32; 2];
+    let mut out = [9_f64; 2];
     render(
         &mut out,
         &mut rx,
@@ -44,12 +44,12 @@ fn pause_consumes_no_pcm_and_gain_does_not_mutate_queued_source() {
 }
 #[test]
 fn device_failure_cannot_look_like_completion_or_consume_source() {
-    let (mut tx, mut rx) = pcm_queue::<f32>(2, 4, false).unwrap();
+    let (mut tx, mut rx) = pcm_queue::<f64>(2, 4, false).unwrap();
     tx.write_samples(&[0.5, 0.5]).unwrap();
     let signals = Signals::default();
     signals.paused.store(false, Ordering::Release);
     signals.failed.store(true, Ordering::Release);
-    let mut out = [9_f32; 2];
+    let mut out = [9_f64; 2];
     render(
         &mut out,
         &mut rx,
@@ -63,13 +63,13 @@ fn device_failure_cannot_look_like_completion_or_consume_source() {
 }
 #[test]
 fn starvation_does_not_advance_source_clock_and_invalid_volume_is_ignored() {
-    let (_tx, mut rx) = pcm_queue::<f32>(2, 4, false).unwrap();
+    let (_tx, mut rx) = pcm_queue::<f64>(2, 4, false).unwrap();
     let signals = Signals::default();
     signals.paused.store(false, Ordering::Release);
     let gain = Gain::default();
-    gain.set_volume(f32::NAN);
+    gain.set_volume(f64::NAN);
     assert_eq!(gain.value(), 1.);
-    let mut out = [9_f32; 6];
+    let mut out = [9_f64; 6];
     render(
         &mut out,
         &mut rx,
@@ -84,13 +84,13 @@ fn starvation_does_not_advance_source_clock_and_invalid_volume_is_ignored() {
 
 #[test]
 fn i24_full_scale_endpoints_saturate_in_mono_and_stereo() {
-    let below_full_scale = f32::from_bits(1_f32.to_bits() - 1);
+    let below_full_scale = f64::from_bits(1_f64.to_bits() - 1);
     for channels in [1, 2] {
         let input: Vec<_> = [-1., 0., below_full_scale, 1.]
             .into_iter()
             .flat_map(|sample| std::iter::repeat_n(sample, channels))
             .collect();
-        let (mut tx, mut rx) = pcm_queue::<f32>(channels, 4, false).unwrap();
+        let (mut tx, mut rx) = pcm_queue::<f64>(channels, 4, false).unwrap();
         assert_eq!(tx.write_samples(&input).unwrap(), input.len());
         tx.close_input();
         let signals = Signals::default();
@@ -123,13 +123,13 @@ fn i24_full_scale_endpoints_saturate_in_mono_and_stereo() {
         assert_eq!(signals.consumed.load(Ordering::Acquire), 4);
         assert!(signals.finished.load(Ordering::Acquire));
         assert!(!signals.failed.load(Ordering::Acquire));
-        assert_eq!(f32::from_bits(signals.level.load(Ordering::Relaxed)), 1.);
+        assert_eq!(f64::from_bits(signals.level.load(Ordering::Relaxed)), 1.);
     }
 }
 
 #[test]
 fn i24_gain_mute_pause_and_eof_keep_the_source_clock_and_silence() {
-    let (mut tx, mut rx) = pcm_queue::<f32>(2, 3, false).unwrap();
+    let (mut tx, mut rx) = pcm_queue::<f64>(2, 3, false).unwrap();
     tx.write_samples(&[1., -1., 1., -1., 1., -1.]).unwrap();
     tx.close_input();
     let signals = Signals::default();
@@ -168,7 +168,7 @@ fn i24_gain_mute_pause_and_eof_keep_the_source_clock_and_silence() {
     );
     assert_eq!(out.map(|sample| sample.inner()), [0, 0]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 2);
-    assert_eq!(f32::from_bits(signals.level.load(Ordering::Relaxed)), 0.);
+    assert_eq!(f64::from_bits(signals.level.load(Ordering::Relaxed)), 0.);
     assert!(!signals.finished.load(Ordering::Acquire));
     gain.set_muted(false);
     render(
@@ -190,7 +190,7 @@ fn i24_gain_mute_pause_and_eof_keep_the_source_clock_and_silence() {
     );
     assert_eq!(out.map(|sample| sample.inner()), [0, 0]);
     assert_eq!(signals.consumed.load(Ordering::Acquire), 3);
-    assert_eq!(f32::from_bits(signals.level.load(Ordering::Relaxed)), 0.);
+    assert_eq!(f64::from_bits(signals.level.load(Ordering::Relaxed)), 0.);
     assert!(signals.finished.load(Ordering::Acquire));
     assert_eq!(tx.snapshot().underrun_frames, 0);
 }
@@ -207,7 +207,7 @@ fn final_worker_guard_full_scale_reaches_valid_i24_output() {
         let original = std::fs::read(&wave.0).unwrap();
         let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
         let converter = worker::Converter::new(&decoder, 48_000, channels, 1.).unwrap();
-        let (producer, mut consumer) = pcm_queue::<f32>(usize::from(channels), 2, false).unwrap();
+        let (producer, mut consumer) = pcm_queue::<f64>(usize::from(channels), 2, false).unwrap();
         let signals = Signals::default();
         worker::produce(decoder, converter, producer, 0., &signals).unwrap();
         assert!(consumer.input_closed());
@@ -235,10 +235,10 @@ fn final_worker_guard_full_scale_reaches_valid_i24_output() {
 
 #[test]
 fn floating_output_preserves_positive_full_scale_and_adjacent_samples() {
-    let input = [-1., 0., f32::from_bits(1_f32.to_bits() - 1), 1.];
+    let input = [-1., 0., f64::from_bits(1_f64.to_bits() - 1), 1.];
     macro_rules! check {
         ($sample:ty, $expected:expr) => {{
-            let (mut tx, mut rx) = pcm_queue::<f32>(1, input.len(), false).unwrap();
+            let (mut tx, mut rx) = pcm_queue::<f64>(1, input.len(), false).unwrap();
             tx.write_samples(&input).unwrap();
             tx.close_input();
             let signals = Signals::default();
@@ -256,7 +256,7 @@ fn floating_output_preserves_positive_full_scale_and_adjacent_samples() {
             assert!(signals.finished.load(Ordering::Acquire));
         }};
     }
-    check!(f32, input);
+    check!(f64, input);
     check!(f64, input.map(f64::from));
 }
 
@@ -264,7 +264,7 @@ fn floating_output_preserves_positive_full_scale_and_adjacent_samples() {
 fn native_integer_output_formats_keep_full_scale_and_digital_silence() {
     macro_rules! check {
         ($sample:ty, $silence:expr) => {{
-            let (mut tx, mut rx) = pcm_queue::<f32>(1, 3, false).unwrap();
+            let (mut tx, mut rx) = pcm_queue::<f64>(1, 3, false).unwrap();
             tx.write_samples(&[-1., 0., 1.]).unwrap();
             tx.close_input();
             let signals = Signals::default();
@@ -294,14 +294,14 @@ fn native_integer_output_formats_keep_full_scale_and_digital_silence() {
 
 #[test]
 fn buffer_xrun_does_not_stop_queued_audio_or_reset_its_clock() {
-    let (mut producer, mut consumer) = pcm_queue::<f32>(2, 2, false).unwrap();
+    let (mut producer, mut consumer) = pcm_queue::<f64>(2, 2, false).unwrap();
     producer.write_samples(&[0.25, -0.25, 0.5, -0.5]).unwrap();
     producer.close_input();
     let signals = Signals::default();
     signals.paused.store(false, Ordering::Release);
     handle_output_error(cpal::ErrorKind::Xrun, &signals);
     assert!(!signals.failed.load(Ordering::Acquire));
-    let mut output = [9_f32; 4];
+    let mut output = [9_f64; 4];
     render(
         &mut output,
         &mut consumer,
@@ -323,14 +323,14 @@ fn unrecoverable_device_notifications_retire_preview_without_consuming_source() 
         cpal::ErrorKind::StreamInvalidated,
         cpal::ErrorKind::Other,
     ] {
-        let (mut producer, mut consumer) = pcm_queue::<f32>(2, 1, false).unwrap();
+        let (mut producer, mut consumer) = pcm_queue::<f64>(2, 1, false).unwrap();
         producer.write_samples(&[0.5, -0.5]).unwrap();
         producer.close_input();
         let signals = Signals::default();
         signals.paused.store(false, Ordering::Release);
         handle_output_error(kind, &signals);
         handle_output_error(cpal::ErrorKind::Xrun, &signals);
-        let mut output = [9_f32; 2];
+        let mut output = [9_f64; 2];
         render(
             &mut output,
             &mut consumer,
@@ -347,7 +347,7 @@ fn unrecoverable_device_notifications_retire_preview_without_consuming_source() 
 
 #[test]
 fn processed_queue_does_not_apply_volume_twice_and_native_mute_still_silences_immediately() {
-    let (mut tx, mut rx) = pcm_queue::<f32>(2, 4, false).unwrap();
+    let (mut tx, mut rx) = pcm_queue::<f64>(2, 4, false).unwrap();
     tx.write_samples(&[0.25, -0.25, 0.25, -0.25]).unwrap();
     tx.close_input();
     let signals = Signals::default();
@@ -378,7 +378,7 @@ fn processed_queue_does_not_apply_volume_twice_and_native_mute_still_silences_im
 #[test]
 fn sub_lsb_integer_preview_has_unbiased_dither_instead_of_a_dead_zone() {
     let count = 30000;
-    let (mut tx, mut rx) = pcm_queue::<f32>(1, count, false).unwrap();
+    let (mut tx, mut rx) = pcm_queue::<f64>(1, count, false).unwrap();
     tx.write_samples(&vec![0.25 / 32768.; count]).unwrap();
     tx.close_input();
     let signals = Signals::default();
@@ -399,9 +399,9 @@ fn sub_lsb_integer_preview_has_unbiased_dither_instead_of_a_dead_zone() {
 
 #[test]
 fn dithered_preview_is_identical_across_callback_splits_and_pause_inserts_no_noise() {
-    let input: Vec<_> = (0..3000).map(|n| (n as f32 * 0.13).sin() * 0.125).collect();
+    let input: Vec<_> = (0..3000).map(|n| (n as f64 * 0.13).sin() * 0.125).collect();
     let run = |block: usize| {
-        let (mut tx, mut rx) = pcm_queue::<f32>(2, input.len() / 2, false).unwrap();
+        let (mut tx, mut rx) = pcm_queue::<f64>(2, input.len() / 2, false).unwrap();
         tx.write_samples(&input).unwrap();
         tx.close_input();
         let signals = Signals::default();
@@ -431,7 +431,7 @@ fn dithered_preview_is_identical_across_callback_splits_and_pause_inserts_no_noi
 #[test]
 fn dithered_wide_output_keeps_unused_speakers_and_native_mute_exactly_silent() {
     for channels in [4, 8] {
-        let (mut tx, mut rx) = pcm_queue::<f32>(channels, 2, false).unwrap();
+        let (mut tx, mut rx) = pcm_queue::<f64>(channels, 2, false).unwrap();
         let mut input = vec![0.; channels * 2];
         for frame in input.chunks_exact_mut(channels) {
             frame[..2].copy_from_slice(&[0.125, -0.125]);
@@ -461,7 +461,7 @@ fn dithered_wide_output_keeps_unused_speakers_and_native_mute_exactly_silent() {
 fn natural_completion_waits_for_the_last_submitted_host_buffer() {
     use std::time::Duration;
     let ms = Duration::from_millis;
-    let (mut tx, mut rx) = pcm_queue::<f32>(2, 1, false).unwrap();
+    let (mut tx, mut rx) = pcm_queue::<f64>(2, 1, false).unwrap();
     tx.write_samples(&[0.125, -0.125]).unwrap();
     tx.close_input();
     let signals = Signals::default();
@@ -491,7 +491,7 @@ fn natural_completion_waits_for_the_last_submitted_host_buffer() {
 fn closing_after_the_last_pcm_callback_keeps_its_previous_playback_deadline() {
     use std::time::Duration;
     let ms = Duration::from_millis;
-    let (mut tx, mut rx) = pcm_queue::<f32>(2, 1, false).unwrap();
+    let (mut tx, mut rx) = pcm_queue::<f64>(2, 1, false).unwrap();
     tx.write_samples(&[0.125, -0.125]).unwrap();
     let signals = Signals::default();
     signals.paused.store(false, Ordering::Release);

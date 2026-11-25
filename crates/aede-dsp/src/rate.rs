@@ -35,7 +35,7 @@ impl fmt::Display for RateError {
             Self::IncompleteFrame => f.write_str("PCM buffer does not contain complete frames"),
             Self::NonFiniteSample => f.write_str("PCM buffer contains a non-finite sample"),
             Self::SampleOverflow => {
-                f.write_str("sample-rate conversion would overflow an f32 sample")
+                f.write_str("sample-rate conversion would overflow an f64 sample")
             }
             Self::Finished => f.write_str("sample-rate conversion has already finished"),
             Self::Resampler(error) => write!(f, "sample-rate conversion failed: {error}"),
@@ -52,15 +52,15 @@ impl std::error::Error for RateError {}
 /// exactly ceil(input frames × output rate / input rate) frames. Calls do not
 /// allocate in the output callback; this type runs on the decoding thread.
 pub struct RateConverter {
-    resampler: Box<dyn Resampler<f32>>,
+    resampler: Box<dyn Resampler<f64>>,
     channels: usize,
     input_rate: u32,
     output_rate: u32,
-    pending: Vec<f32>,
+    pending: Vec<f64>,
     pending_start: usize,
-    maximum_input: f32,
-    scratch: Vec<f32>,
-    output: Vec<f32>,
+    maximum_input: f64,
+    scratch: Vec<f64>,
+    output: Vec<f64>,
     skip_frames: usize,
     input_frames: u64,
     emitted_frames: u64,
@@ -93,7 +93,7 @@ impl RateConverter {
         let common = gcd(input_rate, output_rate);
         let filter_input_frames = (minimum_filter_frames * input_rate as usize)
             .div_ceil(input_rate.min(output_rate) as usize);
-        let resampler: Box<dyn Resampler<f32>> = if input_rate / common > CHUNK_FRAMES as u32
+        let resampler: Box<dyn Resampler<f64>> = if input_rate / common > CHUNK_FRAMES as u32
             || output_rate / common > CHUNK_FRAMES as u32
         {
             // Sinc taps are in input frames too. Keep the same lower-rate
@@ -108,7 +108,7 @@ impl RateConverter {
                 WindowFunction::BlackmanHarris2,
             ));
             Box::new(
-                Async::<f32>::new_sinc(
+                Async::<f64>::new_sinc(
                     f64::from(output_rate) / f64::from(input_rate),
                     1.0,
                     &parameters,
@@ -125,7 +125,7 @@ impl RateConverter {
             // at least 256 frames at the lower rate, even for large ratios.
             let chunk_frames = CHUNK_FRAMES.max(filter_input_frames);
             Box::new(
-                Fft::<f32>::new_custom(
+                Fft::<f64>::new_custom(
                     input_rate as usize,
                     output_rate as usize,
                     chunk_frames,
@@ -140,14 +140,14 @@ impl RateConverter {
         let skip_frames = resampler.output_delay();
         let scratch = vec![0.0; resampler.output_frames_max() * channels];
         let pending = Vec::with_capacity(resampler.input_frames_max() * channels * 2);
-        // Rubato's FFT performs unchecked f32 arithmetic before an internal
+        // Rubato's FFT performs unchecked f64 arithmetic before an internal
         // inverse-transform assertion. Bound intermediates conservatively,
         // retaining hundreds of dB of headroom without clipping source PCM.
         let work_frames = resampler
             .input_frames_max()
             .max(resampler.output_frames_max())
             .max(filter_input_frames) as f64;
-        let maximum_input = (f64::from(f32::MAX) / (16.0 * work_frames.powi(2))) as f32;
+        let maximum_input = (f64::MAX / (16.0 * work_frames.powi(2))) as f64;
         Ok(Self {
             resampler,
             channels,
@@ -173,7 +173,7 @@ impl RateConverter {
     /// clipped; ordinary PCM above full scale remains supported. Any internal
     /// processing failure requires abandoning the stream. The returned slice
     /// is invalidated by the next call.
-    pub fn push(&mut self, samples: &[f32], last: bool) -> Result<&mut [f32], RateError> {
+    pub fn push(&mut self, samples: &[f64], last: bool) -> Result<&mut [f64], RateError> {
         if self.finished {
             return Err(RateError::Finished);
         }

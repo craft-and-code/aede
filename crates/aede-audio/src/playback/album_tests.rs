@@ -68,9 +68,9 @@ fn album_gain_is_resolved_once_and_continuous_mixer_filters_survive_track_bounda
         .unwrap();
     assert!((controls.gain_db + 3.).abs() < 0.0001);
     assert_eq!(base.preamp, 0.);
-    let input: Vec<[f32; 8]> = (0..4096)
+    let input: Vec<[f64; 8]> = (0..4096)
         .map(|i| {
-            let sample = (i as f32 * 0.04).sin() * 0.1;
+            let sample = (i as f64 * 0.04).sin() * 0.1;
             [sample, sample, 0., 0., 0., 0., 0., 0.]
         })
         .collect();

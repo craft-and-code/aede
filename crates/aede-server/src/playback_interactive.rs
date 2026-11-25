@@ -294,8 +294,8 @@ async fn initial_state(
                 assume_alac_layout: start.assume_alac_layout,
                 normalize: start.normalize,
                 sample_rate: start.output_rate,
-                bass_db: start.tone.bass_db(),
-                treble_db: start.tone.treble_db(),
+                bass_db: start.tone.bass_db() as f32,
+                treble_db: start.tone.treble_db() as f32,
             },
             updated_at: clock::now_seconds(),
         }
@@ -620,8 +620,10 @@ pub(super) async fn run(
         } else {
             snapshot.settings.sample_rate
         };
-        start.tone = match ToneControls::new(snapshot.settings.bass_db, snapshot.settings.treble_db)
-        {
+        start.tone = match ToneControls::new(
+            f64::from(snapshot.settings.bass_db),
+            f64::from(snapshot.settings.treble_db),
+        ) {
             Ok(tone) => tone,
             Err(_) => {
                 failure = Some(StreamFailure::STATE_FAILED);

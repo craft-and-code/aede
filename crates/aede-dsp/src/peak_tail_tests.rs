@@ -4,7 +4,7 @@ use super::{PeakTail, TAIL_FRAMES};
 use crate::PcmFormat;
 use crate::reference_signals::{sine, stereo};
 
-fn samples_for_channels(mono: &[f32], channels: u16) -> Vec<f32> {
+fn samples_for_channels(mono: &[f64], channels: u16) -> Vec<f64> {
     if channels == 2 {
         stereo(mono)
     } else {
@@ -12,34 +12,34 @@ fn samples_for_channels(mono: &[f32], channels: u16) -> Vec<f32> {
     }
 }
 
-fn observed(rate: u32, channels: u16, samples: &[f32], block_frames: usize) -> (EbuR128, PeakTail) {
+fn observed(rate: u32, channels: u16, samples: &[f64], block_frames: usize) -> (EbuR128, PeakTail) {
     let format = PcmFormat::new(rate, channels).expect("tail format");
     let mut meter = EbuR128::new(u32::from(channels), rate, Mode::TRUE_PEAK).expect("peak meter");
     let mut tail = PeakTail::new(format);
     for block in samples.chunks(usize::from(channels) * block_frames) {
-        meter.add_frames_f32(block).expect("complete finite frames");
+        meter.add_frames_f64(block).expect("complete finite frames");
         tail.push(block);
     }
     (meter, tail)
 }
 
-fn maximum(meter: &EbuR128) -> f32 {
+fn maximum(meter: &EbuR128) -> f64 {
     (0..meter.channels())
-        .map(|channel| meter.true_peak(channel).expect("channel peak") as f32)
-        .fold(0.0_f32, f32::max)
+        .map(|channel| meter.true_peak(channel).expect("channel peak"))
+        .fold(0.0_f64, f64::max)
 }
 
-fn zero_extended_peak(rate: u32, channels: u16, samples: &[f32]) -> f32 {
+fn zero_extended_peak(rate: u32, channels: u16, samples: &[f64]) -> f64 {
     let mut meter =
         EbuR128::new(u32::from(channels), rate, Mode::TRUE_PEAK).expect("reference meter");
-    meter.add_frames_f32(samples).expect("reference source PCM");
+    meter.add_frames_f64(samples).expect("reference source PCM");
     meter
-        .add_frames_f32(&vec![0.0; TAIL_FRAMES * usize::from(channels)])
+        .add_frames_f64(&vec![0.0; TAIL_FRAMES * usize::from(channels)])
         .expect("reference zero extension");
     maximum(&meter)
 }
 
-fn assert_peak(actual: Option<f32>, expected: f32) {
+fn assert_peak(actual: Option<f64>, expected: f64) {
     let actual = actual.expect("oversampled peak is available");
     assert!(
         (actual - expected).abs() < 0.00001,
@@ -83,7 +83,7 @@ fn a_steady_tone_ending_does_not_inherit_the_temporary_seed_startup_artifact() {
     let rate = 48_000;
     let mut mono = sine(rate, rate as usize / 10, 0.5, 500.0, 0.0);
     for (frame, sample) in mono.iter_mut().enumerate() {
-        *sample *= (frame as f32 / 480.0).min(1.0);
+        *sample *= (frame as f64 / 480.0).min(1.0);
     }
     for channels in [1, 2] {
         let samples = samples_for_channels(&mono, channels);
@@ -113,7 +113,7 @@ fn snapshot_is_repeatable_and_does_not_insert_silence_before_future_input() {
 
     let continuation = sine(rate, 16, 0.5, f64::from(rate) / 4.0, 45.0);
     meter
-        .add_frames_f32(&continuation)
+        .add_frames_f64(&continuation)
         .expect("future source input");
     tail.push(&continuation);
     samples.extend(continuation);

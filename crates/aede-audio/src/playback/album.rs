@@ -8,7 +8,7 @@ pub const MAX_ALBUM_PROFILE_BYTES: usize = 8192;
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlbumProfile {
     equalizer: EqualizerProfile,
-    preamp: f32,
+    preamp: f64,
 }
 impl AlbumProfile {
     /// Parse a strict, portable EQ/gain document without touching files or devices.
@@ -33,7 +33,7 @@ impl AlbumProfile {
                     && super::PREAMP_DB_LIMITS[0] <= *v
                     && *v <= super::PREAMP_DB_LIMITS[1]
             })
-            .ok_or("Invalid album preamp.")? as f32;
+            .ok_or("Invalid album preamp.")? as f64;
         let equalizer = equalizer_json::parse(value.get("equalizer"))?;
         let result = Self { equalizer, preamp };
         result.profile().validate()?;
@@ -61,7 +61,7 @@ impl AlbumProfile {
         self.preamp != 0. || self.equalizer.active()
     }
     /// Intentional fixed offset, before the existing output headroom rules.
-    pub fn preamp_db(&self) -> f32 {
+    pub fn preamp_db(&self) -> f64 {
         self.preamp
     }
     /// Refuse incompatible source roles/rates before retiring an existing playback visit.

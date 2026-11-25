@@ -37,6 +37,13 @@ fn complete_reports_reuse_exact_sources_and_refuse_stale_or_partial_evidence() {
         cache
             .import_report(&paths, &floating, "decoder-v1", || Ok(()))
             .unwrap()
+            .is_some()
+    );
+    floating["measurement"]["true_peak"] = serde_json::json!(0.0);
+    assert!(
+        cache
+            .import_report(&paths, &floating, "decoder-v1", || Ok(()))
+            .unwrap()
             .is_none()
     );
     floating["measurement"]["true_peak"] = serde_json::json!(20.0);

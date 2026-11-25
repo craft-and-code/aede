@@ -353,6 +353,14 @@ fn album_track_pages_preserve_four_discs_without_loading_analysis_payloads() {
     );
     assert_eq!(first["items"].as_array().unwrap().len(), 40);
     assert_eq!(second["items"].as_array().unwrap().len(), 45);
+    assert_eq!(
+        first["items"][0]["source_file"],
+        json!({"id":0,"bytes":1000})
+    );
+    assert_eq!(
+        second["items"][0]["source_file"],
+        json!({"id":40,"bytes":1000})
+    );
     assert_eq!(first["items"][22]["disc_no"], 2);
     assert_eq!(first["items"][22]["track_no"], 1);
     assert_eq!(first["items"][22]["album_position"], 23);
@@ -370,6 +378,13 @@ fn album_track_pages_preserve_four_discs_without_loading_analysis_payloads() {
             .unwrap()
             .is_empty()
     );
+    catalog.tracks[1].file_id = 0;
+    let shared = track_pages::page(&catalog, &reference, 0, 40).unwrap();
+    assert_eq!(
+        shared["items"][0]["source_file"],
+        shared["items"][1]["source_file"]
+    );
+    assert_eq!(shared["storage"]["total_bytes"], 84_000);
 }
 
 #[test]
@@ -1091,7 +1106,13 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
         }
     })
     .collect();
-    let catalog = aede_core::model::build(files, vec!["/music".into()], 42, &[]);
+    let mut catalog = aede_core::model::build(files, vec!["/music".into()], 42, &[]);
+    catalog.file_added_at.clear();
+    for (i, file) in catalog.files.iter().enumerate().skip(1) {
+        catalog
+            .file_added_at
+            .insert(file.path.clone(), 100 + i as u64);
+    }
     store::save_catalog_only(&catalog, &path).unwrap();
     let mut known = crate::runtime::storage_stamp(&path);
     {
@@ -1109,6 +1130,15 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
             value
         };
         let base = "/api/v1/presentation/albums?sort=name&limit=1&year_min=2000&year_max=2000";
+        let added = "/api/v1/presentation/albums?sort=added&order=desc&limit=1";
+        assert_eq!(read(added)["items"][0]["title"], "...Zeppelin");
+        assert_eq!(read(&format!("{added}&offset=1"))["items"][0]["title"], "Язык");
+        assert_eq!(read(&format!("{added}&offset=4"))["items"][0]["title"], "1984");
+        assert_eq!(read(&format!("{added}&added_min=0&added_max=103"))["items"][0]["title"], "Язык");
+        assert_eq!(read(&format!("{added}&added_min=0&added_max=103"))["total"], 3);
+        assert!(read("/api/v1/status")["capabilities"].as_array().unwrap().iter().any(|value| value == "catalogue_added_order_v1"));
+        let (status, _, _) = http(address, "GET", "/api/v1/presentation/artists?sort=added", Some(&token), "");
+        assert_eq!(status, 400);
         let picker = "/api/v1/presentation/albums?sort=picker&limit=1";
         assert_eq!(read(picker)["items"][0]["title"], "...Zeppelin");
         assert_eq!(read(&format!("{picker}&offset=1"))["items"][0]["title"], "1984");

@@ -128,7 +128,7 @@ fn source_toc_survives_reuse_unavailable_roots_and_legacy_refresh() {
     assert_eq!(report.reused, 0);
     assert_eq!(refreshed.tracks.len(), 2);
 }
-fn pcm(path: &std::path::Path, selection: Option<super::Selection>, skip: u64) -> Vec<f32> {
+fn pcm(path: &std::path::Path, selection: Option<super::Selection>, skip: u64) -> Vec<f64> {
     let mut decoder =
         crate::playback::decoder::FileDecoder::open_selected(path, selection).unwrap();
     decoder.skip_frames(skip, || false).unwrap();

@@ -5,7 +5,7 @@ use crate::dsp::effects::{DspDiagnostics, LimiterStats, Profile};
 pub struct FramePostProcessor(ChannelPost);
 impl FramePostProcessor {
     /// Construct a stereo processor on the wider bus, preserving legacy filter semantics.
-    pub fn new(rate: u32, profile: Profile, volume: f32) -> Result<Self, String> {
+    pub fn new(rate: u32, profile: Profile, volume: f64) -> Result<Self, String> {
         Self::with_channels(rate, 2, profile, volume)
     }
     /// Admit the physical speaker count before processing any source.
@@ -13,7 +13,7 @@ impl FramePostProcessor {
         rate: u32,
         channels: usize,
         profile: Profile,
-        volume: f32,
+        volume: f64,
     ) -> Result<Self, String> {
         ChannelPost::new(rate, channels, profile, volume).map(Self)
     }
@@ -21,7 +21,7 @@ impl FramePostProcessor {
     pub fn for_profile(
         rate: u32,
         profile: &PlaybackProfile,
-        volume: f32,
+        volume: f64,
     ) -> Result<Option<Self>, String> {
         Self::for_channels(rate, 2, profile, volume)
     }
@@ -34,7 +34,7 @@ impl FramePostProcessor {
         rate: u32,
         channels: usize,
         profile: &PlaybackProfile,
-        volume: f32,
+        volume: f64,
     ) -> Result<Self, String> {
         profile.validate()?;
         Self::with_channels(rate, channels, profile.effects.clone(), volume)
@@ -44,7 +44,7 @@ impl FramePostProcessor {
         rate: u32,
         channels: usize,
         profile: &PlaybackProfile,
-        volume: f32,
+        volume: f64,
     ) -> Result<Option<Self>, String> {
         profile.validate()?;
         if profile.requires_post() {
@@ -55,11 +55,11 @@ impl FramePostProcessor {
     }
     /// Apply volume once before final protection, outside the callback.
     /// Invalid active-channel PCM/volume leaves state unchanged. Discard after a DSP processing failure.
-    pub fn push(&mut self, frame: [f32; 8], volume: f32) -> Result<(), String> {
+    pub fn push(&mut self, frame: [f64; 8], volume: f64) -> Result<(), String> {
         self.0.push(&frame[..self.0.channels()], volume)
     }
     /// Retrieve one complete bus frame; unused channels are zero.
-    pub fn pop(&mut self) -> Option<[f32; 8]> {
+    pub fn pop(&mut self) -> Option<[f64; 8]> {
         self.0.pop()
     }
     /// Ready output frames.

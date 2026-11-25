@@ -22,13 +22,13 @@ impl TypeIiPpm {
     }
 
     /// Observe two normalized PCM samples, or a silent frame when the output has no PCM.
-    pub fn push(&mut self, samples: [f32; 2]) {
+    pub fn push(&mut self, samples: [f64; 2]) {
         for (paths, sample) in self.envelope.iter_mut().zip(samples) {
-            let magnitude = f64::from(if sample.is_finite() {
+            let magnitude = if sample.is_finite() {
                 sample.abs().min(1.)
             } else {
                 0.
-            });
+            };
             for (held, attack) in paths.iter_mut().zip(self.attack) {
                 let charged = *held + (magnitude - *held) * attack;
                 let next = (*held * self.release).max(charged);
@@ -39,9 +39,9 @@ impl TypeIiPpm {
 
     /// Return linear quasi-peak indications calibrated against a steady 1 kHz sine.
     /// The calibration factor cannot represent a bounded input as above digital full scale.
-    pub fn levels(&self) -> [f32; 2] {
+    pub fn levels(&self) -> [f64; 2] {
         self.envelope
-            .map(|[fast, slow]| (1.025 * (0.41 * fast + 0.59 * slow)).min(1.) as f32)
+            .map(|[fast, slow]| (1.025 * (0.41 * fast + 0.59 * slow)).min(1.))
     }
 
     /// Retire the envelope when the transport discards its previous PCM timeline.

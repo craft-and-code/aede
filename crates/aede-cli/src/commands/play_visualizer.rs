@@ -17,23 +17,23 @@ const SIZE_REFRESH: Duration = Duration::from_secs(1);
 const ANALYSIS_STEP_FRAMES: usize = 256;
 const MAX_SNAPSHOTS: usize = 256;
 const PEAK_HOLD: Duration = Duration::from_millis(350);
-const PEAK_FALL_PER_SECOND: f32 = 0.45;
+const PEAK_FALL_PER_SECOND: f64 = 0.45;
 
 #[derive(Default)]
 struct Peaks {
-    levels: [f32; SPECTRUM_BANDS],
+    levels: [f64; SPECTRUM_BANDS],
     held_until: [Duration; SPECTRUM_BANDS],
     updated_at: Duration,
 }
 
 impl Peaks {
-    fn update(&mut self, levels: &[f32; SPECTRUM_BANDS], active_time: Duration) {
+    fn update(&mut self, levels: &[f64; SPECTRUM_BANDS], active_time: Duration) {
         for ((peak, held_until), level) in
             self.levels.iter_mut().zip(&mut self.held_until).zip(levels)
         {
             let fall = active_time
                 .saturating_sub(self.updated_at.max(*held_until))
-                .as_secs_f32()
+                .as_secs_f64()
                 * PEAK_FALL_PER_SECOND;
             *peak = (*peak - fall).max(0.0);
             let level = level.clamp(0.0, 1.0);
@@ -50,8 +50,8 @@ pub(super) struct TerminalVisualizer {
     spectrum: Spectrum,
     spectrum_enabled: bool,
     format: PcmFormat,
-    pending: VecDeque<(u64, [f32; SPECTRUM_BANDS])>,
-    levels: [f32; SPECTRUM_BANDS],
+    pending: VecDeque<(u64, [f64; SPECTRUM_BANDS])>,
+    levels: [f64; SPECTRUM_BANDS],
     peaks: Peaks,
     last_draw: Option<Instant>,
     last_size_check: Instant,
@@ -83,7 +83,7 @@ impl TerminalVisualizer {
         usize::from(self.format.channels())
     }
 
-    pub(super) fn observe(&mut self, samples: &[f32], submitted_frames: u64) -> io::Result<()> {
+    pub(super) fn observe(&mut self, samples: &[f64], submitted_frames: u64) -> io::Result<()> {
         if self.disabled || !self.spectrum_enabled {
             return Ok(());
         }

@@ -6,16 +6,16 @@ fn primed_dense_stereo_fir_matches_a_full_replay_through_eq_and_the_last_tail_sa
     let input: Vec<_> = (0..5467)
         .map(|n| {
             [
-                (n as f32 * 0.071).sin() * 0.3,
-                (n as f32 * 0.038).cos() * 0.27,
+                (n as f64 * 0.071).sin() * 0.3,
+                (n as f64 * 0.038).cos() * 0.27,
             ]
         })
         .collect();
     let taps: Vec<_> = (0..803)
         .flat_map(|n| {
             [
-                (n as f32 * 0.12).cos() * 0.001,
-                (n as f32 * 0.201).sin() * 0.0007,
+                (n as f64 * 0.12).cos() * 0.001,
+                (n as f64 * 0.201).sin() * 0.0007,
             ]
         })
         .collect();
@@ -72,7 +72,7 @@ fn profile_is_continuous_across_track_cuts_and_drains_the_convolution_tail_once(
         ..Default::default()
     };
     let input: Vec<_> = (0..6000)
-        .map(|n| [(n as f32 * 0.17).sin() * 0.25, 0.])
+        .map(|n| [(n as f64 * 0.17).sin() * 0.25, 0.])
         .collect();
     let render = |block| {
         let mut p = Pipeline::new(48000, &profile).unwrap();
@@ -110,8 +110,8 @@ fn empty_and_short_programmes_keep_exact_frames_with_effects_at_high_listening_c
         let input: Vec<_> = (0..17)
             .map(|n| {
                 [
-                    (n as f32 * 0.17).sin() * 0.1,
-                    (n as f32 * 0.23).cos() * 0.05,
+                    (n as f64 * 0.17).sin() * 0.1,
+                    (n as f64 * 0.23).cos() * 0.05,
                 ]
             })
             .collect();
@@ -120,7 +120,7 @@ fn empty_and_short_programmes_keep_exact_frames_with_effects_at_high_listening_c
             let mut out = Vec::new();
             for part in input.chunks(block) {
                 if reject_invalid {
-                    for invalid in [f32::NAN, f32::INFINITY, 1e13] {
+                    for invalid in [f64::NAN, f64::INFINITY, 1e13] {
                         assert_eq!(pipeline.push(&[[invalid, 0.]]), Err(Error::InvalidPcm));
                     }
                 }
@@ -171,7 +171,7 @@ fn parametric_boost_is_protected_and_does_not_add_programme_frames() {
     let mut output = Vec::new();
     let input: Vec<_> = (0..48000)
         .map(|i| {
-            let v = (std::f64::consts::TAU * 1000. * f64::from(i) / 48000.).sin() as f32 * 0.8;
+            let v = (std::f64::consts::TAU * 1000. * f64::from(i) / 48000.).sin() * 0.8;
             [v, v]
         })
         .collect();
@@ -182,7 +182,7 @@ fn parametric_boost_is_protected_and_does_not_add_programme_frames() {
     assert_eq!(output.len(), input.len());
     assert!(pipeline.stats().unwrap().maximum_reduction_db > 10.);
     let mut meter = ebur128::EbuR128::new(2, 48000, ebur128::Mode::TRUE_PEAK).unwrap();
-    meter.add_frames_f32(output.as_flattened()).unwrap();
+    meter.add_frames_f64(output.as_flattened()).unwrap();
     for channel in [0, 1] {
         assert!(meter.true_peak(channel).unwrap() <= 10f64.powf(-1. / 20.) + 1e-6);
     }
@@ -219,7 +219,9 @@ fn produced_diagnostics_count_real_output_and_final_tail_once() {
     assert_eq!(observed.input_frames, 1000);
     assert_eq!(observed.output_frames, 1001);
     assert_eq!(observed.input_peak, [1., 0.5]);
-    assert_eq!(observed.output_peak, [0.5, 0.25]);
+    for (actual, expected) in observed.output_peak.into_iter().zip([0.5, 0.25]) {
+        assert!((actual - expected).abs() < 1e-14);
+    }
     assert_eq!(observed.convolution_tail_frames, 1);
     assert!(observed.input_rms[0] > observed.output_rms[0]);
 }
@@ -234,12 +236,10 @@ fn rms_window_uses_pcm_time_and_is_independent_of_packet_boundaries() {
         split.push(chunk).unwrap();
     }
     let expected = 0.25 * (1. - (-1_f64).exp()).sqrt();
-    assert!((f64::from(whole.diagnostics().input_rms[0]) - expected).abs() < 1e-7);
+    assert!((whole.diagnostics().input_rms[0] - expected).abs() < 1e-7);
     assert_eq!(whole.diagnostics().input_rms, split.diagnostics().input_rms);
     whole.push(&vec![[0., 0.]; 4800]).unwrap();
-    assert!(
-        (f64::from(whole.diagnostics().input_rms[0]) - expected * (-0.5_f64).exp()).abs() < 1e-7
-    );
+    assert!((whole.diagnostics().input_rms[0] - expected * (-0.5_f64).exp()).abs() < 1e-7);
     assert_eq!(whole.diagnostics().input_peak, [0.25, 0.25]);
 }
 #[test]

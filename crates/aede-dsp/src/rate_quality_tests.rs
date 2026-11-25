@@ -8,7 +8,7 @@ use fixtures::*;
 
 // These product budgets are fixed before measurement, rather than fitted to results.
 // The transition band above 80% of the lower Nyquist is measured separately.
-// Rubato's f32 path need not match CamillaDSP's published f64 noise floor.
+// Rubato's f64 path need not match CamillaDSP's published f64 noise floor.
 const PASSBAND_TOLERANCE_DB: f64 = 0.1;
 const MIN_REJECTION_DB: f64 = 80.0;
 const MAX_DELAY_ERROR_FRAMES: f64 = 1.0;

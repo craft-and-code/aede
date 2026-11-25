@@ -57,6 +57,8 @@ Select one artist by exactly one `ref` or `name`; aliases are accepted. No pagin
 curl --get 'http://127.0.0.1:8787/api/v1/artist' --data-urlencode 'name=Miles Davis'
 ```
 
+An explicit `full_relations=true` request (capability `artist_full_relations_v1`) returns complete retained memberships and track/edition contribution lists instead of their ordinary 100-row previews. Each list is limited to 4,096 rows; exceeding this limit returns an error rather than a truncated export. The response includes `relations_complete:true`. This option is valid only on Artist detail; no provider request or catalogue/private-data mutation occurs.
+
 The detail has `kind:"artist",reference,name,sort_name,mbid,aliases,releases,origin`. `releases` is a complete array of album references. `origin` is an attributed stored fact, not a guess from an album's pressing country. Its fields are described under `/from` below. This detail does not reproduce every CLI panel, biography or relation view. Ambiguous names return 409 with candidates; missing artists return 404.
 
 ### HEAD /api/v1/artist

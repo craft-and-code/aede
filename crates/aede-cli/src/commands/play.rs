@@ -442,15 +442,15 @@ impl PlaybackClock {
         }
     }
 
-    fn observe_visualizer(&mut self, samples: &[f32], first_byte: usize, end_byte: usize) {
+    fn observe_visualizer(&mut self, samples: &[f64], first_byte: usize, end_byte: usize) {
         let submitted_frames = self
             .timeline
             .as_ref()
             .map_or(0, timeline::PlaybackTimeline::submitted_frames);
         if let Some(visualizer) = &mut self.visualizer {
             let channels = visualizer.channels();
-            let first = first_byte / (channels * 4) * channels;
-            let end = end_byte / (channels * 4) * channels;
+            let first = first_byte / (channels * 8) * channels;
+            let end = end_byte / (channels * 8) * channels;
             if end > first
                 && let Err(error) = visualizer.observe(&samples[first..end], submitted_frames)
             {
@@ -575,11 +575,11 @@ trait PlaybackOutput: Write {
     /// byte offset and return value retain arbitrary partial-write semantics.
     fn write_pcm(
         &mut self,
-        _samples: &[f32],
-        f32le: &[u8],
+        _samples: &[f64],
+        f64le: &[u8],
         byte_offset: usize,
     ) -> std::io::Result<usize> {
-        self.write(&f32le[byte_offset..])
+        self.write(&f64le[byte_offset..])
     }
 
     fn write_exact(
@@ -616,11 +616,11 @@ impl PlaybackOutput for LocalOutput {
     }
     fn write_pcm(
         &mut self,
-        samples: &[f32],
-        f32le: &[u8],
+        samples: &[f64],
+        f64le: &[u8],
         byte_offset: usize,
     ) -> std::io::Result<usize> {
-        self.write_pcm(samples, f32le, byte_offset)
+        self.write_pcm(samples, f64le, byte_offset)
     }
 
     fn pause(&self) -> Res {
@@ -996,7 +996,7 @@ fn record_play_selected(
     Ok(())
 }
 
-fn peak_db(peak: f32) -> String {
+fn peak_db(peak: f64) -> String {
     if peak == 0.0 {
         "−∞".to_string()
     } else {

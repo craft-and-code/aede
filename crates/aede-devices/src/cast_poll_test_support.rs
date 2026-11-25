@@ -7,6 +7,8 @@ pub(super) enum StatusCase {
     DelayedPreviousPoll,
     CurrentPollForeignSession,
     CurrentPollForeignContent,
+    CurrentPollLoadingForeignSession,
+    CurrentPollLoadingForeignContent,
     UnsolicitedForeignSession,
     UnsolicitedForeignContent,
     UnknownRequestForeignSession,
@@ -34,6 +36,7 @@ impl StatusCase {
         matches!(
             self,
             Self::CurrentPollForeignContent
+                | Self::CurrentPollLoadingForeignContent
                 | Self::UnsolicitedForeignContent
                 | Self::UnknownRequestForeignContent
         )
@@ -81,13 +84,25 @@ async fn foreign_then_finish<S: AsyncWrite + Unpin>(
     } else {
         content.clone()
     };
-    media_reply(
+    let status = if matches!(
+        case,
+        StatusCase::CurrentPollLoadingForeignSession | StatusCase::CurrentPollLoadingForeignContent
+    ) {
+        json!({"mediaSessionId":session, "playerState":"IDLE", "idleReason":"INTERRUPTED",
+            "media":content, "extendedStatus":{"playerState":"LOADING",
+                "mediaSessionId":foreign_session, "media":foreign_content}})
+    } else {
+        json!({"mediaSessionId":foreign_session, "playerState":"PLAYING",
+            "idleReason":"FINISHED", "media":foreign_content})
+    };
+    cast_wire::write(
         stream,
-        destination,
-        id,
-        foreign_session,
-        "PLAYING",
-        foreign_content,
+        &Message {
+            source: "web-test".into(),
+            destination: destination.into(),
+            namespace: MEDIA.into(),
+            payload: json!({"type":"MEDIA_STATUS", "requestId":id, "status":[status]}),
+        },
     )
     .await?;
     // An implementation that incorrectly ignores the takeover must complete,

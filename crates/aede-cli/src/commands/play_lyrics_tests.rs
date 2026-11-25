@@ -76,7 +76,7 @@ fn queued_next_track_waits_for_consumed_frames_and_preserves_seek_offset() {
     display
         .enqueue(1, words("[00:00]first\n[00:01]later"), "first", format(), 0)
         .unwrap();
-    display.submitted(1, 48_000 * 8 * 2, 0).unwrap();
+    display.submitted(1, 48_000 * 16 * 2, 0).unwrap();
     display.completed(1).unwrap();
     display
         .enqueue(
@@ -87,7 +87,7 @@ fn queued_next_track_waits_for_consumed_frames_and_preserves_seek_offset() {
             10_000,
         )
         .unwrap();
-    display.submitted(2, 48_000 * 8, 0).unwrap();
+    display.submitted(2, 48_000 * 16, 0).unwrap();
     display.completed(2).unwrap();
     let rows = display.updates(Some(0), 20_000, 80);
     assert!(contains(&rows, "first"));
@@ -115,7 +115,7 @@ fn repeated_file_has_a_new_lyric_occurrence_on_the_continuous_output_clock() {
         display
             .enqueue(token, words("[00:00]opening"), "same file", format(), 0)
             .unwrap();
-        display.submitted(token, 48_000 * 8, 0).unwrap();
+        display.submitted(token, 48_000 * 16, 0).unwrap();
         display.completed(token).unwrap();
     }
     assert!(contains(&display.updates(Some(0), 0, 80), "opening"));
@@ -138,7 +138,7 @@ fn manual_transport_discards_lookahead_and_restarts_the_timeline() {
             0,
         )
         .unwrap();
-    display.submitted(1, 48_000 * 8 * 20, 0).unwrap();
+    display.submitted(1, 48_000 * 16 * 20, 0).unwrap();
     assert!(contains(
         &display.updates(Some(48_000 * 12), 12_000, 80),
         "old later"
@@ -147,7 +147,7 @@ fn manual_transport_discards_lookahead_and_restarts_the_timeline() {
     display
         .enqueue(2, words("[00:00]new opening"), "new file", format(), 0)
         .unwrap();
-    display.submitted(2, 48_000 * 8, 0).unwrap();
+    display.submitted(2, 48_000 * 16, 0).unwrap();
     let rows = display.updates(Some(0), 0, 80);
     assert!(contains(&rows, "new opening"));
     assert!(!contains(&rows, "old"));
@@ -167,7 +167,7 @@ fn ffplay_estimate_starts_at_first_submission_and_cannot_outrun_submitted_audio(
         )
         .unwrap();
     assert!(display.updates(None, 5_000, 80).is_empty());
-    display.submitted(1, 48_000 * 8 * 2, 5_000).unwrap();
+    display.submitted(1, 48_000 * 16 * 2, 5_000).unwrap();
     let rows = display.updates(None, 5_000, 100);
     assert!(contains(&rows, "Timing estimated"));
     assert!(contains(&rows, "start"));
@@ -183,7 +183,7 @@ fn blank_cues_clear_the_current_words_and_plain_text_is_a_bounded_preview() {
     display
         .enqueue(1, words("[00:00]verse\n[00:01]"), "file", format(), 0)
         .unwrap();
-    display.submitted(1, 48_000 * 8 * 2, 0).unwrap();
+    display.submitted(1, 48_000 * 16 * 2, 0).unwrap();
     assert!(contains(&display.updates(Some(0), 0, 80), "verse"));
     assert!(contains(
         &display.updates(Some(48_000), 1_000, 80),
@@ -199,7 +199,7 @@ fn blank_cues_clear_the_current_words_and_plain_text_is_a_bounded_preview() {
             0,
         )
         .unwrap();
-    display.submitted(2, 48_000 * 8, 0).unwrap();
+    display.submitted(2, 48_000 * 16, 0).unwrap();
     let rows = display.updates(Some(0), 0, 80);
     assert!(contains(&rows, "Untimed lyrics"));
     assert!(contains(&rows, "four"));
@@ -212,7 +212,7 @@ fn blank_cues_clear_the_current_words_and_plain_text_is_a_bounded_preview() {
 fn lyric_and_label_controls_cannot_inject_terminal_commands_or_overflow_the_width() {
     let mut display = display();
     display.enqueue(1, words("[00:00]\u{1b}[2J malicious\n[00:00]translated\n[00:00]three\n[00:00]four\n[00:00]five"), "\u{1b}[31m bad\nlabel", format(), 0).unwrap();
-    display.submitted(1, 48_000 * 8, 0).unwrap();
+    display.submitted(1, 48_000 * 16, 0).unwrap();
     let rows = display.updates(Some(0), 0, 20);
     assert!(rows.iter().all(|row| !row.contains(['\u{1b}', '\n', '\r'])));
     assert!(rows.iter().all(|row| row.chars().count() <= 20));
@@ -264,7 +264,7 @@ impl Write for ImmediatelyConsumedOutput {
 
 impl super::super::PlaybackOutput for ImmediatelyConsumedOutput {
     fn consumed_frames(&self) -> Option<u64> {
-        Some(self.bytes.len() as u64 / 8)
+        Some(self.bytes.len() as u64 / 16)
     }
 
     fn pause(&self) -> super::super::Res {
@@ -389,9 +389,9 @@ fn flushing_delayed_src_releases_full_lyric_lookahead_without_losing_occurrences
     assert!(
         output
             .bytes
-            .as_chunks::<4>()
+            .as_chunks::<8>()
             .0
             .iter()
-            .all(|bytes| f32::from_le_bytes(*bytes).is_finite())
+            .all(|bytes| f64::from_le_bytes(*bytes).is_finite())
     );
 }

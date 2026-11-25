@@ -111,10 +111,10 @@ mod fixtures {
             }
         }
 
-        pub fn wav_f32(&self, name: &str, rate: u32, channels: u16, samples: &[f32]) -> PathBuf {
+        pub fn wav_f64(&self, name: &str, rate: u32, channels: u16, samples: &[f64]) -> PathBuf {
             assert!(samples.len().is_multiple_of(usize::from(channels)));
             let path = self.root.join(name);
-            let payload_len = u32::try_from(samples.len() * 4).expect("small float WAV");
+            let payload_len = u32::try_from(samples.len() * 8).expect("small float WAV");
             let mut bytes = Vec::new();
             bytes.extend_from_slice(b"RIFF");
             bytes.extend_from_slice(&(36 + payload_len).to_le_bytes());
@@ -123,9 +123,9 @@ mod fixtures {
             bytes.extend_from_slice(&3u16.to_le_bytes());
             bytes.extend_from_slice(&channels.to_le_bytes());
             bytes.extend_from_slice(&rate.to_le_bytes());
-            bytes.extend_from_slice(&(rate * u32::from(channels) * 4).to_le_bytes());
-            bytes.extend_from_slice(&(channels * 4).to_le_bytes());
-            bytes.extend_from_slice(&32u16.to_le_bytes());
+            bytes.extend_from_slice(&(rate * u32::from(channels) * 8).to_le_bytes());
+            bytes.extend_from_slice(&(channels * 8).to_le_bytes());
+            bytes.extend_from_slice(&64u16.to_le_bytes());
             bytes.extend_from_slice(b"data");
             bytes.extend_from_slice(&payload_len.to_le_bytes());
             for sample in samples {
@@ -153,11 +153,11 @@ mod fixtures {
 
     pub fn assert_pcm_equal(expected: &[u8], actual: &[u8]) {
         assert_eq!(actual.len(), expected.len(), "submitted PCM byte count");
-        assert_eq!(actual.len() % 4, 0, "complete f32 PCM samples");
+        assert_eq!(actual.len() % 8, 0, "complete f64 PCM samples");
         let mismatch = actual.iter().zip(expected).position(|(a, b)| a != b);
         assert_eq!(mismatch, None, "first differing PCM byte");
-        assert!(actual.as_chunks::<4>().0.iter().all(|bytes| {
-            let sample = f32::from_le_bytes(*bytes);
+        assert!(actual.as_chunks::<8>().0.iter().all(|bytes| {
+            let sample = f64::from_le_bytes(*bytes);
             sample.is_finite() && sample.abs() <= 1.0
         }));
     }
@@ -213,7 +213,7 @@ fn split_files_keep_the_same_tone_processed_pcm_as_one_continuous_file() {
     assert_success(&split);
     assert_eq!(reference.streams, 1);
     assert_eq!(split.streams, 1);
-    assert_eq!(split.pcm.len(), frames * 2 * 2 * 4);
+    assert_eq!(split.pcm.len(), frames * 2 * 2 * 8);
     assert_history(
         reference.history.as_ref().expect("whole-file history"),
         &[(&whole, (frames * 2) as u64 * 1000 / u64::from(rate))],
@@ -297,13 +297,13 @@ fn vorbis_joins_keep_exact_frames_continuous_tone_and_each_listening_identity() 
         }
     }
     assert_eq!(decoded.len(), 310_014 * 2);
-    let whole = library.wav_f32("whole.wav", 48_000, 2, &decoded);
+    let whole = library.wav_f64("whole.wav", 48_000, 2, &decoded);
     let reference = library.play(&[&whole]);
     assert_success(&reference);
     let split = library.play(&[&first, &second]);
     assert_success(&split);
     assert_eq!(split.streams, 1);
-    assert_eq!(split.pcm.len(), 310_014 * 2 * 4);
+    assert_eq!(split.pcm.len(), 310_014 * 2 * 8);
     assert_pcm_equal(&reference.pcm, &split.pcm);
     assert_history(
         split.history.as_ref().expect("Vorbis history"),

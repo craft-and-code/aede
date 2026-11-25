@@ -14,7 +14,7 @@ pub trait ProgrammeReader {
     fn next_pcm(
         &mut self,
         current: &dyn Fn() -> Result<(), String>,
-    ) -> Result<Option<&[f32]>, String>;
+    ) -> Result<Option<&[f64]>, String>;
 }
 /// Measure one ordered programme with a single integrated gate history.
 /// `None` from the factory denotes an explicitly unsupported source, not successful EOF.

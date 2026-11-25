@@ -10,7 +10,7 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn decode(path: &Path, buffer_frames: usize) -> Vec<f32> {
+fn decode(path: &Path, buffer_frames: usize) -> Vec<f64> {
     let mut decoder = FileDecoder::open(path).expect("Vorbis fixture opens");
     let channels = usize::from(decoder.channels());
     let mut buffer = vec![0.0; buffer_frames * channels];
@@ -111,7 +111,7 @@ fn assert_xiph_reference(path: &Path, name: &str, case: &crate::json::Json) {
         };
         for (index, expected) in expected.iter().enumerate() {
             let expected = expected.as_f64().expect("finite reference PCM");
-            let error = (f64::from(actual[offset + index]) - expected).abs();
+            let error = (actual[offset + index] - expected).abs();
             assert!(error <= 2e-6, "{name} {key} sample {index}: error {error}");
         }
     }

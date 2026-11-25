@@ -229,7 +229,7 @@ impl std::error::Error for ExactOutputError {
 /// No source rate, precision, speaker position or normalized sample value is
 /// changed. Output integers are full-width PCM: widening shifts source values
 /// towards the most significant bit, rather than merely sign-extending them.
-/// Float scaling is exact within the admitted representation precision: f32
+/// Float scaling is exact within the admitted representation precision: f64
 /// for 16/24-bit sources, and f64 also for 32-bit sources.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExactPcmAdapter {

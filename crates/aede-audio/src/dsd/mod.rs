@@ -245,7 +245,7 @@ impl Decoder {
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
-    fn byte_frame(&mut self, output: &mut [f32]) -> Result<(), DsdError> {
+    fn byte_frame(&mut self, output: &mut [f64]) -> Result<(), DsdError> {
         let frame = self.source.next_byte_frame()?;
         for (channel, (filter, sample)) in self.filters.iter_mut().zip(output).enumerate() {
             // Keep the existing PCM edge convention. Raw transport retains
@@ -260,7 +260,7 @@ impl Decoder {
         }
         Ok(())
     }
-    fn wide_frame(&mut self, frame: &mut [f32]) -> Result<bool, DsdError> {
+    fn wide_frame(&mut self, frame: &mut [f64]) -> Result<bool, DsdError> {
         if !self.primed {
             for _ in 0..16 {
                 self.byte_frame(frame)?;
@@ -274,13 +274,21 @@ impl Decoder {
         self.wide_emitted += 1;
         Ok(true)
     }
+    /// Compatibility adapter for consumers of float32 PCM.
+    pub fn next_chunk(
+        &mut self,
+        current: impl FnMut() -> Result<(), DsdError>,
+    ) -> Result<Option<Vec<f32>>, DsdError> {
+        self.next_chunk_f64(current)
+            .map(|v| v.map(|s| s.into_iter().map(|v| v as f32).collect()))
+    }
     /// At most 2,048 complete finite PCM frames. Admission is checked before/after
     /// every input/filter step; an already running filesystem read cannot be interrupted.
     /// Any read/admission error permanently retires this reader.
-    pub fn next_chunk(
+    pub fn next_chunk_f64(
         &mut self,
         mut current: impl FnMut() -> Result<(), DsdError>,
-    ) -> Result<Option<Vec<f32>>, DsdError> {
+    ) -> Result<Option<Vec<f64>>, DsdError> {
         if self.failed {
             return Err(DsdError("DSD decoder is retired".into()));
         }
@@ -293,7 +301,7 @@ impl Decoder {
     fn read_chunk(
         &mut self,
         current: &mut impl FnMut() -> Result<(), DsdError>,
-    ) -> Result<Option<Vec<f32>>, DsdError> {
+    ) -> Result<Option<Vec<f64>>, DsdError> {
         current()?;
         if self.emitted == self.target {
             return Ok(None);

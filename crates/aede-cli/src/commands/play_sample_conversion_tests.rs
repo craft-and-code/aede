@@ -6,7 +6,7 @@ fn without_effects_preserves_every_signed_16_bit_value_and_exact_widening() {
     let quantized = Arc::new(AtomicU64::new(0));
     let mut conversion = SampleConversion::new(true, Arc::clone(&quantized));
     for value in i32::from(i16::MIN)..=i32::from(i16::MAX) {
-        let normalized = value as f32 / 32768.0;
+        let normalized = value as f64 / 32768.0;
         assert_eq!(i32::from(conversion.convert::<i16>(normalized)), value);
         assert_eq!(
             conversion.convert::<cpal::I24>(normalized).inner(),
@@ -36,7 +36,7 @@ fn representable_24_bit_low_bits_are_kept_without_dither() {
     for value in [
         -8_388_608, -8_388_607, -65_537, -257, -1, 0, 1, 257, 65_537, 8_388_607,
     ] {
-        let normalized = value as f32 / 8388608.0;
+        let normalized = value as f64 / 8388608.0;
         assert_eq!(conversion.convert::<cpal::I24>(normalized).inner(), value);
         assert_eq!(conversion.convert::<i32>(normalized), value << 8);
         assert_eq!(

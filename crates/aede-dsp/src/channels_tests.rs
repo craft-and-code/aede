@@ -91,7 +91,7 @@ fn unknown_layout_and_invalid_blocks_are_rejected_without_output_changes() {
         StereoDownmixer::new(ChannelLayout::from_mask(0x7).expect("layout")).expect("matrix");
     let mut output = [42.0; 2];
     assert_eq!(
-        downmix.process(&[1.0, f32::NAN, 0.0], &mut output),
+        downmix.process(&[1.0, f64::NAN, 0.0], &mut output),
         Err(DspError::NonFiniteSample)
     );
     assert_eq!(output, [42.0; 2]);

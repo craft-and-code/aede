@@ -6,6 +6,15 @@ use serde_json::{Value, json};
 const PREVIEW_LIMIT: usize = 100;
 
 pub(super) fn memberships(catalog: &Catalog, sources: &Sources, artist: Id) -> Value {
+    memberships_limited(catalog, sources, artist, PREVIEW_LIMIT)
+}
+
+pub(super) fn memberships_limited(
+    catalog: &Catalog,
+    sources: &Sources,
+    artist: Id,
+    limit: usize,
+) -> Value {
     let artists = super::credit_artists::CreditArtists::new(catalog, sources);
     let mut rows = BTreeMap::new();
     for link in sources
@@ -45,7 +54,7 @@ pub(super) fn memberships(catalog: &Catalog, sources: &Sources, artist: Id) -> V
         rows.entry(key).or_insert(value);
     }
     let total = rows.len();
-    json!({"items": rows.into_values().take(PREVIEW_LIMIT).collect::<Vec<_>>(), "total": total})
+    json!({"items": rows.into_values().take(limit).collect::<Vec<_>>(), "total": total})
 }
 
 type Roles = BTreeMap<Id, BTreeSet<String>>;
@@ -168,6 +177,15 @@ pub(super) fn contribution_roles(
 }
 
 pub(super) fn contributions(catalog: &Catalog, sources: &Sources, artist: Id) -> Value {
+    contributions_limited(catalog, sources, artist, PREVIEW_LIMIT)
+}
+
+pub(super) fn contributions_limited(
+    catalog: &Catalog,
+    sources: &Sources,
+    artist: Id,
+    limit: usize,
+) -> Value {
     let (tracks, editions) = contribution_roles(catalog, sources, artist, false);
     let track_total = tracks.len();
     let edition_total = editions.len();
@@ -178,7 +196,7 @@ pub(super) fn contributions(catalog: &Catalog, sources: &Sources, artist: Id) ->
             row["roles"] = json!(roles);
             Some(row)
         })
-        .take(PREVIEW_LIMIT)
+        .take(limit)
         .collect();
     let editions: Vec<_> = editions
         .into_iter()
@@ -188,7 +206,7 @@ pub(super) fn contributions(catalog: &Catalog, sources: &Sources, artist: Id) ->
                 "title": catalog.release(id)?.title, "roles": roles,
             }))
         })
-        .take(PREVIEW_LIMIT)
+        .take(limit)
         .collect();
     json!({"tracks": {"items": tracks, "total": track_total}, "editions": {"items": editions, "total": edition_total}})
 }

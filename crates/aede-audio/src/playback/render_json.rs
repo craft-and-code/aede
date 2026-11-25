@@ -23,7 +23,6 @@ pub(super) fn parse(v: Option<&Value>) -> Result<RenderSettings, String> {
                 .filter(|n| {
                     n.is_finite() && (TARGET_LUFS_LIMITS[0]..=TARGET_LUFS_LIMITS[1]).contains(n)
                 })
-                .map(|n| n as f32)
                 .ok_or("Invalid loudness target.")
         })
         .transpose()?

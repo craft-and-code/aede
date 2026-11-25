@@ -1,15 +1,30 @@
 pub(crate) struct Wave(pub(crate) std::path::PathBuf);
 impl Wave {
+    pub(crate) fn new_f64(samples: &[f64], channels: u16) -> Self {
+        let wave = Self::new(&[], channels);
+        let mut bytes = std::fs::read(&wave.0).unwrap();
+        let length = (samples.len() * 8) as u32;
+        bytes[4..8].copy_from_slice(&(36 + length).to_le_bytes());
+        bytes[28..32].copy_from_slice(&(48000 * u32::from(channels) * 8).to_le_bytes());
+        bytes[32..34].copy_from_slice(&(channels * 8).to_le_bytes());
+        bytes[34..36].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[40..44].copy_from_slice(&length.to_le_bytes());
+        for sample in samples {
+            bytes.extend(sample.to_le_bytes());
+        }
+        std::fs::write(&wave.0, bytes).unwrap();
+        wave
+    }
     #[cfg(feature = "output")]
-    pub(crate) fn with_layout(samples: &[f32], mask: u32) -> Self {
-        let wave = Self::new(samples, mask.count_ones() as u16);
+    pub(crate) fn with_layout_f64(samples: &[f64], mask: u32) -> Self {
+        let wave = Self::new_f64(samples, mask.count_ones() as u16);
         let original = std::fs::read(&wave.0).unwrap();
         let mut bytes = original[..36].to_vec();
         bytes[4..8].copy_from_slice(&(original.len() as u32 + 16).to_le_bytes());
         bytes[16..20].copy_from_slice(&40_u32.to_le_bytes());
         bytes[20..22].copy_from_slice(&0xfffe_u16.to_le_bytes());
         bytes.extend(22_u16.to_le_bytes());
-        bytes.extend(32_u16.to_le_bytes());
+        bytes.extend(64_u16.to_le_bytes());
         bytes.extend(mask.to_le_bytes());
         bytes.extend([3, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
         bytes.extend(&original[36..]);

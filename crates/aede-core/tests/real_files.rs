@@ -296,10 +296,10 @@ fn surround_aac_and_float_matroska_agree_across_catalogue_playback_and_analysis(
         .unwrap();
         assert_eq!(frames, 10001);
         assert_eq!(info.channels, channels);
-        for actual in [playback, analysis] {
+        for actual in [playback, analysis.into_iter().map(f64::from).collect()] {
             assert_eq!(actual.len(), expected.len(), "{name}");
             for (a, b) in actual.iter().zip(&expected) {
-                assert!((a - b).abs() < 0.000002, "{name}");
+                assert!((a - f64::from(*b)).abs() < 0.000002, "{name}");
             }
         }
         assert_eq!(std::fs::read(path).unwrap(), original);

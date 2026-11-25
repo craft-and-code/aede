@@ -22,7 +22,7 @@ fn clipping_only_reports_supply_a_peak_but_stale_or_unknown_measurements_do_not(
     };
     assert!(a.integrated_lufs.is_none());
     assert!(
-        (analysis_peak(std::slice::from_ref(&a), &file).unwrap() - 10_f32.powf(-2. / 20.)).abs()
+        (analysis_peak(std::slice::from_ref(&a), &file).unwrap() - 10_f64.powf(-2. / 20.)).abs()
             < 1e-6
     );
     for changed in [

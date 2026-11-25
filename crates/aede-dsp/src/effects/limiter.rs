@@ -4,22 +4,22 @@ use super::peak::HISTORY;
 use super::{Error, LinkedTruePeak, validate};
 use std::collections::VecDeque;
 /// Additional detection/verification reserve below the requested ceiling.
-pub const RESERVE_DB: f32 = 0.5;
+pub const RESERVE_DB: f64 = 0.5;
 /// Per-stream observed output diagnostics, before integer quantization.
 #[derive(Clone, Copy, Debug)]
 pub struct LimiterStats {
-    pub reduction_db: f32,
-    pub maximum_reduction_db: f32,
-    pub input_peak_dbtp: f32,
-    pub output_peak_dbtp: f32,
+    pub reduction_db: f64,
+    pub maximum_reduction_db: f64,
+    pub input_peak_dbtp: f64,
+    pub output_peak_dbtp: f64,
 }
 impl Default for LimiterStats {
     fn default() -> Self {
         Self {
             reduction_db: 0.,
             maximum_reduction_db: 0.,
-            input_peak_dbtp: f32::NEG_INFINITY,
-            output_peak_dbtp: f32::NEG_INFINITY,
+            input_peak_dbtp: f64::NEG_INFINITY,
+            output_peak_dbtp: f64::NEG_INFINITY,
         }
     }
 }
@@ -29,7 +29,7 @@ pub type Limiter = LinkedLimiter<2>;
 pub struct LinkedLimiter<const N: usize> {
     detector: LinkedTruePeak<N>,
     verification: LinkedTruePeak<N>,
-    delay: VecDeque<([f32; N], f64)>,
+    delay: VecDeque<([f64; N], f64)>,
     lookahead: usize,
     latency: usize,
     ceiling: f64,
@@ -37,13 +37,13 @@ pub struct LinkedLimiter<const N: usize> {
     release: f64,
     gain: f64,
     previous_target: f64,
-    output: Vec<[f32; N]>,
+    output: Vec<[f64; N]>,
     finished: bool,
     stats: LimiterStats,
 }
 impl<const N: usize> LinkedLimiter<N> {
     /// Five milliseconds of attack preview, 100 ms release and 0.5 dB internal verification reserve.
-    pub fn new(rate: u32, ceiling_db: f32) -> Result<Self, Error> {
+    pub fn new(rate: u32, ceiling_db: f64) -> Result<Self, Error> {
         if !(1..=8).contains(&N)
             || !(8000..=384000).contains(&rate)
             || !ceiling_db.is_finite()
@@ -59,8 +59,8 @@ impl<const N: usize> LinkedLimiter<N> {
             delay: VecDeque::with_capacity(latency + 1),
             lookahead,
             latency,
-            ceiling: 10_f64.powf(f64::from(ceiling_db) / 20.),
-            working: 10_f64.powf(f64::from(ceiling_db - RESERVE_DB) / 20.),
+            ceiling: 10_f64.powf(ceiling_db / 20.),
+            working: 10_f64.powf((ceiling_db - RESERVE_DB) / 20.),
             release: (-1. / (0.1 * f64::from(rate))).exp(),
             gain: 1.,
             previous_target: 1.,
@@ -75,7 +75,7 @@ impl<const N: usize> LinkedLimiter<N> {
     pub fn stats(&self) -> LimiterStats {
         self.stats
     }
-    pub fn push(&mut self, samples: &[[f32; N]]) -> Result<&[[f32; N]], Error> {
+    pub fn push(&mut self, samples: &[[f64; N]]) -> Result<&[[f64; N]], Error> {
         if self.finished {
             return Err(Error::Finished);
         }
@@ -87,7 +87,7 @@ impl<const N: usize> LinkedLimiter<N> {
         self.update_stats();
         Ok(&self.output)
     }
-    pub fn finish(&mut self) -> Result<&[[f32; N]], Error> {
+    pub fn finish(&mut self) -> Result<&[[f64; N]], Error> {
         self.output.clear();
         if self.finished {
             return Ok(&self.output);
@@ -102,7 +102,7 @@ impl<const N: usize> LinkedLimiter<N> {
         self.update_stats();
         Ok(&self.output)
     }
-    fn frame(&mut self, frame: [f32; N]) -> Result<(), Error> {
+    fn frame(&mut self, frame: [f64; N]) -> Result<(), Error> {
         let peak = self.detector.push(frame)?;
         let target = if peak > self.working {
             self.working / peak
@@ -131,13 +131,13 @@ impl<const N: usize> LinkedLimiter<N> {
         self.previous_target = target;
         if self.delay.len() > self.latency {
             let (frame, gain) = self.delay.pop_front().ok_or(Error::InvalidPcm)?;
-            let processed = frame.map(|v| (f64::from(v) * gain) as f32);
+            let processed = frame.map(|v| v * gain);
             self.verification.push(processed)?;
             self.check()?;
             let reduction = if gain > 0. {
-                (-20. * gain.log10()) as f32
+                -20. * gain.log10()
             } else {
-                f32::INFINITY
+                f64::INFINITY
             };
             self.stats.reduction_db = reduction;
             self.stats.maximum_reduction_db = self.stats.maximum_reduction_db.max(reduction);

@@ -8,7 +8,7 @@ fn fixture() -> PathBuf {
         .join("tests/playback_fixtures/flac/playback-stereo.flac")
 }
 
-fn source_blocks(path: &std::path::Path) -> (PcmStreamFormat, Vec<Vec<f32>>) {
+fn source_blocks(path: &std::path::Path) -> (PcmStreamFormat, Vec<Vec<f64>>) {
     let mut track = PcmTrack::open(path).expect("source opens");
     let format = track.format();
     let mut blocks = Vec::new();
@@ -161,9 +161,9 @@ fn a_remote_sink_receives_complete_processed_pcm_and_format_metadata() {
     {
         frames += block.frames;
         assert_eq!(block.samples.len(), block.frames * 2);
-        assert_eq!(block.f32le.len(), block.samples.len() * 4);
-        for (sample, bytes) in block.samples.iter().zip(block.f32le.as_chunks::<4>().0) {
-            assert_eq!(*sample, f32::from_le_bytes(*bytes));
+        assert_eq!(block.f64le.len(), block.samples.len() * 8);
+        for (sample, bytes) in block.samples.iter().zip(block.f64le.as_chunks::<8>().0) {
+            assert_eq!(*sample, f64::from_le_bytes(*bytes));
             changed |= *sample != 0.0;
         }
     }
@@ -181,7 +181,7 @@ fn a_remote_sink_receives_complete_processed_pcm_and_format_metadata() {
 fn a_processor_cannot_send_non_finite_pcm() {
     let mut track = PcmTrack::open(&fixture()).expect("fixture opens");
     let error = track.read_block(|samples| {
-        samples[0] = f32::NAN;
+        samples[0] = f64::NAN;
         Ok::<(), Infallible>(())
     });
     assert!(matches!(error, Err(StreamError::NonFiniteSample)));
@@ -219,7 +219,7 @@ fn a_remote_or_local_sink_receives_exact_resampled_pcm() {
     {
         output_frames += block.frames;
         assert_eq!(block.samples.len(), block.frames * 2);
-        assert_eq!(block.f32le.len(), block.frames * 2 * 4);
+        assert_eq!(block.f64le.len(), block.frames * 2 * 8);
         assert!(block.samples.iter().all(|sample| sample.is_finite()));
     }
     assert_eq!(
@@ -255,7 +255,7 @@ fn real_five_one_wav_downmixes_to_stereo_without_lfe() {
     assert_eq!(&block.samples[6..8], &[0.0, 0.0]); // LFE
     assert!(block.samples[8] > 0.1 && block.samples[9] == 0.0); // rear left
     assert!(block.samples[10] == 0.0 && block.samples[11] > 0.1); // rear right
-    assert_eq!(block.f32le.len(), block.frames * 2 * 4);
+    assert_eq!(block.f64le.len(), block.frames * 2 * 8);
 }
 
 #[test]

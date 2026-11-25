@@ -6,8 +6,12 @@ use aede_core::coverart::{self, Kind};
 pub(super) fn routes() -> Router<ApiState> {
     Router::new()
         .route("/api/v1/artwork", get(read))
+        .route("/api/admin/v1/artist-artwork", post(import::update))
         .route("/api/v1/artwork/missing", get(report::read))
 }
+
+#[path = "artist_artwork_import.rs"]
+mod import;
 
 #[path = "artwork_report.rs"]
 mod report;

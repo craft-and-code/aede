@@ -9,7 +9,7 @@ pub const OUTPUT_RATES: [u32; 13] = [
 ];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderSettings {
-    pub target_lufs: f32,
+    pub target_lufs: f64,
     /// None retains the host's ordinary device/source-clock negotiation.
     pub output_rate: Option<u32>,
     pub quality: ResamplingQuality,
@@ -33,17 +33,16 @@ impl RenderSettings {
     }
 
     /// Admit wire values before narrowing floating-point precision.
-    pub fn admit_target(value: f64) -> Result<f32, String> {
+    pub fn admit_target(value: f64) -> Result<f64, String> {
         if !value.is_finite() || !(TARGET_LUFS_LIMITS[0]..=TARGET_LUFS_LIMITS[1]).contains(&value) {
             return Err("Invalid loudness target.".into());
         }
-        Ok(value as f32)
+        Ok(value)
     }
 
     pub fn validate(&self) -> Result<(), String> {
         if !self.target_lufs.is_finite()
-            || !(TARGET_LUFS_LIMITS[0]..=TARGET_LUFS_LIMITS[1])
-                .contains(&f64::from(self.target_lufs))
+            || !(TARGET_LUFS_LIMITS[0]..=TARGET_LUFS_LIMITS[1]).contains(&self.target_lufs)
             || self.output_rate.is_some_and(|r| !OUTPUT_RATES.contains(&r))
             || !(BUFFER_MS_LIMITS[0]..=BUFFER_MS_LIMITS[1]).contains(&self.buffer_ms)
         {

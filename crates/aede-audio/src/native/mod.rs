@@ -173,12 +173,20 @@ impl Decoder {
     pub fn next_chunk(&mut self) -> Result<Option<Vec<f32>>> {
         self.next_chunk_admitted(|| Ok(()))
     }
-    /// Check ownership before/after a bounded codec call and before publication.
-    /// A running foreign codec/OS read is not forcibly interrupted.
+    /// Compatibility adapter for analysis clients consuming float32 PCM.
     pub fn next_chunk_admitted(
         &mut self,
-        mut current: impl FnMut() -> Result<()>,
+        current: impl FnMut() -> Result<()>,
     ) -> Result<Option<Vec<f32>>> {
+        self.next_chunk_f64_admitted(current)
+            .map(|v| v.map(|s| s.into_iter().map(|v| v as f32).collect()))
+    }
+    /// Check ownership before/after a bounded codec call and before publication.
+    /// A running foreign codec/OS read is not forcibly interrupted.
+    pub fn next_chunk_f64_admitted(
+        &mut self,
+        mut current: impl FnMut() -> Result<()>,
+    ) -> Result<Option<Vec<f64>>> {
         if self.failed {
             return Err(Error("native decoder is retired".into()));
         }

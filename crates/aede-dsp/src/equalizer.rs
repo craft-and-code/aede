@@ -87,11 +87,11 @@ pub struct Band {
     /// Filter response shape.
     pub kind: FilterKind,
     /// Centre/corner frequency in Hz; active filters must also be below Nyquist.
-    pub frequency_hz: f32,
+    pub frequency_hz: f64,
     /// Gain in dB, zero for shapes without a gain control.
-    pub gain_db: f32,
+    pub gain_db: f64,
     /// Quality factor; larger values narrow a bell or notch.
-    pub q: f32,
+    pub q: f64,
 }
 impl Default for Band {
     fn default() -> Self {
@@ -108,7 +108,7 @@ impl Band {
     fn identity(self) -> bool {
         !self.enabled || (self.kind.has_gain() && self.gain_db == 0.)
     }
-    /// Validate unrounded controls before storing the finite f32 settings.
+    /// Validate unrounded controls before storing the finite f64 settings.
     /// The returned band is enabled; an owner may explicitly bypass it afterwards.
     pub fn new(kind: FilterKind, frequency_hz: f64, gain_db: f64, q: f64) -> Result<Self, Error> {
         if !frequency_hz.is_finite()
@@ -124,39 +124,28 @@ impl Band {
         Ok(Self {
             enabled: true,
             kind,
-            frequency_hz: frequency_hz as f32,
-            gain_db: gain_db as f32,
-            q: q as f32,
+            frequency_hz,
+            gain_db,
+            q,
         })
     }
     fn validate(self) -> Result<(), Error> {
-        Self::new(
-            self.kind,
-            f64::from(self.frequency_hz),
-            f64::from(self.gain_db),
-            f64::from(self.q),
-        )
-        .map(|_| ())
+        Self::new(self.kind, self.frequency_hz, self.gain_db, self.q).map(|_| ())
     }
     fn coefficients(self, rate: u32) -> Result<Coefficients<f64>, Error> {
-        if f64::from(self.frequency_hz) >= f64::from(rate) / 2. {
+        if self.frequency_hz >= f64::from(rate) / 2. {
             return Err(Error::InvalidProfile);
         }
         let kind = match self.kind {
-            FilterKind::Bell => Type::PeakingEQ(f64::from(self.gain_db)),
-            FilterKind::LowShelf => Type::LowShelf(f64::from(self.gain_db)),
-            FilterKind::HighShelf => Type::HighShelf(f64::from(self.gain_db)),
+            FilterKind::Bell => Type::PeakingEQ(self.gain_db),
+            FilterKind::LowShelf => Type::LowShelf(self.gain_db),
+            FilterKind::HighShelf => Type::HighShelf(self.gain_db),
             FilterKind::HighPass => Type::HighPass,
             FilterKind::LowPass => Type::LowPass,
             FilterKind::Notch => Type::Notch,
         };
-        Coefficients::from_params(
-            kind,
-            f64::from(rate).hz(),
-            f64::from(self.frequency_hz).hz(),
-            f64::from(self.q),
-        )
-        .map_err(|_| Error::InvalidProfile)
+        Coefficients::from_params(kind, f64::from(rate).hz(), self.frequency_hz.hz(), self.q)
+            .map_err(|_| Error::InvalidProfile)
     }
 }
 /// Invalid settings or PCM; failed processors must be discarded by their owner.
@@ -209,7 +198,7 @@ impl ParametricEqualizer {
         self.filters.iter().any(|chain| !chain.is_empty())
     }
     /// Process complete packets in place without allocations or track-boundary resets.
-    pub fn process_interleaved(&mut self, samples: &mut [f32]) -> Result<(), Error> {
+    pub fn process_interleaved(&mut self, samples: &mut [f64]) -> Result<(), Error> {
         if !samples.len().is_multiple_of(self.channels)
             || samples.iter().any(|v| !v.is_finite() || v.abs() > 1e12)
         {
@@ -220,14 +209,14 @@ impl ParametricEqualizer {
         }
         for frame in samples.chunks_exact_mut(self.channels) {
             for (channel, value) in frame.iter_mut().enumerate() {
-                let mut output = f64::from(*value);
+                let mut output = *value;
                 for band in &mut self.filters[channel] {
                     output = band.run(output);
                 }
                 if !output.is_finite() || output.abs() > 1e12 {
                     return Err(Error::InvalidPcm);
                 }
-                *value = output as f32;
+                *value = output;
             }
         }
         Ok(())

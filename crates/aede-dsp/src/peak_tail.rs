@@ -21,7 +21,7 @@ pub(crate) fn validate_meter_rate(rate: u32) -> Result<(), ebur128::Error> {
 
 pub(crate) struct PeakTail {
     format: PcmFormat,
-    samples: Vec<f32>,
+    samples: Vec<f64>,
 }
 
 impl PeakTail {
@@ -37,7 +37,7 @@ impl PeakTail {
     }
 
     /// Called after the owner validates finite PCM and complete frames.
-    pub(crate) fn push(&mut self, samples: &[f32]) {
+    pub(crate) fn push(&mut self, samples: &[f64]) {
         if self.format.sample_rate() >= 192_000 {
             return;
         }
@@ -60,7 +60,7 @@ impl PeakTail {
     ///
     /// Only a temporary peak meter receives zero frames. The original meter and
     /// retained PCM stay unchanged, so future samples and LUFS are unaffected.
-    pub(crate) fn peak(&self, original: &EbuR128) -> Result<Option<f32>, ebur128::Error> {
+    pub(crate) fn peak(&self, original: &EbuR128) -> Result<Option<f64>, ebur128::Error> {
         if self.format.sample_rate() >= 192_000 {
             return Ok(None);
         }
@@ -72,15 +72,15 @@ impl PeakTail {
         }
         if !self.samples.is_empty() {
             let mut tail = EbuR128::new(channels, self.format.sample_rate(), Mode::TRUE_PEAK)?;
-            tail.add_frames_f32(&self.samples)?;
-            tail.add_frames_f32(&vec![0.0; TAIL_FRAMES * channels as usize])?;
+            tail.add_frames_f64(&self.samples)?;
+            tail.add_frames_f64(&vec![0.0; TAIL_FRAMES * channels as usize])?;
             for channel in 0..channels {
                 // Ignore the temporary meter's synthetic zero-to-seed edge.
                 // The zero block reports only genuinely pending final output.
                 peak = peak.max(tail.prev_true_peak(channel)?);
             }
         }
-        Ok(Some(peak as f32))
+        Ok(Some(peak))
     }
 }
 

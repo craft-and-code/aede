@@ -14,10 +14,10 @@ use crate::peak_tail::{PeakTail, validate_meter_rate};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Measurement {
     /// Gated programme loudness in LUFS.
-    pub integrated_lufs: f32,
+    pub integrated_lufs: f64,
     /// Linear true peak, when every programme section has an oversampled
     /// estimate; may exceed one. Unavailable at 192 kHz and above.
-    pub true_peak: Option<f32>,
+    pub true_peak: Option<f64>,
 }
 
 /// Invalid sample layout or a measurement-library failure.
@@ -65,7 +65,7 @@ impl From<ebur128::Error> for LoudnessError {
 #[derive(Default)]
 pub struct LoudnessProgramme {
     sections: Vec<Section>,
-    completed_peak: f32,
+    completed_peak: f64,
     true_peak_unavailable: bool,
 }
 
@@ -81,7 +81,7 @@ impl LoudnessProgramme {
     }
 
     /// Add finite, interleaved PCM without changing the caller's samples.
-    pub fn push(&mut self, format: PcmFormat, samples: &[f32]) -> Result<(), LoudnessError> {
+    pub fn push(&mut self, format: PcmFormat, samples: &[f64]) -> Result<(), LoudnessError> {
         let channels = usize::from(format.channels());
         if !matches!(format.channels(), 1 | 2) {
             return Err(LoudnessError::UnsupportedLayout);
@@ -124,7 +124,7 @@ impl LoudnessProgramme {
             }
         }
         if let Some(section) = self.sections.last_mut() {
-            section.meter.add_frames_f32(samples)?;
+            section.meter.add_frames_f64(samples)?;
             section.peak_tail.push(samples);
         }
         Ok(())
@@ -165,7 +165,7 @@ impl LoudnessProgramme {
             None
         };
         Ok(Some(Measurement {
-            integrated_lufs: loudness as f32,
+            integrated_lufs: loudness,
             true_peak,
         }))
     }

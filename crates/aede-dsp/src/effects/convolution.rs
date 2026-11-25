@@ -11,7 +11,7 @@ pub const MAX_TAPS: usize = 65536;
 pub struct Impulse {
     rate: u32,
     channels: usize,
-    taps: Vec<[f32; 2]>,
+    taps: Vec<[f64; 2]>,
     bound: f64,
     rate_bound: std::sync::Mutex<Option<(u32, f64)>>,
 }
@@ -25,7 +25,7 @@ impl PartialEq for Impulse {
 }
 impl Impulse {
     /// Mono coefficients are duplicated to stereo; gain and leading silence are preserved.
-    pub fn new(rate: u32, channels: usize, samples: &[f32]) -> Result<Self, Error> {
+    pub fn new(rate: u32, channels: usize, samples: &[f64]) -> Result<Self, Error> {
         if !(8000..=384000).contains(&rate)
             || !(1..=2).contains(&channels)
             || samples.is_empty()
@@ -40,7 +40,7 @@ impl Impulse {
             .map(|v| [v[0], v[channels - 1]])
             .collect();
         let bound = (0..2)
-            .map(|ch| taps.iter().map(|v| f64::from(v[ch]).abs()).sum::<f64>())
+            .map(|ch| taps.iter().map(|v| v[ch].abs()).sum::<f64>())
             .fold(0., f64::max);
         if !bound.is_finite() || bound > 1e6 {
             return Err(Error::InvalidProfile);
@@ -63,7 +63,7 @@ impl Impulse {
         self.taps.len()
     }
     /// Immutable channel-expanded source coefficients for portable profile serialization.
-    pub fn coefficients(&self) -> &[[f32; 2]] {
+    pub fn coefficients(&self) -> &[[f64; 2]] {
         &self.taps
     }
     /// Conservative sample-domain L-infinity amplification bound.
@@ -129,11 +129,11 @@ impl Impulse {
             for (index, value) in output.iter_mut().enumerate().take(end).skip(begin) {
                 let factor = weight(index) / sum;
                 for ch in 0..2 {
-                    value[ch] += f64::from(tap[ch]) * factor;
+                    value[ch] += tap[ch] * factor;
                 }
             }
         }
-        let samples: Vec<_> = output.into_iter().flatten().map(|v| v as f32).collect();
+        let samples: Vec<_> = output.into_iter().flatten().collect();
         Self::new(rate, 2, &samples).map(Arc::new)
     }
 }
@@ -149,8 +149,8 @@ pub struct Convolver {
     scratch: Vec<Complex<f64>>,
     work: Vec<Complex<f64>>,
     sum: Vec<Complex<f64>>,
-    pending: Vec<[f32; 2]>,
-    output: Vec<[f32; 2]>,
+    pending: Vec<[f64; 2]>,
+    output: Vec<[f64; 2]>,
     input_frames: u64,
     emitted: u64,
     finished: bool,
@@ -171,7 +171,7 @@ impl Convolver {
             let mut pair = std::array::from_fn(|_| vec![Complex::default(); FFT]);
             for ch in 0..2 {
                 for (i, frame) in block.iter().enumerate() {
-                    pair[ch][i].re = f64::from(frame[ch]);
+                    pair[ch][i].re = frame[ch];
                 }
                 forward.process_with_scratch(&mut pair[ch], &mut scratch);
             }
@@ -202,7 +202,7 @@ impl Convolver {
     /// Only the latest partition history and the overlap for the next block can affect its future.
     pub(super) fn prime_discarded(
         &mut self,
-        samples: &[[f32; 2]],
+        samples: &[[f64; 2]],
         discard: u64,
     ) -> Result<usize, Error> {
         if self.input_frames != 0 || self.impulse.frames() == 1 {
@@ -238,7 +238,7 @@ impl Convolver {
         Ok(count)
     }
     /// At most one partition is retained beyond the returned output.
-    pub fn push(&mut self, samples: &[[f32; 2]]) -> Result<&[[f32; 2]], Error> {
+    pub fn push(&mut self, samples: &[[f64; 2]]) -> Result<&[[f64; 2]], Error> {
         if self.finished {
             return Err(Error::Finished);
         }
@@ -265,7 +265,7 @@ impl Convolver {
         Ok(&self.output)
     }
     /// Return the partial block and every remaining causal response frame, without padding the programme.
-    pub fn finish(&mut self) -> Result<&[[f32; 2]], Error> {
+    pub fn finish(&mut self) -> Result<&[[f64; 2]], Error> {
         self.output.clear();
         if self.finished {
             return Ok(&self.output);
@@ -291,7 +291,7 @@ impl Convolver {
     fn store_input_spectrum(&mut self, ch: usize) {
         self.work.fill(Complex::default());
         for (i, v) in self.pending.iter().enumerate() {
-            self.work[i].re = f64::from(v[ch]);
+            self.work[i].re = v[ch];
         }
         self.forward
             .process_with_scratch(&mut self.work, &mut self.scratch);
@@ -313,10 +313,10 @@ impl Convolver {
                 .process_with_scratch(&mut self.sum, &mut self.scratch);
             for i in 0..BLOCK {
                 let value = self.sum[i].re / FFT as f64 + self.overlap[ch][i];
-                if !value.is_finite() || value.abs() > f64::from(f32::MAX) {
+                if !value.is_finite() || value.abs() > f64::MAX {
                     return Err(Error::InvalidPcm);
                 }
-                self.output[start + i][ch] = value as f32;
+                self.output[start + i][ch] = value;
                 self.overlap[ch][i] = self.sum[BLOCK + i].re / FFT as f64;
             }
         }

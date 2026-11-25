@@ -142,7 +142,7 @@ async fn client_delivery_preserves_wire_pcm_and_server_delivery_applies_album_ga
     let mut profile = aede_audio::playback::PlaybackProfile::neutral();
     profile.preamp = -6.;
     let album = Arc::new(user::AlbumProfile::from_profile(&profile).unwrap());
-    let render = |delivery: &str, correction: bool, target: f32| {
+    let render = |delivery: &str, correction: bool, target: f64| {
         let mut sources = sources.clone();
         if correction {
             sources[0].album_dsp = Some(album.clone());

@@ -206,6 +206,8 @@ pub struct Selection<'a> {
     pub query: &'a str,
     /// Order by the catalogue name rather than by identifier.
     pub by_name: bool,
+    /// Order editions by their earliest known source-file addition; unknown dates remain last.
+    pub by_added: bool,
     /// Order the album picker by the display title, retaining leading punctuation.
     pub picker_order: bool,
     /// Order releases by year, with undated releases last.
@@ -247,6 +249,7 @@ impl Selection<'_> {
             && self.references.is_none()
             && self.query.is_empty()
             && !self.by_name
+            && !self.by_added
             && !self.picker_order
             && !self.chronological
             && !self.descending
@@ -778,6 +781,13 @@ impl Reader {
         };
         let order = if selection.composers.is_some() {
             format!("{sort_key} {direction}, {order_name} {direction}, r.ordinal {direction}")
+        } else if album && selection.by_added {
+            let added = "(SELECT CASE WHEN count(*)=count(json_extract(f.payload,'$.added_at')) \
+                THEN min(json_extract(f.payload,'$.added_at')) END \
+                FROM json_each(r.payload,'$.track_ids') p \
+                LEFT JOIN catalog_row t ON t.kind='track' AND t.ordinal=p.value \
+                LEFT JOIN catalog_row f ON f.kind='file' AND f.ordinal=json_extract(t.payload,'$.file_id'))";
+            format!("{added} IS NULL, {added} {direction}, r.ordinal {direction}")
         } else if album && selection.picker_order {
             format!(
                 "aede_album_title(json_extract(r.payload,'$.title'),NULL) {direction}, r.ordinal {direction}"

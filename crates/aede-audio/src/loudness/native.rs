@@ -9,7 +9,7 @@ pub(super) struct NativeReader {
     decoder: PcmStreamDecoder,
     format: PcmFormat,
     downmix: Option<StereoDownmixer>,
-    samples: Vec<f32>,
+    samples: Vec<f64>,
 }
 impl NativeReader {
     pub fn open(path: &Path) -> Result<Option<Self>, String> {
@@ -54,10 +54,10 @@ impl ProgrammeReader for NativeReader {
     fn next_pcm(
         &mut self,
         current: &dyn Fn() -> Result<(), String>,
-    ) -> Result<Option<&[f32]>, String> {
+    ) -> Result<Option<&[f64]>, String> {
         let Some(samples) = self
             .decoder
-            .next_chunk_admitted(|| current().map_err(DecodeError))
+            .next_chunk_f64_admitted(|| current().map_err(DecodeError))
             .map_err(|error| error.to_string())?
         else {
             return Ok(None);

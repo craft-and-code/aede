@@ -8,10 +8,10 @@ pub struct DspDiagnostics {
     pub output_channels: u16,
     pub input_frames: u64,
     pub output_frames: u64,
-    pub input_rms: [f32; 2],
-    pub output_rms: [f32; 2],
-    pub input_peak: [f32; 2],
-    pub output_peak: [f32; 2],
+    pub input_rms: [f64; 2],
+    pub output_rms: [f64; 2],
+    pub input_peak: [f64; 2],
+    pub output_peak: [f64; 2],
     pub limiter: Option<LimiterStats>,
     pub guarded_samples: u64,
     pub limiter_latency_frames: usize,
@@ -21,21 +21,21 @@ pub struct DspDiagnostics {
     /// Additional causal crossfeed flush; not a global direct-path delay.
     pub crossfeed_tail_frames: usize,
     /// Fixed pink-response compensation, before convolution/crossfeed/protection.
-    pub equalizer_compensation_db: f32,
-    pub volume: f32,
-    pub source_gain_db: Option<f32>,
-    pub preventive_headroom_db: Option<f32>,
+    pub equalizer_compensation_db: f64,
+    pub volume: f64,
+    pub source_gain_db: Option<f64>,
+    pub preventive_headroom_db: Option<f64>,
     pub measured_peak: bool,
     /// Remaining frame-aligned filter fade; excludes already queued device PCM.
     pub filter_transition_frames: usize,
     /// Extra attenuation required by a live target relative to source preparation.
-    pub live_filter_headroom_db: f32,
+    pub live_filter_headroom_db: f64,
 }
 /// Exponential stereo meter used for front-channel observations after a shared protector.
 pub struct Meter {
     decay: f64,
     energy: [f64; 2],
-    peak: [f32; 2],
+    peak: [f64; 2],
     frames: u64,
 }
 impl Meter {
@@ -47,17 +47,17 @@ impl Meter {
             frames: 0,
         }
     }
-    pub fn push(&mut self, frames: &[[f32; 2]]) {
+    pub fn push(&mut self, frames: &[[f64; 2]]) {
         for frame in frames {
             for (ch, value) in frame.iter().enumerate() {
                 self.energy[ch] =
-                    self.decay * self.energy[ch] + (1. - self.decay) * f64::from(*value).powi(2);
+                    self.decay * self.energy[ch] + (1. - self.decay) * (*value).powi(2);
                 self.peak[ch] = self.peak[ch].max(value.abs());
             }
         }
         self.frames = self.frames.saturating_add(frames.len() as u64);
     }
-    pub fn snapshot(&self) -> (u64, [f32; 2], [f32; 2]) {
-        (self.frames, self.energy.map(|v| v.sqrt() as f32), self.peak)
+    pub fn snapshot(&self) -> (u64, [f64; 2], [f64; 2]) {
+        (self.frames, self.energy.map(|v| v.sqrt()), self.peak)
     }
 }

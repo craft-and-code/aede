@@ -26,7 +26,7 @@ pub(super) enum SourceTrack {
 }
 
 pub(super) enum SourceBlock<'a> {
-    Processed { samples: &'a [f32], frames: usize },
+    Processed { samples: &'a [f64], frames: usize },
     Exact { samples: &'a [i32], frames: usize },
 }
 
@@ -148,7 +148,7 @@ impl SourceTrack {
 
     pub(super) fn read_block_observed(
         &mut self,
-        observe: impl FnMut(PcmFormat, &[f32]),
+        observe: impl FnMut(PcmFormat, &[f64]),
     ) -> Result<Option<SourceBlock<'_>>, Box<dyn Error>> {
         match self {
             Self::Processed(track) => Ok(track
@@ -172,7 +172,7 @@ impl SourceTrack {
 }
 
 pub(in crate::commands::play) struct DriverBlock<'a> {
-    pub(super) samples: &'a [f32],
+    pub(super) samples: &'a [f64],
     pub(super) integers: Option<&'a [i32]>,
     pub(super) exact_frame_bytes: Option<usize>,
     pub(super) bytes: &'a [u8],
@@ -186,7 +186,7 @@ impl<'a> From<SessionBlock<'a>> for DriverBlock<'a> {
             samples: block.samples,
             integers: None,
             exact_frame_bytes: None,
-            bytes: block.f32le,
+            bytes: block.f64le,
             spans: block.spans,
             tail_samples: 0..0,
         }
@@ -199,7 +199,7 @@ impl<'a> From<aede_audio::playback::PlaybackBlock<'a>> for DriverBlock<'a> {
             samples: block.samples,
             integers: None,
             exact_frame_bytes: None,
-            bytes: block.f32le,
+            bytes: block.f64le,
             spans: block.spans,
             tail_samples: block.tail_samples,
         }
@@ -211,7 +211,7 @@ pub(super) enum Processing {
     Exact {
         session: Box<ExactPcmSession>,
         format: PcmFormat,
-        observed: Vec<f32>,
+        observed: Vec<f64>,
     },
 }
 
@@ -257,23 +257,23 @@ impl Processing {
     pub(super) fn begin_profile(
         &mut self,
         token: usize,
-        gain_db: Option<f32>,
-        peak: Option<f32>,
+        gain_db: Option<f64>,
+        peak: Option<f64>,
     ) -> Result<(), Box<dyn Error>> {
         self.begin_profile_filtered(
             token,
             gain_db,
             peak,
             None,
-            f64::from(aede_audio::playback::TARGET_LUFS),
+            aede_audio::playback::TARGET_LUFS,
         )
         .map(|_| ())
     }
     pub(super) fn begin_profile_filtered(
         &mut self,
         token: usize,
-        gain_db: Option<f32>,
-        peak: Option<f32>,
+        gain_db: Option<f64>,
+        peak: Option<f64>,
         filter: Option<aede_dsp::multichannel::Profile>,
         reference_lufs: f64,
     ) -> Result<aede_audio::playback::PreparedControls, Box<dyn Error>> {
@@ -336,7 +336,7 @@ impl Processing {
         }
         Ok(())
     }
-    pub(super) fn begin_track(&mut self, token: usize, gain_db: f32) -> Result<(), Box<dyn Error>> {
+    pub(super) fn begin_track(&mut self, token: usize, gain_db: f64) -> Result<(), Box<dyn Error>> {
         match self {
             Self::Processed(session) => Ok(session.begin_track(token, gain_db)?),
             Self::Profiled(_) => {
@@ -409,7 +409,7 @@ impl Processing {
 fn observe_exact<'a>(
     block: ExactSessionBlock<'a>,
     format: IntegerPcmFormat,
-    observed: &'a mut Vec<f32>,
+    observed: &'a mut Vec<f64>,
 ) -> DriverBlock<'a> {
     observed.clear();
     let scale = if format.bits_per_sample() == 16 {
@@ -417,7 +417,7 @@ fn observe_exact<'a>(
     } else {
         1.0 / 8388608.0
     };
-    observed.extend(block.samples.iter().map(|&sample| sample as f32 * scale));
+    observed.extend(block.samples.iter().map(|&sample| sample as f64 * scale));
     DriverBlock {
         samples: observed,
         integers: Some(block.samples),

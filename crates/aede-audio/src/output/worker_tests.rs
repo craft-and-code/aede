@@ -3,9 +3,9 @@ use crate::{queue::pcm_queue, test_support::Wave};
 #[test]
 fn stereo_effects_on_wide_devices_match_a_stereo_device() {
     let input: Vec<_> = (0..64)
-        .flat_map(|i| [0.1 * (i as f32 * 0.1).sin(), 0.05])
+        .flat_map(|i| [0.1 * (i as f64 * 0.1).sin(), 0.05])
         .collect();
-    let wave = Wave::with_layout(&input, 3);
+    let wave = Wave::with_layout_f64(&input, 3);
     let mut profile = crate::playback::PlaybackProfile::neutral();
     profile.effects.crossfeed = 0.4;
     profile.effects.impulse = Some(Arc::new(
@@ -77,7 +77,7 @@ fn stereo_effects_on_wide_devices_match_a_stereo_device() {
 fn unprofiled_wide_preview_starts_at_the_requested_volume() {
     for (mask, output_channels) in [(0x3_u32, 4), (0x3, 8), (0x63f, 8)] {
         let channels = mask.count_ones() as usize;
-        let wave = Wave::with_layout(&vec![0.25; 64 * channels], mask);
+        let wave = Wave::with_layout_f64(&vec![0.25; 64 * channels], mask);
         for volume in [0., 0.25, 1.] {
             let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
             let gain = Gain::default();
@@ -102,9 +102,9 @@ fn unprofiled_wide_preview_starts_at_the_requested_volume() {
 fn native_eight_channel_preview_preserves_original_frames_and_excludes_filter_tail() {
     let mut input = vec![0.; 257 * 8];
     for (ch, sample) in input[256 * 8..].iter_mut().enumerate() {
-        *sample = (ch + 1) as f32 / 100.;
+        *sample = (ch + 1) as f64 / 100.;
     }
-    let wave = Wave::with_layout(&input, 0x63f);
+    let wave = Wave::with_layout_f64(&input, 0x63f);
     for rate in [48000, 44100] {
         let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
         assert_eq!(decoder.channel_mask, Some(0x63f));
@@ -151,7 +151,7 @@ fn native_eight_channel_preview_preserves_original_frames_and_excludes_filter_ta
 #[test]
 fn minimal_same_format_keeps_source_samples_without_normalization_or_eq() {
     let input = [0.001, -0.001, 0.5, -0.5];
-    let wave = Wave::new(&input, 2);
+    let wave = Wave::new_f64(&input, 2);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let mut converter = Converter::new(&decoder, 48_000, 2, 1.).unwrap();
     assert_eq!(converter.adapt(&input, false).unwrap(), &input);
@@ -159,14 +159,14 @@ fn minimal_same_format_keeps_source_samples_without_normalization_or_eq() {
 }
 #[test]
 fn mono_duplication_and_stereo_fold_down_keep_complete_frames() {
-    let wave = Wave::new(&[0.25, -0.5], 1);
+    let wave = Wave::new_f64(&[0.25, -0.5], 1);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let mut converter = Converter::new(&decoder, 48_000, 2, 1.).unwrap();
     assert_eq!(
         converter.adapt(&[0.25, -0.5], false).unwrap(),
         &[0.25, 0.25, -0.5, -0.5]
     );
-    let wave = Wave::new(&[0.5, -0.5, 0.25, 0.75], 2);
+    let wave = Wave::new_f64(&[0.5, -0.5, 0.25, 0.75], 2);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let mut converter = Converter::new(&decoder, 48_000, 1, 1.).unwrap();
     assert_eq!(
@@ -177,7 +177,7 @@ fn mono_duplication_and_stereo_fold_down_keep_complete_frames() {
 #[test]
 fn conversion_uses_the_shared_streaming_resampler_and_flushes_its_tail() {
     let input = vec![0.; 4096];
-    let wave = Wave::new(&input, 1);
+    let wave = Wave::new_f64(&input, 1);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let mut converter = Converter::new(&decoder, 44_100, 1, 1.).unwrap();
     let mut frames = 0;
@@ -191,7 +191,7 @@ fn conversion_uses_the_shared_streaming_resampler_and_flushes_its_tail() {
 }
 #[test]
 fn a_full_queue_can_be_cancelled_without_consumption_or_further_publication() {
-    let (mut producer, _consumer) = pcm_queue::<f32>(2, 1, false).unwrap();
+    let (mut producer, _consumer) = pcm_queue::<f64>(2, 1, false).unwrap();
     producer.write_samples(&[0.25, 0.25]).unwrap();
     let before = producer.snapshot();
     let signals = Signals::default();
@@ -202,10 +202,10 @@ fn a_full_queue_can_be_cancelled_without_consumption_or_further_publication() {
 #[test]
 fn prefix_seek_discards_original_frames_and_only_publishes_the_remaining_audio() {
     let input = [0., 0.1, 0.2, 0.3, 0.4, 0.5];
-    let wave = Wave::new(&input, 1);
+    let wave = Wave::new_f64(&input, 1);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let converter = Converter::new(&decoder, 48_000, 1, 1.).unwrap();
-    let (producer, mut consumer) = pcm_queue::<f32>(1, 16, false).unwrap();
+    let (producer, mut consumer) = pcm_queue::<f64>(1, 16, false).unwrap();
     produce(
         decoder,
         converter,
@@ -222,10 +222,10 @@ fn prefix_seek_discards_original_frames_and_only_publishes_the_remaining_audio()
 }
 #[test]
 fn decode_failure_never_closes_input_as_a_successful_eof() {
-    let wave = Wave::new(&[f32::NAN, 0.], 2);
+    let wave = Wave::new_f64(&[f64::NAN, 0.], 2);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let converter = Converter::new(&decoder, 48_000, 2, 1.).unwrap();
-    let (producer, consumer) = pcm_queue::<f32>(2, 16, false).unwrap();
+    let (producer, consumer) = pcm_queue::<f64>(2, 16, false).unwrap();
     assert!(produce(decoder, converter, producer, 0., &Signals::default()).is_err());
     assert!(!consumer.input_closed());
     assert_eq!(consumer.available_frames(), 0);
@@ -234,10 +234,10 @@ fn decode_failure_never_closes_input_as_a_successful_eof() {
 #[test]
 fn cancelling_an_in_flight_full_queue_retires_the_decoder_without_a_successful_eof() {
     use std::time::{Duration, Instant};
-    let wave = Wave::new(&vec![0.25; 4096], 1);
+    let wave = Wave::new_f64(&vec![0.25; 4096], 1);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let converter = Converter::new(&decoder, 48_000, 1, 1.).unwrap();
-    let (producer, consumer) = pcm_queue::<f32>(1, 2, false).unwrap();
+    let (producer, consumer) = pcm_queue::<f64>(1, 2, false).unwrap();
     let signals = Arc::new(Signals::default());
     let held = signals.clone();
     let (done, result) = std::sync::mpsc::channel();
@@ -273,8 +273,8 @@ fn cancelling_an_in_flight_full_queue_retires_the_decoder_without_a_successful_e
 #[test]
 fn profiled_preview_is_identical_to_the_shared_session_and_counts_only_programme_frames() {
     use crate::playback::{PlaybackProfile, PlaybackSession, SourceGain};
-    let input: Vec<f32> = (0..514).map(|n| 0.1 * (n as f32 * 0.13).sin()).collect();
-    let wave = Wave::new(&input, 2);
+    let input: Vec<f64> = (0..514).map(|n| 0.1 * (n as f64 * 0.13).sin()).collect();
+    let wave = Wave::new_f64(&input, 2);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let mut profile = PlaybackProfile::neutral();
     profile.effects.ceiling_db = Some(-1.);
@@ -314,7 +314,7 @@ fn profiled_preview_is_identical_to_the_shared_session_and_counts_only_programme
 fn a_filter_update_queued_before_source_eof_drains_its_tail_without_extending_programme_time() {
     use crate::playback::{PlaybackProfile, SourceGain};
     let input = vec![0.1; 2000];
-    let wave = Wave::new(&input, 2);
+    let wave = Wave::new_f64(&input, 2);
     let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
     let mut converter = Converter::profiled(
         &decoder,
@@ -328,7 +328,7 @@ fn a_filter_update_queued_before_source_eof_drains_its_tail_without_extending_pr
         1.,
     )
     .unwrap();
-    let (mut producer, _consumer) = pcm_queue::<f32>(2, 4096, false).unwrap();
+    let (mut producer, _consumer) = pcm_queue::<f64>(2, 4096, false).unwrap();
     let signals = Signals::default();
     converter
         .emit(&mut producer, &input, false, 1., &signals)

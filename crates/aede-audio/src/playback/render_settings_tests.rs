@@ -83,7 +83,7 @@ fn local_and_server_normalized_sources_use_the_same_requested_target_without_dou
     let normalized = profile.prepare(48000, gain).unwrap();
     let received = profile
         .received_gain(
-            Some(0.1 * 10_f32.powf(normalized.gain_db / 20.)),
+            Some(0.1 * 10_f64.powf(normalized.gain_db / 20.)),
             Some(-23.),
         )
         .unwrap();

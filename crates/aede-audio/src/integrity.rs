@@ -141,6 +141,18 @@ pub fn transport_json(
     serde_json::json!({"scope":"received_f32le_before_client_dsp","algorithm":"sha256","status":status.as_str(),"epoch":digest.epoch(),"frames":digest.frames(),"actual":digest.digest(),"expected":expected})
 }
 
+/// Evidence for explicitly negotiated double-precision PCM, before client DSP.
+#[cfg(all(feature = "profiles-json", feature = "integrity-sha256"))]
+pub fn transport_f64_json(
+    digest: &TransportDigest,
+    status: Verdict,
+    expected: Option<&str>,
+) -> serde_json::Value {
+    let mut report = transport_json(digest, status, expected);
+    report["scope"] = "received_f64le_before_client_dsp".into();
+    report
+}
+
 #[cfg(all(feature = "profiles-json", feature = "integrity-sha256"))]
 pub fn file_audit_json(a: &FileAudit) -> serde_json::Value {
     serde_json::json!({"version":1,"scope":"whole_file_bytes","algorithm":"sha256","status":a.verdict.as_str(),"bytes":a.bytes,"actual":a.sha256,"expected":a.expected})

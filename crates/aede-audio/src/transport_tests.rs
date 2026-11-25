@@ -7,7 +7,7 @@ fn an_explicit_pcm_start_ramps_once_and_leaves_the_following_join_unchanged() {
         transport.fade_in();
         let length = (rate / 200).max(1);
         for frame in 0..=length {
-            let expected = 1. - (length - frame) as f32 / length as f32;
+            let expected = 1. - (length - frame) as f64 / length as f64;
             assert_eq!(
                 transport.sample(Some([0.75, -0.5]), false),
                 [0.75 * expected, -0.5 * expected]
@@ -16,8 +16,8 @@ fn an_explicit_pcm_start_ramps_once_and_leaves_the_following_join_unchanged() {
         // Neither a different waveform nor a track boundary arms a new ramp.
         for sample in [[-0.125, 0.6], [0.42, -0.75], [0., -0.], [-0.9, 0.2]] {
             assert_eq!(
-                transport.sample(Some(sample), false).map(f32::to_bits),
-                sample.map(f32::to_bits)
+                transport.sample(Some(sample), false).map(f64::to_bits),
+                sample.map(f64::to_bits)
             );
         }
     }
@@ -48,19 +48,19 @@ fn a_continuous_pcm_album_is_bitwise_identical_across_arbitrary_track_cuts() {
     let mut split = Transport::new(44100, Arc::default());
     let source: Vec<_> = (0..10007)
         .map(|i| {
-            let x = ((i as f32 * 0.17).sin() * 0.8, (i as f32 * 0.31).cos() * 0.7);
+            let x = ((i as f64 * 0.17).sin() * 0.8, (i as f64 * 0.31).cos() * 0.7);
             [x.0, x.1]
         })
         .collect();
     let reference: Vec<_> = source
         .iter()
-        .map(|&s| whole.sample(Some(s), false).map(f32::to_bits))
+        .map(|&s| whole.sample(Some(s), false).map(f64::to_bits))
         .collect();
     let mut actual = Vec::new();
     for part in [&source[..173], &source[173..4099], &source[4099..]] {
         actual.extend(
             part.iter()
-                .map(|&s| split.sample(Some(s), false).map(f32::to_bits)),
+                .map(|&s| split.sample(Some(s), false).map(f64::to_bits)),
         );
     }
     assert_eq!(actual, reference);
@@ -68,7 +68,7 @@ fn a_continuous_pcm_album_is_bitwise_identical_across_arbitrary_track_cuts() {
         actual,
         source
             .iter()
-            .map(|s| s.map(f32::to_bits))
+            .map(|s| s.map(f64::to_bits))
             .collect::<Vec<_>>()
     );
 }
@@ -84,7 +84,7 @@ fn configurable_pcm_ramps_keep_exact_endpoints_channels_and_natural_joins() {
                 let gain = if length == 0 {
                     1.
                 } else {
-                    1. - (length - frame) as f32 / length as f32
+                    1. - (length - frame) as f64 / length as f64
                 };
                 assert_eq!(
                     transport.sample(Some([0.5, -0.25]), false),
@@ -120,7 +120,7 @@ fn seek_resumes_after_ten_milliseconds_of_pcm_but_starvation_restores_the_full_r
         let quick = rate as usize / 100;
         assert!(!transport.ready(full - 1, false));
         assert!(transport.ready(full, false));
-        let (_, mut consumer) = crate::ring::RingBuffer::<[f32; 2]>::new(full * 2);
+        let (_, mut consumer) = crate::ring::RingBuffer::<[f64; 2]>::new(full * 2);
         let consumed = AtomicU64::new(23);
         for _ in 0..=rate / 200 + 1 {
             transport.sample(None, true);

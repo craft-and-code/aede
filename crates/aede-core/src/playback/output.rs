@@ -1,7 +1,7 @@
 //! A local PCM output session that can span several decoded files.
 //!
 //! The session owns the output process, not the queue or decoder. A caller may
-//! keep it across tracks in a local player. Raw `f32le` input has one
+//! keep it across tracks in a local player. Raw `f64le` input has one
 //! fixed rate and channel count per process; a format change drains the old
 //! process before opening another one. Resampling is a separate concern.
 
@@ -124,7 +124,7 @@ impl OutputSession {
                 OsString::from("-autoexit"),
                 OsString::from("-nostats"),
                 OsString::from("-f"),
-                OsString::from("f32le"),
+                OsString::from("f64le"),
                 OsString::from("-sample_rate"),
                 OsString::from(format.sample_rate().to_string()),
                 OsString::from("-ch_layout"),

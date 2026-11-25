@@ -64,7 +64,7 @@ pub struct AutoEqOrigin {
     /// Source attribution, not a claim about this user's physical headphone.
     pub metadata: CorrectionMetadata,
     /// Original global preamp in dB.
-    pub preamp: f32,
+    pub preamp: f64,
     /// Original ordered filter slots, including explicitly OFF slots.
     pub bands: Vec<Band>,
     /// Channel-link policy at the time of import.
@@ -74,21 +74,14 @@ impl AutoEqOrigin {
     pub(super) fn validate(&self) -> Result<(), String> {
         self.metadata.validate()?;
         if !self.preamp.is_finite()
-            || !(super::PREAMP_DB_LIMITS[0]..=super::PREAMP_DB_LIMITS[1])
-                .contains(&f64::from(self.preamp))
+            || !(super::PREAMP_DB_LIMITS[0]..=super::PREAMP_DB_LIMITS[1]).contains(&self.preamp)
             || self.bands.is_empty()
             || self.bands.len() > MAX_BANDS
         {
             return Err("Invalid imported correction baseline.".into());
         }
         for b in &self.bands {
-            Band::new(
-                b.kind,
-                f64::from(b.frequency_hz),
-                f64::from(b.gain_db),
-                f64::from(b.q),
-            )
-            .map_err(|e| e.to_string())?;
+            Band::new(b.kind, b.frequency_hz, b.gain_db, b.q).map_err(|e| e.to_string())?;
         }
         Ok(())
     }

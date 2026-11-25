@@ -4,14 +4,21 @@ use crate::dsp::{OutputQuantizer, QuantizationMode};
 fn representable_pcm_and_float_sinks_retain_identity_and_integer_endpoints_are_bounded() {
     let mut q = OutputQuantizer::default();
     for raw in [-32768_i16, -123, 0, 123, 32767] {
-        let sample = f32::from(raw) / 32768.;
+        let sample = f64::from(raw) / 32768.;
         assert_eq!(i16::from_pcm(sample, &mut q), raw);
         assert_eq!(
             u16::from_pcm(sample, &mut q),
             (i32::from(raw) + 32768) as u16
         );
-        assert_eq!(f32::from_pcm(sample, &mut q).to_bits(), sample.to_bits());
-        assert_eq!(f64::from_pcm(sample, &mut q), f64::from(sample));
+        assert_eq!(
+            f32::from_pcm(sample, &mut q).to_bits(),
+            (sample as f32).to_bits()
+        );
+        assert_eq!(f64::from_pcm(sample, &mut q), sample);
+    }
+    for raw in [i32::MIN, -(1 << 29) - 1, -1, 0, 1, (1 << 29) + 1, i32::MAX] {
+        let sample = f64::from(raw) / 2147483648.;
+        assert_eq!(i32::from_pcm(sample, &mut q), raw);
     }
     assert_eq!(i64::from_pcm(-1., &mut q), i64::MIN);
     assert_eq!(i64::from_pcm(1., &mut q), i64::MAX);

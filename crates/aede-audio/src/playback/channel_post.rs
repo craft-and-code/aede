@@ -7,7 +7,7 @@ pub(super) struct ChannelPost {
     channels: usize,
     pairs: Vec<PostProcessor>,
     limiter: Option<LinkedLimiter<8>>,
-    ready: VecDeque<[f32; 8]>,
+    ready: VecDeque<[f64; 8]>,
     guarded: u64,
     finished: bool,
     output_meter: crate::dsp::effects::StereoMeter,
@@ -31,7 +31,7 @@ impl ChannelPost {
     pub fn guarded_samples(&self) -> u64 {
         self.guarded + self.pairs.iter().map(|p| p.guarded_samples()).sum::<u64>()
     }
-    pub fn new(rate: u32, channels: usize, profile: Profile, volume: f32) -> Result<Self, String> {
+    pub fn new(rate: u32, channels: usize, profile: Profile, volume: f64) -> Result<Self, String> {
         if !(2..=8).contains(&channels) {
             return Err("Unsupported DSP output channel count.".into());
         }
@@ -92,7 +92,7 @@ impl ChannelPost {
         }
         Ok(())
     }
-    pub fn push(&mut self, frame: &[f32], volume: f32) -> Result<(), String> {
+    pub fn push(&mut self, frame: &[f64], volume: f64) -> Result<(), String> {
         if frame.len() != self.channels || self.finished {
             return Err("Invalid channel frame or finished DSP.".into());
         }
@@ -140,7 +140,7 @@ impl ChannelPost {
         }
         Ok(())
     }
-    pub fn pop(&mut self) -> Option<[f32; 8]> {
+    pub fn pop(&mut self) -> Option<[f64; 8]> {
         self.ready.pop_front()
     }
     pub fn finish(&mut self) -> Result<usize, String> {

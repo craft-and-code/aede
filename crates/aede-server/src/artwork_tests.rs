@@ -539,3 +539,96 @@ fn native_artwork_rechecks_anonymous_activation_and_revoked_sessions_before_publ
         );
     });
 }
+
+#[tokio::test]
+async fn manual_artist_images_use_catalogue_folders_names_and_admin_admission() {
+    use serde_json::json;
+    use tower::ServiceExt;
+    for indexed in [false, true] {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let library = fixture.0.data_dir.join("library");
+        let artist = library.join("Artist");
+        let album = artist.join("Album");
+        std::fs::create_dir_all(&album).unwrap();
+        let reference = {
+            let mut guard = fixture.0.catalog.write().await;
+            let catalog = guard.as_mut().unwrap();
+            catalog.roots = vec![library.to_string_lossy().into_owned()];
+            catalog.releases[0].folder = album.to_string_lossy().into_owned();
+            store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+            crate::catalog::reference(catalog, EntityKind::Artist, 0).unwrap()
+        };
+        if indexed {
+            let path = store::catalog_path(&fixture.0.data_dir);
+            let mut stamp = runtime::storage_stamp(&path);
+            {
+                let _lock = aede_core::store_lock::StoreLock::acquire(&fixture.0.data_dir).unwrap();
+                assert!(store::sqlite::migrate(&fixture.0.data_dir).unwrap());
+            }
+            runtime::refresh_catalog(&path, &fixture.0, &mut stamp, &mut None).await;
+            assert!(fixture.0.catalog.read().await.is_none());
+        }
+        let accounts = fixture.accounts();
+        let token = |name| {
+            let principal =
+                auth::start_session(&fixture.0, &accounts, accounts.find(name).unwrap())
+                    .unwrap()
+                    .0;
+            format!("Bearer {}", auth::session_token(&principal))
+        };
+        let admin = token("operator");
+        let user = token("alice");
+        let app = crate::router(fixture.0.clone(), "127.0.0.1:17919".parse().unwrap());
+        let send = |token: &str, kind: &str, bytes: &[u8]| {
+            app.clone().oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/admin/v1/artist-artwork")
+                    .header(header::HOST, "127.0.0.1:17919")
+                    .header(header::AUTHORIZATION, token)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(axum::body::Body::from(
+                        json!({"reference":reference,"kind":kind,"bytes":bytes}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+        };
+        let png = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+        assert_eq!(
+            send(&user, "portrait", png).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&admin, "portrait", b"invalid").await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            send(&admin, "unknown", png).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        for (kind, name) in [
+            ("portrait", "artist.png"),
+            ("logo", "logo.png"),
+            ("banner", "banner.png"),
+            ("background", "background.png"),
+        ] {
+            let response = send(&admin, kind, png).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{kind}");
+            assert_eq!(std::fs::read(artist.join(name)).unwrap(), png);
+            assert_eq!(
+                send(&admin, kind, png).await.unwrap().status(),
+                StatusCode::CONFLICT
+            );
+        }
+        if !indexed {
+            let mut guard = fixture.0.catalog.write().await;
+            guard.as_mut().unwrap().releases[0].folder =
+                library.join("Album").to_string_lossy().into_owned();
+            drop(guard);
+            assert_eq!(
+                send(&admin, "portrait", png).await.unwrap().status(),
+                StatusCode::CONFLICT
+            );
+        }
+    }
+}

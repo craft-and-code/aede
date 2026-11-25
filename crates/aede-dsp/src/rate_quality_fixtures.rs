@@ -19,12 +19,11 @@ pub(super) const ALL_RATES: &[(u32, u32)] = &[
 pub(super) const SOURCE_AMPLITUDE: f64 = 0.5;
 pub(super) const SOURCE_PHASE: f64 = 0.347;
 
-pub(super) fn sine(rate: u32, frames: usize, frequency: f64) -> Vec<f32> {
+pub(super) fn sine(rate: u32, frames: usize, frequency: f64) -> Vec<f64> {
     (0..frames)
         .map(|frame| {
-            (SOURCE_AMPLITUDE
-                * (TAU * frequency * frame as f64 / f64::from(rate) + SOURCE_PHASE).sin())
-                as f32
+            SOURCE_AMPLITUDE
+                * (TAU * frequency * frame as f64 / f64::from(rate) + SOURCE_PHASE).sin()
         })
         .collect()
 }
@@ -33,9 +32,9 @@ pub(super) fn convert(
     input_rate: u32,
     output_rate: u32,
     channels: u16,
-    source: &[f32],
+    source: &[f64],
     chunk_frames: &[usize],
-) -> Vec<f32> {
+) -> Vec<f64> {
     let channels_count = usize::from(channels);
     let mut converter = RateConverter::new(
         PcmFormat::new(input_rate, channels).expect("test PCM format"),
@@ -64,13 +63,8 @@ pub(super) fn expected_frames(source_frames: usize, input_rate: u32, output_rate
     ((source_frames as u64 * u64::from(output_rate)).div_ceil(u64::from(input_rate))) as usize
 }
 
-pub(super) fn rms(samples: &[f32]) -> f64 {
-    (samples
-        .iter()
-        .map(|sample| f64::from(*sample).powi(2))
-        .sum::<f64>()
-        / samples.len() as f64)
-        .sqrt()
+pub(super) fn rms(samples: &[f64]) -> f64 {
+    (samples.iter().map(|sample| (*sample).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
 }
 
 pub(super) struct ToneMeasurement {
@@ -82,7 +76,7 @@ pub(super) struct ToneMeasurement {
 // Least-squares sin/cos projection avoids FFT-bin alignment and leakage assumptions.
 // Its phase is referenced to the analytical source timeline, including the trimmed prefix.
 pub(super) fn measure_tone(
-    samples: &[f32],
+    samples: &[f64],
     first_frame: usize,
     rate: u32,
     frequency: f64,
@@ -98,8 +92,8 @@ pub(super) fn measure_tone(
         sin_sin += sin * sin;
         cos_cos += cos * cos;
         sin_cos += sin * cos;
-        sample_sin += f64::from(*sample) * sin;
-        sample_cos += f64::from(*sample) * cos;
+        sample_sin += (*sample) * sin;
+        sample_cos += (*sample) * cos;
     }
     let determinant = sin_sin * cos_cos - sin_cos * sin_cos;
     assert!(determinant > 0.0, "independent sin/cos references");
@@ -111,7 +105,7 @@ pub(super) fn measure_tone(
         .enumerate()
         .map(|(frame, sample)| {
             let (sin, cos) = (angular_step * (first_frame + frame) as f64).sin_cos();
-            (f64::from(*sample) - sin_gain * sin - cos_gain * cos).powi(2)
+            ((*sample) - sin_gain * sin - cos_gain * cos).powi(2)
         })
         .sum::<f64>()
         / samples.len() as f64)

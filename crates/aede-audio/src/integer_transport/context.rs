@@ -21,7 +21,7 @@ fn track(reference: &str) -> Result<(), String> {
     }
     Ok(())
 }
-/// Build a bounded explicit start request; original precision never negotiates DSP or f32 fallback.
+/// Build a bounded explicit start request; original precision never negotiates DSP or f64 fallback.
 pub fn start_request(reference: &str, interactive: bool, window_ms: u32) -> Result<String, String> {
     track(reference)?;
     if !(1000..=5000).contains(&window_ms) || (!interactive && window_ms != 1000) {

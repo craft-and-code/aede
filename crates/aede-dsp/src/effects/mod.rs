@@ -47,7 +47,7 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
-fn validate<const N: usize>(samples: &[[f32; N]]) -> Result<(), Error> {
+fn validate<const N: usize>(samples: &[[f64; N]]) -> Result<(), Error> {
     if samples
         .iter()
         .flatten()

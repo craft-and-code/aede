@@ -429,11 +429,23 @@ impl PcmStreamDecoder {
     pub fn next_chunk(&mut self) -> Result<Option<Vec<f32>>, DecodeError> {
         self.next_chunk_admitted(|| Ok(()))
     }
-    /// Recheck caller ownership during progressive reads, including DSD filtering.
+    /// Decode without narrowing integer or double-precision PCM to float32.
+    pub fn next_chunk_f64(&mut self) -> Result<Option<Vec<f64>>, DecodeError> {
+        self.next_chunk_f64_admitted(|| Ok(()))
+    }
+    /// Float32 adapter retained for analysis clients that explicitly consume float32.
     pub fn next_chunk_admitted(
         &mut self,
-        mut current: impl FnMut() -> Result<(), DecodeError>,
+        current: impl FnMut() -> Result<(), DecodeError>,
     ) -> Result<Option<Vec<f32>>, DecodeError> {
+        self.next_chunk_f64_admitted(current)
+            .map(|v| v.map(|s| s.into_iter().map(|v| v as f32).collect()))
+    }
+    /// Recheck caller ownership during progressive reads, including DSD filtering.
+    pub fn next_chunk_f64_admitted(
+        &mut self,
+        mut current: impl FnMut() -> Result<(), DecodeError>,
+    ) -> Result<Option<Vec<f64>>, DecodeError> {
         let interrupted = std::cell::Cell::new(false);
         let mut admitted = || {
             let result = current();
@@ -443,7 +455,9 @@ impl PcmStreamDecoder {
             result
         };
         let result = match &mut self.source {
-            StreamSource::Vorbis(chain) => chain.next(&mut admitted),
+            StreamSource::Vorbis(chain) => chain
+                .next(&mut admitted)
+                .map(|v| v.map(|s| s.into_iter().map(f64::from).collect())),
             StreamSource::Pcm(pcm) => {
                 let result = pcm.next_chunk_admitted(&mut admitted);
                 if pcm.strict_codec.is_some() && result.is_err() {
@@ -452,9 +466,9 @@ impl PcmStreamDecoder {
                 result
             }
             StreamSource::Dsd(dsd) => dsd
-                .next_chunk(|| admitted().map_err(|e| crate::dsd::DsdError(e.0)))
+                .next_chunk_f64(|| admitted().map_err(|e| crate::dsd::DsdError(e.0)))
                 .map_err(|e| DecodeError(e.to_string())),
-            StreamSource::Native(native) => native.next_chunk_admitted(&mut admitted),
+            StreamSource::Native(native) => native.next_chunk_f64_admitted(&mut admitted),
         };
         match &result {
             Ok(Some(samples)) => {
@@ -481,7 +495,7 @@ struct SymphoniaDecoder {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track_id: u32,
-    scratch: Option<SampleBuffer<f32>>,
+    scratch: Option<SampleBuffer<f64>>,
     capacity: u64,
     failed: bool,
     strict_codec: Option<&'static str>,
@@ -588,7 +602,7 @@ impl SymphoniaDecoder {
     pub fn next_chunk_admitted(
         &mut self,
         mut current: impl FnMut() -> Result<(), DecodeError>,
-    ) -> Result<Option<Vec<f32>>, DecodeError> {
+    ) -> Result<Option<Vec<f64>>, DecodeError> {
         if self.failed {
             return Err(DecodeError(
                 "audio decoder cannot continue after a failure".into(),
@@ -752,3 +766,7 @@ mod ogg_flac_tests;
 
 #[path = "decode_integrity.rs"]
 mod integrity;
+
+#[cfg(test)]
+#[path = "decode_precision_tests.rs"]
+mod precision_tests;

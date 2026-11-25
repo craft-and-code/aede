@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             for (offset, frame) in block.iter_mut().take(count).enumerate() {
                 let value = (std::f64::consts::TAU * 997. * f64::from(start + offset as u32)
                     / f64::from(rate))
-                .sin() as f32
+                .sin()
                     * 0.25;
                 *frame = [value, -value];
             }

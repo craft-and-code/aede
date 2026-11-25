@@ -170,7 +170,7 @@ fn catalog_refuses_missing_duplicate_traversing_or_nested_image_coordinates() {
     }
 }
 
-fn decoded(mut decoder: crate::playback::decoder::FileDecoder) -> Vec<f32> {
+fn decoded(mut decoder: crate::playback::decoder::FileDecoder) -> Vec<f64> {
     let channels = usize::from(decoder.channels());
     let mut block = vec![0.; 37 * channels];
     let mut samples = Vec::new();

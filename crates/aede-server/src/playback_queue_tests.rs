@@ -1,5 +1,6 @@
 use super::*;
 use crate::accounts_test_support::{Fixture, login};
+use crate::playback_test_support::legacy_pcm;
 use crate::playback_test_support::{
     ServerFrame, Socket, assert_guarded_pcm, install_wav, upgraded_socket, wav_bytes,
 };
@@ -132,19 +133,19 @@ fn repeated_queue_occurrences_share_exact_processed_pcm_and_keep_separate_histor
         }
         // Compare with one uninterrupted source programme, rather than with
         // independent per-track processors that would hide filter/SRC resets.
-        let mut source: Vec<f32> = wav_bytes(401)[44..]
+        let mut source: Vec<f64> = wav_bytes(401)[44..]
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|sample| f32::from(i16::from_le_bytes(*sample)) / 32_768.0)
+            .map(|sample| f64::from(i16::from_le_bytes(*sample)) / 32_768.0)
             .collect();
         source.extend_from_within(..);
         let tone = ToneControls::new(6.0, -3.0).unwrap();
         let mut whole = PcmSession::new(PcmFormat::new(8_000, 1).unwrap(), 11_025, tone).unwrap();
         whole.begin_track(0, tone.safe_preamp_db()).unwrap();
-        let mut expected = whole.push_source(&source).unwrap().f32le.to_vec();
-        expected.extend_from_slice(whole.end_track().unwrap().f32le);
-        expected.extend_from_slice(whole.finish().unwrap().f32le);
+        let mut expected = legacy_pcm(whole.push_source(&source).unwrap().samples);
+        expected.extend(legacy_pcm(whole.end_track().unwrap().samples));
+        expected.extend(legacy_pcm(whole.finish().unwrap().samples));
         assert_eq!(
             received, expected,
             "no reset, inserted silence or omitted SRC tail"
@@ -437,8 +438,8 @@ fn sacd_queue_reads_selected_tracks_in_requested_order_with_distinct_history() {
         let history=history_with_plays(&fixture,3).await;assert_eq!(history.counts.len(),2);assert_eq!(history.plays[0].track.to_token(),references[1]);assert_eq!(history.plays[1].track.to_token(),references[0]);
         let catalog=fixture.0.catalog.read().await;let catalog=catalog.as_ref().unwrap();let path=PathBuf::from(&catalog.files[0].path);
         let mut session=PcmSession::new(PcmFormat::new(88200,2).unwrap(),88200,ToneControls::FLAT).unwrap();let mut expected=Vec::new();
-        for (token,index) in selected.into_iter().enumerate() { session.begin_track(token,0.).unwrap();let mut decoder=aede_core::playback::decoder::FileDecoder::open_selected(&path,catalog.tracks[index].sacd).unwrap();let mut block=vec![0.;4096*2];loop {let count=decoder.read_frames(&mut block).unwrap();if count==0{break}expected.extend_from_slice(session.push_source(&block[..count*2]).unwrap().f32le);}expected.extend_from_slice(session.end_track().unwrap().f32le); }
-        expected.extend_from_slice(session.finish().unwrap().f32le);assert_eq!(bytes,expected);server.abort();
+        for (token,index) in selected.into_iter().enumerate() { session.begin_track(token,0.).unwrap();let mut decoder=aede_core::playback::decoder::FileDecoder::open_selected(&path,catalog.tracks[index].sacd).unwrap();let mut block=vec![0.;4096*2];loop {let count=decoder.read_frames(&mut block).unwrap();if count==0{break}expected.extend(legacy_pcm(session.push_source(&block[..count*2]).unwrap().samples));}expected.extend(legacy_pcm(session.end_track().unwrap().samples)); }
+        expected.extend(legacy_pcm(session.finish().unwrap().samples));assert_eq!(bytes,expected);server.abort();
     });
 }
 #[test]

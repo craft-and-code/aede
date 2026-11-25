@@ -48,7 +48,7 @@ pub trait QueueSample: Copy {
     fn valid(self) -> bool;
 }
 
-impl QueueSample for f32 {
+impl QueueSample for f64 {
     fn valid(self) -> bool {
         self.is_finite() && (-1.0..=1.0).contains(&self)
     }
@@ -62,7 +62,7 @@ impl QueueSample for i32 {
 }
 
 /// The decoding thread's sole writer to a fixed-capacity PCM queue.
-pub struct PcmProducer<T: QueueSample = f32> {
+pub struct PcmProducer<T: QueueSample = f64> {
     ring: Producer<T>,
     channels: usize,
     capacity_frames: usize,
@@ -70,7 +70,7 @@ pub struct PcmProducer<T: QueueSample = f32> {
 }
 
 /// The audio callback's sole reader of complete interleaved PCM frames.
-pub struct PcmConsumer<T: QueueSample = f32> {
+pub struct PcmConsumer<T: QueueSample = f64> {
     capacity_frames: usize,
     ring: Consumer<T>,
     channels: usize,
@@ -240,28 +240,28 @@ impl PcmProducer<i32> {
     }
 }
 
-impl PcmProducer<f32> {
+impl PcmProducer<f64> {
     /// Validate complete little-endian floating-point PCM before publication.
     /// Return bytes written; the writer initializes ring slots directly from
     /// the encoded samples and does not allocate an intermediate PCM buffer.
-    pub fn write_f32le(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let (samples, remainder) = bytes.as_chunks::<4>();
+    pub fn write_f64le(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let (samples, remainder) = bytes.as_chunks::<8>();
         if !remainder.is_empty()
             || !samples.len().is_multiple_of(self.channels)
             || samples
                 .iter()
-                .any(|&sample| !f32::from_le_bytes(sample).valid())
+                .any(|&sample| !f64::from_le_bytes(sample).valid())
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "f32le requires complete finite guarded frames",
+                "f64le requires complete finite guarded frames",
             ));
         }
         self.write_validated(
             samples.len(),
-            samples.iter().map(|&sample| f32::from_le_bytes(sample)),
+            samples.iter().map(|&sample| f64::from_le_bytes(sample)),
         )
-        .map(|written| written * 4)
+        .map(|written| written * 8)
     }
 }
 

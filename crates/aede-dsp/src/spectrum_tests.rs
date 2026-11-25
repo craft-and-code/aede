@@ -1,9 +1,9 @@
 use super::{SPECTRUM_BANDS, Spectrum};
 use crate::PcmFormat;
 
-fn tone(hz: f32, frames: usize) -> Vec<f32> {
+fn tone(hz: f64, frames: usize) -> Vec<f64> {
     (0..frames)
-        .map(|index| (std::f32::consts::TAU * hz * index as f32 / 48_000.0).sin() * 0.5)
+        .map(|index| (std::f64::consts::TAU * hz * index as f64 / 48_000.0).sin() * 0.5)
         .collect()
 }
 
@@ -29,11 +29,11 @@ fn bass_and_treble_move_different_bars() {
         .expect("treble window");
     let low_peak = low
         .iter()
-        .position(|v| *v == low.iter().copied().fold(0.0, f32::max))
+        .position(|v| *v == low.iter().copied().fold(0.0, f64::max))
         .unwrap();
     let high_peak = high
         .iter()
-        .position(|v| *v == high.iter().copied().fold(0.0, f32::max))
+        .position(|v| *v == high.iter().copied().fold(0.0, f64::max))
         .unwrap();
     assert!(low_peak < 4, "bass peak at {low_peak}");
     assert!(high_peak > 5, "treble peak at {high_peak}");
@@ -71,7 +71,7 @@ fn rejected_frames_do_not_replace_or_advance_a_partial_analysis_window() {
         Err(crate::DspError::IncompleteFrame)
     );
     assert_eq!(
-        spectrum.push(&[0.25, f32::INFINITY]),
+        spectrum.push(&[0.25, f64::INFINITY]),
         Err(crate::DspError::NonFiniteSample)
     );
     assert_eq!(

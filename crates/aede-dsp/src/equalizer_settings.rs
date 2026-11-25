@@ -36,19 +36,19 @@ impl Mode {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphicGains {
     /// Ten octave filters.
-    pub octave: [f32; 10],
+    pub octave: [f64; 10],
     /// Fifteen two-thirds-octave filters.
-    pub two_thirds: [f32; 15],
+    pub two_thirds: [f64; 15],
     /// Thirty-one third-octave filters.
-    pub third: [f32; 31],
+    pub third: [f64; 31],
 }
-const OCTAVE: [f32; 10] = [
+const OCTAVE: [f64; 10] = [
     31.25, 62.5, 125., 250., 500., 1000., 2000., 4000., 8000., 16000.,
 ];
-const TWO_THIRDS: [f32; 15] = [
+const TWO_THIRDS: [f64; 15] = [
     25., 40., 63., 100., 160., 250., 400., 630., 1000., 1600., 2500., 4000., 6300., 10000., 16000.,
 ];
-const THIRD: [f32; 31] = [
+const THIRD: [f64; 31] = [
     20., 25., 31.5, 40., 50., 63., 80., 100., 125., 160., 200., 250., 315., 400., 500., 630., 800.,
     1000., 1250., 1600., 2000., 2500., 3150., 4000., 5000., 6300., 8000., 10000., 12500., 16000.,
     20000.,
@@ -110,9 +110,7 @@ impl EqualizerProfile {
             .iter()
             .chain(&self.graphic.two_thirds)
             .chain(&self.graphic.third)
-            .any(|v| {
-                !v.is_finite() || !(GAIN_DB_LIMITS[0]..=GAIN_DB_LIMITS[1]).contains(&f64::from(*v))
-            })
+            .any(|v| !v.is_finite() || !(GAIN_DB_LIMITS[0]..=GAIN_DB_LIMITS[1]).contains(v))
         {
             return Err(Error::InvalidProfile);
         }
@@ -136,7 +134,7 @@ impl EqualizerProfile {
     /// stereo use the left settings; channel one uses the right settings when unlinked.
     pub fn bands_for_channel(&self, channel: usize) -> Vec<Band> {
         let profile = self.channel_settings(channel);
-        let (centres, gains, octaves): (&[f32], &[f32], f64) = match profile.mode {
+        let (centres, gains, octaves): (&[f64], &[f64], f64) = match profile.mode {
             Mode::Parametric => {
                 return profile
                     .bands
@@ -158,7 +156,7 @@ impl EqualizerProfile {
                 kind: FilterKind::Bell,
                 frequency_hz,
                 gain_db,
-                q: (ratio.sqrt() / (ratio - 1.)) as f32,
+                q: (ratio.sqrt() / (ratio - 1.)),
             })
             .collect()
     }

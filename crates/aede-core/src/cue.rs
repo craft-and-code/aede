@@ -477,7 +477,7 @@ impl Playback {
         Ok(self.position - self.range.start)
     }
 
-    pub(crate) fn next_chunk(&mut self) -> Result<Option<Vec<f32>>, String> {
+    pub(crate) fn next_chunk(&mut self) -> Result<Option<Vec<f64>>, String> {
         if self.position == self.range.end {
             return Ok(None);
         }
@@ -500,7 +500,7 @@ impl Playback {
             .flat_map(|frame| {
                 let left = i16::from_le_bytes([frame[0], frame[1]]);
                 let right = i16::from_le_bytes([frame[2], frame[3]]);
-                [f32::from(left) / 32768.0, f32::from(right) / 32768.0]
+                [f64::from(left) / 32768.0, f64::from(right) / 32768.0]
             })
             .collect();
         Ok(Some(pcm))

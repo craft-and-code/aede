@@ -284,7 +284,7 @@ fn observed_peaks_work_with_the_existing_meter_without_modifying_source_pcm() {
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|&v| f32::from_le_bytes(v))
+            .map(|&v| f64::from(f32::from_le_bytes(v)))
             .collect();
         let mut meter = OutputMeter::new(
             PcmFormat::with_layout(48000, ChannelLayout::STEREO).expect("meter format"),

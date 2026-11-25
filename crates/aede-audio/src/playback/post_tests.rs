@@ -51,7 +51,7 @@ fn source_conversion_and_tone_then_post_mix_effects_are_continuous_across_natura
     use super::super::SourceProcessor as Processing;
     use crate::dsp::{ToneControls, effects::Impulse};
     let input: Vec<_> = (0..20002)
-        .map(|n| [0.1 * (n as f32 * 0.17).sin(), 0.1 * (n as f32 * 0.31).cos()])
+        .map(|n| [0.1 * (n as f64 * 0.17).sin(), 0.1 * (n as f64 * 0.31).cos()])
         .collect();
     let profile = Profile {
         ceiling_db: Some(-1.),
@@ -112,7 +112,7 @@ fn source_conversion_and_tone_then_post_mix_effects_are_continuous_across_natura
 #[test]
 fn invalid_or_finalized_input_cannot_change_output_admission() {
     let mut post = PostProcessor::new(48000, Profile::default(), 1.).unwrap();
-    assert!(post.push([f32::NAN, 0.], 1.).is_err());
+    assert!(post.push([f64::NAN, 0.], 1.).is_err());
     post.push([0.25, -0.25], 1.).unwrap();
     assert_eq!(post.pop(), Some([0.25, -0.25]));
     assert_eq!(post.finish().unwrap(), 0);
@@ -143,7 +143,7 @@ fn source_observations_never_apply_gain_twice_and_a_mix_clears_only_attribution(
     assert!(post.diagnostics().source_gain_db.is_none());
     assert_eq!(post.diagnostics().input_frames, 1);
     let mut invalid = controls;
-    invalid.gain_db = f32::NAN;
+    invalid.gain_db = f64::NAN;
     assert!(post.observe_source_controls(Some(invalid)).is_err());
     assert!(post.diagnostics().source_gain_db.is_none());
 }

@@ -34,9 +34,9 @@ fn delayed_converter_tracks_keep_live_shelves_and_finish_each_visit_once() {
     let mean = samples[samples.len() - 2000..samples.len() - 1800]
         .iter()
         .copied()
-        .sum::<f32>()
+        .sum::<f64>()
         / 200.;
-    assert!((mean - 0.1 * 10_f32.powf(-6. / 20.)).abs() < 1e-4, "{mean}");
+    assert!((mean - 0.1 * 10_f64.powf(-6. / 20.)).abs() < 1e-4, "{mean}");
     assert!(session.finish().unwrap().samples.is_empty());
     assert!(!session.update_controls(2, ToneControls::FLAT, 0.).unwrap());
 }
@@ -70,7 +70,7 @@ fn changing_compensated_shelves_to_flat_crossfades_complete_profiles() {
                 .iter()
                 .all(|sample| (*sample - 0.8).abs() < 0.0001),
             "bass {bass}: transition peak {}",
-            block.samples.iter().copied().fold(0., f32::max)
+            block.samples.iter().copied().fold(0., f64::max)
         );
         assert!(
             block
@@ -144,9 +144,9 @@ fn gain_edits_during_a_shelf_fade_do_not_release_an_older_profiles_headroom() {
                 .iter()
                 .all(|sample| sample.is_finite() && *sample < 0.85),
             "queued {queue_another_tone}, peak {}",
-            block.samples.iter().copied().fold(0., f32::max),
+            block.samples.iter().copied().fold(0., f64::max),
         );
-        assert!((block.samples.last().unwrap() - 0.8 * 10_f32.powf(-1. / 20.)).abs() < 0.0001);
+        assert!((block.samples.last().unwrap() - 0.8 * 10_f64.powf(-1. / 20.)).abs() < 0.0001);
     }
 }
 
@@ -181,12 +181,12 @@ fn a_new_tracks_gain_rebases_every_live_filter_branch_before_its_first_frame() {
         assert!(
             block.samples.iter().all(|sample| *sample <= expected_peak),
             "gain {initial_gain} -> {next_gain}, queued {queued:?}, ramp {gain_edit:?}: peak {}",
-            block.samples.iter().copied().fold(0., f32::max),
+            block.samples.iter().copied().fold(0., f64::max),
         );
         if initial_bass == 12. {
             assert!((block.samples[0] - 0.5).abs() < 0.001);
         }
-        let expected = 0.5 * 10_f32.powf((tone.bass_db() + next_gain) / 20.);
+        let expected = 0.5 * 10_f64.powf((tone.bass_db() + next_gain) / 20.);
         assert!((block.samples.last().unwrap() - expected).abs() < 0.0001);
         assert!(block.spans.iter().all(|span| span.token == 2));
     }
@@ -222,8 +222,8 @@ fn a_pending_sources_edited_tone_keeps_its_own_level_when_the_converter_releases
         assert!(
             samples.iter().all(|sample| *sample <= 0.018),
             "peak {}",
-            samples.iter().copied().fold(0., f32::max),
+            samples.iter().copied().fold(0., f64::max),
         );
-        assert!((samples.last().unwrap() - 0.5 * 10_f32.powf(-30. / 20.)).abs() < 0.0001);
+        assert!((samples.last().unwrap() - 0.5 * 10_f64.powf(-30. / 20.)).abs() < 0.0001);
     }
 }

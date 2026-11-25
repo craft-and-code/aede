@@ -19,9 +19,9 @@ impl Default for Gain {
 }
 
 impl Gain {
-    fn multiplier(db: f32) -> Result<f64, DspError> {
-        let gain = 10_f64.powf(f64::from(db) / 20.);
-        if !db.is_finite() || !gain.is_finite() || gain <= 0. || gain > f64::from(f32::MAX) {
+    fn multiplier(db: f64) -> Result<f64, DspError> {
+        let gain = 10_f64.powf(db / 20.);
+        if !db.is_finite() || !gain.is_finite() || gain <= 0. || gain > f64::MAX {
             return Err(DspError::InvalidGain);
         }
         Ok(gain)
@@ -50,7 +50,7 @@ impl Gain {
         let target = self.target * ratio;
         if [current, target]
             .into_iter()
-            .any(|gain| !gain.is_finite() || gain <= 0. || gain > f64::from(f32::MAX))
+            .any(|gain| !gain.is_finite() || gain <= 0. || gain > f64::MAX)
         {
             return Err(DspError::InvalidGain);
         }
@@ -78,7 +78,7 @@ impl Target {
             } else {
                 Some(ToneEq::new(format, controls)?)
             },
-            bound: 10_f64.powf(-f64::from(controls.safe_preamp_db()) / 20.),
+            bound: 10_f64.powf(-controls.safe_preamp_db() / 20.),
             gain,
         })
     }
@@ -138,7 +138,7 @@ impl LiveTone {
             .or(self.next.as_mut())
             .unwrap_or(&mut self.current)
     }
-    pub fn set_gain_db(&mut self, gain_db: f32, frames: u64) -> Result<(), DspError> {
+    pub fn set_gain_db(&mut self, gain_db: f64, frames: u64) -> Result<(), DspError> {
         let gain = Gain::multiplier(gain_db)?;
         if frames == 0 && self.next.is_some() {
             // A source boundary changes the programme level for every branch,
@@ -185,7 +185,7 @@ impl LiveTone {
         &mut self,
         format: PcmFormat,
         controls: ToneControls,
-        gain_db: f32,
+        gain_db: f64,
     ) -> Result<(), DspError> {
         let gain = Gain::multiplier(gain_db)?;
         if self.latest().controls == controls {

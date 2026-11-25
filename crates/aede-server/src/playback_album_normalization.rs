@@ -26,7 +26,7 @@ pub(super) struct Prepared {
     peak_scope: &'static str,
 }
 impl Prepared {
-    pub(super) fn evidence(&self, applied_gain_db: f32) -> serde_json::Value {
+    pub(super) fn evidence(&self, applied_gain_db: f64) -> serde_json::Value {
         serde_json::json!({"reference":"listening_stereo", "peak_scope":self.peak_scope,
             "peak_measured":self.gain.is_some_and(|gain| gain.source_peak.is_some()),
             "applied_gain_db":applied_gain_db, "source":self.gain.map(|gain| gain.label)})
@@ -59,7 +59,7 @@ fn original_programme_peak(
     catalog: &Catalog,
     programme: &[TrackSource],
     options: aede_audio::decode::DecodeOptions,
-) -> Option<f32> {
+) -> Option<f64> {
     if options.assume_alac_layout
         || programme.iter().any(|source| {
             source.sacd.is_some()
@@ -69,7 +69,7 @@ fn original_programme_peak(
     {
         return None;
     }
-    programme.iter().try_fold(0_f32, |peak, source| {
+    programme.iter().try_fold(0_f64, |peak, source| {
         aede_core::playback::preventive::analysis_peak(&catalog.analyses, &source.file)
             .map(|measured| peak.max(measured))
     })

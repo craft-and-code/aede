@@ -235,7 +235,7 @@ pub fn from_flaccompagnon(analyses: &[FileAnalysis], file: &ProgrammeFile) -> Op
         }
         let peak = super::preventive::report_peak(analysis);
         Some(Measurement {
-            integrated_lufs: loudness as f32,
+            integrated_lufs: loudness,
             true_peak: peak,
         })
     })
@@ -244,7 +244,7 @@ pub fn from_flaccompagnon(analyses: &[FileAnalysis], file: &ProgrammeFile) -> Op
 struct Reader {
     decoder: FileDecoder,
     format: PcmFormat,
-    samples: Vec<f32>,
+    samples: Vec<f64>,
 }
 impl Reader {
     fn open(path: &Path) -> Result<Option<Self>, String> {
@@ -269,7 +269,7 @@ impl ProgrammeReader for Reader {
     fn next_pcm(
         &mut self,
         current: &dyn Fn() -> Result<(), String>,
-    ) -> Result<Option<&[f32]>, String> {
+    ) -> Result<Option<&[f64]>, String> {
         current()?;
         let frames = self
             .decoder

@@ -19,6 +19,7 @@ use aede_core::tags::AudioProperties;
 use tokio::sync::watch;
 
 mod cast_discovery;
+mod cast_report;
 mod cast_tls;
 mod cast_wire;
 mod googlecast;
@@ -28,6 +29,7 @@ pub mod original;
 mod slimproto;
 mod upnp;
 
+pub use cast_report::CastLiveReport;
 pub use media::SelectedSource;
 pub use upnp::DeviceDescription;
 
@@ -341,3 +343,65 @@ mod tests;
 #[cfg(test)]
 #[path = "test_support.rs"]
 mod test_support;
+
+/// Cast one caller-owned H.264/AAC fragmented-MP4 live HLS presentation, without opening catalogue files or creating a media server.
+/// The URL must be HTTP on the selected local IPv4 interface, with a bounded opaque path.
+/// The caller owns source lifetime and cancellation. This is separate from original-file casting.
+pub fn cast_hls_controlled(
+    options: CastOptions,
+    url: String,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<(), String> {
+    cast_hls_controlled_with_report(
+        options,
+        url,
+        cancelled,
+        started,
+        &mut CastLiveReport::default(),
+    )
+}
+
+/// Cast a live HLS source and populate a fresh, serde-compatible report for this attempt.
+pub fn cast_hls_controlled_with_report(
+    options: CastOptions,
+    url: String,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    report: &mut CastLiveReport,
+) -> Result<(), String> {
+    *report = CastLiveReport::default();
+    options.validate()?;
+    let uri = url
+        .parse::<hyper::Uri>()
+        .map_err(|_| "invalid live HLS URL")?;
+    if options.protocol != DeviceProtocol::Googlecast
+        || url.len() > 2048
+        || uri.scheme_str() != Some("http")
+        || uri.host().and_then(|host| host.parse::<Ipv4Addr>().ok()) != Some(options.bind)
+        || !uri.port_u16().is_some_and(|port| port > 0)
+        || uri.query().is_some()
+        || !uri.path().ends_with("/index.m3u8")
+        || url.contains(['\r', '\n', '#', '@'])
+    {
+        return Err("live Cast requires a local HTTP HLS presentation URL".into());
+    }
+    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("device playback cancelled before admission".into());
+    }
+    let runtime = runtime()?;
+    let result = runtime.block_on(async move {
+        let (stop, signal) = watch::channel(false);
+        let watcher = tokio::spawn(async move {
+            while !cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let _ = stop.send(true);
+        });
+        let result = googlecast::live(&options, &url, signal, &started, report).await;
+        watcher.abort();
+        result
+    });
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+    result
+}

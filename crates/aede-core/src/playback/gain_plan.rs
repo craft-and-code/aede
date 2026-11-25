@@ -19,9 +19,9 @@ pub use ready::{LoudnessUpdate, ReadyNormalization};
 #[derive(Clone, Copy)]
 pub struct GainPlan {
     /// Requested gain before output headroom is applied.
-    pub gain_db: f32,
+    pub gain_db: f64,
     /// Linear peak of the unamplified source, when known.
-    pub source_peak: Option<f32>,
+    pub source_peak: Option<f64>,
     /// Origin of the loudness decision.
     pub label: &'static str,
     /// Origin of the peak used for headroom.

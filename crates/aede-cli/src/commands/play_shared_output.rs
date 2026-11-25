@@ -260,7 +260,7 @@ impl NativeOutput {
             Self::Exact(o) => o.with(|s| s.close()),
         }
     }
-    pub(super) fn write_samples(&mut self, samples: &[f32]) -> io::Result<usize> {
+    pub(super) fn write_samples(&mut self, samples: &[f64]) -> io::Result<usize> {
         match self {
             Self::Cpal(o) => o.write_samples(samples),
             #[cfg(target_os = "macos")]

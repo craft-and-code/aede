@@ -6,7 +6,7 @@ fn periodic_probe_recovers_independent_gain_and_refuses_silence_clipping_and_sho
         probe
             .samples
             .iter()
-            .all(|v| v.abs() <= 10_f32.powf(-30. / 20.) + 1e-7)
+            .all(|v| v.abs() <= 10_f64.powf(-30. / 20.) + 1e-7)
     );
     let input: Vec<_> = probe
         .samples

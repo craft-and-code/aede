@@ -780,7 +780,7 @@ fn catalogue_sacd_selection_keeps_track_coordinates_through_cli_decode_and_histo
         .unwrap();
         assert_eq!(
             sink.bytes.len(),
-            (4704 - seek_ms as usize * 88200 / 1000) * 2 * 4
+            (4704 - seek_ms as usize * 88200 / 1000) * 2 * 8
         );
         drop(sender);
         let records = receiver.into_iter().collect::<Vec<_>>();
@@ -871,7 +871,7 @@ fn catalogue_data_image_selection_decodes_only_the_named_member_and_keeps_its_hi
         },
     )
     .unwrap();
-    assert_eq!(sink.bytes.len(), 441 * 2 * 4);
+    assert_eq!(sink.bytes.len(), 441 * 2 * 8);
     drop(sender);
     let records = receiver.into_iter().collect::<Vec<_>>();
     assert_eq!(records.len(), 1);

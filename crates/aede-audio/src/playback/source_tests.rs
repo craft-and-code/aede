@@ -2,7 +2,7 @@ use super::*;
 #[test]
 fn compatible_tracks_keep_one_converter_and_tone_history_with_exact_attribution() {
     let source: Vec<_> = (0..20002)
-        .map(|i| [0.2 * (i as f32 * 0.17).sin(), 0.2 * (i as f32 * 0.31).cos()])
+        .map(|i| [0.2 * (i as f64 * 0.17).sin(), 0.2 * (i as f64 * 0.31).cos()])
         .collect();
     let run = |cuts: &[usize]| {
         let mut p = SourceProcessor::new(48000);
@@ -36,7 +36,7 @@ fn compatible_tracks_keep_one_converter_and_tone_history_with_exact_attribution(
         }
         (
             all.into_iter()
-                .map(|f| f.map(f32::to_bits))
+                .map(|f| f.map(f64::to_bits))
                 .collect::<Vec<_>>(),
             counts,
             ended,
@@ -85,7 +85,7 @@ fn short_visits_retain_fractional_frames_and_unique_repeat_tokens() {
             parts
                 .into_iter()
                 .flat_map(|p| p.frames)
-                .map(|f| f.map(f32::to_bits))
+                .map(|f| f.map(f64::to_bits))
                 .collect::<Vec<_>>()
         };
         let whole = render(false);
@@ -126,7 +126,7 @@ fn changing_clock_or_tone_flushes_old_tail_once_and_keeps_each_visits_gain() {
             .collect();
         assert_eq!(frames.len(), 480);
         if token == 1 {
-            assert!((frames[240][0] - 0.125 * 10_f32.powf(-6. / 20.)).abs() < 0.00001);
+            assert!((frames[240][0] - 0.125 * 10_f64.powf(-6. / 20.)).abs() < 0.00001);
         }
     }
 }
@@ -178,7 +178,7 @@ fn live_source_gain_preserves_frame_attribution_and_natural_completion_without_r
         .flat_map(|p| p.frames.iter())
         .collect::<Vec<_>>();
     assert!(frames[0][0] < 0.1 && frames[0][0] > 0.09);
-    assert!((frames.last().unwrap()[0] - 0.1 * 10_f32.powf(-6. / 20.)).abs() < 1e-6);
+    assert!((frames.last().unwrap()[0] - 0.1 * 10_f64.powf(-6. / 20.)).abs() < 1e-6);
     assert!(next.iter().all(|part| part.token == 7));
     let mut end = source.end().unwrap();
     end.extend(source.finish().unwrap());

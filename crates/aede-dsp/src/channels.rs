@@ -154,7 +154,7 @@ impl StereoDownmixer {
 
     /// Write one stereo frame for each source frame, without allocation.
     /// Invalid or incomplete source/destination frames leave output unchanged.
-    pub fn process(&self, source: &[f32], stereo: &mut [f32]) -> Result<(), DspError> {
+    pub fn process(&self, source: &[f64], stereo: &mut [f64]) -> Result<(), DspError> {
         if !source.len().is_multiple_of(self.channels)
             || stereo.len() != source.len() / self.channels * 2
         {
@@ -170,11 +170,13 @@ impl StereoDownmixer {
             let mut left = 0.0;
             let mut right = 0.0;
             for (index, &sample) in frame.iter().enumerate() {
-                left += f64::from(sample) * self.left[index];
-                right += f64::from(sample) * self.right[index];
+                left += sample * self.left[index];
+                right += sample * self.right[index];
             }
-            out[0] = left as f32;
-            out[1] = right as f32;
+            // Positive normalized weights cannot exceed the source peak; bound summation roundoff.
+            let peak = frame.iter().map(|sample| sample.abs()).fold(0., f64::max);
+            out[0] = left.clamp(-peak, peak);
+            out[1] = right.clamp(-peak, peak);
         }
         Ok(())
     }

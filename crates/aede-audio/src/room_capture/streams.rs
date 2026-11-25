@@ -9,7 +9,7 @@ pub(super) fn input(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     channel: usize,
-    queue: rtrb::Producer<f32>,
+    queue: rtrb::Producer<f64>,
     blocks: rtrb::Producer<Block>,
     failed: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, String> {
@@ -17,12 +17,12 @@ pub(super) fn input(
         d: &cpal::Device,
         c: &cpal::SupportedStreamConfig,
         channel: usize,
-        mut q: rtrb::Producer<f32>,
+        mut q: rtrb::Producer<f64>,
         mut blocks: rtrb::Producer<Block>,
         failed: Arc<AtomicBool>,
     ) -> Result<cpal::Stream, String>
     where
-        f32: FromSample<T>,
+        f64: FromSample<T>,
     {
         let error = failed.clone();
         let channels = usize::from(c.channels());
@@ -34,7 +34,7 @@ pub(super) fn input(
                     return;
                 }
                 for frame in data.chunks_exact(channels) {
-                    let v = frame[channel].to_sample::<f32>();
+                    let v = frame[channel].to_sample::<f64>();
                     if !v.is_finite() || v.abs() >= 0.98 || q.push(v).is_err() {
                         failed.store(true, Ordering::Release);
                         return;
@@ -66,15 +66,15 @@ pub(super) fn output(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     channel: usize,
-    probe: Arc<Vec<f32>>,
+    probe: Arc<Vec<f64>>,
     cancel: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, String> {
-    fn build<T: Sample + SizedSample + FromSample<f32>>(
+    fn build<T: Sample + SizedSample + FromSample<f64>>(
         d: &cpal::Device,
         c: &cpal::SupportedStreamConfig,
         channel: usize,
-        probe: Arc<Vec<f32>>,
+        probe: Arc<Vec<f64>>,
         cancel: Arc<AtomicBool>,
         failed: Arc<AtomicBool>,
     ) -> Result<cpal::Stream, String> {
@@ -87,8 +87,8 @@ pub(super) fn output(
                     let gain = if cancel.load(Ordering::Acquire) {
                         0.
                     } else {
-                        (frame_index as f32 / 4800.).min(1.)
-                            * ((192000_usize.saturating_sub(frame_index)) as f32 / 4800.).min(1.)
+                        (frame_index as f64 / 4800.).min(1.)
+                            * ((192000_usize.saturating_sub(frame_index)) as f64 / 4800.).min(1.)
                     };
                     let value = probe[frame_index % probe.len()] * gain;
                     for (i, v) in frame.iter_mut().enumerate() {

@@ -275,7 +275,7 @@ try:
         path = directory / ("pcm." + identifier)
         data = path.read_bytes() if path.exists() else b""
         output.extend(data)
-        samples.append(struct.unpack("<f", data[:4])[0] if len(data) >= 4 else None)
+        samples.append(struct.unpack("<d", data[:8])[0] if len(data) >= 8 else None)
     (directory / "output.pcm").write_bytes(output)
     print(json.dumps({"playing": [line.decode(errors="replace") for line in playing()],
                       "first_samples": samples,

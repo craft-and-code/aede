@@ -116,7 +116,7 @@ impl PlaybackTimeline {
 
     pub(super) fn submitted_frames(&self) -> u64 {
         self.format.map_or(0, |format| {
-            self.submitted_bytes / (u64::from(format.channels()) * 4)
+            self.submitted_bytes / (u64::from(format.channels()) * 8)
         })
     }
 
@@ -146,7 +146,7 @@ impl PlaybackTimeline {
         active_ms: u64,
     ) -> Option<Position<'_>> {
         let format = self.format?;
-        let frame_bytes = u64::from(format.channels()) * 4;
+        let frame_bytes = u64::from(format.channels()) * 8;
         let submitted_frames = self.submitted_bytes / frame_bytes;
         let played_frames = consumed_frames
             .unwrap_or_else(|| {

@@ -8,9 +8,9 @@ use super::{LoudnessProgramme, Measurement};
 use crate::PcmFormat;
 use crate::reference_signals::{amplitude, sine, stepped_stereo, stereo};
 
-const LU_TOLERANCE: f32 = 0.1;
+const LU_TOLERANCE: f64 = 0.1;
 
-fn measure(rate: u32, channels: u16, samples: &[f32]) -> Option<Measurement> {
+fn measure(rate: u32, channels: u16, samples: &[f64]) -> Option<Measurement> {
     let mut programme = LoudnessProgramme::new();
     let format = PcmFormat::new(rate, channels).expect("reference PCM format");
     // Deliberately cross the meter's 100 ms and 400 ms window boundaries.
@@ -20,14 +20,14 @@ fn measure(rate: u32, channels: u16, samples: &[f32]) -> Option<Measurement> {
     programme.measurement().expect("reference measurement")
 }
 
-fn assert_lufs(actual: f32, expected: f32) {
+fn assert_lufs(actual: f64, expected: f64) {
     assert!(
         (actual - expected).abs() <= LU_TOLERANCE,
         "expected {expected:.4} +/- {LU_TOLERANCE} LUFS, measured {actual:.6} LUFS"
     );
 }
 
-fn assert_stereo_steps(steps: &[(f64, f64)], expected: f32) {
+fn assert_stereo_steps(steps: &[(f64, f64)], expected: f64) {
     let samples = stepped_stereo(48_000, steps);
     let measured = measure(48_000, 2, &samples).expect("audible reference programme");
     assert_lufs(measured.integrated_lufs, expected);
@@ -94,7 +94,7 @@ fn calibrated_mono_and_stereo_lufs_remain_absolute_across_sample_rates() {
     // Stereo calibration is from Tech 3341 section 2.9. Mono has half the
     // summed energy: -10*log10(2) LU relative to in-phase stereo (BS.1770).
     // These rates are additional coverage, not official downloaded test cases.
-    let mono_expected = -23.0 - 10.0 * 2.0_f32.log10();
+    let mono_expected = -23.0 - 10.0 * 2.0_f64.log10();
     for rate in [44_100, 48_000, 96_000, 192_000, 384_000] {
         let mono = sine(rate, rate as usize * 3, amplitude(-23.0), 1000.0, 0.0);
         let mono_measured = measure(rate, 1, &mono).expect("mono calibration tone");

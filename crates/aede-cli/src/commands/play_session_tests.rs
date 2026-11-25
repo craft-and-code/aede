@@ -78,7 +78,7 @@ fn interrupted_partial_submission_keeps_accepted_frames_in_incomplete_history() 
     clock.started = Instant::now() - Duration::from_secs(1);
     let mut output = PartialThenBroken {
         accepted_bytes: 0,
-        first_write_bytes: 64 * 2 * 4,
+        first_write_bytes: 64 * 2 * 8,
     };
     let result = submit_block(
         session.push_source(&[0.25; 128 * 2]).expect("source"),
@@ -88,7 +88,7 @@ fn interrupted_partial_submission_keeps_accepted_frames_in_incomplete_history() 
         |event| records.submitted(event),
     );
     assert!(result.is_err());
-    assert_eq!(output.accepted_bytes, 64 * 2 * 4);
+    assert_eq!(output.accepted_bytes, 64 * 2 * 8);
     let record = records.pending.get(&token).expect("pending listen");
     assert_eq!(record.frames, 64);
     assert_eq!(record.meter.snapshot().expect("meter").frames, 0);
@@ -135,9 +135,9 @@ fn an_interrupted_write_is_retried_before_accounting_the_submitted_span() {
     );
     assert_eq!(result.expect("write retries"), PlaybackEnd::Natural);
     assert!(output.interrupted);
-    assert_eq!(output.accepted_bytes.len(), 128 * 2 * 4);
+    assert_eq!(output.accepted_bytes.len(), 128 * 2 * 8);
     assert_eq!(accepted_frames, 128);
-    assert_eq!(submitted_bytes, 128 * 2 * 4);
+    assert_eq!(submitted_bytes, 128 * 2 * 8);
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn delayed_src_frames_keep_the_previous_tracks_listening_identity() {
         panic!("expected second listening history");
     };
     let total_frames = (5_120u64 * 48_000).div_ceil(44_100);
-    assert_eq!(output.len() as u64, total_frames * 2 * 4);
+    assert_eq!(output.len() as u64, total_frames * 2 * 8);
     assert_eq!(second.path, Path::new("second.wav"));
     assert_eq!(
         second.played_ms,
@@ -236,8 +236,8 @@ fn delayed_src_frames_keep_the_previous_tracks_listening_identity() {
 
 struct DirectPcmOutput {
     maximum_bytes: usize,
-    calls: Vec<(Vec<f32>, Vec<u8>, usize)>,
-    accepted_samples: Vec<f32>,
+    calls: Vec<(Vec<f64>, Vec<u8>, usize)>,
+    accepted_samples: Vec<f64>,
 }
 
 impl Write for DirectPcmOutput {
@@ -253,17 +253,17 @@ impl Write for DirectPcmOutput {
 impl PlaybackOutput for DirectPcmOutput {
     fn write_pcm(
         &mut self,
-        samples: &[f32],
-        f32le: &[u8],
+        samples: &[f64],
+        f64le: &[u8],
         byte_offset: usize,
     ) -> io::Result<usize> {
         self.calls
-            .push((samples.to_vec(), f32le.to_vec(), byte_offset));
+            .push((samples.to_vec(), f64le.to_vec(), byte_offset));
         assert!(byte_offset.is_multiple_of(8));
-        let remaining = &samples[byte_offset / 4..];
-        let count = remaining.len().min(self.maximum_bytes / 4);
+        let remaining = &samples[byte_offset / 8..];
+        let count = remaining.len().min(self.maximum_bytes / 8);
         self.accepted_samples.extend_from_slice(&remaining[..count]);
-        Ok(count * 4)
+        Ok(count * 8)
     }
 
     fn pause(&self) -> Res {
@@ -283,7 +283,7 @@ fn direct_pcm_submission_preserves_original_samples_and_each_tracks_progress() {
     let samples = [first.clone(), second.clone()].concat();
     // These bytes encode NaN rather than the original PCM. A direct output
     // must use the samples; a byte-only output would receive the sentinel.
-    let sentinel = vec![0xff; samples.len() * 4];
+    let sentinel = vec![0xff; samples.len() * 8];
     let spans = [
         TrackSpan {
             token: 21,
@@ -323,7 +323,7 @@ fn direct_pcm_submission_preserves_original_samples_and_each_tracks_progress() {
     let result = submit_block(
         SessionBlock {
             samples: &samples,
-            f32le: &sentinel,
+            f64le: &sentinel,
             spans: &spans,
         },
         &mut output,
@@ -344,9 +344,9 @@ fn direct_pcm_submission_preserves_original_samples_and_each_tracks_progress() {
     );
     assert_eq!(result.expect("direct submission"), PlaybackEnd::Natural);
     assert_eq!(output.accepted_samples, samples);
-    assert_eq!(progress.get(&21), Some(&(first.len() * 4)));
-    assert_eq!(progress.get(&22), Some(&(second.len() * 4)));
-    let first_calls = first.len() * 4 / output.maximum_bytes;
+    assert_eq!(progress.get(&21), Some(&(first.len() * 8)));
+    assert_eq!(progress.get(&22), Some(&(second.len() * 8)));
+    let first_calls = first.len() * 8 / output.maximum_bytes;
     for (call, (values, bytes, offset)) in output.calls.iter().enumerate() {
         let (expected, local_call) = if call < first_calls {
             (&first, call)
@@ -354,7 +354,7 @@ fn direct_pcm_submission_preserves_original_samples_and_each_tracks_progress() {
             (&second, call - first_calls)
         };
         assert_eq!(values, expected);
-        assert_eq!(bytes, &vec![0xff; expected.len() * 4]);
+        assert_eq!(bytes, &vec![0xff; expected.len() * 8]);
         assert_eq!(*offset, local_call * output.maximum_bytes);
     }
     assert_eq!(complete.len(), 2);
@@ -429,7 +429,7 @@ fn byte_fallback_preserves_pcm_after_writes_ending_inside_samples() {
     session.begin_track(30, 0.0).expect("track");
     let samples = [0.25, -0.5].repeat(128);
     let block = session.push_source(&samples).expect("source");
-    let expected = block.f32le.to_vec();
+    let expected = block.f64le.to_vec();
     let mut output = BytePrefixOutput {
         prefixes: [1, 2, 5, 9].into(),
         fail_after_prefixes: false,
@@ -483,7 +483,7 @@ fn byte_fallback_failure_keeps_only_complete_frames_of_the_exact_accepted_prefix
     let block = session
         .push_source(&[0.25, -0.5].repeat(128))
         .expect("source");
-    let expected = block.f32le.to_vec();
+    let expected = block.f64le.to_vec();
     let (sender, receive) = mpsc::sync_channel(64);
     let mut records = PlaybackRecords::new(&sender);
     let mut clock = PlaybackClock::new();
@@ -492,7 +492,7 @@ fn byte_fallback_failure_keeps_only_complete_frames_of_the_exact_accepted_prefix
         .expect("track record");
     clock.started = Instant::now() - Duration::from_secs(1);
     let mut output = BytePrefixOutput {
-        prefixes: [3, 511, 5].into(),
+        prefixes: [3, 1023, 5].into(),
         fail_after_prefixes: true,
         calls: Vec::new(),
         accepted_bytes: Vec::new(),
@@ -501,13 +501,13 @@ fn byte_fallback_failure_keeps_only_complete_frames_of_the_exact_accepted_prefix
         records.submitted(event)
     });
     assert!(result.is_err());
-    assert_eq!(output.accepted_bytes, expected[..519]);
+    assert_eq!(output.accepted_bytes, expected[..1031]);
     assert_eq!(output.calls.len(), 4);
-    for (call, offset) in output.calls.iter().zip([0, 3, 514, 519]) {
+    for (call, offset) in output.calls.iter().zip([0, 3, 1026, 1031]) {
         assert_eq!(call, &expected[offset..]);
     }
     let record = records.pending.get(&31).expect("pending listen");
-    assert_eq!(record.submitted_bytes, 519);
+    assert_eq!(record.submitted_bytes, 1031);
     assert_eq!(record.frames, 64);
     assert_eq!(record.meter.sample_peak_snapshot().frames, 0);
     records.finish(false, &clock).expect("incomplete history");
@@ -532,7 +532,7 @@ fn repeated_tiny_seek_segments_are_rounded_once_when_the_listen_is_saved() {
             .unwrap();
         clock.started -= Duration::from_millis(1);
         records
-            .submitted(Submitted::Bytes { token, count: 4 })
+            .submitted(Submitted::Bytes { token, count: 8 })
             .unwrap();
         records.carry_seek(0, &clock).unwrap();
     }

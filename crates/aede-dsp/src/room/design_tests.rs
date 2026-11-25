@@ -28,7 +28,13 @@ fn unresolved_correction_intervals_cannot_publish_an_empty_preview() {
 fn correction_is_offset_invariant_bounded_and_improves_an_independent_room_peak() {
     let a = design(&measurement(75.), Target::default(), 48000).unwrap();
     let b = design(&measurement(0.), Target::default(), 48000).unwrap();
-    assert_eq!(a.equalizer, b.equalizer);
+    assert_eq!(a.equalizer.band_count, b.equalizer.band_count);
+    for (a, b) in a.equalizer.bands.iter().zip(&b.equalizer.bands) {
+        assert!((a.frequency_hz - b.frequency_hz).abs() < 1e-9);
+        assert!((a.gain_db - b.gain_db).abs() < 1e-9);
+        assert!((a.q - b.q).abs() < 1e-9);
+        assert_eq!((a.kind, a.enabled), (b.kind, b.enabled));
+    }
     let before = a.measured_db.iter().map(|v| v * v).sum::<f64>();
     let after = a.predicted_db.iter().map(|v| v * v).sum::<f64>();
     assert!(after < before * 0.5, "before {before}, after {after}");

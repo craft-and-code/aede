@@ -25,7 +25,7 @@ fn graphic_modes_retain_controls_and_share_bell_coefficients() {
         profile.mode = mode;
         let bands = profile.bands_for_channel(0);
         assert_eq!(bands.len(), count);
-        assert!((f64::from(bands[0].q) - q).abs() < 1e-6);
+        assert!((bands[0].q - q).abs() < 1e-6);
         assert!(profile.peak_bound(48000).unwrap() >= 1.);
     }
     profile.mode = Mode::Parametric;
@@ -49,7 +49,7 @@ fn unlinked_channels_have_independent_histories_and_matching_analytical_response
     let mut processor = ParametricEqualizer::new(48000, 2, &profile).unwrap();
     let mut pcm = (0..96000)
         .flat_map(|i| {
-            let sample = (std::f64::consts::TAU * 1000. * f64::from(i) / 48000.).sin() as f32 * 0.1;
+            let sample = (std::f64::consts::TAU * 1000. * f64::from(i) / 48000.).sin() * 0.1;
             [sample, sample]
         })
         .collect::<Vec<_>>();
@@ -60,7 +60,7 @@ fn unlinked_channels_have_independent_histories_and_matching_analytical_response
             .skip(96000)
             .step_by(2)
             .zip(reference.iter().skip(96000).step_by(2))
-            .all(|(actual, original)| (actual - original * 10_f32.powf(6. / 20.)).abs() < 1e-5)
+            .all(|(actual, original)| (actual - original * 10_f64.powf(6. / 20.)).abs() < 1e-5)
     );
     assert!(
         pcm.iter()
@@ -103,7 +103,7 @@ fn inactive_settings_survive_bypass_but_active_nyquist_errors_are_shared() {
     assert!(p.frequency_response(32000, 64).is_err());
     assert!(ParametricEqualizer::new(32000, 2, &p).is_err());
     assert!(p.frequency_response(48000, 15).is_err());
-    p.graphic.octave[0] = f32::NAN;
+    p.graphic.octave[0] = f64::NAN;
     assert!(p.validate().is_err());
 }
 
@@ -130,16 +130,12 @@ fn plotted_cascade_matches_the_dft_of_the_rendered_impulse_at_multiple_clocks() 
         let curve = profile.frequency_response(rate, 16).unwrap();
         for (i, frequency) in curve.frequencies_hz.iter().enumerate() {
             let w = std::f64::consts::TAU * frequency / f64::from(rate);
-            let (real, imaginary) =
-                impulse
-                    .iter()
-                    .enumerate()
-                    .fold((0., 0.), |(r, im), (n, &v)| {
-                        (
-                            r + f64::from(v) * (w * n as f64).cos(),
-                            im - f64::from(v) * (w * n as f64).sin(),
-                        )
-                    });
+            let (real, imaginary) = impulse
+                .iter()
+                .enumerate()
+                .fold((0., 0.), |(r, im), (n, &v)| {
+                    (r + v * (w * n as f64).cos(), im - v * (w * n as f64).sin())
+                });
             let actual = 10. * (real * real + imaginary * imaginary).log10();
             assert!(
                 (actual - curve.channels[0].sum_db[i]).abs() < 0.01,

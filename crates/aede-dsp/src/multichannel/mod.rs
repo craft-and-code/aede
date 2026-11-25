@@ -12,9 +12,9 @@ use std::sync::Arc;
 /// One routed source-channel correction; no physical output association is inferred.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Channel {
-    pub gain_db: f32,
+    pub gain_db: f64,
     pub inverted: bool,
-    pub delay_ms: f32,
+    pub delay_ms: f64,
     pub equalizer: EqualizerProfile,
     pub impulse: Option<Arc<Impulse>>,
 }
@@ -35,7 +35,7 @@ pub struct Profile {
     pub enabled: bool,
     pub layout: ChannelLayout,
     pub channels: Vec<Channel>,
-    pub matrix: Vec<Vec<f32>>,
+    pub matrix: Vec<Vec<f64>>,
 }
 impl Profile {
     pub fn identity(layout: ChannelLayout) -> Result<Self, Error> {
@@ -92,8 +92,8 @@ impl Profile {
         let mut bound = 1_f64;
         for (row, c) in self.matrix.iter().zip(&self.channels) {
             bound = bound.max(
-                row.iter().map(|v| f64::from(v.abs())).sum::<f64>()
-                    * 10_f64.powf(f64::from(c.gain_db) / 20.)
+                row.iter().map(|v| v.abs()).sum::<f64>()
+                    * 10_f64.powf(c.gain_db / 20.)
                     * c.effects().filter_bound(rate)?,
             );
         }

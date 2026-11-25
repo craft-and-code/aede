@@ -160,8 +160,8 @@ mod native {
 
     fn format_rank(format: SampleFormat) -> Option<u8> {
         match format {
-            SampleFormat::F32 => Some(0),
-            SampleFormat::F64 => Some(1),
+            SampleFormat::F64 => Some(0),
+            SampleFormat::F32 => Some(1),
             SampleFormat::I32 => Some(2),
             SampleFormat::I24 => Some(3),
             SampleFormat::I16 => Some(4),
@@ -317,7 +317,7 @@ mod native {
     }
 
     enum Producer {
-        Float(PcmProducer<f32>),
+        Float(PcmProducer<f64>),
         #[cfg_attr(target_os = "macos", allow(dead_code))]
         Integer(PcmProducer<i32>),
     }
@@ -781,7 +781,7 @@ mod native {
             Ok(())
         }
 
-        pub(super) fn write_samples(&mut self, samples: &[f32]) -> io::Result<usize> {
+        pub(super) fn write_samples(&mut self, samples: &[f64]) -> io::Result<usize> {
             if self.source.is_some() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -899,7 +899,7 @@ mod native {
             }
             self.start_if_needed(!bytes.is_empty())?;
             match &mut self.producer {
-                Producer::Float(p) => p.write_f32le(bytes),
+                Producer::Float(p) => p.write_f64le(bytes),
                 Producer::Integer(_) => Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "strict output refuses untyped PCM bytes",
@@ -1168,11 +1168,11 @@ impl LocalOutput {
 
     pub(super) fn write_pcm(
         &mut self,
-        samples: &[f32],
-        f32le: &[u8],
+        samples: &[f64],
+        f64le: &[u8],
         byte_offset: usize,
     ) -> io::Result<usize> {
-        if byte_offset > f32le.len() || byte_offset > samples.len().saturating_mul(4) {
+        if byte_offset > f64le.len() || byte_offset > samples.len().saturating_mul(8) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "PCM offset exceeds block",
@@ -1185,27 +1185,27 @@ impl LocalOutput {
                 all(target_os = "linux", target_env = "gnu")
             ))]
             Self::Native { output, .. } => {
-                if !byte_offset.is_multiple_of(4) {
+                if !byte_offset.is_multiple_of(8) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "native PCM offset is not sample aligned",
                     ));
                 }
-                let remaining = samples.get(byte_offset / 4..).ok_or_else(|| {
+                let remaining = samples.get(byte_offset / 8..).ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "native PCM offset exceeds block",
                     )
                 })?;
-                output.write_samples(remaining).map(|count| count * 4)
+                output.write_samples(remaining).map(|count| count * 8)
             }
-            _ => self.write(&f32le[byte_offset..]),
+            _ => self.write(&f64le[byte_offset..]),
         }
     }
 
     pub(super) fn stage_description(&self) -> &'static str {
         match self {
-            Self::Ffplay(_) => "ffplay f32le",
+            Self::Ffplay(_) => "ffplay f64le",
             #[cfg(any(
                 target_os = "macos",
                 target_os = "windows",

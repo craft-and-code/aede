@@ -16,6 +16,13 @@ fn read<const N: usize>(reader: &mut impl Read) -> Result<[u8; N], Error> {
 /// Only little-endian IEEE float32 RIFF/WAVE is admitted, including its extensible
 /// form. This is not a general-purpose WAV file reader or a payload validator.
 pub fn read_format(reader: &mut impl Read) -> Result<(u32, u16), Error> {
+    read_format_bits(reader, 32)
+}
+/// Read a float64 WAV without accepting a silently narrowed float32 payload.
+pub fn read_format_f64(reader: &mut impl Read) -> Result<(u32, u16), Error> {
+    read_format_bits(reader, 64)
+}
+fn read_format_bits(reader: &mut impl Read, expected_bits: u16) -> Result<(u32, u16), Error> {
     let header = read::<12>(reader)?;
     if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
         return Err(invalid());
@@ -48,13 +55,13 @@ pub fn read_format(reader: &mut impl Read) -> Result<(u32, u16), Error> {
             let float = tag == 3
                 || (tag == 0xfffe
                     && length >= 40
-                    && bytes[16..20] == [22, 0, 32, 0]
+                    && bytes[16..20] == [22, 0, expected_bits as u8, 0]
                     && bytes[24..40] == [3, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
             if !float
                 || !(1..=32).contains(&channels)
                 || rate == 0
-                || bits != 32
-                || align != channels * 4
+                || bits != expected_bits
+                || align != channels * (expected_bits / 8)
                 || rate.checked_mul(u32::from(align)) != Some(bytes_per_second)
             {
                 return Err(invalid());

@@ -2,7 +2,7 @@ use crate::{
     effects::{Pipeline, Profile},
     equalizer::{Band, FilterKind},
 };
-fn profile(gain: f32) -> Profile {
+fn profile(gain: f64) -> Profile {
     let mut p = Profile::default();
     p.equalizer.enabled = true;
     p.equalizer.band_count = 1;
@@ -20,7 +20,7 @@ fn profile(gain: f32) -> Profile {
 fn fixed_compensation_is_bounded_neutral_on_bypass_and_opposes_the_response_energy_change() {
     for rate in [8000, 48000, 384000] {
         let mut p = profile(6.);
-        p.equalizer.bands[0].frequency_hz = rate as f32 / 4.;
+        p.equalizer.bands[0].frequency_hz = rate as f64 / 4.;
         assert!(p.equalizer_compensation_db(rate).unwrap() < 0.);
         p.equalizer.bands[0].gain_db = -6.;
         assert!(p.equalizer_compensation_db(rate).unwrap() > 0.);
@@ -33,12 +33,12 @@ fn fixed_compensation_is_bounded_neutral_on_bypass_and_opposes_the_response_ener
 #[test]
 fn compensation_is_a_constant_stereo_linked_gain_without_block_dependent_pumping() {
     let mut p = profile(6.);
-    let gain = 10_f32.powf(p.equalizer_compensation_db(48000).unwrap() / 20.);
+    let gain = 10_f64.powf(p.equalizer_compensation_db(48000).unwrap() / 20.);
     let input: Vec<_> = (0..4096)
         .map(|i| {
             [
-                (i as f32 * 0.137).sin() * 0.01,
-                (i as f32 * 0.291).cos() * 0.02,
+                (i as f64 * 0.137).sin() * 0.01,
+                (i as f64 * 0.291).cos() * 0.02,
             ]
         })
         .collect();
@@ -76,17 +76,12 @@ fn estimated_compensation_restores_the_rms_of_an_independent_equal_log_tone_refe
             let value = frequencies
                 .iter()
                 .map(|f| (std::f64::consts::TAU * f * n as f64 / 48000.).sin() * 0.01)
-                .sum::<f64>() as f32;
+                .sum::<f64>();
             [value, value]
         })
         .collect();
     let output = processor.push(&input).unwrap();
-    let energy = |frames: &[[f32; 2]]| {
-        frames[4800..]
-            .iter()
-            .map(|f| f64::from(f[0]).powi(2))
-            .sum::<f64>()
-    };
+    let energy = |frames: &[[f64; 2]]| frames[4800..].iter().map(|f| f[0].powi(2)).sum::<f64>();
     let difference = 10. * (energy(output) / energy(&input)).log10();
     assert!(
         difference.abs() < 0.5,

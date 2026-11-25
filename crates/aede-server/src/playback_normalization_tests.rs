@@ -64,8 +64,8 @@ pub(super) async fn album(fixture: &Fixture) -> (Vec<String>, Vec<PathBuf>) {
                 source: "flaccompagnon".into(),
                 size_bytes: identity.size,
                 modified_unix: identity.mtime,
-                integrated_lufs: Some(f64::from(measured.integrated_lufs)),
-                true_peak_dbtp: measured.true_peak.map(|peak| f64::from(20. * peak.log10())),
+                integrated_lufs: Some(measured.integrated_lufs),
+                true_peak_dbtp: measured.true_peak.map(|peak| 20. * peak.log10()),
                 source_data: Some(source),
                 ..Default::default()
             }
@@ -129,10 +129,10 @@ fn receive_pcm(address: std::net::SocketAddr, token: &str, start: serde_json::Va
     samples
 }
 
-fn gain_db(actual: &[f32], original: &[f32]) -> f32 {
+fn gain_db(actual: &[f32], original: &[f32]) -> f64 {
     assert_eq!(actual.len(), original.len());
     let energy = |samples: &[f32]| samples.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
-    (10. * (energy(actual) / energy(original)).log10()) as f32
+    10. * (energy(actual) / energy(original)).log10()
 }
 
 fn prepared_request(reference: &str) -> serde_json::Value {

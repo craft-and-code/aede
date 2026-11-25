@@ -145,7 +145,7 @@ impl<'a> Source<'a> {
             self.current()?;
             let block = self
                 .decoder
-                .next_chunk(|| Ok(()))
+                .next_chunk_f64(|| Ok(()))
                 .map_err(|e| e.to_string())?;
             self.current()?;
             let Some(block) = block else { break };
@@ -157,7 +157,7 @@ impl<'a> Source<'a> {
                 if !sample.is_finite() || !(-1.0..=1.0).contains(&sample) {
                     return Err("DSD PCM exceeds the integer range; refusing clipped export".into());
                 }
-                let scaled = f64::from(sample) * 8_388_608.;
+                let scaled = sample * 8_388_608.;
                 let value = if scaled.fract() == 0. {
                     scaled.clamp(-8_388_608., 8_388_607.) as i32
                 } else {

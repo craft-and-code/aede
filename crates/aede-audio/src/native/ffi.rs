@@ -119,7 +119,7 @@ impl Codec {
                 d.evidence()
             })
     }
-    pub fn next(&mut self, current: &mut impl FnMut() -> Result<()>) -> Result<Vec<f32>> {
+    pub fn next(&mut self, current: &mut impl FnMut() -> Result<()>) -> Result<Vec<f64>> {
         if self.info.kind == Kind::Musepack {
             let mut pcm = vec![0.0; 4608];
             let mut empty = 0usize;
@@ -157,7 +157,7 @@ impl Codec {
                 .filter(|n| *n <= pcm.len())
                 .ok_or_else(|| Error("Musepack packet failed".into()))?;
             pcm.truncate(count);
-            return Ok(pcm);
+            return Ok(pcm.into_iter().map(f64::from).collect());
         }
         self.raw.resize(4096 * self.info.channels, 0);
         // SAFETY: requested frames * admitted channel count equals raw.len().
@@ -179,9 +179,9 @@ impl Codec {
             .iter()
             .map(|v| {
                 if self.floating {
-                    f32::from_bits(*v as u32)
+                    f64::from(f32::from_bits(*v as u32))
                 } else {
-                    (f64::from(*v) / scale) as f32
+                    f64::from(*v) / scale
                 }
             })
             .collect())

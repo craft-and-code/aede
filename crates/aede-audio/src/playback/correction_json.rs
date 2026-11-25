@@ -97,7 +97,7 @@ pub(super) fn parse(value: Option<&Value>) -> Result<[Option<Arc<AutoEqOrigin>>;
                 n.is_finite()
                     && (super::PREAMP_DB_LIMITS[0]..=super::PREAMP_DB_LIMITS[1]).contains(n)
             })
-            .ok_or("Invalid correction preamp.")? as f32;
+            .ok_or("Invalid correction preamp.")?;
         let linked = baseline["linked"]
             .as_bool()
             .ok_or("Invalid correction channel policy.")?;

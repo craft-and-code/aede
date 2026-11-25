@@ -1,6 +1,6 @@
 //! Frequency-band levels for a playback visualizer.
 
-use std::f32::consts::TAU;
+use std::f64::consts::TAU;
 
 use crate::{DspError, PcmFormat};
 
@@ -15,10 +15,10 @@ const WINDOW: usize = 2048;
 /// only read; playback sends the same samples to the output device.
 pub struct Spectrum {
     format: PcmFormat,
-    samples: [f32; WINDOW],
-    taper: [f32; WINDOW],
+    samples: [f64; WINDOW],
+    taper: [f64; WINDOW],
     filled: usize,
-    levels: [f32; SPECTRUM_BANDS],
+    levels: [f64; SPECTRUM_BANDS],
 }
 
 impl Spectrum {
@@ -27,7 +27,7 @@ impl Spectrum {
     pub fn new(format: PcmFormat) -> Self {
         let mut taper = [0.0; WINDOW];
         for (index, weight) in taper.iter_mut().enumerate() {
-            *weight = 0.5 * (1.0 - (TAU * index as f32 / (WINDOW - 1) as f32).cos());
+            *weight = 0.5 * (1.0 - (TAU * index as f64 / (WINDOW - 1) as f64).cos());
         }
         Self {
             format,
@@ -43,7 +43,7 @@ impl Spectrum {
     /// Incomplete or non-finite input leaves both smoothing and partially
     /// collected PCM unchanged. A block may complete multiple windows; the
     /// result describes the last one, or `None` if no window completed.
-    pub fn push(&mut self, samples: &[f32]) -> Result<Option<[f32; SPECTRUM_BANDS]>, DspError> {
+    pub fn push(&mut self, samples: &[f64]) -> Result<Option<[f64; SPECTRUM_BANDS]>, DspError> {
         let channels = usize::from(self.format.channels());
         if !samples.len().is_multiple_of(channels) {
             return Err(DspError::IncompleteFrame);
@@ -58,7 +58,7 @@ impl Spectrum {
             self.samples[self.filled] = if channels == 1 {
                 frame[0]
             } else {
-                let others = frame[1..].iter().copied().sum::<f32>() / (channels - 1) as f32;
+                let others = frame[1..].iter().copied().sum::<f64>() / (channels - 1) as f64;
                 frame[0] * 0.75 + others * 0.25
             };
             self.filled += 1;
@@ -79,18 +79,18 @@ impl Spectrum {
         }
         fft(&mut real, &mut imaginary);
 
-        let high = (self.format.sample_rate() as f32 / 2.0).min(16_000.0);
-        let mut peaks = [0.0_f32; SPECTRUM_BANDS];
+        let high = (self.format.sample_rate() as f64 / 2.0).min(16_000.0);
+        let mut peaks = [0.0_f64; SPECTRUM_BANDS];
         if high > 45.0 {
-            let logarithmic_width = (high / 45.0).ln() / SPECTRUM_BANDS as f32;
+            let logarithmic_width = (high / 45.0).ln() / SPECTRUM_BANDS as f64;
             for index in 1..WINDOW / 2 {
-                let hz = index as f32 * self.format.sample_rate() as f32 / WINDOW as f32;
+                let hz = index as f64 * self.format.sample_rate() as f64 / WINDOW as f64;
                 if !(45.0..=high).contains(&hz) {
                     continue;
                 }
                 let band =
                     (((hz / 45.0).ln() / logarithmic_width) as usize).min(SPECTRUM_BANDS - 1);
-                let amplitude = real[index].hypot(imaginary[index]) * 4.0 / WINDOW as f32;
+                let amplitude = real[index].hypot(imaginary[index]) * 4.0 / WINDOW as f64;
                 peaks[band] = peaks[band].max(amplitude);
             }
         }
@@ -106,7 +106,7 @@ impl Spectrum {
     }
 }
 
-fn fft(real: &mut [f32; WINDOW], imaginary: &mut [f32; WINDOW]) {
+fn fft(real: &mut [f64; WINDOW], imaginary: &mut [f64; WINDOW]) {
     let mut swapped = 0;
     for index in 1..WINDOW {
         let mut bit = WINDOW / 2;
@@ -123,7 +123,7 @@ fn fft(real: &mut [f32; WINDOW], imaginary: &mut [f32; WINDOW]) {
 
     let mut span = 2;
     while span <= WINDOW {
-        let phase = -TAU / span as f32;
+        let phase = -TAU / span as f64;
         let (step_imaginary, step_real) = phase.sin_cos();
         for start in (0..WINDOW).step_by(span) {
             let (mut rotation_real, mut rotation_imaginary) = (1.0, 0.0);

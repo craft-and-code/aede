@@ -99,8 +99,8 @@ fn untagged_cli_track_uses_and_caches_measured_loudness() {
     wav.extend_from_slice(&(rate * 2).to_le_bytes());
     for frame in 0..rate {
         let sample = (0.2
-            * i16::MAX as f32
-            * (std::f32::consts::TAU * 1000.0 * frame as f32 / rate as f32).sin())
+            * i16::MAX as f64
+            * (std::f64::consts::TAU * 1000.0 * frame as f64 / rate as f64).sin())
             as i16;
         wav.extend_from_slice(&sample.to_le_bytes());
     }
@@ -432,12 +432,12 @@ fn pcm_stream_reaches_output_as_interleaved_little_endian_floats() {
     assert!(measured.output_true_peak.is_some());
 
     assert!(!output.is_empty());
-    assert_eq!(output.len() % (usize::from(format.channels()) * 4), 0);
+    assert_eq!(output.len() % (usize::from(format.channels()) * 8), 0);
     let decoded = output
-        .as_chunks::<4>()
+        .as_chunks::<8>()
         .0
         .iter()
-        .map(|bytes| f32::from_le_bytes(*bytes))
+        .map(|bytes| f64::from_le_bytes(*bytes))
         .collect::<Vec<_>>();
     let mut reference = FileDecoder::open(&path).expect("fixture reopens");
     let mut block = vec![0.0; decoded.len()];
@@ -472,10 +472,10 @@ fn tone_processing_reaches_the_serialized_playback_stream() {
     )
     .expect("stream succeeds");
     let decoded = output
-        .as_chunks::<4>()
+        .as_chunks::<8>()
         .0
         .iter()
-        .map(|bytes| f32::from_le_bytes(*bytes))
+        .map(|bytes| f64::from_le_bytes(*bytes))
         .collect::<Vec<_>>();
     let mut reference = FileDecoder::open(&path).expect("fixture reopens");
     let mut unchanged = vec![0.0; decoded.len()];
@@ -515,13 +515,13 @@ fn surround_source_reaches_cli_output_as_stereo_frames() {
     )
     .expect("stream succeeds");
     assert_eq!(frames_written, 120);
-    assert_eq!(output.len(), 120 * 2 * 4);
+    assert_eq!(output.len(), 120 * 2 * 8);
     assert_eq!(clamped_samples, 0);
     let samples = output
-        .as_chunks::<4>()
+        .as_chunks::<8>()
         .0
         .iter()
-        .map(|bytes| f32::from_le_bytes(*bytes))
+        .map(|bytes| f64::from_le_bytes(*bytes))
         .collect::<Vec<_>>();
     assert_eq!(&samples[6..8], &[0.0, 0.0]); // LFE omitted
 }
@@ -721,7 +721,7 @@ fn stream_pcm_counted(
         match event {
             super::session::Submitted::Bytes { count, .. } => {
                 submitted_bytes += count;
-                *frames_written = (submitted_bytes / (channels * 4)) as u64;
+                *frames_written = (submitted_bytes / (channels * 8)) as u64;
             }
             super::session::Submitted::Padding { .. } => {
                 panic!("Legacy sessions must not invent padding")

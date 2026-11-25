@@ -239,12 +239,9 @@ fn measurement_json(measurement: Option<Measurement>) -> Json {
         return Json::Null;
     };
     let mut value = Json::obj();
-    value.set(
-        "integrated_lufs",
-        (measurement.integrated_lufs as f64).into(),
-    );
+    value.set("integrated_lufs", measurement.integrated_lufs.into());
     if let Some(peak) = measurement.true_peak {
-        value.set("true_peak", (peak as f64).into());
+        value.set("true_peak", peak.into());
     }
     value
 }
@@ -274,8 +271,8 @@ fn measurement_from_json(value: Option<&Json>) -> Result<Option<Measurement>, St
         ));
     }
     Ok(Some(Measurement {
-        integrated_lufs: loudness as f32,
-        true_peak: peak.map(|peak| peak as f32),
+        integrated_lufs: loudness,
+        true_peak: peak,
     }))
 }
 

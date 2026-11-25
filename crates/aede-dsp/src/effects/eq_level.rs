@@ -2,7 +2,7 @@
 //! It estimates level across equal log-frequency intervals; it is not programme LUFS or AGC.
 use super::Error;
 use crate::equalizer::EqualizerProfile;
-pub(super) fn gain_db(profile: &EqualizerProfile, rate: u32, enabled: bool) -> Result<f32, Error> {
+pub(super) fn gain_db(profile: &EqualizerProfile, rate: u32, enabled: bool) -> Result<f64, Error> {
     if !enabled || !profile.active() {
         return Ok(0.);
     }
@@ -22,7 +22,7 @@ pub(super) fn gain_db(profile: &EqualizerProfile, rate: u32, enabled: bool) -> R
     if count == 0 || !energy.is_finite() || energy <= 0. {
         return Err(Error::InvalidProfile);
     }
-    Ok((-10. * (energy / f64::from(count)).log10()).clamp(-12., 12.) as f32)
+    Ok((-10. * (energy / f64::from(count)).log10()).clamp(-12., 12.))
 }
 #[cfg(test)]
 #[path = "eq_level_tests.rs"]

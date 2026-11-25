@@ -157,7 +157,7 @@ impl Decoder {
         self.index += 1;
         Ok(bytes)
     }
-    pub fn next(&mut self) -> Result<Vec<f32>> {
+    pub fn next(&mut self) -> Result<Vec<f64>> {
         if self.offset == self.pending.len() {
             self.pending = self.next_bytes()?;
             self.offset = 0;
@@ -181,7 +181,7 @@ impl Decoder {
                 if !value.is_finite() {
                     return Err(Error("non-finite APE sample".into()));
                 }
-                pcm.push(value);
+                pcm.push(f64::from(value));
                 continue;
             }
             let integer = match width {
@@ -191,7 +191,7 @@ impl Decoder {
                 4 => i32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]),
                 _ => return Err(Error("invalid APE sample width".into())),
             };
-            pcm.push((f64::from(integer) / scale) as f32);
+            pcm.push(f64::from(integer) / scale);
         }
         Ok(pcm)
     }

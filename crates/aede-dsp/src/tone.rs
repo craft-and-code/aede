@@ -16,8 +16,8 @@ const MAX_CORNER_FRACTION: f64 = 0.35;
 /// Dsp::transition_tone prepares a short frame-linked crossfade for live editing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToneControls {
-    bass_db: f32,
-    treble_db: f32,
+    bass_db: f64,
+    treble_db: f64,
 }
 
 impl ToneControls {
@@ -26,7 +26,7 @@ impl ToneControls {
         treble_db: 0.0,
     };
 
-    pub fn new(bass_db: f32, treble_db: f32) -> Result<Self, DspError> {
+    pub fn new(bass_db: f64, treble_db: f64) -> Result<Self, DspError> {
         if !bass_db.is_finite()
             || !treble_db.is_finite()
             || !(-12.0..=12.0).contains(&bass_db)
@@ -37,11 +37,11 @@ impl ToneControls {
         Ok(Self { bass_db, treble_db })
     }
 
-    pub fn bass_db(self) -> f32 {
+    pub fn bass_db(self) -> f64 {
         self.bass_db
     }
 
-    pub fn treble_db(self) -> f32 {
+    pub fn treble_db(self) -> f64 {
         self.treble_db
     }
 
@@ -54,7 +54,7 @@ impl ToneControls {
     /// A 6 dB bass boost and 3 dB treble boost reserve 9 dB. This is a
     /// steady-state bound; filter transients or bad source peaks can still
     /// cross full scale, so the final output guard remains required.
-    pub fn safe_preamp_db(self) -> f32 {
+    pub fn safe_preamp_db(self) -> f64 {
         -self.bass_db.max(0.0) - self.treble_db.max(0.0)
     }
 }
@@ -98,7 +98,7 @@ impl ToneEq {
 fn shelf(
     sample_rate: u32,
     midpoint_hz: f64,
-    gain_db: f32,
+    gain_db: f64,
     high: bool,
 ) -> Result<Option<Coefficients<f64>>, DspError> {
     if gain_db == 0.0 {
@@ -107,9 +107,9 @@ fn shelf(
     let rate = f64::from(sample_rate);
     let midpoint = midpoint_hz.min(rate * MAX_CORNER_FRACTION);
     let kind = if high {
-        Type::HighShelf(f64::from(gain_db))
+        Type::HighShelf(gain_db)
     } else {
-        Type::LowShelf(f64::from(gain_db))
+        Type::LowShelf(gain_db)
     };
     // Q = 1/sqrt(2) corresponds to the monotonic S=1 shelf in the W3C
     // Audio EQ Cookbook. Coefficients are prepared outside the PCM loop.

@@ -162,6 +162,7 @@ Available to an administrator account session, or the optional `AEDE_ADMIN_TOKEN
 | `POST /api/admin/v1/fetch` | JSON object, including `{}`. | Asynchronous fetch with the same pass selection as the CLI; same 202 response. |
 | `POST /api/admin/v1/fingerprint` | Empty JSON object. | Compute missing Chromaprint fingerprints with the server’s fpcalc; same 202 response. |
 | `POST /api/admin/v1/label-logo` | Label `reference` and optional PNG/JPEG `bytes`. | Explicit provider lookup or local import. See [label logo API](../../docs/server/jobs.md#label-logos). |
+| `POST /api/admin/v1/artist-artwork` | Artist `reference`, `kind` and selected PNG/JPEG `bytes`. | Administrator-only import to the canonical artist folder without replacement. See [artwork imports](../../docs/server/presentation.md). |
 | `GET /api/admin/v1/tasks/{id}` | None. | Current task status and bounded result (also supports HEAD). |
 | `POST /api/admin/v1/tasks/{id}/cancel` | No body. | `202 {task_id,status:"cancel_requested",status_url}`. |
 | `GET /api/admin/v1/annotation?ref=<token>` | None. | The local owner's annotation, or `annotation: null` when nothing was written. |

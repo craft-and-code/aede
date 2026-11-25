@@ -24,7 +24,7 @@ fn visualizer() -> super::TerminalVisualizer {
 fn fft_windows_wait_for_their_consumed_output_frames() {
     let mut display = visualizer();
     let samples: Vec<_> = (0..2048)
-        .map(|frame| (std::f32::consts::TAU * 1000.0 * frame as f32 / 48_000.0).sin() * 0.5)
+        .map(|frame| (std::f64::consts::TAU * 1000.0 * frame as f64 / 48_000.0).sin() * 0.5)
         .collect();
     display.observe(&samples, 2048).unwrap();
     display.advance(2047);
@@ -260,7 +260,7 @@ fn a_new_peak_rises_immediately_and_restarts_its_hold() {
 fn spectrum_lookahead_is_bounded_without_showing_future_audio() {
     let mut display = visualizer();
     let samples: Vec<_> = (0..2048 * (super::MAX_SNAPSHOTS + 1))
-        .map(|frame| (std::f32::consts::TAU * 1000.0 * frame as f32 / 48_000.0).sin() * 0.5)
+        .map(|frame| (std::f64::consts::TAU * 1000.0 * frame as f64 / 48_000.0).sin() * 0.5)
         .collect();
     display.observe(&samples, samples.len() as u64).unwrap();
     assert_eq!(display.pending.len(), super::MAX_SNAPSHOTS);
@@ -275,7 +275,7 @@ fn spectrum_lookahead_is_bounded_without_showing_future_audio() {
 fn compatible_source_boundaries_preserve_an_incomplete_analysis_window() {
     let mut display = visualizer();
     let samples: Vec<_> = (0..2048)
-        .map(|frame| (std::f32::consts::TAU * 1000.0 * frame as f32 / 48_000.0).sin() * 0.5)
+        .map(|frame| (std::f64::consts::TAU * 1000.0 * frame as f64 / 48_000.0).sin() * 0.5)
         .collect();
     display.observe(&samples[..1000], 1000).unwrap();
     display.observe(&samples[1000..], 2048).unwrap();

@@ -45,10 +45,13 @@ fn scanned_container_origins_agree_between_native_playback_and_analysis() {
         .unwrap();
         assert_eq!((info.channels, info.sample_rate), (6, 48000));
         assert_eq!(frames as usize * 6 * 4, reference.len());
-        for samples in [actual, analysis] {
+        for samples in [actual, analysis.into_iter().map(f64::from).collect()] {
             assert_eq!(samples.len() * 4, reference.len(), "{name}");
             for (a, b) in samples.iter().zip(reference.as_chunks::<4>().0) {
-                assert!((a - f32::from_le_bytes(*b)).abs() < 0.000002, "{name}");
+                assert!(
+                    ((*a) - f64::from(f32::from_le_bytes(*b))).abs() < 0.000002,
+                    "{name}"
+                );
             }
         }
         assert_eq!(std::fs::read(path).unwrap(), bytes);
@@ -79,7 +82,7 @@ fn analysis_visitor_keeps_matroska_pcm_length_and_samples() {
         assert_eq!(actual.len(), frames as usize * info.channels);
         assert_eq!(actual.len() * 4, reference.len());
         for (a, b) in actual.iter().zip(reference.as_chunks::<4>().0) {
-            assert!((a - f32::from_le_bytes(*b)).abs() < 0.00000012);
+            assert!((f64::from(*a) - f64::from(f32::from_le_bytes(*b))).abs() < 0.00000012);
         }
         assert_eq!(std::fs::read(path).unwrap(), original);
     }
@@ -260,7 +263,7 @@ fn a_flac_md5_mismatch_is_not_reported_as_successful_decoded_eof() {
     );
 }
 
-fn decode_all(name: &str, buffer_frames: usize) -> (u32, u16, Vec<f32>) {
+fn decode_all(name: &str, buffer_frames: usize) -> (u32, u16, Vec<f64>) {
     let mut decoder =
         FileDecoder::open(&fixture(name)).unwrap_or_else(|error| panic!("{name} opens: {error}"));
     let rate = decoder.sample_rate();
@@ -569,7 +572,7 @@ type OpenDecoder = fn(&std::path::Path) -> Result<FileDecoder, Error>;
 fn decode_with_layout_preserving_source(
     path: &std::path::Path,
     open: OpenDecoder,
-) -> (u32, u16, aede_dsp::ChannelLayout, Vec<f32>) {
+) -> (u32, u16, aede_dsp::ChannelLayout, Vec<f64>) {
     let original = std::fs::read(path).unwrap();
     let decoded = (|| -> Result<_, Error> {
         let mut decoder = open(path)?;
@@ -723,7 +726,7 @@ fn native_file_admission_refuses_a_fifo_without_waiting_for_a_writer() {
     );
 }
 
-fn surround_pcm_reference(open: OpenDecoder) -> Vec<f32> {
+fn surround_pcm_reference(open: OpenDecoder) -> Vec<f64> {
     let wave =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/channel_fixtures/surround-5_1.wav");
     let (rate, channels, layout, samples) = decode_with_layout_preserving_source(&wave, open);
@@ -740,7 +743,7 @@ fn assert_verified_surround_format(decoder: &FileDecoder) {
     assert_eq!(decoder.channel_layout().name(), "5.1 (FL FR FC LFE BL BR)");
 }
 
-fn drain_surround_decoder(decoder: &mut FileDecoder) -> (Vec<f32>, Result<(), Error>) {
+fn drain_surround_decoder(decoder: &mut FileDecoder) -> (Vec<f64>, Result<(), Error>) {
     let mut samples = Vec::new();
     let mut output = [0.0; 7 * 6];
     // Even one-frame reads must reach either EOF or an error on this 120-frame
@@ -1043,7 +1046,7 @@ fn correlated_flac32_preserves_every_sample_and_original_md5() {
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|b| i32::from_le_bytes(*b) as f32 / 2147483648.0)
+        .map(|b| i32::from_le_bytes(*b) as f64 / 2147483648.0)
         .collect();
     assert_eq!(pcm, expected);
     assert_eq!(

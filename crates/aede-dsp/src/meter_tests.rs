@@ -6,14 +6,14 @@ fn processed_pcm_reports_distinct_pre_guard_sample_and_true_peaks() {
     let mut meter = OutputMeter::new(format).expect("meter");
     let mut samples = (0..4_800)
         .flat_map(|frame| {
-            let value = (2.0 * std::f32::consts::PI * frame as f32 / 48.0).sin() * 0.5;
+            let value = (2.0 * std::f64::consts::PI * frame as f64 / 48.0).sin() * 0.5;
             [value, value]
         })
         .collect::<Vec<_>>();
     for block in samples.chunks_mut(960) {
         let sample_peak = block
             .iter()
-            .fold(0.0_f32, |peak, value| peak.max(value.abs()));
+            .fold(0.0_f64, |peak, value| peak.max(value.abs()));
         meter
             .observe(
                 block,
@@ -62,7 +62,7 @@ fn invalid_meter_block_leaves_previous_measurements_intact() {
     let mut meter = OutputMeter::new(format).expect("meter");
     assert!(matches!(
         meter.observe(
-            &[f32::NAN, 0.0],
+            &[f64::NAN, 0.0],
             ProcessStats {
                 sample_peak: 0.0,
                 overfull_samples: 0,
@@ -155,8 +155,8 @@ fn low_rate_sample_peak_fallback_refuses_invalid_buffers_without_changing_diagno
             let previous = meter.snapshot().expect("prefix snapshot");
             let mut invalid = vec![
                 (Vec::new(), stats),
-                (vec![f32::NAN; usize::from(channels)], stats),
-                (vec![f32::INFINITY; usize::from(channels)], stats),
+                (vec![f64::NAN; usize::from(channels)], stats),
+                (vec![f64::INFINITY; usize::from(channels)], stats),
                 (vec![1.25; usize::from(channels)], stats),
                 (
                     samples.clone(),
@@ -168,7 +168,7 @@ fn low_rate_sample_peak_fallback_refuses_invalid_buffers_without_changing_diagno
                 (
                     samples.clone(),
                     ProcessStats {
-                        sample_peak: f32::NAN,
+                        sample_peak: f64::NAN,
                         overfull_samples: 0,
                     },
                 ),
