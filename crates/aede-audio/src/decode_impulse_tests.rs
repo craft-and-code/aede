@@ -1,5 +1,50 @@
 use super::*;
 #[test]
+fn flac_coefficients_and_wav_coefficients_have_identical_convolution_and_gain() {
+    for (bytes, channels, samples) in [
+        (
+            &include_bytes!("../tests/fixtures/impulses/mono.flac")[..],
+            1,
+            vec![0., 0.5, -0.25, 0.125],
+        ),
+        (
+            &include_bytes!("../tests/fixtures/impulses/stereo.flac")[..],
+            2,
+            vec![0., 0., 0.5, -0.25, 0., 0.125],
+        ),
+    ] {
+        let wav = crate::test_support::Wave::new(&samples, channels);
+        let expected = read(&wav.0).unwrap();
+        // Deliberately keep the WAV suffix: admission follows bytes, not the filename.
+        std::fs::write(&wav.0, bytes).unwrap();
+        let actual = read(&wav.0).unwrap();
+        assert_eq!(actual, expected);
+        let mut a = aede_dsp::effects::Convolver::new(actual);
+        let mut b = aede_dsp::effects::Convolver::new(expected);
+        let input = [[0.25, -0.5], [0.1, 0.3]];
+        assert_eq!(a.push(&input).unwrap(), b.push(&input).unwrap());
+        assert_eq!(a.finish().unwrap(), b.finish().unwrap());
+    }
+}
+#[test]
+fn flac_import_refuses_truncated_damaged_and_over_budget_filters() {
+    let bytes = include_bytes!("../tests/fixtures/impulses/mono.flac");
+    let wave = crate::test_support::Wave::new(&[], 1);
+    std::fs::write(&wave.0, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(read(&wave.0).is_err());
+    let mut damaged = bytes.to_vec();
+    let last = damaged.len() - 1;
+    damaged[last] ^= 1;
+    std::fs::write(&wave.0, damaged).unwrap();
+    assert!(read(&wave.0).is_err());
+    std::fs::write(
+        &wave.0,
+        include_bytes!("../tests/fixtures/impulses/too-long.flac"),
+    )
+    .unwrap();
+    assert!(read(&wave.0).unwrap_err().to_string().contains("65536"));
+}
+#[test]
 fn wav_impulse_preserves_gain_and_leading_silence_and_rejects_non_wav() {
     let wave = crate::test_support::Wave::new(&[0., 0.5, -0.25], 1);
     let impulse = read(&wave.0).unwrap();

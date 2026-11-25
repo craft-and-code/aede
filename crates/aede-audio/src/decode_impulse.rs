@@ -1,4 +1,4 @@
-//! Read a small WAV through one retained handle; never change or follow embedded paths.
+//! Read a bounded WAV/FLAC filter through one retained handle, preserving its coefficients.
 use super::{DecodeError, SymphoniaDecoder};
 use std::{
     fs::File,
@@ -13,7 +13,7 @@ pub fn read(path: &Path) -> Result<Arc<aede_dsp::effects::Impulse>, DecodeError>
     let metadata = std::fs::symlink_metadata(path).map_err(|e| DecodeError(e.to_string()))?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
         return Err(DecodeError(
-            "impulse must be a regular WAV of at most 1 MiB".into(),
+            "impulse must be a regular WAV or FLAC of at most 1 MiB".into(),
         ));
     }
     let mut file = File::open(path).map_err(|e| DecodeError(e.to_string()))?;
@@ -24,15 +24,77 @@ pub fn read(path: &Path) -> Result<Arc<aede_dsp::effects::Impulse>, DecodeError>
     let mut header = [0; 12];
     file.read_exact(&mut header)
         .map_err(|e| DecodeError(e.to_string()))?;
+    let flac = &header[..4] == b"fLaC";
+    if !flac {
+        validate_wave(&mut file, &header, metadata.len())?;
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| DecodeError(e.to_string()))?;
+    let observer = file.try_clone().map_err(|e| DecodeError(e.to_string()))?;
+    let mut decoder = SymphoniaDecoder::from_file(path, file)?;
+    use symphonia::core::codecs::{
+        CODEC_TYPE_FLAC, CODEC_TYPE_PCM_F32LE, CODEC_TYPE_PCM_F64LE, CODEC_TYPE_PCM_S16LE,
+        CODEC_TYPE_PCM_S24LE, CODEC_TYPE_PCM_S32LE, CODEC_TYPE_PCM_U8,
+    };
+    let codec = decoder
+        .format
+        .tracks()
+        .iter()
+        .find(|t| t.id == decoder.track_id)
+        .map(|t| t.codec_params.codec);
+    let accepted = if flac {
+        codec == Some(CODEC_TYPE_FLAC)
+    } else {
+        matches!(
+            codec,
+            Some(
+                CODEC_TYPE_PCM_F32LE
+                    | CODEC_TYPE_PCM_F64LE
+                    | CODEC_TYPE_PCM_S16LE
+                    | CODEC_TYPE_PCM_S24LE
+                    | CODEC_TYPE_PCM_S32LE
+                    | CODEC_TYPE_PCM_U8
+            )
+        )
+    };
+    if !accepted {
+        return Err(DecodeError(
+            "impulse must contain native FLAC or uncompressed WAV PCM".into(),
+        ));
+    }
+    if !(1..=2).contains(&decoder.channels) {
+        return Err(DecodeError("impulse must be mono or stereo".into()));
+    }
+    let mut samples = Vec::new();
+    while let Some(block) = decoder.next_chunk_admitted(|| Ok(()))? {
+        if samples.len() + block.len() > 65536 * decoder.channels {
+            return Err(DecodeError("impulse exceeds 65536 taps per channel".into()));
+        }
+        samples.extend(block);
+    }
+    let after = observer
+        .metadata()
+        .map_err(|e| DecodeError(e.to_string()))?;
+    if after.len() != metadata.len() || after.modified().ok() != metadata.modified().ok() {
+        return Err(DecodeError("impulse source changed while reading".into()));
+    }
+    aede_dsp::effects::Impulse::new(decoder.sample_rate, decoder.channels, &samples)
+        .map(Arc::new)
+        .map_err(|e| DecodeError(e.to_string()))
+}
+
+fn validate_wave(file: &mut File, header: &[u8; 12], length: u64) -> Result<(), DecodeError> {
     if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
-        return Err(DecodeError("impulse must be a RIFF WAVE document".into()));
+        return Err(DecodeError(
+            "impulse must be a RIFF WAVE or native FLAC document".into(),
+        ));
     }
     let declared = u64::from(u32::from_le_bytes(
         header[4..8]
             .try_into()
             .map_err(|_| DecodeError("invalid RIFF size".into()))?,
     )) + 8;
-    if declared != metadata.len() {
+    if declared != length {
         return Err(DecodeError(
             "truncated or trailing impulse RIFF data".into(),
         ));
@@ -71,54 +133,7 @@ pub fn read(path: &Path) -> Result<Arc<aede_dsp::effects::Impulse>, DecodeError>
     if !format || !data {
         return Err(DecodeError("missing WAV impulse data".into()));
     }
-    file.seek(SeekFrom::Start(0))
-        .map_err(|e| DecodeError(e.to_string()))?;
-    let observer = file.try_clone().map_err(|e| DecodeError(e.to_string()))?;
-    let mut decoder = SymphoniaDecoder::from_file(path, file)?;
-    use symphonia::core::codecs::{
-        CODEC_TYPE_PCM_F32LE, CODEC_TYPE_PCM_F64LE, CODEC_TYPE_PCM_S16LE, CODEC_TYPE_PCM_S24LE,
-        CODEC_TYPE_PCM_S32LE, CODEC_TYPE_PCM_U8,
-    };
-    let codec = decoder
-        .format
-        .tracks()
-        .iter()
-        .find(|t| t.id == decoder.track_id)
-        .map(|t| t.codec_params.codec);
-    if !matches!(
-        codec,
-        Some(
-            CODEC_TYPE_PCM_F32LE
-                | CODEC_TYPE_PCM_F64LE
-                | CODEC_TYPE_PCM_S16LE
-                | CODEC_TYPE_PCM_S24LE
-                | CODEC_TYPE_PCM_S32LE
-                | CODEC_TYPE_PCM_U8
-        )
-    ) {
-        return Err(DecodeError(
-            "impulse WAV must contain uncompressed PCM or IEEE float".into(),
-        ));
-    }
-    if !(1..=2).contains(&decoder.channels) {
-        return Err(DecodeError("impulse must be mono or stereo".into()));
-    }
-    let mut samples = Vec::new();
-    while let Some(block) = decoder.next_chunk_admitted(|| Ok(()))? {
-        if samples.len() + block.len() > 65536 * decoder.channels {
-            return Err(DecodeError("impulse exceeds 65536 taps per channel".into()));
-        }
-        samples.extend(block);
-    }
-    let after = observer
-        .metadata()
-        .map_err(|e| DecodeError(e.to_string()))?;
-    if after.len() != metadata.len() || after.modified().ok() != metadata.modified().ok() {
-        return Err(DecodeError("impulse source changed while reading".into()));
-    }
-    aede_dsp::effects::Impulse::new(decoder.sample_rate, decoder.channels, &samples)
-        .map(Arc::new)
-        .map_err(|e| DecodeError(e.to_string()))
+    Ok(())
 }
 #[cfg(test)]
 #[path = "decode_impulse_tests.rs"]
