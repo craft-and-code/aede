@@ -48,6 +48,8 @@ pub use rtrb as ring;
 pub mod device_events;
 #[cfg(all(feature = "device-events", feature = "dsp"))]
 pub mod device_samples;
+#[cfg(feature = "device-volume")]
+pub mod device_volume;
 #[cfg(feature = "output")]
 pub mod output;
 

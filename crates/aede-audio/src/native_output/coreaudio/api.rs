@@ -70,6 +70,8 @@ pub(super) type Listener = unsafe extern "C" fn(u32, u32, *const Property, *mut 
 #[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
     fn AudioObjectHasProperty(id: u32, address: *const Property) -> u8;
+    #[cfg(feature = "device-volume")]
+    fn AudioObjectIsPropertySettable(id: u32, address: *const Property, settable: *mut u8) -> i32;
     fn AudioObjectGetPropertyDataSize(
         id: u32,
         address: *const Property,
@@ -134,6 +136,8 @@ mod sealed {
     impl Sealed for i32 {}
     impl Sealed for usize {}
     impl Sealed for f32 {}
+    #[cfg(feature = "device-volume")]
+    impl Sealed for [u32; 2] {}
     impl Sealed for f64 {}
     impl Sealed for super::Description {}
     impl Sealed for super::Ranged {}
@@ -152,6 +156,16 @@ pub(super) fn status(code: i32, operation: &str) -> Result<(), String> {
 pub(super) fn has(id: u32, property: Property) -> bool {
     // SAFETY: property is one initialized C-layout address; HAL retains neither pointer.
     unsafe { AudioObjectHasProperty(id, &property) != 0 }
+}
+#[cfg(feature = "device-volume")]
+pub(super) fn writable(id: u32, property: Property) -> Result<bool, String> {
+    let mut value = 0_u8;
+    // SAFETY: one initialized HAL property and a writable Boolean; neither pointer is retained.
+    status(
+        unsafe { AudioObjectIsPropertySettable(id, &property, &mut value) },
+        "inspect writable control",
+    )?;
+    Ok(value != 0)
 }
 fn bytes(id: u32, property: Property) -> Result<u32, String> {
     let mut bytes = 0;
