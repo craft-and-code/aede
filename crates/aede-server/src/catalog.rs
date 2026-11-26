@@ -68,6 +68,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "album_picker_sort_v1",
         "catalogue_browse_histogram_v1",
         "catalogue_added_order_v1",
+        "grouped_album_browse_v1",
+        "preferred_edition_covers_v1",
         "artist_artwork_import_v1",
         "dynamic_browse_personal",
         "dynamic_browse_tags",

@@ -30,6 +30,18 @@ fn fixture() -> Catalog {
     }
 }
 #[test]
+fn browse_groups_only_known_editions_and_uses_the_unique_preference() {
+    let mut catalog = fixture();
+    catalog.releases[2].release_group_id = None;
+    let preferred = EntityRef::of(&catalog, EntityKind::Release, 1).unwrap();
+    assert_eq!(representatives(&catalog, &[]), vec![0, 2]);
+    assert_eq!(representatives(&catalog, &[preferred]), vec![1, 2]);
+    let conflicting: Vec<_> = (0..2)
+        .map(|id| EntityRef::of(&catalog, EntityKind::Release, id).unwrap())
+        .collect();
+    assert_eq!(representatives(&catalog, &conflicting), vec![0, 2]);
+}
+#[test]
 fn preferred_editions_are_private_persistent_reversible_and_never_grouped_by_title() {
     let catalog = fixture();
     let mut data = UserData::default();
@@ -80,4 +92,18 @@ fn missing_contradictory_and_malformed_choices_never_silently_select_another_edi
         );
         assert!(super::super::from_json(&crate::json::parse(&document).unwrap()).is_err());
     }
+}
+
+#[test]
+fn preferred_cover_aliases_do_not_change_exact_edition_identity_or_resolve_conflicts() {
+    let catalog = fixture();
+    let refs: Vec<_> = (0..3)
+        .map(|id| EntityRef::of(&catalog, EntityKind::Release, id).unwrap())
+        .collect();
+    assert_eq!(
+        cover_overrides(&catalog, &[refs[1].clone()]),
+        vec![(refs[0].clone(), refs[1].clone())]
+    );
+    assert!(cover_overrides(&catalog, &refs[..2]).is_empty());
+    assert!(cover_overrides(&catalog, &[]).is_empty());
 }

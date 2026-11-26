@@ -555,6 +555,24 @@ fn canonical_target(catalog: &Catalog, reference: &EntityRef) -> Result<EntityRe
     EntityRef::of(catalog, reference.kind, id).ok_or_else(unavailable)
 }
 
+pub(super) fn browse_preferred(
+    data_dir: &Path,
+    owner: Option<&str>,
+) -> Result<Vec<EntityRef>, ApiError> {
+    let Some(owner) = owner else {
+        return Ok(Vec::new());
+    };
+    let _guard = StoreLock::try_read(data_dir).map_err(personal_lock_failure)?;
+    Ok(read_personal(data_dir)?
+        .annotations
+        .into_iter()
+        .filter(|row| {
+            row.owner == owner && row.preferred_edition && row.target.kind == EntityKind::Release
+        })
+        .map(|row| row.target)
+        .collect())
+}
+
 fn read_personal(data_dir: &Path) -> Result<UserData, ApiError> {
     let path = user::user_path(data_dir);
     Ok(user::load(&path)
@@ -736,6 +754,8 @@ struct AnnotationView {
     catalogue_title: Option<String>,
     loved: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    preferred_edition: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     album_hidden: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     excluded_videos: Vec<String>,
@@ -761,6 +781,7 @@ fn annotation_view(annotation: &Annotation, catalogue_title: Option<&str>) -> An
         reference: annotation.target.to_token(),
         catalogue_title: catalogue_title.map(str::to_owned),
         loved: annotation.loved,
+        preferred_edition: annotation.preferred_edition,
         album_hidden: annotation.album_hidden,
         excluded_videos: annotation.excluded_videos.iter().cloned().collect(),
         album_dsp: annotation.album_dsp.as_ref().map(|p| p.document()),

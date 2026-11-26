@@ -333,6 +333,9 @@ Si plusieurs préférences importées se contredisent, le sélecteur reste acces
 
 La capacité `preferred_album_editions` expose `GET /api/me/v1/preferred-edition?ref=release:…` : les éditions locales et la préférence du compte connecté. `PUT` sur cette même route exige `{"preferred":"release:…"}` ou `{"preferred":null}` pour réinitialiser. Le choix suit le groupe canonique et inclut les variantes CUE locales dont la correspondance est univoque. Le format audio peut être indiqué pour chaque édition. La projection privée de lecture accepte `preferred=true` pour lancer un album entier avec cette préférence, puis applique les exclusions de cette édition. Les pistes et CD explicites, collections, M3U et copies conservent l’édition demandée. Voir le [contrat de sélection](../../design/preferred-editions.md).
 
+La capacité `preferred_edition_covers_v1` ajoute `GET /api/me/v1/preferred-edition-covers` : `{items:[{reference,preferred}]}` fournit les correspondances de pochettes du compte courant pour les groupes sans conflit. Aucun corps ni paramètre n’est accepté. La réponse exclut les correspondances vers soi-même et les éditions indisponibles, et reste bornée à 16 384 entrées et un budget conservateur de 16 Mio. Un compte supervisé ne reçoit que le graphe autorisé. Cette préférence d’affichage privée ne modifie ni les clés publiques des images propres à chaque édition ni les sélections audio explicites.
+
+
 ### Choix des fichiers M3U de bibliothèque
 
 La capacité `library_m3u_scope` accepte `library_scope: "album" | "artist" | "both"` lors d’une publication en bibliothèque. Sans ce champ, le comportement historique conserve les deux dossiers. Le choix Artiste exige un dossier commun disponible. Les exclusions du compte restent appliquées dans chaque fichier ; leur inclusion explicite est indépendante. Seuls les fichiers choisis sont créés ou actualisés ; les autres M3U existants et les originaux audio sont conservés.

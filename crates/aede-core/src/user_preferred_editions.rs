@@ -2,6 +2,44 @@
 use super::{Catalog, EntityKind, EntityRef, UserData};
 use std::collections::BTreeSet;
 
+/// One deterministic browse representative per authoritative local group.
+/// Ambiguous imported preferences retain the default; playback still reports the conflict.
+pub fn representatives(catalog: &Catalog, preferred: &[EntityRef]) -> Vec<super::Id> {
+    let preferred: BTreeSet<_> = preferred
+        .iter()
+        .filter(|row| row.kind == EntityKind::Release)
+        .filter_map(|row| row.resolve(catalog))
+        .collect();
+    let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+    let mut ids = Vec::new();
+    for release in &catalog.releases {
+        match release
+            .release_group_id
+            .or_else(|| catalog.cue_edition_group(release))
+        {
+            Some(group) => groups.entry(group).or_default().push(release.id),
+            None => ids.push(release.id),
+        }
+    }
+    for mut members in groups.into_values() {
+        members.sort_unstable();
+        let choices: Vec<_> = members
+            .iter()
+            .filter(|id| preferred.contains(id))
+            .copied()
+            .collect();
+        if let Some(id) = if choices.len() == 1 {
+            choices.first()
+        } else {
+            members.first()
+        } {
+            ids.push(*id);
+        }
+    }
+    ids.sort_unstable();
+    ids
+}
+
 /// Local editions of the same group, including compatible CUE pressings.
 pub fn editions(catalog: &Catalog, anchor: &EntityRef) -> Result<Vec<EntityRef>, &'static str> {
     let release = anchor
@@ -153,3 +191,44 @@ pub fn choose(
 #[cfg(test)]
 #[path = "user_preferred_editions_tests.rs"]
 mod tests;
+
+/// Artwork aliases for uniquely preferred, currently available edition groups.
+/// Conflicts and unrelated equal titles never redirect another edition's artwork.
+pub fn cover_overrides(catalog: &Catalog, preferred: &[EntityRef]) -> Vec<(EntityRef, EntityRef)> {
+    let ids: BTreeSet<_> = preferred
+        .iter()
+        .filter(|row| row.kind == EntityKind::Release)
+        .filter_map(|row| row.resolve(catalog))
+        .collect();
+    let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for release in &catalog.releases {
+        if let Some(group) = release
+            .release_group_id
+            .or_else(|| catalog.cue_edition_group(release))
+        {
+            groups.entry(group).or_default().push(release.id);
+        }
+    }
+    let mut aliases = Vec::new();
+    for members in groups.into_values() {
+        let chosen: Vec<_> = members
+            .iter()
+            .filter(|id| ids.contains(id))
+            .copied()
+            .collect();
+        if chosen.len() != 1 {
+            continue;
+        }
+        let Some(preferred) = EntityRef::of(catalog, EntityKind::Release, chosen[0]) else {
+            continue;
+        };
+        for id in members {
+            if id != chosen[0]
+                && let Some(reference) = EntityRef::of(catalog, EntityKind::Release, id)
+            {
+                aliases.push((reference, preferred.clone()));
+            }
+        }
+    }
+    aliases
+}

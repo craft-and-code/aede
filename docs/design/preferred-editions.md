@@ -13,3 +13,7 @@ Without `preferred=true`, the existing exact selection is unchanged. Public cata
 Core, authenticated HTTP and client tests cover private persistence, reset, missing/contradictory identities, malformed choices, exact exports, track exclusions and paused edition replacement. Browser stories cover the shared dropdown in wide/narrow hosts and its disabled state. These are source/browser contracts, separate from installed-App delivery or physical output acceptance.
 
 The choice document advertises `comparison_available` when the engine also supports [edition comparison](../server/presentation.md#edition-comparison). The comparison is a read of two explicit editions and never resolves the preferred playback edition. Its preference buttons use the existing account-owned `PUT`.
+
+## Preferred artwork presentation
+
+The account-private cover alias route supplies direct edition-to-preferred-edition references. Public image caches retain exact edition identities. Clients apply the alias only when resolving cover artwork and retire it on source/account/policy replacement; artist images and source metadata retain their own identities. SQLite loads primary artists and release groups with the lightweight release graph, so exact artist-qualified references survive projection, and only possible CUE evidence; supervised requests use their filtered graph. Conflicting imported preferences create no aliases.

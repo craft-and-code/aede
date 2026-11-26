@@ -371,6 +371,9 @@ Conflicting imported choices keep the selector readable: the response returns `p
 
 With `preferred_album_editions`, `GET /api/me/v1/preferred-edition?ref=release:…` returns the requesting owner's local choices and nullable preferred edition. `PUT` on the same route requires `{"preferred":"release:…"}` or `{"preferred":null}`. The choices follow the canonical group and include unambiguous local CUE variants. Each item can expose its audio format. The existing private playback projection accepts opt-in `preferred=true` for implicit whole-album playback, before applying the selected edition's omissions. Explicit tracks/discs, public projections, collection members, M3Us and exports remain exact. See [the ownership and selection contract](../design/preferred-editions.md).
 
+With `preferred_edition_covers_v1`, `GET /api/me/v1/preferred-edition-covers` returns `{items:[{reference,preferred}]}` for the current account's unambiguous preferred groups. It accepts no body/query, emits direct release aliases only and omits self-aliases, conflicts and unavailable editions. The response is bounded to 16,384 entries and a conservative 16 MiB budget. Supervised requests use the admitted visible graph. These private presentation aliases do not change public exact-edition artwork cache keys, catalogue facts or media selection.
+
+
 ### Folder publication choice
 
 The additive `library_m3u_scope` capability admits `library_scope: "album" | "artist" | "both"` on a library M3U publication. Omission preserves the previous both-folder behavior. Artist-only requires a shared principal-artist folder. The same original track exclusions apply to each destination; explicit inclusion remains independent. Only selected outputs are created or updated; other existing playlists and all audio originals are retained.

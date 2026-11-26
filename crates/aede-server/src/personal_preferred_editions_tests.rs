@@ -141,6 +141,51 @@ async fn preferred_album_playback_is_private_and_never_replaces_exact_exports_or
         assert_eq!(saved["preferred"], refs[1]);
         assert_eq!(saved["items"].as_array().unwrap().len(), 2);
         assert!(http(address, "GET", &route, Some(&bob), "").1["preferred"].is_null());
+        for (session, expected) in [(&alice, &refs[1]), (&bob, &refs[0])] {
+            let (status, page, _) = http(
+                address,
+                "GET",
+                "/api/v1/presentation/albums?separate_editions=false&limit=1",
+                Some(session),
+                "",
+            );
+            assert_eq!(status, 200, "{page}");
+            assert_eq!(page["total"], 2);
+            assert_eq!(page["items"][0]["reference"], *expected);
+        }
+        let all = http(
+            address,
+            "GET",
+            "/api/v1/presentation/albums?separate_editions=true",
+            Some(&alice),
+            "",
+        );
+        assert_eq!(all.0, 200, "{}", all.1);
+        assert_eq!(all.1["total"], 3);
+
+        let map = http(
+            address,
+            "GET",
+            "/api/me/v1/preferred-edition-covers",
+            Some(&alice),
+            "",
+        );
+        assert_eq!(map.0, 200, "{}", map.1);
+        assert_eq!(
+            map.1["items"],
+            json!([{"reference":refs[0], "preferred":refs[1]}])
+        );
+        assert_eq!(
+            http(
+                address,
+                "GET",
+                "/api/me/v1/preferred-edition-covers",
+                Some(&bob),
+                ""
+            )
+            .1["items"],
+            json!([])
+        );
         let exact = format!("/api/me/v1/presentation/playback?ref={}", encoded(&refs[0]));
         let preferred = format!("{exact}&preferred=true");
         assert_eq!(

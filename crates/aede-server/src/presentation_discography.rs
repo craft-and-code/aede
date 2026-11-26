@@ -23,11 +23,12 @@ struct ContributionPage {
 #[path = "presentation_discography_tests.rs"]
 mod tests;
 
-pub(super) fn read(
+pub(super) fn read_preferred(
     state: &ApiState,
     query: &mut CataloguePaging,
     offset: usize,
     limit: usize,
+    preferred: &[EntityRef],
 ) -> Result<DiscographyPage, ApiError> {
     let invalid = || invalid_query("invalid artist discography selection");
     if query.discography.take() != Some(true) || limit > 100 {
@@ -77,7 +78,7 @@ pub(super) fn read(
             .map_err(runtime::sqlite_read_failed)?
             .ok_or_else(not_found)?;
         let ids = catalog.releases.iter().map(|row| row.id).collect();
-        browse.page(&catalog, &sources, id, ids, Some(reader))
+        browse.page(&catalog, &sources, id, ids, Some(reader), preferred)
     })? {
         return Ok(page);
     }
@@ -89,7 +90,7 @@ pub(super) fn read(
     ids.extend(catalog.releases_as_album_artist(id));
     ids.sort_unstable();
     ids.dedup();
-    browse.page(catalog, &sources, id, ids, None)
+    browse.page(catalog, &sources, id, ids, None, preferred)
 }
 
 struct Browse {
@@ -108,6 +109,7 @@ impl Browse {
         artist: Id,
         ids: Vec<Id>,
         reader: Option<&store::sqlite::browse::Reader>,
+        preferred: &[EntityRef],
     ) -> Result<DiscographyPage, ApiError> {
         let classified = categories_for_releases(catalog, sources, &ids);
         let mut releases: Vec<_> = ids.iter().filter_map(|id| catalog.release(*id)).collect();
@@ -125,17 +127,15 @@ impl Browse {
         let mut categories = BTreeMap::new();
         let mut editions = Vec::new();
         let mut appearances = Vec::new();
-        let mut groups = BTreeSet::new();
+        let representatives: BTreeSet<_> =
+            aede_core::user::preferred_editions::representatives(catalog, preferred)
+                .into_iter()
+                .collect();
         for release in releases {
             let category = classified[&release.id];
             let compilation = release.is_compilation || category == ReleaseCategory::Compilation;
             if !compilation && (!principal || release.album_artist_id == Some(artist)) {
-                if !self.separate_editions
-                    && (catalog.cue_edition_group(release).is_some()
-                        || release
-                            .release_group_id
-                            .is_some_and(|group| !groups.insert(group)))
-                {
+                if !self.separate_editions && !representatives.contains(&release.id) {
                     continue;
                 }
                 *categories.entry(category.as_str()).or_insert(0) += 1;

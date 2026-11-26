@@ -1,4 +1,4 @@
-//! Account-owned edition choice; exports and public catalogue reads never redirect.
+//! Account-owned edition choice; exact catalogue reads and exports never redirect.
 use super::*;
 use aede_core::user::preferred_editions;
 use serde_json::{Value, json};
@@ -16,8 +16,65 @@ struct Choice {
 }
 
 pub(super) fn routes() -> Router<ApiState> {
-    Router::new().route("/api/me/v1/preferred-edition", get(read).put(update))
+    Router::new()
+        .route("/api/me/v1/preferred-edition", get(read).put(update))
+        .route("/api/me/v1/preferred-edition-covers", get(covers))
 }
+async fn covers(
+    State(state): State<ApiState>,
+    query: Result<Query<BTreeMap<String, String>>, QueryRejection>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    if !parsed_query(query)?.is_empty() {
+        return Err(invalid_query("preferred covers accept no query"));
+    }
+    let owner = PersonalOwner::from_request(&state, &request)?;
+    empty_body(&body(request).await?)?;
+    spawn_personal(state.inspection_slots.clone(), move || {
+        owner.recheck(&state)?;
+        let _guard = StoreLock::try_read(&state.data_dir).map_err(personal_lock_failure)?;
+        let data = read_personal(&state.data_dir)?;
+        let preferred: Vec<_> = data
+            .annotations
+            .iter()
+            .filter(|row| row.owner == owner.id && row.preferred_edition)
+            .map(|row| row.target.clone())
+            .collect();
+        let aliases = if preferred.is_empty() {
+            Vec::new()
+        } else if let Some(aliases) = crate::runtime::sqlite_page(&state, |reader| {
+            let catalog = reader
+                .album_edition_catalog()
+                .map_err(crate::runtime::sqlite_read_failed)?;
+            Ok(preferred_editions::cover_overrides(&catalog, &preferred))
+        })? {
+            aliases
+        } else {
+            let catalog =
+                crate::parental::view_owned(&state, read_personal_catalog(&state.data_dir)?)?;
+            preferred_editions::cover_overrides(&catalog, &preferred)
+        };
+        let mut items = Vec::new();
+        let mut bytes = 0usize;
+        for (reference, preferred) in aliases {
+            bytes = bytes.saturating_add(
+                (reference.key.len() + preferred.key.len() + 128).saturating_mul(6),
+            );
+            if items.len() >= 16384 || bytes > 16 * 1024 * 1024 {
+                return Err(error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "preferred_covers_too_large",
+                    "preferred cover mapping exceeds its response budget",
+                ));
+            }
+            items.push(json!({"reference":reference.to_token(), "preferred":preferred.to_token()}));
+        }
+        owner.admit(&state, Json(json!({"items":items})))
+    })?
+    .await
+    .map_err(|_| unavailable())?
+}
+
 fn anchor(token: &str) -> Result<EntityRef, ApiError> {
     EntityRef::parse_token(token)
         .filter(|row| token.len() <= MAX_REFERENCE_BYTES && row.kind == EntityKind::Release)

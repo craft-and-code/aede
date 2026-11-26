@@ -554,6 +554,12 @@ fn album_row(
     let mut seen = std::collections::HashSet::new();
     search.retain(|field| seen.insert(field.clone()));
     let mut row = json!({"reference":reference,"artist":release.album_artist_id.and_then(|id|crate::catalog::reference(catalog,EntityKind::Artist,id)),"title":release.title,"year":release.year,"release_date":release.date,"compilation":release.is_compilation,"tags":genres,"composers":composers.get(&release.id).into_iter().flatten().map(|id|reference_of(catalog,EntityKind::Artist,*id).map(|reference|json!({"reference":reference,"name":catalog.artist(*id).map(|artist| artist.name.as_str())}))).collect::<Result<Vec<_>,_>>()?,"contributors":contributors.into_iter().map(|id|reference_of(catalog,EntityKind::Artist,id)).collect::<Result<Vec<_>,_>>()?,"cover":crate::subsonic::artwork::candidate(release).is_some_and(|source|crate::subsonic::artwork::available(&source)),"track_count":release.track_ids.len(),"added_at":catalog.release_added_at(release.id),"search_fields":search});
+    if let Some(group) = release
+        .release_group_id
+        .and_then(|id| catalog.release_group(id))
+    {
+        row["edition_group"] = json!(group.mbid);
+    }
     row["artist_name"] = json!(album_artist.map(|artist| artist.name.as_str()));
     row["audio_formats"] = audio_formats.into();
     row["disc_count"] = catalog.release_disc_count(release.id).into();
@@ -709,17 +715,41 @@ enum AlbumPageResponse {
 async fn albums(
     State(state): State<ApiState>,
     query: Result<Query<CataloguePaging>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<AlbumPageResponse>, ApiError> {
     let Query(mut query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
     let (offset, limit) = bounds(Ok(Query(Paging {
         offset: query.offset,
         limit: query.limit,
     })))?;
+    let principal = request.extensions().get::<auth::Principal>().cloned();
     inspection::inspect(state, move |state| {
-        if query.discography.is_some() {
-            return discography::read(state, &mut query, offset, limit)
-                .map(AlbumPageResponse::Discography);
+        if let Some(principal) = &principal {
+            auth::recheck(state, principal)?;
         }
+        let admit = |page| {
+            if let Some(principal) = &principal {
+                auth::recheck(state, principal)?;
+            }
+            Ok(page)
+        };
+        let grouped = query.separate_editions == Some(false)
+            || query.discography == Some(true) && query.separate_editions != Some(true);
+        let preferred = if grouped {
+            crate::personal::browse_preferred(
+                &state.data_dir,
+                principal.as_ref().map(|p| p.owner.as_str()),
+            )?
+        } else {
+            Vec::new()
+        };
+
+        if query.discography.is_some() {
+            return discography::read_preferred(state, &mut query, offset, limit, &preferred)
+                .map(AlbumPageResponse::Discography)
+                .and_then(admit);
+        }
+        query.separate_editions.take();
         let references = query.references(EntityKind::Release)?;
         let facets = query.facet_filters(true)?;
         let selection = store::sqlite::browse::Selection {
@@ -730,8 +760,19 @@ async fn albums(
         };
         let sources = inspection::held_sources(&state.data_dir)?;
         if let Some(page) = runtime::sqlite_page(state, |reader| {
+            let edition_ids = grouped
+                .then(|| reader.album_edition_representatives(&preferred))
+                .transpose()
+                .map_err(runtime::sqlite_read_failed)?;
             let window = reader
-                .select_albums(offset, limit, &selection)
+                .select_albums(
+                    offset,
+                    limit,
+                    &store::sqlite::browse::Selection {
+                        edition_ids: edition_ids.as_deref(),
+                        ..selection
+                    },
+                )
                 .map_err(runtime::sqlite_read_failed)?;
             let items = album_rows(&window.catalog, &sources, &window.ids)?;
             let mut page = Page::new(items, window.total, offset, limit, reader.scanned_at)
@@ -739,7 +780,7 @@ async fn albums(
             page.histogram = window.histogram;
             Ok(with_browse_order(page, window.order))
         })? {
-            return Ok(AlbumPageResponse::Catalogue(page));
+            return admit(AlbumPageResponse::Catalogue(page));
         }
         if query.has_filters() {
             return Err(invalid_query("catalogue selection requires SQLite"));
@@ -750,12 +791,17 @@ async fn albums(
             catalog,
             EntityKind::Release,
             references.as_deref(),
-            catalog.releases.iter().map(|row| row.id),
+            (if grouped {
+                aede_core::user::preferred_editions::representatives(catalog, &preferred)
+            } else {
+                catalog.releases.iter().map(|row| row.id).collect()
+            })
+            .into_iter(),
             offset,
             limit,
         );
         let items = album_rows(catalog, &sources, &ids)?;
-        Ok(AlbumPageResponse::Catalogue(Page::new(
+        admit(AlbumPageResponse::Catalogue(Page::new(
             items,
             total,
             offset,

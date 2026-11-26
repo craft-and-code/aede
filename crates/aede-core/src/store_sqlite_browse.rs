@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod annotations;
 #[path = "store_sqlite_discography.rs"]
 mod discography;
+#[path = "store_sqlite_editions.rs"]
+mod editions;
 #[path = "store_sqlite_facets.rs"]
 mod facets;
 #[path = "store_sqlite_home.rs"]
@@ -198,6 +200,8 @@ fn initial_bucket(name: &str) -> usize {
 /// Select a presentation window without reading unrelated audio or graph rows.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// Trusted edition representatives selected before filtering and pagination.
+    pub edition_ids: Option<&'a [Id]>,
     /// Exact canonical entity key, without the entity type prefix.
     pub reference: Option<&'a str>,
     /// An exclusive selection of exact keys, in request order.
@@ -245,7 +249,8 @@ pub struct Selection<'a> {
 }
 impl Selection<'_> {
     fn plain(&self) -> bool {
-        self.reference.is_none()
+        self.edition_ids.is_none()
+            && self.reference.is_none()
             && self.references.is_none()
             && self.query.is_empty()
             && !self.by_name
@@ -523,7 +528,9 @@ impl Reader {
             let mut seen = BTreeSet::new();
             for key in keys {
                 let id = resolve(key)?;
-                if let Some(id) = id.filter(|id| seen.insert(*id)) {
+                if let Some(id) = id.filter(|id| {
+                    seen.insert(*id) && selection.edition_ids.is_none_or(|ids| ids.contains(id))
+                }) {
                     ids.push(id);
                 }
             }
@@ -682,9 +689,19 @@ impl Reader {
              OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.aliases') alias
                        WHERE instr(alias.value,:q)>0)"
         };
+        let edition_filter = if album && selection.edition_ids.is_some() {
+            "AND r.ordinal IN (SELECT value FROM json_each(:edition_ids))"
+        } else {
+            ""
+        };
+        let edition_ids = selection
+            .edition_ids
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|_| StoreError::Invalid("invalid edition selection"))?;
         let from = format!(
             "FROM catalog_row r {join} {composer_join}
-             WHERE r.kind='{kind}' {identity} {label_filter}
+             WHERE r.kind='{kind}' {identity} {label_filter} {edition_filter}
              AND (:q='' OR instr({title},:q)>0 OR instr(({artist_name}),:q)>0
                   OR instr({name},:q)>0 {composer_text} {extra_search})
              AND (:alpha_low IS NULL OR ({initial}) BETWEEN :alpha_low AND :alpha_high)
@@ -722,6 +739,9 @@ impl Reader {
             (":unknown", &unknown),
             (":genres", &genres),
         ];
+        if album && edition_ids.is_some() {
+            args.push((":edition_ids", &edition_ids));
+        }
         if reference_id.is_some() {
             args.push((":reference", &reference_id));
         }
@@ -940,6 +960,9 @@ impl Reader {
     ) -> Result<(), StoreError> {
         for id in ids {
             self.get(tables, "release", id)?;
+            if let Some(group) = tables["release"][&id].field_u32("release_group_id") {
+                self.get(tables, "release_group", group)?;
+            }
             if let Some(artist) = tables["release"][&id].field_u32("album_artist_id") {
                 self.get(tables, "artist", artist)?;
             }

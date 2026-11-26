@@ -231,6 +231,7 @@ async fn personal_catalogue_pages_resolve_requested_references_without_listing_t
     let AlbumPageResponse::Catalogue(page) = albums(
         State(state.clone()),
         query(json!(["release:missing", release, release])),
+        Request::new(axum::body::Body::empty()),
     )
     .await
     .unwrap()
@@ -246,7 +247,15 @@ async fn personal_catalogue_pages_resolve_requested_references_without_listing_t
         .0;
     assert_eq!(page.total, 1);
     assert_eq!(page.items[0]["reference"], artist);
-    assert!(albums(State(state), query(json!([artist]))).await.is_err());
+    assert!(
+        albums(
+            State(state),
+            query(json!([artist])),
+            Request::new(axum::body::Body::empty())
+        )
+        .await
+        .is_err()
+    );
 }
 
 #[test]
@@ -837,11 +846,14 @@ async fn album_pages_expose_owned_local_publication_types_without_fetching_metad
         catalog.releases[0].year = Some(2004);
         catalog.releases[0].date = Some("2004-11-18".to_owned());
     }
-    let AlbumPageResponse::Catalogue(page) =
-        albums(State(state), Ok(Query(CataloguePaging::default())))
-            .await
-            .unwrap()
-            .0
+    let AlbumPageResponse::Catalogue(page) = albums(
+        State(state),
+        Ok(Query(CataloguePaging::default())),
+        Request::new(axum::body::Body::empty()),
+    )
+    .await
+    .unwrap()
+    .0
     else {
         panic!("expected an album catalogue page");
     };
