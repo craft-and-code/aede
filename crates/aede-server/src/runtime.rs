@@ -954,6 +954,8 @@ fn serve_with_owner_transport(
             job: Arc::new(on_job),
         });
         let state = ApiState {
+            #[cfg(feature = "fetch")]
+            physical_providers: Default::default(),
             data_dir: data_dir.to_path_buf(),
             catalog: Arc::new(RwLock::new(publication.graph)),
             artwork_revision: Arc::new(AtomicU64::new(0)),

@@ -29,6 +29,8 @@ impl Drop for ScanGuard {
 
 #[derive(Clone)]
 pub(super) struct ApiState {
+    #[cfg(feature = "fetch")]
+    pub(super) physical_providers: Arc<std::sync::Mutex<crate::personal::physical::Providers>>,
     pub(super) data_dir: PathBuf,
     pub(super) catalog: Arc<RwLock<Option<Catalog>>>,
     pub(super) artwork_revision: Arc<AtomicU64>,

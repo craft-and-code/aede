@@ -527,6 +527,7 @@ Complete guides to Aède's features and architecture:
 - [Release Identification](docs/design/identification.md) — Matching releases to recordings
 - [Annotations Design](docs/design/annotations.md) — User metadata model
 - [Home Statistics](docs/design/home-statistics.md) — Private rankings, listening-time coverage and compilations
+- [Personal Physical Collection](docs/design/physical-collection.md) — Account-owned copies, wear, loans, photographs, barcode entry and digital playback links
 - [Listen Later](docs/design/listen-later.md) — Private selections and acknowledged multi-session source coverage
 - [Library Paths](docs/design/paths.md) — Directory structure and organization
 - [Discogs Integration](docs/design/discogs.md) — Discogs source handling

@@ -106,3 +106,6 @@ pub mod integrity_store;
 pub mod maintenance;
 /// Shared EAC analysis with catalogue-admitted sources and retained explicit checks.
 pub mod rip_eac;
+
+/// Account-private physical copies and immutable photographs.
+pub mod physical;

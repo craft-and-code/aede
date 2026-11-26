@@ -83,6 +83,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "label_album_sort",
         "account_preferences",
         "radio_note_v1",
+        "physical_collection_v1",
         "track_waveform",
         "dsd_original_playback",
         "integer_pcm_transport_v1",

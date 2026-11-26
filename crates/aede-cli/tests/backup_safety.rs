@@ -40,6 +40,7 @@ impl Fixture {
     fn bundle(&self, path: &Path) {
         backup::write(
             &Backup {
+                physical_photos: aede_core::backup::Part::Empty,
                 integrity: Default::default(),
                 made_at: 42,
                 made_by: "audit".into(),

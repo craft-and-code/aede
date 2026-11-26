@@ -355,3 +355,46 @@ La capacité `manual_collection_radios_v1` admet un tableau optionnel `radios` d
 Les pages de membres ajoutent le champ `release` aux pistes pour leurs pochettes et un instantané `radio` aux stations. `kind=radio` filtre avant pagination. La recherche privée reste une projection musicale : une lecture mixte doit également lire les pages de radios avec la même révision. Les copies, les M3U et la lecture CLI d’une collection mixte sont refusés explicitement. La restauration des règles retire les ajouts manuels, radios comprises. Les anciens documents sans radio restent identiques ; un ancien moteur refuse le champ inconnu. Voir le [contrat complet](../../server/personal.md#radio-snapshots-in-manual-collections).
 
 Pour un compte ordinaire sur SQLite, une page de membres lit uniquement les pistes demandées et leurs éditions. La vue des albums d’une collection manuelle lit ses références enregistrées. Pour les comptes supervisés, les deux vues utilisent le catalogue autorisé. Une piste indisponible reste visible dans la page des membres et peut être retirée explicitement.
+
+
+<a id="physical-collection"></a>
+
+## Collection physique
+
+Ces routes sont réservées au compte connecté ; aucun sélecteur de propriétaire ni alias administrateur n’est accepté. La capacité `physical_collection_v1` annonce cette interface. Les auditeurs peuvent lire ; les comptes supervisés reçoivent `403 physical_unavailable` tant qu’une politique de visibilité des objets n’est pas définie. Aucune bibliothèque numérique scannée n’est nécessaire pour la saisie manuelle.
+
+### GET /api/me/v1/physical-items
+
+Sans `id`, renvoie `{items,total,offset,statistics}`. Filtres : recherche normalisée `q` (artiste, titre, emplacement, code-barres, étiquettes), `format`, `status` (dont `loaned`), `barcode` exact, `parent` exact. `offset` <= 50 000 ; `limit` de 1 à 100, 40 par défaut. Tri par modification décroissante puis ID stable. Les statistiques concernent toute la collection : copies, racines, prêts, contenus incomplets, objets estimés et valeurs en unités mineures séparées par devise. Seuls les objets racines possédés ou à vendre participent à la valeur : un coffret n’est pas additionné à ses composants. `id` seul renvoie `{item}` ou 404 ; les sélecteurs incompatibles sont refusés.
+
+### POST /api/me/v1/physical-items
+
+Aucun paramètre d’URL. Chaque action exige `id` (64 caractères hexadécimaux minuscules) et `expected` (révision actuelle, zéro à la création). Un conflit renvoie 409 `physical_invalid` ; une règle métier invalide renvoie 400. Réponse : `{item:Record}` ou `{item:null}` après suppression explicite.
+
+- `save` : l’objet complet modifiable (`item`) comprend artiste/titre/format/édition, code-barres, année, label/référence catalogue/pays/matrice, emplacement, notes/étiquettes/statut/contenant, états indépendants, usure, acquisition, contenu attendu, particularités et liens MusicBrainz/Discogs/numérique, estimations et vente. Le titre doit être renseigné. Les montants utilisent `{minor,currency}` ; une valeur inconnue reste null. L’historique des prêts et les photos ne peuvent pas être injectés par cette action.
+- `delete` : refuse les enfants et les prêts encore ouverts ; aucune suppression en cascade.
+- `lend` : `loan` contient emprunteur, contact facultatif, dates ISO de début/retour prévu, `returned:null` et notes. Le moteur attribue un groupe commun au coffret et à ses composants actuels, sans prêts superposés.
+- `return` : `date` ISO ; retourne l’objet et ses composants encore prêtés. Un retour individuel ne clôt le prêt du coffret qu’après tous les retours. Le retour de la racine acquitte explicitement tous les composants restants.
+- `photo` : métadonnées `{id,kind,caption,extension}` et original `hex`. JPEG (`jpg`) ou PNG entièrement décodé, 6 Mio maximum, vingt photos par exemplaire. Le moteur copie des originaux immuables dans son stockage privé ; aucun chemin fourni par le client ni provenance de fournisseur falsifiée. Cette seule route accepte l’enveloppe de 12 Mio + 256 Kio.
+- `primary_photo` : ID `photo` à placer en première image.
+- `remove_photo` : retire la référence exacte ; l’original reste sur disque pour récupération.
+
+Un enregistrement conserve propriétaire/ID immuables, révision, dates de création/modification, objet, prêts et photos. Les contenants appartiennent au même compte, sans cycle et sur seize niveaux maximum. Toute modification de composition liée à un prêt ouvert est refusée. Limites : 10 000 copies par compte et 50 000 au total. Les images, états et fichiers musicaux numériques ont des cycles de vie indépendants.
+
+### GET /api/me/v1/physical-photo
+
+Paramètres obligatoires `item` et `id` de photo ; `size` entre 1 et 1600, 400 par défaut. La référence doit appartenir à l’exemplaire du compte connecté. Renvoie une miniature `{hex,extension}`, sans chemin local ni URL publique. Une photo étrangère ou absente renvoie 404. Aucun corps HTTP.
+
+### POST /api/me/v1/physical-identify
+
+Corps `{barcode}`, aucun paramètre d’URL. Contrôle de clé EAN-8/UPC-A/EAN-13/GTIN-14 ; les zéros initiaux restent du texte. Renvoie au maximum 25 éditions MusicBrainz correspondantes dans `{barcode,candidates}`, avec identité, titre/artiste/date/pays/label/référence/formats et URL de provenance. Le choix est explicite : aucun remplacement automatique d’une édition ou d’un exemplaire. L’échec réseau laisse la saisie manuelle disponible.
+
+### POST /api/me/v1/physical-cover
+
+Corps `{id,expected}`. Télécharge explicitement la pochette de l’édition MusicBrainz confirmée via Cover Art Archive. Si l’image de cette édition manque (HTTP 404 uniquement), le groupe MusicBrainz peut fournir une illustration explicitement signalée comme générique, avec pressage à vérifier. Une autre erreur fournisseur ne déclenche pas de substitution. Le moteur contrôle les pixels et la révision avant de publier une photo principale privée avec source/crédit. Ne change jamais les visuels scannés d’un album. Rôle de modification obligatoire. Un échec ne change pas la fiche.
+
+### POST /api/me/v1/physical-price
+
+Corps `{id,currency}` ; EUR/USD/GBP/CHF/JPY/CAD/AUD. Un ID d’édition Discogs positif doit être confirmé sur la fiche, ou résolu depuis un unique lien exact d’édition conservé par MusicBrainz. Les liens de master, les liens contradictoires et les ressemblances de titre sont refusés ; cette consultation ne réécrit pas l’édition enregistrée. La réponse conserve `source,fetched_at,expires_at,kind:"lowest_asking_price",lowest_price:{value,currency}|null,num_for_sale,attribution`. Il s’agit du prix d’annonce le plus bas, pas d’une vente constatée ; l’observation temporaire expire en cinq heures au maximum et ne devient jamais automatiquement une estimation personnelle. Les valeurs fournisseur invalides sont refusées. Les routes fournisseurs renvoient 501 sans la fonctionnalité moteur `fetch`, et une erreur bornée quand le service ne répond pas.
+
+Le format personnel 4 lit les versions 1 à 4. La sauvegarde complète 6 lit les versions 1 à 6 et inclut les originaux référencés ; la restauration contrôle les collisions avant toute publication d’une autre partie. Le budget photo global de sauvegarde est de 256 Mio binaires ; son dépassement refuse explicitement l’archive. Les copies, contenus, prêts et visuels originaux restent indépendants des scans musicaux.

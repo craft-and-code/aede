@@ -382,3 +382,42 @@ Library publication validates the complete folder plan, output size and known no
 
 
 Original export plans accept optional `extras: "all"` (default `none`) with capability `export_companions_v1`. Companion selection and portable destination components come from the shared copy planner: non-audio files beside selected tracks and one subdirectory level, without hidden files, symlinks or M3U/M3U8 playlists. Streamed clients may stage a single original, while rewriting a playlist requires the complete selection. Each `extras` row carries an audio `anchor`, opaque folder `id`, precise metadata `revision`, `bytes`, `components` and portable `key`. Revision-bound `/folders/content` reads reuse the current authenticated library roots/exclusions, excluding the private engine data directory. A plan refuses more than 2,048 companions; source changes require a new preview. This revision is not a cryptographic digest.
+
+
+## Physical collection
+
+These account-only routes require `physical_collection_v1` in `/api/v1/status`; there is no `/api/admin/v1` alias and no owner selector. Supervised sessions return `403 physical_unavailable`; auditors may read but cannot mutate or retrieve provider covers. Manual inventory does not need a scanned catalogue. Unknown parameters/body fields are refused. See [domain and persistence](../design/physical-collection.md).
+
+### GET /api/me/v1/physical-items
+
+Without `id`, returns `{items,total,offset,statistics}`. Filters: `q` (artist/title/location/barcode/tags, normalized), `format`, `status` (including `loaned`), exact `barcode`, exact `parent` copy ID; `offset` <= 50,000 and `limit` 1–100 (default 40). Rows are ordered by updated time descending, then stable ID. `statistics` covers the whole owner inventory: copies, roots, loaned, incomplete, valued, and minor-unit `values` by currency. Valuation counts owned/for-sale root objects once; child estimates never inflate a box total. `id` alone returns `{item}` for that owner's exact copy, otherwise 404.
+
+### POST /api/me/v1/physical-items
+
+No query. JSON discriminated by `action`; all operations require the exact 64-lowercase-hex `id` and current `expected` revision (zero for a new copy). Revision conflict returns 409 `physical_invalid`; domain refusal returns 400. Successful writes return `{item:Record}` or `{item:null}` after explicit deletion. Roles and the captured session are rechecked before publication.
+
+- `save`: full editable `item` (artist/title/format/edition/barcode/year/label/catalogue_number/country/matrix/location/notes/tags/status/parent/condition/wear/acquisition/expected/details/musicbrainz/discogs/digital_reference/estimated/asking/sold/sold_at). Missing fields receive domain defaults; title, format and status must be valid. Original photo/loan metadata cannot be injected through this shape. Money uses `{minor,currency}`, never binary decimal amounts. The optional digital link is an exact `release:` reference.
+- `delete`: refuses children and related outstanding loans; never cascades.
+- `lend`: `loan` with borrower, optional contact, started/due ISO dates, returned=null and notes. The engine assigns a group and loans the current descendants atomically. Overlapping loans are refused.
+- `return`: ISO `date`; returns this component/subtree, and closes its parent box loan when every component is returned. Returning the root explicitly acknowledges all remaining components.
+- `photo`: `photo` metadata `{id,kind,caption,extension}` and lowercase `hex` original. Only JPEG (`jpg`) and PNG, fully decoded, <=6 MiB each and twenty per copy. Managed originals are immutable and private; client paths and forged provider provenance are refused. Only this endpoint accepts the larger 12 MiB+256 KiB envelope.
+- `primary_photo`: `photo` ID to move to the first/main picture.
+- `remove_photo`: exact `photo` ID; removes the reference, retaining the recovery original on disk.
+
+Every record includes immutable owner/id, revision, Unix-second created/updated timestamps, editable item, loan history and photo metadata. Parents must exist in the same owner inventory, with no cycles and at most sixteen levels. Composition cannot change while a related loan is outstanding. Saved inventory is capped at 10,000 copies per owner and 50,000 overall.
+
+### GET /api/me/v1/physical-photo
+
+Required `item` and photo `id`; optional thumbnail `size` 1–1600 (default 400). Requires an existing reference in the authenticated owner's record. Returns `{hex,extension}` derived from the managed original; neither a local path nor a public artwork URL is exposed. Missing/foreign references return 404. GET accepts no body.
+
+### POST /api/me/v1/physical-identify
+
+No query. `{barcode}` must pass EAN-8/UPC-A/EAN-13/GTIN-14 check digits. Explicit rate-limited MusicBrainz search returns `{barcode,candidates}` with at most 25 matching release editions, fields `id,title,artist,date,country,label,catalogue_number,formats,source`. Candidates are evidence, not automatic writes; leading zeroes remain strings and equivalent UPC padding may match. Network failure leaves manual entry available.
+
+### POST /api/me/v1/physical-cover
+
+No query. `{id,expected}` retrieves the confirmed copy's MusicBrainz edition cover through Cover Art Archive. A missing edition image (HTTP 404 only) permits the authoritative release-group image as an explicitly labelled album illustration whose pressing must be verified; other provider errors never choose a substitute. After decoding and revision recheck, it adds one immutable main photo with provider URL and credit; it never changes scanned album artwork. Requires mutation role. Missing cover/provider failure does not change the inventory.
+
+### POST /api/me/v1/physical-price
+
+No query. `{id,currency}` supports EUR/USD/GBP/CHF/JPY/CAD/AUD and requires a confirmed positive Discogs release ID on the owned record, or one unambiguous exact release URL relationship from its MusicBrainz edition. A master URL, conflicting links or a title match cannot supply that identity. The explicit lookup does not rewrite the saved pressing. Public marketplace stats return `{source,fetched_at,expires_at,kind:"lowest_asking_price",lowest_price:{value,currency}|null,num_for_sale,attribution}`. The observation is ephemeral, expires within five hours, and never becomes a personal estimate or a completed-sale claim. Malformed provider values are refused. Provider routes return 501 in builds without `fetch` and bounded visible failure when a service is unavailable.

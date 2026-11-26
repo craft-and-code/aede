@@ -39,6 +39,8 @@ mod m3u;
 mod missing;
 #[path = "personal_moods.rs"]
 pub(crate) mod moods;
+#[path = "personal_physical.rs"]
+pub(crate) mod physical;
 #[path = "personal_preferences.rs"]
 mod preferences;
 #[path = "personal_preferred_editions.rs"]
@@ -128,6 +130,7 @@ pub(super) fn account_routes() -> Router<ApiState> {
         .merge(listen_later::routes())
         .merge(external_listening::routes())
         .merge(preferences::routes())
+        .merge(physical::routes())
         .merge(radio_note::routes())
         .merge(preferred_editions::routes())
         .route(

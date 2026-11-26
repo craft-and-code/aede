@@ -101,6 +101,8 @@ pub(crate) fn sample_state() -> ApiState {
     let (events, _) = broadcast::channel(8);
     let shutdown = crate::shutdown::Sender::default();
     ApiState {
+        #[cfg(feature = "fetch")]
+        physical_providers: Default::default(),
         // Optional credential/source reads must never inspect the shared temp
         // folder. Persistence fixtures replace this deliberately absent path.
         data_dir: std::env::temp_dir().join(format!(

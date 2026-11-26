@@ -174,6 +174,7 @@ fn both_commands_describe_one_store_in_one_set_of_words() {
     // differ, because they mean different things on the way out and on the way
     // in.
     let held = Backup {
+        physical_photos: aede_core::backup::Part::Empty,
         integrity: Default::default(),
         made_at: 1,
         made_by: "0.3.0".to_string(),
@@ -191,6 +192,7 @@ fn both_commands_describe_one_store_in_one_set_of_words() {
     assert_eq!(
         names,
         vec![
+            "physical photographs",
             "catalog",
             "conclusions",
             "what you said",
@@ -206,7 +208,11 @@ fn both_commands_describe_one_store_in_one_set_of_words() {
         "the same stores, in the same order"
     );
 
-    match (&out[2].1, &back[2].1) {
+    let held = names
+        .iter()
+        .position(|name| *name == "what you said")
+        .expect("personal store summary");
+    match (&out[held].1, &back[held].1) {
         (Doing::Write(one), Doing::Write(two)) => assert_eq!(one, two, "and described alike"),
         _ => panic!("the store that is held is written either way"),
     }

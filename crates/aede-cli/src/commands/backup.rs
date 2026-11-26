@@ -317,8 +317,16 @@ impl Doing {
 /// is one table read in both directions. Only the words for "there is none"
 /// differ, because they mean different things on the way out and on the way in,
 /// so that one is passed in.
-fn summarise(held: &Backup, nothing: &str) -> [(&'static str, Doing); 7] {
+fn summarise(held: &Backup, nothing: &str) -> [(&'static str, Doing); 8] {
     [
+        (
+            "physical photographs",
+            state(
+                &held.physical_photos,
+                |rows| ui::plural(rows.len(), "photograph"),
+                nothing,
+            ),
+        ),
         ("catalog", state(&held.catalog, catalog_of, nothing)),
         (
             "conclusions",

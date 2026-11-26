@@ -47,6 +47,11 @@ Account routes are additive and use the same error envelope as the catalog. The 
 | `/api/me/v1/history` | GET/POST/DELETE own history and counts |
 | `/api/me/v1/collection` | GET/PUT/PATCH/DELETE own intelligent or manual collection, with stable ID/revision content edits |
 | `/api/me/v1/collections` | GET own paginated collections |
+| `/api/me/v1/physical-items` | GET/POST account-private copies, grading/wear, contents, loans and photo references; optimistic revisions |
+| `/api/me/v1/physical-photo` | GET owner-private managed photo thumbnail |
+| `/api/me/v1/physical-identify` | POST explicit MusicBrainz barcode edition candidates |
+| `/api/me/v1/physical-cover` | POST explicit exact-edition cover retrieval to private inventory storage |
+| `/api/me/v1/physical-price` | POST explicit attributed Discogs lowest asking-price observation |
 | `/api/me/v1/collection/albums` | GET current-owner evaluated collection album references |
 | `/api/me/v1/collection/members` | GET bounded owner-private manual members, including unavailable references |
 | `/api/me/v1/playback` | GET WebSocket; user/admin session, processed f32le and consumption acknowledgements; one track, finite queue or optional interactive seek/edit/checkpoint resume |

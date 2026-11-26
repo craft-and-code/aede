@@ -1,7 +1,7 @@
 //! One file holding everything Aède knows, so that a disk failure costs a scan
 //! and not a year of listening.
 //!
-//! Seven independently versioned stores are nested whole: the mostly derived
+//! Eight independently versioned parts are nested whole: the mostly derived
 //! catalog (which also holds watched roots), costly byte-level conclusions,
 //! irreplaceable user statements, slowly re-fetchable external sources, and
 //! private account credentials, parental policies/usage and original integrity references. Versions 1 and 2 carry no accounts; versions 1 through 3 carry no parental store.
@@ -44,7 +44,7 @@ use crate::user::UserData;
 /// It changes when the *shape of the envelope* changes — a fourth store, a
 /// renamed field — and not when a store inside it moves, because each of those
 /// carries its own version and answers for itself.
-pub const BACKUP_FORMAT_VERSION: u32 = 5;
+pub const BACKUP_FORMAT_VERSION: u32 = 6;
 
 /// One store inside a backup, and what this build can do with it.
 ///
@@ -101,6 +101,8 @@ impl<T> Part<T> {
 /// prove a round trip compares what the documents say rather than the structs.
 #[derive(Debug, Clone)]
 pub struct Backup {
+    /// Exact private physical-photo originals, separate from scanned music artwork.
+    pub physical_photos: Part<Vec<crate::physical::assets::Asset>>,
     /// Validated independently versioned references and resumable integrity evidence.
     pub integrity: Part<Json>,
     /// When it was written, in seconds since the epoch.
@@ -133,7 +135,8 @@ impl Backup {
     /// reporting success for it teaches the reader that the command worked —
     /// which is exactly the belief that costs them the library later.
     pub fn is_empty(&self) -> bool {
-        self.integrity.held().is_none()
+        self.physical_photos.held().is_none()
+            && self.integrity.held().is_none()
             && self.catalog.held().is_none()
             && self.conclusions.held().is_none()
             && self.user.held().is_none()
@@ -143,9 +146,17 @@ impl Backup {
     }
 }
 
-/// The envelope, with the seven documents nested unchanged.
+/// The envelope, with independently restorable documents and photo originals.
 pub fn to_json(backup: &Backup) -> Json {
     let mut root = Json::obj();
+    root.set(
+        "physical_photos",
+        backup
+            .physical_photos
+            .held()
+            .map(|rows| crate::physical::value_json(serde_json::json!(rows)))
+            .unwrap_or(Json::Null),
+    );
     root.set("format_version", BACKUP_FORMAT_VERSION.into());
     root.set(
         "integrity",
@@ -208,7 +219,7 @@ pub fn to_json(backup: &Backup) -> Json {
 /// own reader said, and the other stores remain restorable.
 pub fn from_json(value: &Json) -> Result<Backup, StoreError> {
     let found = value.field_u32("format_version").unwrap_or(0);
-    if !matches!(found, 1..=5) {
+    if !matches!(found, 1..=BACKUP_FORMAT_VERSION) {
         return Err(StoreError::Version {
             found,
             expected: BACKUP_FORMAT_VERSION,
@@ -231,6 +242,13 @@ pub fn from_json(value: &Json) -> Result<Backup, StoreError> {
         Part::read(value, "conclusions", crate::conclusions::from_json)?
     };
     Ok(Backup {
+        physical_photos: Part::read(value, "physical_photos", |value| {
+            let rows: Vec<crate::physical::assets::Asset> =
+                serde_json::from_str(&value.to_string_compact())
+                    .map_err(|_| StoreError::Invalid("invalid physical photo archive"))?;
+            crate::physical::assets::validate_archive(&rows)?;
+            Ok(rows)
+        })?,
         integrity: if found >= 5 {
             Part::read(value, "integrity", |value| {
                 crate::integrity_store::from_json(value).map(|_| value.clone())
@@ -266,6 +284,11 @@ pub fn from_json(value: &Json) -> Result<Backup, StoreError> {
 /// to the CLI. This does not guarantee power-loss durability or protect against
 /// another process concurrently replacing ancestor directories.
 pub fn write(backup: &Backup, path: &Path) -> Result<(), StoreError> {
+    if let Part::Unreadable(_) = &backup.physical_photos {
+        return Err(StoreError::Invalid(
+            "physical photos could not be backed up",
+        ));
+    }
     if let Part::Unreadable(_) = &backup.integrity {
         return Err(StoreError::Invalid(
             "integrity references could not be captured; refusing an incomplete backup",
@@ -379,7 +402,7 @@ fn read_document(input: &mut impl Read, expected: u64) -> Result<String, StoreEr
 #[path = "backup_tests.rs"]
 mod tests;
 
-/// Capture all six stores independently. Unreadable stores remain explicit and their original bytes are untouched.
+/// Capture all stores and referenced originals independently. Unreadable parts remain explicit and their original bytes are untouched.
 pub fn capture(data: &Path) -> Backup {
     let catalog = part(crate::store::load_catalog_only(
         &crate::store::catalog_path(data),
@@ -395,7 +418,13 @@ pub fn capture(data: &Path) -> Backup {
             .unwrap_or(Part::Empty),
         other => other,
     };
+    let user = part(crate::user::load(&crate::user::user_path(data)));
+    let physical_photos = match user.held() {
+        Some(user) => part(crate::physical::assets::capture(data, &user.physical_items)),
+        None => Part::Empty,
+    };
     Backup {
+        physical_photos,
         integrity: part(
             crate::integrity_store::Store::capture(data).and_then(|held| {
                 held.map(|held| crate::integrity_store::to_json(&held))
@@ -406,7 +435,7 @@ pub fn capture(data: &Path) -> Backup {
         made_by: env!("CARGO_PKG_VERSION").into(),
         catalog,
         conclusions,
-        user: part(crate::user::load(&crate::user::user_path(data))),
+        user,
         sources: part(crate::sources::load_all(&crate::sources::sources_path(
             data,
         ))),
@@ -422,6 +451,25 @@ pub fn capture(data: &Path) -> Backup {
 /// Validate every held store destination before any publication. Missing/unreadable backup parts preserve current stores.
 pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let data = data.canonicalize()?;
+    if let Part::Unreadable(_) = &held.physical_photos {
+        return Err("unreadable physical photos in backup".into());
+    }
+    if let Some(assets) = held.physical_photos.held() {
+        crate::physical::assets::preflight(&data, assets)?;
+    }
+    if let Some(user) = held.user.held() {
+        for row in &user.physical_items {
+            for photo in &row.photos {
+                if !held.physical_photos.held().is_some_and(|assets| {
+                    assets
+                        .iter()
+                        .any(|a| a.owner == row.owner && a.item == row.id && a.photo == *photo)
+                }) {
+                    return Err("physical photo missing from backup".into());
+                }
+            }
+        }
+    }
     if let Some(value) = held.integrity.held() {
         crate::integrity_store::from_json(value)?;
     }
@@ -505,6 +553,10 @@ pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::erro
     }
     if let Some(c) = held.conclusions.held() {
         crate::conclusions::save(c, &crate::conclusions::conclusions_path(data))?;
+        count += 1;
+    }
+    if let Some(assets) = held.physical_photos.held() {
+        crate::physical::assets::restore(data, assets)?;
         count += 1;
     }
     if let Some(c) = held.user.held() {

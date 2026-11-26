@@ -411,6 +411,7 @@ fn a_conclusions_only_restore_updates_track_details_without_restarting_the_serve
         let archive = fixture.dir.join("conclusions-backup.json");
         backup::write(
             &Backup {
+                physical_photos: aede_core::backup::Part::Empty,
                 integrity: Default::default(),
                 made_at: 1,
                 made_by: "regression-test".into(),

@@ -25,7 +25,10 @@ fn legacy_identity_is_repeatable_without_writes_then_persisted_across_rename() {
                 .name,
             "Renamed"
         );
-        assert_eq!(to_json(&data).field_u32("format_version"), Some(3));
+        assert_eq!(
+            to_json(&data).field_u32("format_version"),
+            Some(crate::user::USER_FORMAT_VERSION)
+        );
     }
 }
 
@@ -102,7 +105,10 @@ fn format_three_requires_persisted_ids_and_old_writers_cannot_read_it() {
     .unwrap();
     let data = from_json(&legacy).unwrap();
     let saved = to_json(&data);
-    assert_eq!(saved.field_u32("format_version"), Some(3));
+    assert_eq!(
+        saved.field_u32("format_version"),
+        Some(crate::user::USER_FORMAT_VERSION)
+    );
     assert!(
         saved.get("collections").unwrap().as_arr().unwrap()[0]
             .field_str("id")

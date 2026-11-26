@@ -269,6 +269,7 @@ fn sources() -> Sources {
 
 fn whole() -> Backup {
     Backup {
+        physical_photos: crate::backup::Part::Empty,
         integrity: Default::default(),
         made_at: 1_700_000_000,
         made_by: "0.3.0".to_string(),
@@ -384,6 +385,7 @@ fn a_store_that_did_not_exist_is_written_as_null_and_read_as_nothing() {
     // things to be done, and a restore that treated the second as the first
     // would silently drop a layer nobody agreed to lose.
     let thin = Backup {
+        physical_photos: crate::backup::Part::Empty,
         integrity: Default::default(),
         made_at: 1,
         made_by: "0.3.0".to_string(),
@@ -413,6 +415,7 @@ fn a_backup_of_nothing_at_all_says_so() {
     // the command works — which is exactly the belief that costs them the
     // library later.
     let nothing = Backup {
+        physical_photos: crate::backup::Part::Empty,
         integrity: Default::default(),
         made_at: 1,
         made_by: "0.3.0".to_string(),

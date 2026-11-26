@@ -82,7 +82,7 @@ pub use relink::{Relink, RelinkSummary};
 /// The two change for different reasons and at different times, so they are
 /// counted separately. Reading a newer file must fail loudly rather than lose
 /// what it did not understand.
-pub const USER_FORMAT_VERSION: u32 = 3;
+pub const USER_FORMAT_VERSION: u32 = 4;
 
 /// Name of the user file inside the data folder.
 pub const USER_FILE: &str = "user.json";
@@ -555,6 +555,8 @@ pub struct SameArtist {
 /// Everything the user wrote, as it sits on disk.
 #[derive(Debug, Clone, Default)]
 pub struct UserData {
+    /// Physical copies survive rescans independently of their optional digital links.
+    pub physical_items: Vec<crate::physical::Record>,
     /// Pending owner-private listening selections and their source-bound coverage.
     pub listen_later: crate::listen_later::Store,
     /// Optional owner-private application preferences; retained across scans and exports.
@@ -1055,6 +1057,7 @@ pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store:
     }) {
         return Err(crate::store::StoreError::Invalid("invalid excluded videos"));
     }
+    crate::physical::validate(&data.physical_items)?;
     collections::validate(data)?;
     preferences::validate(&data.client_preferences)?;
     history::validate(data)?;
@@ -1241,6 +1244,7 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
     playlists::write_tables(data, &mut root);
     playback::write_table(data, &mut root);
     preferences::write(data, &mut root);
+    crate::physical::write(&data.physical_items, &mut root);
     external::write(data, &mut root);
     crate::listen_later::codec::write(data, &mut root);
     listening_buckets::write(data, &mut root);
@@ -1317,7 +1321,7 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
         .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;
     use crate::store::StoreError;
     let found = value.field_u32("format_version").unwrap_or(0);
-    if !matches!(found, 1 | 2 | USER_FORMAT_VERSION) {
+    if !matches!(found, 1..=USER_FORMAT_VERSION) {
         return Err(StoreError::Version {
             found,
             expected: USER_FORMAT_VERSION,
@@ -1348,6 +1352,7 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
         }
     }
     let mut data = UserData {
+        physical_items: crate::physical::read(value)?,
         client_preferences: preferences::read(value)?,
         playlists: playlists::read_playlists(value)?,
         scrobbles: playlists::read_scrobbles(value)?,
@@ -1676,6 +1681,7 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
             into.listen_later.push(entry);
         }
     }
+    crate::physical::merge(&mut into.physical_items, incoming.physical_items);
     for entry in incoming.client_preferences {
         if !into
             .client_preferences

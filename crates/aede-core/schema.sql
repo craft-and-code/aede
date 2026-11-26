@@ -790,3 +790,35 @@ CREATE TABLE integrity_run (
     cancelled INTEGER NOT NULL,
     counts_json TEXT NOT NULL
 ); -- latest 32 summaries; file/rip references are not pruned with run history
+
+
+-- Account-private inventory vocabulary, persisted in user.json format 4 rather than the scanned SQLite catalogue.
+-- Edition/condition/wear/acquisition/expected/details/money remain complete typed JSON values.
+CREATE TABLE physical_copy (
+    owner TEXT NOT NULL,
+    id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    parent_id TEXT,
+    item_json TEXT NOT NULL,
+    PRIMARY KEY (owner, id),
+    FOREIGN KEY (owner, parent_id) REFERENCES physical_copy(owner, id)
+);
+CREATE TABLE physical_loan (
+    owner TEXT NOT NULL,
+    copy_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    loan_json TEXT NOT NULL,
+    PRIMARY KEY (owner, copy_id, ordinal),
+    FOREIGN KEY (owner, copy_id) REFERENCES physical_copy(owner, id)
+);
+CREATE TABLE physical_photo (
+    owner TEXT NOT NULL,
+    copy_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    metadata_json TEXT NOT NULL,
+    PRIMARY KEY (owner, copy_id, id),
+    FOREIGN KEY (owner, copy_id) REFERENCES physical_copy(owner, id)
+); -- exact private binary originals are included by backup envelope 6

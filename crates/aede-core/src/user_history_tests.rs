@@ -221,6 +221,7 @@ fn scan_reconciliation_and_backup_roundtrip_preserve_both_owners_retained_journa
     assert_eq!(reread.plays, data.plays);
     assert_eq!(reread.scrobbles, data.scrobbles);
     let backup = crate::backup::Backup {
+        physical_photos: crate::backup::Part::Empty,
         integrity: Default::default(),
         made_at: 100,
         made_by: "test".into(),

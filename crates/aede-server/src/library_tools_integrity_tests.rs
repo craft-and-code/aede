@@ -2,6 +2,51 @@ use super::*;
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
 #[test]
+fn full_backup_export_refuses_a_missing_private_photo_instead_of_silently_dropping_it() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let owner = fixture.accounts().find("operator").unwrap().id.clone();
+        let mut personal = user::UserData::default();
+        let id = "1".repeat(64);
+        let mut row = aede_core::physical::put(
+            &mut personal,
+            &owner,
+            &id,
+            0,
+            aede_core::physical::Item {
+                title: "Photographed copy".into(),
+                format: "cd".into(),
+                status: "owned".into(),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        row.photos.push(aede_core::physical::Photo {
+            id: "2".repeat(64),
+            kind: "cover".into(),
+            caption: "Private photo".into(),
+            extension: "png".into(),
+            source: None,
+            credit: String::new(),
+        });
+        aede_core::physical::replace(&mut personal, row).unwrap();
+        user::save(&personal, &user::user_path(&fixture.0.data_dir)).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "operator");
+        let (status, body, _) = http(
+            address,
+            "GET",
+            "/api/admin/v1/library-tools/documents?kind=backup",
+            Some(&token),
+            "",
+        );
+        assert_eq!(status, 500, "an incomplete backup must be refused");
+        assert!(body.get("document").is_none());
+        server.abort();
+    });
+}
+#[test]
 fn global_checks_require_admin_retain_candidates_and_expose_exact_file_duplicates() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
