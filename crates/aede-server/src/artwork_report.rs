@@ -75,9 +75,13 @@ pub(super) async fn read(
             if matches!(input.kind, Family::All) || selected_missing {
                 if matched >= offset && items.len() < limit {
                     let reference = EntityRef::new(EntityKind::Artist, artist.key.clone());
+                    let mbid =
+                        aede_core::label_logo::Identity::artist(catalog, &sources, artist.id)
+                            .and_then(|identity| identity.mbid);
                     items.push(json!({
                         "reference": reference.to_token(),
                         "name": artist.name,
+                        "musicbrainz_id": mbid,
                         "missing": missing,
                         "logo_searchable": cfg!(feature = "fetch") && missing.contains(&"logo")
                             && aede_core::label_logo::Identity::artist(catalog, &sources, artist.id)

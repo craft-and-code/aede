@@ -1586,3 +1586,30 @@ fn exact_credit_tasks_retain_scope_and_publish_only_monotone_finished_lookups() 
         );
     });
 }
+
+#[test]
+fn artwork_family_retries_accept_the_public_full_flag_and_preserve_scope() {
+    runtime().block_on(async {
+        for family in ["portrait", "banner", "background"] {
+            let selected = family.to_string();
+            let state = state(move |job, _| {
+                let JobRequest::Fetch(fetch) = job else { panic!("expected artwork fetch") };
+                assert_eq!(fetch.targets, ["Example Ensemble"]);
+                assert!(fetch.full);
+                assert_eq!(fetch.portraits, selected == "portrait");
+                assert_eq!(fetch.fanart, selected != "portrait");
+                assert_eq!(fetch.banners, selected == "banner");
+                Ok(JobOutput::default())
+            });
+            let payload = if family == "portrait" {
+                serde_json::json!({"targets":["Example Ensemble"],"portraits":true,"full":true,"yes":true})
+            } else {
+                serde_json::json!({"targets":["Example Ensemble"],"fanart":true,"full":true,"banners":family=="banner","no_logo":true,"no_label_logo":true,"no_portrait":true,"no_banner":family!="banner","no_background":family!="background","no_album_cover":true,"no_cdart":true,"yes":true})
+            };
+            let response = fetch_route(State(state.clone()), request("POST", "/api/admin/v1/fetch", payload.to_string())).await.unwrap_or_else(|failure| panic!("family {family} rejected: {}", failure.code));
+            let id = accepted_id(response).await;
+            wait_for_jobs(&state).await;
+            assert_eq!(state.jobs.get(id).unwrap().status, Status::Completed);
+        }
+    });
+}

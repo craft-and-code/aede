@@ -71,6 +71,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "grouped_album_browse_v1",
         "preferred_edition_covers_v1",
         "artist_artwork_import_v1",
+        #[cfg(feature = "fetch")]
+        "artwork_review_v1",
         "dynamic_browse_personal",
         "dynamic_browse_tags",
         "dynamic_browse_label",
@@ -112,6 +114,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "label_logo_discogs_page_v1",
         #[cfg(feature = "fetch")]
         "label_logo_discogs_image_v1",
+        #[cfg(feature = "fetch")]
+        "label_logo_discogs_token_v1",
         "missing_artist_artwork_v1",
         "missing_artist_artwork_v2",
         "album_track_pages",

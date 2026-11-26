@@ -20,7 +20,7 @@ pub const MAX_AGE_SECONDS: u64 = 5 * 60 * 60;
 #[path = "discogs_artwork.rs"]
 mod artwork;
 #[cfg(feature = "fetch")]
-pub use artwork::download_label_image;
+pub use artwork::{LabelImageError, download_label_image, validate_token};
 
 /// Whether a stored answer is young enough to display under the API terms.
 pub fn fresh(fetched_at: u64, now: u64) -> bool {

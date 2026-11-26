@@ -98,27 +98,7 @@ pub(super) async fn update(
         let _lock = StoreLock::try_acquire(&state.data_dir)
             .map_err(|_| error(StatusCode::CONFLICT, "store_busy", "Aede data is busy"))?;
         auth::confirm_access(&state, &access)?;
-        let folder = target(&state, &reference)?;
-        if beside(folder.clone(), kind).is_some() {
-            return Err(error(
-                StatusCode::CONFLICT,
-                "artwork_exists",
-                "an image already exists for this artist and kind",
-            ));
-        }
-        auth::confirm_access(&state, &access)?;
-        let saved = coverart::write_image(&folder, kind, (0, 1), &upload.bytes)
-            .map_err(|_| invalid_query("invalid image or unwritable artist folder"))?;
-        match saved {
-            coverart::Written::New(path) => Ok(Json(
-                json!({"saved":true,"filename":path.file_name().and_then(|name|name.to_str())}),
-            )),
-            coverart::Written::Already(_) => Err(error(
-                StatusCode::CONFLICT,
-                "artwork_exists",
-                "an image already exists",
-            )),
-        }
+        publish(&state, &reference, kind, &upload.bytes, None).map(Json)
     })
     .await
     .map_err(|_| storage_error())?
@@ -130,4 +110,41 @@ fn storage_error() -> ApiError {
         "artwork_storage",
         "artist artwork storage is unavailable",
     )
+}
+
+/// Called only after current administrator admission and the shared store writer lock.
+pub(crate) fn publish(
+    state: &ApiState,
+    reference: &EntityRef,
+    kind: Kind,
+    bytes: &[u8],
+    origin: Option<&aede_core::label_logo::Origin>,
+) -> Result<Value, ApiError> {
+    let folder = target(state, reference)?;
+    if beside(folder.clone(), kind).is_some() {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "artwork_exists",
+            "an image already exists for this artist and kind",
+        ));
+    }
+    let saved = coverart::write_image(&folder, kind, (0, 1), bytes)
+        .map_err(|_| invalid_query("invalid image or unwritable artist folder"))?;
+    let coverart::Written::New(path) = saved else {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "artwork_exists",
+            "an image already exists",
+        ));
+    };
+    if let Some(origin) = origin {
+        let provenance = serde_json::to_vec(origin).map_err(|_| storage_error())?;
+        let result =
+            aede_core::store::write_new_atomic(&path.with_extension("source.json"), &provenance);
+        if !matches!(result, Ok(true)) {
+            std::fs::remove_file(&path).map_err(|_| storage_error())?;
+            return Err(storage_error());
+        }
+    }
+    Ok(json!({"saved":true,"filename":path.file_name().and_then(|name|name.to_str())}))
 }

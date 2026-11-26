@@ -458,32 +458,41 @@ pub(super) fn has_source_answer(
         .is_some_and(|record| record.source_id.as_deref() == Some(source_id))
 }
 
-/// MusicBrainz artist identities that can have local artwork beside an album.
+/// Exact reviewed or tagged artist identities eligible for local artwork.
+/// A tagged identifier does not require a previous network metadata answer.
 pub(super) fn artist_image_candidates<'a>(
     catalog: &'a Catalog,
-    held: &'a sources::Sources,
+    held: &sources::Sources,
     wanted: &[String],
     scope: &Scope,
-) -> Vec<(&'a SourceRecord, &'a Artist, &'a ArtistFacts, &'a str)> {
-    held.records
+) -> Vec<(EntityRef, &'a Artist, ArtistFacts, String)> {
+    catalog
+        .artists
         .iter()
-        .filter_map(|record| {
-            if record.source != sources::MUSICBRAINZ
-                || !held.is_trusted(catalog, record)
-                || !reaches(wanted, &[record.key.as_str()])
-                || !scope.has_artist(&record.key)
+        .filter_map(|artist| {
+            if !reaches(wanted, &[artist.key.as_str()])
+                || !scope.has_artist(&artist.key)
+                || !has_album(catalog, artist.id)
             {
                 return None;
             }
-            let Facts::Artist(facts) = &record.facts else {
-                return None;
-            };
-            let mbid = record.source_id.as_deref()?;
-            let artist = catalog
-                .artists
-                .iter()
-                .find(|artist| artist.key == record.key)?;
-            has_album(catalog, artist.id).then_some((record, artist, facts, mbid))
+            let entity = EntityRef::of(catalog, EntityKind::Artist, artist.id)?;
+            let record = held.get(&entity, sources::MUSICBRAINZ).filter(|record| {
+                held.is_trusted(catalog, record) && matches!(record.facts, Facts::Artist(_))
+            });
+            let mbid = record
+                .and_then(|record| record.source_id.clone())
+                .or_else(|| {
+                    aede_core::label_logo::Identity::artist(catalog, held, artist.id)
+                        .and_then(|identity| identity.mbid)
+                })?;
+            let facts = record
+                .and_then(|record| match &record.facts {
+                    Facts::Artist(facts) => Some(facts.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            Some((entity, artist, facts, mbid))
         })
         .collect()
 }

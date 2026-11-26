@@ -58,3 +58,16 @@ fn wikidata_logo_does_not_pick_a_generic_image() {
         Some("Photo.jpg")
     );
 }
+
+#[test]
+fn selected_discogs_logos_keep_the_exact_page_and_validated_bytes() {
+    let logo = Logo::discogs(42, PNG).unwrap();
+    assert_eq!(
+        logo.origin,
+        Origin::Discogs {
+            source: "https://www.discogs.com/label/42".into()
+        }
+    );
+    assert_eq!(logo.bytes(), PNG);
+    assert!(Logo::discogs(42, b"invalid image").is_err());
+}

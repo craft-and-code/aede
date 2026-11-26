@@ -10,6 +10,30 @@ use aede_core::model::builder::{ScannedFile, build};
 use aede_core::tags::RawTags;
 
 #[test]
+fn artwork_search_accepts_an_exact_tagged_artist_without_a_cached_musicbrainz_answer() {
+    let catalog = Catalog {
+        artists: vec![aede_core::model::Artist {
+            id: 0,
+            key: "example band".into(),
+            name: "Example Band".into(),
+            mbid: Some("11111111-1111-4111-8111-111111111111".into()),
+            ..Default::default()
+        }],
+        releases: vec![aede_core::model::Release {
+            id: 0,
+            album_artist_id: Some(0),
+            folder: "/library/Example Band/Album".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let held = sources::Sources::default();
+    let rows =
+        artist_image_candidates(&catalog, &held, &["example band".into()], &Scope::default());
+    assert_eq!(rows.len(), 1);
+}
+
+#[test]
 fn malformed_artist_and_label_refreshes_preserve_relationships_and_retry() {
     let dir = sandbox("artist_label_relations_admission");
     let audio = include_bytes!("../../../aede-core/tests/fixtures/track.flac");

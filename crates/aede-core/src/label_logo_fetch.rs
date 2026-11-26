@@ -34,6 +34,47 @@ impl Identity {
         Ok(discogs.map_or(SearchResult::Missing, SearchResult::DiscogsPage))
     }
 
+    /// Download one exact-identity artist candidate without saving files or source records.
+    pub fn fetch_artwork(
+        &self,
+        family: &str,
+        fanart_key: Option<&str>,
+    ) -> Result<SearchResult, String> {
+        if family == "logo" {
+            return self.fetch_logo(fanart_key);
+        }
+        if self.kind != EntityKind::Artist
+            || !matches!(family, "portrait" | "banner" | "background")
+        {
+            return Err("unsupported artist artwork family".into());
+        }
+        let Some(mbid) = self.mbid.as_deref() else {
+            return Ok(SearchResult::Missing);
+        };
+        let mut client = client();
+        if family == "portrait"
+            && let Some(filename) = crate::contributor_portrait::discover_filename(
+                &mut client,
+                mbid,
+                self.wikidata.as_deref(),
+            )?
+        {
+            let image = Download::fetch(&filename)?;
+            return Logo::validated(
+                Origin::Commons {
+                    attribution: image.attribution,
+                },
+                &image.bytes,
+            )
+            .map(SearchResult::Logo);
+        }
+        let Some(key) = fanart_key else {
+            return Ok(SearchResult::Missing);
+        };
+        fanart_image(&mut client, "artist", mbid, key, family)
+            .map(|image| image.map_or(SearchResult::Missing, SearchResult::Logo))
+    }
+
     fn label_from_editions(&self, client: &mut http::Client) -> Result<Option<String>, String> {
         let mut identity = None;
         for (index, edition) in self.editions.iter().flatten().enumerate() {
@@ -87,6 +128,16 @@ fn fanart_logo(
     mbid: &str,
     key: &str,
 ) -> Result<Option<Logo>, String> {
+    fanart_image(client, kind, mbid, key, "logo")
+}
+
+fn fanart_image(
+    client: &mut http::Client,
+    kind: &str,
+    mbid: &str,
+    key: &str,
+    family: &str,
+) -> Result<Option<Logo>, String> {
     let url = if kind == "label" {
         fanarttv::label_lookup_url(mbid, key)
     } else {
@@ -102,7 +153,12 @@ fn fanart_logo(
         fanarttv::checked_label_logo_url(&response, mbid)?
     } else {
         fanarttv::artist_response(&response, mbid)?;
-        fanarttv::logo_url(&response)
+        match family {
+            "portrait" => fanarttv::portrait_url(&response),
+            "banner" => fanarttv::banner_url(&response),
+            "background" => fanarttv::background_url(&response),
+            _ => fanarttv::logo_url(&response),
+        }
     };
     let Some(url) = url else {
         return Ok(None);

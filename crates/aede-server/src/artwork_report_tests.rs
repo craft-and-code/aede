@@ -66,7 +66,7 @@ async fn reports_the_same_local_artist_artwork_in_legacy_and_sqlite_catalogues()
     );
     assert_eq!(
         legacy["items"],
-        json!([{"name":"AC/DC", "reference":"artist:ac/dc", "missing":["background","banner","portrait"], "logo_searchable":false}])
+        json!([{"name":"AC/DC", "reference":"artist:ac/dc", "missing":["background","banner","portrait"], "logo_searchable":false, "musicbrainz_id":null}])
     );
     assert_eq!(page(Family::Portrait, 1).await["items"], json!([]));
     for kind in [Family::Background, Family::Banner] {
@@ -74,7 +74,7 @@ async fn reports_the_same_local_artist_artwork_in_legacy_and_sqlite_catalogues()
     }
     assert_eq!(
         page(Family::Logo, 0).await["items"],
-        json!([{"name":"Other Artist", "reference":"artist:other artist", "missing":["logo"], "logo_searchable":false}])
+        json!([{"name":"Other Artist", "reference":"artist:other artist", "missing":["logo"], "logo_searchable":false, "musicbrainz_id":null}])
     );
 
     let all = page(Family::All, 0).await;

@@ -524,10 +524,10 @@ fn targets(
     let releases_by_artist = super::releases_by_album_artist(catalog);
 
     let mut targets = Vec::new();
-    for (record, artist_row, artist, mbid) in
+    for (entity, artist_row, artist, mbid) in
         super::fetch::artist_image_candidates(catalog, held, wanted, scope)
     {
-        let entity = record.entity();
+        let mbid = mbid.as_str();
         let linked = artist.wikidata.as_deref().and_then(wikipedia::entity_id);
 
         if !again && has_portrait(held, &entity, mbid, linked.as_deref()) {

@@ -11,7 +11,7 @@ pub(super) fn routes() -> Router<ApiState> {
 }
 
 #[path = "artist_artwork_import.rs"]
-mod import;
+pub(super) mod import;
 
 #[path = "artwork_report.rs"]
 mod report;

@@ -106,6 +106,7 @@ fn command_test_state() -> ApiState {
     ApiState {
         #[cfg(feature = "fetch")]
         physical_providers: Default::default(),
+        artwork_candidates: Default::default(),
         data_dir: std::env::temp_dir(),
         catalog: Arc::new(tokio::sync::RwLock::new(None)),
         artwork_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),

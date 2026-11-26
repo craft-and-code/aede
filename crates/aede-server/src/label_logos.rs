@@ -130,9 +130,16 @@ struct Update {
     reference: String,
     bytes: Option<Vec<u8>>,
     #[serde(default)]
+    preview: bool,
+    kind: Option<String>,
+    candidate: Option<String>,
+    accept: Option<bool>,
+    #[serde(default)]
     discogs_fallback: bool,
     #[serde(default)]
     discogs_image: bool,
+    #[cfg(feature = "fetch")]
+    discogs_token: Option<String>,
     #[cfg(feature = "fetch")]
     service_keys: Option<FetchServiceKeys>,
 }
@@ -140,6 +147,12 @@ struct Update {
 #[derive(Serialize)]
 #[serde(untagged)]
 enum UpdateResult {
+    #[cfg(any(feature = "fetch", test))]
+    Candidate {
+        candidate: String,
+        preview: DiscogsPreview,
+        origin: Origin,
+    },
     Saved(Origin),
     Discogs {
         discogs_url: String,
@@ -157,29 +170,17 @@ struct DiscogsPreview {
     ttl_seconds: u32,
 }
 
-fn discogs_result(id: u64, include_preview: bool) -> UpdateResult {
+fn discogs_result(id: u64, include_preview: bool, requested_token: Option<String>) -> UpdateResult {
     #[cfg(feature = "fetch")]
     let (preview, discogs_status) = if include_preview {
-        match std::env::var("AEDE_DISCOGS_TOKEN")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-        {
-            Some(token) => match aede_core::discogs::download_label_image(id, token.trim()) {
-                Ok(Some(image)) => (
-                    Some(DiscogsPreview {
-                        mime: if image.format == "png" {
-                            "image/png"
-                        } else {
-                            "image/jpeg"
-                        },
-                        bytes: image.bytes,
-                        ttl_seconds: 3600,
-                    }),
-                    None,
-                ),
-                Ok(None) => (None, Some("missing")),
-                Err(_) => (None, Some("unavailable")),
-            },
+        match requested_token.or_else(|| {
+            std::env::var("AEDE_DISCOGS_TOKEN")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        }) {
+            Some(token) => {
+                discogs_preview_result(aede_core::discogs::download_label_image(id, token.trim()))
+            }
             None => (None, Some("token_required")),
         }
     } else {
@@ -187,13 +188,38 @@ fn discogs_result(id: u64, include_preview: bool) -> UpdateResult {
     };
     #[cfg(not(feature = "fetch"))]
     let (preview, discogs_status) = {
-        let _ = include_preview;
+        let _ = (include_preview, requested_token);
         (None, None)
     };
     UpdateResult::Discogs {
         discogs_url: aede_core::discogs::label_url(id),
         preview,
         discogs_status,
+    }
+}
+
+#[cfg(feature = "fetch")]
+fn discogs_preview_result(
+    result: Result<Option<aede_core::coverart::RenderedImage>, aede_core::discogs::LabelImageError>,
+) -> (Option<DiscogsPreview>, Option<&'static str>) {
+    match result {
+        Ok(Some(image)) => (
+            Some(DiscogsPreview {
+                mime: if image.format == "png" {
+                    "image/png"
+                } else {
+                    "image/jpeg"
+                },
+                bytes: image.bytes,
+                ttl_seconds: 3600,
+            }),
+            None,
+        ),
+        Ok(None) => (None, Some("missing")),
+        Err(aede_core::discogs::LabelImageError::Authentication) => {
+            (None, Some("authentication_required"))
+        }
+        Err(aede_core::discogs::LabelImageError::Unavailable) => (None, Some("unavailable")),
     }
 }
 
@@ -272,6 +298,29 @@ async fn update(
         .filter(|reference| matches!(reference.kind, EntityKind::Label | EntityKind::Artist))
         .ok_or_else(|| invalid_query("provide a label or artist reference"))?;
 
+    if update.preview || update.candidate.is_some() {
+        let actor = access
+            .session
+            .as_ref()
+            .map(|session| session.owner.clone())
+            .unwrap_or_else(|| "installation".into());
+        let value = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            review::run(&state, &access, &actor, &reference, update)
+        })
+        .await
+        .map_err(|_| storage_error())??;
+        return Ok(Json(value));
+    }
+    if update.kind.is_some() || update.accept.is_some() {
+        return Err(invalid_image());
+    }
+
+    #[cfg(feature = "fetch")]
+    let requested_token = checked_discogs_token(&update, &reference)?;
+    #[cfg(not(feature = "fetch"))]
+    let requested_token = None;
+
     let before = reference.clone();
     let Json((identity, existing)) =
         inspection::inspect(state.clone(), move |state| target(state, &before)).await?;
@@ -290,7 +339,7 @@ async fn update(
         let logo = match search {
             SearchResult::Logo(logo) => logo,
             SearchResult::DiscogsPage(id) if discogs_fallback => {
-                let result = discogs_result(id, discogs_image);
+                let result = discogs_result(id, discogs_image, requested_token);
                 auth::confirm_access(&state, &access)?;
                 let (latest, existing) = target(&state, &reference)?;
                 if identity != latest {
@@ -355,6 +404,28 @@ async fn update(
 }
 
 #[cfg(feature = "fetch")]
+fn checked_discogs_token(
+    update: &Update,
+    reference: &EntityRef,
+) -> Result<Option<String>, ApiError> {
+    let Some(token) = &update.discogs_token else {
+        return Ok(None);
+    };
+    if reference.kind != EntityKind::Label
+        || !update.discogs_fallback
+        || !update.discogs_image
+        || update.bytes.is_some()
+    {
+        return Err(invalid_query(
+            "a Discogs token requires an explicit label image fallback",
+        ));
+    }
+    aede_core::discogs::validate_token(token)
+        .map_err(|_| invalid_query("invalid Discogs access token"))?;
+    Ok(Some(token.clone()))
+}
+
+#[cfg(feature = "fetch")]
 fn find(identity: &Identity, update: Update) -> Result<SearchResult, ApiError> {
     use aede_core::fanarttv;
     if update
@@ -404,3 +475,10 @@ fn storage_error() -> ApiError {
         "the label logo could not be saved",
     )
 }
+
+#[cfg(all(test, feature = "fetch"))]
+#[path = "label_logos_request_tests.rs"]
+mod tests;
+
+#[path = "artwork_review.rs"]
+pub(crate) mod review;

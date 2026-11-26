@@ -103,6 +103,7 @@ pub(crate) fn sample_state() -> ApiState {
     ApiState {
         #[cfg(feature = "fetch")]
         physical_providers: Default::default(),
+        artwork_candidates: Default::default(),
         // Optional credential/source reads must never inspect the shared temp
         // folder. Persistence fixtures replace this deliberately absent path.
         data_dir: std::env::temp_dir().join(format!(

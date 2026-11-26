@@ -614,10 +614,10 @@ fn targets(
     let releases_by_artist = super::releases_by_album_artist(catalog);
 
     let mut targets = Vec::new();
-    for (record, artist_row, _, mbid) in
+    for (entity, artist_row, _, mbid) in
         super::fetch::artist_image_candidates(catalog, held, wanted, scope)
     {
-        let entity = record.entity();
+        let mbid = mbid.as_str();
 
         // Computed before the skip decision, not after: whether a banner is
         // still wanted is a question about this very folder, the same

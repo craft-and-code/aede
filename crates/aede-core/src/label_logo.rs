@@ -29,6 +29,11 @@ pub enum Origin {
         /// Provider image address.
         source: String,
     },
+    /// An administrator-confirmed image from an exact Discogs label page.
+    Discogs {
+        /// Linked provider attribution retained with the selected image.
+        source: String,
+    },
     /// Licensed Wikimedia Commons artwork declared by the exact provider identity.
     Commons {
         /// Author, original page and reuse terms.
@@ -247,6 +252,21 @@ pub struct Logo {
 }
 
 impl Logo {
+    /// Validated original bytes; reading them never publishes an asset.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// An exact Discogs label preview selected for administrator review.
+    pub fn discogs(id: u64, bytes: &[u8]) -> Result<Self, String> {
+        Self::validated(
+            Origin::Discogs {
+                source: crate::discogs::label_url(id),
+            },
+            bytes,
+        )
+    }
+
     /// Validate a locally selected JPEG or PNG before any catalogue write.
     pub fn manual(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > MAX_IMPORT_BYTES {
