@@ -109,12 +109,15 @@ pub(super) fn confirm(state: &ApiState) -> Result<(), ApiError> {
 pub(super) fn view_owned(state: &ApiState, catalog: Catalog) -> Result<Catalog, ApiError> {
     confirm(state)?;
     match &state.parental_scope {
-        Some(scope) if scope.policy.filters_catalogue() => aede_core::parental::filtered_catalog(
-            &catalog,
-            &scope.policy.blocked_artists,
-            &scope.policy.blocked_albums,
-        )
-        .map_err(|_| unavailable()),
+        Some(scope) if scope.policy.filters_catalogue() => {
+            aede_core::parental::filtered_catalog_with_tracks(
+                &catalog,
+                &scope.policy.blocked_artists,
+                &scope.policy.blocked_albums,
+                &scope.policy.blocked_tracks,
+            )
+            .map_err(|_| unavailable())
+        }
         _ => Ok(catalog),
     }
 }

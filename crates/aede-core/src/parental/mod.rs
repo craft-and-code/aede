@@ -13,7 +13,7 @@ mod visibility;
 pub use leases::LeaseGrant;
 pub use policy::{DayPolicy, Media, Policy, PolicySnapshot, Status, Window};
 pub use storage::{ParentalStore, path};
-pub use visibility::{allows_reference, filtered_catalog};
+pub use visibility::{allows_reference, filtered_catalog, filtered_catalog_with_tracks};
 
 pub use document::{from_json, to_json};
 

@@ -227,3 +227,18 @@ fn hidden_edition_removes_its_placements_without_hiding_the_same_recording_in_an
     assert!(allows_reference(&visible, "track:/library/Mix/01.flac"));
     assert!(allows_reference(&visible, "track:/library/Gold/01.flac"));
 }
+
+#[test]
+fn blocked_track_removes_only_its_placement_and_preserves_visible_reference_keys() {
+    let source = catalogue();
+    let hidden = "track:/library/Blue/02.flac";
+    let visible = filtered_catalog_with_tracks(&source, &[], &[], &[hidden.into()]).unwrap();
+    assert_eq!(source.tracks.len(), 4);
+    assert_eq!(visible.tracks.len(), 3);
+    assert!(!allows_reference(&visible, hidden));
+    assert!(allows_reference(&visible, "track:/library/Mix/01.flac"));
+    assert!(allows_reference(&visible, "track:/library/Blue/01.flac"));
+    assert!(
+        filtered_catalog_with_tracks(&source, &[], &[], &["artist:blue group".into()]).is_err()
+    );
+}

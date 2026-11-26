@@ -46,6 +46,9 @@ pub struct Policy {
     /// Canonical release references. Other editions may remain visible.
     #[serde(default)]
     pub blocked_albums: Vec<String>,
+    /// Exact track placements hidden from the account, without hiding other editions.
+    #[serde(default)]
+    pub blocked_tracks: Vec<String>,
     /// Phémios navigation sections hidden for this account.
     #[serde(default)]
     pub hidden_menus: Vec<String>,
@@ -68,6 +71,7 @@ impl Default for Policy {
             timezone: "UTC".into(),
             blocked_artists: Vec::new(),
             blocked_albums: Vec::new(),
+            blocked_tracks: Vec::new(),
             hidden_menus: Vec::new(),
             radio_allowed: true,
             podcasts_allowed: true,
@@ -125,7 +129,10 @@ fn validate_blocked(tokens: &[String], kind: EntityKind, error: &str) -> Result<
 impl Policy {
     /// Whether the enabled policy removes any content from the catalogue graph.
     pub fn filters_catalogue(&self) -> bool {
-        self.enabled && (!self.blocked_artists.is_empty() || !self.blocked_albums.is_empty())
+        self.enabled
+            && (!self.blocked_artists.is_empty()
+                || !self.blocked_albums.is_empty()
+                || !self.blocked_tracks.is_empty())
     }
 
     /// Validate every setting without accepting an unknown zone or excess budget.
@@ -135,6 +142,7 @@ impl Policy {
         }
         if self.blocked_artists.len() > 256
             || self.blocked_albums.len() > 256
+            || self.blocked_tracks.len() > 1024
             || self.hidden_menus.len() > HIDEABLE_MENUS.len()
             || self.blocked_podcasts.len() > 128
             || self.week_limit_seconds.is_some_and(|limit| limit > 604_800)
@@ -150,6 +158,11 @@ impl Policy {
             &self.blocked_albums,
             EntityKind::Release,
             "invalid blocked album reference",
+        )?;
+        validate_blocked(
+            &self.blocked_tracks,
+            EntityKind::Track,
+            "invalid blocked track reference",
         )?;
         if self
             .hidden_menus
@@ -195,6 +208,8 @@ impl Policy {
         self.blocked_artists.dedup();
         self.blocked_albums.sort();
         self.blocked_albums.dedup();
+        self.blocked_tracks.sort();
+        self.blocked_tracks.dedup();
         self.hidden_menus.sort();
         self.hidden_menus.dedup();
         self.blocked_podcasts.sort();

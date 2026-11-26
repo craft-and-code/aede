@@ -23,6 +23,7 @@ The stable `owner` and revision returned by GET must both be sent back when savi
   "timezone": "Europe/Paris",
   "blocked_artists": ["artist:example artist"],
   "blocked_albums": [],
+  "blocked_tracks": [],
   "hidden_menus": ["streaming"],
   "radio_allowed": true,
   "podcasts_allowed": true,
@@ -45,6 +46,8 @@ Days run Monday through Sunday. Clock windows are half-open local minutes, at mo
 Own status is `{owner,revision,policy,day_used_seconds,week_used_seconds,remaining_seconds,allowed,reason,next_change_at}`. Remaining seconds are null without a budget. `next_change_at` is a Unix-seconds calendar transition, not a playback position. Reasons are `outside_schedule`, `daily_limit`, `weekly_limit`, `radio_blocked`, `podcast_blocked`, `artist_blocked` or `policy_unavailable`; successful status has a null reason. Music status does not test a particular artist: source selection does that separately. Browsing remains possible outside listening hours.
 
 ## Visibility and private data
+
+`blocked_tracks` accepts up to 1,024 exact unfederated `track:` references and defaults to empty. Hiding a placement does not hide another placement of the same recording. Legacy administrative updates that omit the field preserve its saved value; an explicit empty array clears it.
 
 Before any catalogue projection, a supervised request uses a compact, remapped catalogue subgraph excluding the blocked exact editions and their placements, along with blocked artists and their affected releases/tracks/recordings/credits. List counts, direct entity selection, artwork, lyrics, waveforms, advanced search and personal selection therefore use the same visible graph. A stable reference does not bypass the filter. Two cached projections bound retained graphs; catalogue publication, effective blocked references and policy revisions invalidate/reselect them. PCM source transitions reuse this cache rather than rebuilding the graph for each track or crossfade voice.
 

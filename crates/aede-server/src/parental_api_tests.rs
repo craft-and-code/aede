@@ -266,3 +266,35 @@ async fn blocked_edition_is_private_and_survives_a_legacy_editor_save() {
     .unwrap();
     server.abort();
 }
+
+#[tokio::test]
+async fn an_exact_track_restriction_is_private_preserved_by_legacy_edits_and_reversible() {
+    let fixture = Fixture::new();
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let admin = login(address, "operator");
+        let alice = login(address, "alice");
+        let bob = login(address, "bob");
+        let reference = "track:/music/album/01.flac";
+        let track = format!(
+            "/api/v1/track?ref={}",
+            crate::test_support::encoded(reference)
+        );
+        assert_eq!(http(address, "GET", &track, Some(&alice), "").0, 200);
+        let mut rules = policy(vec![]);
+        rules["blocked_tracks"] = json!([reference]);
+        save_policy(address, &admin, "alice", rules);
+        assert_eq!(http(address, "GET", &track, Some(&alice), "").0, 404);
+        assert_eq!(http(address, "GET", &track, Some(&bob), "").0, 200);
+        save_policy(address, &admin, "alice", policy(vec![]));
+        let configured = http(address, "GET", "/api/me/v1/parental", Some(&alice), "").1;
+        assert_eq!(configured["policy"]["blocked_tracks"], json!([reference]));
+        let mut open = policy(vec![]);
+        open["blocked_tracks"] = json!([]);
+        save_policy(address, &admin, "alice", open);
+        assert_eq!(http(address, "GET", &track, Some(&alice), "").0, 200);
+    })
+    .await
+    .unwrap();
+    server.abort();
+}

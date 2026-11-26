@@ -90,6 +90,10 @@ async fn update(
             .policy
             .entry("hidden_menus")
             .or_insert_with(|| serde_json::json!(snapshot.policy.hidden_menus));
+        change
+            .policy
+            .entry("blocked_tracks")
+            .or_insert_with(|| serde_json::json!(snapshot.policy.blocked_tracks));
         let mut policy: Policy = serde_json::from_value(serde_json::Value::Object(change.policy))
             .map_err(|_| refused("invalid parental policy"))?;
         policy.blocked_podcasts = policy

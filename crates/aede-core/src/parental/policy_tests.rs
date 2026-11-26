@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn exact_track_restrictions_are_validated_and_round_trip() {
+    let mut value = serde_json::to_value(Policy::default()).unwrap();
+    value["blocked_tracks"] = serde_json::json!(["track:/library/album/song.flac"]);
+    let policy: Policy = serde_json::from_value(value).unwrap();
+    assert!(policy.validate().is_ok());
+    assert_eq!(
+        serde_json::to_value(policy).unwrap()["blocked_tracks"],
+        serde_json::json!(["track:/library/album/song.flac"])
+    );
+}
+
+#[test]
 fn supervised_policy_refuses_overlapping_windows_and_unknown_timezone() {
     let mut policy = Policy {
         enabled: true,

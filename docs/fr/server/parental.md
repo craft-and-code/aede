@@ -15,7 +15,7 @@ Ces routes demandent une session administrateur nominative courante, en HTTPS ou
 
 L’identifiant stable `owner` et la révision lus par GET doivent être renvoyés ensemble lors de l’enregistrement. Un compte remplacé ou une modification concurrente produit `409 parental_conflict` ; le client doit relire les règles. Un compte inconnu produit 404. Une cible administrateur, des champs inconnus, des références invalides, des limites excessives ou un fuseau inconnu sont refusés. Le champ `account` de connexion et les métadonnées de session courante incluent toujours `parental_enabled` ; le rôle seul ne suffit pas à déterminer la supervision.
 
-`policy` contient exactement `enabled`, `timezone`, `blocked_artists`, `radio_allowed`, `blocked_podcasts`, `days` et `week_limit_seconds`. `timezone` est un fuseau IANA, par exemple `Europe/Paris`. `blocked_artists` contient au plus 256 références canoniques d’artistes sans préfixe de fédération ; `blocked_podcasts`, au plus 128 adresses RSS HTTP/HTTPS canoniques. `days` contient sept éléments, du lundi au dimanche :
+`policy` contient notamment `enabled`, `timezone`, `blocked_artists`, `radio_allowed`, `blocked_podcasts`, `days` et `week_limit_seconds`. `timezone` est un fuseau IANA, par exemple `Europe/Paris`. `blocked_artists` contient au plus 256 références canoniques d’artistes sans préfixe de fédération ; `blocked_podcasts`, au plus 128 adresses RSS HTTP/HTTPS canoniques. `days` contient sept éléments, du lundi au dimanche :
 
 ```json
 {"windows":[{"start_minute":480,"end_minute":1200}],"limit_seconds":3600}
@@ -26,6 +26,8 @@ Les fenêtres sont exprimées en minutes locales, début inclus et fin exclue, a
 L’état personnel est `{owner,revision,policy,day_used_seconds,week_used_seconds,remaining_seconds,allowed,reason,next_change_at}`. Le temps restant vaut null sans budget. `next_change_at` est la prochaine transition du calendrier en secondes Unix. Les motifs sont `outside_schedule`, `daily_limit`, `weekly_limit`, `radio_blocked`, `podcast_blocked`, `artist_blocked` ou `policy_unavailable` ; le motif vaut null si l’accès est autorisé. Cet état musical ne teste pas un artiste précis : la sélection de source le vérifie séparément. La consultation reste possible hors des horaires d’écoute.
 
 ## Catalogue et données personnelles
+
+`blocked_albums` peut contenir jusqu’à 256 références exactes `release:` et `blocked_tracks` jusqu’à 1 024 références exactes `track:`, sans préfixe de fédération. Ces listes valent vide par défaut. Une piste masquée reste distincte des autres placements du même enregistrement. Une mise à jour administrative ancienne qui omet ces champs conserve les valeurs enregistrées ; une liste vide explicite les efface. `hidden_menus` masque les sections de navigation prises en charge sans se substituer aux restrictions du catalogue.
 
 Avant toute projection, une requête supervisée utilise un sous-graphe compact du catalogue sans les artistes bloqués et leurs albums, pistes, enregistrements et crédits concernés. Les compteurs, références directes, images, paroles, formes d’ondes, recherches avancées et sélections personnelles utilisent ainsi le même graphe visible. Connaître une référence stable ne contourne pas le filtre. Deux projections mises en cache bornent la mémoire ; leur identité tient compte de la publication du catalogue, de la révision et des références réellement bloquées. La lecture PCM réutilise ce cache à chaque changement de source, y compris pendant un fondu.
 

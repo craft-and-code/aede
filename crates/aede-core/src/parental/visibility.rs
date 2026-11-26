@@ -38,10 +38,21 @@ pub fn filtered_catalog(
     blocked_artists: &[String],
     blocked_albums: &[String],
 ) -> Result<Catalog, String> {
+    filtered_catalog_with_tracks(catalog, blocked_artists, blocked_albums, &[])
+}
+
+/// Derive the account graph including exact, independently blocked track placements.
+pub fn filtered_catalog_with_tracks(
+    catalog: &Catalog,
+    blocked_artists: &[String],
+    blocked_albums: &[String],
+    blocked_tracks: &[String],
+) -> Result<Catalog, String> {
     let mut maps = Maps::new(catalog)?;
     let blocked = resolved_restrictions(catalog, blocked_artists, EntityKind::Artist)?;
     let albums = resolved_restrictions(catalog, blocked_albums, EntityKind::Release)?;
-    if blocked.is_empty() && albums.is_empty() {
+    let selected_tracks = resolved_restrictions(catalog, blocked_tracks, EntityKind::Track)?;
+    if blocked.is_empty() && albums.is_empty() && selected_tracks.is_empty() {
         return Ok(catalog.clone());
     }
     let mut tracks = vec![false; catalog.tracks.len()];
@@ -99,7 +110,8 @@ pub fn filtered_catalog(
         }
     }
     for track in &catalog.tracks {
-        tracks[track.id as usize] = track.release_id.is_some_and(|id| albums.contains(&id))
+        tracks[track.id as usize] = selected_tracks.contains(&track.id)
+            || track.release_id.is_some_and(|id| albums.contains(&id))
             || recordings
                 .get(track.recording_id as usize)
                 .copied()
