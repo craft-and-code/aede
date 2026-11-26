@@ -575,22 +575,10 @@ impl Reader {
                 2,
                 rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
                 |context| {
-                    let title = context.get_raw(0).as_str()?.trim();
-                    let alphanumeric = title.starts_with(char::is_alphanumeric);
-                    let catalogue_key = context.get_raw(1).as_str_or_null()?;
-                    let mut key = String::from(match catalogue_key {
-                        Some(key) if alphanumeric || title.is_empty() => return Ok(key.to_owned()),
-                        Some(_) => "\u{1}",
-                        None if alphanumeric => "1",
-                        None => "0",
-                    });
-                    key.extend(
-                        title
-                            .chars()
-                            .flat_map(char::to_lowercase)
-                            .flat_map(text::fold_char),
-                    );
-                    Ok(key)
+                    Ok(text::album_title_sort_key(
+                        context.get_raw(0).as_str()?,
+                        context.get_raw(1).as_str_or_null()?,
+                    ))
                 },
             )?;
             order_name = "aede_album_title(json_extract(r.payload,'$.title'),json_extract(r.payload,'$.key'))";

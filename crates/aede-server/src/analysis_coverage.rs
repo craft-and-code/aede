@@ -202,18 +202,17 @@ pub(super) fn sorted_page(
             } else {
                 integrity::Counts::default()
             };
-            Ok((
-                r,
-                counts,
-                spectra,
-                aede_core::text::normalize(&r.title),
-                integrity,
-            ))
+            let title_key = if sort == SortColumn::Title {
+                aede_core::text::album_title_sort_key(&r.title, None)
+            } else {
+                aede_core::text::normalize(&r.title)
+            };
+            Ok((r, counts, spectra, title_key, integrity))
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
     albums.sort_by(|a, b| {
         let order = match sort {
-            SortColumn::Title => a.3.cmp(&b.3),
+            SortColumn::Title => a.3.cmp(&b.3).then_with(|| a.0.id.cmp(&b.0.id)),
             SortColumn::Current => a.1.current.cmp(&b.1.current),
             SortColumn::Missing => a.1.missing.cmp(&b.1.missing),
             SortColumn::Stale => a.1.stale.cmp(&b.1.stale),

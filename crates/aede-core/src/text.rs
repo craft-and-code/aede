@@ -194,6 +194,26 @@ pub fn normalize(input: &str) -> String {
     strip_leading_article(&cleaned)
 }
 
+/// Shared album display order. Without a catalogue key, retain articles and put
+/// punctuation-led titles before alphanumeric titles, as in the album picker.
+pub fn album_title_sort_key(title: &str, catalogue_key: Option<&str>) -> String {
+    let title = title.trim();
+    let alphanumeric = title.starts_with(char::is_alphanumeric);
+    let mut key = String::from(match catalogue_key {
+        Some(key) if alphanumeric || title.is_empty() => return key.to_owned(),
+        Some(_) => "\u{1}",
+        None if alphanumeric => "1",
+        None => "0",
+    });
+    key.extend(
+        title
+            .chars()
+            .flat_map(char::to_lowercase)
+            .flat_map(fold_char),
+    );
+    key
+}
+
 /// Sort name: "The Beatles" -> "Beatles, The", as discographic usage requires.
 pub fn sort_name(input: &str) -> String {
     const ARTICLES: [&str; 6] = ["the ", "le ", "la ", "les ", "der ", "die "];

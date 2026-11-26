@@ -1122,6 +1122,7 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
     crate::runtime::refresh_catalog(&path, state, &mut known, &mut None).await;
     let (address, server) = start_server(state.clone()).await;
     let data_dir = state.data_dir.clone();
+    let resident = state.catalog.clone();
     tokio::task::spawn_blocking(move || {
         let token = login(address, "alice");
         let read = |route: &str| {
@@ -1271,10 +1272,20 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
                 .unwrap()
                 .contains(&json!("catalogue_alphabet_v1"))
         );
+        // The indexed browse routes above never load the full graph. Coverage may load it.
+        assert!(resident.blocking_read().is_none());
+        for (direction, order) in [("asc", "asc"), ("desc", "desc")] {
+            for offset in 0..5 {
+                let picker = read(&format!("{picker}&order={order}&offset={offset}"));
+                let analysis = read(&format!(
+                    "/api/v1/presentation/analysis?sort=title&direction={direction}&limit=1&offset={offset}"
+                ));
+                assert_eq!(analysis["items"][0]["reference"], picker["items"][0]["reference"]);
+            }
+        }
     })
     .await
     .unwrap();
-    assert!(state.catalog.read().await.is_none());
     server.abort();
 }
 
