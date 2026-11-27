@@ -27,6 +27,8 @@
 //! Reading a backup produces documents; writing one consumes them. Nothing
 //! here touches the library, and — as everywhere in this program — nothing
 //! here touches an audio file.
+//! Parental capture applies committed account resets so the archive contains
+//! effective restrictions rather than superseded raw policy rows.
 
 use std::io::Read;
 use std::path::Path;
@@ -398,6 +400,33 @@ fn read_document(input: &mut impl Read, expected: u64) -> Result<String, StoreEr
     Ok(text)
 }
 
+// A promotion commits its reset with credentials, so raw parental bytes can still
+// describe obsolete rules. Export effective rules without changing either source.
+fn capture_parental(
+    data: &Path,
+    accounts: Option<&Accounts>,
+) -> Part<crate::parental::ParentalStore> {
+    let captured = (|| {
+        let mut policies =
+            crate::parental::ParentalStore::load_optional(&crate::parental::path(data))?;
+        if let Some(accounts) = accounts {
+            for account in accounts.all() {
+                if account.parental_reset_revision() > 0 {
+                    policies
+                        .get_or_insert_with(Default::default)
+                        .apply_account_reset(&account.id, account.parental_reset_revision())?;
+                }
+            }
+        }
+        Ok::<_, String>(policies)
+    })();
+    match captured {
+        Ok(Some(value)) => Part::Held(value),
+        Ok(None) => Part::Empty,
+        Err(error) => Part::Unreadable(error),
+    }
+}
+
 #[cfg(test)]
 #[path = "backup_tests.rs"]
 mod tests;
@@ -423,6 +452,8 @@ pub fn capture(data: &Path) -> Backup {
         Some(user) => part(crate::physical::assets::capture(data, &user.physical_items)),
         None => Part::Empty,
     };
+    let accounts = part(crate::accounts::load(&crate::accounts::accounts_path(data)));
+    let parental = capture_parental(data, accounts.held());
     Backup {
         physical_photos,
         integrity: part(
@@ -439,13 +470,8 @@ pub fn capture(data: &Path) -> Backup {
         sources: part(crate::sources::load_all(&crate::sources::sources_path(
             data,
         ))),
-        accounts: part(crate::accounts::load(&crate::accounts::accounts_path(data))),
-        parental: match crate::parental::ParentalStore::load_optional(&crate::parental::path(data))
-        {
-            Ok(Some(value)) => Part::Held(value),
-            Ok(None) => Part::Empty,
-            Err(error) => Part::Unreadable(error),
-        },
+        accounts,
+        parental,
     }
 }
 /// Validate every held store destination before any publication. Missing/unreadable backup parts preserve current stores.
@@ -472,6 +498,57 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
     }
     if let Some(value) = held.integrity.held() {
         crate::integrity_store::from_json(value)?;
+    }
+    if let Some(policies) = held.parental.held() {
+        let current_accounts = if held.accounts.held().is_none() {
+            crate::accounts::load(&crate::accounts::accounts_path(&data))?
+        } else {
+            None
+        };
+        if let Some(accounts) = held.accounts.held().or(current_accounts.as_ref()) {
+            for account in accounts.all() {
+                let reset = account.parental_reset_revision();
+                let policy = policies.policy(&account.id);
+                if reset > 0
+                    && policy.revision <= reset
+                    && (policy.policy != crate::parental::Policy::default()
+                        || policy.locked_by.is_some())
+                {
+                    return Err("parental backup predates a confirmed account promotion; restore matching credentials or reconfigure the current policy explicitly".into());
+                }
+            }
+        }
+    } else if let Some(restored_accounts) = held.accounts.held() {
+        // No retained policies means there is nothing a credential rollback could revive.
+        // In particular, restoring credentials alone can still repair an unreadable store.
+        if let Some(policies) =
+            crate::parental::ParentalStore::load_optional(&crate::parental::path(&data))?
+        {
+            let current_accounts = crate::accounts::load(&crate::accounts::accounts_path(&data))?;
+            for account in current_accounts
+                .iter()
+                .flat_map(|accounts| accounts.all())
+                .chain(restored_accounts.all())
+            {
+                let policy = policies.policy(&account.id);
+                if policy.policy == crate::parental::Policy::default() && policy.locked_by.is_none()
+                {
+                    continue;
+                }
+                let resets = |accounts: Option<&Accounts>| {
+                    accounts.is_some_and(|accounts| {
+                        accounts.all().iter().any(|row| {
+                            row.id == account.id
+                                && row.parental_reset_revision() > 0
+                                && row.parental_reset_revision() >= policy.revision
+                        })
+                    })
+                };
+                if resets(current_accounts.as_ref()) != resets(Some(restored_accounts)) {
+                    return Err("credential backup would change retained parental rules; include matching parental data or a current normalized parental snapshot".into());
+                }
+            }
+        }
     }
     for (name, present, private) in [
         (

@@ -4,12 +4,20 @@ use std::io::{BufRead, Read};
 use std::path::Path;
 use std::sync::Arc;
 
-fn bootstrap(data: &Path, input: &str) -> Result<Option<aede_server::DesktopTls>, String> {
+fn bootstrap(data: &Path, input: &str) -> Result<(Option<aede_server::DesktopTls>, bool), String> {
     let request = json::parse(input).map_err(|_| "invalid desktop bootstrap")?;
     let json::Json::Obj(fields) = &request else {
         return Err("invalid desktop bootstrap".into());
     };
-    if fields.len() != 2 && !(fields.len() == 3 && request.get("tls").is_some()) {
+    let interactive = request.get("interactive").is_some();
+    let credentials = request.get("username").is_some() || request.get("password").is_some();
+    let expected = usize::from(interactive)
+        + usize::from(request.get("tls").is_some())
+        + if credentials { 2 } else { 0 };
+    if fields.len() != expected
+        || (!interactive && !credentials)
+        || (interactive && request.get("interactive").and_then(json::Json::as_bool) != Some(true))
+    {
         return Err("invalid desktop bootstrap".into());
     }
     let tls = request
@@ -33,15 +41,47 @@ fn bootstrap(data: &Path, input: &str) -> Result<Option<aede_server::DesktopTls>
             )
         })
         .transpose()?;
-    let username = request
-        .get("username")
-        .and_then(json::Json::as_str)
-        .ok_or("missing desktop username")?;
-    let password = request
-        .get("password")
-        .and_then(json::Json::as_str)
-        .ok_or("missing desktop password")?;
+    if interactive && tls.is_none() {
+        return Err("interactive desktop hosting requires TLS".into());
+    }
+    let credentials = if credentials {
+        Some((
+            request
+                .get("username")
+                .and_then(json::Json::as_str)
+                .ok_or("missing desktop username")?,
+            request
+                .get("password")
+                .and_then(json::Json::as_str)
+                .ok_or("missing desktop password")?,
+        ))
+    } else {
+        None
+    };
     let _guard = StoreLock::acquire(data).map_err(|_| "desktop data is busy")?;
+    let account_path = accounts::accounts_path(data);
+    let current =
+        accounts::load(&account_path).map_err(|_| "desktop credentials are unreadable")?;
+    let mut initialized = current.as_ref().is_some_and(|data| {
+        !data.all().iter().any(|account| {
+            account.id == accounts::LOCAL_OWNER
+                && account.username == "phemios-local"
+                && account.enabled
+                && account.role == accounts::Role::Administrator
+        })
+    });
+    // Hosting an already initialized store grants no session or credential reset.
+    if !(interactive && initialized) {
+        let (username, password) =
+            credentials.ok_or("desktop administrator credentials are required")?;
+        if current.as_ref().is_some_and(|data| {
+            !data
+                .authenticate(username, password)
+                .is_some_and(|account| account.role == accounts::Role::Administrator)
+        }) {
+            return Err("desktop credentials do not match the retained administrator".into());
+        }
+    }
     let path = store::catalog_path(data);
     if store::load(&path)
         .map_err(|_| "desktop catalog is unreadable")?
@@ -53,23 +93,17 @@ fn bootstrap(data: &Path, input: &str) -> Result<Option<aede_server::DesktopTls>
         )
         .map_err(|_| "desktop catalog could not be created")?;
     }
-    let path = accounts::accounts_path(data);
-    match accounts::load(&path).map_err(|_| "desktop credentials are unreadable")? {
-        Some(current) => {
-            if !current
-                .authenticate(username, password)
-                .is_some_and(|account| account.role == accounts::Role::Administrator)
-            {
-                return Err("desktop credentials do not match the retained administrator".into());
-            }
-        }
-        None => {
-            let current = accounts::Accounts::bootstrap(username, password, clock::now_seconds())?;
-            accounts::save(&current, &path)
-                .map_err(|_| "desktop credentials could not be saved")?;
-        }
+    if current.is_none() {
+        let (username, password) =
+            credentials.ok_or("desktop administrator credentials are required")?;
+        let current = accounts::Accounts::bootstrap(username, password, clock::now_seconds())?;
+        initialized = current
+            .find(username)
+            .is_some_and(|account| account.username != "phemios-local");
+        accounts::save(&current, &account_path)
+            .map_err(|_| "desktop credentials could not be saved")?;
     }
-    Ok(tls)
+    Ok((tls, initialized))
 }
 
 pub(super) fn prepare(
@@ -78,6 +112,7 @@ pub(super) fn prepare(
     (
         Arc<aede_server::DesktopControl>,
         Option<aede_server::DesktopTls>,
+        bool,
     ),
     String,
 > {
@@ -90,7 +125,7 @@ pub(super) fn prepare(
     if bytes.len() > 32768 || bytes.last() != Some(&b'\n') {
         return Err("desktop bootstrap input is oversized or incomplete".into());
     }
-    let tls = bootstrap(
+    let (tls, initialized) = bootstrap(
         data,
         std::str::from_utf8(&bytes).map_err(|_| "desktop bootstrap is not UTF-8")?,
     )?;
@@ -108,7 +143,7 @@ pub(super) fn prepare(
             monitor.shutdown();
         }
     });
-    Ok((control, tls))
+    Ok((control, tls, initialized))
 }
 
 fn read_control(mut input: impl BufRead, mut apply: impl FnMut(bool)) -> Result<(), String> {

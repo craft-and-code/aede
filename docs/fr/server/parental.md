@@ -4,6 +4,8 @@ La capacité `parental_controls` ajoute des restrictions d’artistes et des bud
 
 ## Administration des règles
 
+La [promotion explicite du compte](accounts.md#administration-des-comptes), annoncée par `account_promotion_v1`, permet au responsable de confirmer son passage administrateur en effaçant toutes ses règles et son verrou de supervision. Les données personnelles et les preuves d’écoute restent conservées, les anciens accès sont révoqués, et la remise à zéro est publiée avec le rôle. Un autre administrateur ne peut pas contourner le verrou du responsable. Modifier seulement le rôle reste refusé si des règles sont actives.
+
 Ces routes demandent une session administrateur nominative courante, en HTTPS ou HTTP local. L’activation des règles pose un verrou lié à l’identité stable de cet administrateur. Les autres administrateurs peuvent consulter les règles mais pas les modifier, renommer/promouvoir/désactiver le compte protégé, réinitialiser son mot de passe ou révoquer ses sessions. L’administrateur responsable libère le verrou en désactivant les règles. Les autres administrateurs ne peuvent pas non plus modifier ce responsable ou réinitialiser son mot de passe tant qu’il détient un verrou, afin d’empêcher son usurpation. Il ne peut être désactivé ou rétrogradé tant qu’il détient des verrous actifs. Un jeton local historique ne peut ni prendre ni contourner un verrou nominatif. Cela protège l’API et les comptes, pas les fichiers contre un opérateur local de confiance ou une restauration de sauvegarde par la CLI.
 
 | Méthode et route | Corps | Résultat |
@@ -27,7 +29,7 @@ L’état personnel est `{owner,revision,policy,day_used_seconds,week_used_secon
 
 ## Catalogue et données personnelles
 
-`blocked_albums` peut contenir jusqu’à 256 références exactes `release:` et `blocked_tracks` jusqu’à 1 024 références exactes `track:`, sans préfixe de fédération. Ces listes valent vide par défaut. Une piste masquée reste distincte des autres placements du même enregistrement. Une mise à jour administrative ancienne qui omet ces champs conserve les valeurs enregistrées ; une liste vide explicite les efface. `hidden_menus` masque les sections de navigation prises en charge sans se substituer aux restrictions du catalogue.
+`blocked_albums` peut contenir jusqu’à 256 références exactes `release:` et `blocked_tracks` jusqu’à 1 024 références exactes `track:`, sans préfixe de fédération. Ces listes valent vide par défaut. Une piste masquée reste distincte des autres placements du même enregistrement. Une mise à jour administrative ancienne qui omet ces champs conserve les valeurs enregistrées ; une liste vide explicite les efface. `hidden_menus` masque les sections de navigation prises en charge, dont `physical` (collection physique) et `mtv`, sans se substituer aux restrictions du catalogue.
 
 Avant toute projection, une requête supervisée utilise un sous-graphe compact du catalogue sans les artistes bloqués et leurs albums, pistes, enregistrements et crédits concernés. Les compteurs, références directes, images, paroles, formes d’ondes, recherches avancées et sélections personnelles utilisent ainsi le même graphe visible. Connaître une référence stable ne contourne pas le filtre. Deux projections mises en cache bornent la mémoire ; leur identité tient compte de la publication du catalogue, de la révision et des références réellement bloquées. La lecture PCM réutilise ce cache à chaque changement de source, y compris pendant un fondu.
 

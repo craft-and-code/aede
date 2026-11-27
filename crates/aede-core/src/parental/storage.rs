@@ -134,6 +134,29 @@ impl ParentalStore {
             policy: value.map_or_else(Policy::default, |value| value.policy.clone()),
         }
     }
+    /// Apply a reset already committed with the account's privileges, retaining listening evidence.
+    /// This in-memory projection needs no second file write; a later policy edit advances past it.
+    pub fn apply_account_reset(&mut self, owner: &str, revision: u64) -> Result<(), String> {
+        if !valid_owner(owner) || revision == 0 || revision > MAX_REVISION {
+            return Err("invalid parental reset revision".into());
+        }
+        if self
+            .owners
+            .get(owner)
+            .is_some_and(|row| row.revision > revision)
+        {
+            return Ok(());
+        }
+        if !self.owners.contains_key(owner) && self.owners.len() >= 256 {
+            return Err("parental store exceeds its owner bound".into());
+        }
+        let row = self.owners.entry(owner.into()).or_default();
+        row.revision = revision;
+        row.policy = Policy::default();
+        row.locked_by = None;
+        Ok(())
+    }
+
     /// Replace an administrator-approved policy without altering credentials or opinions.
     pub fn set_policy(
         &mut self,

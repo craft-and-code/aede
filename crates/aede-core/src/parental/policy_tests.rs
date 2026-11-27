@@ -45,3 +45,20 @@ fn defaults_are_unrestricted_and_unknown_fields_are_rejected() {
     json["surprise"] = true.into();
     assert!(serde_json::from_value::<Policy>(json).is_err());
 }
+
+#[test]
+fn current_physical_and_video_menu_restrictions_round_trip_without_weakening_validation() {
+    let policy = Policy {
+        enabled: true,
+        hidden_menus: vec!["physical".into(), "mtv".into()],
+        ..Policy::default()
+    };
+    assert!(policy.validate().is_ok());
+    let saved: Policy = serde_json::from_value(serde_json::to_value(&policy).unwrap()).unwrap();
+    assert_eq!(saved, policy);
+    for name in ["home", "settings", "unknown", "radio", "podcasts"] {
+        let mut invalid = policy.clone();
+        invalid.hidden_menus = vec![name.into()];
+        assert!(invalid.validate().is_err(), "{name}");
+    }
+}

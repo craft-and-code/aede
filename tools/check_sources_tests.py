@@ -84,6 +84,11 @@ if os.environ.get("SOURCE_GATE_FAIL") and name == "cargo" and sys.argv[1] == "te
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(["cargo", "test", "-p", "symphonia-codec-vorbis", "--locked", "--offline"], self.calls())
 
+    def test_source_gate_exercises_both_mcp_profiles_against_the_real_cli(self):
+        result = self.run_gate("--sources-only")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(["python3", "crates/aede-mcp/tests/stdio_smoke.py", str(self.root / "target/debug/aede-mcp"), str(self.root / "target/debug/aede")], self.calls())
+
     def test_source_mode_rejects_combined_or_unknown_options_before_commands(self):
         for args in [("--sources-only", "--web"), ("--unknown",)]:
             result = self.run_gate(*args)

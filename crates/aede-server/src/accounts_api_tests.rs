@@ -3,6 +3,267 @@ use crate::accounts_test_support::{ADMIN_TOKEN, Fixture, PASSWORD, http, login};
 use crate::test_support::{start_server, test_runtime};
 
 #[test]
+fn session_revocation_confirms_the_stable_owner_before_revoking_a_reused_login() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let administrator = login(address, "operator");
+        let status = http(address, "GET", "/api/v1/status", Some(&administrator), "").1;
+        assert!(
+            status["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value == "account_revocation_v1")
+        );
+        let original = fixture.accounts().find("alice").unwrap().id.clone();
+        assert_eq!(
+            http(
+                address,
+                "PATCH",
+                "/api/admin/v1/accounts/alice",
+                Some(&administrator),
+                r#"{"username":"former-alice"}"#
+            )
+            .0,
+            200
+        );
+        assert_eq!(
+            http(
+                address,
+                "POST",
+                "/api/admin/v1/accounts",
+                Some(&administrator),
+                &serde_json::json!({"username":"alice","password":PASSWORD,"role":"user"})
+                    .to_string()
+            )
+            .0,
+            201
+        );
+        let replacement = fixture.accounts().find("alice").unwrap().id.clone();
+        assert_ne!(replacement, original);
+        let active = login(address, "alice");
+        let stale = serde_json::json!({"expected_owner":original}).to_string();
+        let (status, result, _) = http(
+            address,
+            "DELETE",
+            "/api/admin/v1/accounts/alice/sessions",
+            Some(&administrator),
+            &stale,
+        );
+        assert_eq!(status, 409, "{result}");
+        assert_eq!(
+            http(address, "GET", "/api/auth/v1/session", Some(&active), "").0,
+            200
+        );
+        for invalid in [
+            r#"{}"#,
+            r#"{"expected_owner":null}"#,
+            r#"{"expected_owner":"wrong","extra":true}"#,
+        ] {
+            assert_eq!(
+                http(
+                    address,
+                    "DELETE",
+                    "/api/admin/v1/accounts/alice/sessions",
+                    Some(&administrator),
+                    invalid
+                )
+                .0,
+                400
+            );
+            assert_eq!(
+                http(address, "GET", "/api/auth/v1/session", Some(&active), "").0,
+                200
+            );
+        }
+        let confirmed = serde_json::json!({"expected_owner":replacement}).to_string();
+        assert_eq!(
+            http(
+                address,
+                "DELETE",
+                "/api/admin/v1/accounts/alice/sessions",
+                Some(&administrator),
+                &confirmed
+            )
+            .0,
+            204
+        );
+        assert_eq!(
+            http(address, "GET", "/api/auth/v1/session", Some(&active), "").0,
+            401
+        );
+        // Existing name-only clients retain their bodyless revocation contract.
+        let active = login(address, "alice");
+        assert_eq!(
+            http(
+                address,
+                "DELETE",
+                "/api/admin/v1/accounts/alice/sessions",
+                Some(&administrator),
+                ""
+            )
+            .0,
+            204
+        );
+        assert_eq!(
+            http(address, "GET", "/api/auth/v1/session", Some(&active), "").0,
+            401
+        );
+        server.abort();
+    });
+}
+
+#[test]
+fn personalizing_the_initial_administrator_preserves_all_personal_documents() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let old = login(address, "operator");
+        let reference = {
+            let catalog = fixture.0.catalog.read().await;
+            EntityRef::of(catalog.as_ref().unwrap(), EntityKind::Track, 0)
+                .unwrap()
+                .to_token()
+        };
+        let annotation = format!(
+            "/api/me/v1/annotation?ref={}",
+            crate::test_support::encoded(&reference)
+        );
+        assert_eq!(
+            http(
+                address,
+                "PUT",
+                &annotation,
+                Some(&old),
+                r#"{"loved":true,"note":"Retained personal note"}"#
+            )
+            .0,
+            200
+        );
+        assert_eq!(
+            http(
+                address,
+                "PUT",
+                "/api/me/v1/collection?name=saved",
+                Some(&old),
+                r#"{"expression":"loved"}"#
+            )
+            .0,
+            200
+        );
+        assert_eq!(
+            http(
+                address,
+                "POST",
+                "/api/me/v1/history",
+                Some(&old),
+                &format!(r#"{{"track":"{reference}","at":100,"ms_played":10,"completed":true}}"#)
+            )
+            .0,
+            201
+        );
+        let personal = std::fs::read(fixture.0.data_dir.join("user.json")).unwrap();
+        let secret = "a new personal test passphrase";
+        assert_eq!(http(address, "PATCH", "/api/admin/v1/accounts/operator", Some(&old),
+            &serde_json::json!({"expected_owner":"another-owner","username":"personal-admin","password":secret}).to_string()).0, 409);
+        let (status, account, _) = http(
+            address,
+            "PATCH",
+            "/api/admin/v1/accounts/operator",
+            Some(&old),
+            &serde_json::json!({"expected_owner":"local","username":"personal-admin","password":secret}).to_string(),
+        );
+        assert_eq!(status, 200, "{account}");
+        assert_eq!(account["id"], "local");
+        assert_eq!(account["role"], "admin");
+        assert_eq!(
+            http(address, "GET", "/api/auth/v1/session", Some(&old), "").0,
+            401
+        );
+        let (status, session, _) = http(
+            address,
+            "POST",
+            "/api/auth/v1/session",
+            None,
+            &serde_json::json!({"username":"personal-admin","password":secret}).to_string(),
+        );
+        assert_eq!(status, 200, "{session}");
+        let token = session["token"].as_str().unwrap();
+        assert_eq!(
+            http(address, "GET", &annotation, Some(token), "").1["annotation"]["note"],
+            "Retained personal note"
+        );
+        assert_eq!(
+            http(address, "GET", &annotation, Some(token), "").1["annotation"]["loved"],
+            true
+        );
+        assert_eq!(
+            http(address, "GET", "/api/me/v1/collections", Some(token), "").1["total"],
+            1
+        );
+        assert_eq!(
+            http(address, "GET", "/api/me/v1/history", Some(token), "").1["total"],
+            1
+        );
+        assert_eq!(
+            std::fs::read(fixture.0.data_dir.join("user.json")).unwrap(),
+            personal
+        );
+        server.abort();
+    });
+}
+
+#[test]
+fn confirmed_account_deletion_revokes_access_and_preserves_private_documents() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let operator = login(address, "operator");
+        let alice = login(address, "alice");
+        let owner = fixture.accounts().find("alice").unwrap().id.clone();
+        let body = serde_json::json!({"expected_owner": owner}).to_string();
+        let path = "/api/admin/v1/accounts/alice";
+        let personal = fixture.0.data_dir.join("user.json");
+        let retained = b"unreadable personal data must remain intact";
+        std::fs::write(&personal, retained).unwrap();
+        assert_eq!(http(address, "DELETE", path, Some(&alice), &body).0, 403);
+        assert_eq!(http(address, "DELETE", path, None, &body).0, 401);
+        assert_eq!(
+            http(
+                address,
+                "DELETE",
+                path,
+                Some(&operator),
+                r#"{"expected_owner":"wrong"}"#
+            )
+            .0,
+            409
+        );
+        assert_eq!(http(address, "DELETE", path, Some(&operator), &body).0, 204);
+        assert!(fixture.accounts().find("alice").is_none());
+        assert_eq!(
+            http(address, "GET", "/api/auth/v1/session", Some(&alice), "").0,
+            401
+        );
+        assert_eq!(std::fs::read(&personal).unwrap(), retained);
+        assert_eq!(http(address, "DELETE", path, Some(&operator), &body).0, 404);
+        assert_eq!(
+            http(
+                address,
+                "DELETE",
+                "/api/admin/v1/accounts/operator",
+                Some(&operator),
+                r#"{"expected_owner":"local"}"#
+            )
+            .0,
+            400
+        );
+        server.abort();
+    });
+}
+
+#[test]
 fn login_protects_catalog_and_keeps_personal_data_separate() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

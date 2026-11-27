@@ -298,3 +298,38 @@ async fn an_exact_track_restriction_is_private_preserved_by_legacy_edits_and_rev
     .unwrap();
     server.abort();
 }
+
+#[tokio::test]
+async fn saved_content_and_current_menu_restrictions_survive_relogin_and_remain_owner_private() {
+    let fixture = Fixture::new();
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let admin = login(address, "operator");
+        let endpoint = "/api/admin/v1/accounts/alice/parental";
+        let before = http(address, "GET", endpoint, Some(&admin), "").1;
+        let mut rules = policy(vec!["artist:ac/dc"]);
+        rules["hidden_menus"] = json!(["analysis", "mtv", "physical"]);
+        rules["podcasts_allowed"] = json!(true);
+        rules["blocked_albums"] = json!(["release:example edition"]);
+        rules["blocked_tracks"] = json!(["track:/music/album/01.flac"]);
+        let change = json!({"expected_owner":before["owner"],"expected_revision":before["revision"],"policy":rules});
+        let (status, saved, _) = http(address, "PUT", endpoint, Some(&admin), &change.to_string());
+        assert_eq!(status, 200, "{saved}");
+        let alice = login(address, "alice");
+        let child = http(address, "GET", "/api/me/v1/parental", Some(&alice), "").1;
+        assert_eq!(child["owner"], before["owner"]);
+        assert_eq!(child["policy"], rules);
+        assert_eq!(http(address,"GET","/api/auth/v1/session",Some(&alice),"").1["parental_enabled"], true);
+        assert_eq!(http(address,"GET","/api/v1/presentation/albums",Some(&alice),"").1["total"], 0);
+        assert_eq!(http(address,"DELETE","/api/auth/v1/session",Some(&alice),"").0, 204);
+        let alice = login(address, "alice");
+        assert_eq!(http(address,"GET","/api/me/v1/parental",Some(&alice),"").1["policy"], rules);
+        let admin = login(address, "operator");
+        assert_eq!(http(address,"GET",endpoint,Some(&admin),"").1["policy"], rules);
+        assert_eq!(http(address,"GET","/api/v1/presentation/albums",Some(&admin),"").1["total"], 1);
+        let bob = login(address, "bob");
+        assert_eq!(http(address,"GET","/api/v1/presentation/albums",Some(&bob),"").1["total"], 1);
+        assert_eq!(http(address,"GET","/api/me/v1/parental",Some(&bob),"").1["policy"]["hidden_menus"], json!([]));
+    }).await.unwrap();
+    server.abort();
+}

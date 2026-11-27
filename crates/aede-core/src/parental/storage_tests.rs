@@ -196,3 +196,58 @@ fn duplicate_owner_documents_and_overlong_intervals_are_refused() {
     assert!(store.save(&file).is_err());
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
+
+#[test]
+fn committed_promotion_reset_advances_only_its_policy_and_preserves_newer_edits() {
+    let mut store = ParentalStore::default();
+    let rules = Policy {
+        enabled: true,
+        hidden_menus: vec!["analysis".into()],
+        ..Policy::default()
+    };
+    store
+        .set_policy_by("listener", Some("parent-one"), rules.clone(), 0)
+        .unwrap();
+    let other = store
+        .set_policy_by("other", Some("parent-two"), rules.clone(), 0)
+        .unwrap();
+    store.apply_account_reset("listener", 2).unwrap();
+    let reset = store.policy("listener");
+    assert_eq!(reset.revision, 2);
+    assert_eq!(reset.policy, Policy::default());
+    assert!(reset.locked_by.is_none());
+    assert!(!store.supervises("parent-one"));
+    assert_eq!(
+        serde_json::to_value(store.policy("other")).unwrap(),
+        serde_json::to_value(other).unwrap()
+    );
+    assert!(
+        store
+            .set_policy_by("listener", Some("parent-one"), rules.clone(), 1)
+            .is_err()
+    );
+    let next = store
+        .set_policy_by("listener", Some("parent-one"), rules, 2)
+        .unwrap();
+    store.apply_account_reset("listener", 2).unwrap();
+    assert_eq!(
+        serde_json::to_value(store.policy("listener")).unwrap(),
+        serde_json::to_value(next).unwrap()
+    );
+}
+
+#[test]
+fn account_reset_rejects_invalid_revisions_and_excess_owners_without_mutating_the_store() {
+    let mut store = ParentalStore::default();
+    for index in 0..256 {
+        store
+            .owners
+            .insert(format!("owner-{index}"), Owner::default());
+    }
+    let before = crate::parental::to_json(&store);
+    for (owner, revision) in [("overflow", 1), ("owner-0", 0), ("owner-0", 1u64 << 53)] {
+        assert!(store.apply_account_reset(owner, revision).is_err());
+        assert_eq!(crate::parental::to_json(&store), before);
+    }
+    assert!(store.apply_account_reset("owner-0", 1).is_ok());
+}

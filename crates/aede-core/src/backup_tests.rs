@@ -516,6 +516,145 @@ fn parental_part_roundtrips_privately_without_turning_legacy_absence_into_reset(
 }
 
 #[test]
+fn credential_only_restore_can_repair_a_corrupt_account_store_without_parental_data() {
+    let directory = temporary_directory("repair_credentials");
+    let accounts = Accounts::bootstrap("operator", "a long test passphrase", 10).unwrap();
+    let path = crate::accounts::accounts_path(&directory);
+    crate::accounts::save(&accounts, &path).unwrap();
+    std::fs::write(&path, b"unreadable credential document").unwrap();
+    let mut backup = whole();
+    backup.accounts = Part::Held(accounts);
+    restore_to(&backup, &directory).unwrap();
+    assert!(
+        crate::accounts::load(&path)
+            .unwrap()
+            .unwrap()
+            .authenticate("operator", "a long test passphrase")
+            .is_some()
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn promotion_backups_capture_effective_rules_and_refuse_incompatible_policy_only_restores() {
+    use crate::parental::{ParentalStore, Policy};
+    let directory = temporary_directory("promoted_policy");
+    let mut accounts = Accounts::bootstrap("operator", "a long test passphrase", 10).unwrap();
+    accounts
+        .create(
+            "listener",
+            "another long test passphrase",
+            crate::accounts::Role::User,
+            11,
+        )
+        .unwrap();
+    let owner = accounts.find("listener").unwrap().id.clone();
+    let mut policies = ParentalStore::default();
+    let restricted = policies
+        .set_policy_by(
+            &owner,
+            Some("local"),
+            Policy {
+                enabled: true,
+                radio_allowed: false,
+                ..Policy::default()
+            },
+            0,
+        )
+        .unwrap();
+    policies.save(&crate::parental::path(&directory)).unwrap();
+    let previous_accounts = accounts.clone();
+    let previous_policies = policies.clone();
+    accounts
+        .promote_unrestricted("listener", restricted.revision, 12)
+        .unwrap();
+    crate::accounts::save(&accounts, &crate::accounts::accounts_path(&directory)).unwrap();
+    let original_policy = std::fs::read(crate::parental::path(&directory)).unwrap();
+    let captured = capture(&directory);
+    let effective = captured.parental.held().unwrap().policy(&owner);
+    assert_eq!(effective.policy, Policy::default());
+    assert!(effective.locked_by.is_none());
+    assert_eq!(effective.revision, restricted.revision + 1);
+    assert_eq!(
+        std::fs::read(crate::parental::path(&directory)).unwrap(),
+        original_policy
+    );
+
+    let original_accounts = std::fs::read(crate::accounts::accounts_path(&directory)).unwrap();
+    let mut old_rules = whole();
+    old_rules.parental = Part::Held(policies.clone());
+    assert!(restore_to(&old_rules, &directory).is_err());
+    assert!(
+        !crate::store::catalog_path(&directory).exists(),
+        "refusal must precede every store write"
+    );
+    assert_eq!(
+        std::fs::read(crate::parental::path(&directory)).unwrap(),
+        original_policy
+    );
+    assert_eq!(
+        std::fs::read(crate::accounts::accounts_path(&directory)).unwrap(),
+        original_accounts
+    );
+
+    // Restoring credentials alone must not resurrect rules retained only as raw evidence.
+    let mut credentials_only = whole();
+    credentials_only.accounts = Part::Held(previous_accounts.clone());
+    assert!(restore_to(&credentials_only, &directory).is_err());
+    assert!(!crate::store::catalog_path(&directory).exists());
+    assert_eq!(
+        std::fs::read(crate::accounts::accounts_path(&directory)).unwrap(),
+        original_accounts
+    );
+
+    // A normalized snapshot restores normally, with or without its credentials.
+    let normalized = from_json(&to_json(&captured)).unwrap();
+    restore_to(&normalized, &directory).unwrap();
+    let mut policy_only = normalized;
+    policy_only.accounts = Part::Empty;
+    restore_to(&policy_only, &directory).unwrap();
+    assert_eq!(
+        ParentalStore::load(&crate::parental::path(&directory))
+            .unwrap()
+            .policy(&owner)
+            .policy,
+        Policy::default()
+    );
+
+    // Newer rules deliberately configured after promotion are still independently restorable.
+    policies
+        .apply_account_reset(&owner, restricted.revision + 1)
+        .unwrap();
+    policies
+        .set_policy(&owner, restricted.policy, restricted.revision + 1)
+        .unwrap();
+    old_rules.parental = Part::Held(policies);
+    restore_to(&old_rules, &directory).unwrap();
+    assert!(
+        ParentalStore::load(&crate::parental::path(&directory))
+            .unwrap()
+            .policy(&owner)
+            .policy
+            .enabled
+    );
+
+    // Explicitly restoring matching older credentials and rules remains supported.
+    old_rules.accounts = Part::Held(previous_accounts);
+    old_rules.parental = Part::Held(previous_policies);
+    restore_to(&old_rules, &directory).unwrap();
+    assert!(
+        capture(&directory)
+            .parental
+            .held()
+            .unwrap()
+            .policy(&owner)
+            .policy
+            .enabled
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn restore_refuses_active_integrity_work_before_replacing_any_store() {
     let directory = temporary_directory("active_integrity");
     let work =

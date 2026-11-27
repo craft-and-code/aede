@@ -19,7 +19,9 @@ pub(super) fn routes() -> Router<ApiState> {
         )
         .route(
             "/api/admin/v1/accounts/:username",
-            get(account_info).patch(update_account),
+            get(account_info)
+                .patch(update_account)
+                .delete(delete_account),
         )
         .route(
             "/api/admin/v1/accounts/:username/sessions",
@@ -410,6 +412,12 @@ fn non_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[serde(deny_unknown_fields)]
 struct AccountPatch {
     #[serde(default, deserialize_with = "non_null")]
+    expected_owner: Option<String>,
+    #[serde(default, deserialize_with = "non_null")]
+    clear_parental: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
+    expected_parental_revision: Option<u64>,
+    #[serde(default, deserialize_with = "non_null")]
     username: Option<String>,
     #[serde(default, deserialize_with = "non_null")]
     role: Option<String>,
@@ -434,13 +442,64 @@ async fn update_account(
     {
         return Err(refused("provide at least one account field"));
     }
+    let clear_parental = patch.clear_parental == Some(true);
+    if (patch.clear_parental.is_some() || patch.expected_parental_revision.is_some())
+        && (!clear_parental
+            || patch.role.as_deref() != Some("admin")
+            || patch.expected_owner.is_none()
+            || patch.expected_parental_revision.is_none())
+    {
+        return Err(refused(
+            "clearing restrictions requires a confirmed administrator promotion and current owner/policy revision",
+        ));
+    }
     password_update(state, captured, move |state, actor, data| {
         let account = data.find(&name).ok_or_else(missing)?;
+        if patch
+            .expected_owner
+            .as_ref()
+            .is_some_and(|owner| owner != &account.id)
+        {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "account_conflict",
+                "the account changed; reload before editing",
+            ));
+        }
         parental::check_account_edit(state, actor, account)?;
+        if clear_parental {
+            let mut policies = crate::parental::load(state)?;
+            let policy = policies.policy(&account.id);
+            if Some(policy.revision) != patch.expected_parental_revision {
+                return Err(error(
+                    StatusCode::CONFLICT,
+                    "parental_conflict",
+                    "the parental policy changed; reload before promoting",
+                ));
+            }
+            if actor.is_none() {
+                return Err(error(
+                    StatusCode::FORBIDDEN,
+                    "parental_administrator_required",
+                    "sign in as the responsible administrator before promoting",
+                ));
+            }
+            let reset_revision = policy
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| refused("parental policy revision exhausted"))?;
+            policies
+                .apply_account_reset(&account.id, reset_revision)
+                .map_err(refused)?;
+        }
         parental::check_administrator_retained(
             state,
             account,
-            patch.role.as_deref(),
+            if clear_parental {
+                None
+            } else {
+                patch.role.as_deref()
+            },
             patch.enabled,
         )?;
         let now = aede_core::clock::now_seconds();
@@ -449,7 +508,16 @@ async fn update_account(
             data.rename(&current_name, &name, now).map_err(refused)?;
             current_name = accounts::login_name(&name).map_err(refused)?;
         }
-        if let Some(role) = patch.role {
+        if clear_parental {
+            data.promote_unrestricted(
+                &current_name,
+                patch
+                    .expected_parental_revision
+                    .ok_or_else(|| refused("missing parental revision"))?,
+                now,
+            )
+            .map_err(refused)?;
+        } else if let Some(role) = patch.role {
             data.set_role(
                 &current_name,
                 Role::parse(&role).ok_or_else(|| refused("role must be admin, user or auditor"))?,
@@ -473,6 +541,47 @@ async fn update_account(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountDeletion {
+    expected_owner: String,
+}
+
+async fn delete_account(
+    State(state): State<ApiState>,
+    input: Result<PathParameter<String>, PathRejection>,
+    request: Request,
+) -> Result<StatusCode, ApiError> {
+    let captured = admin_capture(&state, &request)?;
+    let name = path_name(input)?;
+    let input: AccountDeletion = personal::json_body(request).await?;
+    password_update(state, captured, move |state, actor, data| {
+        let account = data.find(&name).ok_or_else(missing)?;
+        if account.id != input.expected_owner {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "account_conflict",
+                "the account changed; reload before deleting",
+            ));
+        }
+        parental::check_account_edit(state, actor, account)?;
+        parental::check_administrator_retained(state, account, None, Some(false))?;
+        if actor.is_some_and(|actor| actor.owner == account.id) {
+            return Err(refused(
+                "sign in with another administrator before deleting this account",
+            ));
+        }
+        let retain_reset = account.parental_reset_revision() > 0;
+        data.remove(&name).map_err(refused)?;
+        if retain_reset {
+            // Preserve the already-effective reset before removing its credential marker.
+            crate::parental::save(state, &crate::parental::load(state)?)?;
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
 async fn revoke_sessions(
     State(state): State<ApiState>,
     input: Result<PathParameter<String>, PathRejection>,
@@ -480,9 +589,26 @@ async fn revoke_sessions(
 ) -> Result<StatusCode, ApiError> {
     let captured = admin_capture(&state, &request)?;
     let name = path_name(input)?;
-    personal::empty_body(&personal::body(request).await?)?;
+    let body = personal::body(request).await?;
+    let expected = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        Some(
+            serde_json::from_slice::<AccountDeletion>(&body)
+                .map_err(|_| refused("provide only the expected account owner"))?
+                .expected_owner,
+        )
+    };
     password_update(state, captured, move |state, actor, data| {
-        parental::check_account_edit(state, actor, data.find(&name).ok_or_else(missing)?)?;
+        let account = data.find(&name).ok_or_else(missing)?;
+        if expected.as_ref().is_some_and(|owner| owner != &account.id) {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "account_conflict",
+                "the account changed; reload before revoking sessions",
+            ));
+        }
+        parental::check_account_edit(state, actor, account)?;
         data.revoke(&name, aede_core::clock::now_seconds())
             .map_err(refused)?;
         Ok(StatusCode::NO_CONTENT)
@@ -501,3 +627,7 @@ mod personal_isolation_tests;
 #[cfg(test)]
 #[path = "account_session_publication_tests.rs"]
 mod session_publication_tests;
+
+#[cfg(test)]
+#[path = "account_promotion_tests.rs"]
+mod promotion_tests;

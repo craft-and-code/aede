@@ -32,7 +32,7 @@ Account routes are additive and use the same error envelope as the catalog. The 
 | `/api/auth/v1/session` | POST login; GET own metadata; DELETE logout |
 | `/api/auth/v1/password` | PUT own password with current-password verification |
 | `/api/admin/v1/accounts` | GET account metadata; POST create; administrator required |
-| `/api/admin/v1/accounts/{username}` | GET metadata; PATCH name/role/status/password; administrator required |
+| `/api/admin/v1/accounts/{username}` | GET metadata, PATCH name/role/status/password, DELETE confirmed credentials with `expected_owner`. Administrator required |
 | `/api/admin/v1/accounts/{username}/sessions` | DELETE all sessions; administrator required |
 | `/api/admin/v1/accounts/{username}/subsonic` | GET key metadata; POST issues an application key; administrator required |
 | `/api/admin/v1/accounts/{username}/subsonic/{id}` | DELETE a single application key; administrator required |

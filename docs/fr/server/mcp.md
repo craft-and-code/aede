@@ -1,20 +1,56 @@
 # Compagnon MCP
 
-L’exécutable optionnel `aede-mcp` permet à un client du Model Context Protocol d’interroger une bibliothèque locale. Il utilise l’API HTTP d’Aède et les droits du compte configuré dans le client.
+`aede-mcp` est désormais une crate du workspace Aède, dans `crates/aede-mcp`. Son exécutable partage la version d’Aède et propose deux configurations **stdio** séparées.
 
-## Ce qu’on peut demander
+Cette rubrique comprend [l’installation dans Codex](../mcp/install.md) et [les commandes, la lecture et le dépannage](../mcp/usage.md).
 
-- **Rechercher dans le catalogue** un artiste, un album ou une piste, y compris une édition précise.
-- **Consulter la couverture des crédits** pour trouver les éditions ou enregistrements dont l’identifiant manque ou dont l’enrichissement reste à faire.
-- **Comparer deux éditions locales** et voir comment Aède aligne leurs pistes.
+## Accès à toute la CLI locale
 
-Le compagnon propose des opérations de lecture du catalogue. Il ne lance pas de musique, ne modifie pas les données, ne gère pas les comptes et ne lit pas les journaux de Phémios.
+Les commandes, alias et options sont transmis à la vraie CLI : recherche, scan, récupération de métadonnées, analyses, lecture, exports, copies, sauvegardes, comptes et serveur. Les règles et confirmations restent celles de la CLI. Le MCP ne réimplémente pas le moteur.
 
-## Connecter un client sur la même machine
+```json
+{
+  "command": "/chemin/vers/aede-mcp",
+  "env": {
+    "AEDE_MCP_DATA": "/chemin/vers/les-donnees-du-catalogue",
+    "AEDE_MCP_CLI": "/chemin/vers/aede"
+  }
+}
+```
 
-1. Démarrez le [serveur HTTP local d’Aède](start.md) et relevez son port.
-2. Récupérez un [jeton de session](accounts.md) pour un compte dédié sans droits d’administration. Un compte auditeur suffit. Enregistrez uniquement le jeton dans un fichier accessible à votre compte. Sur macOS et Linux, utilisez les permissions `0600`.
-3. Configurez le client MCP pour qu’il lance `aede-mcp` (`aede-mcp.exe` sous Windows) en mode local **stdio**. Remplacez les chemins et le port dans cet exemple.
+Les chemins sont absolus. Sans `AEDE_MCP_CLI`, le compagnon utilise `aede` (`aede.exe` sous Windows) placé à côté de lui. Le catalogue est fixé par la configuration et ne peut pas être remplacé avec `--data`. Les autres chemins relatifs partent du répertoire de lancement du compagnon ; préférez des chemins absolus.
+
+Ce mode a les droits de l’utilisateur du système, comme une exécution d’Aède dans un terminal. **Il ne s’exécute pas avec les restrictions d’un compte HTTP supervisé.** Utilisez le mode de consultation ci-dessous si vous avez besoin de cette limite. Une configuration mélangeant les deux modes est refusée.
+
+Trois outils gèrent les tâches CLI courtes et longues :
+
+- `aede_command` reçoit `arguments`, une liste exacte d’arguments sans le nom de l’exécutable, et éventuellement `input`, un texte fini pour l’entrée standard. Par exemple `{"arguments":["help"]}`, puis `{"arguments":["help","scan"]}` et `{"arguments":["scan","/musique","--json"]}`.
+- `aede_job` reçoit le numéro `job` retourné et fournit la progression, le code de sortie, le succès ou l’échec et les sorties texte.
+- `aede_stop` arrête uniquement un processus lancé par ce MCP et son groupe de processus. Les changements déjà enregistrés ne sont pas annulés.
+
+Aucun shell n’interprète les arguments. Les guillemets d’un terminal ne doivent pas entourer artificiellement chaque argument. Le MCP n’ajoute jamais de confirmation à votre place. Le client doit demander votre accord avant une action sensible, comme avec les autres outils MCP.
+
+Interrogez `aede_job` jusqu’à `running: false`, `complete: true` dans les deux sorties et `input_complete: true`. Un scan, une analyse ou un serveur peut continuer au-delà d’un appel d’outil. Quatre tâches peuvent fonctionner simultanément et seize résultats sont conservés. Chaque sortie garde ses derniers 256 Kio, avec un indicateur de troncature et son volume total ; les exports complets utilisent les options de fichier de la CLI. Les limites sont 1 024 arguments, 128 Kio au total et 1 Mio d’entrée texte. L’interface graphique du terminal n’est pas affichée dans MCP : utilisez les options non interactives existantes ou une entrée texte finie. Fermer l’entrée du MCP arrête ses tâches locales encore actives. Si la CLI délègue une opération à un serveur Aède déjà lancé, arrêter son client local ne termine ni ce serveur indépendant ni sa tâche : utilisez alors la commande CLI `cancel`, comme depuis un terminal.
+
+## Application et lecteur intégré de Phémios
+
+Avec une version de Phémios annonçant `local_player_control_v1`, ajoutez `AEDE_MCP_PHEMIOS` au profil CLI. Cette variable désigne le fichier privé `phemios-player.json` dans le dossier de données du moteur intégré. Phémios le publie pendant la connexion du compte local ou serveur sélectionné et autorisé et le retire lors du remplacement de ce compte ou de sa fermeture.
+
+Le quatrième outil, `phemios_control`, accepte `status`, `play`, `pause`, `resume`, `next`, `previous` et `stop`. Pour `play`, indiquez soit une référence Aède exacte non qualifiée dans `reference`, soit une recherche littérale d’album dans `query`. Une recherche doit avoir exactement un résultat visible. Les autres actions ne prennent ni référence ni recherche. La lecture utilise le compte et le lecteur existants de Phémios : liste, onde, contrôles et preuves d’écoute suivent leur fonctionnement habituel.
+
+Une version de Phémios annonçant `local_application_control_v1` ajoute `phemios_application`. Ses commandes typées couvrent la navigation, les filtres, les préférences non secrètes, la file, le volume, la position, les radios, les podcasts, MTV, les annotations et les sorties TV. Elles utilisent le compte local ou serveur sélectionné dans l’App et ses contrôleurs existants. Les tâches CLI conservent leur catalogue local configuré et leur autorité d’opérateur.
+
+Le relais ne transmet aucun jeton HTTP au modèle et n’expose ni commande système, ni IPC/HTTP arbitraire, ni saisie d’identifiants. Le descripteur privé identifie l’installation gérée ; TCP reste en boucle locale. Chaque demande capture une inscription de la fenêtre principale et sa session/source native. Le remplacement du descripteur invalide les anciens relais. Les messages sont bornés à 16 Kio, les réponses à 32 Kio, avec quatre connexions et vingt secondes pour l’acquittement. Consultez l’état avant de répéter une action après un délai expiré.
+
+La documentation Phémios possède sa propre [section MCP](https://craft-and-code.github.io/phemios/mcp/fr/index.html), avec configuration, commandes, pagination, comptes et limites TV. La reconnaissance du Chromecast et le remplacement d’une lecture restent explicites. AirPlay conserve le sélecteur Apple de l’App ; l’acceptation matérielle reste distincte des tests du protocole.
+
+Dans ce mode, `aede_command` exige le nom de la commande CLI en premier et refuse la lecture CLI autonome ; l’aide et la liste des sorties restent consultables. Une ancienne App, une session verrouillée ou un relais absent provoquent une erreur, jamais le lancement d’un second lecteur. Sans `AEDE_MCP_PHEMIOS`, la lecture CLI autonome conserve son comportement. Le mode de consultation HTTP reste séparé et ne peut pas activer ce relais.
+
+## Consultation limitée au compte Aède
+
+L’ancien fonctionnement reste compatible : `search_catalogue`, `credit_coverage` et `compare_editions` consultent le catalogue visible du compte. Ce mode ne donne accès à aucune commande locale, modification, lecture ou administration.
+
+Démarrez le [serveur HTTP local](start.md), récupérez un [jeton de session](accounts.md) pour un compte dédié (auditeur possible), puis enregistrez uniquement ce jeton dans un fichier privé, avec les permissions `0600` sous Unix.
 
 ```json
 {
@@ -26,16 +62,10 @@ Le compagnon propose des opérations de lecture du catalogue. Il ne lance pas de
 }
 ```
 
-Le compagnon se connecte en HTTP à une adresse de boucle locale. L’exemple utilise le port HTTP local par défaut d’Aède. À l’expiration de la session, reconnectez le compte puis remplacez le jeton dans le fichier. Le compagnon respecte les droits et restrictions appliqués par Aède. Le client MCP peut transmettre les données récupérées au modèle configuré. Vérifiez ses réglages de confidentialité avant de connecter votre bibliothèque.
+Le compagnon vérifie la session avant chaque consultation. Le fichier de jeton doit être un fichier ordinaire privé : un tube nommé ou un autre fichier spécial est refusé avant son ouverture. Les trois outils annoncent explicitement leur caractère de consultation sans modification dans leurs annotations MCP. Le serveur applique les droits du compte et le contrôle parental. L’adresse doit être une origine HTTP numérique en boucle locale, sans redirection, identifiant ni chemin. Un jeton expiré ou révoqué reste une erreur jusqu’à son remplacement. Votre client MCP peut transmettre les résultats au modèle configuré selon ses propres réglages.
 
-## Préparer une version
+## Compilation et distribution
 
-Le compagnon est un exécutable précompilé. Pour un essai sur votre machine, vous pouvez le déposer dans le dossier ignoré `dist/mcp/` du dépôt Aède. Les archives CLI peuvent inclure les binaires produits par les Actions d’un dépôt GitHub privé.
+`cargo build -p aede-mcp -p aede-cli --locked` compile les deux exécutables. Ils sont construits et inclus ensemble dans les archives CLI, avec les notices des dépendances. Aucun dépôt privé, jeton GitHub ou téléchargement séparé n’est nécessaire.
 
-### Configurer les deux dépôts
-
-1. Créez un dépôt GitHub privé pour le code du compagnon et son workflow. GitHub compile et teste le compagnon sur Apple Silicon, Linux x86‑64 et ARM64 (musl), et Windows x64. Un lancement manuel permet de vérifier les builds avant de créer un tag.
-2. Dans le dépôt public Aède, ouvrez **Settings → Secrets and variables → Actions**. Créez la variable `AEDE_MCP_REPOSITORY` avec le nom `propriétaire/dépôt` du dépôt privé. Ajoutez un jeton GitHub à accès limité à ce seul dépôt, avec la permission **Contents: Read-only**, dans le secret `AEDE_MCP_READ_TOKEN`.
-3. Poussez d’abord le tag prévu pour Aède dans le dépôt privé. Attendez que son workflow crée la release privée avec les binaires, les sommes SHA-256 et les notices de licence. Poussez ensuite le même tag dans Aède. Son workflow récupère les fichiers de chaque cible, vérifie la somme de l’exécutable et l’ajoute à l’archive CLI correspondante.
-
-Laissez `AEDE_MCP_TARGETS` vide pour inclure toutes les cibles. Une liste de cibles Rust séparées par des virgules permet de restreindre l’intégration, par exemple à `aarch64-apple-darwin` pour Apple Silicon. Le binaire s’appelle `aede-mcp-<cible>` avec l’extension `.exe` sous Windows. Les fichiers `.sha256` et `.LICENSES.txt` portent le même nom de base. Pour chaque cible activée, le build exige les trois fichiers. Une fois l’archive CLI d’Aède publiée, le binaire est téléchargeable. Son code source reste dans le dépôt privé séparé.
+Les contrôles du dépôt vérifient les profils, le protocole, les erreurs, les sorties bornées, l’arrêt des tâches et les mêmes requêtes qu’en CLI, sur des comptes et fichiers temporaires. La validation des binaires Windows/Linux et de la lecture sur matériel reste propre à chaque environnement. Le [contrat technique](../../server/mcp.md) détaille les limites et la vérification.

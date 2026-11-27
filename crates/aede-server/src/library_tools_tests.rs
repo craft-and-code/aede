@@ -2,6 +2,60 @@ use super::*;
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{encoded, start_server, test_runtime};
 const ROOT: &str = "/api/admin/v1/library-tools";
+
+#[test]
+fn backup_restore_preserves_the_personalized_original_administrators_credentials() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let old = login(address, "operator");
+        let document = http(
+            address,
+            "GET",
+            &format!("{ROOT}/documents?kind=backup"),
+            Some(&old),
+            "",
+        )
+        .1["document"]
+            .clone();
+        let secret = "a personalized administrator passphrase";
+        assert_eq!(
+            http(
+                address,
+                "PATCH",
+                "/api/admin/v1/accounts/operator",
+                Some(&old),
+                &value!({"username":"personal-admin","password":secret}).to_string()
+            )
+            .0,
+            200
+        );
+        let reply = http(
+            address,
+            "POST",
+            "/api/auth/v1/session",
+            None,
+            &value!({"username":"personal-admin","password":secret}).to_string(),
+        )
+        .1;
+        let token = reply["token"].as_str().unwrap();
+        let mut input = value!({"kind":"backup","document":document,"preserve_local_admin":true});
+        let (status, preview, _) = request(address, "documents", token, input.clone());
+        assert_eq!(status, 200, "{preview}");
+        input["apply"] = value!(true);
+        input["revision"] = preview["revision"].clone();
+        input["document_revision"] = preview["document_revision"].clone();
+        let (status, reply, _) = request(address, "documents", token, input);
+        assert_eq!(status, 200, "{reply}");
+        let accounts = fixture.accounts();
+        assert_eq!(
+            accounts.authenticate("personal-admin", secret).unwrap().id,
+            "local"
+        );
+        assert!(accounts.find("operator").is_none());
+        server.abort();
+    });
+}
 fn request(address: SocketAddr, path: &str, token: &str, body: Value) -> (u16, Value, String) {
     http(
         address,

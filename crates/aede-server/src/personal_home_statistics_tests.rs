@@ -47,6 +47,11 @@ fn home_statistics_are_private_bounded_and_include_account_creation_without_publ
         serde_json::json!([])
     );
     assert_eq!(http(address, "GET", route, Some(&auditor), "").0, 200);
+    let empty = http(address, "GET", route, Some(&bob), "").1;
+    assert_eq!(empty["duration"]["recorded_native_ms"], 0);
+    assert_eq!(empty["daily"][6]["native_ms"], 0);
+    assert_eq!(empty["daily"][6]["native_visits"], 0);
+    assert_eq!(empty["daily"][6]["coverage"], "complete");
     assert_eq!(http(address, "GET", route, None, "").0, 401);
     for query in [
         "owner=bob",

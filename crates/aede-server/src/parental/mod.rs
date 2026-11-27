@@ -44,7 +44,7 @@ pub(super) fn refused(reason: &str) -> ApiError {
     )
 }
 pub(super) fn load(state: &ApiState) -> Result<ParentalStore, ApiError> {
-    match ParentalStore::load_optional(&aede_core::parental::path(&state.data_dir)) {
+    let mut data = match ParentalStore::load_optional(&aede_core::parental::path(&state.data_dir)) {
         Ok(Some(data)) => {
             state.parental.seen_store.store(true, Ordering::Release);
             Ok(data)
@@ -56,7 +56,16 @@ pub(super) fn load(state: &ApiState) -> Result<ParentalStore, ApiError> {
             state.parental.seen_store.store(true, Ordering::Release);
             Err(unavailable())
         }
+    }?;
+    if let Some(accounts) = auth::load_accounts(state)? {
+        for account in accounts.all() {
+            if account.parental_reset_revision() > 0 {
+                data.apply_account_reset(&account.id, account.parental_reset_revision())
+                    .map_err(|_| unavailable())?;
+            }
+        }
     }
+    Ok(data)
 }
 pub(super) fn snapshot(state: &ApiState, owner: &str) -> Result<PolicySnapshot, ApiError> {
     Ok(load(state)?.policy(owner))

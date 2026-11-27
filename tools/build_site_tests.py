@@ -249,6 +249,17 @@ class HomeTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
+    def test_mcp_has_its_own_bilingual_navigation_and_overview_card(self):
+        pages = [{"slug": "server/mcp", "section": "mcp", "title": {"en": "Overview", "fr": "Présentation"}},
+                 {"slug": "mcp/install", "section": "mcp", "title": {"en": "Installation", "fr": "Installation"}},
+                 {"slug": "mcp/usage", "section": "mcp", "title": {"en": "Usage and limits", "fr": "Utilisation et limites"}}]
+        for language in ("en", "fr"):
+            navigation = builder.sidebar(pages, language, f"docs/{language}/mcp/install.html", "mcp/install")
+            self.assertIn('data-nav-section="mcp" open', navigation)
+            self.assertIn('data-card-section="mcp"', builder.overview(pages, language).html)
+            self.assertIn('href="../server/mcp.html"', navigation)
+            self.assertNotIn('data-nav-section="server"', navigation)
+
     def test_share_preview_uses_current_localized_image_on_home_and_documentation(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = StatisticsFixture(directory)

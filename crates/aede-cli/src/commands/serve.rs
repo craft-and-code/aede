@@ -86,7 +86,12 @@ pub fn serve(args: &Args) -> Res {
         None
     };
     let desktop_ready = owner_lease.is_some();
-    let desktop_https = owner_lease.as_ref().is_some_and(|(_, tls)| tls.is_some());
+    let desktop_https = owner_lease
+        .as_ref()
+        .is_some_and(|(_, tls, _)| tls.is_some());
+    let interactive_login = owner_lease
+        .as_ref()
+        .is_some_and(|(_, _, initialized)| *initialized);
     let scan_args = args.clone();
     let data_dir = super::data_dir(args);
     let job_data = data_dir.clone();
@@ -101,7 +106,7 @@ pub fn serve(args: &Args) -> Res {
             let protocol = if desktop_https { 2 } else { 1 };
             let scheme = if desktop_https { "https" } else { "http" };
             println!(
-                "{{\"desktopProtocol\":{protocol},\"desktopControl\":1,\"address\":\"{scheme}://{address}\"}}"
+                "{{\"desktopProtocol\":{protocol},\"desktopControl\":1,\"interactiveLogin\":{interactive_login},\"address\":\"{scheme}://{address}\"}}"
             );
             return;
         }
@@ -117,7 +122,7 @@ pub fn serve(args: &Args) -> Res {
         }
     };
     let result = match owner_lease {
-        Some((control, tls)) => aede_server::serve_with_desktop_control(
+        Some((control, tls, _)) => aede_server::serve_with_desktop_control(
             &data_dir,
             options,
             admin_token,

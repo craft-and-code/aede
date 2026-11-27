@@ -30,7 +30,7 @@ L’archive complète contient catalogue, analyses, données personnelles, sourc
 
 Les publications sont atomiques fichier par fichier, sans transaction globale sur les sept magasins. Une interruption peut nécessiter de terminer la restauration. Cette limite s’applique également à l’import de règles sur deux magasins.
 
-Restaurer les comptes révoque les clés restaurées et renouvelle l’époque des sessions : les clients doivent se reconnecter. `preserve_local_admin:true` est réservé à l’administrateur exact `phemios-local`. Il conserve son accès géré par cette installation pour permettre le redémarrage du moteur local, restaure les autres comptes fournis et l’indique dans `managed_principal_preserved`. Les anciens jetons de session ne sont pas conservés.
+Restaurer les comptes révoque les clés restaurées et renouvelle l’époque des sessions : les clients doivent se reconnecter. `preserve_local_admin:true` est réservé à l’administrateur authentifié propriétaire de `local`, y compris après initialisation de ses identifiants personnels. Il conserve son accès géré par cette installation pour permettre le redémarrage du moteur local, restaure les autres comptes fournis et l’indique dans `managed_principal_preserved`. Les anciens jetons de session ne sont pas conservés.
 
 ## AcoustID
 

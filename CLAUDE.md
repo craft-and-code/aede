@@ -48,6 +48,7 @@ These are fundamental properties of Aède:
 - `crates/aede-devices` — explicit discovery, control and original-audio transport for LAN players.
 - `crates/aede-server` — local HTTP/JSON/WebSocket API over the core.
 - `crates/aede-cli` — command-line interface and user-facing behaviour.
+- `crates/aede-mcp` — stdio MCP companion: local CLI jobs or account-scoped HTTP reads.
 - `docs/` — architecture, design decisions, milestone plans and behavioural documentation.
 - `tools/` — development and verification scripts.
 - `site/` — project website.

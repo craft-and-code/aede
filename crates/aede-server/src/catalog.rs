@@ -57,6 +57,10 @@ pub(super) fn release_item(
 
 pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
     let mut capabilities = vec![
+        "desktop_account_init_v1",
+        "account_deletion_v1",
+        "account_revocation_v1",
+        "account_promotion_v1",
         "lyrics_timing_summary",
         "original_exports",
         "export_companions_v1",

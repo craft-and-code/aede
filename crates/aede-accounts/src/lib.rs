@@ -85,6 +85,7 @@ pub struct Account {
     /// Most recent administration time in Unix seconds.
     pub updated_at: u64,
     revision: u64,
+    parental_reset_revision: u64,
     password_hash: String,
 }
 
@@ -104,6 +105,10 @@ impl Account {
     /// Credential generation captured by a session; changes invalidate it.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+    /// Policies through this committed revision were cleared by an explicit promotion.
+    pub fn parental_reset_revision(&self) -> u64 {
+        self.parental_reset_revision
     }
 }
 
@@ -129,6 +134,7 @@ impl Accounts {
                 created_at: now,
                 updated_at: now,
                 revision: 1,
+                parental_reset_revision: 0,
                 password_hash: hash_password(password)?,
             }],
             api_keys: Vec::new(),
@@ -235,6 +241,7 @@ impl Accounts {
             created_at: now,
             updated_at: now,
             revision: 1,
+            parental_reset_revision: 0,
             password_hash: hash_password(password)?,
         });
         Ok(())
@@ -245,9 +252,49 @@ impl Accounts {
         self.edit(username, now, |account| account.role = role)
     }
 
+    /// Commit administrator privileges and the parental reset in the same credential replacement.
+    /// The reset revision also prevents old restrictions returning after a later demotion.
+    pub fn promote_unrestricted(
+        &mut self,
+        username: &str,
+        policy_revision: u64,
+        now: u64,
+    ) -> Result<(), String> {
+        let account = self
+            .find(username)
+            .ok_or("no account has this login name")?;
+        if account.parental_reset_revision > policy_revision {
+            return Err("parental policy revision conflict".into());
+        }
+        let reset = next_revision(policy_revision)?;
+        self.edit(username, now, |account| {
+            account.role = Role::Administrator;
+            account.parental_reset_revision = reset;
+        })
+    }
+
     /// Disable or enable access, preserving every personal record.
     pub fn set_enabled(&mut self, username: &str, enabled: bool, now: u64) -> Result<(), String> {
         self.edit(username, now, |account| account.enabled = enabled)
+    }
+
+    /// Remove credentials and client keys while retaining at least one enabled administrator.
+    /// Personal documents belong to the storage adapter and retain their immutable owner.
+    pub fn remove(&mut self, username: &str) -> Result<(), String> {
+        let account = self
+            .find(username)
+            .ok_or("no account has this login name")?;
+        let owner = account.id.clone();
+        if !self
+            .records
+            .iter()
+            .any(|other| other.id != owner && other.enabled && other.role == Role::Administrator)
+        {
+            return Err("keep at least one enabled administrator".into());
+        }
+        self.records.retain(|account| account.id != owner);
+        self.purge_api_keys(&owner);
+        Ok(())
     }
 
     /// Rename a login without moving personal data.
@@ -409,7 +456,7 @@ pub fn to_json(accounts: &Accounts) -> Json {
         "format_version": FORMAT_VERSION,
         "epoch": accounts.epoch,
         "account": accounts.records.iter().map(|account| {
-            serde_json::json!({
+            let mut row = serde_json::json!({
                 "id": account.id,
                 "username": account.username,
                 "role": account.role.as_str(),
@@ -418,7 +465,11 @@ pub fn to_json(accounts: &Accounts) -> Json {
                 "updated_at": account.updated_at,
                 "revision": account.revision,
                 "password_hash": account.password_hash,
-            })
+            });
+            if account.parental_reset_revision > 0 {
+                row["parental_reset_revision"] = account.parental_reset_revision.into();
+            }
+            row
         }).collect::<Vec<_>>(),
     });
     if !accounts.api_keys.is_empty() {
@@ -566,6 +617,12 @@ pub fn from_json(root: &Json) -> Result<Accounts, InvalidStore> {
             created_at: number("created_at")?,
             updated_at: number("updated_at")?,
             revision,
+            parental_reset_revision: match row.get("parental_reset_revision") {
+                None => 0,
+                Some(value) => json_u64(value)
+                    .filter(|value| *value > 0 && *value <= MAX_REVISION)
+                    .ok_or_else(invalid)?,
+            },
             password_hash: hash.into(),
         });
     }

@@ -221,7 +221,7 @@ fn restore(
             .session
             .as_ref()
             .ok_or_else(auth::unauthorized)?;
-        if actor.username != "phemios-local" || actor.owner != user::LOCAL_USER {
+        if actor.owner != user::LOCAL_USER {
             return Err(refused(
                 "managed principal preservation requires its exact local administrator",
             ));
@@ -231,7 +231,7 @@ fn restore(
             accounts
                 .preserve_local_administrator(
                     current.accounts.held().ok_or_else(storage)?,
-                    "phemios-local",
+                    &actor.username,
                 )
                 .map_err(refused)?;
             incoming.accounts = backup::Part::Held(accounts);

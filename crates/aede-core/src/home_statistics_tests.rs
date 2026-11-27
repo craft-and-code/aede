@@ -36,6 +36,35 @@ fn listen(catalog: &Catalog, owner: &str, id: u32, at: u64, ms: u64, completed: 
     }
 }
 #[test]
+fn a_named_account_without_any_native_listens_has_measured_zero_today() {
+    let catalog = library();
+    let now = 1_796_208_000; // A fixed civil date; no wall-clock dependency.
+    let mut data = UserData::default();
+    data.record_play(listen(&catalog, "other-owner", 0, now - 120, 90_000, true));
+    let result = report(
+        &catalog,
+        &data,
+        "new-owner",
+        Some(now - 60),
+        now,
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(result["duration"]["recorded_native_ms"], 0);
+    let days = result["daily"].as_array().unwrap();
+    assert!(
+        days.iter()
+            .all(|day| day["native_ms"] == 0 && day["native_visits"] == 0)
+    );
+    assert!(days[..6].iter().all(|day| day["coverage"] == "not_started"));
+    assert_eq!(
+        days[6]["coverage"], "complete",
+        "a known empty account must not acquire unknown listening"
+    );
+    assert_eq!(result["top_tracks"], json!([]));
+}
+
+#[test]
 fn rankings_use_owner_counters_while_durations_and_completion_use_native_evidence() {
     let catalog = library();
     let mut data = UserData::default();

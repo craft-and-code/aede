@@ -1,0 +1,50 @@
+[
+  {
+    "slug": "server/mcp",
+    "section": "mcp",
+    "title": {
+      "en": "Overview and profiles",
+      "fr": "Présentation et profils"
+    },
+    "description": {
+      "en": "Choose full local CLI access or account-scoped reads through the workspace MCP companion.",
+      "fr": "Choisir entre la CLI locale complète et la consultation limitée à un compte avec le compagnon MCP du workspace."
+    },
+    "source": {
+      "en": "docs/server/mcp.md",
+      "fr": "docs/fr/server/mcp.md"
+    }
+  },
+  {
+    "slug": "mcp/install",
+    "section": "mcp",
+    "title": {
+      "en": "Install and connect",
+      "fr": "Installer et connecter"
+    },
+    "description": {
+      "en": "Build matching binaries, select the catalogue and configure Codex or another stdio client.",
+      "fr": "Compiler les exécutables correspondants, choisir le catalogue et configurer Codex ou un autre client stdio."
+    },
+    "source": {
+      "en": "docs/mcp/install.md",
+      "fr": "docs/fr/mcp/install.md"
+    }
+  },
+  {
+    "slug": "mcp/usage",
+    "section": "mcp",
+    "title": {
+      "en": "Commands, playback and troubleshooting",
+      "fr": "Commandes, lecture et dépannage"
+    },
+    "description": {
+      "en": "Use exact CLI commands, interpret jobs, distinguish playback paths and troubleshoot explicit failures.",
+      "fr": "Utiliser les commandes CLI, comprendre les tâches, distinguer les lecteurs et diagnostiquer les refus."
+    },
+    "source": {
+      "en": "docs/mcp/usage.md",
+      "fr": "docs/fr/mcp/usage.md"
+    }
+  }
+]

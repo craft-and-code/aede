@@ -55,6 +55,7 @@ echo "-> Masked account entry in real pseudo-terminals"
 stats_target="${CARGO_TARGET_DIR:-target}"
 python3 tools/accounts_terminal_tests.py --binary "$stats_target/debug/aede"
 python3 tools/playback_terminal_tests.py --binary "$stats_target/debug/aede"
+python3 crates/aede-mcp/tests/stdio_smoke.py "$stats_target/debug/aede-mcp" "$stats_target/debug/aede"
 
 echo "-> Generated project statistics and bilingual documentation"
 python3 tools/project-stats.py --tests --output "$stats_target/project-stats.json"

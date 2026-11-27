@@ -23,7 +23,7 @@ Generated home and documentation pages version their local scripts and styles by
 `docs/site-manual-cli.json`, `docs/site-server-dsp.json` and any further `docs/site-*.json` manifest declare the published pages. Each entry provides:
 
 - `slug`: stable, lowercase URL path without `.html`, for example `cli/query`;
-- `section`: `manual`, `cli`, `server`, `compatibility` or `dsp`; `compatibility` is the dedicated **Compatible Aède** section for client developers;
+- `section`: `manual`, `cli`, `server`, `mcp`, `compatibility` or `dsp`; `compatibility` is the dedicated **Compatible Aède** section for client developers;
 - `title` and `description`: English and French metadata;
 - `source`: the English and French Markdown paths;
 - optional `command` and `group`: command label and sidebar category;
@@ -58,6 +58,8 @@ The DSP sample-rate guide distinguishes original DSD clocks, listening PCM and n
 Translated topic references preserve their original English heading fragments as empty `<div id="original-fragment" data-legacy-anchor></div>` anchors before the translated headings. Keep those anchors when editing so that existing deep links continue to resolve. The website and repository documentation checks validate these explicit IDs.
 
 The first Markdown H1 supplies the article title fragment; manifest metadata supplies its displayed title. Headings use stable GitHub-style IDs, including duplicate suffixes. Supported authored Markdown includes ATX/setext headings, fenced and indented code, paragraphs, nested ordered/unordered and task lists, blockquotes, GFM tables, inline code/emphasis/strikethrough, inline/reference links, images, autolinks and repository-authored HTML such as `details`/`summary`. This renderer is intended only for trusted documentation in the repository, never for visitor input. It is not an HTML sanitizer or a complete CommonMark implementation.
+
+The dedicated **MCP — AI assistants** section is registered in `docs/site-mcp.json`: overview/profiles, installation, and commands/playback/troubleshooting. The original `server/mcp` URL remains stable while moving into this navigation section; its Markdown is not duplicated. Maintain both languages and the CLI-versus-Phémios player boundary together.
 
 ## Landing-page languages
 

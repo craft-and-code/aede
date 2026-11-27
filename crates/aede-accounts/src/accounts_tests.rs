@@ -3,6 +3,34 @@ use super::*;
 use super::test_support::*;
 
 #[test]
+fn deletion_preserves_other_credentials_and_never_reuses_the_removed_owner() {
+    let mut data = accounts();
+    let before = data.clone();
+    assert!(data.remove("operator").is_err());
+    assert_eq!(data, before);
+    data.create("alice", PASSWORD, Role::User, 20).unwrap();
+    let owner = data.find("alice").unwrap().id.clone();
+    let epoch = data.epoch().to_owned();
+    let revision = data.find("alice").unwrap().revision();
+    data.create_api_key("alice", "Player", 20).unwrap();
+    data.remove("ALICE").unwrap();
+    assert!(data.session_account(&owner, &epoch, revision).is_none());
+    assert_eq!(data, before);
+    data.create("alice", PASSWORD, Role::User, 21).unwrap();
+    assert_ne!(data.find("alice").unwrap().id, owner);
+    assert_eq!(from_json(&to_json(&data)).unwrap(), data);
+    data.create("second", PASSWORD, Role::Administrator, 22)
+        .unwrap();
+    data.set_enabled("second", false, 23).unwrap();
+    let unchanged = data.clone();
+    assert!(data.remove("operator").is_err());
+    assert_eq!(data, unchanged);
+    data.set_enabled("second", true, 24).unwrap();
+    data.remove("operator").unwrap();
+    assert_eq!(from_json(&to_json(&data)).unwrap(), data);
+}
+
+#[test]
 fn bootstrap_preserves_local_ownership_and_passwords_are_salted_and_private() {
     let first = accounts();
     let second = accounts();
@@ -335,4 +363,47 @@ fn managed_restore_purges_keys_of_a_removed_same_name_account() {
     );
     assert!(incoming.api_keys("phemios-local").unwrap().is_empty());
     assert!(incoming.authenticate_api_key(&retained).is_some());
+}
+
+#[test]
+fn confirmed_promotion_persists_its_reset_with_credentials_and_retains_the_owner_and_password() {
+    let password = "A fictional personal password";
+    let mut data = Accounts::bootstrap("operator", password, 10).unwrap();
+    data.create("listener", password, Role::User, 10).unwrap();
+    let original = data.find("listener").unwrap().clone();
+    data.promote_unrestricted("listener", 7, 11).unwrap();
+    let mut restored = from_json(&to_json(&data)).unwrap();
+    let current = restored.authenticate("listener", password).unwrap();
+    assert_eq!(current.id, original.id);
+    assert_eq!(current.role, Role::Administrator);
+    assert_eq!(current.parental_reset_revision(), 8);
+    assert!(current.revision() > original.revision());
+    restored.set_role("listener", Role::User, 12).unwrap();
+    assert_eq!(
+        restored.find("listener").unwrap().parental_reset_revision(),
+        8
+    );
+    let before = restored.clone();
+    assert!(restored.promote_unrestricted("listener", 6, 13).is_err());
+    assert_eq!(restored, before);
+    for value in [
+        serde_json::json!(null),
+        serde_json::json!(-1),
+        serde_json::json!(0),
+        serde_json::json!(1u64 << 53),
+    ] {
+        let mut malformed = to_json(&restored);
+        malformed["account"][1]["parental_reset_revision"] = value;
+        assert!(from_json(&malformed).is_err());
+    }
+    let legacy = Accounts::bootstrap("legacy", password, 1).unwrap();
+    assert!(
+        to_json(&legacy)["account"][0]
+            .get("parental_reset_revision")
+            .is_none()
+    );
+    assert_eq!(
+        from_json(&to_json(&legacy)).unwrap().all()[0].parental_reset_revision(),
+        0
+    );
 }

@@ -10,6 +10,8 @@
 
 ## Behaviour
 
+Administrators may explicitly delete another account's credentials through the owner-confirmed HTTP operation. The final enabled administrator and active parental supervisors remain protected. Credential deletion purges client keys and invalidates existing sessions, while personal documents retain their original immutable owner. Reusing a login name creates a new owner. See the [HTTP account contract](../server/accounts.md).
+
 Accounts share one catalog. Favourites, ratings, notes, listening history, counts and collections remain scoped by the authenticated account's stable owner ID. A request cannot select another owner. The operating-system owner remains trusted: the CLI can manage accounts without an HTTP session, and existing CLI personal commands continue to use `local`.
 
 The first account is an administrator whose owner ID is `local`, preserving existing personal data without rewriting `user.json`. Other accounts receive generated immutable IDs. Login names can change without changing ownership. Disabling an account keeps its personal data and prevents authentication. At least one administrator must remain enabled. There is no public registration or email-based recovery; the local operator can reset credentials.
@@ -35,3 +37,15 @@ Adapter favourites/ratings, static playlists and client-declared scrobbles use t
 Account changes and account-wide revocation purge affected keys. Restoring credentials rotates the epoch and purges restored keys; a backup without accounts preserves the current credentials/keys. Revoking one key leaves other keys and native sessions valid; ordinary logout remains session-only. Key management stays with the trusted local CLI under the shared writer lock. The graph remains shared; adapter-specific browsing hierarchy and XML/JSON encoding belong to the server.
 
 Backup envelope version 3 adds the independently versioned accounts store. Versions 1 and 2 remain readable, and their absent accounts part never deletes or replaces an existing account store. Sessions are never backed up. Resetting the rebuildable catalog preserves accounts.
+
+## Confirmed unrestricted promotion
+
+An owner/revision-confirmed HTTP promotion records the `admin` role and an optional private `parental_reset_revision` in the same atomic credential replacement. Absent markers in legacy account documents mean no reset. The parental store applies this committed revision in memory, clearing the matching policy and supervision lock while retaining usage evidence. This avoids a two-file intermediate state with restrictions lifted but promotion not committed. Credential generation changes revoke prior sessions and client keys; stable ownership and private documents remain untouched. The marker remains through later demotion, so old restrictions cannot reappear. A new deliberate policy save advances past the marker and may configure rules again. HTTP credential deletion first materializes the already-effective reset before removing its marker, so obsolete supervision locks cannot return.
+
+Backup capture exports effective parental rules after applying committed account resets, without rewriting source files. Restore preflight refuses a parental part whose rules would be silently discarded by the selected or retained credentials' reset markers, before publishing any store. A credentials-only restore that would change retained effective policies is also refused; include matching parental data or a current normalized parental snapshot. Restoring matching older credentials and policies remains an explicit local recovery operation. Normalized snapshots and newer policies remain independently restorable.
+
+## Desktop default-account initialization
+
+Phémios uses a generated secret until the user explicitly initializes the default administrator. An owner-confirmed PATCH supplies `expected_owner`, a personal login and a new password, retaining owner `local` and all of its personal records. The optional owner guard returns 409 after a concurrent identity replacement. Account initialization does not merge another existing owner or rewrite private documents.
+
+The explicit TLS desktop bootstrap accepts `interactive:true`. With an initialized existing credential store it starts only the owned loopback listener, without password reset, session allocation or default-account recreation. Credential-free startup refuses missing/corrupt stores. Legacy credential-bearing bootstrap validation remains supported. Readiness includes `interactiveLogin`, derived from the retained original account. `desktop_account_init_v1` advertises the startup and owner-confirmation contract together. Initialization removes the generated desktop secret, and subsequent authentication requires the chosen password.

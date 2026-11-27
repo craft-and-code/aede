@@ -26,7 +26,12 @@ pub(super) fn days(
     let mut date = now_stamp.to_zoned(zone.clone()).date();
     let undated = plays.iter().any(|play| play.at == 0);
     let complete = !undated
-        && !plays.is_empty()
+        && (!plays.is_empty()
+            || (created_at.is_some()
+                && !data
+                    .native_buckets
+                    .iter()
+                    .any(|row| row.owner == owner && (row.ms > 0 || row.visits > 0))))
         && native_events.is_some_and(|count| count == plays.len() as u64);
     let coverage = data
         .native_coverage

@@ -127,47 +127,15 @@ jobs:
           "$binary" --version --json
           "$binary" help > /dev/null
 
-      - name: Download the optional prebuilt MCP companion
-        if: ${{ github.ref_type == 'tag' && vars.AEDE_MCP_REPOSITORY != '' }}
+      - name: Generate MCP third-party notices from the locked workspace crate
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.AEDE_MCP_READ_TOKEN }}
-          MCP_REPOSITORY: ${{ vars.AEDE_MCP_REPOSITORY }}
-          MCP_TARGETS: ${{ vars.AEDE_MCP_TARGETS }}
-          MCP_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          targets="${MCP_TARGETS//[[:space:]]/}"
-          if [ -n "$targets" ]; then
-            case ",$targets," in
-              *","${MCP_TARGET}","*) ;;
-              *) exit 0 ;;
-            esac
-          fi
-          : "${GH_TOKEN:?Configure the read-only AEDE_MCP_READ_TOKEN secret}"
-          extension=""
-          if [ "$RUNNER_OS" = Windows ]; then extension=".exe"; fi
-          asset="aede-mcp-${MCP_TARGET}${extension}"
+          cargo install --locked --features cli --version 0.9.3 cargo-about
           mkdir -p dist/mcp
-          gh release download "$GITHUB_REF_NAME" --repo "$MCP_REPOSITORY" \
-            --dir dist/mcp --pattern "$asset" --pattern "$asset.sha256" \
-            --pattern "$asset.LICENSES.txt"
-          (
-            cd dist/mcp
-            expected="$(awk 'NR == 1 {print $1}' "$asset.sha256")"
-            if command -v sha256sum >/dev/null; then
-              actual="$(sha256sum "$asset" | awk '{print $1}')"
-            else
-              actual="$(shasum -a 256 "$asset" | awk '{print $1}')"
-            fi
-            if [ "$expected" != "$actual" ]; then
-              echo "::error::MCP checksum mismatch for $asset"
-              exit 1
-            fi
-            mv "$asset" "aede-mcp${extension}"
-            chmod +x "aede-mcp${extension}"
-            mv "$asset.LICENSES.txt" "AEDE-MCP-NOTICES.txt"
-          )
+          cargo about generate --locked --manifest-path crates/aede-mcp/Cargo.toml \
+            --config crates/aede-mcp/about.toml crates/aede-mcp/about.hbs \
+            > dist/mcp/AEDE-MCP-NOTICES.txt
 
       # One archive per platform, named so the Releases page needs no legend,
       # holding the binary and the two files somebody unpacking it will want:
@@ -181,13 +149,11 @@ jobs:
           name="aede-CLI-${version}-${{ matrix.label }}"
           mkdir -p "dist/${name}"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "target/${{ matrix.target }}/release/aede.exe" "dist/${name}/"
+            cp "target/${{ matrix.target }}/release/aede.exe" "target/${{ matrix.target }}/release/aede-mcp.exe" "dist/${name}/"
           else
-            cp "target/${{ matrix.target }}/release/aede" "dist/${name}/"
+            cp "target/${{ matrix.target }}/release/aede" "target/${{ matrix.target }}/release/aede-mcp" "dist/${name}/"
           fi
-          for companion in dist/mcp/aede-mcp dist/mcp/aede-mcp.exe dist/mcp/AEDE-MCP-NOTICES.txt; do
-            if [ -f "$companion" ]; then cp "$companion" "dist/${name}/"; fi
-          done
+          cp dist/mcp/AEDE-MCP-NOTICES.txt "dist/${name}/"
           cp LICENSE README.md crates/aede-audio/THIRD_PARTY_NOTICES.txt "dist/${name}/"
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then

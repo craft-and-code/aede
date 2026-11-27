@@ -17,7 +17,7 @@ const INPUT: &str = r#"{"username":"desktop-test","password":"desktop-test-passw
 #[test]
 fn bootstrap_retains_account_identity_and_catalog() {
     let data = Data::new("retained");
-    bootstrap(&data.0, INPUT).unwrap();
+    assert!(bootstrap(&data.0, INPUT).unwrap().1);
     let before = std::fs::read(accounts::accounts_path(&data.0)).unwrap();
     bootstrap(&data.0, INPUT).unwrap();
     assert_eq!(
@@ -69,6 +69,20 @@ fn desktop_tls_bootstrap_rejects_bad_identity_before_creating_stores() {
     assert!(bootstrap(&data.0, &input).is_err());
     assert!(!accounts::accounts_path(&data.0).exists());
     assert!(!store::catalog_path(&data.0).exists());
+}
+
+#[test]
+fn interactive_hosting_cannot_create_an_anonymous_or_plaintext_installation() {
+    let data = Data::new("interactive-refusal");
+    for request in [
+        r#"{"interactive":true}"#,
+        r#"{"interactive":false}"#,
+        r#"{"interactive":true,"username":"operator","password":"a long test passphrase"}"#,
+    ] {
+        assert!(bootstrap(&data.0, request).is_err());
+        assert!(!accounts::accounts_path(&data.0).exists());
+        assert!(!store::catalog_path(&data.0).exists());
+    }
 }
 
 #[test]

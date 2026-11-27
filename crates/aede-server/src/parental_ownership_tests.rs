@@ -25,6 +25,8 @@ async fn supervising_administrator_exclusively_controls_rules_and_account_mutati
                 assert_eq!(http(address, "PATCH", "/api/admin/v1/accounts/alice", Some(credential), &change.to_string()).0, 403);
             }
             assert_eq!(http(address, "DELETE", "/api/admin/v1/accounts/alice/sessions", Some(credential), "").0, 403);
+            assert_eq!(http(address, "DELETE", "/api/admin/v1/accounts/alice", Some(credential),
+                &json!({"expected_owner":saved["owner"]}).to_string()).0, 403);
         }
         // The controlling administrator cannot lose its authority and strand the lock.
         for credential in [&other, crate::accounts_test_support::ADMIN_TOKEN] {
@@ -32,6 +34,8 @@ async fn supervising_administrator_exclusively_controls_rules_and_account_mutati
                 r#"{"password":"a replacement test passphrase"}"#).0, 403);
         }
         assert_eq!(http(address, "PATCH", "/api/admin/v1/accounts/operator", Some(&other), r#"{"role":"user"}"#).0, 403);
+        assert_eq!(http(address, "DELETE", "/api/admin/v1/accounts/operator", Some(&other),
+            &json!({"expected_owner":admin_id}).to_string()).0, 403);
         let mut disabled = saved["policy"].clone(); disabled["enabled"] = json!(false);
         let released = save_policy(address, &admin, "alice", disabled);
         assert!(released["locked_by"].is_null());
