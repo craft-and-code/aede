@@ -1,5 +1,7 @@
 # Lecture PCM authentifiée v1
 
+Les messages de format PCM ajoutent `source_precision: {"bit_depth": 24, "floating": false}`, issu des propriétés de la source admise. Une précision inconnue vaut `null` ; `floating` reconnaît les codecs `pcm_float`, `fl32` et `fl64` d’origine, et non la représentation de calcul float64 du DSP. Le booléen optionnel `lossless` distingue une précision sans perte inconnue de celle d’un décodeur avec perte ; les transports TV entiers refusent les sources sans perte de précision non établie. Ces faits ne certifient pas la sortie physique du récepteur. Un client utilisant un codec entier doit refuser une précision source connue qu’il ne peut pas conserver. Les contrats de transport entier original et DoP sont inchangés.
+
 Les comptes supervisés suivent aussi les [règles parentales et réservations PCM courtes](parental.md#écoute-contrôlée) ; un transport original ne peut pas remplacer leur lecture contrôlée.
 
 `GET /api/me/v1/playback` passe en WebSocket pour une piste actuelle du catalogue ou une file finie dont l’ordre est explicite. Fournissez exactement un en-tête `Authorization: Bearer <session>`, en WS sur HTTP local ou WSS sur [HTTPS](remote.md). Seuls `user` et `admin` peuvent lire, car la lecture écrit l’historique privé ; un `auditor` reçoit `403 forbidden`. Le jeton administratif historique n’authentifie pas cette route, même localement. Aucun paramètre d’URL n’est accepté.

@@ -1,10 +1,11 @@
 //! Explicit, finite LAN playback on SlimProto, UPnP AV, OpenHome and Cast devices.
 //!
 //! This controller is separate from the authenticated catalog API. A local
-//! caller selects up to 64 original files and exactly one private IPv4 device.
+//! caller selects up to 64 files and exactly one private IPv4 device.
 //! The temporary media listener exposes only that selection, with a random
-//! session capability and a matching peer address. No transfer creates a listen
-//! or applies server DSP. Physical device compatibility needs real acceptance.
+//! session capability and a matching peer address. No transfer creates listening
+//! history. Explicit DSP APIs first prepare shared float64/PCM24 renditions;
+//! original APIs remain unchanged. Physical compatibility needs real acceptance.
 //!
 //! [`discover`] and [`cast`] are blocking, explicit operations. They use their
 //! own bounded Tokio runtime; [`cast`] monitors Ctrl-C and reports listener
@@ -238,13 +239,71 @@ pub fn cast_selected_controlled(
     )
 }
 
+/// Render through the shared float64 DSP before offering seekable WAVs at the admitted source precision.
+/// Original-file and DoP APIs are deliberately separate from this renderer.
+pub fn cast_selected_dsp_controlled(
+    options: CastOptions,
+    sources: Vec<SelectedSource>,
+    profile: aede_core::playback::network::PlaybackProfile,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<(), String> {
+    let flag = cancelled.clone();
+    profile.validate()?;
+    cast_inner(
+        options,
+        || media::render_sources(media::prepare_selected_dsp(sources)?, profile, Some(&flag)),
+        Some(cancelled),
+    )
+}
+
+/// CLI-owned DSP casting; the original transport remains available through [`cast`].
+pub fn cast_dsp(
+    options: CastOptions,
+    paths: Vec<PathBuf>,
+    profile: aede_core::playback::network::PlaybackProfile,
+) -> Result<(), String> {
+    options.validate()?;
+    profile.validate()?;
+    let signals = runtime()?;
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let signal_flag = cancelled.clone();
+    let monitor = signals.spawn(async move {
+        let result = tokio::signal::ctrl_c()
+            .await
+            .map_err(|e| format!("cannot monitor Ctrl-C: {e}"));
+        signal_flag.store(true, std::sync::atomic::Ordering::Release);
+        result
+    });
+    let flag = cancelled.clone();
+    let result = cast_inner(
+        options,
+        || media::render_sources(media::prepare_dsp(paths)?, profile, Some(&flag)),
+        Some(cancelled),
+    );
+    let result = signals.block_on(finish_controller(result, monitor));
+    signals.shutdown_timeout(std::time::Duration::from_secs(2));
+    result
+}
+
 fn cast_inner(
     options: CastOptions,
     prepare: impl FnOnce() -> Result<Vec<media::Source>, String>,
     cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<(), String> {
     let peer = options.validate()?;
+    if cancelled
+        .as_ref()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err("device playback cancelled before preparation".into());
+    }
     let sources = prepare()?;
+    if cancelled
+        .as_ref()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err("device playback cancelled before controller admission".into());
+    }
     let tracks = sources
         .iter()
         .map(|source| source.track.clone())
@@ -271,7 +330,7 @@ fn cast_inner(
             result
         });
         println!(
-            "Device media: {} (selected originals only; Ctrl-C stops playback)",
+            "Device media: {} (selected media only; Ctrl-C stops playback)",
             media.address()
         );
         let result = match options.protocol {
@@ -344,7 +403,7 @@ mod tests;
 #[path = "test_support.rs"]
 mod test_support;
 
-/// Cast one caller-owned H.264/AAC fragmented-MP4 live HLS presentation, without opening catalogue files or creating a media server.
+/// Cast one caller-owned H.264 fragmented-MP4 live HLS presentation with receiver-compatible audio, without opening catalogue files or creating a media server.
 /// The URL must be HTTP on the selected local IPv4 interface, with a bounded opaque path.
 /// The caller owns source lifetime and cancellation. This is separate from original-file casting.
 pub fn cast_hls_controlled(

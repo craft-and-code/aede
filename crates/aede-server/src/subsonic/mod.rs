@@ -158,13 +158,29 @@ async fn execute(
                 "converted",
                 "videoSize",
             ])?;
-            original_only(&parameters)?;
+            let processed = if method == "download" {
+                original_only(&parameters)?;
+                false
+            } else {
+                stream_processing(&parameters)?
+            };
             authentication::require_audio(&identity)?;
             let wanted = parameters.required("id")?.to_string();
             let track = inspect(state.clone(), move |catalog| {
                 catalog::track_reference(catalog, &wanted)
             })
             .await?;
+            if processed {
+                return media::stream_response(
+                    state,
+                    identity,
+                    track,
+                    headers,
+                    parameters.get("format") == Some("wav"),
+                )
+                .await
+                .map(Answer::Binary);
+            }
             return media::response(state, identity, track, headers, method == "download")
                 .await
                 .map(Answer::Binary);
@@ -196,6 +212,30 @@ fn original_only(parameters: &Parameters) -> Result<(), ProtocolError> {
         return Err(ProtocolError::new(0, "only original audio is supported"));
     }
     Ok(())
+}
+
+fn stream_processing(parameters: &Parameters) -> Result<bool, ProtocolError> {
+    if parameters.get("format") == Some("raw") {
+        original_only(parameters)?;
+        return Ok(false);
+    }
+    if parameters.get("format").is_some_and(|f| f != "wav")
+        || ["maxBitRate", "timeOffset"]
+            .iter()
+            .any(|p| parameters.get(p).is_some_and(|v| v != "0"))
+        || parameters.get("videoSize").is_some()
+        || ["converted", "estimateContentLength"].iter().any(|p| {
+            parameters
+                .get(p)
+                .is_some_and(|v| !matches!(v, "true" | "false"))
+        })
+    {
+        return Err(ProtocolError::new(
+            0,
+            "DSP streaming supports PCM WAV without a bitrate limit or time offset; use format=raw for original audio",
+        ));
+    }
+    Ok(true)
 }
 
 async fn inspect<T: Send + 'static>(

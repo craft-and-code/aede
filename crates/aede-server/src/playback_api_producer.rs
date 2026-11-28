@@ -62,6 +62,9 @@ impl Output<'_> {
             self.sender,
             self.cancelled,
             ProducerEvent::Format(FormatFrame {
+                source_precision: Some(
+                    serde_json::json!({"bit_depth":source.file.properties.bit_depth,"floating":matches!(source.file.properties.codec.as_str(), "pcm_float" | "fl32" | "fl64"), "lossless":source.file.properties.lossless}),
+                ),
                 album_normalization: self.album_normalization.clone(),
                 album_dsp: (self.album_client && self.client_dsp)
                     .then(|| source.album_dsp.as_ref().map(|p| p.document()))

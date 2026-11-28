@@ -1,5 +1,27 @@
 # Shared audio foundation
 
+## Signal-preservation policy and references
+
+The product contract is to preserve decoded source clock, useful precision and explicit speakers wherever the chosen destination permits them. Float64 is the internal calculation representation, not a promise that every decoder, wire codec, receiver or DAC is 64-bit. EQ, gain, crossfade, explicit SRC and protection intentionally change samples when enabled; gapless playback itself does not require adding silence or altering compatible programme words. Strict original-integer PCM, DoP and HQPlayer retain their separate contracts.
+
+A neutral admitted integer path is checked by complete decoded-word comparison, not just sample-rate labels. Integer conversion is confined to the final boundary; exact-grid preservation and rounding/dither are distinct policies. No lossless codec restores precision or channels already lost upstream. A receiver accepting a stream does not establish its eventual HDMI/DAC clock, word depth, gain or speaker mapping. Physical end-to-end qualification remains separate from encoder, mux and HTTP tests. These are engineering rules derived for this project, not a claim that any standard requires every operation to use float64.
+
+Primary references:
+
+- [AES: Lipshitz, Wannamaker and Vanderkooy, *Quantization and Dither: A Theoretical Survey*](https://aes.org/publications/elibrary/elibrary-page/?id=7047): quantization error and dither theory. This does not make the project's silence/exact-grid-gated policy an unconditional stationary-TPDF claim.
+- [AES17: Measurement of digital audio equipment](https://aes.org/publications/standards-store/?id=21): repeatable equipment performance verification; software word equality does not replace physical measurements. [Focusrite’s technical explanation](https://focusrite.com/articles/what-is-aes17/) distinguishes measured product performance from a converter chip’s advertised specification.
+- [ITU-R BS.775](https://www.itu.int/rec/R-REC-BS.775/en): multichannel reproduction and speaker arrangements. Equal channel counts do not prove equal speaker positions.
+- [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770/en): programme loudness and true-peak measurement. Metering does not require automatically changing programme gain.
+- [Microsoft: Device formats](https://learn.microsoft.com/en-us/windows/win32/coreaudio/device-formats) and [exclusive-mode streams](https://learn.microsoft.com/en-us/windows/win32/coreaudio/exclusive-mode-streams): admit the actual supported output format and distinguish device access/mixing from fidelity claims.
+- [Google: supported Cast media](https://developers.google.com/cast/docs/media), [receiver capabilities](https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.CastReceiverContext) and [HLS streaming](https://developers.google.com/cast/docs/media/streaming_protocols): codec support is device-specific; Dolby passthrough is not evidence of lossless post-DSP multichannel support.
+- [IETF RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.html): FLAC sample precision, channel assignments and explicit layout metadata.
+
+## Optional native lossless live encoding
+
+`aede-audio`'s `flac-encode` feature additionally compiles the already retained BSD libFLAC 1.5.0 encoder units. Its narrow `native/flac_encoder.h` ABI consumes bounded eight-slot left-aligned PCM32 words and emits borrowed complete FLAC packets. PCM24/PCM32, source clocks through 384 kHz and up to eight channels are admitted; the caller owns speaker admission, integer quantization, permission and container timestamps. It has no filesystem, device, DSP or resampling side effects. A PCM24 call with nonzero discarded bits is refused before submitting any frame, rather than silently truncating. A temporary packet callback cannot outlive its synchronous call; live cancellation releases the encoder without publishing trailing audio.
+
+Phémios uses this encoder after its shared float64 processing and one final integer conversion for caller-owned Chromecast TV. It sends known <=24-bit originals in a PCM24 carrier, retains 32-bit originals in PCM32 and conservatively uses PCM32 for unknown source precision. Original floating-point facts and incompatible speaker positions are explicit refusals. This transport change does not alter original-file Cast, DoP or integer playback. Encoder capacity is not a declaration of receiver support; the native client must still report loading failure without a lossy or stereo fallback.
+
 ## PCM precision
 
 The ordinary decoded playback path uses IEEE 754 `f64`: decoder output, source processing, gain/tone, equalizer, convolution, rate conversion, crossfades, protection, metering and the bounded output queue. `PcmStreamDecoder::next_chunk_f64[_admitted]` preserves integer PCM32 low bits and float64 source samples; the existing `next_chunk[_admitted]` methods are explicit float32 compatibility adapters for analysis consumers. Codecs whose native decoding ABI produces float32 are widened at that boundary; this cannot restore information absent from the decoder output.
@@ -13,6 +35,28 @@ For a bilingual component overview of the three applications, see the [shared ar
 The [audio format matrix](audio-format-matrix.md) inventories native and external decoding in all three applications, with the remaining replacement order and qualification corpus. It distinguishes catalogue recognition, listening, original-integer analysis and spectral rendering; sharing the DSP does not by itself supply a decoder for every format.
 
 `crates/aede-audio` is the catalogue-independent PCM foundation used by Aède, Phémios and FlacCompagnon. It reuses `aede-dsp`; it does not introduce another DSP implementation or depend on an application, an analysis engine, a catalogue, an account, HTTP or Tauri.
+
+## Network PCM rendering
+
+`aede-core::playback::network` reuses the complete shared float64 `PlaybackSession` for seekable private WAV renditions, preserving integer32 and floating PCM precision as well as known speakers. Explicit DSP CLI/network playback and DSP-enabled OpenSubsonic accounts use that renderer; default without-effects playback sends the original directly; explicit original transfers, strict integer PCM, DoP and HQPlayer remain separate. Profiles are captured at admission, including an explicit output clock; the source clock is otherwise retained. See [network devices](../server/devices.md#shared-network-dsp-rendering) and [OpenSubsonic](../server/subsonic.md) for transport, account, preparation and resource limits. The admitted wire format is PCM24/PCM32 or IEEE float64 according to source precision; receiver limits still apply. DSP precision alone does not establish downstream hardware behavior.
+
+Floating PCM keeps its representation in metadata, including Matroska's explicit float codecs. This prevents the shared network renderer and lossless conversion admission from mistaking float32 for integer32, or refusing float64 as unsupported integer precision. Real WAV/AIFF/Matroska and compressed APE/WavPack fixtures cover wide rendering; multichannel HTTP checks compare the announced properties and actual WAV header, frames and bytes.
+
+## Native optical PCM
+
+`playback::NativeMediaProcessor` admits bounded eight-slot float64 buses with an explicit `PcmFormat` and source epoch owned by the client. It reuses `PlaybackSession` source/post processing, channel mapping, live transitions and causal filter finalization. The output clock remains the input clock; a conflicting requested render rate is refused. Known multichannel sources require all their speakers and cannot implicitly become stereo. CD-DA retains PCM16/44.1 kHz stereo; the Phémios DVD decoder supplies its actual clock and speaker mask rather than a fixed stereo/48 kHz contract.
+
+Unmeasured optical sources disable track/album normalization for that voice without rewriting the saved profile or inventing loudness evidence. PCM64 transport and DSP preserve decoded integer low bits; lossy decoders retain their own native precision. Physical output conversion still follows the admitted device representation. Original integer PCM and DoP bypass processing through their existing distinct routes; the native media adapter cannot be used to claim either transport.
+
+One or two source channels do not by themselves establish mono/front stereo. The native adapter admits declared conventional mono (front-left canonical mono or front centre) and front-left/front-right stereo, retaining its established mono duplication policy. Other one/two-speaker masks and unknown positions are refused rather than relabelled as front stereo; supporting additional layouts requires an explicit speaker-preserving mapping. Wider admitted layouts keep their existing explicit position checks.
+
+Native host implementations must reject an insufficient device rate, precision or speaker layout before playback, drain actual EOF including filter tails, and retire stale decoder epochs at explicit seeks/source changes. The shared processor does not open drives, devices, windows, accounts or catalogue entries. Software fixtures qualify exact CD words, 96 kHz PCM24, six independent speakers, invalid-bus admission and equality with the ordinary session's FIR tail. Physical optical/endpoint and non-host acceptance remain separate.
+
+`device_events::pcm_configuration_preserving_source` selects sufficient precision and speaker width at the admitted clock before an optical endpoint is opened. An insufficient preferred device format does not hide a compatible alternative; stereo can use a wider interface with silent spare channels. `pcm_precision_bits` counts significant bits (I24/U24: 24, F32: 24, F64: 53), rather than container/exponent bits. Required source clocks never fall back while searching for an adequate format. Ordinary catalogue fallback and original integer/DoP admission remain separate.
+
+Live native controls use the same deferred output policy as other media: requested clock, source routing and protection changes remain pending until an explicit reopen. They cannot change the current clock or interrupt the active voice. Filters valid only at a requested future clock wait too; compatible tone/preamp edits still apply against the captured headroom. A new native voice continues to refuse a clock conflicting with its decoded source. Multichannel conformance covers explicit centre/LFE, side/rear and silent 7.1 padding at 44.1, 48 and 96 kHz; missing rear-centre positions are refused rather than reassigned.
+
+An upstream channel filter can buffer the beginning of a native voice. When it releases its first span, the source stage receives both the latest prepared tone and gain, including controls changed during that warmup. Merely recording a new profile before the downstream source occurrence exists must not lose its bass/treble update. Emitted samples remain immutable and the existing control transition still applies.
 
 ## Feature boundaries
 

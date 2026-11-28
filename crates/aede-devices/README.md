@@ -13,6 +13,7 @@ Real-device acceptance remains pending for the initial protocol profiles.
 - `cast(options, paths)` supplies 1–64 ordered occurrences to one selected LAN
   player. Duplicate paths remain duplicate occurrences; original bytes are
   transferred unchanged and the player owns decoding and output.
+- `cast_dsp(options, paths, profile)` and `cast_selected_dsp_controlled` reuse the shared float64 session to prepare bounded private WAVs at the admitted source precision before the same protocol controllers run. Exact original APIs above remain separate.
 - `CastOptions::validate` rejects unsupported options/addresses before file
   inspection or network listeners are opened.
 - `original` provides the shared MIME/suffix and single HTTP byte-range policy

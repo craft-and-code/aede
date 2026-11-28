@@ -8,6 +8,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
+# Bounded in-memory native FLAC encoder ABI for caller-owned live muxers.
+flac-encode = ["dep:cc"]
 default = []
 # Explicit integrity audits and transport comparisons reuse the approved TLS hash implementation.
 integrity-sha256 = ["dep:ring"]

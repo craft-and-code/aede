@@ -5,11 +5,12 @@ fn main() {
     {
         compile_codecs();
         compile_legacy_ape();
-        compile_flac();
     }
+    #[cfg(any(feature = "decode", feature = "flac-encode"))]
+    compile_flac();
 }
 
-#[cfg(feature = "decode")]
+#[cfg(any(feature = "decode", feature = "flac-encode"))]
 fn compile_flac() {
     let root = std::path::Path::new("vendor/flac-1.5.0");
     let mut build = cc::Build::new();
@@ -45,6 +46,17 @@ fn compile_flac() {
     ] {
         build.file(root.join("src/libFLAC").join(format!("{name}.c")));
     }
+    #[cfg(feature = "flac-encode")]
+    for name in [
+        "bitwriter",
+        "stream_encoder",
+        "stream_encoder_framing",
+        "window",
+    ] {
+        build.file(root.join("src/libFLAC").join(format!("{name}.c")));
+    }
+    #[cfg(feature = "flac-encode")]
+    build.file("native/flac_encoder.c");
     build.file("native/flac.c").compile("aede_reference_flac");
 }
 

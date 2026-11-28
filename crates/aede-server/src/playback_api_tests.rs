@@ -1251,6 +1251,7 @@ fn explicit_client_dsp_retains_float_headroom_and_attributed_clipping_only_peak(
             file.size = metadata.len();
             file.mtime = clock::mtime_seconds(&metadata);
             file.properties.bit_depth = Some(32);
+            file.properties.codec = "pcm_float".into();
             let mut source = aede_core::json::Json::obj();
             source.set("format", "WAV".into());
             let analysis = aede_core::analysis::FileAnalysis {
@@ -1268,7 +1269,12 @@ fn explicit_client_dsp_retains_float_headroom_and_attributed_clipping_only_peak(
         }
         let (address, server) = start_server(fixture.0.clone()).await;
         let token = login(address, "alice");
-        for client_dsp in [false, true] {
+        for (client_dsp, codec) in [
+            (false, "pcm_float"), (true, "pcm_float"),
+            (false, "fl32"), (true, "fl32"),
+            (false, "fl64"), (true, "fl64"),
+        ] {
+            fixture.0.catalog.write().await.as_mut().unwrap().files[0].properties.codec = codec.into();
             let mut socket = upgraded_socket(address, &token);
             socket.send_text(&serde_json::json!({"type":"start","track":installed.reference,"normalize":"off","interactive":true,"client_dsp":client_dsp}).to_string());
             let format = loop {
@@ -1276,6 +1282,7 @@ fn explicit_client_dsp_retains_float_headroom_and_attributed_clipping_only_peak(
                     break value;
                 }
             };
+            assert_eq!(format["source_precision"], serde_json::json!({"bit_depth":32,"floating":true,"lossless":true}));
             if client_dsp {
                 assert_eq!(format["client_dsp"], true);
                 assert!((format["pcm_peak"].as_f64().unwrap() - 10_f64.powf(2. / 20.)).abs() < 1e-6);

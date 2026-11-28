@@ -271,21 +271,31 @@ impl FileDecoder {
             return Err(Error::InvalidFormat);
         }
         let layout = match (channels, &inner) {
-            (1, _) => ChannelLayout::MONO,
-            (2, _) => ChannelLayout::STEREO,
             (_, Source::Flac(native)) => native.layout,
             (_, Source::Native(native)) => {
                 // Reuse the mask from the same protected probe as the decoded format.
-                let mask = native.channel_mask.ok_or_else(|| {
-                    Error::ChannelLayout("no channel mask in the stream header".into())
-                })?;
+                let mask = native
+                    .channel_mask
+                    .or(match channels {
+                        1 => Some(0x4),
+                        2 => Some(0x3),
+                        _ => None,
+                    })
+                    .ok_or_else(|| {
+                        Error::ChannelLayout("no channel mask in the stream header".into())
+                    })?;
                 if mask.count_ones() != u32::from(channels) {
                     return Err(Error::ChannelLayout(
                         "channel mask disagrees with the decoder".into(),
                     ));
                 }
+                if channels <= 2 && !matches!(mask, 0x1 | 0x3 | 0x4) {
+                    return Err(Error::ChannelLayout("non-front mono/stereo speaker positions require an explicit supported route".into()));
+                }
                 ChannelLayout::from_mask(mask).map_err(|_| Error::InvalidFormat)?
             }
+            (1, _) => ChannelLayout::MONO,
+            (2, _) => ChannelLayout::STEREO,
             (_, Source::Ffmpeg(_)) => ChannelLayout::Unknown(channels),
             (_, Source::CueApe(_)) => return Err(Error::InvalidFormat),
         };

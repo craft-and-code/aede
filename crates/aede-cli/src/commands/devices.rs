@@ -119,12 +119,31 @@ pub fn devices(args: &Args) -> Res {
 
 pub fn cast(args: &Args) -> Res {
     let options = options(args)?;
+    if args.has("dsp-profile") && args.value("dsp-profile").is_none() {
+        return Err("--dsp-profile needs a file path".into());
+    }
+    if args.value("original").is_some() {
+        return Err("--original takes no value".into());
+    }
+    if args.has("original") && args.has("dsp-profile") {
+        return Err("--original cannot apply --dsp-profile".into());
+    }
     let paths = super::play::selected_paths(args)?;
-    println!(
-        "Casting {} selection occurrence(s); original audio, device decoding",
-        paths.len()
-    );
-    aede_devices::cast(options, paths).map_err(Into::into)
+    if !args.has("dsp-profile") {
+        println!("Casting {} original audio occurrence(s)", paths.len());
+        aede_devices::cast(options, paths).map_err(Into::into)
+    } else {
+        let profile = args
+            .value("dsp-profile")
+            .map(|path| aede_audio::playback::PlaybackProfile::load(std::path::Path::new(path)))
+            .transpose()?
+            .unwrap_or_else(aede_audio::playback::PlaybackProfile::neutral);
+        println!(
+            "Rendering {} occurrence(s) through float64 DSP to WAV with admitted source precision",
+            paths.len()
+        );
+        aede_devices::cast_dsp(options, paths, profile).map_err(Into::into)
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Bounded original-file transport, without claiming that a transfer was played.
+//! Bounded original or shared-DSP media transport, without claiming a transfer was played.
 //! Client-declared scrobbles use the separate personal-store contract.
 
 use std::fs::{self, File, Metadata};
@@ -101,6 +101,8 @@ struct Opened {
     file: File,
     image_member: Option<aede_core::data_image::Reader>,
     generated: Option<aede_audio::dsd::sacd_export::Reader>,
+    rendered_file: Option<File>,
+    rendition: Option<aede_core::playback::network::Rendition>,
     source: TrackSource,
     _permit: Arc<OwnedSemaphorePermit>,
 }
@@ -172,6 +174,8 @@ fn open_export_source(
         file,
         image_member,
         generated,
+        rendered_file: None,
+        rendition: None,
         source,
         _permit: Arc::new(permit),
     })
@@ -225,6 +229,83 @@ pub(crate) async fn response_for(
     download: bool,
     expected_stamp: Option<String>,
 ) -> Result<Response, ProtocolError> {
+    response_for_mode(
+        state,
+        identity,
+        track,
+        headers,
+        download,
+        expected_stamp,
+        None,
+    )
+    .await
+}
+
+pub(super) async fn stream_response(
+    state: ApiState,
+    identity: Identity,
+    track: EntityRef,
+    headers: HeaderMap,
+    force_wav: bool,
+) -> Result<Response, ProtocolError> {
+    authentication::require_audio(&identity)?;
+    let owner = identity.owner.clone();
+    let data_dir = state.data_dir.clone();
+    let profile = crate::parental::blocking(&state, move || {
+        let _lock = aede_core::store_lock::StoreLock::try_read(&data_dir)
+            .map_err(|_| crate::unavailable())?;
+        let data = aede_core::user::load(&aede_core::user::user_path(&data_dir))
+            .map_err(|_| crate::unavailable())?
+            .unwrap_or_default();
+        let mut profile = None;
+        if let Some(row) = data
+            .client_preferences
+            .iter()
+            .find(|p| p.owner == owner && p.key == "phemios.audio.v1")
+        {
+            let audio: serde_json::Value =
+                serde_json::from_str(&row.value).map_err(|_| crate::unavailable())?;
+            if audio["policy"] == "dsp" {
+                let controls = audio.get("dsp").cloned().unwrap_or_else(
+                    || serde_json::json!({"normalize":"album","bass":0,"treble":0,"preamp":0}),
+                );
+                profile = Some(
+                    aede_core::playback::network::PlaybackProfile::parse(&controls).map_err(
+                        |_| crate::invalid_query("invalid account network DSP settings"),
+                    )?,
+                );
+            }
+        }
+        Ok(profile)
+    })
+    .await
+    .map_err(|_| unavailable())?;
+    let profile = match profile {
+        Some(profile) => profile,
+        None if force_wav => aede_core::playback::network::PlaybackProfile::neutral(),
+        None => return response(state, identity, track, headers, false).await,
+    };
+    response_for_mode(
+        state,
+        MediaIdentity::Key(identity),
+        track,
+        headers,
+        false,
+        None,
+        Some(profile),
+    )
+    .await
+}
+
+async fn response_for_mode(
+    state: ApiState,
+    identity: MediaIdentity,
+    track: EntityRef,
+    headers: HeaderMap,
+    download: bool,
+    expected_stamp: Option<String>,
+    processing: Option<aede_core::playback::network::PlaybackProfile>,
+) -> Result<Response, ProtocolError> {
     // Retain shutdown through admission/catalogue waits, not only file opening.
     let mut shutdown = state.shutdown.subscribe();
     tokio::select! {
@@ -262,28 +343,94 @@ pub(crate) async fn response_for(
     if source.sacd.is_some() && !selected_export {
         return Err(unavailable());
     }
-    let size = payload_length(&source)?;
-    let range = requested_range(&headers, size)?;
     let permit = state
         .playback_slots
         .clone()
         .try_acquire_owned()
         .map_err(|_| ProtocolError::new(0, "Too many active audio transfers; retry later"))?;
+    struct Preparation(Arc<AtomicBool>);
+    impl Drop for Preparation {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    let cancelled = Preparation(Arc::new(AtomicBool::new(false)));
+    let worker_cancelled = cancelled.0.clone();
+    let processed = processing.is_some();
     let opening = tokio::time::timeout(
-        OPEN_TIMEOUT,
+        if processed {
+            Duration::from_secs(120)
+        } else {
+            OPEN_TIMEOUT
+        },
         tokio::task::spawn_blocking(move || {
-            if selected_export {
+            let mut opened = if selected_export {
                 open_export_source(source, permit, true)
             } else {
                 open_source(source, permit)
+            }?;
+            if let Some(profile) = processing {
+                if opened.source.image_member.is_some() {
+                    return Err(ProtocolError::new(
+                        70,
+                        "network DSP for image members is unavailable; request raw",
+                    ));
+                }
+                let expected = aede_core::user::PlaybackSource::from_metadata(
+                    &opened.file.metadata().map_err(|_| unavailable())?,
+                )
+                .map_err(|_| unavailable())?;
+                let mut checked = std::time::Instant::now();
+                let rendition = aede_core::playback::network::render(
+                    &opened.source.path,
+                    &expected,
+                    profile,
+                    aede_core::playback::network::MAX_RENDITION_BYTES,
+                    || {
+                        if worker_cancelled.load(Ordering::Acquire) {
+                            return Err("network DSP preparation cancelled".into());
+                        }
+                        if checked.elapsed() >= AUTH_INTERVAL {
+                            validate_source(&opened.source)
+                                .map_err(|_| "network DSP source changed")?;
+                            checked = std::time::Instant::now();
+                        }
+                        Ok(())
+                    },
+                )
+                .map_err(|_| {
+                    ProtocolError::new(70, "network DSP rendition failed or exceeded its budget")
+                })?;
+                if !same_file(
+                    &opened.file.metadata().map_err(|_| unavailable())?,
+                    &fs::symlink_metadata(&opened.source.path).map_err(|_| unavailable())?,
+                ) {
+                    return Err(unavailable());
+                }
+                opened.rendered_file =
+                    Some(File::open(rendition.path()).map_err(|_| unavailable())?);
+                opened.rendition = Some(rendition);
             }
+            Ok::<_, ProtocolError>(opened)
         }),
     );
-    let opened = tokio::select! {
-        biased;
-        _ = shutdown.recv() => return Err(shutting_down()),
-        opened = opening => opened.map_err(|_| unavailable())?.map_err(|_| unavailable())??,
+    tokio::pin!(opening);
+    let mut auth_tick = tokio::time::interval(AUTH_INTERVAL);
+    let opened = loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.recv() => return Err(shutting_down()),
+            opened = &mut opening => break opened.map_err(|_| unavailable())?.map_err(|_| unavailable())??,
+            _ = auth_tick.tick() => {
+                tokio::time::timeout(AUTH_TIMEOUT, identity.recheck(&state)).await.map_err(|_| ProtocolError::new(40,"authorization timed out"))??;
+            }
+        }
     };
+    let size = match &opened.rendition {
+        Some(r) => r.len(),
+        None => payload_length(&opened.source)?,
+    };
+    let range = requested_range(&headers, size)?;
     tokio::select! {
         biased;
         _ = shutdown.recv() => return Err(shutting_down()),
@@ -296,7 +443,9 @@ pub(crate) async fn response_for(
         .header(header::ACCEPT_RANGES, "bytes")
         .header(
             header::CONTENT_TYPE,
-            if opened.generated.is_some() {
+            if processed {
+                "audio/wav"
+            } else if opened.generated.is_some() {
                 "audio/x-dff"
             } else {
                 content_type(&opened.source.file.properties)
@@ -355,9 +504,14 @@ fn read_original(
 ) -> io::Result<()> {
     // The permit belongs to the real filesystem worker, not the HTTP waiter.
     // Dropping a timed-out response therefore cannot admit unbounded reads.
-    match (&mut opened.generated, &mut opened.image_member) {
-        (Some(reader), _) => reader.seek(SeekFrom::Start(range.start))?,
-        (_, Some(reader)) => reader.seek(SeekFrom::Start(range.start))?,
+    match (
+        &mut opened.rendered_file,
+        &mut opened.generated,
+        &mut opened.image_member,
+    ) {
+        (Some(file), _, _) => file.seek(SeekFrom::Start(range.start))?,
+        (_, Some(reader), _) => reader.seek(SeekFrom::Start(range.start))?,
+        (_, _, Some(reader)) => reader.seek(SeekFrom::Start(range.start))?,
         _ => opened.file.seek(SeekFrom::Start(range.start))?,
     };
     let mut remaining = range.length;
@@ -368,9 +522,14 @@ fn read_original(
         let count = usize::try_from(remaining.min(CHUNK_BYTES as u64))
             .map_err(|_| io::Error::other("invalid media chunk size"))?;
         let mut bytes = vec![0; count];
-        match (&mut opened.generated, &mut opened.image_member) {
-            (Some(reader), _) => reader.read_exact(&mut bytes)?,
-            (_, Some(reader)) => reader.read_exact(&mut bytes)?,
+        match (
+            &mut opened.rendered_file,
+            &mut opened.generated,
+            &mut opened.image_member,
+        ) {
+            (Some(file), _, _) => file.read_exact(&mut bytes)?,
+            (_, Some(reader), _) => reader.read_exact(&mut bytes)?,
+            (_, _, Some(reader)) => reader.read_exact(&mut bytes)?,
             _ => opened.file.read_exact(&mut bytes)?,
         };
         remaining -= count as u64;

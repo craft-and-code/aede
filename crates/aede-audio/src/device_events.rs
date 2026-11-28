@@ -175,6 +175,67 @@ pub fn choose_pcm_clock(
     }
     Ok(config)
 }
+/// Significant PCM precision, distinct from integer container size or float exponent bits.
+/// Original integer/DoP routes do not use this floating-point output admission.
+pub fn pcm_precision_bits(format: cpal::SampleFormat) -> u16 {
+    match format {
+        cpal::SampleFormat::F32 => f32::MANTISSA_DIGITS as u16,
+        cpal::SampleFormat::F64 => f64::MANTISSA_DIGITS as u16,
+        f if f.is_int() || f.is_uint() => f.bits_per_sample() as u16,
+        _ => 0,
+    }
+}
+/// Preserve the admitted clock and source width/precision before opening an optical PCM output.
+/// Wider devices are zero-padded by the caller; an insufficient fallback is never opened.
+pub fn pcm_configuration_preserving_source(
+    device: &cpal::Device,
+    source_channels: u16,
+    requested: Option<u32>,
+    required: bool,
+    minimum_bits: u16,
+) -> Result<cpal::SupportedStreamConfig, String> {
+    use cpal::traits::DeviceTrait;
+    if !(1..=64).contains(&minimum_bits) {
+        return Err("Unsupported source PCM precision.".into());
+    }
+    let chosen = pcm_configuration_for_source(device, source_channels, requested, required)?;
+    if preserves_source(chosen, source_channels, minimum_bits) {
+        return Ok(chosen);
+    }
+    let configs = device
+        .supported_output_configs()
+        .map_err(|e| e.to_string())?;
+    precision_configuration(chosen, configs, source_channels, minimum_bits).ok_or_else(|| {
+        "The output cannot preserve the source PCM clock, channels and precision.".into()
+    })
+}
+fn preserves_source(config: cpal::SupportedStreamConfig, channels: u16, bits: u16) -> bool {
+    config.channels() >= channels && pcm_precision_bits(config.sample_format()) >= bits
+}
+fn precision_configuration(
+    chosen: cpal::SupportedStreamConfig,
+    configs: impl IntoIterator<Item = cpal::SupportedStreamConfigRange>,
+    source_channels: u16,
+    minimum_bits: u16,
+) -> Option<cpal::SupportedStreamConfig> {
+    if preserves_source(chosen, source_channels, minimum_bits) {
+        return Some(chosen);
+    }
+    let configs = configs
+        .into_iter()
+        .filter(|c| pcm_precision_bits(c.sample_format()) >= minimum_bits)
+        .collect::<Vec<_>>();
+    (source_channels..=8)
+        .filter(|channels| source_channels <= 2 || *channels == source_channels || *channels == 8)
+        .find_map(|channels| {
+            source_configuration(
+                configs.clone(),
+                channels,
+                chosen.sample_rate(),
+                chosen.sample_format(),
+            )
+        })
+}
 #[cfg(test)]
 #[path = "device_events_tests.rs"]
 mod tests;

@@ -415,6 +415,7 @@ const OPTIONS: &[&str] = &[
     "device",
     "device-volume",
     "device-certificate",
+    "original",
     "password-stdin",
     "data",
     "port",
@@ -587,6 +588,11 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
         "pin the Google Cast receiver leaf-certificate SHA-256",
     ),
     (
+        "original",
+        &["cast"],
+        "send untouched files instead of shared float64 DSP renditions",
+    ),
+    (
         "device-volume",
         &["cast"],
         "explicitly set SlimProto digital gain from 0 to 100 percent",
@@ -675,7 +681,7 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
     ),
     (
         "dsp-profile",
-        &["play", "presets"],
+        &["play", "presets", "cast"],
         "load a portable shared DSP profile",
     ),
     ("dsp-preset", &["play"], "load a named shared DSP preset"),

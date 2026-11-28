@@ -67,3 +67,42 @@ fn native_speaker_negotiation_preserves_exact_channels_without_inventing_an_upmi
     assert!(source_configuration(configs(), 7, 48000, cpal::SampleFormat::F32).is_none());
     assert!(source_configuration(configs(), 8, 192000, cpal::SampleFormat::F32).is_none());
 }
+#[test]
+fn native_precision_selection_uses_an_available_24_bit_path_at_the_original_clock() {
+    for channels in [2, 6] {
+        let ranges = || {
+            [cpal::SampleFormat::I16, cpal::SampleFormat::F32].map(|format| {
+                cpal::SupportedStreamConfigRange::new(
+                    channels,
+                    96000,
+                    96000,
+                    cpal::SupportedBufferSize::Unknown,
+                    format,
+                )
+            })
+        };
+        let chosen =
+            source_configuration(ranges(), channels, 96000, cpal::SampleFormat::I16).unwrap();
+        let output = precision_configuration(chosen, ranges(), channels, 24).unwrap();
+        assert_eq!(output.sample_rate(), 96000);
+        assert_eq!(output.channels(), channels);
+        assert_eq!(output.sample_format(), cpal::SampleFormat::F32);
+        assert!(precision_configuration(chosen, [config(channels, 48000)], channels, 24).is_none());
+    }
+}
+#[test]
+fn native_stereo_uses_a_wider_output_instead_of_an_available_mono_fallback() {
+    let chosen = config(1, 44100).with_sample_rate(44100);
+    let output = precision_configuration(chosen, [config(4, 44100)], 2, 16).unwrap();
+    assert_eq!(output.channels(), 4);
+    assert_eq!(output.sample_rate(), 44100);
+}
+
+#[test]
+fn pcm_precision_does_not_confuse_container_bits_with_significant_bits() {
+    assert_eq!(pcm_precision_bits(cpal::SampleFormat::I24), 24);
+    assert_eq!(pcm_precision_bits(cpal::SampleFormat::U24), 24);
+    assert_eq!(pcm_precision_bits(cpal::SampleFormat::F32), 24);
+    assert_eq!(pcm_precision_bits(cpal::SampleFormat::F64), 53);
+    assert_eq!(pcm_precision_bits(cpal::SampleFormat::DsdU32), 0);
+}

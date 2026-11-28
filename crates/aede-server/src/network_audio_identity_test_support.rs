@@ -19,6 +19,23 @@ pub(super) struct Observation {
 }
 
 pub(super) fn observe(change: Change) -> Observation {
+    observe_with_processing(change, false)
+}
+
+pub(super) fn observe_with_processing(change: Change, dsp: bool) -> Observation {
+    observe_source(change, dsp, None, -6)
+}
+
+pub(super) fn observe_file(path: std::path::PathBuf) -> Observation {
+    observe_source(Change::None, true, Some(path), 0)
+}
+
+fn observe_source(
+    change: Change,
+    dsp: bool,
+    source: Option<std::path::PathBuf>,
+    preamp: i8,
+) -> Observation {
     // A spawned supervisor cannot receive its first poll between route return
     // and synchronous fixture replacement on this current-thread runtime.
     tokio::runtime::Builder::new_current_thread()
@@ -26,12 +43,28 @@ pub(super) fn observe(change: Change) -> Observation {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(observe_async(change))
+        .block_on(observe_async(change, dsp, source, preamp))
 }
 
-async fn observe_async(change: Change) -> Observation {
+async fn observe_async(
+    change: Change,
+    dsp: bool,
+    source: Option<std::path::PathBuf>,
+    preamp: i8,
+) -> Observation {
     let fixture = crate::accounts_test_support::Fixture::new();
-    let installed = crate::playback_test_support::install_wav(&fixture, 400).await;
+    let installed = if let Some(source) = source {
+        let (path, references) =
+            crate::playback_test_support::install_native_fixture(&fixture, source, "source.wav")
+                .await;
+        assert_eq!(references.len(), 1);
+        crate::playback_test_support::InstalledTrack {
+            path,
+            reference: references[0].clone(),
+        }
+    } else {
+        crate::playback_test_support::install_wav(&fixture, 400).await
+    };
     let reference = aede_core::user::EntityRef::parse_token(&installed.reference).unwrap();
     let captured = {
         let catalog = fixture.0.catalog.read().await;
@@ -62,6 +95,8 @@ async fn observe_async(change: Change) -> Observation {
                 "bind":"127.0.0.1",
                 "device":format!("http://127.0.0.1:{port}/description.xml"),
                 "tracks":[installed.reference],
+                "processing": if dsp { "dsp" } else { "original" },
+                "dsp": if dsp { serde_json::json!({"version":1,"normalize":"off","bass":0,"treble":0,"preamp":preamp}) } else { serde_json::Value::Null },
             })
             .to_string(),
         ))
@@ -115,7 +150,7 @@ async fn observe_async(change: Change) -> Observation {
     renderer.abort();
     let _ = renderer.await;
     let served = served.expect("neither original delivery nor transport refusal completed");
-    if let Some(bytes) = served.as_ref() {
+    if let Some(bytes) = served.as_ref().filter(|_| !dsp) {
         assert!(bytes == &original || bytes == &replacement);
     }
     Observation {

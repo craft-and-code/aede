@@ -285,7 +285,12 @@ async fn play(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let mut shutdown = state.shutdown.subscribe();
     let principal = owner(&state, &request)?;
-    let (_, bytes) = super::jobs::administrative_body(&state, request, 1024 * 1024).await?;
+    let (_, bytes) = super::jobs::administrative_body(
+        &state,
+        request,
+        aede_audio::playback::MAX_PROFILE_BYTES + 1024 * 1024,
+    )
+    .await?;
     let input: Playback = decode(&bytes)?;
     if input.tracks.is_empty() || input.tracks.len() > 64 || input.device.len() > 4096 {
         return Err(super::invalid_query(
@@ -302,6 +307,9 @@ async fn play(
     let options = input
         .options()
         .map_err(|_| super::invalid_query("invalid network device options"))?;
+    let processing = input
+        .processing()
+        .map_err(|_| super::invalid_query("invalid network DSP settings"))?;
     let sources = {
         let catalog = tokio::select! {
             biased;
@@ -385,7 +393,7 @@ async fn play(
         principal,
         id,
         cancelled,
-        options,
+        (options, processing),
         sources,
         shutdown,
     ));
@@ -396,7 +404,10 @@ fn supervise(
     principal: auth::Principal,
     id: u64,
     cancelled: Arc<AtomicBool>,
-    options: aede_devices::CastOptions,
+    output: (
+        aede_devices::CastOptions,
+        Option<aede_core::playback::network::PlaybackProfile>,
+    ),
     sources: Vec<aede_devices::SelectedSource>,
     mut shutdown: crate::shutdown::Receiver,
 ) -> impl Future<Output = ()> + Send {
@@ -411,9 +422,13 @@ fn supervise(
         ) {
             cancelled.store(true, Ordering::Release);
         }
+        let (options, processing) = output;
         let flag = cancelled.clone();
-        let mut worker = tokio::task::spawn_blocking(move || {
-            aede_devices::cast_selected_controlled(options, sources, flag)
+        let mut worker = tokio::task::spawn_blocking(move || match processing {
+            Some(profile) => {
+                aede_devices::cast_selected_dsp_controlled(options, sources, profile, flag)
+            }
+            None => aede_devices::cast_selected_controlled(options, sources, flag),
         });
         let identity = auth::SocketIdentity {
             session: Some(principal),

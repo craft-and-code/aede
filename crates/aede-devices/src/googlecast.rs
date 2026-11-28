@@ -56,7 +56,7 @@ pub(super) fn preflight(tracks: &[DeviceTrack]) -> Result<(), String> {
                 .is_some_and(|rate| rate > 0 && rate <= maximum_rate)
             || (lossless && !p.bit_depth.is_some_and(|bits| bits > 0 && bits <= 24))
         {
-            return Err("selection exceeds the initial Google Cast mono/stereo codec, rate or precision profile; originals are never silently converted".into());
+            return Err("selection exceeds the initial Google Cast mono/stereo codec, rate or precision profile; the requested network format is not supported".into());
         }
     }
     Ok(())

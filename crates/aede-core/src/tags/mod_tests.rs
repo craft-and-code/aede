@@ -225,3 +225,29 @@ fn matroska_mpeg_layer_two_retains_its_codec_in_the_catalogue() {
     }
     assert_eq!(std::fs::read(source.path()).unwrap(), original);
 }
+#[test]
+fn matroska_floating_pcm_keeps_its_representation_and_precision() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/format-parity");
+    for (name, bits) in [("stereo-float32.mka", 32), ("stereo-float64.mka", 64)] {
+        let path = root.join(name);
+        let mut file = std::fs::File::open(&path).unwrap();
+        for tags in [
+            super::read(&path).unwrap(),
+            super::read_from_file(&mut file).unwrap(),
+        ] {
+            assert_eq!(tags.properties.codec, "pcm_float", "{name}");
+            assert_eq!(tags.properties.bit_depth, Some(bits));
+            assert_eq!(tags.properties.sample_rate, Some(48_000));
+            assert_eq!(tags.properties.channels, Some(2));
+            assert!(tags.properties.lossless);
+            assert!(
+                crate::copy::transcode::validate_conversion(
+                    &tags.properties,
+                    crate::copy::transcode::Target::Flac,
+                )
+                .is_err()
+            );
+        }
+    }
+}

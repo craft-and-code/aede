@@ -227,7 +227,7 @@ fn dropping_unpolled_supervision_requests_transport_shutdown() {
         principal,
         7,
         flag.clone(),
-        options,
+        (options, None),
         Vec::new(),
         fixture.0.shutdown.subscribe(),
     );
@@ -276,7 +276,7 @@ fn queued_network_authentication_cannot_delay_shutdown_or_lease_expiry() {
                 principal,
                 7,
                 cancelled.clone(),
-                options,
+                (options, None),
                 vec![fixtures::selected(source.path)],
                 fixture.0.shutdown.subscribe(),
             ));
@@ -363,7 +363,7 @@ fn shutdown_before_network_supervision_first_poll_cancels_accepted_playback() {
             principal,
             7,
             cancelled.clone(),
-            options,
+            (options, None),
             vec![fixtures::selected(source.path)],
             fixture.0.shutdown.subscribe(),
         );

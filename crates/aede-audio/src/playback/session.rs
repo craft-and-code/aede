@@ -187,6 +187,47 @@ impl PlaybackSession {
         let gain = self.profile.reference_gain(gain_db, peak, reference)?;
         self.begin_track_filtered(token, gain, filter)
     }
+    // Native unmeasured sources have one live occurrence, without invented loudness evidence.
+    pub(super) fn update_unmeasured(&mut self, mut next: PlaybackProfile) -> Result<(), String> {
+        next.normalize = super::Normalization::Off;
+        next.legacy = false;
+        next.validate()?;
+        if self.finalizing || self.visits.len() != 1 {
+            return Err("Native source is no longer active.".into());
+        }
+        let filters = self
+            .profile
+            .live_filter_profile(&next, self.output.sample_rate())?;
+        let mut profile = self.profile.clone();
+        profile.bass = next.bass;
+        profile.treble = next.treble;
+        profile.preamp = next.preamp;
+        let controls = profile.prepare(
+            self.output.sample_rate(),
+            SourceGain::Unprocessed {
+                gain_db: 0.,
+                peak: None,
+            },
+        )?;
+        if let Some(filters) = filters
+            && &filters.effects != self.post.active_profile()
+        {
+            self.post.transition_to(filters.effects)?;
+        }
+        // Keep the captured source headroom; the live post stage reserves new filter gain.
+        // Replacing profile.effects here would attenuate the next control edit twice.
+        self.source
+            .update_controls(0, controls.tone, controls.gain_db)
+            .map_err(|e| e.to_string())?;
+        if let Some(visit) = self.visits.back_mut() {
+            visit.controls = controls;
+        }
+        if self.pre_last_controls.is_some() {
+            self.pre_last_controls = Some(controls);
+        }
+        self.profile = profile;
+        Ok(())
+    }
     /// Source format captured for this continuous group.
     pub fn input_format(&self) -> PcmFormat {
         self.input
@@ -316,13 +357,12 @@ impl PlaybackSession {
         let spans = pre.spans.clone();
         for span in spans {
             if !self.pre_source_active {
-                let gain = self
+                let controls = self
                     .visits
                     .iter()
                     .find(|v| v.token == span.token)
                     .ok_or("Unknown source channel occurrence.")?
-                    .controls
-                    .gain_db;
+                    .controls;
                 let filter = self
                     .visits
                     .iter()
@@ -334,7 +374,11 @@ impl PlaybackSession {
                     .set_source_filter(filter)
                     .map_err(|e| e.to_string())?;
                 self.source
-                    .begin_track(span.token, gain)
+                    .begin_track(span.token, controls.gain_db)
+                    .map_err(|e| e.to_string())?;
+                // Buffered channel filters may release this visit after its live tone changed.
+                self.source
+                    .update_controls(span.token, controls.tone, controls.gain_db)
                     .map_err(|e| e.to_string())?;
                 self.pre_source_active = true;
             }

@@ -1,5 +1,20 @@
 use super::*;
 #[test]
+fn network_defaults_to_original_and_never_swallows_a_requested_profile() {
+    let mut raw = serde_json::json!({"bind":"127.0.0.1","device":"http://127.0.0.1/device.xml","tracks":["track:a"]});
+    let parsed: Playback = serde_json::from_value(raw.clone()).unwrap();
+    assert!(parsed.processing().unwrap().is_none());
+    raw["dsp"] = serde_json::json!({"version":1,"normalize":"off","bass":0,"treble":0,"preamp":-6});
+    let parsed: Playback = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(parsed.processing().unwrap().unwrap().preamp, -6.);
+    raw["processing"] = "original".into();
+    let parsed: Playback = serde_json::from_value(raw.clone()).unwrap();
+    assert!(parsed.processing().is_err());
+    raw.as_object_mut().unwrap().remove("dsp");
+    let parsed: Playback = serde_json::from_value(raw).unwrap();
+    assert!(parsed.processing().unwrap().is_none());
+}
+#[test]
 fn profiles_validate_before_transport_and_preserve_legacy_upnp() {
     for (protocol, device, pin, accepted) in [
         ("upnp", "http://127.0.0.1/device.xml", None, true),

@@ -27,8 +27,9 @@ fn read_inner(file: &mut File) -> Result<RawTags, TagError> {
         CODEC_TYPE_OPUS => ("opus", false),
         CODEC_TYPE_PCM_S8 | CODEC_TYPE_PCM_U8 | CODEC_TYPE_PCM_S16LE | CODEC_TYPE_PCM_S16BE
         | CODEC_TYPE_PCM_S24LE | CODEC_TYPE_PCM_S24BE | CODEC_TYPE_PCM_S32LE
-        | CODEC_TYPE_PCM_S32BE | CODEC_TYPE_PCM_F32LE | CODEC_TYPE_PCM_F32BE
-        | CODEC_TYPE_PCM_F64LE | CODEC_TYPE_PCM_F64BE => ("pcm", true),
+        | CODEC_TYPE_PCM_S32BE => ("pcm", true),
+        CODEC_TYPE_PCM_F32LE | CODEC_TYPE_PCM_F32BE | CODEC_TYPE_PCM_F64LE
+        | CODEC_TYPE_PCM_F64BE => ("pcm_float", true),
         _ => return Err(TagError::Malformed("Matroska audio codec is not supported")),
     };
     let mut tags = RawTags::default();

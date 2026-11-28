@@ -26,6 +26,7 @@ const PATH_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 pub(super) struct Source {
     pub track: DeviceTrack,
     metadata: Metadata,
+    _rendition: Option<aede_core::playback::network::Rendition>,
 }
 
 /// An original admitted against caller-supplied size and modification-time evidence.
@@ -226,16 +227,23 @@ impl Source {
 }
 
 pub(super) fn prepare(paths: Vec<PathBuf>) -> Result<Vec<Source>, String> {
+    prepare_selected(selected_paths(paths)?)
+}
+
+pub(super) fn prepare_dsp(paths: Vec<PathBuf>) -> Result<Vec<Source>, String> {
+    prepare_selected_dsp(selected_paths(paths)?)
+}
+
+fn selected_paths(paths: Vec<PathBuf>) -> Result<Vec<SelectedSource>, String> {
     check_selection_length(paths.len())?;
-    let sources = paths
+    paths
         .into_iter()
         .map(|path| {
             let path = fs::canonicalize(path).map_err(|error| error.to_string())?;
             let metadata = validate_path(&path)?;
             Ok(SelectedSource { path, metadata })
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    prepare_selected(sources)
+        .collect::<Result<Vec<_>, String>>()
 }
 
 fn check_selection_length(length: usize) -> Result<(), String> {
@@ -246,6 +254,17 @@ fn check_selection_length(length: usize) -> Result<(), String> {
 }
 
 pub(super) fn prepare_selected(sources: Vec<SelectedSource>) -> Result<Vec<Source>, String> {
+    prepare_selected_inner(sources, false)
+}
+
+pub(super) fn prepare_selected_dsp(sources: Vec<SelectedSource>) -> Result<Vec<Source>, String> {
+    prepare_selected_inner(sources, true)
+}
+
+fn prepare_selected_inner(
+    sources: Vec<SelectedSource>,
+    decode: bool,
+) -> Result<Vec<Source>, String> {
     check_selection_length(sources.len())?;
     sources
         .into_iter()
@@ -266,7 +285,7 @@ pub(super) fn prepare_selected(sources: Vec<SelectedSource>) -> Result<Vec<Sourc
             let tags =
                 aede_core::tags::read_from_file(&mut file).map_err(|error| error.to_string())?;
             let mime = content_type(&tags.properties);
-            if mime == "application/octet-stream" {
+            if mime == "application/octet-stream" && !decode {
                 return Err("this original container has no supported device media type".into());
             }
             if !same_source(
@@ -292,6 +311,75 @@ pub(super) fn prepare_selected(sources: Vec<SelectedSource>) -> Result<Vec<Sourc
                     properties: tags.properties,
                 },
                 metadata,
+                _rendition: None,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn render_sources(
+    sources: Vec<Source>,
+    profile: aede_core::playback::network::PlaybackProfile,
+    cancelled: Option<&AtomicBool>,
+) -> Result<Vec<Source>, String> {
+    // Retained disk is bounded across the whole selected queue, not just per track.
+    let mut remaining = 4 * aede_core::playback::network::MAX_RENDITION_BYTES;
+    sources
+        .into_iter()
+        .map(|source| {
+            let original = source.open()?;
+            let expected = aede_core::user::PlaybackSource::from_metadata(&source.metadata)
+                .map_err(|e| e.to_string())?;
+            let mut checked = Instant::now();
+            let rendition = aede_core::playback::network::render(
+                &source.track.path,
+                &expected,
+                profile.clone(),
+                remaining,
+                || {
+                    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                        return Err("network DSP preparation cancelled".into());
+                    }
+                    if checked.elapsed() >= PATH_CHECK_INTERVAL {
+                        source.check(&original)?;
+                        checked = Instant::now();
+                    }
+                    Ok(())
+                },
+            )?;
+            source.check(&original)?;
+            remaining -= rendition.len();
+            let path = rendition.path().to_owned();
+            let metadata = validate_path(&path)?;
+            let mut properties = source.track.properties;
+            properties.container = "wav".into();
+            properties.codec = if rendition.floating_point {
+                "pcm_float"
+            } else {
+                "pcm"
+            }
+            .into();
+            properties.sample_rate = Some(rendition.sample_rate);
+            properties.channels = Some(rendition.channels);
+            properties.bit_depth = Some(rendition.bit_depth);
+            properties.bitrate_kbps = Some(
+                rendition.sample_rate
+                    * u32::from(rendition.channels)
+                    * u32::from(rendition.bit_depth)
+                    / 1000,
+            );
+            properties.lossless = true;
+            properties.duration_ms =
+                Some(rendition.frames * 1000 / u64::from(rendition.sample_rate));
+            Ok(Source {
+                track: DeviceTrack {
+                    path,
+                    title: source.track.title,
+                    mime: "audio/wav",
+                    properties,
+                },
+                metadata,
+                _rendition: Some(rendition),
             })
         })
         .collect()

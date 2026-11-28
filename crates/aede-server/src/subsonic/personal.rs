@@ -117,6 +117,7 @@ struct PrivateView<'a> {
     annotations: BTreeMap<&'a EntityRef, &'a Annotation>,
     counts: BTreeMap<&'a EntityRef, u32>,
     artist_scope: ArtistScope,
+    network_dsp: bool,
 }
 
 impl<'a> PrivateView<'a> {
@@ -138,6 +139,12 @@ impl<'a> PrivateView<'a> {
             annotations,
             counts,
             artist_scope: ArtistScope::for_client(parameters),
+            network_dsp: data
+                .client_preferences
+                .iter()
+                .find(|p| p.owner == identity.owner && p.key == "phemios.audio.v1")
+                .and_then(|p| serde_json::from_str::<Value>(&p.value).ok())
+                .is_some_and(|value| value["policy"] == "dsp"),
         }
     }
 
@@ -157,6 +164,10 @@ impl<'a> PrivateView<'a> {
             }
         }
         if reference.kind == EntityKind::Track {
+            if self.network_dsp {
+                value["transcodedContentType"] = json!("audio/wav");
+                value["transcodedSuffix"] = json!("wav");
+            }
             value["playCount"] = self.counts.get(reference).copied().unwrap_or(0).into();
         }
         Ok(())

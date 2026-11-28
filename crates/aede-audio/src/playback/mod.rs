@@ -6,7 +6,9 @@ pub use album::{AlbumProfile, MAX_ALBUM_PROFILE_BYTES};
 mod channel_post;
 mod correction;
 mod media;
+mod native_media;
 pub use media::MediaProcessor;
+pub use native_media::NativeMediaProcessor;
 mod post;
 mod profile;
 #[cfg(feature = "profiles-json")]

@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn network_original_refuses_dsp_or_valued_flags_before_source_selection() {
+    let base = [
+        "cast",
+        "--protocol",
+        "upnp",
+        "--bind",
+        "127.0.0.1",
+        "--device",
+        "http://127.0.0.1/device.xml",
+    ];
+    for (suffix, message) in [
+        (
+            vec!["--original", "--dsp-profile", "unused.json"],
+            "cannot apply",
+        ),
+        (vec!["--original=false"], "takes no value"),
+        (vec!["--dsp-profile"], "needs a file path"),
+    ] {
+        let mut words = base.to_vec();
+        words.extend(suffix);
+        assert!(
+            cast(&args(&words))
+                .unwrap_err()
+                .to_string()
+                .contains(message)
+        );
+    }
+}
+
+#[test]
 fn cast_requires_a_trusted_certificate_and_refuses_protocol_specific_options() {
     let pin = "0123456789abcdef".repeat(4);
     let words = [

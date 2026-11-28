@@ -213,6 +213,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("track_analysis_v1");
         capabilities.push("network_audio_upnp");
         capabilities.push("network_audio_profiles");
+        capabilities.push("network_audio_dsp_f64_v1");
         capabilities.push("library_generations");
         capabilities.push("generation_m3u_scope");
         capabilities.push("album_decode_test");

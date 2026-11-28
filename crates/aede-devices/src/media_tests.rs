@@ -5,6 +5,122 @@ mod fixtures;
 use fixtures::{Fixture, get};
 
 #[test]
+fn floating_multichannel_http_payload_matches_its_announced_clock_and_precision() {
+    let fixture = Fixture::new();
+    fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../aede-audio/tests/fixtures/format-parity/surround-float.ape"),
+        &fixture.path,
+    )
+    .unwrap();
+    let original = fs::read(&fixture.path).unwrap();
+    let mut profile = aede_core::playback::network::PlaybackProfile::neutral();
+    profile.render.output_rate = Some(96_000);
+    let sources = render_sources(
+        prepare_dsp(vec![fixture.path.clone()]).unwrap(),
+        profile,
+        None,
+    )
+    .unwrap();
+    let track = &sources[0].track;
+    assert_eq!(track.properties.codec, "pcm_float");
+    assert_eq!(track.properties.sample_rate, Some(96_000));
+    assert_eq!(track.properties.channels, Some(6));
+    assert_eq!(track.properties.bit_depth, Some(64));
+    assert_eq!(track.properties.bitrate_kbps, Some(36_864));
+    let wav = fs::read(&track.path).unwrap();
+    assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 96_000);
+    assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 6);
+    assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 64);
+    assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 0x3f);
+    assert_eq!(u32::from_le_bytes(wav[68..72].try_into().unwrap()), 20_002);
+    assert_eq!(wav.len(), 80 + 20_002 * 6 * 8);
+    let path = track.path.clone();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let server = MediaServer::start(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, sources)
+                .await
+                .unwrap();
+            for (extra, wanted, status) in [
+                ("", wav.as_slice(), "200"),
+                ("Range: bytes=81-181\r\n", &wav[81..182], "206"),
+            ] {
+                let response = get(&server.urls()[0], "GET", extra).await;
+                let split = response.windows(4).position(|v| v == b"\r\n\r\n").unwrap();
+                let headers = std::str::from_utf8(&response[..split]).unwrap();
+                assert!(headers.starts_with(&format!("HTTP/1.1 {status}")));
+                assert!(headers.contains("Content-Type: audio/wav"));
+                assert!(headers.contains(&format!("Content-Length: {}", wanted.len())));
+                assert_eq!(&response[split + 4..], wanted);
+            }
+            server.stop().await;
+        });
+    assert!(!path.exists());
+    assert_eq!(fs::read(&fixture.path).unwrap(), original);
+}
+
+#[test]
+fn processed_pcm32_keeps_its_precision_and_cast_refuses_instead_of_narrowing() {
+    let fixture = Fixture::new();
+    fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../aede-core/tests/playback_fixtures/flac/playback32-stereo.flac"),
+        &fixture.path,
+    )
+    .unwrap();
+    let profile = aede_core::playback::network::PlaybackProfile::neutral();
+    let sources = render_sources(fixture.sources(), profile, None).unwrap();
+    assert_eq!(sources[0].track.properties.bit_depth, Some(32));
+    assert_eq!(sources[0].track.properties.codec, "pcm");
+    assert!(super::super::googlecast::preflight(&[sources[0].track.clone()]).is_err());
+    let properties = aede_core::tags::read(&sources[0].track.path)
+        .unwrap()
+        .properties;
+    assert_eq!(properties.bit_depth, Some(32));
+    assert_eq!(
+        properties.sample_rate,
+        sources[0].track.properties.sample_rate
+    );
+    assert_eq!(properties.channels, sources[0].track.properties.channels);
+}
+
+#[test]
+fn rendered_network_audio_is_dsp_pcm_with_seekable_ranges_and_owned_cleanup() {
+    let fixture = Fixture::new();
+    let original = fs::read(&fixture.path).unwrap();
+    let mut profile = aede_core::playback::network::PlaybackProfile::neutral();
+    profile.preamp = -6.;
+    let sources = render_sources(fixture.sources(), profile, None).unwrap();
+    assert_eq!(sources[0].track.mime, "audio/wav");
+    assert_eq!(sources[0].track.properties.bit_depth, Some(24));
+    super::super::googlecast::preflight(&[sources[0].track.clone()]).unwrap();
+    let path = sources[0].track.path.clone();
+    let rendered = fs::read(&path).unwrap();
+    assert_ne!(rendered, original);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let server = MediaServer::start(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, sources)
+            .await
+            .unwrap();
+        let response = get(&server.urls()[0], "GET", "Range: bytes=44-55\r\n").await;
+        let split = response.windows(4).position(|v| v == b"\r\n\r\n").unwrap();
+        let headers = std::str::from_utf8(&response[..split]).unwrap();
+        assert!(headers.contains("206"));
+        assert!(headers.contains("Content-Type: audio/wav"));
+        assert_eq!(&response[split + 4..], &rendered[44..56]);
+        server.stop().await;
+    });
+    assert!(!path.exists());
+    assert_eq!(fs::read(&fixture.path).unwrap(), original);
+}
+
+#[test]
 fn selected_original_admission_checks_expected_size_and_precise_modification_time() {
     let fixture = Fixture::new();
     let metadata = fs::metadata(&fixture.path).unwrap();

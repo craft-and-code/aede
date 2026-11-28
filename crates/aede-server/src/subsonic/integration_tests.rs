@@ -219,7 +219,19 @@ fn original_audio_ranges_and_auditor_rules_preserve_bytes_without_recording_a_pl
     )
     .unwrap();
     let (address, server) = runtime.block_on(crate::test_support::start_server(fixture.0.clone()));
-    let path = format!("/rest/stream?apiKey={token}&v=1.16.1&c=test&id={id}");
+    let path = format!("/rest/stream?apiKey={token}&v=1.16.1&c=test&id={id}&format=raw");
+    let automatic = path.replace("&format=raw", "");
+    let (status, _, bytes) = request(address, "GET", &automatic, "", "");
+    assert_eq!(status, 200);
+    assert_eq!(
+        bytes, original,
+        "Without DSP must bypass rendition preparation"
+    );
+    let (status, _, wav) = request(address, "GET", &format!("{automatic}&format=wav"), "", "");
+    assert_eq!(status, 200);
+    assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 24);
+    assert_ne!(wav, original);
+
     let (status, headers, bytes) = request(address, "GET", &path, "", "");
     assert_eq!(status, 200);
     assert!(
@@ -316,4 +328,74 @@ fn revocation_stops_an_unconsumed_original_transfer_and_discards_buffered_bytes(
                 .is_none()
         );
     });
+}
+
+#[test]
+fn default_subsonic_stream_uses_only_its_accounts_dsp_and_ranges_the_rendered_wav() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let installed = runtime.block_on(crate::playback_test_support::install_wav_at_rate(
+        &fixture, 800, 1, 44100,
+    ));
+    let original = std::fs::read(&installed.path).unwrap();
+    let token = key(&fixture, "alice");
+    let accounts = fixture.accounts();
+    let mut personal = aede_core::user::UserData::default();
+    for (name, preamp) in [("alice", -6), ("operator", -12)] {
+        personal.client_preferences.push(aede_core::user::ClientPreference {
+            owner:accounts.find(name).unwrap().id.clone(),
+            key:"phemios.audio.v1".into(),
+            value:serde_json::json!({"policy":"dsp","dsp":{"normalize":"off","bass":0,"treble":0,"preamp":preamp}}).to_string(),
+        });
+    }
+    aede_core::user::save(&personal, &aede_core::user::user_path(&fixture.0.data_dir)).unwrap();
+    let id = opaque_id(
+        fixture.0.catalog.try_read().unwrap().as_ref().unwrap(),
+        EntityKind::Track,
+        0,
+    )
+    .unwrap();
+    let (address, server) = runtime.block_on(crate::test_support::start_server(fixture.0.clone()));
+    let path = format!("/rest/stream?apiKey={token}&v=1.16.1&c=test&id={id}");
+    let (status, headers, bytes) = request(address, "GET", &path, "", "");
+    assert_eq!(
+        status,
+        200,
+        "{headers}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert!(
+        headers
+            .to_ascii_lowercase()
+            .contains("content-type: audio/wav")
+    );
+    assert_ne!(bytes, original);
+    assert_eq!(u16::from_le_bytes(bytes[34..36].try_into().unwrap()), 24);
+    let frame = 100;
+    let from = 44 + frame * 2;
+    let input = i16::from_le_bytes(original[from..from + 2].try_into().unwrap()) as f64 / 32768.;
+    let at = 44 + frame * 6;
+    let output =
+        i32::from_le_bytes([0, bytes[at], bytes[at + 1], bytes[at + 2]]) as f64 / 2147483648.;
+    assert!((output - input * 10f64.powf(-6. / 20.)).abs() < 2e-7);
+    let (status, headers, part) = request(address, "GET", &path, "Range: bytes=44-85\r\n", "");
+    assert_eq!(status, 206);
+    assert!(
+        headers
+            .to_ascii_lowercase()
+            .contains(&format!("content-range: bytes 44-85/{}", bytes.len()))
+    );
+    assert_eq!(part, bytes[44..86]);
+    let (_, _, raw) = request(address, "GET", &format!("{path}&format=raw"), "", "");
+    assert_eq!(raw, original);
+    let (_, _, download) = request(
+        address,
+        "GET",
+        &path.replace("/stream?", "/download?"),
+        "",
+        "",
+    );
+    assert_eq!(download, original);
+    assert_eq!(std::fs::read(&installed.path).unwrap(), original);
+    server.abort();
 }

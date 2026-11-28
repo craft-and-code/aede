@@ -94,6 +94,7 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::Format(FormatFrame {
+                source_precision: None,
                 album_normalization: None,
                 album_dsp: None,
                 channel_mask: None,

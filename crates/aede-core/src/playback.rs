@@ -13,6 +13,7 @@ pub mod exact_session;
 pub mod format;
 pub mod gain_plan;
 pub mod loudness;
+pub mod network;
 pub mod normalization;
 pub mod output;
 pub mod preventive;

@@ -210,7 +210,7 @@ fn legacy_key_client_browses_artwork_and_keeps_its_playlist_rating_and_scrobble_
     let (status, _, bytes) = request(
         address,
         "GET",
-        &format!("/rest/stream.view?{common}&id={song_id}"),
+        &format!("/rest/stream.view?{common}&id={song_id}&format=raw"),
         "",
         "",
     );
