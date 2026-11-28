@@ -1,0 +1,257 @@
+//! Portable personal snapshots, without installation data or other account owners.
+use crate::{json::Json, physical::assets, store::StoreError, user::UserData};
+use std::path::Path;
+
+const OWNER: &str = "backup";
+/// Maximum serialized personal document, including original photographs.
+pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// One complete personal snapshot. Credentials and parental policy cannot be represented.
+pub struct Archive {
+    /// Personal records use one inert portable owner, never an import destination.
+    personal: UserData,
+    /// Original images referred to by this snapshot's physical items only.
+    photos: Vec<assets::Asset>,
+    /// Capture instant in Unix seconds.
+    made_at: u64,
+}
+impl Archive {
+    /// Read the validated portable personal records.
+    pub fn personal(&self) -> &UserData {
+        &self.personal
+    }
+    /// Number of validated original photographs in the snapshot.
+    pub fn photo_count(&self) -> usize {
+        self.photos.len()
+    }
+    /// Capture instant in Unix seconds.
+    pub fn made_at(&self) -> u64 {
+        self.made_at
+    }
+}
+
+// Exhaustive destructuring forces every future personal table to choose an ownership rule.
+fn select(data: &mut UserData, keep: impl Fn(&str) -> bool, replacement: Option<&str>) {
+    let UserData {
+        physical_items,
+        listen_later,
+        client_preferences,
+        annotations,
+        relation_annotations,
+        plays,
+        counts,
+        native_buckets,
+        native_coverage,
+        external_listens,
+        radio_history,
+        podcast_history,
+        video_history,
+        external_totals,
+        collections,
+        playlists,
+        scrobbles,
+        playback_states,
+        set_aside,
+        same_artist,
+        track_identities,
+        relinks,
+    } = data;
+    macro_rules! rows {
+        ($($rows:expr),+ $(,)?) => {$({
+            $rows.retain(|row| keep(&row.owner));
+            if let Some(owner) = replacement {
+                for row in $rows.iter_mut() { row.owner = owner.into(); }
+            }
+        })+};
+    }
+    rows!(
+        physical_items,
+        client_preferences,
+        annotations,
+        relation_annotations,
+        plays,
+        counts,
+        native_buckets,
+        native_coverage,
+        external_listens,
+        radio_history,
+        podcast_history,
+        video_history,
+        external_totals,
+        collections,
+        playlists,
+        scrobbles,
+        playback_states,
+        set_aside,
+        relinks,
+        listen_later.entries,
+        listen_later.completed
+    );
+    // Shared filing/relocation evidence is not owned by the account being exported.
+    same_artist.clear();
+    track_identities.clear();
+}
+
+/// Keep only the chosen owner's records, without exporting shared installation state.
+pub fn for_owner(data: &UserData, owner: &str) -> UserData {
+    let mut selected = data.clone();
+    select(&mut selected, |found| found == owner, None);
+    selected
+}
+
+/// Capture the current personal store and only the current owner's original photographs.
+pub fn capture(data: &Path, owner: &str) -> Result<Archive, StoreError> {
+    let retained = crate::user::load(&crate::user::user_path(data))?.unwrap_or_default();
+    let mut personal = for_owner(&retained, owner);
+    let mut photos = assets::capture_with_budget(data, &personal.physical_items, MAX_BYTES / 2)?
+        .unwrap_or_default();
+    select(&mut personal, |_| true, Some(OWNER));
+    for photo in &mut photos {
+        photo.owner = OWNER.into();
+    }
+    Ok(Archive {
+        personal,
+        photos,
+        made_at: crate::clock::now_seconds(),
+    })
+}
+
+/// Encode the canonical user document; future user fields retain their own format rules.
+pub fn to_json(archive: &Archive) -> Json {
+    let mut value = Json::obj();
+    value.set("format", "aede-account-backup".into());
+    value.set("version", 1_u32.into());
+    value.set("made_at", archive.made_at.into());
+    value.set("personal", crate::user::to_json(&archive.personal));
+    value.set(
+        "photos",
+        crate::physical::value_json(serde_json::json!(archive.photos)),
+    );
+    value
+}
+
+fn invalid() -> StoreError {
+    StoreError::Invalid("invalid personal account backup")
+}
+
+/// Validate one personal archive; full installation archives and foreign owners are refused.
+pub fn from_json(value: &Json) -> Result<Archive, StoreError> {
+    let Json::Obj(fields) = value else {
+        return Err(invalid());
+    };
+    if fields.len() != 5
+        || value.field_str("format").as_deref() != Some("aede-account-backup")
+        || value.field_u32("version") != Some(1)
+    {
+        return Err(invalid());
+    }
+    let personal = crate::user::from_json(value.get("personal").ok_or_else(invalid)?)?;
+    let filtered = for_owner(&personal, OWNER);
+    if crate::user::to_json(&filtered) != crate::user::to_json(&personal) {
+        return Err(invalid());
+    }
+    let photos: Vec<assets::Asset> =
+        serde_json::from_str(&value.get("photos").ok_or_else(invalid)?.to_string_compact())
+            .map_err(|_| invalid())?;
+    assets::validate_archive(&photos)?;
+    let wanted: Vec<_> = personal
+        .physical_items
+        .iter()
+        .flat_map(|item| item.photos.iter().map(move |photo| (&item.id, photo)))
+        .collect();
+    if wanted.len() != photos.len()
+        || photos
+            .iter()
+            .any(|asset| asset.owner != OWNER || !wanted.contains(&(&asset.item, &asset.photo)))
+    {
+        return Err(invalid());
+    }
+    Ok(Archive {
+        personal,
+        photos,
+        made_at: value.field_u64("made_at").ok_or_else(invalid)?,
+    })
+}
+
+/// Prepare a replacement of exactly one authenticated owner, preserving all other owners and
+/// shared state. No owner stored in the archive can select the destination.
+pub fn prepare(
+    current: &UserData,
+    archive: Archive,
+    owner: &str,
+    data: &Path,
+) -> Result<(UserData, Vec<assets::Asset>), StoreError> {
+    let mut restored = current.clone();
+    let shared_filing = restored.same_artist.clone();
+    let shared_identities = restored.track_identities.clone();
+    select(&mut restored, |found| found != owner, None);
+    restored.same_artist = shared_filing;
+    restored.track_identities = shared_identities;
+    let mut incoming = archive.personal;
+    select(&mut incoming, |found| found == OWNER, Some(owner));
+    let UserData {
+        physical_items,
+        listen_later,
+        client_preferences,
+        annotations,
+        relation_annotations,
+        plays,
+        counts,
+        native_buckets,
+        native_coverage,
+        external_listens,
+        radio_history,
+        podcast_history,
+        video_history,
+        external_totals,
+        collections,
+        playlists,
+        scrobbles,
+        playback_states,
+        set_aside,
+        same_artist: _,
+        track_identities: _,
+        relinks,
+    } = incoming;
+    macro_rules! append {
+        ($($field:ident),+ $(,)?) => {$(restored.$field.extend($field);)+};
+    }
+    append!(
+        physical_items,
+        client_preferences,
+        annotations,
+        relation_annotations,
+        plays,
+        counts,
+        native_buckets,
+        native_coverage,
+        external_listens,
+        radio_history,
+        podcast_history,
+        video_history,
+        external_totals,
+        collections,
+        playlists,
+        scrobbles,
+        playback_states,
+        set_aside,
+        relinks
+    );
+    restored.listen_later.entries.extend(listen_later.entries);
+    restored
+        .listen_later
+        .completed
+        .extend(listen_later.completed);
+    // Validate total installation quotas and duplicates before publishing any photo or record.
+    let restored = crate::user::from_json(&crate::user::to_json(&restored))?;
+    let mut photos = archive.photos;
+    for photo in &mut photos {
+        photo.owner = owner.into();
+    }
+    assets::preflight(data, &photos)?;
+    Ok((restored, photos))
+}
+
+#[cfg(test)]
+#[path = "account_backup_tests.rs"]
+mod tests;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::accounts_test_support::{Fixture, http, login};
+use crate::accounts_test_support::{ADMIN_TOKEN, Fixture, http, login};
 use crate::test_support::{encoded, start_server, test_runtime};
 const ROOT: &str = "/api/admin/v1/library-tools";
 
@@ -13,7 +13,7 @@ fn backup_restore_preserves_the_personalized_original_administrators_credentials
             address,
             "GET",
             &format!("{ROOT}/documents?kind=backup"),
-            Some(&old),
+            Some(ADMIN_TOKEN),
             "",
         )
         .1["document"]
@@ -57,6 +57,12 @@ fn backup_restore_preserves_the_personalized_original_administrators_credentials
     });
 }
 fn request(address: SocketAddr, path: &str, token: &str, body: Value) -> (u16, Value, String) {
+    // Full installation restore belongs to the operator, never a named account session.
+    let token = if path == "documents" && body["kind"] == "backup" {
+        ADMIN_TOKEN
+    } else {
+        token
+    };
     http(
         address,
         "POST",
@@ -149,7 +155,11 @@ fn documents_require_admin_and_preview_consent_before_merging_sources() {
                 address,
                 "GET",
                 &format!("{ROOT}/documents?kind={kind}"),
-                Some(&admin),
+                Some(if kind == "backup" {
+                    ADMIN_TOKEN
+                } else {
+                    &admin
+                }),
                 "",
             );
             assert_eq!(status, 200, "{kind}: {reply}");
@@ -195,7 +205,7 @@ fn backup_restore_refuses_active_playback_and_revokes_restored_sessions() {
             address,
             "GET",
             &format!("{ROOT}/documents?kind=backup"),
-            Some(&admin),
+            Some(ADMIN_TOKEN),
             "",
         )
         .1["document"]
@@ -234,7 +244,7 @@ fn source_previews_ignore_listening_changes_but_full_restore_previews_protect_al
         let fixture=Fixture::new();
         let(address,server)=start_server(fixture.0.clone()).await;
         let admin=login(address,"operator");
-        let exported=http(address,"GET",&format!("{ROOT}/documents?kind=backup"),Some(&admin),"").1;
+        let exported=http(address,"GET",&format!("{ROOT}/documents?kind=backup"),Some(ADMIN_TOKEN),"").1;
         let backup=value!({"kind":"backup","document":exported["document"]});
         let prior=request(address,"documents",&admin,backup.clone()).1;
         let source=value!({"kind":"sources","document":sources::to_json(&Sources::default()).to_string_compact()});

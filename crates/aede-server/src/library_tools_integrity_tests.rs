@@ -1,6 +1,51 @@
 use super::*;
-use crate::accounts_test_support::{Fixture, http, login};
+use crate::accounts_test_support::{ADMIN_TOKEN, Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
+#[test]
+fn full_backup_export_refuses_unreadable_stores_instead_of_exporting_empty_parts() {
+    test_runtime().block_on(async {
+        for part in [
+            "user",
+            "sources",
+            "conclusions",
+            "catalog",
+            "sqlite",
+            "parental",
+            "accounts",
+        ] {
+            let fixture = Fixture::new();
+            if part == "sqlite" {
+                store::sqlite::migrate(&fixture.0.data_dir).unwrap();
+            }
+            let (address, server) = start_server(fixture.0.clone()).await;
+            let path = match part {
+                "user" => user::user_path(&fixture.0.data_dir),
+                "sources" => aede_core::sources::sources_path(&fixture.0.data_dir),
+                "conclusions" => aede_core::conclusions::conclusions_path(&fixture.0.data_dir),
+                "catalog" | "sqlite" => store::catalog_path(&fixture.0.data_dir),
+                "parental" => aede_core::parental::path(&fixture.0.data_dir),
+                "accounts" => aede_core::accounts::accounts_path(&fixture.0.data_dir),
+                _ => unreachable!(),
+            };
+            std::fs::write(&path, b"unreadable original").unwrap();
+            let (status, body, _) = http(
+                address,
+                "GET",
+                "/api/admin/v1/library-tools/documents?kind=backup",
+                Some(ADMIN_TOKEN),
+                "",
+            );
+            assert_ne!(
+                status, 200,
+                "{part} was silently omitted from a complete backup"
+            );
+            assert!(body.get("document").is_none(), "{part}: {body}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"unreadable original");
+            server.abort();
+        }
+    });
+}
+
 #[test]
 fn full_backup_export_refuses_a_missing_private_photo_instead_of_silently_dropping_it() {
     test_runtime().block_on(async {
@@ -33,12 +78,11 @@ fn full_backup_export_refuses_a_missing_private_photo_instead_of_silently_droppi
         aede_core::physical::replace(&mut personal, row).unwrap();
         user::save(&personal, &user::user_path(&fixture.0.data_dir)).unwrap();
         let (address, server) = start_server(fixture.0.clone()).await;
-        let token = login(address, "operator");
         let (status, body, _) = http(
             address,
             "GET",
             "/api/admin/v1/library-tools/documents?kind=backup",
-            Some(&token),
+            Some(ADMIN_TOKEN),
             "",
         );
         assert_eq!(status, 500, "an incomplete backup must be refused");
@@ -155,7 +199,7 @@ fn global_checks_require_admin_retain_candidates_and_expose_exact_file_duplicate
             address,
             "GET",
             "/api/admin/v1/library-tools/documents?kind=backup",
-            Some(&admin),
+            Some(ADMIN_TOKEN),
             "",
         )
         .1;

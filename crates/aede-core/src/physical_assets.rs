@@ -137,16 +137,22 @@ pub struct Asset {
 }
 /// A complete archive refuses missing originals or an excessive allocation rather than claiming success.
 pub fn capture(data: &Path, rows: &[Record]) -> Result<Option<Vec<Asset>>, StoreError> {
+    capture_with_budget(data, rows, MAX_BACKUP_BYTES)
+}
+/// Capture originals within a caller's smaller envelope budget, without allocating its excess.
+pub fn capture_with_budget(
+    data: &Path,
+    rows: &[Record],
+    byte_limit: usize,
+) -> Result<Option<Vec<Asset>>, StoreError> {
     let mut out = vec![];
     let mut total = 0;
     for row in rows {
         for photo in &row.photos {
             let bytes = read(data, &row.owner, &row.id, photo)?;
             total += bytes.len();
-            if total > MAX_BACKUP_BYTES {
-                return Err(failure(
-                    "physical photos exceed the 256 MiB full-backup budget",
-                ));
+            if total > byte_limit.min(MAX_BACKUP_BYTES) {
+                return Err(failure("physical photos exceed the backup byte budget"));
             }
             out.push(Asset {
                 owner: row.owner.clone(),

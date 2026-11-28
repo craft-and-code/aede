@@ -667,6 +667,78 @@ fn restore_refuses_active_integrity_work_before_replacing_any_store() {
 }
 
 #[test]
+fn sqlite_backup_uses_the_current_database_and_retains_both_owners_personal_data() {
+    let source = temporary_directory("sqlite_current_backup");
+    restore_to(&whole(), &source).unwrap();
+    crate::store::sqlite::migrate(&source).unwrap();
+    let database = crate::store::catalog_path(&source);
+    let mut current = crate::store::load_catalog_only(&database).unwrap().unwrap();
+    current.tracks[0].title = "Updated after migration".into();
+    current.scanned_at += 1;
+    crate::store::save_catalog_only(&current, &database).unwrap();
+    // A retained legacy file must never replace the authoritative migrated catalogue.
+    std::fs::write(source.join(crate::store::CATALOG_FILE), b"obsolete JSON").unwrap();
+    let mut personal = user();
+    for (owner, rating) in [("alice", 5), ("bob", 2)] {
+        personal.annotations.push(crate::user::Annotation {
+            owner: owner.into(),
+            target: crate::user::EntityRef::new(crate::model::EntityKind::Release, "example"),
+            loved: rating == 5,
+            rating: Some(rating),
+            note: Some(format!("Private note for {owner}")),
+            ..Default::default()
+        });
+        personal
+            .client_preferences
+            .push(crate::user::ClientPreference {
+                owner: owner.into(),
+                key: "phemios.home.v1".into(),
+                value: format!(r#"{{"owner_label":"{owner}"}}"#),
+            });
+    }
+    crate::user::save(&personal, &crate::user::user_path(&source)).unwrap();
+    let captured = capture(&source);
+    assert_eq!(
+        crate::store::to_json(captured.catalog.held().unwrap()),
+        crate::store::to_json(&current)
+    );
+    let file = source.join("complete.aede");
+    write(&captured, &file).unwrap();
+    let document = read(&file).unwrap();
+    for sqlite in [false, true] {
+        let target = temporary_directory("sqlite_current_restore");
+        if sqlite {
+            crate::store::sqlite::migrate(&target).unwrap();
+        }
+        restore_to(&document, &target).unwrap();
+        let restored = to_json(&capture(&target));
+        let expected = to_json(&captured);
+        for part in [
+            "catalog",
+            "conclusions",
+            "user",
+            "sources",
+            "accounts",
+            "parental",
+            "integrity",
+            "physical_photos",
+        ] {
+            assert_eq!(
+                restored.get(part),
+                expected.get(part),
+                "{part}, SQLite={sqlite}"
+            );
+        }
+        assert_eq!(
+            crate::store::sqlite::is_catalog(&crate::store::catalog_path(&target)),
+            sqlite
+        );
+        std::fs::remove_dir_all(target).unwrap();
+    }
+    std::fs::remove_dir_all(source).unwrap();
+}
+
+#[test]
 fn portable_backups_round_trip_between_json_and_sqlite_without_changing_storage_choice() {
     for source_sqlite in [false, true] {
         for target_sqlite in [false, true] {

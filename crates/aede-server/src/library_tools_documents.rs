@@ -31,6 +31,16 @@ struct Upload {
     #[serde(default)]
     preserve_local_admin: bool,
 }
+fn require_installation_backup(access: &Access) -> Result<(), ApiError> {
+    if !access.identity.administrative {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "installation backups require the trusted installation operator; use /api/me/v1/backup for this account",
+        ));
+    }
+    Ok(())
+}
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route(
         "/api/admin/v1/library-tools/documents",
@@ -58,10 +68,18 @@ fn export_document(
     kind: Kind,
 ) -> Result<(String, &'static str), ApiError> {
     if matches!(kind, Kind::Backup) {
+        require_installation_backup(access)?;
         let _guard = lock(state)?;
         confirm(state, access)?;
         let backup = backup::capture(&state.data_dir);
-        if matches!(backup.integrity, backup::Part::Unreadable(_))
+        // This route promises a complete archive and has no CLI partial-recovery summary.
+        if matches!(backup.catalog, backup::Part::Unreadable(_))
+            || matches!(backup.conclusions, backup::Part::Unreadable(_))
+            || matches!(backup.user, backup::Part::Unreadable(_))
+            || matches!(backup.sources, backup::Part::Unreadable(_))
+            || matches!(backup.accounts, backup::Part::Unreadable(_))
+            || matches!(backup.parental, backup::Part::Unreadable(_))
+            || matches!(backup.integrity, backup::Part::Unreadable(_))
             || matches!(backup.physical_photos, backup::Part::Unreadable(_))
         {
             return Err(storage());
@@ -216,23 +234,17 @@ fn restore(
     }
     let mut summary = preview(&incoming);
     if input.preserve_local_admin {
-        let actor = access
-            .identity
-            .session
-            .as_ref()
-            .ok_or_else(auth::unauthorized)?;
-        if actor.owner != user::LOCAL_USER {
-            return Err(refused(
-                "managed principal preservation requires its exact local administrator",
-            ));
-        }
+        require_installation_backup(access)?;
+        let retained = current.accounts.held().ok_or_else(storage)?;
+        let account = retained
+            .all()
+            .iter()
+            .find(|account| account.id == user::LOCAL_USER)
+            .ok_or_else(storage)?;
         if let Some(accounts) = incoming.accounts.held() {
             let mut accounts = accounts.clone();
             accounts
-                .preserve_local_administrator(
-                    current.accounts.held().ok_or_else(storage)?,
-                    &actor.username,
-                )
+                .preserve_local_administrator(retained, &account.username)
                 .map_err(refused)?;
             incoming.accounts = backup::Part::Held(accounts);
             summary["managed_principal_preserved"] = value!(true);
@@ -333,6 +345,9 @@ async fn import(State(state): State<ApiState>, request: Request) -> Result<Json<
     let access = access(&state, &request)?;
     personal::no_query(&request)?;
     let input = upload(request).await?;
+    if matches!(input.kind, Kind::Backup) {
+        require_installation_backup(&access)?;
+    }
     let reload = state.reload_gate.clone().lock_owned().await;
     inspection::inspect(state, move |state| {
         let _reload = reload;

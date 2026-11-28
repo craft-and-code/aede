@@ -9,6 +9,7 @@
 //! specifications; `lofty` covers the long tail
 //! of containers that do not deserve a parser of their own.
 
+pub mod account_backup;
 pub mod accounts;
 pub mod achievements;
 pub mod acoustic;

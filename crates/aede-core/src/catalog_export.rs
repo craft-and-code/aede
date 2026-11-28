@@ -455,25 +455,14 @@ pub fn graph_document(
 }
 /// Restrict a graph's personal tables to its authenticated owner, retaining installation-wide filing rules and file identities.
 pub fn personal_for_owner(data: &user::UserData, owner: &str) -> user::UserData {
-    let mut scoped = data.clone();
-    scoped.client_preferences.retain(|r| r.owner == owner);
-    scoped.annotations.retain(|r| r.owner == owner);
-    scoped.relation_annotations.retain(|r| r.owner == owner);
-    scoped.plays.retain(|r| r.owner == owner);
-    scoped.counts.retain(|r| r.owner == owner);
-    scoped.native_buckets.retain(|r| r.owner == owner);
-    scoped.native_coverage.retain(|r| r.owner == owner);
-    scoped.external_listens.retain(|r| r.owner == owner);
-    scoped.external_totals.retain(|r| r.owner == owner);
-    scoped.collections.retain(|r| r.owner == owner);
-    scoped.playlists.retain(|r| r.owner == owner);
-    scoped.scrobbles.retain(|r| r.owner == owner);
-    scoped.playback_states.retain(|r| r.owner == owner);
-    scoped.set_aside.retain(|r| r.owner == owner);
-    scoped.relinks.retain(|r| r.owner == owner);
-    scoped.same_artist.retain(|r| r.owner == user::LOCAL_USER);
-    scoped.listen_later.entries.retain(|r| r.owner == owner);
-    scoped.listen_later.completed.retain(|r| r.owner == owner);
+    let mut scoped = crate::account_backup::for_owner(data, owner);
+    scoped.same_artist = data
+        .same_artist
+        .iter()
+        .filter(|r| r.owner == user::LOCAL_USER)
+        .cloned()
+        .collect();
+    scoped.track_identities = data.track_identities.clone();
     scoped
 }
 /// Render a complete raw table; values are literal data, not executable spreadsheet formulas.

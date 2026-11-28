@@ -17,6 +17,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::*;
 #[path = "personal_achievements.rs"]
 mod achievements;
+#[path = "personal_backup.rs"]
+mod backup;
 #[path = "personal_collection_duration.rs"]
 mod collection_duration;
 #[path = "personal_collection_members.rs"]
@@ -130,6 +132,7 @@ pub(super) fn account_routes() -> Router<ApiState> {
         .merge(listen_later::routes())
         .merge(external_listening::routes())
         .merge(preferences::routes())
+        .merge(backup::routes())
         .merge(physical::routes())
         .merge(radio_note::routes())
         .merge(preferred_editions::routes())

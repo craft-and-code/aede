@@ -39,6 +39,7 @@ Account routes are additive and use the same error envelope as the catalog. The 
 | `/api/admin/v1/accounts/{username}/parental` | GET/PUT local administrator-owned policy; expected owner/revision required |
 | `/api/me/v1/parental` | GET current-owner rules, calendar and listening budgets |
 | `/api/me/v1/parental/lease` | POST owner-bound external radio/podcast reserve/renew/release |
+| `/api/me/v1/backup` | GET personal account archive; POST revision-bound preview or explicit restore of the authenticated owner only |
 | `/api/me/v1/annotation` | GET/PUT own annotations by `ref`, including track-only `album_hidden` |
 | `/api/me/v1/preferred-edition` | GET/PUT own default album edition within its explicit release group; conflicting imports remain editable |
 | `/api/me/v1/preferred-edition-covers` | GET current-account cover aliases for unambiguous preferred editions |

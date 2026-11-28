@@ -188,6 +188,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "m3u_playback_selection",
         "parental_controls",
         "album_m3u_lookup",
+        "account_backup_v1",
     ];
     if cfg!(feature = "fetch") {
         capabilities.push("missing_album_covers");
