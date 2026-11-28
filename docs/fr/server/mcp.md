@@ -1,6 +1,6 @@
 # Compagnon MCP
 
-`aede-mcp` est désormais une crate du workspace Aède, dans `crates/aede-mcp`. Son exécutable partage la version d’Aède et propose deux configurations **stdio** séparées.
+`aede-mcp` est désormais une crate du workspace Aède, dans `crates/aede-mcp`. Son exécutable partage la version d’Aède et propose deux configurations **stdio** séparées. L’ancien compagnon privé, ses trois outils de lecture et leurs tests sont intégrés dans cette crate. Le projet voisin est une copie historique. Les deux configurations définissent les droits d’accès, pas une séparation entre sources publiques et privées ; les fichiers de session et descripteurs Phémios restent des données locales privées.
 
 Cette rubrique comprend [l’installation dans Codex](../mcp/install.md) et [les commandes, la lecture et le dépannage](../mcp/usage.md).
 

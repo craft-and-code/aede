@@ -1,6 +1,6 @@
 # MCP companion
 
-`crates/aede-mcp` is part of the Aède workspace, inherits its version and builds the `aede-mcp` executable. It serves MCP over **stdio**, with two deliberately separate authority profiles. The former private companion is retained as the compatible account-read profile; no second repository or private release download is needed.
+`crates/aede-mcp` is part of the Aède workspace, inherits its version and builds the `aede-mcp` executable. It serves MCP over **stdio**, with two deliberately separate authority profiles. The former private companion is retained as the compatible account-read profile; no second repository or private release download is needed. All three original tools and their stdio regression scenarios are maintained here; the former sibling project is a historical copy. “Account-scoped” describes runtime authority, not a second private source component. Session files and application descriptors remain private local data, independently of source-repository visibility.
 
 This section includes [Codex installation](../mcp/install.md) and [commands, playback and troubleshooting](../mcp/usage.md).
 
