@@ -8,7 +8,7 @@ The shared `aede-dsp::effects` module supplies fixed preventive attenuation, a l
 
 Album scope uses one maximum only when every retained release member has a current peak. Otherwise its peak stays unknown. The server sends this linear peak multiplied by its actual normalization gain; normalization is not applied twice. Loudness normalization and overload prevention are separate decisions. A DSD listening-clock preference segregates evidence only for DSD sources; it must not discard ordinary PCM normalization or preventive peak reports.
 
-For normalized source peak P and the fixed playback filter reserve B, the additional fixed gain is `min(0, C - 20 log10(P B))`. Missing peak evidence uses P = 1. B includes the adapted FIR and crossfeed bounds and any internal numeric reserve for extreme stacked EQ. Requested tone and preamp gains are applied separately. The selected reserve is fixed for a visit, and complete album evidence avoids track-specific preventive changes. Final protection measures the rendered signal, including peaks from tone, preamp, and equalization.
+For normalized source peak P and the fixed playback filter reserve B, the additional fixed gain is `min(0, C - 20 log10(P B))`. Missing peak evidence uses P = 1. A peak/filter product outside finite float64 range refuses preparation instead of publishing infinite attenuation. B includes the adapted FIR and crossfeed bounds and any internal numeric reserve for extreme stacked EQ. Requested tone and preamp gains are applied separately. The selected reserve is fixed for a visit, and complete album evidence avoids track-specific preventive changes. Final protection measures the rendered signal, including peaks from tone, preamp, and equalization.
 
 ## Processing order and protection
 

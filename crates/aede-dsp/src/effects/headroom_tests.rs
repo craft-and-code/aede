@@ -17,3 +17,11 @@ fn measured_peak_reserves_only_needed_gain_and_retains_dynamics() {
     assert!((preventive_headroom(Some(1.), -1., 6., 2.).unwrap().gain_db + 13.0206).abs() < 0.0001);
     assert!(preventive_headroom(Some(f64::NAN), -1., 0., 1.).is_err());
 }
+
+#[test]
+fn overflowing_peak_and_filter_bound_cannot_produce_non_finite_headroom() {
+    assert!(preventive_headroom(Some(f64::MAX), -1., 0., 2.).is_err());
+    let valid = preventive_headroom(Some(1e12), -1., 0., 1e6).unwrap();
+    assert!(valid.gain_db.is_finite());
+    assert!((valid.gain_db + 361.).abs() < 1e-10);
+}

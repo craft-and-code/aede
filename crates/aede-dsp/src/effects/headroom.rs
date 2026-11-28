@@ -27,6 +27,11 @@ pub fn preventive_headroom(
         return Err(Error::InvalidProfile);
     }
     let magnitude = peak.unwrap_or(1.) * filter_bound;
+    // Individually finite evidence/bounds can still overflow their combined peak.
+    // Reject that preparation rather than publishing a non-finite attenuation.
+    if !magnitude.is_finite() {
+        return Err(Error::InvalidProfile);
+    }
     let excess = if magnitude == 0. {
         0.
     } else {
