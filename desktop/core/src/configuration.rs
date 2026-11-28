@@ -1,11 +1,6 @@
 //! Bounded owner-private profile; unreadable state never becomes a fresh installation.
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::{Read, Write},
-    path::{Path, PathBuf},
-};
-const LIMIT: u64 = 128 * 1024;
+use std::path::{Path, PathBuf};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Configuration {
@@ -116,138 +111,9 @@ pub(crate) fn random() -> Result<String, String> {
     getrandom::fill(&mut bytes).map_err(|_| "Générateur sécurisé indisponible.")?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
-fn admit(path: &Path, directory: bool) -> Result<(), String> {
-    let meta = fs::symlink_metadata(path).map_err(|_| "Profil serveur illisible.")?;
-    if (directory && !meta.is_dir()) || (!directory && (!meta.is_file() || meta.len() > LIMIT)) {
-        return Err("Profil serveur invalide ou lien symbolique refusé.".into());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o077 != 0 {
-            return Err("Le profil serveur doit rester privé (0700/0600).".into());
-        }
-    }
-    Ok(())
-}
-pub(crate) fn read(root: &Path) -> Result<Configuration, String> {
-    match fs::symlink_metadata(root) {
-        Ok(_) => admit(root, true)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Configuration::default());
-        }
-        Err(_) => return Err("Profil serveur illisible.".into()),
-    }
-    let path = root.join("server.json");
-    match fs::symlink_metadata(&path) {
-        Ok(_) => admit(&path, false)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Configuration::default());
-        }
-        Err(_) => return Err("Profil serveur illisible.".into()),
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
-        .map_err(|_| "Profil serveur illisible.")?;
-    if bytes.len() > LIMIT as usize {
-        return Err("Profil serveur trop volumineux.".into());
-    }
-    let value: Configuration = serde_json::from_slice(&bytes)
-        .map_err(|_| "Profil serveur corrompu ; conservé sans modification.")?;
-    value.validate()?;
-    Ok(value)
-}
-pub(crate) fn save(root: &Path, config: &Configuration) -> Result<(), String> {
-    config.validate()?;
-    prepare_root(root)?;
-    let path = root.join("server.json");
-    if path.exists() {
-        admit(&path, false)?;
-    }
-    let bytes = serde_json::to_vec(config).map_err(|_| "Configuration invalide.")?;
-    if bytes.len() > LIMIT as usize {
-        return Err("Configuration trop volumineuse.".into());
-    }
-    let temporary: PathBuf = root.join(format!(".server-{}.tmp", random()?));
-    let mut options = fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&temporary)
-        .map_err(|_| "Écriture du profil impossible.")?;
-    let result = (|| {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        #[cfg(test)]
-        test_support::before_initial_publication(root)?;
-        fs::rename(&temporary, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result.map_err(|_| "Publication du profil impossible.".into())
-}
-
-pub(crate) fn prepare_root(root: &Path) -> Result<(), String> {
-    if !root.exists() {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder
-            .create(root)
-            .map_err(|_| "Création du profil impossible.")?;
-    }
-    admit(root, true)
-}
-
-pub(crate) struct ProfileLock(fs::File);
-impl Drop for ProfileLock {
-    fn drop(&mut self) {
-        // Release explicitly: a descriptor inherited briefly by a spawning child must not extend ownership.
-        let _ = self.0.unlock();
-    }
-}
-pub(crate) fn lock(root: &Path) -> Result<ProfileLock, String> {
-    // Validate an existing profile before creating any file within it.
-    read(root)?;
-    prepare_root(root)?;
-    let path = root.join("desktop.lock");
-    match fs::symlink_metadata(&path) {
-        Ok(_) => admit(&path, false)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err("Verrou du profil illisible.".into()),
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options
-        .open(path)
-        .map_err(|_| "Verrou du profil indisponible.")?;
-    file.try_lock()
-        .map_err(|_| "Une autre application Aède utilise déjà ce profil.".to_string())?;
-    let lock = ProfileLock(file);
-    // Only the exclusive owner may publish even the first default profile.
-    // Re-read after acquiring ownership rather than saving an earlier snapshot.
-    if !root.join("server.json").exists() {
-        save(root, &read(root)?)?;
-    }
-    Ok(lock)
-}
-
+#[path = "configuration_storage.rs"]
+mod storage;
+pub(crate) use storage::{ProfileLock, archive, lock, prepare_root, read, save};
 #[cfg(test)]
 #[path = "configuration_test_support.rs"]
 pub(crate) mod test_support;

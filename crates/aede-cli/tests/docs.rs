@@ -56,6 +56,10 @@ fn markdown_files(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
+        // Reviewed GTK upstream docs use Rustdoc links; its unchanged bytes have their own provenance gate.
+        if path.ends_with("desktop/vendor") {
+            continue;
+        }
         if name.starts_with('.') || name == "target" || name == "node_modules" {
             continue;
         }

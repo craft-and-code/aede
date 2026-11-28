@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn accepted_selection_at_the_scan_budget_reaches_the_real_administrative_queue() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let roots = crate::tests::selection::selection_near_limit(&fixture.0, true);
     assert!(
         roots

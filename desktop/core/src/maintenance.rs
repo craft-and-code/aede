@@ -10,14 +10,14 @@ use std::{
 impl Host {
     /// Return only the fixed application-owned directory containing the private profile and stores.
     pub fn profile_directory(&self) -> Result<PathBuf, String> {
-        configuration::read(&self.root)?;
+        configuration::read(&self.root, &self.storage)?;
         std::fs::canonicalize(&self.root).map_err(|_| "Dossier des données inaccessible.".into())
     }
 
     /// Generate new administrator credentials while stopped; an interrupted change can be retried.
     pub fn regenerate_password(&mut self) -> Result<(), String> {
         self.require_stopped()?;
-        let mut config = configuration::read(&self.root)?;
+        let mut config = configuration::read(&self.root, &self.storage)?;
         if config.identity.is_none() {
             return Err("Démarrez une première fois le serveur pour créer ses accès.".into());
         }
@@ -31,7 +31,7 @@ impl Host {
         if config.pending_password.is_none() {
             config.pending_password = Some(configuration::random()?);
             // Retain both candidates before touching accounts. Restart can finish this exact intent.
-            configuration::save(&self.root, &config)?;
+            configuration::save(&self.root, &config, &self.storage)?;
         }
         self.finish_password_change(&mut config)?;
         self.logs
@@ -104,14 +104,14 @@ impl Host {
             .password = password.clone();
         config.pending_password = None;
         // A failed publication leaves the durable pending password available for an idempotent retry.
-        configuration::save(&self.root, config)
+        configuration::save(&self.root, config, &self.storage)
     }
 
     /// Archive the connection configuration, then atomically select an empty independent store.
     /// Previous catalogue/account files remain in their original directory and are never deleted.
     pub fn new_server(&mut self) -> Result<PathBuf, String> {
         self.require_stopped()?;
-        let previous = configuration::read(&self.root)?;
+        let previous = configuration::read(&self.root, &self.storage)?;
         let id = configuration::random()?;
         let archives = self.root.join("archives");
         configuration::prepare_root(&archives)?;
@@ -128,7 +128,7 @@ impl Host {
         builder
             .create(&archive)
             .map_err(|_| "Création de la sauvegarde impossible ; profil conservé.")?;
-        configuration::save(&archive, &previous)?;
+        configuration::archive(&self.root, &archive, &self.storage)?;
         let fresh = configuration::Configuration::empty_profile(previous.port, id);
         if fresh
             .data_directory(&self.root)
@@ -138,7 +138,7 @@ impl Host {
             return Err("Le nouveau dossier existe déjà ; profil conservé.".into());
         }
         // This single publication is the switch. Failure or a crash cannot partly move the old store.
-        configuration::save(&self.root, &fresh)?;
+        configuration::save(&self.root, &fresh, &self.storage)?;
         self.logs.push(
             "info",
             "Nouveau profil vide sélectionné ; anciennes données conservées.".into(),

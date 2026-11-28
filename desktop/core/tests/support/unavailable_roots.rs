@@ -28,7 +28,7 @@ impl Fixture {
     }
 
     pub(super) fn host(&self) -> Host {
-        Host::new(self.0.join("profile"), engine()).unwrap()
+        crate::secrets::host(self.0.join("profile"), engine()).unwrap()
     }
 
     pub(super) fn catalog(&self) -> Value {

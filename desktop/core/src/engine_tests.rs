@@ -15,7 +15,7 @@ fn engine() -> PathBuf {
 #[test]
 fn real_https_server_authenticates_exports_only_public_identity_and_stops() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let port = available_port();
     host.configure(port, vec![]).unwrap();
     assert!(host.start().unwrap().running);
@@ -33,7 +33,7 @@ fn real_https_server_authenticates_exports_only_public_identity_and_stops() {
 #[test]
 fn busy_port_refuses_start_without_adopting_another_server() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     host.configure(listener.local_addr().unwrap().port(), vec![])
         .unwrap();
@@ -43,7 +43,7 @@ fn busy_port_refuses_start_without_adopting_another_server() {
 #[test]
 fn expired_administration_session_reauthenticates_without_restarting_server() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     host.configure(available_port(), vec![]).unwrap();
     host.start().unwrap();
     host.process.as_mut().unwrap().token = Some("0".repeat(64));
@@ -53,7 +53,7 @@ fn expired_administration_session_reauthenticates_without_restarting_server() {
 #[test]
 fn explicit_scan_publishes_audio_and_reports_completion() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let folder = fixture.0.join("music");
     fs::create_dir(&folder).unwrap();
     let samples = 4410u32;
@@ -101,7 +101,7 @@ fn explicit_scan_publishes_audio_and_reports_completion() {
 fn phemios_imports_the_exported_profile_and_authenticates_the_real_server() {
     use std::io::Write;
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     host.configure(available_port(), vec![]).unwrap();
     host.start().unwrap();
     let profile = fixture.0.join("connection.json");
@@ -135,7 +135,7 @@ fn phemios_imports_the_exported_profile_and_authenticates_the_real_server() {
 #[test]
 fn running_server_accepts_folder_edits_but_refuses_port_changes() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let port = available_port();
     host.configure(port, vec![]).unwrap();
     host.start().unwrap();

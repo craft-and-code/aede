@@ -1,0 +1,23 @@
+# Desktop server secret storage
+
+The independent server console keeps one recoverable generated administrator password and one TLS identity. Named engine passwords remain salted Argon2id verifiers in the engine account store. The console needs its original password to authenticate after restart and to reveal it on explicit operator request, so hashing cannot replace secure reversible storage here.
+
+## Envelope and OS key
+
+The existing ring AES-256-GCM implementation seals the complete inner version-one configuration. Each publication uses a fresh OS-random 96-bit nonce and authenticates the fixed `server-profile` purpose. The distinct `AEDE-CONSOLE-SECRET-1` envelope retains its own version; the inner configuration schema and immutable engine data-profile selection are unchanged. Changed ciphertext, a wrong key, unavailable vault or invalid inner profile fails closed without reset. Secrets are never sent as process arguments or environment values; engine bootstrap retains its existing stdin protocol. Public status and connection exports still omit the password and private key.
+
+A random 256-bit master key is stored by security-framework 3.7.0 in macOS Keychain. Windows retains only DPAPI CurrentUser-protected bytes in the private profile directory; its fixed PowerShell helper takes key material on stdin. Linux uses the desktop Secret Service through `/usr/bin/secret-tool`, also via stdin, and needs an unlocked service plus libsecret-tools. Key selection hashes the exact native path bytes, avoiding collisions caused by lossy Unicode conversion. The OS operator and trusted native Rust embedding remain outside account isolation.
+
+The native provider caches its key only in process memory. First creation has an exclusive pending gate and read-back validation. An initialized marker refuses replacement when a previously stored key disappears. An ambiguous OS publication retains the gate; an already published key can recover the same operation. A service failure is distinct from a genuinely absent Linux item, so unavailability does not incorrectly authorize first creation. Opening ciphertext and checking interrupted encrypted files never create keys. The master key and initialization markers stay outside the configuration archives.
+
+## Migration and recovery
+
+The normal Host constructor binds the platform provider. The explicit provider constructor supports trusted native embedding and fictional test keys; it is not an IPC capability. Before acquiring the profile lock, reads only validate. Only the exclusive launcher can migrate or publish an initial default profile.
+
+Migration first validates the active profile and every managed archive, including availability of any key required by encrypted material. It then atomically encrypts valid legacy configurations without changing the password, certificate, pending renewal, roots, port or selected engine store. Recognized old plaintext staging files are encrypted as opaque exact bytes, including incomplete JSON, rather than silently deleted. Names are captured before staging-file replacements so directory mutation cannot create spurious missing-file failures. A truncated encrypted staging file is preserved without making a valid published profile unusable; the existing key must still be available. Managed archive directories and files reject symlinks, wrong file types, excessive lengths and exposed Unix permissions.
+
+A new empty-server action preserves an exact validated encrypted snapshot and switches only the encrypted current configuration. Archive recovery on the same installation retains the same OS key and original engine directories. Moving a configuration alone to another computer does not transport the vault key. Lost OS credentials cannot be silently regenerated: restore the original key/profile or use an explicit operator recovery procedure. Unmanaged external backups are outside migration. Atomic replacement neither guarantees power-loss durability nor secure erasure of historical plaintext blocks.
+
+## Verification scope
+
+Regression fixtures use fictional in-memory vaults and temporary profiles. They cover ciphertext integrity/randomization, wrong key/purpose, no replacement on reads, main/archive/partial-write migration, recoverable publication failures, pending renewal and identity preservation, key-service unavailability, native path selectors, restarts and real loopback HTTPS against disposable engine stores. These checks do not access the operator’s Keychain, installed configuration or actual accounts. Real Windows/Linux vault execution and packaged-App acceptance remain separate from native macOS compilation and host GLib regression execution.

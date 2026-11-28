@@ -20,7 +20,9 @@
     "docs:ts": "node scripts/typescript-docs.mjs",
     "components:dev": "node scripts/component-explorer.mjs dev",
     "components:build": "node scripts/component-explorer.mjs build",
-    "components:check": "tsc --noEmit -p docs/components/tsconfig.json && npm run components:build"
+    "components:check": "tsc --noEmit -p docs/components/tsconfig.json && npm run components:build",
+    "check:vendor": "node scripts/vendor-audit.mjs --verify-only",
+    "audit:dependencies": "node scripts/vendor-audit.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.1",

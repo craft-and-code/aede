@@ -9,7 +9,9 @@ Header navigation keeps those three views accessible. Native maintenance opens o
 - `src/`: SolidJS, strict TypeScript, static CSS and one typed IPC boundary.
 - `core/`: framework-independent Rust configuration, lifetime ownership and HTTPS administration. No Tauri dependency.
 - `src-tauri/`: versioned commands, native directory/save dialogs, narrowly scoped clipboard writes and minimal local capabilities. No webview filesystem, shell, HTTP or clipboard-reading capability.
-- `scripts/`: offline engine staging, dynamic Vite-port launch and locked Tauri bridge compatibility.
+- `scripts/`: offline engine staging, dynamic Vite-port launch, locked Tauri bridge compatibility and vendored-source/advisory verification.
+- `vendor/`: exact upstream GLib source with the reviewed GTK3 iterator safety backport and its provenance inventory.
+- `glib-regression/`: Linux-default, host-opt-in optimized iterator regressions; no GUI setup.
 - `docs/components/`: isolated Storybook on loopback port 6007; public TypeScript contracts are generated separately.
 - `tools/check.sh`: authoritative app verification. Rust unit tests are sibling `*_tests.rs` files; `engine-tests` runs against the exact bundled CLI.
 
@@ -22,5 +24,7 @@ npm run tauri dev
 bash tools/check.sh
 npm run build:native
 ```
+
+The private server profile and managed archives are encrypted with an OS-vault key; Linux also needs libsecret-tools and an unlocked Secret Service. See [storage and migration](../docs/design/desktop-secret-storage.md).
 
 The existing root check remains the engine gate. Native CI adds this workspace as a separate gate so CLI-only builds do not require WebKit/GTK/Node. No updater, background service, telemetry or network discovery is installed by the app.

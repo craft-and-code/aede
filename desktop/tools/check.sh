@@ -8,6 +8,7 @@ npm run build
 npm run docs:ts
 npm run components:check
 npm run check:tauri
+npm run check:vendor
 node scripts/prepare-engine.mjs
 cargo fmt --all -- --check
 # The same fixed executable is used by packaging and the real HTTPS acceptance tests.

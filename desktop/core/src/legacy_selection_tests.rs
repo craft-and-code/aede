@@ -51,7 +51,10 @@ fn legacy_selection_accepts_each_single_folder_removal_until_scannable() {
         let bytes = fs::read(fixture.0.join("server.json")).unwrap();
         let mut expected = original.clone();
         expected["roots"] = json!(roots);
-        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
+        assert_eq!(
+            serde_json::to_value(read(&fixture.0).unwrap()).unwrap(),
+            expected
+        );
         assert_eq!(host.password().unwrap(), password);
         if still_oversized {
             assert!(host.scan().unwrap_err().contains("Réduisez"));

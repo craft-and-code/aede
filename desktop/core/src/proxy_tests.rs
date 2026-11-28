@@ -81,7 +81,7 @@ impl Drop for ChildGuard {
 
 fn exercise_owned_https() {
     let root = PathBuf::from(std::env::var_os("AEDE_DESKTOP_PROXY_FIXTURE").unwrap());
-    let mut host = Host::new(root.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(root.clone(), engine()).unwrap();
     host.configure(available_port(), vec![]).unwrap();
     assert!(host.start().unwrap().running);
     assert!(host.request("GET", "/api/v1/status", None).is_ok());

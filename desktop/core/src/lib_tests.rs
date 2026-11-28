@@ -15,7 +15,8 @@ impl Fixture {
         )))
     }
     fn host(&self) -> Host {
-        Host::new(self.0.clone(), PathBuf::from("missing-test-engine")).unwrap()
+        crate::secret_test_support::host(self.0.clone(), PathBuf::from("missing-test-engine"))
+            .unwrap()
     }
 }
 impl Drop for Fixture {
@@ -38,9 +39,9 @@ fn empty_profile_stays_stopped_and_discloses_no_secret() {
 fn another_launcher_cannot_modify_the_same_profile() {
     let fixture = Fixture::new();
     let host = fixture.host();
-    assert!(Host::new(fixture.0.clone(), PathBuf::new()).is_err());
+    assert!(crate::secret_test_support::host(fixture.0.clone(), PathBuf::new()).is_err());
     drop(host);
-    assert!(Host::new(fixture.0.clone(), PathBuf::new()).is_ok());
+    assert!(crate::secret_test_support::host(fixture.0.clone(), PathBuf::new()).is_ok());
 }
 #[test]
 fn folders_and_port_survive_restart_without_starting_the_server() {
@@ -88,7 +89,7 @@ fn corrupt_or_unknown_profiles_are_never_reset() {
         r#"{"version":1,"port":8787,"roots":[],"identity":null,"unexpected":true}"#,
     ] {
         fs::write(&path, text).unwrap();
-        assert!(Host::new(fixture.0.clone(), PathBuf::new()).is_err());
+        assert!(crate::secret_test_support::host(fixture.0.clone(), PathBuf::new()).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 }
@@ -121,12 +122,12 @@ fn symlink_and_world_readable_profiles_are_refused() {
     }
     let path = fixture.0.join("server.json");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(Host::new(fixture.0.clone(), PathBuf::new()).is_err());
+    assert!(crate::secret_test_support::host(fixture.0.clone(), PathBuf::new()).is_err());
     fs::remove_file(&path).unwrap();
     let target = fixture.0.join("target");
     fs::write(&target, "retained").unwrap();
     symlink(&target, &path).unwrap();
-    assert!(Host::new(fixture.0.clone(), PathBuf::new()).is_err());
+    assert!(crate::secret_test_support::host(fixture.0.clone(), PathBuf::new()).is_err());
     assert_eq!(fs::read_to_string(target).unwrap(), "retained");
 }
 #[cfg(feature = "engine-tests")]
@@ -143,3 +144,6 @@ mod legacy_selection;
 
 #[path = "maintenance_tests.rs"]
 mod maintenance;
+
+#[path = "profile_security_tests.rs"]
+mod profile_security;

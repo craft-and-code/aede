@@ -5,10 +5,16 @@ mod diagnostics;
 mod http;
 mod logs;
 mod maintenance;
+mod native_secrets;
 mod process;
-use configuration::{read, save};
+/// Authenticated profile encryption with a trusted native key provider.
+pub mod secret_storage;
+#[cfg(test)]
+mod secret_test_support;
 pub use diagnostics::Diagnostics;
 pub use logs::Snapshot as LogSnapshot;
+#[cfg(test)]
+use secret_test_support::{read, save};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -56,17 +62,32 @@ pub struct Host {
     process: Option<process::Server>,
     logs: logs::Logs,
     _lock: configuration::ProfileLock,
+    storage: std::sync::Arc<secret_storage::Codec>,
 }
 impl Host {
     /// Acquire exclusive ownership of a private application profile, without starting its server.
     pub fn new(root: PathBuf, binary: PathBuf) -> Result<Self, String> {
-        let lock = configuration::lock(&root)?;
+        let storage = std::sync::Arc::new(secret_storage::Codec::new(std::sync::Arc::new(
+            native_secrets::NativeKeys::new(root.clone()),
+        )));
+        Self::with_secret_storage(root, binary, storage)
+    }
+    /// Open an isolated profile with an explicitly trusted key provider.
+    /// Keep this provider stable across restarts and managed archives. The normal constructor
+    /// uses the platform vault; tests may inject a fictional in-memory provider.
+    pub fn with_secret_storage(
+        root: PathBuf,
+        binary: PathBuf,
+        storage: std::sync::Arc<secret_storage::Codec>,
+    ) -> Result<Self, String> {
+        let lock = configuration::lock(&root, &storage)?;
         Ok(Self {
             root,
             binary,
             process: None,
             logs: logs::Logs::default(),
             _lock: lock,
+            storage,
         })
     }
     /// Read configuration and observe process exit without starting or resetting anything.
@@ -79,7 +100,7 @@ impl Host {
             self.logs
                 .push("warn", "Le processus serveur s’est arrêté.".into());
         }
-        let configuration = read(&self.root)?;
+        let configuration = configuration::read(&self.root, &self.storage)?;
         let data_directory = configuration
             .data_directory(&self.root)
             .display()
@@ -107,7 +128,7 @@ impl Host {
         if current.running && port != current.port {
             return Err("Arrêtez le serveur avant de modifier son port.".into());
         }
-        let mut configuration = read(&self.root)?;
+        let mut configuration = configuration::read(&self.root, &self.storage)?;
         // Oversized legacy profiles need to support the UI's one-folder-at-a-time recovery.
         let legacy_reduction = roots.len() < configuration.roots.len()
             && roots.iter().all(|root| configuration.roots.contains(root))
@@ -118,7 +139,7 @@ impl Host {
         if !legacy_reduction {
             scan_payload(&configuration.roots)?;
         }
-        save(&self.root, &configuration)?;
+        configuration::save(&self.root, &configuration, &self.storage)?;
         self.status()
     }
     /// Start the exact bundled binary over HTTPS loopback, retaining its identity and credentials.
@@ -126,11 +147,11 @@ impl Host {
         if self.status()?.running {
             return self.status();
         }
-        let mut configuration = read(&self.root)?;
+        let mut configuration = configuration::read(&self.root, &self.storage)?;
         self.finish_password_change(&mut configuration)?;
         if configuration.identity.is_none() {
             configuration.identity = Some(configuration::Identity::generate()?);
-            save(&self.root, &configuration)?;
+            configuration::save(&self.root, &configuration, &self.storage)?;
         }
         self.logs
             .push("info", "Démarrage du serveur HTTPS local.".into());
@@ -178,7 +199,7 @@ impl Host {
     }
     /// Reveal only the generated installation administrator password, on explicit user request.
     pub fn password(&self) -> Result<String, String> {
-        let config = read(&self.root)?;
+        let config = configuration::read(&self.root, &self.storage)?;
         if config.pending_password.is_some() {
             return Err("Renouvellement du mot de passe en attente. Réessayez ou démarrez le serveur pour le terminer.".into());
         }
@@ -189,7 +210,7 @@ impl Host {
     }
     /// Export a public local-connection profile, containing no password or private key.
     pub fn connection_profile(&self) -> Result<String, String> {
-        let configuration = read(&self.root)?;
+        let configuration = configuration::read(&self.root, &self.storage)?;
         let server = self
             .process
             .as_ref()
@@ -203,7 +224,7 @@ impl Host {
     }
     /// Start an asynchronous catalog scan; unavailable roots are retained without traversal.
     pub fn scan(&mut self) -> Result<Value, String> {
-        let configuration = read(&self.root)?;
+        let configuration = configuration::read(&self.root, &self.storage)?;
         if configuration.roots.is_empty() {
             return Err("Ajoutez au moins un dossier avant de scanner.".into());
         }
@@ -228,7 +249,7 @@ impl Host {
         if !self.status()?.running {
             return Err("Le serveur est arrêté.".into());
         }
-        let config = read(&self.root)?;
+        let config = configuration::read(&self.root, &self.storage)?;
         let identity = config.identity.ok_or("Identité TLS indisponible.")?;
         let server = self.process.as_mut().ok_or("Le serveur est arrêté.")?;
         // Reauthentication is bounded by Aède. A token never leaves native memory.

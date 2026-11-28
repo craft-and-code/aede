@@ -1,0 +1,13 @@
+[package]
+name = "aede-desktop-glib-regression"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+[features]
+host-glib = ["dep:glib"]
+[dependencies]
+glib = { version = "=0.18.5", optional = true, default-features = false }
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+glib = { version = "=0.18.5", default-features = false }

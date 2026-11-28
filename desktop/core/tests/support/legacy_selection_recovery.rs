@@ -28,7 +28,7 @@ impl Fixture {
     pub(super) fn host(&self) -> Host {
         let binary = std::env::var_os("AEDE_DESKTOP_TEST_BINARY")
             .expect("Set the exact bundled binary for engine-tests");
-        Host::new(self.0.join("profile"), PathBuf::from(binary)).unwrap()
+        crate::secrets::host(self.0.join("profile"), PathBuf::from(binary)).unwrap()
     }
 
     pub(super) fn profile(&self) -> PathBuf {
@@ -36,7 +36,17 @@ impl Fixture {
     }
 
     pub(super) fn configuration(&self) -> Value {
-        serde_json::from_slice(&fs::read(self.profile()).unwrap()).unwrap()
+        {
+            let bytes = fs::read(self.profile()).unwrap();
+            let bytes = if aede_desktop_core::secret_storage::Codec::is_sealed(&bytes) {
+                crate::secrets::codec()
+                    .open("server-profile", &bytes)
+                    .unwrap()
+            } else {
+                bytes
+            };
+            serde_json::from_slice(&bytes).unwrap()
+        }
     }
 
     pub(super) fn catalog(&self) -> Value {

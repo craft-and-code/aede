@@ -17,10 +17,12 @@ fn concurrent_first_creation_preserves_the_exclusive_winners_profile_and_identit
     let root = fixture.0.join("profile");
     let rendezvous = PublicationRendezvous::new(&root);
     let first_root = root.clone();
-    let first =
-        std::thread::spawn(move || Host::new(first_root, PathBuf::from("missing-test-engine")));
+    let first = std::thread::spawn(move || {
+        crate::secret_test_support::host(first_root, PathBuf::from("missing-test-engine"))
+    });
     rendezvous.wait_for_creator();
-    let second = Host::new(root.clone(), PathBuf::from("missing-test-engine"));
+    let second =
+        crate::secret_test_support::host(root.clone(), PathBuf::from("missing-test-engine"));
     // With the original ordering B owns the lock while A has not renamed its
     // default profile. With ownership acquired first, B must refuse instead.
     let (mut winner, retained) = match second {
@@ -39,13 +41,13 @@ fn concurrent_first_creation_preserves_the_exclusive_winners_profile_and_identit
     };
     assert_eq!(fs::read(root.join("server.json")).unwrap(), retained);
     let password = winner.password().unwrap();
-    assert!(Host::new(root.clone(), PathBuf::new()).is_err());
+    assert!(crate::secret_test_support::host(root.clone(), PathBuf::new()).is_err());
     assert_eq!(fs::read(root.join("server.json")).unwrap(), retained);
     let status = winner.status().unwrap();
     assert_eq!(status.port, 18877);
     assert_eq!(status.roots.len(), 1);
     drop(winner);
-    let mut restarted = Host::new(root.clone(), PathBuf::new()).unwrap();
+    let mut restarted = crate::secret_test_support::host(root.clone(), PathBuf::new()).unwrap();
     assert_eq!(restarted.password().unwrap(), password);
     assert_eq!(restarted.status().unwrap().port, 18877);
     assert_eq!(fs::read(root.join("server.json")).unwrap(), retained);

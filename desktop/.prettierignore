@@ -5,3 +5,6 @@ src-tauri/binaries
 Cargo.lock
 
 /dist-docs/
+
+# Preserve reviewed upstream bytes and their integrity manifest.
+vendor/

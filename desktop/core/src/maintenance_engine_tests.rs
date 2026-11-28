@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn renewal_changes_the_real_account_preserves_tls_and_refuses_running_maintenance() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     host.configure(available_port(), vec![]).unwrap();
     host.start().unwrap();
     let old = read(&fixture.0).unwrap();
@@ -48,7 +48,7 @@ fn renewal_changes_the_real_account_preserves_tls_and_refuses_running_maintenanc
 #[test]
 fn restart_finishes_a_recorded_password_change_and_new_profile_bootstraps_independently() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     host.configure(available_port(), vec![]).unwrap();
     host.start().unwrap();
     host.stop().unwrap();
@@ -59,7 +59,7 @@ fn restart_finishes_a_recorded_password_change_and_new_profile_bootstraps_indepe
     interrupted.pending_password = Some(requested.clone());
     save(&fixture.0, &interrupted).unwrap();
     drop(host);
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     host.start().unwrap();
     assert_eq!(host.password().unwrap(), requested);
     assert!(read(&fixture.0).unwrap().pending_password.is_none());
@@ -74,7 +74,7 @@ fn restart_finishes_a_recorded_password_change_and_new_profile_bootstraps_indepe
     interrupted_after_account_write.pending_password = Some(requested.clone());
     save(&fixture.0, &interrupted_after_account_write).unwrap();
     drop(host);
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     host.start().unwrap();
     assert_eq!(host.password().unwrap(), requested);
     assert!(read(&fixture.0).unwrap().pending_password.is_none());

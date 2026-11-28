@@ -1,4 +1,6 @@
 #![cfg(feature = "engine-tests")]
+#[path = "support/secrets.rs"]
+mod secrets;
 
 #[path = "support/legacy_selection_recovery.rs"]
 mod support;
@@ -35,7 +37,7 @@ fn running_legacy_profile_recovers_through_single_removals_and_a_real_scan() {
             roots.iter().map(PathBuf::from).collect::<Vec<_>>()
         );
         let bytes = fs::read(fixture.profile()).unwrap();
-        let saved: Value = serde_json::from_slice(&bytes).unwrap();
+        let saved: Value = fixture.configuration();
         assert_eq!(saved["roots"], json!(roots));
         assert_eq!(saved["identity"], identity);
         assert_eq!(host.password().unwrap(), password);

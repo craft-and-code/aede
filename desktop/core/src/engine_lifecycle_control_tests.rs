@@ -8,7 +8,7 @@ use std::{
 #[test]
 fn owner_eof_drains_accepted_disconnected_scan_without_cancelling_it() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let folder = music(&fixture.0);
     let port = available_port();
     host.configure(port, vec![folder.display().to_string()])
@@ -76,7 +76,7 @@ fn owner_eof_drains_accepted_disconnected_scan_without_cancelling_it() {
 #[test]
 fn failed_stop_keeps_ownership_and_can_retry_without_starting_a_second_engine() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let folder = music(&fixture.0);
     host.configure(available_port(), vec![folder.display().to_string()])
         .unwrap();
@@ -139,7 +139,7 @@ mod lease_support;
 #[test]
 fn controlled_protocol_one_preserves_explicit_admin_token_while_https_refuses_it() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     host.configure(available_port(), vec![]).unwrap();
     host.start().unwrap();
     host.stop().unwrap();

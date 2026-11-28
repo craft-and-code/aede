@@ -23,7 +23,7 @@ pub(super) struct NetworkFixture {
 impl NetworkFixture {
     pub(super) fn new() -> Self {
         let fixture = Fixture::new();
-        let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+        let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
         let folder = music(&fixture.0);
         let original = fs::read(folder.join("test.wav")).unwrap();
         host.configure(available_port(), vec![folder.display().to_string()])

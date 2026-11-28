@@ -1,4 +1,6 @@
 #![cfg(feature = "engine-tests")]
+#[path = "support/secrets.rs"]
+mod secrets;
 
 #[path = "support/unavailable_roots.rs"]
 mod support;

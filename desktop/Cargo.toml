@@ -1,6 +1,7 @@
 [workspace]
-members = ["core", "src-tauri"]
+members = ["core", "src-tauri", "glib-regression"]
 resolver = "2"
+exclude = ["vendor/glib"]
 [workspace.package]
 version = "0.7.5"
 edition = "2024"
@@ -11,3 +12,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[patch.crates-io]
+# GTK3 remains on GLib 0.18; retain its API with the upstream VariantStrIter fix.
+glib = { path = "vendor/glib" }

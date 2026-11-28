@@ -5,7 +5,7 @@ use support::*;
 
 fn forced_stop(http: bool, disconnect: bool) {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let folder = music(&fixture.0);
     host.configure(available_port(), vec![folder.display().to_string()])
         .unwrap();
@@ -78,7 +78,7 @@ fn forced_stop_terminates_http_scan_in_its_distinct_process_group() {
 #[test]
 fn completed_work_survives_stop_and_restart() {
     let fixture = Fixture::new();
-    let mut host = Host::new(fixture.0.clone(), engine()).unwrap();
+    let mut host = crate::secret_test_support::host(fixture.0.clone(), engine()).unwrap();
     let folder = music(&fixture.0);
     host.configure(available_port(), vec![folder.display().to_string()])
         .unwrap();

@@ -1,4 +1,6 @@
 #![cfg(feature = "engine-tests")]
+#[path = "support/secrets.rs"]
+mod secrets;
 
 #[path = "support/nested_roots.rs"]
 mod nested_support;

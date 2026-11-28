@@ -1,5 +1,11 @@
 # Desktop dependency findings
 
+## Reviewed GLib backport: 2026-11-28
+
+The compatibility exception below is historical. The console now resolves the reviewed local `desktop/vendor/glib` source, preserving the 0.18.5 API required by GTK3 while backporting upstream commit `05dff0ee696f9bcd8617cd48c4b812d046d440cb`. The original optimized string-iterator regression crashed before the patch; eight host cases now pass. `desktop/vendor/manifest.json` records exact upstream/source/patch evidence, and the offline gate verifies every file and actual Cargo resolution.
+
+`npm run audit:dependencies` supplements the real registry audit with the true vendored upstream identity. The GLib advisory and its backport disposition remain visible; no fake version or advisory ignore is used. New upstream advisories or changed source/patch bytes fail verification. Linux CI executes the optimized iterator regression; full native console and OS-vault acceptance remain separate. See [remediation record](dependency-audit.md#console-security-remediation-2026-11-28).
+
 The [RustSec audit policy and 2026-10-23 baseline](dependency-audit.md) additionally cover `cargo-audit` and the independent `desktop/deny.toml` configuration. They keep the GTK findings below blocking. The initially yanked Windows `clipboard-win 5.4.1` dependency has been updated to 5.4.3, and Tokio is now 1.53.3 in both lockfiles, resolving the version match for [RUSTSEC-2026-0386](https://rustsec.org/advisories/RUSTSEC-2026-0386.html). The exact OSV compatibility-warning rules described here remain unchanged.
 
 The desktop lockfile is audited independently of the CLI:
