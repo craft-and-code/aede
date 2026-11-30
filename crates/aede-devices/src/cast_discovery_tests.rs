@@ -54,3 +54,25 @@ fn dns_compression_truncation_and_record_budgets_are_defensive() {
     assert_eq!(name(&query, &mut offset).unwrap(), SERVICE);
     assert_eq!(&query[offset..], &[0, 12, 0x80, 1]);
 }
+
+#[cfg(feature = "airplay")]
+#[test]
+fn airplay_retains_unicode_display_names_and_stable_service_identity_without_loosening_cast() {
+    let service = "_airplay._tcp.local";
+    let packet = fixtures::service_packet(
+        [192, 168, 1, 20],
+        service,
+        "Apple TV de Chloé._airplay._tcp.local",
+    );
+    let devices = parse_service(&packet, "192.168.1.20:5353".parse().unwrap(), service).unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].description.name, "Apple TV de Chloé");
+    assert_eq!(devices[0].identity, "apple tv de chloé._airplay._tcp.local");
+    assert_eq!(devices[0].description.location, "192.168.1.20:8009");
+    assert!(parse(&packet, "192.168.1.20:5353".parse().unwrap()).is_err());
+    assert!(
+        parse_service(&packet, "192.168.1.21:5353".parse().unwrap(), service)
+            .unwrap()
+            .is_empty()
+    );
+}

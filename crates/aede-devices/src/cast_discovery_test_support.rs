@@ -9,10 +9,12 @@ pub(super) fn dns_name(output: &mut Vec<u8>, name: &str) {
 }
 
 pub(super) fn packet(ip: [u8; 4]) -> Vec<u8> {
+    service_packet(ip, "_googlecast._tcp.local", "test._googlecast._tcp.local")
+}
+pub(super) fn service_packet(ip: [u8; 4], service: &str, instance: &str) -> Vec<u8> {
     let mut output = vec![0, 0, 0x84, 0, 0, 0, 0, 4, 0, 0, 0, 0];
-    let instance = "test._googlecast._tcp.local";
     for (name, kind, data) in [
-        ("_googlecast._tcp.local", 12u16, {
+        (service, 12u16, {
             let mut data = Vec::new();
             dns_name(&mut data, instance);
             data

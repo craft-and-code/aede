@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+airplay = ["dep:plist", "dep:ring", "dep:sha2", "dep:srp", "dep:num-bigint", "dep:subtle"]
+
 [dependencies]
 aede-core = { path = "../aede-core", default-features = false }
 serde = { workspace = true }
@@ -15,3 +18,10 @@ hyper = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
+# Exact event API: validate untrusted collection/depth budgets before building values.
+plist = { version = "=1.10.1", default-features = false, features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"], optional = true }
+ring = { version = "=0.17.14", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+srp = { version = "=0.6.0", optional = true }
+num-bigint = { version = "=0.4.8", optional = true }
+subtle = { version = "=2.6.1", optional = true }

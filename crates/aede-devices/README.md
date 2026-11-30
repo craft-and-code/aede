@@ -22,7 +22,7 @@ Real-device acceptance remains pending for the initial protocol profiles.
 
 The crate uses `aede-core` for tag inspection, format properties and secure
 session tokens, plus the already approved Tokio, Serde/JSON, Hyper and Rustls stack. It
-does not depend on `aede-server` or add any third-party package to the lockfile.
+does not depend on `aede-server`. The optional `airplay` feature adds `plist` and RustCrypto `srp`, using `ring`, SHA-512 and the existing bigint/constant-time primitives; consumers that leave it disabled retain the existing protocol build.
 The CLI calls it directly. `aede_server::devices` remains a compatibility
 reexport; there is only one implementation of each protocol and media policy.
 
@@ -65,3 +65,23 @@ messages, original-byte transfers, replacement/refusal and cancellation bounds.
 cargo test --locked --offline -p aede-devices
 bash tools/check.sh
 ```
+
+## Optional AirPlay 2 URL sender
+
+With `--features airplay`, `airplay::discover(bind)` performs an explicit bounded DNS-SD query. `Pairing::begin/finish` implements the television PIN exchange; `Credentials::verify` authenticates the exact stored receiver identity. `play_hls` controls only the caller's local HLS capability URL. It opens authenticated control/event channels, serves peer-bound NTP replies, explicitly starts the loaded item, observes media readiness and tears down its own session on cancellation. It does not enumerate files, encode audio, choose a clock/layout, add CLI/HTTP routes or manage an OS output.
+
+The embedder owns authorization, encrypted credential persistence, capture/HTTP lifetime and a worker thread. Network operations have fixed deadlines; an in-flight response is completed within its deadline before cancellation tears down the same authenticated connection. Pairing has one PIN attempt and a 120-second grant. Bad proofs, changed receiver signatures, malformed/oversized replies and foreign HLS hosts are refused. Re-pairing never silently replaces a trusted receiver key. `LiveReport` contains only bounded readiness/Stop observations, without private URLs, PINs or keys.
+
+An incomplete, malformed, nonfinal or mismatched response invalidates that control stream. Cleanup cannot reuse it or treat a queued old answer as Stop confirmation. A fully received and valid negative response, including 500, preserves framing and still permits owned Stop/teardown. Tests cover malformed framing, wrong sequences and a real deadline followed by a late response without CSeq.
+
+This is an AirPlay 2 HAP URL-control profile, not legacy AirPlay 1, raw RAOP audio, FairPlay DRM, multiroom synchronization or an Apple-certified implementation. It preserves the supplied URL rather than importing a raw-stream profile's fixed rate/channels. Physical Apple TV and other receiver qualification remains separate from software tests. Phémios retains ownership of DSP, ALAC/HLS, the independent TV document and local-output suppression.
+
+After readiness was observed, an item that still reports its duration remains loaded even if `readyToPlay` becomes false during buffering. The sender retains its session through that wait and resumes observation; a subsequently empty media snapshot retires the session without sending Stop to an unloaded item.
+
+Periodic feedback is optional: an explicit 404, 405 or 501 disables only subsequent feedback requests for that session. Authentication refusals, other server errors, malformed replies and transport failures remain fatal. Media observation, owned Stop and teardown are still required.
+
+The authenticated RTSP `/info` capability selects unified media control when feature bit 38 is present. That profile allocates a type-130 URL-control stream and uses its returned stream ID for `/command`: queue insertion, item properties and rate. Only an authenticated `playbackState` event reporting `playing` confirms startup; loading/ready states do not. Events retain completion evidence across polling intervals and rebuffering does not end playback. Owned Stop uses that control stream before teardown. Legacy URL receivers retain `/play` and `/playback-info`; the latter is not sent to a unified receiver. No codec, precision, clock or speaker conversion is introduced by this protocol choice.
+
+`cargo test -p aede-devices --features airplay` includes an independent synthetic SRP reference and a socket-level simulated receiver: PIN success/refusal, server-proof/signature refusals, verified reconnect, fragmented authenticated framing, NTP/events, explicit rate, unchanged URL, cancellation during a state read and owned Stop/teardown. Timing and authenticated events remain available until teardown completes, including after playback cancellation. No device, account, vault or real media is used.
+
+Protocol sequencing is adapted from [pyatv 0.18.0](https://github.com/postlund/pyatv/tree/v0.18.0); its [MIT notice and source provenance](third-party/README.md) must accompany redistribution. Python is neither invoked nor bundled.

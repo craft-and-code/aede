@@ -1,4 +1,4 @@
-//! Bounded explicit DNS-SD query for _googlecast._tcp.local on one IPv4 interface.
+//! Bounded explicit DNS-SD on one IPv4 interface; the Cast profile retains its original grammar.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -11,7 +11,11 @@ use super::DeviceDescription;
 
 const SERVICE: &str = "_googlecast._tcp.local";
 
+#[cfg(test)]
 fn name(packet: &[u8], offset: &mut usize) -> Result<String, String> {
+    name_profile(packet, offset, false)
+}
+fn name_profile(packet: &[u8], offset: &mut usize, airplay: bool) -> Result<String, String> {
     let mut cursor = *offset;
     let mut jumped = false;
     let mut output = String::new();
@@ -45,10 +49,15 @@ fn name(packet: &[u8], offset: &mut usize) -> Result<String, String> {
             .checked_add(usize::from(size))
             .ok_or("DNS name too large")?;
         let label = packet.get(cursor..end).ok_or("truncated DNS label")?;
-        if !label
-            .iter()
-            .all(|byte| byte.is_ascii_graphic() && *byte != b'.' && *byte != b'\\')
-        {
+        if if airplay {
+            std::str::from_utf8(label).map_or(true, |s| {
+                s.chars().any(|c| c.is_control() || c == '.' || c == '\\')
+            })
+        } else {
+            !label
+                .iter()
+                .all(|byte| byte.is_ascii_graphic() && *byte != b'.' && *byte != b'\\')
+        } {
             return Err("invalid DNS service label".into());
         }
         if !output.is_empty() {
@@ -97,7 +106,20 @@ fn friendly(input: &[u8]) -> Result<Option<String>, String> {
     Ok(found)
 }
 
-fn parse(packet: &[u8], peer: SocketAddr) -> Result<Vec<DeviceDescription>, String> {
+pub(super) struct Advertisement {
+    pub(super) description: DeviceDescription,
+    #[cfg(feature = "airplay")]
+    pub(super) identity: String,
+}
+
+fn parse_service(
+    packet: &[u8],
+    peer: SocketAddr,
+    service: &str,
+) -> Result<Vec<Advertisement>, String> {
+    let name = |packet: &[u8], offset: &mut usize| {
+        name_profile(packet, offset, service == "_airplay._tcp.local")
+    };
     let SocketAddr::V4(peer) = peer else {
         return Err("Cast discovery only supports IPv4".into());
     };
@@ -129,6 +151,7 @@ fn parse(packet: &[u8], peer: SocketAddr) -> Result<Vec<DeviceDescription>, Stri
     let mut targets = BTreeMap::new();
     let mut addresses = BTreeSet::new();
     let mut names = BTreeMap::new();
+    let mut display_names = BTreeMap::new();
     for _ in 0..records {
         let owner = name(packet, &mut offset)?.to_ascii_lowercase();
         let kind = word(packet, &mut offset)?;
@@ -142,12 +165,17 @@ fn parse(packet: &[u8], peer: SocketAddr) -> Result<Vec<DeviceDescription>, Stri
         let data = packet.get(offset..end).ok_or("truncated DNS record")?;
         if class == 1 && live {
             match kind {
-                12 if owner == SERVICE => {
+                12 if owner == service => {
                     let mut at = offset;
-                    let instance = name(packet, &mut at)?.to_ascii_lowercase();
-                    if at != end || !instance.ends_with(&format!(".{SERVICE}")) {
+                    let display = name(packet, &mut at)?;
+                    let instance = display.to_ascii_lowercase();
+                    if at != end || !instance.ends_with(&format!(".{service}")) {
                         return Err("invalid Cast PTR".into());
                     }
+                    display_names.insert(
+                        instance.clone(),
+                        display[..display.len() - service.len() - 1].to_string(),
+                    );
                     instances.insert(instance);
                 }
                 33 => {
@@ -166,7 +194,7 @@ fn parse(packet: &[u8], peer: SocketAddr) -> Result<Vec<DeviceDescription>, Stri
                 1 if data == peer.ip().octets() => {
                     addresses.insert(owner.clone());
                 }
-                16 => {
+                16 if service == SERVICE => {
                     if let Some(value) = friendly(data)?
                         && names.insert(owner.clone(), value).is_some()
                     {
@@ -188,18 +216,35 @@ fn parse(packet: &[u8], peer: SocketAddr) -> Result<Vec<DeviceDescription>, Stri
             if !addresses.contains(target) {
                 return None;
             }
-            Some(DeviceDescription {
-                name: names.get(&instance).cloned().unwrap_or(instance),
-                location: format!("{}:{port}", peer.ip()),
-                protocols: vec!["googlecast".into()],
+            Some(Advertisement {
+                #[cfg(feature = "airplay")]
+                identity: instance.clone(),
+                description: DeviceDescription {
+                    name: names.get(&instance).cloned().unwrap_or_else(|| {
+                        if service == SERVICE {
+                            instance.clone()
+                        } else {
+                            display_names.get(&instance).cloned().unwrap_or(instance)
+                        }
+                    }),
+                    location: format!("{}:{port}", peer.ip()),
+                    protocols: vec![
+                        if service == SERVICE {
+                            "googlecast"
+                        } else {
+                            "airplay"
+                        }
+                        .into(),
+                    ],
+                },
             })
         })
         .collect())
 }
 
-fn query() -> Vec<u8> {
+fn query_service(service: &str) -> Vec<u8> {
     let mut output = vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-    for label in SERVICE.split('.') {
+    for label in service.split('.') {
         output.push(label.len() as u8);
         output.extend_from_slice(label.as_bytes());
     }
@@ -207,7 +252,14 @@ fn query() -> Vec<u8> {
     output
 }
 
-pub(super) async fn discover(bind: Ipv4Addr) -> Result<Vec<DeviceDescription>, String> {
+pub(super) async fn discover_service(
+    bind: Ipv4Addr,
+    service: &str,
+) -> Result<Vec<Advertisement>, String> {
+    super::validate_ip(bind)?;
+    if ![SERVICE, "_airplay._tcp.local"].contains(&service) {
+        return Err("unsupported DNS-SD service".into());
+    }
     let socket = UdpSocket::bind(SocketAddrV4::new(bind, 0))
         .await
         .map_err(|error| format!("Cast discovery: {error}"))?;
@@ -215,7 +267,7 @@ pub(super) async fn discover(bind: Ipv4Addr) -> Result<Vec<DeviceDescription>, S
         .set_multicast_ttl_v4(255)
         .map_err(|error| error.to_string())?;
     socket
-        .send_to(&query(), "224.0.0.251:5353")
+        .send_to(&query_service(service), "224.0.0.251:5353")
         .await
         .map_err(|error| format!("Cast discovery: {error}"))?;
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -232,12 +284,12 @@ pub(super) async fn discover(bind: Ipv4Addr) -> Result<Vec<DeviceDescription>, S
             Ok(Err(error)) => return Err(format!("Cast discovery: {error}")),
             Ok(Ok(value)) => value,
         };
-        if let Ok(devices) = parse(&buffer[..size], peer) {
+        if let Ok(devices) = parse_service(&buffer[..size], peer, service) {
             for device in devices {
-                if found.len() >= 32 && !found.contains_key(&device.location) {
+                if found.len() >= 32 && !found.contains_key(&device.description.location) {
                     break;
                 }
-                found.insert(device.location.clone(), device);
+                found.insert(device.description.location.clone(), device);
             }
         }
         if found.len() >= 32 || Instant::now() >= deadline {
@@ -245,6 +297,25 @@ pub(super) async fn discover(bind: Ipv4Addr) -> Result<Vec<DeviceDescription>, S
         }
     }
     Ok(found.into_values().collect())
+}
+
+pub(super) async fn discover(bind: Ipv4Addr) -> Result<Vec<DeviceDescription>, String> {
+    Ok(discover_service(bind, SERVICE)
+        .await?
+        .into_iter()
+        .map(|a| a.description)
+        .collect())
+}
+#[cfg(test)]
+fn parse(packet: &[u8], peer: SocketAddr) -> Result<Vec<DeviceDescription>, String> {
+    Ok(parse_service(packet, peer, SERVICE)?
+        .into_iter()
+        .map(|a| a.description)
+        .collect())
+}
+#[cfg(test)]
+fn query() -> Vec<u8> {
+    query_service(SERVICE)
 }
 
 #[cfg(test)]

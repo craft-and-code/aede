@@ -1,0 +1,9 @@
+# AirPlay protocol reference
+
+The optional Rust AirPlay implementation adapts the HAP pairing, encrypted channel and AirPlay 2 URL-control sequencing from **pyatv v0.18.0**, copyright Pierre Ståhl, 2020. The complete upstream [MIT license](pyatv-LICENSE.md) is retained here; distributors must include that notice with the adapted implementation. Phémios bundles the same notice under `licenses/`.
+
+[airplay-pyatv-sources.json](airplay-pyatv-sources.json) records the exact upstream tag, file URLs and SHA-256 of the reference sources. No upstream Python runtime or source package is shipped or executed. Cryptographic primitives use Rust libraries. The port separately verifies the receiver's SRP proof and Pair-Setup signature instead of carrying upstream verification TODOs forward. Event-channel key direction and the explicit URL playback-rate command follow this versioned source.
+
+Modern URL control additionally follows Rob Kochman's [tvOS queue rework](https://github.com/robkochman/pyatv/commit/8144c77c6cecbed4f9ba2adb5a350ad86a8f6604), discussed in [upstream PR 2846](https://github.com/postlund/pyatv/pull/2846). The manifest retains exact source URLs and hashes for its type-130 stream, nested binary-plist commands and authenticated playback-state events. The same retained MIT license applies. This reference is not an extra dependency or an executed Python component.
+
+`../src/airplay/test-vectors.json` is a synthetic SRP-3072/SHA-512 arithmetic reference, generated independently from the fixed public group and disposable private values with integer modular arithmetic. It contains no user/device key. The simulated receiver uses the server-side SRP equation and protocol transcripts; tests do not access a real receiver or secure store. These checks do not constitute an external cryptographic audit or hardware certification.

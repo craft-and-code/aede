@@ -19,6 +19,9 @@ use std::path::PathBuf;
 use aede_core::tags::AudioProperties;
 use tokio::sync::watch;
 
+/// Explicit AirPlay pairing and caller-owned HLS playback, independent of media encoding.
+#[cfg(feature = "airplay")]
+pub mod airplay;
 mod cast_discovery;
 mod cast_report;
 mod cast_tls;

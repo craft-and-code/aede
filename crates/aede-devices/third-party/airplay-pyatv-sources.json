@@ -1,0 +1,82 @@
+{
+  "upstream": "https://github.com/postlund/pyatv",
+  "tag": "v0.18.0",
+  "files": [
+    {
+      "path": "LICENSE.md",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/LICENSE.md",
+      "sha256": "d0c63aa9cb294775307a24a74002eec55be1b206b3da84034c960a319fb063e3"
+    },
+    {
+      "path": "pyatv/auth/hap_srp.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/auth/hap_srp.py",
+      "sha256": "69e2f440a37ae577a7afe19878f810cfff31b63ca4020d426a0ed7661c31b1f0"
+    },
+    {
+      "path": "pyatv/auth/hap_session.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/auth/hap_session.py",
+      "sha256": "bdb8b3dced19ab1f6a8fb9d43e0c51852caba5d1cc63c01c7cf88afd18ddb9ea"
+    },
+    {
+      "path": "pyatv/auth/hap_channel.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/auth/hap_channel.py",
+      "sha256": "c0ddb42e682e5683532b7592baac87bd8602c46508325d4b1debd6b696530abe"
+    },
+    {
+      "path": "pyatv/protocols/airplay/auth/hap.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/protocols/airplay/auth/hap.py",
+      "sha256": "0692028b126fbee84f7abb2d57142549bb33442004be2685ce4e759a2ee72cdb"
+    },
+    {
+      "path": "pyatv/protocols/airplay/channels.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/protocols/airplay/channels.py",
+      "sha256": "2966fe64ecc278a1f0b8c145f3e6754f6c023db6de9aa5ce7e75f2506bf9986f"
+    },
+    {
+      "path": "pyatv/protocols/raop/protocols/airplayv2.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/protocols/raop/protocols/airplayv2.py",
+      "sha256": "b2407ad730b93b83e8c61e3b80a76102b18b14159a3d47b904669f2307bdba28"
+    },
+    {
+      "path": "pyatv/protocols/raop/protocols/__init__.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/protocols/raop/protocols/__init__.py",
+      "sha256": "68638bc6b0e8f46669b9f4ff1f8883a127c5add4f6d21fbb32260dc1e8bc0438"
+    },
+    {
+      "path": "pyatv/support/rtsp.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/support/rtsp.py",
+      "sha256": "53917b554bfedeaa991f02d2152929366346f458c3ae07de36d8b4b8f67b3fc1"
+    },
+    {
+      "path": "pyatv/protocols/airplay/auth/__init__.py",
+      "url": "https://github.com/postlund/pyatv/blob/v0.18.0/pyatv/protocols/airplay/auth/__init__.py",
+      "sha256": "562e7db3edc13ce144ba96e7649007912e8b5dcd513bb5825bd2a5285735a501"
+    }
+  ],
+  "modern_url_reference": {
+    "upstream": "https://github.com/robkochman/pyatv",
+    "commit": "8144c77c6cecbed4f9ba2adb5a350ad86a8f6604",
+    "files": [
+      {
+        "path": "pyatv/protocols/raop/protocols/airplayv2.py",
+        "url": "https://raw.githubusercontent.com/robkochman/pyatv/8144c77c6cecbed4f9ba2adb5a350ad86a8f6604/pyatv/protocols/raop/protocols/airplayv2.py",
+        "sha256": "affe8590a73027d2075b6915923bd42553ab8e9b8727f22a009736782c79a5d1"
+      },
+      {
+        "path": "pyatv/protocols/airplay/channels.py",
+        "url": "https://raw.githubusercontent.com/robkochman/pyatv/8144c77c6cecbed4f9ba2adb5a350ad86a8f6604/pyatv/protocols/airplay/channels.py",
+        "sha256": "adaf26a1fff215ce7dd0503329ff9038ebc66405e0fb34ee5fbd66e37eb368ee"
+      },
+      {
+        "path": "pyatv/protocols/airplay/player.py",
+        "url": "https://raw.githubusercontent.com/robkochman/pyatv/8144c77c6cecbed4f9ba2adb5a350ad86a8f6604/pyatv/protocols/airplay/player.py",
+        "sha256": "c086c07396f96c56b33dfb50d43d22483ee3678995f960d73422c70f47672c2c"
+      },
+      {
+        "path": "LICENSE.md",
+        "url": "https://raw.githubusercontent.com/robkochman/pyatv/8144c77c6cecbed4f9ba2adb5a350ad86a8f6604/LICENSE.md",
+        "sha256": "d0c63aa9cb294775307a24a74002eec55be1b206b3da84034c960a319fb063e3"
+      }
+    ]
+  }
+}
