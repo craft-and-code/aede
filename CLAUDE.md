@@ -23,7 +23,7 @@ When a milestone is completed, the next milestone should normally start in a new
 These are fundamental properties of Aède:
 
 - Local-first: no network access unless explicitly requested by a command.
-- Never modify audio files or their tags.
+- Ordinary catalogue operations never modify audio files or their tags. The explicitly reviewed, named-administrator file-tag API is the sole exception: preserve encoded audio, require original-administrator approval for other administrators, and retain original-file backups.
 - External metadata is stored beside local data, never over local truth.
 - External claims retain their source and provenance.
 - The catalog is a graph, not an album/artist hierarchy.

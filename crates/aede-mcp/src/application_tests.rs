@@ -128,3 +128,26 @@ fn catalogue_search_returns_exact_refs_with_bounded_pages() {
         );
     }
 }
+
+#[test]
+fn file_tag_contract_is_draft_only_bounded_and_excludes_primary_credentials() {
+    for command in [
+        json!({"type":"file_tags","operation":"list","limit":1}),
+        json!({"type":"file_tags","operation":"add","references":["track:fixture"]}),
+        json!({"type":"file_tags","operation":"stage","edits":[{"reference":"track:fixture","field":"genre","values":["Rock","Metal"]}]}),
+        json!({"type":"file_tags","operation":"discard","references":["track:fixture"]}),
+    ] {
+        serde_json::from_value::<Command>(command)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+    for command in [
+        json!({"type":"file_tags","operation":"write"}),
+        json!({"type":"file_tags","operation":"stage","approval_password":"secret"}),
+        json!({"type":"file_tags","operation":"add","references":["file:/elsewhere"]}),
+        json!({"type":"file_tags","operation":"stage","edits":[{"reference":"track:fixture","field":"title","values":["x".repeat(4097)]}]}),
+    ] {
+        assert!(serde_json::from_value::<Command>(command).map_or(true, |c| c.validate().is_err()));
+    }
+}

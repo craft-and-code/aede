@@ -34,6 +34,7 @@ pub mod lrclib;
 pub mod lyrics;
 /// Strict synchronized-lyrics fallback selection, without network IO.
 pub mod lyrics_lookup;
+pub mod tag_edit;
 pub mod tags;
 pub mod text;
 

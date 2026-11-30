@@ -155,5 +155,12 @@ pub fn missing() -> &'static str {
 }
 
 #[cfg(test)]
+#[path = "fingerprint_test_support.rs"]
+mod test_support;
+#[cfg(test)]
 #[path = "fingerprint_tests.rs"]
 mod tests;
+
+#[path = "fingerprint_process.rs"]
+mod process;
+pub use process::of_checked;

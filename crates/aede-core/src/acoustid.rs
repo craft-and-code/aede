@@ -27,11 +27,10 @@
 //!
 //! # It identifies; it never corrects
 //!
-//! Nothing here writes a tag, because nothing in Aède writes into an audio
-//! file. What the service says is filed **beside** the tags, in the attributed
-//! layer, and shown next to them — so a file whose audio and tags disagree is
-//! reported rather than quietly rewritten. Retagging is the user's tagger's
-//! job, and this is not one.
+//! This module never writes tags. Ordinary enrichment retains these claims
+//! beside local metadata. The explicit administrator tag editor can present
+//! candidates and stage human-chosen proposals through its separate reviewed
+//! writer; a fingerprint result cannot authorize publication.
 
 use crate::json::Json;
 use crate::url::encode_component;
@@ -132,51 +131,69 @@ pub struct Heard {
 /// Malformed statuses and absent, non-finite or out-of-range scores cannot
 /// identify a recording. No service failure is returned as a match.
 pub fn best(response: &Json) -> Option<Heard> {
+    candidates(response).into_iter().next()
+}
+
+/// All distinct recording candidates, ranked by score and stable recording identity.
+/// The caller must retain user choice: one fingerprint does not identify an edition.
+pub fn candidates(response: &Json) -> Vec<Heard> {
     if response.get("status").and_then(Json::as_str) != Some("ok") {
-        return None;
+        return Vec::new();
     }
-    let mut found: Option<Heard> = None;
-    for result in response.get("results").and_then(Json::as_arr)? {
+    let mut found = std::collections::BTreeMap::<String, Heard>::new();
+    for result in response
+        .get("results")
+        .and_then(Json::as_arr)
+        .into_iter()
+        .flatten()
+    {
         let Some(score) = result
             .field_f64("score")
-            .filter(|score| score.is_finite() && (0.0..=1.0).contains(score))
+            .filter(|s| s.is_finite() && (0.0..=1.0).contains(s))
         else {
             continue;
         };
-        let Some(recordings) = result.get("recordings").and_then(Json::as_arr) else {
-            continue;
-        };
-        for recording in recordings {
+        for recording in result
+            .get("recordings")
+            .and_then(Json::as_arr)
+            .into_iter()
+            .flatten()
+        {
             let Some(id) = recording.field_str("id").filter(|id| !id.trim().is_empty()) else {
                 continue;
             };
-            if found.as_ref().is_some_and(|current| {
-                current.score > score || (current.score == score && current.recording <= id)
-            }) {
+            if found.get(&id).is_some_and(|old| old.score >= score) {
                 continue;
             }
-            found = Some(Heard {
-                recording: id,
-                score,
-                title: recording.field_str("title").filter(|t| !t.is_empty()),
-                artists: recording
-                    .get("artists")
-                    .and_then(Json::as_arr)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|a| a.field_str("name").filter(|name| !name.is_empty()))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                album: recording
-                    .get("releasegroups")
-                    .and_then(Json::as_arr)
-                    .and_then(|list| list.first())
-                    .and_then(|group| group.field_str("title")),
-            });
+            found.insert(
+                id.clone(),
+                Heard {
+                    recording: id,
+                    score,
+                    title: recording.field_str("title").filter(|s| !s.is_empty()),
+                    artists: recording
+                        .get("artists")
+                        .and_then(Json::as_arr)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|a| a.field_str("name").filter(|s| !s.is_empty()))
+                        .collect(),
+                    album: recording
+                        .get("releasegroups")
+                        .and_then(Json::as_arr)
+                        .and_then(|g| g.first())
+                        .and_then(|g| g.field_str("title")),
+                },
+            );
         }
     }
-    found
+    let mut values: Vec<_> = found.into_values().collect();
+    values.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(a.recording.cmp(&b.recording))
+    });
+    values
 }
 
 /// `true` when the service reported a failure rather than an empty answer.

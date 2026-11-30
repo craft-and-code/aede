@@ -170,6 +170,10 @@ Available to an administrator account session, or the optional `AEDE_ADMIN_TOKEN
 | `POST /api/admin/v1/fingerprint` | Empty JSON object. | Compute missing Chromaprint fingerprints with the server’s fpcalc; same 202 response. |
 | `POST /api/admin/v1/label-logo` | Label `reference` and optional PNG/JPEG `bytes`. | Explicit provider lookup or local import. See [label logo API](../../docs/server/jobs.md#label-logos). |
 | `POST /api/admin/v1/artist-artwork` | Artist `reference`, `kind` and selected PNG/JPEG `bytes`. | Administrator-only import to the canonical artist folder without replacement. See [artwork imports](../../docs/server/presentation.md). |
+| `POST /api/admin/v1/file-tags/read` | Exact `references`, optional `cached`. | Named-administrator tag preview; cached rows have no writable revision. |
+| `POST /api/admin/v1/file-tags/write` | `confirmed:true`, `changes` with reference/revision/fields; secondary administrators supply `approval_password`. | Reviewed file publication with original backups and encoded-media verification; partial success is explicit. |
+| `POST /api/admin/v1/file-tags/musicbrainz` | Exact edition `release_id`. | Attributed tag proposals only; requires `fetch`. |
+| `POST /api/admin/v1/file-tags/identify` | `operation:analyze` with one reference, or `operation:editions` with recording ID and offset. | Bounded acoustic candidates/edition choices only; requires `fetch`. |
 | `GET /api/admin/v1/tasks/{id}` | None. | Current task status and bounded result (also supports HEAD). |
 | `POST /api/admin/v1/tasks/{id}/cancel` | No body. | `202 {task_id,status:"cancel_requested",status_url}`. |
 | `GET /api/admin/v1/annotation?ref=<token>` | None. | The local owner's annotation, or `annotation: null` when nothing was written. |
@@ -182,6 +186,8 @@ Available to an administrator account session, or the optional `AEDE_ADMIN_TOKEN
 | `GET /api/admin/v1/collections` | None. | Paged local-owner smart collections. |
 
 Administrative task routes accept no query parameters; personal routes use only the query parameters shown above. JSON bodies are limited to 16 KiB and must finish within one second. Unknown fields/types return `400 invalid_body`; invalid option combinations return `400 invalid_parameters`. HTTP task IDs do not select delegated CLI jobs or compatibility-mode scans: those retain their existing behavior.
+
+All file-tag routes require a named current administrator; installation/bootstrap bearers cannot authorize them. Read/write requests admit bodies up to 1 MiB; provider routes retain the 16 KiB JSON limit. These are synchronous, separately bounded operations, not task IDs. A different administrator must obtain approval from the original administrator for each write batch. Cached values, provider suggestions and MCP drafts cannot authorize publication. See [reviewed tag editing](../../docs/server/library-tools.md#reviewed-file-tag-editing) for the contract and recovery boundaries.
 
 ### Scan parameters
 

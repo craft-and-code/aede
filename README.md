@@ -6,7 +6,7 @@
 
 > _A digital sanctuary for serious music collectors, archivists, and audio curators._
 
-**Aède** is a high-precision, non-destructive local music library manager and cataloging system written in Rust. Designed with an uncompromising commitment to archival integrity, Aède treats your master music collection as a sanctuary: it reads metadata, verifies audio container integrity, indexes complex credit graphs, and generates derivative assets—**without ever writing a single byte back into your original audio files**.
+**Aède** is a high-precision local music library manager and cataloging system written in Rust. Its ordinary workflows read metadata, verify audio container integrity, index complex credit graphs and generate derivative assets while keeping original media files read-only. The optional [reviewed file-tag editor](docs/design/file-tag-editing.md) is an explicit administrator-only exception, requiring confirmation and retaining original-file backups.
 
 > [!TIP]
 > An _aède_ (Greek ἀοιδός, _aoidos_) was the poet-singer of archaic Greece: he held the whole repertoire in memory and performed it. Keeping and playing, in one word — which is exactly what this program is for.
@@ -16,7 +16,7 @@
 ## 🏛️ Design Philosophy & Core Principles
 
 1. **Vault Sanctity (Strict Non-Destructive Read-Only Storage)**  
-   Aède never modifies, re-tags, or reorganizes original audio files. Explicit generation commands can create derived M3U, lyrics and artwork files beside them. Personal annotations, tags, play counts, manual artist merges and query collections live in a separate state store (`user.json`).
+   Ordinary Aède operations never modify, re-tag, or reorganize original audio files. The optional [reviewed file-tag editor](docs/design/file-tag-editing.md) is an explicit administrator-only exception: it preserves encoded audio and retains original-file backups. Explicit generation commands can create derived M3U, lyrics and artwork files beside them. Personal annotations, tags, play counts, manual artist merges and query collections live in a separate state store (`user.json`).
 2. **Bespoke Forensic Parsers**  
    The primary audio containers (FLAC, MP3, MP4/ALAC, Ogg Vorbis/Opus, WAV, AIFF) are parsed by native Rust code implemented from container format specifications. Fallible reads and checked bounds handle malformed/truncated input; regression fixtures exercise those cases. A successful metadata read does not certify container checksums or decoded audio integrity. See [formats](docs/formats.md) and [integrity checks](docs/integrity.md).
 3. **Sample-Accurate Precision**  

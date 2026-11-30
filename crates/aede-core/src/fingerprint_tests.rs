@@ -1,8 +1,6 @@
 use super::*;
 
-#[path = "fingerprint_test_support.rs"]
-mod test_support;
-use test_support::AudioFolder;
+use super::test_support::AudioFolder;
 
 #[test]
 fn malformed_fractional_durations_cannot_identify_a_recording() {

@@ -984,6 +984,8 @@ fn serve_with_owner_transport(
             audio_features: Arc::new(crate::audio_features::FeatureState::default()),
             missing_covers: Arc::new(crate::missing_cover_cache::CoverService::default()),
             inspection_slots: Arc::new(Semaphore::new(2)),
+            #[cfg(feature = "fetch")]
+            tag_musicbrainz: Arc::new(Default::default()),
             playback_preparation_slots: Arc::new(Semaphore::new(2)),
             jobs: Arc::new(jobs::JobRegistry::default()),
             network_audio: Arc::new(crate::network_audio::NetworkAudio::default()),

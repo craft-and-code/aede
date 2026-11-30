@@ -168,3 +168,13 @@ fn the_message_for_a_missing_key_explains_rather_than_orders() {
     assert!(said.contains("every\ncopy shares"), "{said}");
     assert!(said.contains("Nothing else in Aède needs it"));
 }
+
+#[test]
+fn interactive_candidates_keep_distinct_recordings_in_confidence_order() {
+    let response = json(ANSWER);
+    let values = candidates(&response);
+    assert_eq!(values.len(), 2);
+    assert_eq!(values[0], best(&response).unwrap());
+    assert_eq!(values[1].recording, "b1a9c0de");
+    assert!(candidates(&json(r#"{"status":"error","results":[]}"#)).is_empty());
+}

@@ -173,20 +173,8 @@ impl AlbumSource {
             .filter_map(|entry| {
                 let mut file = open(&entry).ok()?;
                 let (mime, duration_ms) = inspect(&mut file, &entry).ok()?;
-                // Use a fixed FNV-1a fingerprint of the path within the library. A file
-                // replacement changes the streaming grant, but retains the user's selection.
-                let relative = self
-                    .roots
-                    .iter()
-                    .filter_map(|root| entry.path.strip_prefix(root).ok())
-                    .min_by_key(|path| path.components().count())
-                    .unwrap_or(&entry.path);
-                let mut hash = 0xcbf29ce484222325_u64;
-                for byte in relative.as_os_str().as_encoded_bytes() {
-                    hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
-                }
                 Some(Video {
-                    selection_key: format!("{hash:016x}"),
+                    selection_key: self.video_selection_key(&entry.path),
                     id: entry.id,
                     name: entry.name,
                     bytes: entry.bytes,
@@ -197,6 +185,33 @@ impl AlbumSource {
             .collect())
     }
 
+    fn video_selection_key(&self, path: &Path) -> String {
+        let relative = self
+            .roots
+            .iter()
+            .filter_map(|root| path.strip_prefix(root).ok())
+            .min_by_key(|p| p.components().count())
+            .unwrap_or(path);
+        let mut hash = 0xcbf29ce484222325_u64;
+        for byte in relative.as_os_str().as_encoded_bytes() {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+        }
+        format!("{hash:016x}")
+    }
+    /// Resolve one current regular adjacent video by its stable library-relative selection key.
+    pub fn video_tag_path(&self, key: &str) -> Result<PathBuf, Error> {
+        let mut entries = self
+            .video_files()?
+            .into_iter()
+            .filter(|entry| self.video_selection_key(&entry.path) == key);
+        let entry = entries.next().ok_or(Error::Changed)?;
+        if entries.next().is_some() {
+            return Err(Error::Changed);
+        }
+        let mut file = open(&entry)?;
+        inspect(&mut file, &entry)?;
+        Ok(entry.path)
+    }
     /// Open only a confirmed adjacent video with the exact opaque identity.
     pub fn open_video(&self, id: &str) -> Result<OpenVideo, Error> {
         let selected = self

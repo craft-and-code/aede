@@ -59,6 +59,7 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
             .merge(jobs::routes())
             .merge(library_tools::routes())
             .merge(source_review::routes())
+            .merge(file_tags::routes())
             .merge(network_audio::routes())
             .merge(personal::routes());
         #[cfg(feature = "fetch")]

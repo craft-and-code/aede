@@ -94,12 +94,42 @@ pub struct Filters {
     pub reverse: Option<bool>,
 }
 
+/// File-tag commands prepare drafts only; disk publication remains a human UI action.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FileTagOperation {
+    List,
+    Add,
+    Stage,
+    Discard,
+}
+/// One explicit text-field draft for an already selected catalogue track.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TagDraft {
+    /// Exact track identity, never a filesystem path.
+    pub reference: String,
+    /// Standard field or supported extended key returned by the editor.
+    pub field: String,
+    /// Empty removes the field; multiple values retain their boundaries.
+    pub values: Vec<String>,
+}
+
 /// Commands use the selected Phémios account, its parental admission and its existing actors.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Capabilities,
+    FileTags {
+        operation: FileTagOperation,
+        references: Option<Vec<String>>,
+        edits: Option<Vec<TagDraft>>,
+        offset: Option<u32>,
+        limit: Option<u8>,
+    },
     Search {
         query: String,
         kind: SearchKind,
@@ -205,6 +235,46 @@ impl Command {
         let page = |limit: Option<u8>| limit.is_none_or(|value| (1..=50).contains(&value));
         let small = value.to_string().len() <= 12_288;
         let valid = match self {
+            Self::FileTags {
+                operation,
+                references,
+                edits,
+                limit,
+                ..
+            } => match operation {
+                FileTagOperation::List => {
+                    only(&["type", "operation", "offset", "limit"]) && page(*limit)
+                }
+                FileTagOperation::Add | FileTagOperation::Discard => {
+                    only(&["type", "operation", "references"])
+                        && references.as_ref().is_some_and(|rows| {
+                            !rows.is_empty()
+                                && rows.len() <= 256
+                                && rows.iter().all(|v| {
+                                    (v.starts_with("track:") || v.starts_with("video:"))
+                                        && reference(v)
+                                })
+                        })
+                }
+                FileTagOperation::Stage => {
+                    only(&["type", "operation", "edits"])
+                        && edits.as_ref().is_some_and(|rows| {
+                            !rows.is_empty()
+                                && rows.len() <= 128
+                                && rows.iter().all(|v| {
+                                    (v.reference.starts_with("track:")
+                                        || v.reference.starts_with("video:"))
+                                        && reference(&v.reference)
+                                        && !v.field.is_empty()
+                                        && text(&v.field, 128)
+                                        && v.values.len() <= 32
+                                        && v.values
+                                            .iter()
+                                            .all(|v| v.len() <= 4096 && !v.contains('\0'))
+                                })
+                        })
+                }
+            },
             Self::Search { query, limit, .. } => {
                 !query.trim().is_empty() && text(query, 512) && page(*limit)
             }

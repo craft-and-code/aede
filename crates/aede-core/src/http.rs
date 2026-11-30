@@ -123,6 +123,31 @@ impl Client {
         self.get_json_with_auth(url, None)
     }
 
+    /// Send explicit provider credentials in headers, never forwarding them through redirects.
+    pub fn post_form_json(
+        &mut self,
+        url: &str,
+        fields: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> Result<Json, Error> {
+        self.wait_turn();
+        let mut request = self
+            .agent
+            .post(url)
+            .config()
+            .max_redirects(0)
+            .build()
+            .header("User-Agent", &self.user_agent)
+            .header("Accept", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut response = request
+            .send_form(fields.iter().copied())
+            .map_err(from_ureq)?;
+        read_json_body(response.body_mut())
+    }
+
     /// Use an explicit authorization header with a fixed provider client.
     pub(crate) fn get_json_with_auth(
         &mut self,

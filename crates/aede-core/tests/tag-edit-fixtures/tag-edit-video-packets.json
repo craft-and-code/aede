@@ -1,0 +1,26 @@
+{
+  "mkv": {
+    "packet_offset": 1408,
+    "packet_bytes": 210,
+    "packet_sha256": "SHA256:afc7b74bbd6f9b12f1e7da907577d92b08c1a1d441ebc6a7f95dabc4211f69cd",
+    "streams": 5
+  },
+  "webm": {
+    "packet_offset": 968,
+    "packet_bytes": 391,
+    "packet_sha256": "SHA256:1a7edad84dd6d6397d0f80c37fe4e87d3094c8f774500dd52c5da537abcfe951",
+    "streams": 2
+  },
+  "avi": {
+    "packet_offset": 10086,
+    "packet_bytes": 82,
+    "packet_sha256": "SHA256:387ea99fa83416c813c0e8b14d3571ab82b9f64f199d5117de665acbedc8482f",
+    "streams": 2
+  },
+  "multichannel.mkv": {
+    "packet_offset": 926,
+    "packet_bytes": 719,
+    "packet_sha256": "SHA256:dc64bbc095c4d804ff6b289a7a4934d1ab21005cf231697eafdde5be9e5bb6c8",
+    "streams": 2
+  }
+}
