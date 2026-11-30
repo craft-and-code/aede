@@ -23,6 +23,9 @@ python3 tools/update_flaccompagnon_tests.py
 python3 tools/project_stats_tests.py
 python3 tools/gapless_tests.py
 python3 tools/bit_perfect_tests.py
+python3 tools/check_realtime_tests.py
+python3 tools/qualify_audio_tests.py
+python3 tools/check-realtime.py
 python3 tools/native_codec_tests.py
 python3 tools/native_platform_tests.py
 

@@ -1,6 +1,25 @@
 use super::*;
 use crate::queue::pcm_queue;
 
+#[cfg(feature = "realtime-audit")]
+#[test]
+fn dop_callback_keeps_original_payload_and_marker_phase_without_heap_operations() {
+    let (mut producer, mut output, signals) = renderer(8);
+    let payload: Vec<_> = (0..16).map(|n| Payload(0x8001 ^ n)).collect();
+    producer.write_samples(&payload).unwrap();
+    let mut buffer = [0; 40 * 6];
+    let audit = crate::realtime_audit::Scope::enter().unwrap();
+    output.render(&mut buffer);
+    let stats = audit.finish();
+    assert_eq!((stats.allocations, stats.deallocations), (0, 0));
+    markers(&buffer, 0);
+    assert_eq!(
+        words(&buffer[32 * 6..]),
+        payload.iter().map(|p| p.0).collect::<Vec<_>>()
+    );
+    assert_eq!(signals.consumed.load(Ordering::Acquire), 8);
+}
+
 fn renderer(expected: u64) -> (crate::queue::PcmProducer<Payload>, Renderer, Arc<Signals>) {
     let format = Format::new(2_822_400, 2).unwrap();
     let (producer, consumer) = pcm_queue::<Payload>(2, 8, true).unwrap();

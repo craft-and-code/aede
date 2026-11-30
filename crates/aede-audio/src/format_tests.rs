@@ -34,6 +34,7 @@ fn integer_source_format_refuses_unknown_layout_depth_or_rate() {
     }
     for layout in [
         ChannelLayout::Unknown(2),
+        ChannelLayout::Mask(0x4),
         ChannelLayout::from_mask(0x3f).unwrap(),
     ] {
         assert!(IntegerPcmFormat::new(48_000, layout, 24).is_err());

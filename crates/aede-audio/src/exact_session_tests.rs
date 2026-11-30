@@ -14,6 +14,30 @@ use crate::exact_output::{
     MAX_EXACT_BLOCK_FRAMES,
 };
 use crate::format::IntegerPcmFormat;
+
+#[cfg(feature = "realtime-audit")]
+#[test]
+fn original_pcm_batches_keep_low_bits_clock_and_identity_without_heap_operations() {
+    let input = input(32, ChannelLayout::STEREO);
+    let format = output(input, Representation::Signed32Le);
+    let mut session = ExactPcmSession::new(input, format).unwrap();
+    session.begin_track(17).unwrap();
+    let samples = [i32::MIN, 1, -1, i32::MAX, 0x1234567, -0x1234567];
+    let audit = crate::realtime_audit::Scope::enter().unwrap();
+    let block = session.push_source(&samples).unwrap();
+    let stats = audit.finish();
+    assert_eq!((stats.allocations, stats.deallocations), (0, 0));
+    assert_eq!(block.samples, samples);
+    assert_eq!(
+        block.encoded,
+        samples
+            .iter()
+            .flat_map(|n| n.to_le_bytes())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(block.spans[0].token, 17);
+    assert_eq!(session.input_format().sample_rate(), 48000);
+}
 #[cfg(feature = "decode")]
 use crate::integer::{FlacMd5Status, IntegerFileDecoder};
 

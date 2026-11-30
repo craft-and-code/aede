@@ -13,6 +13,8 @@ pub mod alsa_hw;
 mod buffering;
 #[cfg(feature = "decode")]
 pub mod decode;
+#[cfg(feature = "diagnostic-bench")]
+pub mod diagnostic_bench;
 #[cfg(feature = "decode")]
 pub mod dop;
 #[cfg(feature = "decode")]
@@ -31,6 +33,12 @@ pub mod integrity;
 #[cfg(all(feature = "decode", feature = "dsp", feature = "integrity-sha256"))]
 pub mod integrity_pcm;
 pub mod latency;
+#[cfg(feature = "realtime-audit")]
+pub mod realtime_audit;
+
+#[cfg(all(test, feature = "realtime-audit"))]
+#[global_allocator]
+static AUDIT_ALLOCATOR: realtime_audit::Allocator = realtime_audit::Allocator;
 #[cfg(feature = "decode")]
 pub mod native;
 pub mod output_tail;

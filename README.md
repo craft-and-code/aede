@@ -543,6 +543,7 @@ Complete guides to Aède's features and architecture:
 - [Windows Release Validation](docs/coding/windows-release-validation.md) — Native path fixtures, root-admission corrections, gate evidence and pending Windows acceptance
 - [Project Statistics](docs/manual/project-statistics.md) — Generated code measurements by crate and a rounded inventory of active unit tests
 - [DSP Review](docs/coding/dsp-review.md) — Playback startup correction, signal quality evidence and remaining DSP work
+- [Audio Qualification](docs/coding/audio-qualification.md) — Decode/DSP/conversion benchmarks, callback audits, independent signal checks and physical acceptance limits
 - [Account Isolation](docs/coding/account-isolation.md) — Personal ownership boundaries, retention, revocation guards and verification limits
 - [M4 Network Review](docs/coding/m4-review.md) — Network-player ownership, cancellation and graphical profile verification
 - [M3 Hardening](docs/coding/m3-review.md) — Player/DSP security, source identity, spectrum timing, performance measurements and verification limits

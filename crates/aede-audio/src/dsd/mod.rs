@@ -336,5 +336,8 @@ impl Decoder {
 mod tests;
 
 #[cfg(test)]
+#[path = "../dsd_quality_tests.rs"]
+mod quality_tests;
+#[cfg(test)]
 #[path = "../dsd_test_fixtures.rs"]
 pub(crate) mod test_fixtures;

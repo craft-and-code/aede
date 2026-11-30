@@ -1,5 +1,63 @@
 use super::*;
 use crate::dsp::{OutputQuantizer, QuantizationMode};
+
+#[test]
+fn pcm32_words_keep_low_bits_through_signed_unsigned_and_wide_device_storage() {
+    let mut quantizer = OutputQuantizer::default();
+    let mut state = 0x4a19_7d2c_6b85_03e1u64;
+    for index in 0..100_000 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let word = match index {
+            0 => i32::MIN,
+            1 => i32::MAX,
+            2 => 1,
+            3 => -1,
+            _ => state as i32,
+        };
+        let pcm = f64::from(word) / 2147483648.;
+        assert_eq!(i32::from_pcm(pcm, &mut quantizer), word);
+        assert_eq!(
+            u32::from_pcm(pcm, &mut quantizer),
+            (i64::from(word) + (1_i64 << 31)) as u32
+        );
+        assert_eq!(i64::from_pcm(pcm, &mut quantizer), i64::from(word) << 32);
+        assert_eq!(
+            u64::from_pcm(pcm, &mut quantizer),
+            ((i128::from(word) << 32) + (1_i128 << 63)) as u64
+        );
+        assert_eq!(f64::from_pcm(pcm, &mut quantizer).to_bits(), pcm.to_bits());
+    }
+    assert_eq!(quantizer.stats(), crate::dsp::QuantizationStats::default());
+}
+
+#[test]
+fn float64_device_mapping_retains_signed_zero_subnormals_and_adjacent_values() {
+    let mut quantizer = OutputQuantizer::new(QuantizationMode::Tpdf);
+    for word in [
+        0,
+        1u64 << 63,
+        1,
+        (1u64 << 63) | 1,
+        0.125f64.to_bits() + 1,
+        (-0.5f64).to_bits() - 1,
+        1f64.to_bits() - 1,
+        (-1f64).to_bits() - 1,
+    ] {
+        assert_eq!(
+            f64::from_pcm(f64::from_bits(word), &mut quantizer).to_bits(),
+            word
+        );
+    }
+    assert_eq!(quantizer.stats(), crate::dsp::QuantizationStats::default());
+    let mut fresh = OutputQuantizer::new(QuantizationMode::Tpdf);
+    assert_eq!(
+        i16::from_pcm(0.1, &mut quantizer),
+        i16::from_pcm(0.1, &mut fresh)
+    );
+}
+
 #[test]
 fn representable_pcm_and_float_sinks_retain_identity_and_integer_endpoints_are_bounded() {
     let mut q = OutputQuantizer::default();

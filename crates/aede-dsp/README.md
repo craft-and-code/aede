@@ -38,6 +38,8 @@ The CPAL format adapter lives once in `aede_audio::device_samples`, shared by th
 
 `--rates 384000 --blocks 4096 --sinc-output-rate 8001` profiles only the unusual-ratio sinc path for a large reduction. The explicit output rate must select sinc for every requested input. The full matrix supports rates through 384 kHz (even rates above 192 kHz); its default near-unity sinc case uses input+1 Hz, or input−1 Hz at 384 kHz to stay within the supported range.
 
+`cargo run -p aede-dsp --example profile_limiter --release --locked --offline -- --seconds 1 --repeats 3` separately profiles the unchanged eight-phase float64 detector and linked limiter at 384 kHz/7.1, with output fingerprints and per-call timings. See [audio-chain qualification](../../docs/coding/audio-qualification.md) for whole-chain/load measurements, exact-word checks and physical acceptance limits.
+
 ## Channel mapping
 
 `PcmFormat` retains an explicit channel mask when speaker positions are known; a channel count alone remains marked unknown above stereo. `StereoDownmixer` accepts conventional 2.1, 3.0, 3.1, quad, 4.0, 5.0, 5.1, 7.0 and 7.1 masks in the WAVEFORMATEXTENSIBLE/Symphonia channel order. It folds center and surround speakers into left/right using the -3 dB coefficients illustrated by ITU-R BS.775, omits LFE, and conservatively scales each stereo row so coherent full-scale channels do not overload the result. The 7.1 side and rear pairs each use -6 dB before the final row scaling. Unrecognized layouts are refused rather than assigned guessed positions. The matrix has no processing latency and allocates nothing per block.

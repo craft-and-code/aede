@@ -1,5 +1,111 @@
 use super::*;
 use crate::queue::pcm_queue;
+
+#[test]
+fn callbacks_keep_pcm32_words_and_channel_order_across_pause_and_uneven_blocks() {
+    for channels in 1..=8 {
+        let words: Vec<_> = (0..57 * channels)
+            .map(|n| match n {
+                0 => i32::MIN,
+                1 => i32::MAX,
+                2 => 1,
+                3 => -1,
+                _ => (n as u32).wrapping_mul(0x9e37_79b9) as i32,
+            })
+            .collect();
+        let pcm: Vec<_> = words.iter().map(|n| f64::from(*n) / 2147483648.).collect();
+        let (mut producer, mut consumer) = pcm_queue(channels, 64, false).unwrap();
+        assert_eq!(producer.write_samples(&pcm).unwrap(), pcm.len());
+        producer.close_input();
+        let signals = Signals::default();
+        signals.paused.store(false, Ordering::Release);
+        let gain = Gain::default();
+        let mut quantizer = OutputQuantizer::default();
+        let mut actual = Vec::new();
+        for (index, frames) in [7, 1, 13, 9, 27].into_iter().enumerate() {
+            let mut output = vec![0i32; frames * channels];
+            render(&mut output, &mut consumer, &signals, &gain, &mut quantizer);
+            actual.extend(output);
+            if index == 1 {
+                signals.paused.store(true, Ordering::Release);
+                let mut paused = vec![i32::MAX; 3 * channels];
+                render(&mut paused, &mut consumer, &signals, &gain, &mut quantizer);
+                assert!(paused.iter().all(|n| *n == 0));
+                assert_eq!(signals.consumed.load(Ordering::Acquire), 8);
+                signals.paused.store(false, Ordering::Release);
+            }
+        }
+        assert_eq!(actual, words);
+        assert_eq!(signals.consumed.load(Ordering::Acquire), 57);
+        assert!(signals.finished.load(Ordering::Acquire));
+        assert_eq!(quantizer.stats(), crate::dsp::QuantizationStats::default());
+    }
+}
+
+#[cfg(feature = "realtime-audit")]
+#[test]
+fn real_pcm_callbacks_allocate_and_deallocate_nothing_in_all_output_formats() {
+    fn check<T: DeviceSample>(processed: bool) {
+        for channels in [1, 2, 6, 8] {
+            let (mut producer, mut consumer) = pcm_queue::<f64>(channels, 32, false).unwrap();
+            producer.write_samples(&vec![0.125; 32 * channels]).unwrap();
+            producer.close_input();
+            let signals = Signals::default();
+            signals.processed.store(processed, Ordering::Release);
+            let gain = Gain::default();
+            let mut quantizer = OutputQuantizer::default();
+            let mut output = vec![T::EQUILIBRIUM; 16 * channels];
+            for phase in 0..6 {
+                signals.paused.store(phase == 2, Ordering::Release);
+                signals.failed.store(phase == 3, Ordering::Release);
+                gain.set_muted(phase == 1);
+                let audit = crate::realtime_audit::Scope::enter().unwrap();
+                render_callback(
+                    &mut output,
+                    &mut consumer,
+                    &signals,
+                    &gain,
+                    &mut quantizer,
+                    CallbackTiming {
+                        at: std::time::Duration::from_secs(1),
+                        delay: std::time::Duration::from_millis(5),
+                        buffer: std::time::Duration::from_millis(1),
+                    },
+                );
+                let stats = audit.finish();
+                assert_eq!(
+                    (stats.allocations, stats.deallocations),
+                    (0, 0),
+                    "{channels} channels, phase {phase}: {stats:?}"
+                );
+            }
+        }
+    }
+    check::<i8>(false);
+    check::<i8>(true);
+    check::<i16>(false);
+    check::<i16>(true);
+    check::<cpal::I24>(false);
+    check::<cpal::I24>(true);
+    check::<i32>(false);
+    check::<i32>(true);
+    check::<i64>(false);
+    check::<i64>(true);
+    check::<u8>(false);
+    check::<u8>(true);
+    check::<u16>(false);
+    check::<u16>(true);
+    check::<cpal::U24>(false);
+    check::<cpal::U24>(true);
+    check::<u32>(false);
+    check::<u32>(true);
+    check::<u64>(false);
+    check::<u64>(true);
+    check::<f32>(false);
+    check::<f32>(true);
+    check::<f64>(false);
+    check::<f64>(true);
+}
 #[test]
 fn pause_consumes_no_pcm_and_gain_does_not_mutate_queued_source() {
     let (mut tx, mut rx) = pcm_queue::<f64>(2, 4, false).unwrap();

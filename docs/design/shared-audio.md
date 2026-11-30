@@ -407,3 +407,7 @@ CoreAudio uses an available writable main scalar control, or an equal-valued wri
 These control-plane operations never run in an audio callback, store a listening level in a preset, or alter the existing strict original-word admission contract. Physical acceptance must check the actual driver; source checks on one host do not establish Windows/Linux or DAC behavior.
 
 References: [Apple HAL property contracts](https://developer.apple.com/documentation/coreaudio/audioobjectgetpropertydata), [Microsoft endpoint scalar volume](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudioendpointvolume-setmastervolumelevelscalar), [ALSA simple mixer](https://www.alsa-project.org/alsa-doc/alsa-lib/group___simple_mixer.html).
+
+## Explicit audio-chain qualification
+
+The opt-in `diagnostic-bench` feature runs silent native decode → float64 session → bounded queue → device-word conversion experiments, without a device or source writes. `realtime-audit` provides test/profiling allocator scopes; ordinary clients do not enable it. Phémios captures the actually opened device representation for its paused benchmark. CPU/RSS scopes, direct callback tripwires, DSD residual checks, local official-reference admission and remaining hardware limits are described in [audio qualification](../coding/audio-qualification.md). Original integer and DoP processing policies are unchanged.

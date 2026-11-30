@@ -3,6 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default)]
 struct Trace {
+    carrier: Option<Carrier>,
     limit: usize,
     bytes: Vec<u8>,
     starts: usize,
@@ -31,8 +32,11 @@ impl Sink for Device {
         if trace.fail {
             return Err("native device disconnected".into());
         }
-        let frames = trace.limit.min(bytes.len() / 6);
-        trace.bytes.extend_from_slice(&bytes[..frames * 6]);
+        let frame_bytes = 2 * trace.carrier.unwrap_or(Carrier::Packed24Le).bytes();
+        let frames = trace.limit.min(bytes.len() / frame_bytes);
+        trace
+            .bytes
+            .extend_from_slice(&bytes[..frames * frame_bytes]);
         if let Some((signals, cancelled)) = trace.retire_on_write.take() {
             if cancelled {
                 signals.cancel.store(true, Ordering::Release);
@@ -93,8 +97,12 @@ fn an_inflight_write_keeps_its_actual_accepted_prefix_when_retirement_arrives() 
     }
 }
 fn prepared() -> (Push<Device>, Arc<Signals>, Rc<RefCell<Trace>>) {
+    prepared_with(2_822_400, Carrier::Packed24Le)
+}
+fn prepared_with(rate: u32, carrier: Carrier) -> (Push<Device>, Arc<Signals>, Rc<RefCell<Trace>>) {
     let trace = Rc::new(RefCell::new(Trace {
         limit: 4,
+        carrier: Some(carrier),
         ..Trace::default()
     }));
     let (mut producer, consumer) = crate::queue::pcm_queue(2, 8, true).unwrap();
@@ -111,8 +119,8 @@ fn prepared() -> (Push<Device>, Arc<Signals>, Rc<RefCell<Trace>>) {
     signals.ready.store(true, Ordering::Release);
     let mut driver = Push::new(
         Device(trace.clone()),
-        Format::new(2_822_400, 2).unwrap(),
-        Carrier::Packed24Le,
+        Format::new(rate, 2).unwrap(),
+        carrier,
         consumer,
         signals.clone(),
         4,
@@ -127,6 +135,62 @@ fn prepared() -> (Push<Device>, Arc<Signals>, Rc<RefCell<Trace>>) {
     signals.admitted.store(true, Ordering::Release);
     (driver, signals, trace)
 }
+
+#[test]
+fn partial_writes_retain_all_carrier_bits_and_markers_at_every_admitted_dsd_clock() {
+    for (rate, expected_carrier_rate) in [
+        (2_822_400, 176_400),
+        (5_644_800, 352_800),
+        (11_289_600, 705_600),
+        (22_579_200, 1_411_200),
+    ] {
+        assert_eq!(
+            Format::new(rate, 2).unwrap().carrier_rate(),
+            expected_carrier_rate
+        );
+        for carrier in [
+            Carrier::Packed24Le,
+            Carrier::Low24In32Le,
+            Carrier::High24In32Le,
+        ] {
+            let (mut driver, signals, trace) = prepared_with(rate, carrier);
+            for (limit, expected) in [(0, 0), (1, 1), (0, 1), (1, 2)] {
+                trace.borrow_mut().limit = limit;
+                driver.service().unwrap();
+                assert_eq!(signals.consumed.load(Ordering::Acquire), expected);
+            }
+            assert!(signals.source_finished.load(Ordering::Acquire));
+            let trace = trace.borrow();
+            let width = carrier.bytes();
+            assert_eq!(trace.bytes.len(), 34 * 2 * width);
+            for (frame, bytes) in trace.bytes.chunks_exact(2 * width).enumerate() {
+                for (channel, sample) in bytes.chunks_exact(width).enumerate() {
+                    let mut padded = [0; 4];
+                    padded[..width].copy_from_slice(sample);
+                    let raw = u32::from_le_bytes(padded);
+                    let word = if carrier == Carrier::High24In32Le {
+                        raw >> 8
+                    } else {
+                        raw & 0x00ff_ffff
+                    };
+                    let expected = if frame < 32 {
+                        0x6969
+                    } else {
+                        [[0x1234, 0xabcd], [0x5678, 0x7654]][frame - 32][channel]
+                    };
+                    let marker = if frame.is_multiple_of(2) { 0x05 } else { 0xfa };
+                    assert_eq!(word, marker << 16 | expected);
+                    if carrier == Carrier::High24In32Le {
+                        assert_eq!(sample[0], 0);
+                    } else if carrier == Carrier::Low24In32Le {
+                        assert_eq!(sample[3], if frame.is_multiple_of(2) { 0 } else { 0xff });
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn partial_native_writes_keep_every_payload_and_marker_without_advancing_unaccepted_progress() {
     let (mut driver, signals, trace) = prepared();

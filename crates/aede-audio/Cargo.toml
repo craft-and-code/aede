@@ -11,6 +11,9 @@ rust-version.workspace = true
 # Bounded in-memory native FLAC encoder ABI for caller-owned live muxers.
 flac-encode = ["dep:cc"]
 default = []
+# Explicit test/profiling instrumentation; ordinary clients do not enable it.
+realtime-audit = []
+diagnostic-bench = ["decode", "queue", "device-events", "profiles-json"]
 # Explicit integrity audits and transport comparisons reuse the approved TLS hash implementation.
 integrity-sha256 = ["dep:ring"]
 # Versioned integer wire codec; receiving needs neither a decoder nor a device.
@@ -70,6 +73,10 @@ cc = { version = "1", optional = true }
 [[example]]
 name = "verify_legacy_ape"
 required-features = ["ape-pcm16"]
+
+[[example]]
+name = "qualify_chain"
+required-features = ["diagnostic-bench", "realtime-audit", "loudness"]
 
 [dev-dependencies]
 # Existing independent oracle for the moved exact-session fixture tests.
