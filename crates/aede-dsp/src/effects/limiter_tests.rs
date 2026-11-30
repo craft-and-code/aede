@@ -1,4 +1,56 @@
 use super::*;
+
+#[test]
+fn high_rate_eight_speakers_keep_f64_words_when_quiet_and_one_linked_transient_envelope() {
+    let quiet: Vec<[f64; 8]> = (0..4099)
+        .map(|n| std::array::from_fn(|ch| 0.125 + ((n * 8 + ch) as f64) * 2_f64.powi(-50)))
+        .collect();
+    let mut limiter = LinkedLimiter::<8>::new(384_000, -1.).unwrap();
+    let mut output = limiter.push(&quiet).unwrap().to_vec();
+    output.extend_from_slice(limiter.finish().unwrap());
+    assert_eq!(output.len(), quiet.len());
+    for (actual, original) in output.iter().flatten().zip(quiet.iter().flatten()) {
+        assert_eq!(actual.to_bits(), original.to_bits());
+    }
+    assert_eq!(limiter.stats().maximum_reduction_db, 0.);
+
+    let source: Vec<[f64; 8]> = (0..8197)
+        .map(|n| {
+            let amplitude = if n % 1999 < 71 { 3. } else { 0.1 };
+            let sample = amplitude * (n as f64 * 0.37).sin();
+            // Power-of-two speaker ratios commute with the common gain
+            // without introducing a second rounding from a fractional ratio.
+            std::array::from_fn(|ch| sample * 2_f64.powi(ch as i32 - 7))
+        })
+        .collect();
+    let render = |block| {
+        let mut limiter = LinkedLimiter::<8>::new(384_000, -1.).unwrap();
+        let mut output = Vec::new();
+        for samples in source.chunks(block) {
+            output.extend_from_slice(limiter.push(samples).unwrap());
+        }
+        output.extend_from_slice(limiter.finish().unwrap());
+        assert_eq!(output.len(), source.len());
+        assert!(limiter.stats().maximum_reduction_db > 6.);
+        for frame in &output {
+            for (ch, sample) in frame.iter().enumerate() {
+                assert_eq!(
+                    sample.to_bits(),
+                    (frame[7] * 2_f64.powi(ch as i32 - 7)).to_bits()
+                );
+            }
+        }
+        let mut detector = LinkedTruePeak::<8>::new();
+        for frame in &output {
+            detector.push(*frame).unwrap();
+        }
+        assert!(detector.finish().unwrap() <= 10_f64.powf(-1. / 20.) * (1. + 1e-6));
+        output
+    };
+    assert_eq!(render(1), render(257));
+    assert_eq!(render(1024), render(source.len()));
+}
+
 #[test]
 fn eight_channel_limiter_uses_one_gain_and_observes_every_speaker() {
     let source: Vec<_> = (0..997)

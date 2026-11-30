@@ -1,4 +1,73 @@
 use super::*;
+
+// Scalar pre-optimization reconstruction: preserve every multiply/add and the
+// normalization order as an oracle for SIMD-friendly storage/loop changes.
+fn scalar_taps() -> [[f64; HISTORY]; PHASES] {
+    let mut taps = [[0.; HISTORY]; PHASES];
+    let length = PHASES * HISTORY;
+    for (p, phase) in taps.iter_mut().enumerate() {
+        for (k, tap) in phase.iter_mut().enumerate() {
+            let n = k * PHASES + p;
+            let x = (n as f64 - (length - 1) as f64 * 0.5) / PHASES as f64;
+            let sinc = if x.abs() < 1e-12 {
+                1.
+            } else {
+                (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
+            };
+            let angle = std::f64::consts::TAU * n as f64 / (length - 1) as f64;
+            *tap = sinc * (0.42 - 0.5 * angle.cos() + 0.08 * (2. * angle).cos());
+        }
+        let sum: f64 = phase.iter().sum();
+        for tap in phase {
+            *tap /= sum;
+        }
+    }
+    taps
+}
+
+fn matches_scalar<const N: usize>() {
+    let taps = scalar_taps();
+    let mut delay = [[0.; HISTORY]; N];
+    let mut detector = LinkedTruePeak::<N>::new();
+    let mut state = 0xa2e1_673b_9048_efc9u64;
+    let mut cumulative = 0_f64;
+    for index in 0..(4096 + HISTORY) {
+        let frame = std::array::from_fn(|ch| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            match index {
+                0..64 => (index == ch) as u8 as f64,
+                64..128 => f64::from_bits(1 + ch as u64),
+                128..4096 => (state as i64 as f64 / i64::MAX as f64) * 3.,
+                _ => 0.,
+            }
+        });
+        let mut expected = 0_f64;
+        for (ch, &value) in frame.iter().enumerate() {
+            delay[ch].copy_within(0..HISTORY - 1, 1);
+            delay[ch][0] = value;
+            expected = expected.max(value.abs());
+            for phase in &taps {
+                let value: f64 = phase.iter().zip(&delay[ch]).map(|(a, b)| a * b).sum();
+                expected = expected.max(value.abs());
+            }
+        }
+        cumulative = cumulative.max(expected);
+        assert_eq!(detector.push(frame).unwrap().to_bits(), expected.to_bits());
+        assert_eq!(detector.peak().to_bits(), cumulative.to_bits());
+    }
+    assert_eq!(detector.finish().unwrap().to_bits(), cumulative.to_bits());
+}
+
+#[test]
+fn reconstruction_retains_scalar_bits_in_every_channel_and_finite_tail() {
+    matches_scalar::<1>();
+    matches_scalar::<2>();
+    matches_scalar::<6>();
+    matches_scalar::<8>();
+}
+
 #[test]
 fn oversampling_recovers_hidden_crest_and_resolves_the_real_end() {
     let mut p = TruePeak::new();

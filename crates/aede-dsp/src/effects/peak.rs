@@ -6,7 +6,7 @@ pub(super) const HISTORY: usize = 64;
 pub type TruePeak = LinkedTruePeak<2>;
 /// One linked detector for a fixed number of channels, using the same reconstruction kernel.
 pub struct LinkedTruePeak<const N: usize> {
-    taps: [[f64; HISTORY]; PHASES],
+    taps: [[f64; PHASES]; HISTORY],
     delay: [[f64; HISTORY]; N],
     peak: f64,
 }
@@ -37,7 +37,9 @@ impl<const N: usize> LinkedTruePeak<N> {
             }
         }
         Self {
-            taps,
+            // Independent phase accumulators can be vectorized without
+            // reassociating any channel's f64 multiply/add sequence.
+            taps: std::array::from_fn(|k| std::array::from_fn(|p| taps[p][k])),
             delay: [[0.; HISTORY]; N],
             peak: 0.,
         }
@@ -50,8 +52,13 @@ impl<const N: usize> LinkedTruePeak<N> {
             self.delay[ch].copy_within(0..HISTORY - 1, 1);
             self.delay[ch][0] = value;
             peak = peak.max(value.abs());
-            for taps in &self.taps {
-                let value: f64 = taps.iter().zip(&self.delay[ch]).map(|(a, b)| a * b).sum();
+            let mut values = [0.; PHASES];
+            for (taps, &sample) in self.taps.iter().zip(&self.delay[ch]) {
+                for (value, &tap) in values.iter_mut().zip(taps) {
+                    *value += tap * sample;
+                }
+            }
+            for value in values {
                 peak = peak.max(value.abs());
             }
         }

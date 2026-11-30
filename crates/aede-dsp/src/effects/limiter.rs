@@ -29,8 +29,11 @@ pub type Limiter = LinkedLimiter<2>;
 pub struct LinkedLimiter<const N: usize> {
     detector: LinkedTruePeak<N>,
     verification: LinkedTruePeak<N>,
-    delay: VecDeque<([f64; N], f64)>,
-    lookahead: usize,
+    delay: VecDeque<[f64; N]>,
+    // Attack patches revisit gains many times. Keep them contiguous rather
+    // than traversing a full multichannel PCM frame for each scalar update.
+    gains: VecDeque<f64>,
+    attack_phases: Vec<f64>,
     latency: usize,
     ceiling: f64,
     working: f64,
@@ -57,7 +60,12 @@ impl<const N: usize> LinkedLimiter<N> {
             detector: LinkedTruePeak::<N>::new(),
             verification: LinkedTruePeak::<N>::new(),
             delay: VecDeque::with_capacity(latency + 1),
-            lookahead,
+            gains: VecDeque::with_capacity(latency + 1),
+            // These divisions depend only on the captured clock, not the
+            // current target. Retain their exact f64 results across attacks.
+            attack_phases: (0..lookahead)
+                .map(|age| age as f64 / lookahead as f64)
+                .collect(),
             latency,
             ceiling: 10_f64.powf(ceiling_db / 20.),
             working: 10_f64.powf((ceiling_db - RESERVE_DB) / 20.),
@@ -97,6 +105,7 @@ impl<const N: usize> LinkedLimiter<N> {
             self.frame([0.; N])?;
         }
         self.delay.clear();
+        self.gains.clear();
         self.verification.finish()?;
         self.check()?;
         self.update_stats();
@@ -110,27 +119,26 @@ impl<const N: usize> LinkedLimiter<N> {
             1.
         };
         self.gain = (1. - (1. - self.gain) * self.release).min(target);
-        self.delay.push_back((frame, self.gain));
+        self.delay.push_back(frame);
+        self.gains.push_back(self.gain);
         // A resolved interpolant spans HISTORY source frames. Hold its gain
         // over that support, and ramp older yet-unemitted frames toward it.
         if target < 1. {
-            let length = self.delay.len();
-            for age in 0..HISTORY.min(length) {
-                let at = length - 1 - age;
-                self.delay[at].1 = self.delay[at].1.min(target);
+            let mut delayed = self.gains.iter_mut().rev();
+            for gain in delayed.by_ref().take(HISTORY) {
+                *gain = gain.min(target);
             }
             if target < self.previous_target {
-                for age in HISTORY..(HISTORY + self.lookahead).min(length) {
-                    let phase = (age - HISTORY) as f64 / self.lookahead as f64;
-                    let gain = target + (1. - target) * phase;
-                    let at = length - 1 - age;
-                    self.delay[at].1 = self.delay[at].1.min(gain);
+                for (&phase, gain) in self.attack_phases.iter().zip(delayed) {
+                    let ramp = target + (1. - target) * phase;
+                    *gain = gain.min(ramp);
                 }
             }
         }
         self.previous_target = target;
         if self.delay.len() > self.latency {
-            let (frame, gain) = self.delay.pop_front().ok_or(Error::InvalidPcm)?;
+            let frame = self.delay.pop_front().ok_or(Error::InvalidPcm)?;
+            let gain = self.gains.pop_front().ok_or(Error::InvalidPcm)?;
             let processed = frame.map(|v| v * gain);
             self.verification.push(processed)?;
             self.check()?;
@@ -157,6 +165,9 @@ impl<const N: usize> LinkedLimiter<N> {
         self.stats.output_peak_dbtp = self.verification.dbtp();
     }
 }
+#[cfg(test)]
+#[path = "limiter_equivalence_tests.rs"]
+mod equivalence_tests;
 #[cfg(test)]
 #[path = "limiter_tests.rs"]
 mod tests;
