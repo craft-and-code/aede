@@ -22,6 +22,8 @@ pub enum RateError {
     /// Magnitudes exceed the conservative internal arithmetic range, or a
     /// conversion produces non-finite output.
     SampleOverflow,
+    /// The cumulative source or converted frame clock cannot fit in u64.
+    FrameCountOverflow,
     /// Finalization or an internal numerical failure closed the converter.
     Finished,
     /// The underlying resampler refused construction or processing.
@@ -36,6 +38,9 @@ impl fmt::Display for RateError {
             Self::NonFiniteSample => f.write_str("PCM buffer contains a non-finite sample"),
             Self::SampleOverflow => {
                 f.write_str("sample-rate conversion would overflow an f64 sample")
+            }
+            Self::FrameCountOverflow => {
+                f.write_str("sample-rate conversion frame count overflowed")
             }
             Self::Finished => f.write_str("sample-rate conversion has already finished"),
             Self::Resampler(error) => write!(f, "sample-rate conversion failed: {error}"),
@@ -190,8 +195,22 @@ impl RateConverter {
         if overflow {
             return Err(RateError::SampleOverflow);
         }
+        let input_frames = self
+            .input_frames
+            .checked_add(
+                u64::try_from(samples.len() / self.channels)
+                    .map_err(|_| RateError::FrameCountOverflow)?,
+            )
+            .ok_or(RateError::FrameCountOverflow)?;
+        // The intermediate product can exceed u64 while the actual output
+        // clock still fits. Validate both clocks before changing any state.
+        let output_frames = u64::try_from(
+            (u128::from(input_frames) * u128::from(self.output_rate))
+                .div_ceil(u128::from(self.input_rate)),
+        )
+        .map_err(|_| RateError::FrameCountOverflow)?;
         self.output.clear();
-        self.input_frames += (samples.len() / self.channels) as u64;
+        self.input_frames = input_frames;
         if self.pending_start > 0 {
             self.pending.copy_within(self.pending_start.., 0);
             self.pending
@@ -199,11 +218,7 @@ impl RateConverter {
             self.pending_start = 0;
         }
         self.pending.extend_from_slice(samples);
-        let target = last.then(|| {
-            self.input_frames
-                .saturating_mul(u64::from(self.output_rate))
-                .div_ceil(u64::from(self.input_rate))
-        });
+        let target = last.then_some(output_frames);
         while (self.pending.len() - self.pending_start) / self.channels
             >= self.resampler.input_frames_next()
         {
@@ -259,12 +274,22 @@ impl RateConverter {
         self.skip_frames -= skipped;
         let available = produced - skipped;
         let accepted = target
-            .map(|limit| available.min(limit.saturating_sub(self.emitted_frames) as usize))
+            .map(|limit| {
+                available.min(
+                    usize::try_from(limit.saturating_sub(self.emitted_frames))
+                        .unwrap_or(usize::MAX),
+                )
+            })
             .unwrap_or(available);
+        let Some(emitted_frames) = self.emitted_frames.checked_add(accepted as u64) else {
+            self.finished = true;
+            self.output.clear();
+            return Err(RateError::FrameCountOverflow);
+        };
         self.output.extend_from_slice(
             &self.scratch[skipped * self.channels..(skipped + accepted) * self.channels],
         );
-        self.emitted_frames += accepted as u64;
+        self.emitted_frames = emitted_frames;
         Ok(())
     }
 }

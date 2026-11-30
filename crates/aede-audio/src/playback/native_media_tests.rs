@@ -1,4 +1,45 @@
 use super::*;
+
+#[test]
+fn explicit_center_mono_correction_keeps_native_clock_precision_and_speaker_position() {
+    for rate in [44100, 96000, 192000, 384000] {
+        let input = PcmFormat::with_layout(rate, ChannelLayout::Mask(0x4)).unwrap();
+        let output = ChannelLayout::Mask(0x63f);
+        let mut correction = crate::dsp::multichannel::Profile::identity(input.layout()).unwrap();
+        correction.enabled = true;
+        correction.channels[0].inverted = true;
+        let mut profile = PlaybackProfile::neutral();
+        profile.pre_downmix = Some(std::sync::Arc::new(correction));
+        let mut processor = NativeMediaProcessor::new(input, output, profile, 1.).unwrap();
+        let samples = [
+            0.125 + 2_f64.powi(-45),
+            -0.25 - 2_f64.powi(-47),
+            0.5 + 2_f64.powi(-46),
+        ];
+        let frames: Vec<_> = samples
+            .iter()
+            .map(|sample| {
+                let mut frame = [0.; 8];
+                frame[0] = *sample;
+                frame
+            })
+            .collect();
+        let mut actual = processor.push(&frames, 1.).unwrap();
+        actual.extend(processor.finish(1.).unwrap());
+        assert_eq!(actual.len(), samples.len());
+        for (frame, sample) in actual.iter().zip(samples) {
+            for (slot, word) in frame.iter().enumerate() {
+                assert_eq!(
+                    word.to_bits(),
+                    if slot == 2 { -sample } else { 0. }.to_bits()
+                );
+            }
+        }
+        assert_eq!(processor.diagnostics().sample_rate, rate);
+        assert_eq!(processor.diagnostics().output_channels, 8);
+    }
+}
+
 #[test]
 fn native_finish_keeps_the_complete_cascade_tail_for_each_speaker() {
     use std::sync::Arc;
@@ -170,6 +211,11 @@ fn pending_output_clock_and_protection_do_not_interrupt_native_multichannel_audi
     assert_eq!(live.diagnostics().sample_rate, 48000);
     assert_eq!(live.diagnostics().output_channels, 6);
     assert_eq!(live.diagnostics().limiter_latency_frames, 0);
+    let admitted = live.active_profile();
+    assert_eq!(admitted.preamp, -6.);
+    assert_eq!(admitted.render.output_rate, None);
+    assert_eq!(admitted.effects.ceiling_db, None);
+    assert!(!admitted.effects.equalizer.active());
     assert!(NativeMediaProcessor::new(input, layout, next, 1.).is_err());
 }
 #[test]

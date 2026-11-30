@@ -49,6 +49,7 @@ impl ChannelLayout {
     pub fn name(self) -> &'static str {
         match self {
             Self::Mask(0x1) => "mono",
+            Self::Mask(0x4) => "mono (FC)",
             Self::Mask(0x3) => "stereo (FL FR)",
             Self::Mask(0xb) => "2.1 (FL FR LFE)",
             Self::Mask(0x7) => "3.0 (FL FR FC)",
@@ -69,7 +70,7 @@ impl ChannelLayout {
     /// Explicit FFmpeg raw-PCM layout name; unknown masks must not be guessed.
     pub fn ffmpeg_name(self) -> Option<&'static str> {
         match self {
-            Self::Mask(0x1) => Some("mono"),
+            Self::Mask(0x1 | 0x4) => Some("mono"),
             Self::Mask(0x3) => Some("stereo"),
             Self::Mask(0xb) => Some("2.1"),
             Self::Mask(0x7) => Some("3.0"),

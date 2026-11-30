@@ -83,24 +83,29 @@ impl<const N: usize> ChannelSourceProcessor<N> {
     ) -> Result<Vec<ChannelPart<N>>, String> {
         let format = PcmFormat::new(rate, N as u16).map_err(|e| e.to_string())?;
         PcmSession::validate_source_filter(format, filter.as_ref()).map_err(|e| e.to_string())?;
-        let mut output = Vec::new();
+        // A refused gain must not replace a compatible visit's filter history.
+        let mut validation =
+            crate::dsp::Dsp::new(PcmFormat::new(self.rate, N as u16).map_err(|e| e.to_string())?);
+        validation.set_gain_db(gain, 0).map_err(|e| e.to_string())?;
         if self
             .session
             .as_ref()
-            .is_some_and(|s| !s.compatible(format, self.rate, tone) || self.unclipped != unclipped)
+            .is_none_or(|s| !s.compatible(format, self.rate, tone) || self.unclipped != unclipped)
         {
-            output.extend(self.finish()?);
-        }
-        if self.session.is_none() {
-            self.session = Some(
-                (if unclipped {
-                    PcmSession::unclipped_with_quality
-                } else {
-                    PcmSession::with_quality
-                })(format, self.rate, tone, self.quality)
-                .map_err(|e| e.to_string())?,
-            );
+            let mut next = (if unclipped {
+                PcmSession::unclipped_with_quality
+            } else {
+                PcmSession::with_quality
+            })(format, self.rate, tone, self.quality)
+            .map_err(|e| e.to_string())?;
+            next.set_source_filter(filter).map_err(|e| e.to_string())?;
+            next.begin_track(token, gain).map_err(|e| e.to_string())?;
+            // Preparing a successor can fail. Retire the old converter only
+            // after its complete replacement is ready to receive source PCM.
+            let output = self.finish()?;
+            self.session = Some(next);
             self.unclipped = unclipped;
+            return Ok(output);
         }
         let session = self
             .session
@@ -112,7 +117,7 @@ impl<const N: usize> ChannelSourceProcessor<N> {
         session
             .begin_track(token, gain)
             .map_err(|e| e.to_string())?;
-        Ok(output)
+        Ok(Vec::new())
     }
     /// Convert complete stereo source frames with their active visit gain.
     pub fn push(&mut self, frames: &[[f64; N]]) -> Result<Vec<ChannelPart<N>>, String> {

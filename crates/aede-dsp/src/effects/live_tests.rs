@@ -1,5 +1,171 @@
 use super::*;
 #[test]
+fn a_long_fir_warmed_after_history_rollover_matches_direct_stereo_convolution() {
+    let coefficients = [
+        [(0, 0.5), (257, 0.125), (1024, -0.25)],
+        [(0, -0.25), (511, 0.5), (1024, 0.125)],
+    ];
+    for rate in [44100, 384000] {
+        let boundary = HISTORY + 37;
+        let fade = rate as usize / 50;
+        let input: Vec<_> = (0..boundary + fade + 769)
+            .map(|n| {
+                [
+                    0.125 * (n as f64 * 0.17).sin() + 2_f64.powi(-42),
+                    0.25 * (n as f64 * 0.23).cos() - 2_f64.powi(-45),
+                ]
+            })
+            .collect();
+        let mut taps = vec![0.; 1025 * 2];
+        for (channel, coefficients) in coefficients.iter().enumerate() {
+            for &(delay, value) in coefficients {
+                taps[2 * delay + channel] = value;
+            }
+        }
+        let target = Profile {
+            impulse: Some(std::sync::Arc::new(
+                super::super::Impulse::new(rate, 2, &taps).unwrap(),
+            )),
+            ..Default::default()
+        };
+        let render = |chunk, refuse| {
+            let mut pipeline = LivePipeline::new(rate, &Profile::default()).unwrap();
+            let mut output = Vec::new();
+            for frames in input[..boundary].chunks(4093) {
+                output.extend_from_slice(pipeline.push(frames).unwrap());
+            }
+            pipeline.transition_to(target.clone()).unwrap();
+            if refuse {
+                let mut malformed = [[0.125; 2]; 257];
+                malformed[256][1] = f64::INFINITY;
+                assert_eq!(pipeline.push(&malformed).err(), Some(Error::InvalidPcm));
+                assert_eq!(pipeline.diagnostics().input_frames, boundary as u64);
+            }
+            for frames in input[boundary..].chunks(chunk) {
+                output.extend_from_slice(pipeline.push(frames).unwrap());
+            }
+            output.extend_from_slice(pipeline.finish().unwrap());
+            assert!(pipeline.finish().unwrap().is_empty());
+            let observed = pipeline.diagnostics();
+            assert_eq!(observed.sample_rate, rate);
+            assert_eq!(observed.input_frames, input.len() as u64);
+            assert_eq!(observed.output_frames, output.len() as u64);
+            assert_eq!(output.len(), input.len() + 1024);
+            output
+        };
+        let actual = render(257, false);
+        for (n, frame) in actual.iter().enumerate() {
+            for channel in 0..2 {
+                let dry = input.get(n).map_or(0., |f| f[channel]);
+                if n < boundary {
+                    assert_eq!(frame[channel].to_bits(), dry.to_bits());
+                    continue;
+                }
+                let wet: f64 = coefficients[channel]
+                    .iter()
+                    .map(|&(delay, value)| {
+                        n.checked_sub(delay)
+                            .and_then(|i| input.get(i))
+                            .map_or(0., |f| value * f[channel])
+                    })
+                    .sum();
+                let t = ((n - boundary) as f64 / (fade - 1) as f64).min(1.);
+                let expected = dry * (1. - t) + wet * t;
+                assert!(
+                    (frame[channel] - expected).abs() <= 128. * f64::EPSILON,
+                    "{rate} Hz, frame {n}, channel {channel}: {} vs {expected}",
+                    frame[channel]
+                );
+            }
+        }
+        for (chunk, refuse) in [(1, false), (4093, true)] {
+            for (a, b) in actual
+                .iter()
+                .flatten()
+                .zip(render(chunk, refuse).iter().flatten())
+            {
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+        }
+    }
+}
+#[test]
+fn coalesced_filter_changes_keep_the_same_pcm_across_input_block_sizes() {
+    for (rate, fir, ceiling_db) in [
+        (8000, false, None),
+        (48000, false, None),
+        (48000, true, None),
+        (48000, true, Some(-1.)),
+        (384000, true, None),
+    ] {
+        let base = Profile {
+            ceiling_db,
+            ..Default::default()
+        };
+        let mut intermediate = base.clone();
+        intermediate.equalizer.enabled = true;
+        intermediate.equalizer.bands[0].gain_db = -6.;
+        let mut latest = base.clone();
+        latest.equalizer.enabled = true;
+        latest.equalizer.bands[0].gain_db = 6.;
+        if fir {
+            intermediate.impulse = Some(std::sync::Arc::new(
+                super::super::Impulse::new(rate, 1, &[0., 0.5]).unwrap(),
+            ));
+            latest.impulse = Some(std::sync::Arc::new(
+                super::super::Impulse::new(rate, 1, &[0.5, 0.25, 0.125]).unwrap(),
+            ));
+        }
+        for length in [65, 97, rate as usize / 25 + 1024] {
+            let input: Vec<_> = (0..length)
+                .map(|n| {
+                    [
+                        0.125 * (n as f64 * 0.17).sin() + 2_f64.powi(-45),
+                        0.25 * (n as f64 * 0.23).cos(),
+                    ]
+                })
+                .collect();
+            let render = |chunk, refuse| {
+                let mut pipeline = LivePipeline::new(rate, &base).unwrap();
+                let mut output = pipeline.push(&input[..64]).unwrap().to_vec();
+                pipeline.transition_to(intermediate.clone()).unwrap();
+                output.extend_from_slice(pipeline.push(&input[64..65]).unwrap());
+                pipeline.transition_to(latest.clone()).unwrap();
+                if refuse {
+                    let mut malformed = [[0.125; 2]; 17];
+                    malformed[16][1] = f64::NAN;
+                    assert_eq!(pipeline.push(&malformed).err(), Some(Error::InvalidPcm));
+                    assert_eq!(pipeline.diagnostics().input_frames, 65);
+                }
+                for frames in input[65..].chunks(chunk) {
+                    output.extend_from_slice(pipeline.push(frames).unwrap());
+                }
+                output.extend_from_slice(pipeline.finish().unwrap());
+                assert_eq!(output.len(), input.len() + if fir { 2 } else { 0 });
+                let observed = pipeline.diagnostics();
+                assert_eq!(observed.sample_rate, rate);
+                assert_eq!(observed.input_frames, input.len() as u64);
+                assert_eq!(observed.output_frames, output.len() as u64);
+                assert_eq!(pipeline.requested_profile(), &latest);
+                assert!(pipeline.finish().unwrap().is_empty());
+                output
+                    .into_iter()
+                    .map(|f| f.map(f64::to_bits))
+                    .collect::<Vec<_>>()
+            };
+            let reference = render(1, false);
+            for chunk in [17, 257, 1024, 4096] {
+                assert_eq!(
+                    render(chunk, false),
+                    reference,
+                    "block size {chunk} changed {length} frames at {rate} Hz, FIR={fir}"
+                );
+            }
+            assert_eq!(render(4096, true), reference);
+        }
+    }
+}
+#[test]
 fn unchanged_pipeline_preserves_existing_protection_and_sample_results() {
     for ceiling_db in [None, Some(-1.)] {
         let profile = Profile {

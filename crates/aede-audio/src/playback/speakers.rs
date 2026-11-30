@@ -52,6 +52,11 @@ impl SpeakerMapper {
         {
             return Err("Unsupported speaker layout.".into());
         }
+        // Canonical mono expands to the front pair. An explicit center mono
+        // keeps its speaker on wider sinks; only an explicit stereo sink expands it.
+        let mono = source == ChannelLayout::MONO
+            || (source == ChannelLayout::Mask(0x4) && output == ChannelLayout::STEREO);
+        let source_mask = if mono { 0x1 } else { source_mask };
         let downmix = (source.channels() > 2 && output == ChannelLayout::STEREO)
             .then(|| StereoDownmixer::new(source).map_err(|e| e.to_string()))
             .transpose()?;
@@ -70,7 +75,7 @@ impl SpeakerMapper {
             source: usize::from(source.channels()),
             map,
             downmix,
-            mono: source == ChannelLayout::MONO,
+            mono,
         })
     }
     /// Input uses original mask order in its first slots; output's unused slots are zero.

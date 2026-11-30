@@ -1,6 +1,81 @@
 use super::*;
 use crate::dsp::effects::{Impulse, Profile};
 #[test]
+fn trailing_empty_visits_keep_the_final_sources_filter_and_causal_tail() {
+    let render = |mask, source_rate, rate, empty| {
+        let layout = crate::dsp::ChannelLayout::Mask(mask);
+        let mut pre = crate::dsp::multichannel::Profile::identity(layout).unwrap();
+        pre.enabled = true;
+        pre.channels[0].impulse = Some(std::sync::Arc::new(
+            Impulse::new(source_rate, 1, &[0.5, 0.25, 0.125]).unwrap(),
+        ));
+        let profile = PlaybackProfile {
+            pre_downmix: Some(std::sync::Arc::new(pre)),
+            ..PlaybackProfile::neutral()
+        };
+        let mut source_filter = crate::dsp::multichannel::Profile::identity(layout).unwrap();
+        source_filter.enabled = true;
+        source_filter.channels[0].inverted = true;
+        source_filter.channels[0].equalizer.enabled = true;
+        source_filter.channels[0].equalizer.bands[0].gain_db = 3.;
+        let mut session = PlaybackSession::with_output_layout(
+            PcmFormat::with_layout(source_rate, layout).unwrap(),
+            rate,
+            layout,
+            profile,
+            1.,
+        )
+        .unwrap();
+        session
+            .begin_reference_track_filtered(0, Some(0.), None, -18., Some(source_filter))
+            .unwrap();
+        let width = usize::from(layout.channels());
+        let mut source = vec![0.; 97 * width];
+        source[96 * width] = 0.125 + 2_f64.powi(-45);
+        let mut pcm = Vec::new();
+        let mut tails = 0;
+        let mut collect = |b: PlaybackBlock<'_>| {
+            tails += b.tail_samples.len() / width;
+            pcm.extend(b.samples.iter().map(|v| v.to_bits()));
+        };
+        collect(session.push_source(&source, 1.).unwrap());
+        collect(session.end_track(1.).unwrap());
+        if empty {
+            session
+                .begin_reference_track_filtered(1, Some(0.), None, -18., None)
+                .unwrap();
+            collect(session.end_track(1.).unwrap());
+        }
+        collect(session.finish(1.).unwrap());
+        assert_eq!(session.output_format().sample_rate(), rate);
+        assert_eq!(session.output_format().layout(), layout);
+        assert_eq!(session.input_format().sample_rate(), source_rate);
+        assert_eq!(
+            pcm.len() / width,
+            (99_usize * rate as usize).div_ceil(source_rate as usize)
+        );
+        (pcm, tails)
+    };
+    for mask in [0x3, 0x3f, 0x63f] {
+        for (source_rate, rate) in [
+            (44100, 44100),
+            (48000, 48000),
+            (48000, 44100),
+            (48000, 96000),
+            (192000, 192000),
+            (384000, 384000),
+        ] {
+            let original = render(mask, source_rate, rate, false);
+            assert!(original.1 > 0);
+            assert_eq!(
+                render(mask, source_rate, rate, true),
+                original,
+                "an empty successor changed the previous source filter at {source_rate} → {rate} Hz/{mask:#x}"
+            );
+        }
+    }
+}
+#[test]
 fn disabled_independent_eq_does_not_prevent_native_speaker_playback() {
     let mut effects = Profile::default();
     effects.equalizer.bands[0] =

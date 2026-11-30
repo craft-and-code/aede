@@ -189,6 +189,24 @@ impl LivePipeline {
             return Err(Error::Finished);
         }
         super::validate(frames)?;
+        // A coalesced target must start at the same input frame regardless of
+        // caller batching. Use the existing single-frame path only until it is
+        // admitted; steady processing and the next fade can remain batched.
+        if frames.len() > 1 && self.queued.is_some() {
+            let mut output = std::mem::take(&mut self.output);
+            output.clear();
+            let mut remaining = frames;
+            while self.queued.is_some() && !remaining.is_empty() {
+                let (frame, rest) = remaining.split_at(1);
+                output.extend_from_slice(self.push(frame)?);
+                remaining = rest;
+            }
+            if !remaining.is_empty() {
+                output.extend_from_slice(self.push(remaining)?);
+            }
+            self.output = output;
+            return Ok(&self.output);
+        }
         if self.fade.is_none()
             && let Some(profile) = self.queued.take()
         {

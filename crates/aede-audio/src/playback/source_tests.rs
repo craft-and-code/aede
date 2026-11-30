@@ -1,4 +1,116 @@
 use super::*;
+
+#[test]
+fn refused_successor_keeps_the_previous_sources_pending_samples_and_completion() {
+    fn render<const N: usize>(refused: Option<(u32, f64, bool)>) -> (Vec<[u64; N]>, Vec<usize>) {
+        let mut source = ChannelSourceProcessor::<N>::new(48000);
+        let mut parts = source.begin(7, 44100, ToneControls::FLAT, 0.).unwrap();
+        parts.extend(source.push(&[[0.125 + 2_f64.powi(-45); N]; 97]).unwrap());
+        parts.extend(source.end().unwrap());
+        if let Some((rate, gain, disabled_filter)) = refused {
+            let filter = disabled_filter.then(|| {
+                crate::dsp::multichannel::Profile::identity(if N == 2 {
+                    crate::dsp::ChannelLayout::STEREO
+                } else {
+                    crate::dsp::ChannelLayout::Mask(0x63f)
+                })
+                .unwrap()
+            });
+            assert!(
+                source
+                    .begin_output_filtered(8, rate, ToneControls::FLAT, gain, true, filter)
+                    .is_err()
+            );
+        }
+        parts.extend(source.finish().unwrap());
+        let completed = parts
+            .iter()
+            .filter(|p| p.complete)
+            .map(|p| p.token)
+            .collect();
+        let words = parts
+            .into_iter()
+            .flat_map(|p| p.frames)
+            .map(|f| f.map(f64::to_bits))
+            .collect();
+        (words, completed)
+    }
+    fn check<const N: usize>() {
+        let reference = render::<N>(None);
+        assert_eq!(reference.0.len(), (97_usize * 48000).div_ceil(44100));
+        assert_eq!(reference.1, [7]);
+        for attempt in [
+            (48000, f64::NAN, false),
+            (768000, 0., false),
+            (48000, 0., true),
+        ] {
+            assert_eq!(render::<N>(Some(attempt)), reference);
+        }
+    }
+    check::<2>();
+    check::<8>();
+}
+
+#[test]
+fn refused_gain_cannot_replace_the_filter_history_of_a_compatible_source() {
+    let make_filter = |gain| {
+        let mut profile =
+            crate::dsp::multichannel::Profile::identity(crate::dsp::ChannelLayout::STEREO).unwrap();
+        profile.enabled = true;
+        for channel in &mut profile.channels {
+            channel.equalizer.enabled = true;
+            channel.equalizer.bands[0].gain_db = gain;
+        }
+        profile
+    };
+    let filter = make_filter(3.);
+    let frames: Vec<_> = (0..4096)
+        .map(|n| [0.1 * (n as f64 * 0.037).sin(); 2])
+        .collect();
+    let render = |refused| {
+        let mut source = SourceProcessor::new(48000);
+        let mut parts = source
+            .begin_output_filtered(0, 48000, ToneControls::FLAT, 0., true, Some(filter.clone()))
+            .unwrap();
+        parts.extend(source.push(&frames[..2048]).unwrap());
+        parts.extend(source.end().unwrap());
+        if refused {
+            assert!(
+                source
+                    .begin_output_filtered(
+                        1,
+                        48000,
+                        ToneControls::FLAT,
+                        f64::NAN,
+                        true,
+                        Some(make_filter(-3.))
+                    )
+                    .is_err()
+            );
+        }
+        parts.extend(
+            source
+                .begin_output_filtered(1, 48000, ToneControls::FLAT, 0., true, Some(filter.clone()))
+                .unwrap(),
+        );
+        parts.extend(source.push(&frames[2048..]).unwrap());
+        parts.extend(source.end().unwrap());
+        parts.extend(source.finish().unwrap());
+        parts
+            .into_iter()
+            .flat_map(|p| p.frames)
+            .map(|f| f.map(f64::to_bits))
+            .collect::<Vec<_>>()
+    };
+    let expected = render(false);
+    let actual = render(true);
+    assert_eq!(actual.len(), expected.len());
+    assert!(
+        actual == expected,
+        "refused gain changed the compatible source filter history"
+    );
+}
+
 #[test]
 fn compatible_tracks_keep_one_converter_and_tone_history_with_exact_attribution() {
     let source: Vec<_> = (0..20002)

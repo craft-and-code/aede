@@ -7,7 +7,13 @@ impl PcmSession {
         profile: Option<&crate::multichannel::Profile>,
     ) -> Result<(), SessionError> {
         if let Some(profile) = profile {
-            if profile.channels.len() != usize::from(input.channels())
+            // Both conventional mono masks address the same single source
+            // channel. A canonical mono correction does not change its position.
+            let mono = matches!(input.layout().mask(), Some(0x1 | 0x4))
+                && profile.layout == crate::ChannelLayout::MONO;
+            if !profile.enabled
+                || (input.layout().mask().is_some() && profile.layout != input.layout() && !mono)
+                || profile.channels.len() != usize::from(input.channels())
                 || profile
                     .channels
                     .iter()

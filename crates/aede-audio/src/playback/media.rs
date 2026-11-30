@@ -49,7 +49,11 @@ impl MediaProcessor {
             controls.tone,
             controls.gain_db,
             true,
-            profile.pre_downmix.as_deref().cloned(),
+            profile
+                .pre_downmix
+                .as_deref()
+                .filter(|p| p.enabled)
+                .cloned(),
         )?;
         let mut post = PostProcessor::new(output_rate, profile.effects.clone(), volume)?;
         post.observe_source_controls(Some(controls))?;
@@ -117,6 +121,13 @@ impl MediaProcessor {
     /// Digital processing evidence; no source loudness, original-bit or hardware claim is inferred.
     pub fn diagnostics(&self) -> crate::dsp::effects::DspDiagnostics {
         self.post.diagnostics()
+    }
+
+    /// Controls admitted by this open pipeline, excluding settings deferred until reopen.
+    pub fn active_profile(&self) -> PlaybackProfile {
+        let mut profile = self.profile.clone();
+        profile.effects = self.post.active_profile().clone();
+        profile
     }
 
     /// Actual configured output clock, independent of the decoder's input clock.

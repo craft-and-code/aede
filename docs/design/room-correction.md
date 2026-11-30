@@ -24,7 +24,7 @@ Native capture requests may carry an opaque `request_id`; the matching Cancel us
 
 Microphone measurements retain their selected speaker in the canonical editor; selecting another speaker clears that measurement instead of silently assigning it to the other output. Explicitly imported/edited text remains assignable by the user. A preview is retired when its profile or requested clock changes, so applying a draft cannot silently use a different clock from the displayed prediction.
 
-Empty trailing visits retain their own completion events but do not replace the gain/headroom evidence of the final nonempty source. The multichannel causal tail uses that nonempty source's controls, including across output-rate conversion, and remains excluded from original listening time.
+Empty trailing visits retain their own completion events but do not replace the gain/headroom evidence or the downstream source-filter history of the final nonempty source. Their requested filters must not replace the active correction while the upstream channel-filter tail is still pending. The multichannel causal tail uses that nonempty source's controls, including across output-rate conversion, and remains excluded from original listening time.
 
 
 ## Native speaker output up to 7.1

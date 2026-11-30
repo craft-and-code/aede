@@ -15,9 +15,6 @@ impl NativeMediaProcessor {
         profile: PlaybackProfile,
         volume: f64,
     ) -> Result<Self, String> {
-        if input.channels() <= 2 && !matches!(input.layout().mask(), Some(0x1 | 0x3 | 0x4)) {
-            return Err("Native media requires conventional mono/stereo speaker positions.".into());
-        }
         if input.channels() > 8
             || (input.channels() > 2
                 && (layout == ChannelLayout::STEREO || layout.channels() < input.channels()))
@@ -96,6 +93,10 @@ impl NativeMediaProcessor {
     /// Processing evidence does not establish original-word or hardware bit-perfect output.
     pub fn diagnostics(&self) -> crate::dsp::effects::DspDiagnostics {
         self.session.diagnostics()
+    }
+    /// Controls admitted by the open session rather than the pending output settings.
+    pub fn active_profile(&self) -> PlaybackProfile {
+        self.session.active_profile()
     }
 }
 #[cfg(test)]

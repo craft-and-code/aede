@@ -72,6 +72,9 @@ impl PlaybackSession {
         profile: PlaybackProfile,
         volume: f64,
     ) -> Result<Self, String> {
+        if input.channels() <= 2 && !matches!(input.layout().mask(), Some(0x1 | 0x3 | 0x4)) {
+            return Err("Playback requires conventional mono/stereo source positions.".into());
+        }
         if layout != crate::dsp::ChannelLayout::STEREO
             && (!(3..=8).contains(&layout.channels()) || layout.ffmpeg_name().is_none())
         {
@@ -232,6 +235,12 @@ impl PlaybackSession {
     pub fn input_format(&self) -> PcmFormat {
         self.input
     }
+    /// Controls admitted by this session, excluding settings deferred until reopen.
+    pub fn active_profile(&self) -> PlaybackProfile {
+        let mut profile = self.profile.clone();
+        profile.effects = self.post.active_profile().clone();
+        profile
+    }
     /// Admitted device-clock speaker format; a mono device explicitly averages the protected front pair.
     pub fn output_format(&self) -> PcmFormat {
         self.output
@@ -363,16 +372,20 @@ impl PlaybackSession {
                     .find(|v| v.token == span.token)
                     .ok_or("Unknown source channel occurrence.")?
                     .controls;
-                let filter = self
-                    .visits
-                    .iter()
-                    .find(|v| v.token == span.token)
-                    .ok_or("Unknown source channel occurrence.")?
-                    .filter
-                    .clone();
-                self.source
-                    .set_source_filter(filter)
-                    .map_err(|e| e.to_string())?;
+                // Empty visits must not replace the last nonempty source's
+                // filter history: its channel-filter tail still passes here.
+                if !span.samples.is_empty() {
+                    let filter = self
+                        .visits
+                        .iter()
+                        .find(|v| v.token == span.token)
+                        .ok_or("Unknown source channel occurrence.")?
+                        .filter
+                        .clone();
+                    self.source
+                        .set_source_filter(filter)
+                        .map_err(|e| e.to_string())?;
+                }
                 self.source
                     .begin_track(span.token, controls.gain_db)
                     .map_err(|e| e.to_string())?;

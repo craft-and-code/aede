@@ -2,6 +2,19 @@ use super::{ChannelLayout, StereoDownmixer};
 use crate::{DspError, PcmFormat};
 
 #[test]
+fn explicit_center_mono_is_recognized_without_erasing_its_speaker_mask() {
+    let center = ChannelLayout::Mask(0x4);
+    assert_eq!(center.name(), "mono (FC)");
+    assert_eq!(center.channels(), 1);
+    assert_eq!(center.ffmpeg_name(), Some("mono"));
+    assert_eq!(ChannelLayout::MONO.ffmpeg_name(), Some("mono"));
+    assert_ne!(center, ChannelLayout::MONO);
+    let format = PcmFormat::with_layout(96000, center).unwrap();
+    assert_eq!(format.layout(), center);
+    assert_eq!(format.sample_rate(), 96000);
+}
+
+#[test]
 fn a_known_mask_preserves_channel_positions_in_the_pcm_contract() {
     let layout = ChannelLayout::from_mask(0x60f).expect("5.1 side");
     let format = PcmFormat::with_layout(48_000, layout).expect("format");

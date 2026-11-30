@@ -2,6 +2,28 @@ use super::*;
 use crate::playback::{PlaybackProfile, SourceGain};
 
 #[test]
+fn disabled_source_controls_do_not_block_or_modify_live_media() {
+    for mask in [0x3, 0x3f, 0x63f] {
+        let mut profile = PlaybackProfile::neutral();
+        let mut inactive =
+            crate::dsp::multichannel::Profile::identity(crate::dsp::ChannelLayout::Mask(mask))
+                .unwrap();
+        inactive.channels[0].delay_ms = 8.5;
+        inactive.matrix[0][1] = 0.5;
+        inactive.channels[0].equalizer.enabled = true;
+        inactive.channels[0].equalizer.bands[0].gain_db = 6.;
+        assert!(!inactive.enabled);
+        profile.pre_downmix = Some(std::sync::Arc::new(inactive));
+        let mut processor = MediaProcessor::new(48000, 48000, profile, 1.).unwrap();
+        let input: Vec<_> = (0..257)
+            .map(|n| [0.125 + n as f64 * 2_f64.powi(-45), -0.25])
+            .collect();
+        let actual = processor.push(&input, 1.).unwrap();
+        assert_eq!(actual, input);
+    }
+}
+
+#[test]
 fn live_media_retains_float64_low_bits_and_matches_the_catalogue_processor() {
     let profile = PlaybackProfile::default();
     let input = vec![[0.5 + 2_f64.powi(-40), -0.25 - 2_f64.powi(-41)]; 2048];
@@ -195,12 +217,16 @@ fn pending_clock_and_limiter_edits_do_not_interrupt_current_media_filters() {
     let pcm = live.push(&vec![[0.01; 2]; 4096], 1.).unwrap();
     assert!(!pcm.is_empty() && pcm.iter().flatten().all(|v| v.is_finite()));
     assert_eq!(live.output_rate(), 48000);
+    assert_eq!(live.active_profile().bass, 3.);
+    assert_eq!(live.active_profile().render.output_rate, None);
+    assert_eq!(live.active_profile().effects.ceiling_db, None);
     assert_eq!(live.diagnostics().limiter_latency_frames, 0);
     next.effects.equalizer.enabled = true;
     next.effects.equalizer.bands[0] =
         crate::dsp::equalizer::Band::new(crate::dsp::equalizer::FilterKind::Bell, 30000., 3., 1.)
             .unwrap();
     live.update(next).unwrap(); // valid at the pending clock: defer its filters until reopen
+    assert!(!live.active_profile().effects.equalizer.active());
     assert!(live.push(&vec![[0.01; 2]; 4096], 1.).is_ok());
 }
 
