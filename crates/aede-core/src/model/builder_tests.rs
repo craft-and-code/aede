@@ -8,6 +8,168 @@ use super::*;
 use crate::model::tests::{example_catalog, first_release, track};
 
 #[test]
+fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue_fallbacks() {
+    let entries = [
+        (
+            "01.flac",
+            "Shared member edition",
+            Some("1991-04"),
+            Some("2005-01"),
+        ),
+        (
+            "02.flac",
+            "Shared member edition",
+            Some("1990-02"),
+            Some("2004-01"),
+        ),
+        ("03.flac", "Date member edition", None, Some("1992-03")),
+        ("04.flac", "Original member edition", Some("1993-07"), None),
+        ("05.flac", "Undated member edition", None, None),
+    ]
+    .into_iter()
+    .map(|(path, album, original, date)| {
+        let mut tags = track(
+            path,
+            &[
+                ("title", path),
+                ("artist", "Member artist"),
+                ("album", album),
+            ],
+            1000,
+        )
+        .tags;
+        if let Some(original) = original {
+            tags.insert("originaldate", original);
+        }
+        if let Some(date) = date {
+            tags.insert("date", date);
+        }
+        tags.properties.container = "flac".into();
+        crate::data_image::Entry {
+            path: path.into(),
+            size: 1000,
+            tags,
+            cue: None,
+        }
+    })
+    .collect();
+    let mut image = track(
+        "/music/image/disc.iso",
+        &[
+            ("artist", "Container artist"),
+            ("originaldate", "1960-05"),
+            ("date", "1961-06"),
+        ],
+        5000,
+    );
+    image.tags.properties.container = "iso".into();
+    image.tags.properties.codec = "data-image".into();
+    image.tags.properties.duration_ms = None;
+    image.tags.data_image = Some(crate::data_image::Metadata {
+        filesystem: "iso9660".into(),
+        entries,
+    });
+    let cue = |path, album, member_date: Option<&str>, physical_original: Option<&str>| {
+        let mut physical = track(path, &[("date", "1961-06")], 1000);
+        if let Some(original) = physical_original {
+            physical.tags.insert("originaldate", original);
+        }
+        physical.tags.properties.container = "ape".into();
+        physical.tags.properties.codec = "ape".into();
+        physical.tags.properties.sample_rate = Some(44_100);
+        physical.tags.properties.channels = Some(2);
+        physical.tags.properties.bit_depth = Some(16);
+        physical.tags.properties.lossless = true;
+        let mut member = track(
+            "member",
+            &[
+                ("title", "CUE song"),
+                ("artist", "CUE artist"),
+                ("album", album),
+                ("tracknumber", "1"),
+            ],
+            1000,
+        )
+        .tags;
+        member.properties = physical.tags.properties.clone();
+        if let Some(date) = member_date {
+            member.insert("date", date);
+        }
+        physical.tags.data_image = Some(crate::data_image::Metadata {
+            filesystem: crate::cue::FORMAT.into(),
+            entries: vec![crate::data_image::Entry {
+                path: "cue-track-01".into(),
+                size: physical.size,
+                tags: member,
+                cue: Some(crate::cue::Range {
+                    sheet: "disc.cue".into(),
+                    number: 1,
+                    start: 0,
+                    end: 44_100,
+                }),
+            }],
+        });
+        physical
+    };
+    let ordinary = track(
+        "/music/ordinary/song.flac",
+        &[
+            ("artist", "Ordinary artist"),
+            ("album", "Ordinary edition"),
+            ("originaldate", "1987-05"),
+            ("date", "1999-06"),
+        ],
+        1000,
+    );
+    let catalog = build(
+        vec![
+            image,
+            ordinary,
+            cue(
+                "/music/cue-member/disc.ape",
+                "CUE member edition",
+                Some("2001-02"),
+                Some("1960-05"),
+            ),
+            cue(
+                "/music/cue-original/disc.ape",
+                "CUE original fallback",
+                None,
+                Some("1960-05"),
+            ),
+            cue("/music/cue-date/disc.ape", "CUE date fallback", None, None),
+        ],
+        vec!["/music".into()],
+        7,
+        &[],
+    );
+    let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let observed = catalog
+        .releases
+        .iter()
+        .map(|release| {
+            (
+                release.title.as_str(),
+                (release.date.as_deref(), release.year),
+            )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let expected = [
+        ("Shared member edition", (Some("1990-02"), Some(1990))),
+        ("Date member edition", (Some("1992-03"), Some(1992))),
+        ("Original member edition", (Some("1993-07"), Some(1993))),
+        ("Undated member edition", (None, None)),
+        ("Ordinary edition", (Some("1987-05"), Some(1987))),
+        ("CUE member edition", (Some("2001-02"), Some(2001))),
+        ("CUE original fallback", (Some("1960-05"), Some(1960))),
+        ("CUE date fallback", (Some("1961-06"), Some(1961))),
+    ]
+    .into_iter()
+    .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(observed, expected);
+}
+
+#[test]
 fn m1_audit_uuid_casing_groups_recording_work_and_release_group_placements_without_rewriting_tags()
 {
     let id = "abcdef01-2345-4678-9abc-abcdef012345";

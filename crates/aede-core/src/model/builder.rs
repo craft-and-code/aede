@@ -998,14 +998,14 @@ fn finalize(catalog: &mut Catalog) {
             continue;
         };
         let file = &catalog.files[track.file_id as usize];
-        let cue_date = catalog
-            .image_entry(track)
-            .filter(|entry| entry.is_cue())
-            .and_then(|entry| entry.tags.first("date"));
-        let raw = cue_date
-            .or_else(|| file.first_tag("originaldate"))
-            .or_else(|| file.first_tag("date"))
-            .unwrap_or("");
+        let raw = match catalog.image_entry(track) {
+            Some(entry) if !entry.is_cue() => entry.tags.first_of(&["originaldate", "date"]),
+            cue => cue
+                .and_then(|entry| entry.tags.first("date"))
+                .or_else(|| file.first_tag("originaldate"))
+                .or_else(|| file.first_tag("date")),
+        }
+        .unwrap_or("");
         if raw.is_empty() {
             continue;
         }
