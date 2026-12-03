@@ -712,29 +712,38 @@ fn current_lyrics_source<'a>(
     normalization: &ReadyNormalization<'_>,
     catalog: Option<&'a Catalog>,
     lyric_files: Option<&std::collections::HashMap<&Path, &'a aede_core::model::AudioFile>>,
-) -> Option<aede_core::lyrics::CurrentTrack<'a>> {
-    let catalog = catalog.filter(|_| normalization.source_selection(index).is_none())?;
-    let file = *lyric_files?.get(path)?;
-    let &mtime_subseconds = catalog.file_mtime_subseconds.get(&file.path)?;
-    let (tag, sidecar) = if let Some(member) = normalization.source_member(index) {
-        // Playback entries omit bulky tags. Borrow the selected member's full
-        // catalogue tags; container lyrics/sidecars belong to another programme.
-        let entry = file.data_image.as_ref()?.entry(&member.path)?;
-        (entry.tags.first("lyrics"), None)
-    } else {
-        (
-            file.first_tag("lyrics"),
-            file.lyrics_path.as_deref().map(Path::new),
-        )
-    };
-    Some(aede_core::lyrics::CurrentTrack {
-        path,
-        size: file.size,
-        mtime: file.mtime,
-        mtime_subseconds,
-        tag,
-        sidecar,
-    })
+) -> lyrics::SourceChoice<'a> {
+    // Missing catalogue evidence must not turn a selected programme into its container.
+    let allow_local = normalization.source_selection(index).is_none()
+        && normalization.source_member(index).is_none();
+    let current = (|| {
+        let catalog = catalog.filter(|_| normalization.source_selection(index).is_none())?;
+        let file = *lyric_files?.get(path)?;
+        let &mtime_subseconds = catalog.file_mtime_subseconds.get(&file.path)?;
+        let (tag, sidecar) = if let Some(member) = normalization.source_member(index) {
+            // Playback entries omit bulky tags. Borrow the selected member's full
+            // catalogue tags; container lyrics/sidecars belong to another programme.
+            let entry = file.data_image.as_ref()?.entry(&member.path)?;
+            (entry.tags.first("lyrics"), None)
+        } else {
+            (
+                file.first_tag("lyrics"),
+                file.lyrics_path.as_deref().map(Path::new),
+            )
+        };
+        Some(aede_core::lyrics::CurrentTrack {
+            path,
+            size: file.size,
+            mtime: file.mtime,
+            mtime_subseconds,
+            tag,
+            sidecar,
+        })
+    })();
+    lyrics::SourceChoice {
+        current,
+        allow_local,
+    }
 }
 
 pub(super) fn play_selection(
@@ -1152,14 +1161,14 @@ fn play_selection_with<O: SessionOutput>(
                     timeline.begin(token, format, seek_ms, duration_ms, &labels[index])?;
                 }
                 if let Some(lyrics) = &mut playback_clock.lyrics {
-                    let current = current_lyrics_source(
+                    let source = current_lyrics_source(
                         index,
                         path,
                         normalization,
                         catalog,
                         lyric_files.as_ref(),
                     );
-                    lyrics.begin(token, path, current)?;
+                    lyrics.begin(token, path, source)?;
                 }
                 initial_seek_pending = false;
                 order.activated();

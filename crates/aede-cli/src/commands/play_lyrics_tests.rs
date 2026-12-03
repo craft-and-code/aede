@@ -4,6 +4,27 @@ use aede_dsp::PcmFormat;
 
 use super::super::timeline::{MAX_PENDING, PlaybackTimeline};
 
+impl PlaybackLyrics {
+    pub(in crate::commands::play) fn rows_at_start_for_test(
+        &mut self,
+        token: usize,
+        label: &str,
+    ) -> Vec<String> {
+        self.updates(
+            Some(Position {
+                token,
+                output_frames: 0,
+                position_ms: 0,
+                duration_ms: None,
+                label,
+                estimated: false,
+                completed: false,
+            }),
+            100,
+        )
+    }
+}
+
 struct Display {
     lyrics: PlaybackLyrics,
     clock: PlaybackTimeline,

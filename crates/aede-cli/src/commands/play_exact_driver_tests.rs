@@ -935,6 +935,7 @@ fn m3_audit_image_member_lyrics_follow_the_selected_track_without_container_fall
                 Some(&catalog),
                 Some(&files),
             )
+            .current
             .unwrap();
             let actual = aede_core::lyrics::read_current(current)
                 .unwrap()
@@ -955,6 +956,194 @@ fn m3_audit_image_member_lyrics_follow_the_selected_track_without_container_fall
                 include_lyrics.then(|| format!("Member {index} words"))
             );
         }
+    }
+    for precise in [true, false] {
+        for include_lyrics in [true, false] {
+            let mut catalog = catalog.clone();
+            if !precise {
+                catalog.file_mtime_subseconds.clear();
+            }
+            if !include_lyrics {
+                for entry in &mut catalog.files[0].data_image.as_mut().unwrap().entries {
+                    entry.tags.fields.remove("lyrics");
+                }
+            }
+            let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+            let files = catalog
+                .files
+                .iter()
+                .map(|file| (Path::new(&file.path), file))
+                .collect();
+            let mut display = lyrics::PlaybackLyrics::new();
+            for index in 0..2 {
+                let title = format!("Image lyric member {index}");
+                let selection = resolve(&title, Some(&catalog), None).unwrap();
+                assert_eq!(selection.paths.as_slice(), std::slice::from_ref(&path));
+                let normalization = ReadyNormalization::new(
+                    &selection.paths,
+                    false,
+                    Some(&catalog),
+                    &directory,
+                    NormalizationMode::Off,
+                )
+                .unwrap()
+                .with_selections(&selection.selections)
+                .unwrap()
+                .with_image_members(&selection.image_members)
+                .unwrap();
+                let current = current_lyrics_source(
+                    0,
+                    &selection.paths[0],
+                    &normalization,
+                    Some(&catalog),
+                    Some(&files),
+                );
+                display
+                    .begin(index + 1, &selection.paths[0], current)
+                    .unwrap();
+                let rows = display.rows_at_start_for_test(index + 1, &title);
+                assert!(
+                    rows.iter().all(|row| !row.contains("Container words")),
+                    "precise={precise} lyrics={include_lyrics} member={index}: {rows:?}"
+                );
+                if precise && include_lyrics {
+                    assert!(
+                        rows.iter()
+                            .any(|row| row.contains(&format!("Member {index} words"))),
+                        "{rows:?}"
+                    );
+                } else {
+                    assert!(
+                        rows.iter().any(|row| row.contains("No local lyrics")),
+                        "{rows:?}"
+                    );
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn m3_audit_sacd_lyric_display_never_uses_physical_image_words() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory =
+        std::env::temp_dir().join(format!("aede_sacd_lyrics_{}_{nonce}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("disc.iso");
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso"),
+        &path,
+    )
+    .unwrap();
+    let sidecar = directory.join("disc.lrc");
+    std::fs::write(&sidecar, "[00:00]Container SACD words must not leak").unwrap();
+    let metadata = std::fs::metadata(&path).unwrap();
+    let mut catalog = aede_core::model::build(
+        vec![aede_core::model::ScannedFile {
+            path: path.to_str().unwrap().into(),
+            size: metadata.len(),
+            mtime: aede_core::clock::mtime_seconds(&metadata),
+            tags: aede_core::tags::read(&path).unwrap(),
+            folder_cover: None,
+            sidecar: Some(sidecar.to_str().unwrap().into()),
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![],
+        0,
+        &[],
+    );
+    catalog.file_mtime_subseconds.insert(
+        path.to_str().unwrap().into(),
+        aede_core::clock::mtime_subseconds(&metadata),
+    );
+    let ordinary = directory.join("ordinary.wav");
+    std::fs::copy(fixture("track.wav"), &ordinary).unwrap();
+    std::fs::write(
+        directory.join("ordinary.lrc"),
+        "[00:00]Ordinary local words",
+    )
+    .unwrap();
+    let mut display = lyrics::PlaybackLyrics::new();
+    let ordinary_paths = [ordinary.clone()];
+    let normalization = ReadyNormalization::new(
+        &ordinary_paths,
+        false,
+        None,
+        &directory,
+        NormalizationMode::Off,
+    )
+    .unwrap();
+    let source = current_lyrics_source(0, &ordinary, &normalization, None, None);
+    display.begin(1, &ordinary, source).unwrap();
+    let rows = display.rows_at_start_for_test(1, "ordinary source");
+    assert!(
+        rows.iter().any(|row| row.contains("Ordinary local words")),
+        "{rows:?}"
+    );
+
+    for (index, precise) in [true, false].into_iter().enumerate() {
+        let mut catalog = catalog.clone();
+        if !precise {
+            catalog.file_mtime_subseconds.clear();
+        }
+        let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+        assert_eq!(
+            catalog
+                .file_mtime_subseconds
+                .contains_key(path.to_str().unwrap()),
+            precise
+        );
+        let selection = resolve("Generated track 2", Some(&catalog), None).unwrap();
+        assert_eq!(selection.paths.as_slice(), std::slice::from_ref(&path));
+        assert_eq!(selection.selections, vec![catalog.tracks[1].sacd]);
+        assert!(selection.selections[0].is_some());
+        assert!(catalog.lyrics_of_track(catalog.tracks[1].id).is_none());
+        let files = catalog
+            .files
+            .iter()
+            .map(|file| (Path::new(&file.path), file))
+            .collect();
+        let normalization = ReadyNormalization::new(
+            &selection.paths,
+            false,
+            Some(&catalog),
+            &directory,
+            NormalizationMode::Off,
+        )
+        .unwrap()
+        .with_selections(&selection.selections)
+        .unwrap()
+        .with_image_members(&selection.image_members)
+        .unwrap();
+        let current = current_lyrics_source(
+            0,
+            &selection.paths[0],
+            &normalization,
+            Some(&catalog),
+            Some(&files),
+        );
+        display
+            .begin(index + 2, &selection.paths[0], current)
+            .unwrap();
+        let rows = display.rows_at_start_for_test(index + 2, "selected SACD track");
+        assert!(
+            rows.iter().all(|row| !row.contains("Container SACD words")),
+            "precise={precise}: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| row.contains("No local lyrics")),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().all(|row| !row.contains("Ordinary local words")),
+            "{rows:?}"
+        );
     }
     std::fs::remove_dir_all(&directory).unwrap();
 }

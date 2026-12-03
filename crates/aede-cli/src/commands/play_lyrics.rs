@@ -20,6 +20,11 @@ struct Visit {
     last_cue: Option<u64>,
 }
 
+pub(super) struct SourceChoice<'a> {
+    pub(super) current: Option<lyrics::CurrentTrack<'a>>,
+    pub(super) allow_local: bool,
+}
+
 pub(super) struct PlaybackLyrics {
     visits: VecDeque<Visit>,
     columns: usize,
@@ -45,9 +50,16 @@ impl PlaybackLyrics {
         &mut self,
         token: usize,
         path: &Path,
-        current: Option<lyrics::CurrentTrack<'_>>,
+        source: SourceChoice<'_>,
     ) -> io::Result<()> {
-        let words = current.map_or_else(|| lyrics::read_local(path), lyrics::read_current);
+        let words = match (source.current, source.allow_local) {
+            (Some(current), _) => lyrics::read_current(current),
+            (None, true) => lyrics::read_local(path),
+            (None, false) => {
+                eprintln!("Lyrics unavailable: this selection has no verified track lyrics");
+                Ok(None)
+            }
+        };
         let words = match words {
             Ok(words) => words,
             Err(error) => {
