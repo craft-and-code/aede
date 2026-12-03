@@ -203,14 +203,20 @@ fn listed(args: &Args, data: &UserData, catalog: Option<Catalog>) -> Res {
             row.spelling.clone(),
             row.filed_as.clone(),
             ui::since(row.created_at),
-            match waiting(row) {
-                true => "waiting for a scan".to_string(),
-                false => "in effect".to_string(),
+            match (catalog.is_some(), waiting(row)) {
+                (false, _) => "not checked".to_string(),
+                (true, true) => "waiting for a scan".to_string(),
+                (true, false) => "in effect".to_string(),
             },
         ]);
     }
     println!("{}", table.render());
-    if rows.iter().any(|row| waiting(row)) {
+    if catalog.is_none() {
+        println!(
+            "  {}",
+            ui::yellow("catalogue unavailable; run aede scan to check these statements")
+        );
+    } else if rows.iter().any(|row| waiting(row)) {
         println!("  {}", ui::yellow(RESCAN));
     }
     println!(

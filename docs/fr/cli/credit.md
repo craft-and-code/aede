@@ -14,6 +14,8 @@ Les nouveaux crédits directs d’enregistrement conservent son MBID lorsqu’il
 
 --exclude ID retire cette assertion de navigation/recherche tout en conservant sa preuve ; les crédits lus dans les tags ne peuvent pas être exclus. --undo ID restaure une exclusion. Ces actions refusent les champs de nouveau crédit et la portée positionnelle. Pour corriger : exclure la source précise, puis ajouter la correction attribuée. Les décisions passent par rules ; les tags restent intacts.
 
+Les exclusions, leur annulation et les notes personnelles d’un crédit reconnaissent les variantes majuscules/minuscules d’un UUID de relation MusicBrainz valide. Le fournisseur, le rôle et les identités musicales aux deux extrémités doivent toujours correspondre. Les autres fournisseurs et anciens identifiants de relation qui ne sont pas des UUID gardent leur comparaison littérale ; les sélecteurs enregistrés restent inchangés.
+
 `--artist-id` accepte un UUID d’artiste ou un lien `https://musicbrainz.org/artist/UUID`. Les espaces autour de la saisie et une barre oblique finale du lien sont acceptés ; l’UUID est conservé en minuscules. Une forme invalide ou un lien d’un autre type d’entité est refusé. Ce contrôle hors ligne ne vérifie ni l’identité de la personne ni l’existence de l’identifiant. Omettre l’option si la personne n’est pas identifiée.
 
 ## Syntaxe et arguments

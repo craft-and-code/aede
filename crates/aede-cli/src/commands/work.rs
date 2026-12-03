@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use aede_core::musicbrainz::{id_key, same_id};
 use aede_core::{model::EntityKind, sources, text};
 
 use super::{Res, data_dir, load, navigation::Navigation};
@@ -15,26 +16,32 @@ pub fn show_work(args: &Args) -> Res {
         return Err("give a work title or MusicBrainz ID".into());
     }
     let held = sources::load(&sources::sources_path(&data_dir(args)))?.unwrap_or_default();
+    let artists = aede_core::credit_artists::CreditArtists::new(&catalog, &held);
     let family = held.work_parent_links(&catalog);
     let found = catalog.find_works(&query);
     let mut sourced = held.find_sourced_works(&catalog, &query);
-    sourced.retain(|work| !found.iter().any(|local| local.mbid == work.mbid));
+    sourced.retain(|work| !found.iter().any(|local| same_id(&local.mbid, &work.mbid)));
     let wanted = text::normalize(&query);
-    let mut parent_only: BTreeMap<String, String> = BTreeMap::new();
+    let mut parent_only: BTreeMap<String, (String, String)> = BTreeMap::new();
     for link in family.iter().filter(|link| link.trusted) {
         let title = text::normalize(&link.parent.title);
-        if link.parent.mbid == query
+        if same_id(&link.parent.mbid, &query)
             || (!wanted.is_empty() && (title == wanted || title.contains(&wanted)))
         {
-            let title = parent_only.entry(link.parent.mbid.clone()).or_default();
+            let (mbid, title) = parent_only
+                .entry(id_key(&link.parent.mbid).into_owned())
+                .or_insert_with(|| (link.parent.mbid.clone(), String::new()));
+            if link.parent.mbid < *mbid {
+                mbid.clone_from(&link.parent.mbid);
+            }
             if title.is_empty() && !link.parent.title.is_empty() {
                 *title = link.parent.title.clone();
             }
         }
     }
-    parent_only.retain(|mbid, _| {
-        !found.iter().any(|work| &work.mbid == mbid)
-            && !sourced.iter().any(|work| &work.mbid == mbid)
+    parent_only.retain(|_, (mbid, _)| {
+        !found.iter().any(|work| same_id(&work.mbid, mbid))
+            && !sourced.iter().any(|work| same_id(&work.mbid, mbid))
     });
     let count = found.len() + sourced.len() + parent_only.len();
     if count == 0 {
@@ -57,7 +64,7 @@ pub fn show_work(args: &Args) -> Res {
         print_family(&family, &work.mbid, &mut navigation);
         for link in work_links
             .into_iter()
-            .filter(|link| link.work.mbid == work.mbid)
+            .filter(|link| same_id(&link.work.mbid, &work.mbid))
         {
             let confidence = super::source_status(link.confidence, link.review, link.trusted);
             println!(
@@ -76,14 +83,14 @@ pub fn show_work(args: &Args) -> Res {
             .filter(|link| {
                 link.work
                     .as_ref()
-                    .is_some_and(|linked| linked.mbid == work.mbid)
+                    .is_some_and(|linked| same_id(&linked.mbid, &work.mbid))
             })
             .collect();
         for link in &credits {
             if !link.trusted {
                 continue;
             }
-            navigation.source_artist(&link.credit.artist_mbid);
+            navigation.credit_artist(&catalog, &artists, &link.credit);
         }
         super::print_sourced_credits(&catalog, credits);
         super::panel_for(args, &catalog, EntityKind::Work, work.id);
@@ -91,7 +98,7 @@ pub fn show_work(args: &Args) -> Res {
         return Ok(());
     }
 
-    if let Some((mbid, title)) = parent_only.into_iter().next() {
+    if let Some((mbid, title)) = parent_only.into_values().next() {
         println!(
             "{}",
             ui::section(if title.is_empty() { &mbid } else { &title })
@@ -119,7 +126,18 @@ pub fn show_work(args: &Args) -> Res {
         "  {}",
         ui::dim("external evidence; local tags are unchanged")
     );
-    let recording_ids: BTreeSet<_> = work.links.iter().map(|link| link.recording_id).collect();
+    let recording_ids: BTreeSet<_> = work
+        .links
+        .iter()
+        .map(|link| link.recording_id)
+        .chain(
+            catalog
+                .works
+                .iter()
+                .filter(|local| same_id(&local.mbid, &work.mbid))
+                .flat_map(|local| local.recording_ids.iter().copied()),
+        )
+        .collect();
     print_recordings(&catalog, &recording_ids);
     let mut navigation = Navigation::default();
     for &recording_id in &recording_ids {
@@ -153,12 +171,12 @@ pub fn show_work(args: &Args) -> Res {
         .filter(|link| {
             link.work
                 .as_ref()
-                .is_some_and(|linked| linked.mbid == work.mbid)
+                .is_some_and(|linked| same_id(&linked.mbid, &work.mbid))
         })
         .collect();
     for link in &credits {
         if link.trusted {
-            navigation.source_artist(&link.credit.artist_mbid);
+            navigation.credit_artist(&catalog, &artists, &link.credit);
         }
     }
     super::print_sourced_credits(&catalog, credits);
@@ -176,7 +194,7 @@ fn recordings_of_work(
         .chain(
             links
                 .iter()
-                .filter(|link| link.trusted && link.work.mbid == work.mbid)
+                .filter(|link| link.trusted && same_id(&link.work.mbid, &work.mbid))
                 .map(|link| link.recording_id),
         )
         .collect()
@@ -192,17 +210,18 @@ fn print_family(
 ) {
     let mut parents: Vec<_> = family
         .iter()
-        .filter(|link| link.child_mbid == mbid)
+        .filter(|link| same_id(&link.child_mbid, mbid))
         .collect();
     parents.sort_by(|left, right| {
-        left.parent
-            .mbid
-            .cmp(&right.parent.mbid)
+        id_key(&left.parent.mbid)
+            .cmp(&id_key(&right.parent.mbid))
             .then_with(|| left.source.cmp(&right.source))
             .then_with(|| right.trusted.cmp(&left.trusted))
+            .then_with(|| right.fetched_at.cmp(&left.fetched_at))
+            .then_with(|| left.parent.mbid.cmp(&right.parent.mbid))
     });
     parents.dedup_by(|left, right| {
-        left.parent.mbid == right.parent.mbid && left.source == right.source
+        same_id(&left.parent.mbid, &right.parent.mbid) && left.source == right.source
     });
     if !parents.is_empty() {
         println!("{}", ui::section("Part of"));
@@ -223,13 +242,7 @@ fn print_family(
                 ),
             ]);
             if link.trusted {
-                navigation.add(
-                    "Parent work",
-                    format!(
-                        "aede work {}",
-                        super::navigation::shell_arg(&link.parent.mbid)
-                    ),
-                );
+                navigation.source_work("Parent work", &link.parent.mbid);
             }
         }
         print!("{}", rows.render());
@@ -237,23 +250,26 @@ fn print_family(
 
     let mut children: Vec<_> = family
         .iter()
-        .filter(|link| link.parent.mbid == mbid)
+        .filter(|link| same_id(&link.parent.mbid, mbid))
         .collect();
     children.sort_by(|left, right| {
-        left.child_mbid
-            .cmp(&right.child_mbid)
+        id_key(&left.child_mbid)
+            .cmp(&id_key(&right.child_mbid))
             .then_with(|| left.source.cmp(&right.source))
             .then_with(|| right.trusted.cmp(&left.trusted))
+            .then_with(|| right.fetched_at.cmp(&left.fetched_at))
+            .then_with(|| left.child_mbid.cmp(&right.child_mbid))
     });
-    children
-        .dedup_by(|left, right| left.child_mbid == right.child_mbid && left.source == right.source);
+    children.dedup_by(|left, right| {
+        same_id(&left.child_mbid, &right.child_mbid) && left.source == right.source
+    });
     children.sort_by(|left, right| {
         left.parent
             .order
             .unwrap_or(u32::MAX)
             .cmp(&right.parent.order.unwrap_or(u32::MAX))
             .then_with(|| left.child_title.cmp(&right.child_title))
-            .then_with(|| left.child_mbid.cmp(&right.child_mbid))
+            .then_with(|| id_key(&left.child_mbid).cmp(&id_key(&right.child_mbid)))
     });
     if !children.is_empty() {
         println!("{}", ui::section("Parts in the library"));
@@ -273,13 +289,7 @@ fn print_family(
                 ),
             ]);
             if link.trusted {
-                navigation.add(
-                    "Part",
-                    format!(
-                        "aede work {}",
-                        super::navigation::shell_arg(&link.child_mbid)
-                    ),
-                );
+                navigation.source_work("Part", &link.child_mbid);
             }
         }
         print!("{}", rows.render());

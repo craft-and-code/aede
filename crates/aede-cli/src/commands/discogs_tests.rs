@@ -4,6 +4,199 @@ use aede_core::sources::{Confidence, Prose};
 use aede_core::tags::RawTags;
 
 #[test]
+fn source_selection_blocks_unusable_ids_during_discogs_link_completion() {
+    for retained in [false, true] {
+        for invalid in [
+            "../label?query=another",
+            "https://musicbrainz.org/label/ce105941-dc16-4291-9d18-5fed7edc5e5a",
+            "ce105941-dc16-4291-9d18-5fed7edc5e5z",
+            "",
+        ] {
+            let mut catalog = catalog();
+            catalog.labels[0].mbid = Some(invalid.into());
+            let entity = entity(&catalog);
+            let mut held = Sources::default();
+            if retained {
+                held.set(SourceRecord {
+                    key: entity.key.clone(),
+                    source: sources::MUSICBRAINZ.into(),
+                    source_id: Some(invalid.into()),
+                    fetched_at: 1,
+                    confidence: Confidence::matched(90),
+                    facts: Facts::Label(LabelFacts::default()),
+                });
+                held.set_review(sources::SourceReview {
+                    entity: entity.clone(),
+                    source: sources::MUSICBRAINZ.into(),
+                    source_id: Some(invalid.into()),
+                    decision: sources::ReviewDecision::Accepted,
+                    reviewed_at: 2,
+                });
+            }
+            let target = path("unusable_discogs_selector");
+            sources::save(&held, &target).unwrap();
+            let before = held.clone();
+            let bytes = std::fs::read(&target).unwrap();
+            let (mut mb_requests, mut discogs_requests) = (Vec::new(), Vec::new());
+            let result = refresh(
+                &catalog,
+                catalog.labels[0].id,
+                &mut held,
+                &target,
+                &mut |url| {
+                    mb_requests.push(url.to_string());
+                    Err("unexpected request".into())
+                },
+                &mut |url| {
+                    discogs_requests.push(url.to_string());
+                    Err("unexpected request".into())
+                },
+            );
+            assert!(result.is_err());
+            assert!(
+                mb_requests.is_empty(),
+                "retained={retained}, {invalid}: {mb_requests:?}"
+            );
+            assert!(discogs_requests.is_empty());
+            assert_eq!(held, before);
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            std::fs::remove_dir_all(target.parent().unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn source_selection_reuses_a_trusted_discogs_link_without_a_musicbrainz_id() {
+    for local_id in [None, Some("unusable-id")] {
+        let mut catalog = catalog();
+        catalog.labels[0].mbid = local_id.map(str::to_string);
+        let entity = entity(&catalog);
+        let mut held = Sources::default();
+        held.set(SourceRecord {
+            key: entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: None,
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Label(LabelFacts {
+                discogs: Some("https://www.discogs.com/label/33088".into()),
+                ..Default::default()
+            }),
+        });
+        let previous = held.records[0].clone();
+        let target = path("retained_discogs_link");
+        sources::save(&held, &target).unwrap();
+        let (mut mb_requests, mut discogs_requests) = (Vec::new(), Vec::new());
+        refresh(&catalog, catalog.labels[0].id, &mut held, &target,
+            &mut |url| { mb_requests.push(url.to_string()); Err("unexpected MusicBrainz lookup".into()) },
+            &mut |url| {
+                discogs_requests.push(url.to_string());
+                aede_core::json::parse(r#"{"id":33088,"name":"Roadracer Records","profile":"A retained label identity."}"#)
+                    .map_err(|error| error.to_string())
+            },
+        ).expect("a trusted Discogs link does not need another provider's selector");
+        assert!(mb_requests.is_empty());
+        assert_eq!(discogs_requests, [discogs::api_url(33088)]);
+        assert_eq!(held.get(&entity, sources::MUSICBRAINZ), Some(&previous));
+        let loaded = sources::load_all(&target).unwrap().unwrap();
+        assert_eq!(loaded, held);
+        let Facts::Label(facts) = &loaded.get(&entity, discogs::SOURCE).unwrap().facts else {
+            panic!("label facts");
+        };
+        assert_eq!(
+            facts.summary.as_ref().unwrap().text,
+            "A retained label identity."
+        );
+        std::fs::remove_dir_all(target.parent().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn source_selection_fetches_retained_discogs_links_in_the_explicit_batch() {
+    for rejected in [false, true] {
+        let mut catalog = catalog();
+        catalog.labels[0].mbid = None;
+        catalog.labels[0].name = "Control Label".into();
+        catalog.labels[0].key = "control label".into();
+        let entity = entity(&catalog);
+        let mut held = Sources::default();
+        held.set(SourceRecord {
+            key: entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: None,
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Label(LabelFacts {
+                discogs: Some(discogs::label_url(12345)),
+                ..Default::default()
+            }),
+        });
+        if rejected {
+            held.set_review(sources::SourceReview {
+                entity: entity.clone(),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: None,
+                decision: sources::ReviewDecision::Rejected,
+                reviewed_at: 2,
+            });
+        }
+        let target = path("batch_retained_discogs_link");
+        sources::save(&held, &target).unwrap();
+        let before = held.clone();
+        let bytes = std::fs::read(&target).unwrap();
+        let mut asked = super::super::fetch::Asked {
+            names: &[],
+            scope: &super::super::fetch::EVERYTHING,
+            again: false,
+            dry_run: true,
+            size: super::super::covers::DEFAULT_SIZE,
+            size_requested: false,
+            images: false,
+            fanart: Default::default(),
+            langs: vec!["en".into()],
+            key: None,
+            portrait_key: None,
+        };
+        run(&catalog, &mut Never, &[], &mut held, &target, &asked).unwrap();
+        assert_eq!(held, before);
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        asked.dry_run = false;
+        if rejected {
+            run(&catalog, &mut Never, &[], &mut held, &target, &asked).unwrap();
+            assert_eq!(held, before);
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        } else {
+            run(
+                &catalog,
+                &mut BatchTransport,
+                &[],
+                &mut held,
+                &target,
+                &asked,
+            )
+            .unwrap();
+            let record = held
+                .get(&entity, discogs::SOURCE)
+                .expect("the batch must fetch this eligible profile");
+            assert_eq!(record.source_id.as_deref(), Some("12345"));
+            let Facts::Label(facts) = &record.facts else {
+                panic!("label facts")
+            };
+            assert_eq!(
+                facts.summary.as_ref().unwrap().text,
+                "Original control biography."
+            );
+            assert_eq!(
+                held.get(&entity, sources::MUSICBRAINZ),
+                before.records.first()
+            );
+            assert_eq!(sources::load_all(&target).unwrap().unwrap(), held);
+        }
+        std::fs::remove_dir_all(target.parent().unwrap()).unwrap();
+    }
+}
+
+#[test]
 fn discogs_link_completion_keeps_the_confirmed_canonical_label_identity() {
     let original = "11111111-1111-4111-8111-111111111111";
     let canonical = "22222222-2222-4222-8222-222222222222";
@@ -389,6 +582,100 @@ fn linked_labels_are_resolved_before_the_profile_is_saved() {
     )
     .expect("unchanged profile");
     assert_eq!(repeat_calls, 1, "stored names are reused");
+}
+
+#[test]
+fn unchanged_discogs_markup_cannot_renew_expired_linked_names() {
+    for expired in [true, false] {
+        let catalog = catalog();
+        let entity = entity(&catalog);
+        let mut held = Sources::default();
+        musicbrainz(&mut held, &entity);
+        let Facts::Label(facts) = &mut held.records[0].facts else {
+            panic!("label")
+        };
+        facts.discogs = Some("https://www.discogs.com/label/33088".into());
+        let fetched_at = if expired {
+            1
+        } else {
+            clock::now_seconds().saturating_sub(60)
+        };
+        held.set(SourceRecord {
+            key: entity.key.clone(),
+            source: discogs::SOURCE.into(),
+            source_id: Some("33088".into()),
+            fetched_at,
+            confidence: Confidence::Identified,
+            facts: Facts::Label(LabelFacts {
+                summary: Some(Prose {
+                    text: "Old Label with Old Artist.".into(),
+                    url: discogs::label_url(33088),
+                    lang: "und".into(),
+                    licence: "CC0".into(),
+                }),
+                summary_markup: Some("[l42] with [a43].".into()),
+                ..Default::default()
+            }),
+        });
+        held.set_review(sources::SourceReview {
+            entity: entity.clone(),
+            source: discogs::SOURCE.into(),
+            source_id: Some("33088".into()),
+            decision: sources::ReviewDecision::Accepted,
+            reviewed_at: 2,
+        });
+        let path = path(&format!("linked_name_age_{expired}"));
+        let reviews = held.reviews.clone();
+        let mut calls = Vec::new();
+        refresh(
+            &catalog,
+            catalog.labels[0].id,
+            &mut held,
+            &path,
+            &mut |_| panic!("MusicBrainz link is already known"),
+            &mut |url| {
+                calls.push(url.to_string());
+                Ok(aede_core::json::parse(match url {
+                    "https://api.discogs.com/labels/33088" => {
+                        r#"{"id":33088,"name":"Roadracer Records","profile":"[l42] with [a43]."}"#
+                    }
+                    "https://api.discogs.com/labels/42" => r#"{"id":42,"name":"New Label"}"#,
+                    "https://api.discogs.com/artists/43" => r#"{"id":43,"name":"New Artist"}"#,
+                    _ => panic!("unexpected lookup: {url}"),
+                })
+                .unwrap())
+            },
+        )
+        .unwrap();
+        let saved = sources::load_all(&path).unwrap().unwrap();
+        let record = saved.get(&entity, discogs::SOURCE).unwrap();
+        let Facts::Label(facts) = &record.facts else {
+            panic!("label")
+        };
+        assert_eq!(
+            calls.len(),
+            if expired { 3 } else { 1 },
+            "expired={expired}"
+        );
+        assert_eq!(
+            facts.summary.as_ref().unwrap().text,
+            if expired {
+                "New Label with New Artist."
+            } else {
+                "Old Label with Old Artist."
+            }
+        );
+        if expired {
+            assert!(discogs::fresh(record.fetched_at, clock::now_seconds()));
+        } else {
+            assert_eq!(
+                record.fetched_at, fetched_at,
+                "a profile-only check must not renew unchecked names indefinitely"
+            );
+        }
+        assert_eq!(saved.reviews, reviews);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
 }
 
 #[test]
@@ -854,6 +1141,132 @@ fn a_merged_musicbrainz_label_keeps_its_review_and_can_supply_the_discogs_biogra
     assert_eq!(saved.reviews, reviews);
     assert!(saved.get(&entity, discogs::SOURCE).is_some());
     std::fs::remove_dir_all(target.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn m1_decisions_audit_discogs_completion_rechecks_the_redirected_canonical_decision() {
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let unrelated = "33333333-3333-4333-8333-333333333333";
+    for retain_profile in [false, true] {
+        for decision in [
+            Some(sources::ReviewDecision::Rejected),
+            Some(sources::ReviewDecision::Accepted),
+            None,
+        ] {
+            let catalog = catalog();
+            let entity = entity(&catalog);
+            let mut held = Sources::default();
+            musicbrainz(&mut held, &entity);
+            let original = held.get(&entity, sources::MUSICBRAINZ).unwrap().clone();
+            if let Some(decision) = decision {
+                held.set_review(sources::SourceReview {
+                    entity: entity.clone(),
+                    source: sources::MUSICBRAINZ.into(),
+                    source_id: Some(canonical.into()),
+                    decision,
+                    reviewed_at: 1,
+                });
+            }
+            let unrelated_review = sources::SourceReview {
+                entity: entity.clone(),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: Some(unrelated.into()),
+                decision: sources::ReviewDecision::Rejected,
+                reviewed_at: 3,
+            };
+            held.set_review(unrelated_review.clone());
+            let retained_profile = SourceRecord {
+                key: entity.key.clone(),
+                source: discogs::SOURCE.into(),
+                source_id: Some("33088".into()),
+                fetched_at: 4,
+                confidence: Confidence::Identified,
+                facts: Facts::Label(LabelFacts {
+                    summary: Some(Prose {
+                        text: "Retained independent profile.".into(),
+                        lang: "en".into(),
+                        url: "https://www.discogs.com/label/33088".into(),
+                        licence: "Discogs Terms of Service".into(),
+                    }),
+                    ..Default::default()
+                }),
+            };
+            let profile_review = sources::SourceReview {
+                entity: entity.clone(),
+                source: discogs::SOURCE.into(),
+                source_id: Some("33088".into()),
+                decision: sources::ReviewDecision::Accepted,
+                reviewed_at: 5,
+            };
+            if retain_profile {
+                held.set(retained_profile.clone());
+                held.set_review(profile_review.clone());
+            }
+            let target = path(&format!(
+                "redirected_canonical_decision_{decision:?}_{retain_profile}"
+            ));
+            sources::save(&held, &target).unwrap();
+            let mut musicbrainz_calls = Vec::new();
+            let mut discogs_calls = Vec::new();
+            let lookup = format!(
+                r#"{{"id":"{canonical}","name":"Roadracer Records","relations":[{{"type":"discogs","url":{{"resource":"https://www.discogs.com/label/33088"}}}}]}}"#
+            );
+            let profile =
+                r#"{"id":33088,"name":"Roadracer Records","profile":"A refreshed profile."}"#;
+            let result = refresh(
+                &catalog,
+                catalog.labels[0].id,
+                &mut held,
+                &target,
+                &mut |url| {
+                    musicbrainz_calls.push(url.to_string());
+                    aede_core::json::parse(&lookup).map_err(|error| error.to_string())
+                },
+                &mut |url| {
+                    discogs_calls.push(url.to_string());
+                    aede_core::json::parse(profile).map_err(|error| error.to_string())
+                },
+            );
+            let rejected = decision == Some(sources::ReviewDecision::Rejected);
+            assert_eq!(musicbrainz_calls.len(), 1);
+            assert!(musicbrainz_calls[0].contains(original.source_id.as_deref().unwrap()));
+            assert_eq!(
+                discogs_calls.len(),
+                usize::from(!rejected),
+                "the redirected identity's rejection must apply before its link is consumed"
+            );
+            assert_eq!(result.is_err(), rejected);
+            let loaded = sources::load_all(&target).unwrap().unwrap();
+            assert_eq!(loaded, held);
+            let identity = loaded.get(&entity, sources::MUSICBRAINZ).unwrap();
+            assert_eq!(identity.source_id.as_deref(), Some(canonical));
+            assert_eq!(identity.confidence, original.confidence);
+            assert_eq!(
+                identity.musicbrainz_lookup_alias(),
+                original.source_id.as_deref()
+            );
+            assert_eq!(
+                loaded.review_for(identity).unwrap().decision,
+                decision.unwrap_or(sources::ReviewDecision::Accepted)
+            );
+            assert_eq!(loaded.is_trusted(&catalog, identity), !rejected);
+            assert!(loaded.reviews.contains(&unrelated_review));
+            assert_eq!(loaded.reviews.contains(&profile_review), retain_profile);
+            if rejected {
+                assert_eq!(
+                    loaded.get(&entity, discogs::SOURCE),
+                    retain_profile.then_some(&retained_profile)
+                );
+            } else {
+                let Facts::Label(facts) = &loaded.get(&entity, discogs::SOURCE).unwrap().facts
+                else {
+                    panic!("label profile");
+                };
+                assert_eq!(facts.summary.as_ref().unwrap().text, "A refreshed profile.");
+            }
+            std::fs::remove_dir_all(target.parent().unwrap()).unwrap();
+        }
+    }
 }
 
 #[test]

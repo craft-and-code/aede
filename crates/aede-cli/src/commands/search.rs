@@ -17,6 +17,7 @@
 use aede_core::contributors::{self, SourcedContributor};
 use aede_core::json::Json;
 use aede_core::model::{Catalog, EntityKind, Id};
+use aede_core::musicbrainz::{id_key, same_id};
 use aede_core::{sources, text};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,7 +43,7 @@ fn sourced_parent_works(
         .into_iter()
         .filter(|link| link.trusted)
     {
-        if link.parent.mbid != query
+        if !same_id(&link.parent.mbid, query)
             && (wanted.is_empty() || !text::normalize(&link.parent.title).contains(&wanted))
         {
             continue;
@@ -50,12 +51,12 @@ fn sourced_parent_works(
         if catalog
             .works
             .iter()
-            .any(|work| work.mbid == link.parent.mbid)
+            .any(|work| same_id(&work.mbid, &link.parent.mbid))
         {
             continue;
         }
         let hit = grouped
-            .entry(link.parent.mbid.clone())
+            .entry(id_key(&link.parent.mbid).into_owned())
             .or_insert_with(|| ParentWorkHit {
                 mbid: link.parent.mbid.clone(),
                 title: link.parent.title.clone(),
@@ -64,15 +65,20 @@ fn sourced_parent_works(
         if hit.title.is_empty() && !link.parent.title.is_empty() {
             hit.title = link.parent.title;
         }
-        hit.part_ids.insert(link.child_mbid);
+        hit.part_ids.insert(id_key(&link.child_mbid).into_owned());
     }
     let mut hits: Vec<_> = grouped.into_values().collect();
     hits.sort_by(|left, right| {
-        (left.mbid != query, text::normalize(&left.title), &left.mbid).cmp(&(
-            right.mbid != query,
-            text::normalize(&right.title),
-            &right.mbid,
-        ))
+        (
+            !same_id(&left.mbid, query),
+            text::normalize(&left.title),
+            id_key(&left.mbid),
+        )
+            .cmp(&(
+                !same_id(&right.mbid, query),
+                text::normalize(&right.title),
+                id_key(&right.mbid),
+            ))
     });
     hits
 }
@@ -94,19 +100,19 @@ pub fn search(args: &Args) -> Res {
         contributors::sourced(&catalog, &sources)
             .into_iter()
             .filter(|person| {
-                person.mbid == query || contributors::matches_name(person, &query, false)
+                same_id(&person.mbid, &query) || contributors::matches_name(person, &query, false)
             })
             .collect();
     sourced_contributors.sort_by(|left, right| {
         (
-            left.mbid != query,
+            !same_id(&left.mbid, &query),
             aede_core::text::normalize(&left.name),
-            &left.mbid,
+            id_key(&left.mbid),
         )
             .cmp(&(
-                right.mbid != query,
+                !same_id(&right.mbid, &query),
                 aede_core::text::normalize(&right.name),
-                &right.mbid,
+                id_key(&right.mbid),
             ))
     });
 
@@ -513,3 +519,7 @@ fn print_comment_hits(catalog: &Catalog, tracks: &[Id], window: Window) {
     print!("{}", t.render());
     announce_window(window, tracks.len(), "comment");
 }
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;

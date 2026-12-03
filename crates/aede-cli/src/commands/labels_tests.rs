@@ -8,6 +8,39 @@ use aede_core::model::builder::{ScannedFile, build};
 use aede_core::sources::{Confidence, ReleaseFacts, Sources};
 use aede_core::tags::RawTags;
 
+#[test]
+fn malformed_label_identifiers_do_not_supply_exact_lookups() {
+    let invalid = "../label?query=other";
+    let mut catalog = catalog_with_label("Columbia");
+    for local in [false, true] {
+        catalog.labels[0].mbid = local.then(|| invalid.into());
+        let mut held = Sources::default();
+        let entity = aede_core::user::EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+        held.set(SourceRecord {
+            key: entity.key,
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some("11111111-1111-4111-8111-111111111111".into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Release(ReleaseFacts {
+                label: Some("Columbia".into()),
+                label_mbid: Some(invalid.into()),
+                ..Default::default()
+            }),
+        });
+        let selected = targets(
+            &catalog,
+            &held,
+            &[],
+            &super::super::fetch::EVERYTHING,
+            false,
+        );
+        assert_eq!(selected.len(), 1);
+        assert!(selected[0].known_mbid.is_none(), "local={local}");
+        assert!(selected[0].url().contains("/label/?query="));
+    }
+}
+
 struct Canned {
     answers: Vec<aede_core::json::Json>,
     asked: Vec<String>,
@@ -329,19 +362,69 @@ fn a_label_with_no_release_lookup_yet_is_a_target_with_no_known_identifier() {
 }
 
 #[test]
+fn conflicting_passive_label_ids_require_a_search_instead_of_an_arbitrary_exact_lookup() {
+    let catalog = catalog_with_label("Columbia");
+    let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let response = aede_core::json::parse(&format!(
+        r#"{{"labels":[{{"id":"{first}","name":"Columbia","score":100}}]}}"#
+    ))
+    .unwrap();
+    for (left, right) in [(first, second), (second, first)] {
+        let mut held = Sources::default();
+        held.set(release_record("first release", "Columbia", Some(left)));
+        held.set(release_record("second release", "Columbia", Some(right)));
+        let target = targets_over(&catalog, &held, false).remove(0);
+        assert!(target.known_mbid.is_none(), "{left} versus {right}");
+        assert!(target.url().contains("/label/?query="));
+        let (candidate, confidence) = target.read(&response).unwrap();
+        assert_eq!(candidate.mbid, first);
+        assert_eq!(confidence, Confidence::Matched(95));
+    }
+    let mut held = Sources::default();
+    held.set(release_record("first release", "Columbia", Some(first)));
+    let mut other = release_record("second release", "Columbia", Some(second));
+    other.confidence = Confidence::matched(90);
+    held.set(other.clone());
+    assert_eq!(
+        known_mbid(&catalog, &held, "columbia").as_deref(),
+        Some(first)
+    );
+    for (decision, expected) in [
+        (sources::ReviewDecision::Accepted, None),
+        (sources::ReviewDecision::Rejected, Some(first)),
+    ] {
+        held.set_review(sources::SourceReview {
+            entity: other.entity(),
+            source: other.source.clone(),
+            source_id: other.source_id.clone(),
+            decision,
+            reviewed_at: 2,
+        });
+        assert_eq!(known_mbid(&catalog, &held, "columbia").as_deref(), expected);
+    }
+    let upper = first.to_uppercase();
+    held.set(release_record("third release", "Columbia", Some(&upper)));
+    assert_eq!(
+        known_mbid(&catalog, &held, "columbia").as_deref(),
+        Some(first)
+    );
+}
+
+#[test]
 fn known_mbid_finds_the_identifier_a_release_lookup_already_named() {
     let catalog = catalog_with_label("Columbia");
     let mut held = Sources::default();
     held.set(release_record(
         "miles davis|kind of blue|music/Miles Davis/Kind of Blue",
         "Columbia",
-        Some("columbia-mbid"),
+        Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
     ));
     let list = targets_over(&catalog, &held, false);
     assert_eq!(list.len(), 1);
     assert_eq!(
         list[0].known_mbid.as_deref(),
-        Some("columbia-mbid"),
+        Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
         "a release this catalog looked up already named this label's identifier"
     );
 }
@@ -353,7 +436,7 @@ fn known_mbid_ignores_a_release_naming_a_different_label() {
     held.set(release_record(
         "some|other|release",
         "EMI",
-        Some("emi-mbid"),
+        Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
     ));
     let list = targets_over(&catalog, &held, false);
     assert_eq!(list.len(), 1);
@@ -380,7 +463,11 @@ fn a_release_label_identifier_requires_trust_before_it_can_identify_a_label() {
     let catalog = catalog_with_label("Columbia");
     let release = EntityRef::of(&catalog, EntityKind::Release, catalog.releases[0].id)
         .expect("local release");
-    let mut record = release_record(&release.key, "Columbia", Some("columbia-mbid"));
+    let mut record = release_record(
+        &release.key,
+        "Columbia",
+        Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+    );
     record.confidence = Confidence::matched(95);
     let mut held = Sources::default();
     held.set(record.clone());
@@ -393,7 +480,7 @@ fn a_release_label_identifier_requires_trust_before_it_can_identify_a_label() {
         targets_over(&catalog, &held, false)[0]
             .known_mbid
             .as_deref(),
-        Some("columbia-mbid")
+        Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
     );
     held.decide(&catalog, &selector, sources::ReviewDecision::Rejected, 3)
         .expect("reject exact claim");
@@ -408,7 +495,7 @@ fn a_release_label_identifier_requires_trust_before_it_can_identify_a_label() {
         targets_over(&catalog, &held, false)[0]
             .known_mbid
             .as_deref(),
-        Some("columbia-mbid")
+        Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
     );
 }
 
@@ -421,7 +508,7 @@ fn a_label_already_answered_is_not_a_target_again() {
     held.set(SourceRecord {
         key: entity.key,
         source: sources::MUSICBRAINZ.to_string(),
-        source_id: Some("columbia-mbid".to_string()),
+        source_id: Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_string()),
         fetched_at: 1,
         confidence: Confidence::matched(90),
         facts: Facts::Label(LabelFacts::default()),

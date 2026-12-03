@@ -8,6 +8,56 @@
 use super::*;
 
 #[test]
+fn every_public_option_is_documented_in_both_cli_manuals() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for language in ["docs/cli", "docs/fr/cli"] {
+        let mut documented = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(root.join(language)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|extension| extension == "md") {
+                let text = std::fs::read_to_string(path).unwrap();
+                documented.extend(
+                    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                        .filter_map(|word| word.strip_prefix("--"))
+                        .map(str::to_owned),
+                );
+            }
+        }
+        let missing: Vec<_> = OPTIONS
+            .iter()
+            .filter(|option| !documented.contains(**option))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{language} omits public options: {missing:?}"
+        );
+
+        let reference = std::fs::read_to_string(root.join(language).join("options.md")).unwrap();
+        for option in OPTIONS {
+            let row = reference.lines().find(|line| {
+                line.strip_prefix("| `--")
+                    .and_then(|cell| cell.strip_prefix(option))
+                    .is_some_and(|rest| rest.starts_with(['`', ' ', '/']))
+            });
+            let row = row.unwrap_or_else(|| panic!("{language}/options.md omits --{option}"));
+            if let Some((_, commands, _)) = OPTION_SCOPE.iter().find(|(name, _, _)| name == option)
+            {
+                let documented: std::collections::BTreeSet<_> = row
+                    .split('[')
+                    .skip(1)
+                    .filter_map(|part| part.split_once("](").map(|(name, _)| name))
+                    .collect();
+                assert_eq!(
+                    documented,
+                    commands.iter().copied().collect(),
+                    "{language}/options.md gives the wrong command scope for --{option}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn key_listing_does_not_lock_but_key_changes_hold_the_writer_lock() {
     for (arguments, needs_lock) in [
         (vec!["accounts"], false),

@@ -2,11 +2,13 @@
 
 missing compares trusted MusicBrainz discographies already fetched with the local shelf. First run fetch --discography. Without that evidence, the command explains that no comparison is available rather than pretending the collection is complete.
 
-An exact release-group ID already present anywhere in the catalog establishes that an album is held, including an edition filed under another primary artist. Title matching is only a fallback for that artist's local albums without a release-group ID; equal titles cannot override two different explicit IDs. The artist still needs a shelf of their own before their discography is compared.
+An exact release-group ID already present anywhere in the catalog establishes that an album is held, including an edition filed under another primary artist. A trusted MusicBrainz group identification attached to a local album can supply its group when the tags do not. Title matching is only a fallback for that artist's local albums without an unambiguous group identity; equal titles cannot override two different established IDs. The artist still needs a shelf of their own before their discography is compared.
+
+UUID letter case does not change a MusicBrainz identity. The comparison recognizes uppercase/lowercase variants in local group IDs, verified redirects and set-aside decisions without rewriting the retained identifiers or tags. Different UUIDs still describe different groups; legacy non-UUID selectors keep their literal comparison.
 
 Normally it lists absent studio albums and leaves singles, live records, compilations/demos and your set-aside releases out. --all lifts those editorial/personal exclusions and pagination, with a reason column. This is a metadata comparison, not an ownership/purchase or lending system; edition identification and incomplete external discographies can affect the result.
 
---forget TITLE sets one missing release aside without erasing what MusicBrainz said. --list shows those personal decisions. --forget --remove TITLE puts it back. Multiple equally matching releases are refused so no wrong album is hidden. This comparison uses MusicBrainz discographies; --source is refused rather than silently ignored.
+--forget TITLE sets one missing release aside without erasing what MusicBrainz said. --list shows those personal decisions. --forget --remove TITLE puts it back. A group shared by several artists is one set-aside choice, and its listing can be found through each artist named in the retained discographies. Different equally matching groups are refused so no wrong album is hidden. This comparison uses MusicBrainz discographies; --source is refused rather than silently ignored.
 
 `--remove` requires `--forget`; `--list` and `--forget` cannot be combined. `--limit`, `--offset` and `--all` apply to the normal missing-album report and are refused when listing or changing set-aside decisions.
 

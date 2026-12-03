@@ -14,6 +14,9 @@ const DEFAULT_LIMIT: usize = 50;
 
 /// Lists local and source-backed graph relationships.
 pub fn relations(args: &Args) -> Res {
+    if args.has("output") && !args.has("json") {
+        return Err("--output requires --json on relations".into());
+    }
     let window = args.window(DEFAULT_LIMIT)?;
     let catalog = load(args)?;
     let sources = sources_held(args)?;

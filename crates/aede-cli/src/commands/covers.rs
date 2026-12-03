@@ -73,7 +73,7 @@ use super::fetch::{Ask, Refusal, ask_bytes, ask_with_backoff, defer, queue};
 pub const DEFAULT_SIZE: Size = Size::Thumbnail(1200);
 
 /// A completed Cover Art Archive extras pass, including a valid empty answer.
-const ARTWORK_SOURCE: &str = "coverartarchive-artwork";
+const ARTWORK_SOURCE: &str = coverart::ARTWORK_SOURCE;
 
 /// An album to ask about, and where its image would go.
 struct Target {
@@ -93,6 +93,8 @@ struct Target {
     /// Whether the front image is wanted: `false` for an album that has a cover
     /// already and is only in the list because `--images` wants the rest.
     cover: bool,
+    /// Extra images are independently requested and reviewed.
+    extras: bool,
 }
 
 /// The pass.
@@ -111,7 +113,8 @@ pub fn run(
         wanted,
         asked.scope,
         images,
-        asked.again || asked.size_requested,
+        asked.again,
+        asked.size_requested,
     );
     let targets = &survey.targets;
     println!("{}", ui::section("Cover art"));
@@ -214,8 +217,10 @@ pub fn run(
                 match why {
                     Refusal::Missing => {
                         none += 1;
-                        store(held, target, None);
-                        if images {
+                        if target.cover {
+                            store(held, target, None);
+                        }
+                        if target.extras {
                             store_artwork(held, target);
                         }
                         sources::save(held, path)?;
@@ -240,10 +245,16 @@ pub fn run(
         // The other images first, while the index is in hand: an album whose
         // front download fails still has a booklet worth keeping, and asking
         // the archive twice for the same document to avoid that would be rude.
-        if images {
-            match download_others(transport, backoff, &index, size, &target.folder) {
-                Ok(count) => {
-                    extras += count;
+        if target.extras {
+            match download_others(
+                transport,
+                backoff,
+                &index,
+                size,
+                &target.folder,
+                &mut extras,
+            ) {
+                Ok(()) => {
                     store_artwork(held, target);
                     sources::save(held, path)?;
                 }
@@ -338,18 +349,20 @@ fn download(
         .map_err(Refusal::Failed)
 }
 
-/// Downloads every image of an index that is not the front, and says how many.
+/// Downloads every image of an index that is not the front.
 ///
 /// Into `artwork/`, under names that say what each one is. A picture already on
 /// disk is not downloaded twice and is not counted. Only a completed family
 /// skips a later run; an interrupted family returns here for its missing files.
+/// Count each publication immediately so a later failure cannot hide it.
 fn download_others(
     transport: &mut dyn Ask,
     backoff: &[std::time::Duration],
     index: &aede_core::json::Json,
     size: Size,
     folder: &str,
-) -> Result<usize, Refusal> {
+    written: &mut usize,
+) -> Result<(), Refusal> {
     let all = coverart::images(index, size);
     let rest: Vec<(coverart::Kind, coverart::Front)> = all
         .into_iter()
@@ -359,18 +372,17 @@ fn download_others(
     let places = coverart::positions(&kinds);
     let into = coverart::extras_in(std::path::Path::new(folder));
 
-    let mut written = 0;
     for ((kind, image), where_) in rest.iter().zip(places) {
         if coverart::exists_image(&into, *kind, where_) {
             continue;
         }
         let bytes = ask_bytes(transport, &image.url, backoff)?;
         match coverart::write_image(&into, *kind, where_, &bytes).map_err(Refusal::Failed)? {
-            coverart::Written::New(_) => written += 1,
+            coverart::Written::New(_) => *written += 1,
             coverart::Written::Already(_) => {}
         }
     }
-    Ok(written)
+    Ok(())
 }
 
 /// Files what the archive answered, including when the answer was nothing.
@@ -422,6 +434,8 @@ struct Survey {
     unidentified: usize,
     /// Skipped: the archive was already asked, and answered.
     asked: usize,
+    /// Skipped: the applicable source answer was explicitly rejected.
+    rejected: usize,
 }
 
 /// Looks at every album and sorts it into one of the five.
@@ -439,6 +453,7 @@ fn survey(
     scope: &super::fetch::Scope,
     images: bool,
     again: bool,
+    size_requested: bool,
 ) -> Survey {
     let mut out = Survey {
         targets: Vec::new(),
@@ -446,6 +461,7 @@ fn survey(
         beside: 0,
         unidentified: 0,
         asked: 0,
+        rejected: 0,
     };
     for release in &catalog.releases {
         // Out of the folders asked about: not counted into any of the five
@@ -470,7 +486,7 @@ fn survey(
         // album can have no `cover.jpg` at all and still not want one.
         let embedded = has_embedded_art(catalog, release);
         // Only established absence releases a sidecar remembered by the scan.
-        let cover = !embedded
+        let cover_missing = !embedded
             && release.cover_path.as_deref().is_none_or(|path| {
                 matches!(
                     std::fs::symlink_metadata(path),
@@ -484,16 +500,27 @@ fn survey(
         // Prefer the local edition over a group or trusted source fallback.
         // Resolve this before reusing a receipt: the entity's folder key does
         // not change when its MusicBrainz identity is corrected.
-        let lookup = match release.mbid.as_deref() {
+        let lookup = match release
+            .mbid
+            .as_deref()
+            .filter(|id| musicbrainz::valid_id(id))
+        {
             Some(edition) => Some(coverart::release_index_url(edition)),
             None => release
                 .release_group_mbid
                 .as_deref()
+                .filter(|id| musicbrainz::valid_id(id))
                 .map(MusicBrainzReleaseIdentity::ReleaseGroup)
                 .or_else(|| {
                     held.get(&entity, sources::MUSICBRAINZ)
                         .filter(|record| held.is_trusted(catalog, record))
                         .and_then(SourceRecord::musicbrainz_release_identity)
+                        .filter(|identity| match identity {
+                            MusicBrainzReleaseIdentity::Edition(id)
+                            | MusicBrainzReleaseIdentity::ReleaseGroup(id) => {
+                                musicbrainz::valid_id(id)
+                            }
+                        })
                 })
                 .map(|identity| match identity {
                     MusicBrainzReleaseIdentity::Edition(edition) => {
@@ -508,14 +535,28 @@ fn survey(
             // stored front remains recoverable as before.
             lookup
                 .as_deref()
-                .is_none_or(|url| record.source_id.as_deref() == Some(url))
+                .is_none_or(|url| record.matches_source_id(url))
         };
-        let extras =
-            images && (again || !held.get(&entity, ARTWORK_SOURCE).is_some_and(same_lookup));
+        let allowed = |source| {
+            again
+                || lookup.as_deref().is_none_or(|url| {
+                    !super::fetch::has_rejected_source(held, &entity, source, url)
+                })
+        };
+        let cover = cover_missing && allowed(coverart::SOURCE);
+        let reindex = again || size_requested;
+        let extras_allowed = images && allowed(ARTWORK_SOURCE);
+        let extras = extras_allowed
+            && (reindex || !held.get(&entity, ARTWORK_SOURCE).is_some_and(same_lookup));
         if !cover && !extras {
-            match embedded {
-                true => out.embedded += 1,
-                false => out.beside += 1,
+            if (cover_missing && !allowed(coverart::SOURCE)) || (images && !allowed(ARTWORK_SOURCE))
+            {
+                out.rejected += 1;
+            } else {
+                match embedded {
+                    true => out.embedded += 1,
+                    false => out.beside += 1,
+                }
             }
             continue;
         }
@@ -532,7 +573,7 @@ fn survey(
         // have to discover `sources --forget` to get back a file they deleted.
         // With `--images` that shortcut is no use: the stored address is the
         // front and says nothing about the rest, so the index is asked for.
-        if !again
+        if !reindex
             && let Some(record) = held
                 .get(&entity, coverart::SOURCE)
                 .filter(|record| held.is_trusted(catalog, record) && same_lookup(record))
@@ -550,6 +591,7 @@ fn survey(
                         url,
                         known: true,
                         cover: true,
+                        extras: false,
                     });
                     continue;
                 }
@@ -571,6 +613,7 @@ fn survey(
             url,
             known: false,
             cover,
+            extras: extras_allowed,
         });
     }
     out
@@ -578,7 +621,16 @@ fn survey(
 
 /// The albums this pass would ask about.
 fn targets(catalog: &Catalog, held: &sources::Sources) -> Vec<Target> {
-    survey(catalog, held, &[], &super::fetch::EVERYTHING, false, false).targets
+    survey(
+        catalog,
+        held,
+        &[],
+        &super::fetch::EVERYTHING,
+        false,
+        false,
+        false,
+    )
+    .targets
 }
 
 /// What was left alone and why, one line per reason that applies.
@@ -618,6 +670,11 @@ fn reasons(survey: &Survey) -> Vec<String> {
             survey.asked,
             "was asked about already and the archive had no front image for it",
             "were asked about already and the archive had no front image for them",
+        ),
+        (
+            survey.rejected,
+            "has a rejected artwork answer: --full asks again",
+            "have rejected artwork answers: --full asks again",
         ),
     ] {
         if count > 0 {

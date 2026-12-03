@@ -10,6 +10,269 @@ use sources::{ReviewDecision, SourceReview, Sources};
 use support::Library;
 
 #[test]
+fn country_diagnostics_distinguish_untrusted_identity_from_a_missing_area() {
+    use sources::{Confidence, Facts};
+
+    for (name, confidence, decision, area, placed) in [
+        (
+            "pending",
+            Confidence::Matched(80),
+            None,
+            Some("France"),
+            false,
+        ),
+        (
+            "rejected",
+            Confidence::Identified,
+            Some(ReviewDecision::Rejected),
+            Some("France"),
+            false,
+        ),
+        (
+            "accepted",
+            Confidence::Matched(80),
+            Some(ReviewDecision::Accepted),
+            Some("France"),
+            true,
+        ),
+        ("no-area", Confidence::Identified, None, None, false),
+    ] {
+        let library = Library::new(name, false);
+        let path = sources::sources_path(&library.data);
+        let mut held = sources::load_all(&path).unwrap().unwrap();
+        let record = &mut held.records[0];
+        record.confidence = confidence;
+        if let Facts::Artist(facts) = &mut record.facts {
+            facts.area = area.map(str::to_string);
+        }
+        if let Some(decision) = decision {
+            let review = SourceReview {
+                entity: record.entity(),
+                source: record.source.clone(),
+                source_id: record.source_id.clone(),
+                decision,
+                reviewed_at: 2,
+            };
+            held.set_review(review);
+        }
+        sources::save(&held, &path).unwrap();
+        let before_data = filesystem::snapshot(&library.data);
+        let before_music = filesystem::snapshot(&library.music);
+        let listing = library.run(&["countries", "--all"]);
+        assert!(listing.status.success(), "{listing:?}");
+        let out = String::from_utf8_lossy(&listing.stdout);
+        let selection = library.run(&["artists", "--country", "France"]);
+        assert_eq!(selection.status.success(), placed, "{selection:?}");
+        let error = String::from_utf8_lossy(&selection.stderr);
+        let exported = library.run(&["countries", "--json", "--all"]);
+        assert!(exported.status.success(), "{exported:?}");
+        let rows = json::parse(&String::from_utf8_lossy(&exported.stdout)).unwrap();
+        assert_eq!(rows.as_arr().unwrap().len(), usize::from(placed));
+        if !placed && area.is_some() {
+            for diagnostic in [out.as_ref(), error.as_ref()] {
+                assert!(
+                    diagnostic.contains("untrusted") && diagnostic.contains("aede review --all"),
+                    "{name}: {diagnostic}"
+                );
+                assert!(
+                    !diagnostic.contains("gave an area for none"),
+                    "{diagnostic}"
+                );
+                assert!(!diagnostic.contains("no area on record"), "{diagnostic}");
+            }
+        } else if area.is_none() {
+            assert!(out.contains("gave an area for none"), "{out}");
+            assert!(error.contains("gave an area for none"), "{error}");
+            assert!(!out.contains("untrusted"), "{out}");
+        } else {
+            assert!(out.contains("France"), "{out}");
+            assert!(!out.contains("untrusted"), "{out}");
+        }
+        assert_eq!(filesystem::snapshot(&library.data), before_data);
+        assert_eq!(filesystem::snapshot(&library.music), before_music);
+    }
+}
+
+#[test]
+fn country_diagnostics_keep_unasked_untrusted_and_blank_artists_separate() {
+    use aede_core::model::{self, EntityKind, ScannedFile};
+    use aede_core::tags::RawTags;
+    use sources::{ArtistFacts, Confidence, Facts, SourceRecord};
+
+    let library = Library::new("mixed-countries", false);
+    let names = ["Placed", "Pending", "Without Area", "Unasked"];
+    let catalog = model::build(
+        names
+            .iter()
+            .map(|name| {
+                let mut tags = RawTags::default();
+                tags.insert("artist", *name);
+                tags.insert("albumartist", *name);
+                tags.insert("album", "Album");
+                tags.insert("title", "Track");
+                ScannedFile {
+                    path: library
+                        .music
+                        .join(format!("{name}.flac"))
+                        .to_string_lossy()
+                        .into(),
+                    size: 1,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec![library.music.to_string_lossy().into()],
+        1,
+        &[],
+    );
+    store::save(&catalog, &store::catalog_path(&library.data)).unwrap();
+    let mut held = Sources::default();
+    for artist in &catalog.artists {
+        if artist.name == "Unasked" {
+            continue;
+        }
+        held.set(SourceRecord {
+            key: user::EntityRef::of(&catalog, EntityKind::Artist, artist.id)
+                .unwrap()
+                .key,
+            source: sources::MUSICBRAINZ.into(),
+            source_id: None,
+            fetched_at: 1,
+            confidence: if artist.name == "Pending" {
+                Confidence::Matched(80)
+            } else {
+                Confidence::Identified
+            },
+            facts: Facts::Artist(ArtistFacts {
+                area: match artist.name.as_str() {
+                    "Placed" => Some("Spain".into()),
+                    "Pending" => Some("France".into()),
+                    _ => None,
+                },
+                ..Default::default()
+            }),
+        });
+    }
+    sources::save(&held, &sources::sources_path(&library.data)).unwrap();
+    let before_data = filesystem::snapshot(&library.data);
+    let before_music = filesystem::snapshot(&library.music);
+    let output = library.run(&["countries", "--all"]);
+    assert!(output.status.success(), "{output:?}");
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(out.contains("1 artist not asked about yet"), "{out}");
+    assert!(
+        out.contains("1 artist asked about, with no area on record"),
+        "{out}"
+    );
+    assert!(
+        out.contains("1 artist with an untrusted MusicBrainz identity"),
+        "{out}"
+    );
+    assert!(out.contains("aede review --all"), "{out}");
+    let selection = library.run(&["artists", "--country", "France"]);
+    assert!(!selection.status.success());
+    let error = String::from_utf8_lossy(&selection.stderr);
+    assert!(error.contains("no country matches"), "{error}");
+    assert!(error.contains("aede review --all"), "{error}");
+    let review = library.run(&["review", "--all"]);
+    assert!(
+        review.status.success(),
+        "the advertised command works: {review:?}"
+    );
+    assert_eq!(filesystem::snapshot(&library.data), before_data);
+    assert_eq!(filesystem::snapshot(&library.music), before_music);
+}
+
+#[test]
+fn m1_exports_cannot_replace_the_active_sqlite_catalogue() {
+    for operation in [
+        ["sources", "--export"],
+        ["sources", "--template"],
+        ["rules", "--export"],
+    ] {
+        let library = Library::new("protected_sqlite_export", false);
+        assert!(store::sqlite::migrate(&library.data).unwrap());
+        let database = store::catalog_path(&library.data);
+        assert!(store::sqlite::is_catalog(&database));
+        let original = std::fs::read(&database).unwrap();
+        let before_data = filesystem::snapshot(&library.data);
+        let before_music = filesystem::snapshot(&library.music);
+        let destination = format!("--output={}", database.display());
+        let output = library.run(&[operation[0], operation[1], &destination]);
+        assert!(
+            !output.status.success(),
+            "{operation:?} replaced the active catalogue: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("active Aède store"),
+            "{operation:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::fs::read(&database).unwrap(), original);
+        assert_eq!(filesystem::snapshot(&library.data), before_data);
+        assert_eq!(filesystem::snapshot(&library.music), before_music);
+        assert!(store::load(&database).unwrap().is_some());
+
+        let reports = library.directory.join("reports");
+        let ordinary = reports.join(store::sqlite::FILE);
+        let report = library.run(&[
+            "sources",
+            "--export",
+            &format!("--output={}", ordinary.display()),
+        ]);
+        assert!(report.status.success(), "{report:?}");
+        let document = json::parse(&std::fs::read_to_string(&ordinary).unwrap()).unwrap();
+        assert!(!sources::from_json(&document).unwrap().records.is_empty());
+        assert_eq!(filesystem::snapshot(&library.data), before_data);
+        assert_eq!(filesystem::snapshot(&library.music), before_music);
+    }
+}
+
+#[test]
+fn an_empty_source_export_advises_a_working_template_file_command() {
+    let library = Library::new("export_template_hint", false);
+    sources::save(&Sources::default(), &sources::sources_path(&library.data)).unwrap();
+    let before_data = filesystem::snapshot(&library.data);
+    let before_music = filesystem::snapshot(&library.music);
+    let output = library.run(&["sources", "--export"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    let hint = error
+        .lines()
+        .map(str::trim)
+        .find_map(|line| {
+            line.strip_prefix("aede ")?
+                .split_once(" writes a document")
+                .map(|(command, _)| command)
+        })
+        .expect("the error supplies a template command");
+    let destination = library.directory.join("authored sources.json");
+    let arguments: Vec<_> = hint
+        .split_whitespace()
+        .map(|argument| argument.replace("<file>", destination.to_str().unwrap()))
+        .collect();
+    let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+    let created = library.run(&arguments);
+    assert!(
+        created.status.success(),
+        "advertised command {arguments:?} failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let document =
+        std::fs::read_to_string(destination).expect("the advertised command writes its named file");
+    let template = sources::from_json(&json::parse(&document).unwrap()).unwrap();
+    assert!(!template.records.is_empty());
+    assert_eq!(filesystem::snapshot(&library.data), before_data);
+    assert_eq!(filesystem::snapshot(&library.music), before_music);
+}
+
+#[test]
 fn reading_m1_data_creates_no_writer_lock() {
     let library = Library::new("reads", false);
     let before = filesystem::snapshot(&library.data);
@@ -131,6 +394,55 @@ fn an_empty_review_still_checks_its_window_options() {
     ] {
         let output = library.run(&arguments);
         assert!(!output.status.success(), "accepted {arguments:?}");
+    }
+}
+
+#[test]
+fn m1_audit_blank_review_source_filters_cannot_hide_pending_claims() {
+    let library = Library::new("review_source_filter", false);
+    let path = sources::sources_path(&library.data);
+    let mut held = sources::load_all(&path).unwrap().unwrap();
+    held.records[0].confidence = sources::Confidence::Matched(80);
+    let mut custom = held.records[0].clone();
+    custom.source = "Custom Provider".into();
+    held.set(custom);
+    sources::save(&held, &path).unwrap();
+    let before_data = filesystem::snapshot(&library.data);
+    let before_music = filesystem::snapshot(&library.music);
+
+    for source in [sources::MUSICBRAINZ, "Custom Provider"] {
+        let output = library.run(&["review", &format!("--source={source}")]);
+        assert!(output.status.success());
+        let shown = String::from_utf8_lossy(&output.stdout);
+        assert!(shown.contains(source), "source={source}: {shown}");
+        assert!(!shown.contains("Nothing needs review"), "{shown}");
+    }
+    // Unknown nonblank provider names remain valid literal filters.
+    let absent = library.run(&["review", "--source=custom provider"]);
+    assert!(absent.status.success());
+    assert!(String::from_utf8_lossy(&absent.stdout).contains("Nothing needs review"));
+
+    for value in ["", " ", "\t"] {
+        for (command, interactive) in [("review", false), ("review", true), ("relations", false)] {
+            let filter = format!("--source={value}");
+            let mut arguments = vec![command, &filter];
+            if interactive {
+                arguments.push("--interactive");
+            }
+            let output = library.run(&arguments);
+            assert!(
+                !output.status.success(),
+                "command={command}, value={value:?}, interactive={interactive} succeeded: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("--source"),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(filesystem::snapshot(&library.data), before_data);
+            assert_eq!(filesystem::snapshot(&library.music), before_music);
+        }
     }
 }
 

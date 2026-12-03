@@ -84,7 +84,7 @@ pub(super) fn complete(
         };
         // A redirect changes its canonical address, not its score or decision.
         let mut facts = found.facts;
-        facts.lookup_mbid = (id != found.mbid)
+        facts.lookup_mbid = (!musicbrainz::same_id(&id, &found.mbid))
             .then_some(id)
             .or_else(|| existing.lookup_mbid.take());
         facts.discography = std::mem::take(&mut existing.discography);

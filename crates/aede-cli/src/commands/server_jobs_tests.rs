@@ -59,9 +59,58 @@ fn failed_or_cancelled_identification_does_not_start_secondary_work() {
         );
         assert_eq!(calls, 1);
         if cancel {
-            assert!(result.is_err());
+            let output = result.expect("cancellation retains completed stage output");
+            assert_eq!(output.exit_code, 130);
+            assert_eq!(output.stderr, "diagnostic");
         } else {
-            assert_eq!(result.unwrap().stderr, "diagnostic");
+            let output = result.unwrap();
+            assert_eq!(output.exit_code, 1);
+            assert_eq!(output.stderr, "diagnostic");
+        }
+    }
+}
+
+#[test]
+fn m2_jobs_audit_cancelled_enrichment_retains_completed_output_without_another_stage() {
+    for boundary in ["before_first", "after_success", "after_failure"] {
+        let cancellation = AtomicBool::new(boundary == "before_first");
+        let mut calls = 0;
+        let result = run_sequence(
+            JobRequest::Fetch(FetchRequest {
+                musicbrainz: true,
+                summaries: true,
+                targets: vec!["Example artist".into()],
+                ..Default::default()
+            }),
+            &cancellation,
+            |request| {
+                calls += 1;
+                let parsed = Args::parse(arguments(&request));
+                assert!(!parsed.has("summaries"), "only identification may begin");
+                assert_eq!(parsed.positionals, ["Example artist"]);
+                cancellation.store(true, Ordering::Release);
+                Ok(JobOutput {
+                    exit_code: i32::from(boundary == "after_failure"),
+                    stdout: "completed identification\n".into(),
+                    stderr: "retained stage diagnostic\n".into(),
+                    output_truncated: true,
+                })
+            },
+        );
+        assert_eq!(calls, usize::from(boundary != "before_first"), "{boundary}");
+        let output = result.expect("an observed cancellation has a retained command result");
+        assert_eq!(
+            output.exit_code,
+            if boundary == "after_failure" { 1 } else { 130 },
+            "a finished failing stage keeps its failure; cancellation prevents only later work"
+        );
+        if boundary == "before_first" {
+            assert!(output.stdout.is_empty() && output.stderr.is_empty());
+            assert!(!output.output_truncated);
+        } else {
+            assert_eq!(output.stdout, "completed identification\n");
+            assert_eq!(output.stderr, "retained stage diagnostic\n");
+            assert!(output.output_truncated);
         }
     }
 }

@@ -16,6 +16,8 @@ New direct recording credits retain the recording MBID when it is known. Changin
 
 --exclude ID removes the chosen sourced assertion from navigation/search while retaining its evidence; tag-read credits cannot be excluded. --undo ID restores an existing exclusion. Direct exclusions/restorations refuse new-credit fields and positional scope. Correct one source credit by excluding it, then adding your attributed correction. These decisions travel with rules; audio tags never change.
 
+Exclusions, undo and personal credit notes recognize uppercase/lowercase variants of a valid MusicBrainz relationship UUID. The provider, role and musical endpoints must still match. Other providers and legacy non-UUID relationship IDs retain literal comparison, and stored selectors remain unchanged.
+
 ## Syntax and arguments
 
 ```text

@@ -45,6 +45,62 @@ fn scratch(what: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn legacy_artist_uuid_case_variants_do_not_create_a_merge_conflict() {
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for (index, (left, right, allowed)) in [
+        (uuid.to_string(), uuid.to_ascii_uppercase(), true),
+        (uuid.to_ascii_uppercase(), uuid.to_string(), true),
+        (
+            uuid.to_string(),
+            "00000000-0000-4000-8000-000000000001".into(),
+            false,
+        ),
+        ("legacy-id".into(), "LEGACY-ID".into(), false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = scratch(&format!("legacy_uuid_case_{index}"));
+        let dir = path.parent().unwrap();
+        let mut catalog = shelf(&[("Left Artist", None), ("Right Artist", None)]);
+        // Earlier catalogues can retain separate rows for case-equivalent UUIDs.
+        catalog.artists[0].mbid = Some(left.clone());
+        catalog.artists[1].mbid = Some(right.clone());
+        let catalog_path = aede_core::store::catalog_path(dir);
+        aede_core::store::save(&catalog, &catalog_path).unwrap();
+        let catalog = aede_core::store::load(&catalog_path).unwrap().unwrap();
+        let catalogue_bytes = std::fs::read(&catalog_path).unwrap();
+        let mut data = UserData {
+            same_artist: vec![SameArtist {
+                owner: "another-listener".into(),
+                spelling: "retained spelling".into(),
+                filed_as: "retained artist".into(),
+                created_at: 1,
+            }],
+            ..Default::default()
+        };
+        user::save(&data, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let result = state(&catalog, &mut data, &path, "Left Artist", "Right Artist");
+        assert_eq!(result.is_ok(), allowed, "{left} versus {right}: {result:?}");
+        if allowed {
+            let restored = user::load(&path).unwrap().unwrap();
+            assert_eq!(restored.same_artist.len(), 2);
+            assert_eq!(chosen(&restored).len(), 1);
+            assert_eq!(chosen(&restored)[0].spelling, "left artist");
+            assert_eq!(chosen(&restored)[0].filed_as, "right artist");
+        } else {
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert_eq!(data.same_artist.len(), 1);
+        }
+        assert_eq!(std::fs::read(&catalog_path).unwrap(), catalogue_bytes);
+        assert_eq!(catalog.artists[0].mbid.as_deref(), Some(left.as_str()));
+        assert_eq!(catalog.artists[1].mbid.as_deref(), Some(right.as_str()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn a_statement_is_kept_normalised_and_read_back() {
     // Normalised on the way in, because that is the form every merge in this
     // program is decided on: a statement about `Ozzy  Osbourne` has to be

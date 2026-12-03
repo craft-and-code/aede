@@ -583,6 +583,21 @@ fn an_option_left_without_a_value_is_reported() {
     // A flag that expects nothing is not concerned.
     let b = parse(&["stats", "--json"]);
     assert!(b.options_missing_a_value().is_empty());
+
+    for command in ["import", "sources", "review", "relations"] {
+        for value in ["", " ", "\t"] {
+            let args = parse(&[command, &format!("--source={value}")]);
+            assert_eq!(args.options_missing_a_value(), ["source"]);
+        }
+    }
+    for source in ["musicbrainz", "Custom Provider", " Custom Provider "] {
+        let args = parse(&["review", &format!("--source={source}")]);
+        assert!(args.options_missing_a_value().is_empty());
+        assert_eq!(args.value("source"), Some(source));
+    }
+    let cleared = parse(&["relation", "relationship-id", "--text="]);
+    assert!(cleared.options_missing_a_value().is_empty());
+    assert_eq!(cleared.value("text"), Some(""));
 }
 
 #[test]

@@ -4,7 +4,7 @@ credits audits MusicBrainz recording/work and exact-edition credit coverage offl
 
 credited means usable sourced credits exist; empty means a completed lookup returned none; waiting means a lookup is still needed; untrusted means evidence is held but not eligible; unidentified means no usable recording identity. These statuses prevent “no credits” from being confused with “not fetched”. Recording-level and work-level credits are counted separately.
 
-Edition coverage uses the same statuses, but requires a non-empty local MusicBrainz release ID and a completed, trusted answer for that exact edition. A release-group identity or a recording lookup cannot complete the edition lookup. Manual edition credits are counted separately: they do not claim that MusicBrainz was queried.
+Recording and edition lookups require a valid MusicBrainz UUID. Missing or malformed local IDs are `unidentified`, not `waiting`, and do not trigger credit requests. Edition coverage also requires a completed, trusted answer for that exact edition. A release-group identity or a recording lookup cannot complete the edition lookup. Manual edition credits are counted separately: they do not claim that MusicBrainz was queried.
 
 If a recording or edition is waiting, copy the folder-scoped fetch command printed by the report. --full belongs to fetch when you deliberately repeat a completed answer, not to credits. --json preserves the recording fields and adds edition coverage for tools; no network call occurs.
 

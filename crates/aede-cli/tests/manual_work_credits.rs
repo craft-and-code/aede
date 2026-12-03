@@ -77,6 +77,770 @@ impl Drop for Library {
 }
 
 #[test]
+fn m1_audit_recording_continuations_open_named_manual_local_contributors() {
+    let library = Library::new();
+    let catalog = model::Catalog {
+        artists: vec![model::Artist {
+            name: "Example Producer".into(),
+            key: "example producer".into(),
+            ..Default::default()
+        }],
+        files: vec![model::AudioFile {
+            path: "/music/example.flac".into(),
+            ..Default::default()
+        }],
+        tracks: vec![model::Track {
+            title: "Example Song".into(),
+            ..Default::default()
+        }],
+        recordings: vec![model::Recording {
+            title: "Example Song".into(),
+            key: "example song".into(),
+            track_ids: vec![0],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let scope = aede_core::user::EntityRef::of(&catalog, model::EntityKind::Recording, 0).unwrap();
+    let mut held = sources::Sources::default();
+    aede_core::credit_edit::add(
+        &catalog,
+        &mut held,
+        &scope.to_token(),
+        "Example Producer",
+        "",
+        "producer",
+        None,
+    )
+    .unwrap();
+    store::save(&catalog, &store::catalog_path(&library.data())).unwrap();
+    sources::save(&held, &sources::sources_path(&library.data())).unwrap();
+    let page = library.text(&["recording", &scope.key], false);
+    assert!(page.contains("aede artist 'Example Producer'"), "{page}");
+    let opened = library.text(
+        &["artist", "Example Producer", "--role=producer", "--json"],
+        false,
+    );
+    assert_eq!(json::parse(&opened).unwrap().as_arr().unwrap().len(), 1);
+}
+
+#[test]
+fn m1_audit_source_only_contributor_uuid_casing_opens_every_credited_recording() {
+    let library = Library::new();
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = lower.to_ascii_uppercase();
+    let catalog = model::Catalog {
+        files: (0..2)
+            .map(|id| model::AudioFile {
+                id,
+                path: format!("/music/{id}.flac"),
+                ..Default::default()
+            })
+            .collect(),
+        tracks: (0..2)
+            .map(|id| model::Track {
+                id,
+                file_id: id,
+                recording_id: id,
+                title: format!("Example Song {id}"),
+                ..Default::default()
+            })
+            .collect(),
+        recordings: (0..2)
+            .map(|id| model::Recording {
+                id,
+                title: format!("Example Song {id}"),
+                key: format!("example song {id}"),
+                track_ids: vec![id],
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut held = sources::Sources::default();
+    for id in 0..2 {
+        let scope = aede_core::user::EntityRef::of(&catalog, model::EntityKind::Recording, id)
+            .unwrap()
+            .to_token();
+        aede_core::credit_edit::add(
+            &catalog,
+            &mut held,
+            &scope,
+            "Example Producer",
+            lower,
+            "producer",
+            None,
+        )
+        .unwrap();
+    }
+    let sources::Facts::Track(facts) = &mut held.records[1].facts else {
+        panic!("track facts")
+    };
+    facts.credits[0].artist_mbid = upper.clone();
+    store::save(&catalog, &store::catalog_path(&library.data())).unwrap();
+    sources::save(&held, &sources::sources_path(&library.data())).unwrap();
+    for selector in [lower, &upper] {
+        let output = library.text(&["artist", selector, "--json", "--all"], false);
+        assert_eq!(
+            json::parse(&output).unwrap().as_arr().unwrap().len(),
+            2,
+            "{selector}: {output}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_collaboration_selectors_follow_only_trusted_verified_artist_identities() {
+    let library = Library::new();
+    let alias = "11111111-1111-4111-8111-111111111111";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let catalog = model::Catalog {
+        artists: vec![
+            model::Artist {
+                name: "Example Musician".into(),
+                key: "example musician".into(),
+                mbid: Some(alias.into()),
+                ..Default::default()
+            },
+            model::Artist {
+                id: 1,
+                name: "Other Player".into(),
+                key: "other player".into(),
+                ..Default::default()
+            },
+        ],
+        files: vec![model::AudioFile {
+            path: "/music/shared.flac".into(),
+            ..Default::default()
+        }],
+        tracks: vec![model::Track {
+            title: "Shared Song".into(),
+            ..Default::default()
+        }],
+        recordings: vec![model::Recording {
+            title: "Shared Song".into(),
+            key: "shared song".into(),
+            track_ids: vec![0],
+            ..Default::default()
+        }],
+        credits: (0..2)
+            .map(|artist_id| model::Credit {
+                artist_id,
+                entity_kind: model::EntityKind::Track,
+                entity_id: 0,
+                role: "main".into(),
+                credited_as: None,
+                attributes: vec![],
+                began: None,
+                ended: None,
+                order: None,
+                source: "tags".into(),
+                source_id: None,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    assert_eq!(catalog.tracks_in_common(0, 1), [0]);
+    store::save(&catalog, &store::catalog_path(&library.data())).unwrap();
+    for (mode, confidence, decision, trusted) in [
+        ("exact", sources::Confidence::Identified, None, true),
+        (
+            "accepted",
+            sources::Confidence::Matched(90),
+            Some(sources::ReviewDecision::Accepted),
+            true,
+        ),
+        ("pending", sources::Confidence::Matched(90), None, false),
+        (
+            "rejected",
+            sources::Confidence::Identified,
+            Some(sources::ReviewDecision::Rejected),
+            false,
+        ),
+    ] {
+        let identity = sources::SourceRecord {
+            key: "example musician".into(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(canonical.into()),
+            fetched_at: 1,
+            confidence,
+            facts: sources::Facts::Artist(sources::ArtistFacts {
+                lookup_mbid: Some(alias.into()),
+                relationships_complete: true,
+                ..Default::default()
+            }),
+        };
+        let mut held = sources::Sources::default();
+        held.set(identity.clone());
+        if let Some(decision) = decision {
+            held.set_review(sources::SourceReview {
+                entity: identity.entity(),
+                source: identity.source.clone(),
+                source_id: identity.source_id.clone(),
+                decision,
+                reviewed_at: 2,
+            });
+        }
+        sources::save(&held, &sources::sources_path(&library.data())).unwrap();
+        let output = library.run(
+            &[
+                "artist",
+                "Other Player",
+                &format!("--with={canonical}"),
+                "--json",
+            ],
+            false,
+        );
+        assert_eq!(output.status.success(), trusted, "{mode}: {output:?}");
+        if trusted {
+            let rows = json::parse(&String::from_utf8(output.stdout).unwrap()).unwrap();
+            assert_eq!(rows.as_arr().unwrap().len(), 1);
+            assert_eq!(
+                rows.as_arr().unwrap()[0].field_str("title").as_deref(),
+                Some("Shared Song")
+            );
+        }
+    }
+}
+
+fn m1_case_work_library(parent_local: bool) -> (Library, &'static str, &'static str) {
+    let library = Library::new();
+    let child = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let parent = "12345678-1234-4234-8234-123456789abc";
+    let writer = "fedcba98-7654-4abc-8def-fedcba987654";
+    let upper = child.to_ascii_uppercase();
+    let parent_upper = parent.to_ascii_uppercase();
+    let mut works = vec![model::Work {
+        title: "Example Work".into(),
+        key: "example work".into(),
+        mbid: upper.clone(),
+        recording_ids: vec![0],
+        ..Default::default()
+    }];
+    if parent_local {
+        works.push(model::Work {
+            id: 1,
+            title: "Parent Programme".into(),
+            key: "parent programme".into(),
+            mbid: parent_upper.clone(),
+            ..Default::default()
+        });
+    }
+    let catalog = model::Catalog {
+        files: (0..2)
+            .map(|id| model::AudioFile {
+                id,
+                path: format!("/music/{id}.flac"),
+                ..Default::default()
+            })
+            .collect(),
+        tracks: (0..2)
+            .map(|id| model::Track {
+                id,
+                file_id: id,
+                recording_id: id,
+                title: if id == 0 {
+                    "Tagged Performance"
+                } else {
+                    "Sourced Performance"
+                }
+                .into(),
+                ..Default::default()
+            })
+            .collect(),
+        recordings: (0..2)
+            .map(|id| model::Recording {
+                id,
+                title: if id == 0 {
+                    "Tagged Performance"
+                } else {
+                    "Sourced Performance"
+                }
+                .into(),
+                key: format!("performance {id}"),
+                mbid: Some(format!("00000000-0000-4000-8000-{id:012}")),
+                track_ids: vec![id],
+                work_ids: if id == 0 { vec![0] } else { vec![] },
+                ..Default::default()
+            })
+            .collect(),
+        works,
+        ..Default::default()
+    };
+    let records = [1, 0]
+        .into_iter()
+        .map(|id| {
+            let credits = if id == 1 {
+                vec![sources::CreditLink {
+                    relation_id: Some("explicit-composer".into()),
+                    role_id: None,
+                    role: "composer".into(),
+                    direction: None,
+                    artist_mbid: writer.into(),
+                    artist_name: "Example Writer".into(),
+                    credited_as: None,
+                    attributes: vec![],
+                    began: None,
+                    ended: None,
+                    over: None,
+                    order: None,
+                }]
+            } else {
+                vec![]
+            };
+            sources::SourceRecord {
+                key: catalog.files[id].path.clone(),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: catalog.recordings[id].mbid.clone(),
+                fetched_at: id as u64 + 1,
+                confidence: sources::Confidence::Identified,
+                facts: sources::Facts::Track(sources::TrackFacts {
+                    recording: catalog.recordings[id].mbid.clone(),
+                    relationships_complete: true,
+                    works: vec![sources::WorkLink {
+                        mbid: if id == 0 { upper.clone() } else { child.into() },
+                        title: "Example Work".into(),
+                        credits,
+                        parents: vec![sources::WorkParentLink {
+                            mbid: if id == 0 {
+                                parent_upper.clone()
+                            } else {
+                                parent.into()
+                            },
+                            title: "Parent Programme".into(),
+                            order: Some(if id == 0 { 9 } else { 1 }),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+            }
+        })
+        .collect();
+    store::save(&catalog, &store::catalog_path(&library.data())).unwrap();
+    sources::save(
+        &sources::Sources {
+            records,
+            ..Default::default()
+        },
+        &sources::sources_path(&library.data()),
+    )
+    .unwrap();
+    (library, child, parent)
+}
+
+fn m1_case_work_album() -> (Library, &'static str, &'static str) {
+    let (library, child, parent) = m1_case_work_library(false);
+    let path = store::catalog_path(&library.data());
+    let mut catalog = store::load(&path).unwrap().unwrap();
+    catalog.releases.push(model::Release {
+        title: "Example Album".into(),
+        key: "example album".into(),
+        folder: "/music".into(),
+        track_ids: vec![0, 1],
+        ..Default::default()
+    });
+    for track in &mut catalog.tracks {
+        track.release_id = Some(0);
+    }
+    store::save(&catalog, &path).unwrap();
+    (library, child, parent)
+}
+
+fn m1_case_parent_library(legacy: bool) -> Library {
+    let (library, child, parent) = m1_case_work_album();
+    let catalog_path = store::catalog_path(&library.data());
+    let mut catalog = store::load(&catalog_path).unwrap().unwrap();
+    let sources_path = sources::sources_path(&library.data());
+    let mut held = sources::load(&sources_path).unwrap().unwrap();
+    let (child, parent) = if legacy {
+        ("legacy-child", "legacy-parent")
+    } else {
+        (child, parent)
+    };
+    catalog.works[0].mbid = child.to_ascii_uppercase();
+    for record in &mut held.records {
+        let sources::Facts::Track(facts) = &mut record.facts else {
+            panic!("track facts")
+        };
+        let first = record.key.ends_with("0.flac");
+        facts.works[0].mbid = if first {
+            child.into()
+        } else {
+            child.to_ascii_uppercase()
+        };
+        facts.works[0].parents[0].mbid = if first {
+            parent.into()
+        } else {
+            parent.to_ascii_uppercase()
+        };
+    }
+    store::save(&catalog, &catalog_path).unwrap();
+    sources::save(&held, &sources_path).unwrap();
+    library
+}
+
+#[test]
+fn m1_audit_track_parent_links_group_uuid_case_without_folding_legacy_ids() {
+    for legacy in [false, true] {
+        let library = m1_case_parent_library(legacy);
+        let track = library.text(&["track", "Tagged Performance"], false);
+        assert_eq!(
+            track.matches("parent work").count(),
+            if legacy { 2 } else { 1 },
+            "legacy={legacy}: {track}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_track_local_work_links_suppress_only_case_equivalent_source_identity() {
+    for legacy in [false, true] {
+        let library = m1_case_parent_library(legacy);
+        let track = library.text(&["track", "Tagged Performance"], false);
+        assert_eq!(
+            track.matches("source work").count(),
+            usize::from(legacy),
+            "a local work suppresses only the same declared identity: {track}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_album_parent_links_group_uuid_case_without_folding_legacy_ids() {
+    for legacy in [false, true] {
+        let library = m1_case_parent_library(legacy);
+        let album = library.text(&["album", "Example Album"], false);
+        assert_eq!(
+            album.matches("aede work ").count(),
+            if legacy { 2 } else { 1 },
+            "legacy={legacy}: {album}"
+        );
+        if legacy {
+            assert!(album.contains("'legacy-parent'") && album.contains("'LEGACY-PARENT'"));
+        } else {
+            assert_eq!(album.matches("Parent Programme").count(), 2, "{album}");
+        }
+    }
+}
+
+#[test]
+fn m1_audit_credit_coverage_release_selectors_share_uuid_identity_and_keep_legacy_literal() {
+    let uuid = "fedcba98-7654-4abc-8def-fedcba987654";
+    for (identifier, wanted, matching) in [
+        (uuid.to_ascii_uppercase(), uuid, true),
+        ("legacy-release".into(), "legacy-release", true),
+        ("LEGACY-RELEASE".into(), "legacy-release", false),
+    ] {
+        let (library, _, _) = m1_case_work_album();
+        let path = store::catalog_path(&library.data());
+        let mut catalog = store::load(&path).unwrap().unwrap();
+        catalog.releases[0].mbid = Some(identifier.clone());
+        store::save(&catalog, &path).unwrap();
+        let output = library.run(&["credits", wanted, "--json"], false);
+        assert_eq!(
+            output.status.success(),
+            matching,
+            "{identifier}: {output:?}"
+        );
+        if matching {
+            let document = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+            let rows = document.as_arr().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                rows[0].field_str("musicbrainz_id"),
+                Some(identifier.clone())
+            );
+        } else {
+            assert!(
+                String::from_utf8(output.stderr)
+                    .unwrap()
+                    .contains("no album matches")
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_audit_member_local_indicators_share_uuid_identity_and_keep_legacy_literal() {
+    let band = "11111111-1111-4111-8111-111111111111";
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for (identifier, sourced, local) in [
+        (uuid.to_ascii_uppercase(), uuid, true),
+        ("legacy-member".into(), "legacy-member", true),
+        ("LEGACY-MEMBER".into(), "legacy-member", false),
+    ] {
+        let library = Library::new();
+        let catalog = model::Catalog {
+            artists: vec![
+                model::Artist {
+                    name: "Example Band".into(),
+                    key: "example band".into(),
+                    mbid: Some(band.into()),
+                    ..Default::default()
+                },
+                model::Artist {
+                    id: 1,
+                    name: "Example Member".into(),
+                    key: "example member".into(),
+                    mbid: Some(identifier.clone()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let held = sources::Sources {
+            records: vec![sources::SourceRecord {
+                key: "example band".into(),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: Some(band.into()),
+                fetched_at: 1,
+                confidence: sources::Confidence::Identified,
+                facts: sources::Facts::Artist(sources::ArtistFacts {
+                    members: vec![sources::Membership {
+                        relation_id: None,
+                        role_id: None,
+                        direction: None,
+                        mbid: sourced.into(),
+                        name: "Example Member".into(),
+                        credited_as: None,
+                        side: sources::Side::Player,
+                        kind: "member of band".into(),
+                        attributes: vec![],
+                        began: None,
+                        ended: None,
+                        over: None,
+                    }],
+                    ..Default::default()
+                }),
+            }],
+            ..Default::default()
+        };
+        store::save(&catalog, &store::catalog_path(&library.data())).unwrap();
+        sources::save(&held, &sources::sources_path(&library.data())).unwrap();
+        let page = library.text(&["artist", "Example Band", "--members"], false);
+        assert_eq!(page.contains(" · local"), local, "{identifier}: {page}");
+    }
+}
+
+#[test]
+fn m1_audit_source_only_contributor_continuations_keep_ambiguous_recordings_precise() {
+    let contributor = "11111111-1111-4111-8111-111111111111";
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for identifiers in [
+        [uuid.to_owned(), uuid.to_ascii_uppercase()],
+        ["legacy-recording".into(), "legacy-recording".into()],
+    ] {
+        let library = Library::new();
+        let catalog = model::Catalog {
+            files: (0..2)
+                .map(|id| model::AudioFile {
+                    id,
+                    path: format!("/music/{id}.flac"),
+                    ..Default::default()
+                })
+                .collect(),
+            tracks: (0..2)
+                .map(|id| model::Track {
+                    id,
+                    file_id: id,
+                    recording_id: id,
+                    title: format!("Example Song {id}"),
+                    ..Default::default()
+                })
+                .collect(),
+            recordings: identifiers
+                .into_iter()
+                .enumerate()
+                .map(|(id, identifier)| model::Recording {
+                    id: id as u32,
+                    title: format!("Example Song {id}"),
+                    key: format!("example song {id}"),
+                    mbid: Some(identifier),
+                    track_ids: vec![id as u32],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut held = sources::Sources::default();
+        let mut destinations = vec![];
+        for id in 0..2 {
+            let reference =
+                aede_core::user::EntityRef::of(&catalog, model::EntityKind::Recording, id).unwrap();
+            assert!(reference.key.starts_with("local:"));
+            aede_core::credit_edit::add(
+                &catalog,
+                &mut held,
+                &reference.to_token(),
+                "Example Contributor",
+                contributor,
+                "producer",
+                None,
+            )
+            .unwrap();
+            destinations.push(reference.key);
+        }
+        store::save(&catalog, &store::catalog_path(&library.data())).unwrap();
+        sources::save(&held, &sources::sources_path(&library.data())).unwrap();
+        let page = library.text(&["artist", contributor], false);
+        assert_eq!(page.matches("aede recording ").count(), 2, "{page}");
+        for (id, destination) in destinations.iter().enumerate() {
+            assert!(
+                page.contains(&format!("aede recording '{destination}'")),
+                "{page}"
+            );
+            let opened = library.text(&["recording", destination], false);
+            assert!(opened.contains(&format!("Example Song {id}")), "{opened}");
+            assert!(
+                !opened.contains(&format!("Example Song {}", 1 - id)),
+                "{opened}"
+            );
+        }
+    }
+}
+
+fn m1_case_work_contributor_library(local: bool, legacy: bool) -> Library {
+    let (library, _, _) = m1_case_work_library(false);
+    let catalog_path = store::catalog_path(&library.data());
+    let mut catalog = store::load(&catalog_path).unwrap().unwrap();
+    let path = sources::sources_path(&library.data());
+    let mut held = sources::load(&path).unwrap().unwrap();
+    let credit = held
+        .records
+        .iter()
+        .find_map(|record| {
+            let sources::Facts::Track(facts) = &record.facts else {
+                return None;
+            };
+            facts
+                .works
+                .iter()
+                .find_map(|work| work.credits.first())
+                .cloned()
+        })
+        .unwrap();
+    if local {
+        catalog.artists.push(model::Artist {
+            name: "Example Writer".into(),
+            key: "example writer".into(),
+            mbid: Some(credit.artist_mbid.clone()),
+            ..Default::default()
+        });
+    }
+    if legacy {
+        catalog.works[0].mbid = "LEGACY-WORK".into();
+    }
+    for record in &mut held.records {
+        let sources::Facts::Track(facts) = &mut record.facts else {
+            panic!("track facts")
+        };
+        facts.works[0].credits = vec![credit.clone()];
+        if legacy {
+            facts.works[0].mbid = if record.key.ends_with("0.flac") {
+                "LEGACY-WORK"
+            } else {
+                "legacy-work"
+            }
+            .into();
+        }
+    }
+    store::save(&catalog, &catalog_path).unwrap();
+    sources::save(&held, &path).unwrap();
+    library
+}
+
+#[test]
+fn m1_audit_source_only_contributor_work_continuations_group_only_uuid_case() {
+    for legacy in [false, true] {
+        let library = m1_case_work_contributor_library(false, legacy);
+        let page = library.text(&["artist", "Example Writer"], false);
+        assert_eq!(
+            page.matches("aede work ").count(),
+            if legacy { 2 } else { 1 },
+            "{page}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_local_artist_work_continuations_use_one_catalogue_identity() {
+    for legacy in [false, true] {
+        let library = m1_case_work_contributor_library(true, legacy);
+        let page = library.text(&["artist", "Example Writer"], false);
+        assert_eq!(
+            page.matches("aede work ").count(),
+            if legacy { 2 } else { 1 },
+            "{page}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_work_detail_unites_case_equivalent_local_and_source_evidence() {
+    let (library, child, _) = m1_case_work_library(true);
+    for selector in [
+        child.to_string(),
+        child.to_ascii_uppercase(),
+        "Example Work".into(),
+    ] {
+        let page = library.text(&["work", &selector], false);
+        for expected in [
+            "Tagged Performance",
+            "Sourced Performance",
+            "Example Writer",
+            "Parent Programme",
+        ] {
+            assert!(
+                page.contains(expected),
+                "{selector}: missing {expected}: {page}"
+            );
+        }
+        assert!(
+            page.contains("#1") && !page.contains("#9"),
+            "fresh trusted parent observation: {page}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_work_family_lookup_and_parts_deduplicate_case_equivalent_identifiers() {
+    for local in [false, true] {
+        let (library, _, parent) = m1_case_work_library(local);
+        for (index, selector) in [
+            parent.to_string(),
+            parent.to_ascii_uppercase(),
+            "Parent Programme".into(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index == 1 {
+                let path = sources::sources_path(&library.data());
+                let mut held = sources::load(&path).unwrap().unwrap();
+                held.records.reverse();
+                sources::save(&held, &path).unwrap();
+            }
+            let page = library.text(&["work", &selector], false);
+            assert!(
+                page.contains("Parts in the library"),
+                "local={local}, {selector}: {page}"
+            );
+            assert_eq!(
+                page.matches("Example Work").count(),
+                1,
+                "local={local}, {selector}: one explicit work must remain one part: {page}"
+            );
+            assert!(
+                page.contains("#1") && !page.contains("#9"),
+                "fresh trusted part observation: {page}"
+            );
+        }
+    }
+}
+
+#[test]
 fn manual_work_credits_reach_exact_realizations_and_keep_one_attributed_claim() {
     let library = Library::new();
     let rows = [

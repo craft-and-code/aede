@@ -9,6 +9,8 @@ use aede_core::model::builder::{ScannedFile, build};
 use aede_core::sources::{Confidence, Sources};
 use aede_core::tags::RawTags;
 
+use super::super::fetch_test_capture as capture;
+
 /// A transport answering JSON from canned text and bytes from canned buffers.
 struct Canned {
     answers: Vec<Result<String, Refusal>>,
@@ -92,7 +94,10 @@ fn library(dir: &std::path::Path, embedded: bool, beside: Option<&str>) -> Catal
     tags.insert("albumartist", "Miles Davis");
     tags.insert("album", "Kind of Blue");
     tags.insert("title", "So What");
-    tags.insert("musicbrainz_albumid", "59211ea4");
+    tags.insert(
+        "musicbrainz_albumid",
+        "59211ea4-1111-4111-8111-111111111111",
+    );
     tags.has_embedded_art = embedded;
     build(
         vec![ScannedFile {
@@ -130,6 +135,391 @@ fn asked(size: Size, images: bool, dry_run: bool) -> crate::commands::fetch::Ask
 
 fn cover_in(dir: &std::path::Path) -> std::path::PathBuf {
     dir.join("music/Miles Davis/Kind of Blue/cover.jpg")
+}
+
+#[test]
+fn m1_audit_cover_lookup_uses_a_valid_group_when_the_edition_selector_is_unusable() {
+    let group = "11111111-1111-4111-8111-111111111111";
+    for invalid in ["../release-group?query=another", "truncated-edition", ""] {
+        let dir = sandbox("invalid_edition_valid_group");
+        let mut catalog = library(&dir, false, None);
+        catalog.releases[0].mbid = Some(invalid.into());
+        catalog.releases[0].release_group_mbid = Some(group.into());
+        let mut held = Sources::default();
+        let surveyed = survey(
+            &catalog,
+            &held,
+            &[],
+            &super::super::fetch::EVERYTHING,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(surveyed.targets.len(), 1);
+        assert_eq!(surveyed.targets[0].url, coverart::index_url(group));
+        let path = sources::sources_path(&dir);
+        let mut transport = Canned::new(vec![Ok(INDEX.into())], vec![Ok(JPEG.to_vec())]);
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut held,
+            &path,
+            &asked(Size::Thumbnail(1200), false, false),
+        )
+        .unwrap();
+        assert_eq!(transport.asked.first(), Some(&coverart::index_url(group)));
+        assert_eq!(std::fs::read(cover_in(&dir)).unwrap(), JPEG);
+        let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+        assert_eq!(
+            held.get(&entity, coverart::SOURCE)
+                .unwrap()
+                .source_id
+                .as_deref(),
+            Some(coverart::index_url(group).as_str())
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn m1_audit_unusable_cover_selectors_do_not_create_completed_absences_or_replace_receipts() {
+    for origin in ["local", "retained-group", "retained-edition"] {
+        for again in [false, true] {
+            let dir = sandbox(&format!("invalid_cover_selector_{origin}_{again}"));
+            let mut catalog = library(&dir, false, None);
+            let invalid = "../another-entity?query=unexpected";
+            catalog.releases[0].mbid = (origin == "local").then(|| invalid.into());
+            catalog.releases[0].release_group_mbid =
+                (origin == "local").then(|| "invalid-group".into());
+            let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+            let mut held = Sources::default();
+            if origin != "local" {
+                held.set(SourceRecord {
+                    key: entity.key.clone(),
+                    source: sources::MUSICBRAINZ.into(),
+                    source_id: Some(invalid.into()),
+                    fetched_at: 1,
+                    confidence: Confidence::matched(90),
+                    facts: Facts::Release(ReleaseFacts {
+                        edition_mbid: (origin == "retained-edition").then(|| invalid.into()),
+                        ..Default::default()
+                    }),
+                });
+                held.set_review(sources::SourceReview {
+                    entity: entity.clone(),
+                    source: sources::MUSICBRAINZ.into(),
+                    source_id: Some(invalid.into()),
+                    decision: sources::ReviewDecision::Accepted,
+                    reviewed_at: 2,
+                });
+            }
+            if again {
+                let old_lookup = coverart::index_url("22222222-2222-4222-8222-222222222222");
+                held.set(SourceRecord {
+                    key: entity.key.clone(),
+                    source: coverart::SOURCE.into(),
+                    source_id: Some(old_lookup.clone()),
+                    fetched_at: 3,
+                    confidence: Confidence::Identified,
+                    facts: Facts::Release(ReleaseFacts {
+                        cover_art: Some("https://retained.example/prior-cover.jpg".into()),
+                        ..Default::default()
+                    }),
+                });
+                held.set_review(sources::SourceReview {
+                    entity: entity.clone(),
+                    source: coverart::SOURCE.into(),
+                    source_id: Some(old_lookup),
+                    decision: sources::ReviewDecision::Rejected,
+                    reviewed_at: 4,
+                });
+            }
+            let path = sources::sources_path(&dir);
+            sources::save(&held, &path).unwrap();
+            let before = held.clone();
+            let bytes = std::fs::read(&path).unwrap();
+            let surveyed = survey(
+                &catalog,
+                &held,
+                &[],
+                &super::super::fetch::EVERYTHING,
+                false,
+                again,
+                false,
+            );
+            assert!(surveyed.targets.is_empty(), "{origin}, full={again}");
+            assert_eq!(surveyed.unidentified, 1);
+            let mut options = asked(Size::Thumbnail(1200), false, false);
+            options.again = again;
+            let mut transport = Canned::new(vec![Err(Refusal::Missing)], Vec::new());
+            run(&catalog, &mut transport, &[], &mut held, &path, &options).unwrap();
+            assert!(transport.asked.is_empty());
+            assert_eq!(held, before);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert!(!cover_in(&dir).exists());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn m1_audit_cover_rejections_do_not_block_permitted_booklets_or_revive_the_front() {
+    for missing in [false, true] {
+        assert_archive_family_review_is_respected(coverart::SOURCE, missing, "matching");
+    }
+}
+
+#[test]
+fn m1_audit_booklet_rejections_are_not_bypassed_by_a_permitted_front_download() {
+    for missing in [false, true] {
+        assert_archive_family_review_is_respected(ARTWORK_SOURCE, missing, "matching");
+    }
+}
+
+#[test]
+fn m1_audit_archive_reviews_for_an_incoming_query_apply_without_a_matching_receipt() {
+    for source in [coverart::SOURCE, ARTWORK_SOURCE] {
+        for receipt in ["different", "missing"] {
+            assert_archive_family_review_is_respected(source, false, receipt);
+        }
+    }
+}
+
+fn assert_archive_family_review_is_respected(blocked_source: &str, missing: bool, receipt: &str) {
+    let edition = "59211ea4-1111-4111-8111-111111111111";
+    for scope in ["same", "changed-id", "changed-namespace"] {
+        for mode in ["ordinary", "size", "full"] {
+            let again = mode == "full";
+            for images in [false, true] {
+                if blocked_source == ARTWORK_SOURCE && !images {
+                    continue;
+                }
+                let dir = sandbox("reviewed_archive_family");
+                let catalog = library(&dir, false, None);
+                let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+                let current = coverart::release_index_url(edition);
+                let prior = match scope {
+                    "same" => coverart::release_index_url(&edition.to_uppercase()),
+                    "changed-id" => {
+                        coverart::release_index_url("33333333-3333-4333-8333-333333333333")
+                    }
+                    _ => coverart::index_url(edition),
+                };
+                let mut held = Sources::default();
+                if receipt != "missing" {
+                    held.set(SourceRecord {
+                        key: entity.key.clone(),
+                        source: blocked_source.into(),
+                        source_id: Some(if receipt == "different" {
+                            coverart::release_index_url("44444444-4444-4444-8444-444444444444")
+                        } else {
+                            prior.clone()
+                        }),
+                        fetched_at: 1,
+                        confidence: Confidence::matched(90),
+                        facts: Facts::Release(ReleaseFacts {
+                            cover_art: (blocked_source == coverart::SOURCE)
+                                .then(|| "https://retained.example/prior-front.jpg".into()),
+                            ..Default::default()
+                        }),
+                    });
+                }
+                held.set_review(sources::SourceReview {
+                    entity: entity.clone(),
+                    source: blocked_source.into(),
+                    source_id: Some(prior),
+                    decision: sources::ReviewDecision::Rejected,
+                    reviewed_at: 2,
+                });
+                let path = sources::sources_path(&dir);
+                sources::save(&held, &path).unwrap();
+                let before = held.clone();
+                let bytes = std::fs::read(&path).unwrap();
+                let blocked = scope == "same" && !again;
+                let front_allowed = !(blocked && blocked_source == coverart::SOURCE);
+                let extras_allowed = images && !(blocked && blocked_source == ARTWORK_SOURCE);
+                let mut options = asked(Size::Thumbnail(1200), images, false);
+                options.again = again;
+                options.size_requested = mode == "size";
+                let mut transport = Canned::new(
+                    vec![if missing {
+                        Err(Refusal::Missing)
+                    } else {
+                        Ok(INDEX_ALL.into())
+                    }],
+                    vec![Ok(JPEG.to_vec()); 4],
+                );
+                run(&catalog, &mut transport, &[], &mut held, &path, &options).unwrap();
+                assert_eq!(
+                    cover_in(&dir).is_file(),
+                    front_allowed && !missing,
+                    "{blocked_source}, {scope}, full={again}, images={images}"
+                );
+                let album = std::path::Path::new(&catalog.releases[0].folder);
+                let extras = coverart::extras_in(album);
+                assert_eq!(
+                    extras.join("back.jpg").is_file(),
+                    extras_allowed && !missing
+                );
+                assert_eq!(
+                    extras.join("booklet-01.jpg").is_file(),
+                    extras_allowed && !missing
+                );
+                assert_eq!(
+                    extras.join("booklet-02.jpg").is_file(),
+                    extras_allowed && !missing
+                );
+                let mut expected = Vec::new();
+                if front_allowed || extras_allowed {
+                    expected.push(current);
+                    if extras_allowed && !missing {
+                        expected.extend(
+                            [
+                                "https://x/2-1200.jpg",
+                                "https://x/3-1200.jpg",
+                                "https://x/4-1200.jpg",
+                            ]
+                            .into_iter()
+                            .map(str::to_string),
+                        );
+                    }
+                    if front_allowed && !missing {
+                        expected.push("https://x/1-1200.jpg".into());
+                    }
+                }
+                assert_eq!(transport.asked, expected);
+                if blocked {
+                    assert_eq!(
+                        held.get(&entity, blocked_source),
+                        before.get(&entity, blocked_source)
+                    );
+                    assert_eq!(held.reviews, before.reviews);
+                    if !front_allowed && !extras_allowed {
+                        assert_eq!(held, before);
+                        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    }
+                } else if scope == "same" {
+                    assert_eq!(
+                        held.reviews, before.reviews,
+                        "full retains the existing review"
+                    );
+                } else {
+                    assert!(
+                        held.review_for(held.get(&entity, blocked_source).unwrap())
+                            .is_none(),
+                        "a different archive query cannot inherit this rejection"
+                    );
+                }
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn m1_audit_completed_archive_extras_remain_permitted_when_a_front_lookup_supplies_the_index() {
+    let dir = sandbox("permitted_completed_extras");
+    let catalog = library(&dir, false, None);
+    let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let url = coverart::release_index_url("59211ea4-1111-4111-8111-111111111111");
+    let mut held = Sources::default();
+    held.set(SourceRecord {
+        key: entity.key,
+        source: ARTWORK_SOURCE.into(),
+        source_id: Some(url.clone()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Release(Default::default()),
+    });
+    let mut transport = Canned::new(vec![Ok(INDEX_ALL.into())], vec![Ok(JPEG.to_vec()); 4]);
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut held,
+        &sources::sources_path(&dir),
+        &asked(DEFAULT_SIZE, true, false),
+    )
+    .unwrap();
+    assert_eq!(
+        transport.asked,
+        [
+            url,
+            "https://x/2-1200.jpg".into(),
+            "https://x/3-1200.jpg".into(),
+            "https://x/4-1200.jpg".into(),
+            "https://x/1-1200.jpg".into()
+        ]
+    );
+    assert_eq!(std::fs::read(cover_in(&dir)).unwrap(), JPEG);
+    let folder = coverart::extras_in(std::path::Path::new(&catalog.releases[0].folder));
+    for file in ["back.jpg", "booklet-01.jpg", "booklet-02.jpg"] {
+        assert_eq!(std::fs::read(folder.join(file)).unwrap(), JPEG);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn m1_audit_archive_thumbnail_fallbacks_cannot_be_filed_as_missing_fronts_or_booklets() {
+    for size in [Size::Original, Size::Thumbnail(1200)] {
+        let dir = sandbox("supported_thumbnail_fallback");
+        let catalog = library(&dir, false, None);
+        let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+        let mut held = Sources::default();
+        let path = sources::sources_path(&dir);
+        let mut transport = Canned::new(vec![Ok(r#"{"images":[
+            {"front":true,"approved":true,"image":null,"thumbnails":{"500":"https://example.test/front-500.jpg"}},
+            {"types":["Booklet"],"thumbnails":{"250":"https://example.test/booklet-250.jpg"}}
+        ]}"#.into())], vec![Ok(JPEG.to_vec()); 2]);
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut held,
+            &path,
+            &asked(size, true, false),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(cover_in(&dir)).expect("the archive supplied a real front"),
+            JPEG
+        );
+        let folder = coverart::extras_in(std::path::Path::new(&catalog.releases[0].folder));
+        let booklet = folder.join(coverart::image_name(coverart::Kind::Booklet, "jpg", 0, 1));
+        assert_eq!(
+            std::fs::read(booklet).expect("the supported booklet is not an absence"),
+            JPEG
+        );
+        assert_eq!(
+            transport.asked,
+            [
+                coverart::release_index_url("59211ea4-1111-4111-8111-111111111111"),
+                "https://example.test/booklet-250.jpg".into(),
+                "https://example.test/front-500.jpg".into()
+            ]
+        );
+        assert!(
+            matches!(&held.get(&entity, coverart::SOURCE).unwrap().facts, Facts::Release(facts) if facts.cover_art.as_deref() == Some("https://example.test/front-500.jpg"))
+        );
+        let bytes = std::fs::read(&path).unwrap();
+        let mut repeated = Canned::new(vec![], vec![]);
+        run(
+            &catalog,
+            &mut repeated,
+            &[],
+            &mut held,
+            &path,
+            &asked(size, true, false),
+        )
+        .unwrap();
+        assert!(
+            repeated.asked.is_empty(),
+            "published files and completed extras are reused"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
@@ -172,6 +562,7 @@ fn what_was_left_alone_is_counted_by_reason_and_not_by_one_word() {
         &crate::commands::fetch::EVERYTHING,
         false,
         false,
+        false,
     );
     assert_eq!((inside.embedded, inside.beside), (1, 0));
     assert!(inside.targets.is_empty());
@@ -181,6 +572,7 @@ fn what_was_left_alone_is_counted_by_reason_and_not_by_one_word() {
         &Sources::default(),
         &[],
         &crate::commands::fetch::EVERYTHING,
+        false,
         false,
         false,
     );
@@ -216,6 +608,7 @@ fn what_was_left_alone_is_counted_by_reason_and_not_by_one_word() {
         &crate::commands::fetch::EVERYTHING,
         false,
         false,
+        false,
     );
     assert_eq!(nameless.unidentified, 1);
     assert_eq!(
@@ -230,7 +623,9 @@ fn what_was_left_alone_is_counted_by_reason_and_not_by_one_word() {
     layer.set(SourceRecord {
         key: entity.key,
         source: coverart::SOURCE.to_string(),
-        source_id: Some(coverart::release_index_url("59211ea4")),
+        source_id: Some(coverart::release_index_url(
+            "59211ea4-1111-4111-8111-111111111111",
+        )),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Release(ReleaseFacts::default()),
@@ -240,6 +635,7 @@ fn what_was_left_alone_is_counted_by_reason_and_not_by_one_word() {
         &layer,
         &[],
         &crate::commands::fetch::EVERYTHING,
+        false,
         false,
         false,
     );
@@ -266,6 +662,7 @@ fn an_album_whose_artwork_is_inside_its_files_is_told_where_to_go() {
         &crate::commands::fetch::EVERYTHING,
         false,
         false,
+        false,
     );
     let lines = reasons(&inside);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -283,6 +680,7 @@ fn an_album_whose_artwork_is_inside_its_files_is_told_where_to_go() {
         &Sources::default(),
         &[],
         &crate::commands::fetch::EVERYTHING,
+        false,
         false,
         false,
     );
@@ -303,7 +701,9 @@ fn a_cover_deleted_since_it_was_fetched_comes_back_from_the_stored_address() {
     layer.set(SourceRecord {
         key: entity.key,
         source: coverart::SOURCE.to_string(),
-        source_id: Some(coverart::release_index_url("59211ea4")),
+        source_id: Some(coverart::release_index_url(
+            "59211ea4-1111-4111-8111-111111111111",
+        )),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Release(ReleaseFacts {
@@ -317,6 +717,7 @@ fn a_cover_deleted_since_it_was_fetched_comes_back_from_the_stored_address() {
         &layer,
         &[],
         &crate::commands::fetch::EVERYTHING,
+        false,
         false,
         false,
     );
@@ -358,7 +759,9 @@ fn an_album_the_archive_had_nothing_for_stays_a_finished_question() {
     layer.set(SourceRecord {
         key: entity.key,
         source: coverart::SOURCE.to_string(),
-        source_id: Some(coverart::release_index_url("59211ea4")),
+        source_id: Some(coverart::release_index_url(
+            "59211ea4-1111-4111-8111-111111111111",
+        )),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Release(ReleaseFacts::default()),
@@ -368,6 +771,7 @@ fn an_album_the_archive_had_nothing_for_stays_a_finished_question() {
         &layer,
         &[],
         &crate::commands::fetch::EVERYTHING,
+        false,
         false,
         false,
     );
@@ -464,7 +868,7 @@ fn legacy_cover_receipts_are_confirmed_once_without_losing_them_on_failure() {
             sources::save(&layer, &path).unwrap();
             let before = std::fs::read(&path).unwrap();
             let options = asked(Size::Thumbnail(1200), extras, false);
-            let index = coverart::release_index_url("59211ea4");
+            let index = coverart::release_index_url("59211ea4-1111-4111-8111-111111111111");
             let mut unavailable = Canned::new(
                 vec![Err(Refusal::Failed("fixture unavailable".into()))],
                 Vec::new(),
@@ -542,7 +946,7 @@ fn the_index_is_asked_first_and_the_image_second() {
         vec![
             // The edition the shelf holds, not the one somebody thought
             // representative: a reissue often has other artwork.
-            "https://coverartarchive.org/release/59211ea4",
+            "https://coverartarchive.org/release/59211ea4-1111-4111-8111-111111111111",
             "https://coverartarchive.org/x/1-1200.jpg",
         ]
     );
@@ -734,7 +1138,7 @@ fn an_album_nothing_has_identified_cannot_be_asked_about() {
     layer.set(SourceRecord {
         key: entity.key,
         source: sources::MUSICBRAINZ.to_string(),
-        source_id: Some("c9fdb94c".to_string()),
+        source_id: Some("c9fdb94c-2222-4222-8222-222222222222".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Release(ReleaseFacts::default()),
@@ -742,7 +1146,7 @@ fn an_album_nothing_has_identified_cannot_be_asked_about() {
     assert_eq!(waiting(&catalog, &layer), 1);
     assert_eq!(
         targets(&catalog, &layer)[0].url,
-        "https://coverartarchive.org/release-group/c9fdb94c"
+        "https://coverartarchive.org/release-group/c9fdb94c-2222-4222-8222-222222222222"
     );
 }
 
@@ -854,7 +1258,7 @@ fn an_explicit_cover_size_does_not_reuse_a_previously_saved_width() {
     assert_eq!(
         transport.asked,
         vec![
-            "https://coverartarchive.org/release/59211ea4",
+            "https://coverartarchive.org/release/59211ea4-1111-4111-8111-111111111111",
             "https://coverartarchive.org/x/1-500.jpg"
         ]
     );
@@ -917,6 +1321,62 @@ fn a_malformed_cover_index_is_retried_instead_of_saved_as_a_miss() {
 }
 
 #[test]
+fn malformed_cover_classification_preserves_saved_answers_and_ordinary_retries() {
+    for previous in [false, true] {
+        let dir = sandbox(&format!("malformed_classification_{previous}"));
+        let catalog = library(&dir, false, None);
+        let path = sources::sources_path(&dir);
+        let mut layer = Sources::default();
+        if previous {
+            let mut first = Canned::new(vec![Ok(INDEX.into())], vec![Ok(JPEG.to_vec())]);
+            run(
+                &catalog,
+                &mut first,
+                &[],
+                &mut layer,
+                &path,
+                &asked(Size::Original, false, false),
+            )
+            .unwrap();
+            std::fs::remove_file(cover_in(&dir)).unwrap();
+        }
+        sources::save(&layer, &path).unwrap();
+        let original = layer.clone();
+        let original_bytes = std::fs::read(&path).unwrap();
+        let mut malformed = Canned::new(
+            vec![Ok(
+                r#"{"images":[{"image":"https://coverartarchive.org/x/222.jpg","types":null}]}"#
+                    .into(),
+            )],
+            vec![],
+        );
+        let mut refresh = asked(Size::Original, false, false);
+        refresh.again = true;
+        run(&catalog, &mut malformed, &[], &mut layer, &path, &refresh).unwrap();
+        assert_eq!(
+            layer, original,
+            "unreadable types cannot erase a retained front or cache a miss"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+        assert!(!cover_in(&dir).exists());
+
+        let mut retry = Canned::new(vec![Ok(INDEX.into())], vec![Ok(JPEG.to_vec())]);
+        run(
+            &catalog,
+            &mut retry,
+            &[],
+            &mut layer,
+            &path,
+            &asked(Size::Original, false, false),
+        )
+        .unwrap();
+        assert!(cover_in(&dir).is_file());
+        assert_eq!(retry.asked.len(), if previous { 1 } else { 2 });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn a_cover_does_not_follow_an_unreviewed_release_group_match() {
     let dir = sandbox("cover_identity");
     let mut catalog = library(&dir, false, None);
@@ -926,7 +1386,7 @@ fn a_cover_does_not_follow_an_unreviewed_release_group_match() {
     layer.set(SourceRecord {
         key: entity.key.clone(),
         source: sources::MUSICBRAINZ.into(),
-        source_id: Some("proposed-group".into()),
+        source_id: Some("33333333-3333-4333-8333-333333333333".into()),
         fetched_at: 1,
         confidence: Confidence::Matched(95),
         facts: Facts::Release(Default::default()),
@@ -949,14 +1409,131 @@ fn a_local_release_group_identifier_needs_no_prior_musicbrainz_fetch() {
     let dir = sandbox("local_group");
     let mut catalog = library(&dir, false, None);
     catalog.releases[0].mbid = None;
-    catalog.releases[0].release_group_mbid = Some("local-group".into());
+    catalog.releases[0].release_group_mbid = Some("44444444-4444-4444-8444-444444444444".into());
     let selected = targets(&catalog, &Sources::default());
     assert_eq!(selected.len(), 1);
     assert_eq!(
         selected[0].url,
-        "https://coverartarchive.org/release-group/local-group"
+        "https://coverartarchive.org/release-group/44444444-4444-4444-8444-444444444444"
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn m1_failures_audit_partial_caa_images_remain_counted_before_a_later_failure() {
+    const CHILD: &str = "AEDE_M1_CAA_PARTIAL_COUNT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = capture::current_test(CHILD, "1");
+        assert!(output.status.success(), "{output:?}");
+        let shown = String::from_utf8_lossy(&output.stdout);
+        let reports: Vec<_> = shown
+            .lines()
+            .filter(|line| line.contains(" other images,"))
+            .collect();
+        assert_eq!(reports.len(), 2, "{shown}");
+        assert!(
+            reports[0]
+                .contains("0 covers, 1 other images, 0 with no cover in the archive, 1 failed"),
+            "the saved back image must remain counted when the next booklet fails: {shown}"
+        );
+        assert!(
+            reports[1]
+                .contains("0 covers, 2 other images, 0 with no cover in the archive, 0 failed"),
+            "the retry counts only its two newly written pages: {shown}"
+        );
+        return;
+    }
+
+    let dir = sandbox("partial_count");
+    let catalog = library(&dir, false, Some("cover.jpg"));
+    let entity =
+        aede_core::user::EntityRef::of(&catalog, aede_core::model::EntityKind::Release, 0).unwrap();
+    let retained = SourceRecord {
+        key: entity.key.clone(),
+        source: "retained-source".into(),
+        source_id: Some("retained".into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Release(ReleaseFacts {
+            label: Some("Retained label".into()),
+            ..Default::default()
+        }),
+    };
+    let mut layer = Sources::default();
+    layer.set(retained.clone());
+    layer.set_review(sources::SourceReview {
+        entity: entity.clone(),
+        source: retained.source.clone(),
+        source_id: retained.source_id.clone(),
+        decision: sources::ReviewDecision::Accepted,
+        reviewed_at: 2,
+    });
+    let reviews = layer.reviews.clone();
+    let path = sources::sources_path(&dir);
+    sources::save(&layer, &path).unwrap();
+    let mut first = Canned::new(
+        vec![Ok(INDEX_ALL.into())],
+        vec![
+            Ok(JPEG.to_vec()),
+            Err(Refusal::Failed("booklet transfer failed".into())),
+        ],
+    );
+    run(
+        &catalog,
+        &mut first,
+        &[],
+        &mut layer,
+        &path,
+        &asked(Size::Thumbnail(1200), true, false),
+    )
+    .unwrap();
+    let into = dir.join("music/Miles Davis/Kind of Blue/artwork");
+    let back = std::fs::read(into.join("back.jpg")).unwrap();
+    assert_eq!(back, JPEG);
+    assert!(!into.join("booklet-01.jpg").exists());
+    assert!(
+        layer.get(&entity, ARTWORK_SOURCE).is_none(),
+        "partial images cannot complete the family"
+    );
+    assert_eq!(layer.get(&entity, "retained-source"), Some(&retained));
+    assert_eq!(layer.reviews, reviews);
+    layer = sources::load_all(&path).unwrap().unwrap();
+    let mut retry = Canned::new(
+        vec![Ok(INDEX_ALL.into())],
+        vec![Ok(JPEG.to_vec()), Ok(JPEG.to_vec())],
+    );
+    run(
+        &catalog,
+        &mut retry,
+        &[],
+        &mut layer,
+        &path,
+        &asked(Size::Thumbnail(1200), true, false),
+    )
+    .unwrap();
+    assert_eq!(retry.bytes.len(), 0);
+    assert!(
+        !retry.asked.iter().any(|url| url == "https://x/2-1200.jpg"),
+        "the saved back image must not be transferred again"
+    );
+    assert_eq!(std::fs::read(into.join("back.jpg")).unwrap(), back);
+    assert!(into.join("booklet-01.jpg").is_file() && into.join("booklet-02.jpg").is_file());
+    assert!(layer.get(&entity, ARTWORK_SOURCE).is_some());
+    assert_eq!(layer.get(&entity, "retained-source"), Some(&retained));
+    assert_eq!(layer.reviews, reviews);
+    let mut complete = Canned::new(Vec::new(), Vec::new());
+    run(
+        &catalog,
+        &mut complete,
+        &[],
+        &mut layer,
+        &path,
+        &asked(Size::Thumbnail(1200), true, false),
+    )
+    .unwrap();
+    assert!(complete.asked.is_empty());
+    assert_eq!(std::fs::read(cover_in(&dir)).unwrap(), JPEG);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1041,6 +1618,7 @@ fn with_images_an_album_that_has_a_cover_is_asked_about_once() {
         &crate::commands::fetch::EVERYTHING,
         false,
         false,
+        false,
     );
     assert!(plain.targets.is_empty());
     assert_eq!(plain.beside, 1);
@@ -1051,6 +1629,7 @@ fn with_images_an_album_that_has_a_cover_is_asked_about_once() {
         &[],
         &crate::commands::fetch::EVERYTHING,
         true,
+        false,
         false,
     );
     assert_eq!(wider.targets.len(), 1);
@@ -1067,6 +1646,7 @@ fn with_images_an_album_that_has_a_cover_is_asked_about_once() {
         &crate::commands::fetch::EVERYTHING,
         true,
         false,
+        false,
     );
     assert_eq!(
         incomplete.targets.len(),
@@ -1081,6 +1661,7 @@ fn with_images_an_album_that_has_a_cover_is_asked_about_once() {
         &[],
         &crate::commands::fetch::EVERYTHING,
         true,
+        false,
         false,
     );
     assert!(
@@ -1106,7 +1687,9 @@ fn with_images_a_stored_address_is_not_enough_and_the_index_is_asked() {
     layer.set(SourceRecord {
         key: entity.key,
         source: coverart::SOURCE.to_string(),
-        source_id: Some(coverart::release_index_url("59211ea4")),
+        source_id: Some(coverart::release_index_url(
+            "59211ea4-1111-4111-8111-111111111111",
+        )),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Release(ReleaseFacts {
@@ -1122,6 +1705,7 @@ fn with_images_a_stored_address_is_not_enough_and_the_index_is_asked() {
             &[],
             &crate::commands::fetch::EVERYTHING,
             false,
+            false,
             false
         )
         .targets[0]
@@ -1133,6 +1717,7 @@ fn with_images_a_stored_address_is_not_enough_and_the_index_is_asked() {
         &[],
         &crate::commands::fetch::EVERYTHING,
         true,
+        false,
         false,
     );
     assert!(!wider.targets[0].known, "the index has to be asked again");
@@ -1184,7 +1769,7 @@ fn the_cover_stays_beside_the_music_and_the_rest_goes_one_level_down() {
     assert_eq!(
         transport.asked,
         vec![
-            "https://coverartarchive.org/release/59211ea4",
+            "https://coverartarchive.org/release/59211ea4-1111-4111-8111-111111111111",
             "https://x/2-1200.jpg",
             "https://x/3-1200.jpg",
             "https://x/4-1200.jpg",
@@ -1205,6 +1790,7 @@ fn the_cover_stays_beside_the_music_and_the_rest_goes_one_level_down() {
             &[],
             &crate::commands::fetch::EVERYTHING,
             true,
+            false,
             false
         )
         .targets
@@ -1353,7 +1939,9 @@ fn existing_front_covers_are_reused_before_image_transfer_without_a_rescan() {
                     layer.set(SourceRecord {
                         key: entity.key.clone(),
                         source: coverart::SOURCE.into(),
-                        source_id: Some(coverart::release_index_url("59211ea4")),
+                        source_id: Some(coverart::release_index_url(
+                            "59211ea4-1111-4111-8111-111111111111",
+                        )),
                         fetched_at: 1,
                         confidence: Confidence::Identified,
                         facts: Facts::Release(ReleaseFacts {
@@ -1530,7 +2118,9 @@ fn a_removed_catalogued_front_is_recovered_before_a_rescan() {
                         held.set(SourceRecord {
                             key: entity.key.clone(),
                             source: coverart::SOURCE.into(),
-                            source_id: Some(coverart::release_index_url("59211ea4")),
+                            source_id: Some(coverart::release_index_url(
+                                "59211ea4-1111-4111-8111-111111111111",
+                            )),
                             fetched_at: 1,
                             confidence: Confidence::Identified,
                             facts: Facts::Release(ReleaseFacts {
@@ -1572,7 +2162,7 @@ fn a_removed_catalogued_front_is_recovered_before_a_rescan() {
                     assert_eq!(std::fs::read(&source_path).unwrap(), source_before);
 
                     std::fs::remove_file(&front).unwrap();
-                    let missing = survey(&catalog, &held, &[], &scope, false, full);
+                    let missing = survey(&catalog, &held, &[], &scope, false, full, false);
                     assert_eq!(
                         missing.targets.len(),
                         1,
@@ -1611,7 +2201,7 @@ fn a_removed_catalogued_front_is_recovered_before_a_rescan() {
                             vec![saved_url.to_string()]
                         } else {
                             vec![
-                                coverart::release_index_url("59211ea4"),
+                                coverart::release_index_url("59211ea4-1111-4111-8111-111111111111"),
                                 "https://coverartarchive.org/x/1-1200.jpg".to_string(),
                             ]
                         },
@@ -1667,6 +2257,7 @@ fn a_removed_catalogued_front_is_recovered_before_a_rescan() {
                     &super::super::fetch::EVERYTHING,
                     false,
                     full,
+                    false,
                 );
                 assert!(
                     found.targets.is_empty(),
@@ -1694,7 +2285,10 @@ fn a_retained_edition_fallback_asks_the_edition_artwork_namespace() {
     catalog.releases[0].mbid = None;
     let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
     let candidate = musicbrainz::release(
-        &aede_core::json::parse(r#"{"id":"59211ea4","title":"Kind of Blue"}"#).unwrap(),
+        &aede_core::json::parse(
+            r#"{"id":"59211ea4-1111-4111-8111-111111111111","title":"Kind of Blue"}"#,
+        )
+        .unwrap(),
     )
     .unwrap();
     let mut layer = Sources::default();
@@ -1710,7 +2304,10 @@ fn a_retained_edition_fallback_asks_the_edition_artwork_namespace() {
     let before = sources::to_json(&layer);
     let selected = targets(&catalog, &layer);
     assert_eq!(selected.len(), 1);
-    assert_eq!(selected[0].url, coverart::release_index_url("59211ea4"));
+    assert_eq!(
+        selected[0].url,
+        coverart::release_index_url("59211ea4-1111-4111-8111-111111111111")
+    );
     assert_eq!(sources::to_json(&layer), before, "planning is read-only");
 
     let mut transport = Canned::new(vec![Ok(r#"{"images":[]}"#.into())], vec![]);
@@ -1723,7 +2320,12 @@ fn a_retained_edition_fallback_asks_the_edition_artwork_namespace() {
         &asked(Size::Thumbnail(1200), false, false),
     )
     .unwrap();
-    assert_eq!(transport.asked, [coverart::release_index_url("59211ea4")]);
+    assert_eq!(
+        transport.asked,
+        [coverart::release_index_url(
+            "59211ea4-1111-4111-8111-111111111111"
+        )]
+    );
     assert_eq!(layer.get(&entity, sources::MUSICBRAINZ), Some(&claim));
     assert!(
         !cover_in(&dir).exists(),

@@ -317,6 +317,14 @@ impl Scope {
                 holds.releases.insert(release);
             }
         }
+        for credit in &catalog.credits {
+            if credit.entity_kind == EntityKind::Track
+                && holds.tracks.contains(&credit.entity_id)
+                && let Some(artist) = catalog.artist(credit.artist_id)
+            {
+                holds.artists.insert(artist.key.clone());
+            }
+        }
         // The album artist is credited on the record rather than on each of
         // its tracks, so a folder holding a record whose tracks name only the
         // guests would otherwise not reach the person whose record it is.
@@ -426,7 +434,7 @@ pub(super) fn print_nothing_to_ask(asked: &Asked<'_>) {
     } else {
         format!("nothing to ask about for {narrowed}")
     };
-    println!("  {}", ui::dim(&message));
+    println!("  {}", ui::dim(&ui::literal(&message)));
 }
 
 /// `true` when one of the names typed reaches this thing.
@@ -455,7 +463,18 @@ pub(super) fn has_source_answer(
     source_id: &str,
 ) -> bool {
     held.get(entity, source)
-        .is_some_and(|record| record.source_id.as_deref() == Some(source_id))
+        .is_some_and(|record| record.matches_source_id(source_id))
+}
+
+/// A refusal applies to this provider identity even if another image is requested.
+pub(super) fn has_rejected_source(
+    held: &sources::Sources,
+    entity: &EntityRef,
+    source: &str,
+    source_id: &str,
+) -> bool {
+    held.review_for_identity(entity, source, Some(source_id))
+        .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
 }
 
 /// Exact reviewed or tagged artist identities eligible for local artwork.
@@ -480,12 +499,8 @@ pub(super) fn artist_image_candidates<'a>(
             let record = held.get(&entity, sources::MUSICBRAINZ).filter(|record| {
                 held.is_trusted(catalog, record) && matches!(record.facts, Facts::Artist(_))
             });
-            let mbid = record
-                .and_then(|record| record.source_id.clone())
-                .or_else(|| {
-                    aede_core::label_logo::Identity::artist(catalog, held, artist.id)
-                        .and_then(|identity| identity.mbid)
-                })?;
+            let mbid = aede_core::label_logo::Identity::artist(catalog, held, artist.id)
+                .and_then(|identity| identity.mbid)?;
             let facts = record
                 .and_then(|record| match &record.facts {
                     Facts::Artist(facts) => Some(facts.clone()),
@@ -898,16 +913,20 @@ pub(super) fn lookup_continues(
         .source_id
         .as_deref()
         .or_else(|| record.musicbrainz_recording_identity());
-    previous == Some(canonical)
+    previous.is_some_and(|id| musicbrainz::same_id(id, canonical))
         || (musicbrainz::valid_id(canonical)
             && queried
                 .filter(|id| musicbrainz::valid_id(id))
                 .is_some_and(|id| {
-                    previous == Some(id) || record.musicbrainz_lookup_alias() == Some(id)
+                    previous.is_some_and(|previous| musicbrainz::same_id(previous, id))
+                        || record
+                            .musicbrainz_lookup_alias()
+                            .is_some_and(|alias| musicbrainz::same_id(alias, id))
                 }))
 }
 
 /// Keep either decision only when the lookup proves it is still this identity.
+/// An explicit canonical decision wins over one carried forward from its alias.
 pub(super) fn continued_lookup_review(
     held: &sources::Sources,
     entity: &EntityRef,
@@ -918,7 +937,10 @@ pub(super) fn continued_lookup_review(
     if !lookup_continues(previous, canonical, queried) {
         return None;
     }
-    let mut review = held.review_for(previous)?.clone();
+    let canonical_review = held.review_for_identity(entity, sources::MUSICBRAINZ, Some(canonical));
+    let mut review = canonical_review
+        .or_else(|| held.review_for(previous))?
+        .clone();
     review.source_id = Some(canonical.to_string());
     Some(review)
 }
@@ -934,7 +956,10 @@ pub(super) fn lookup_selector<'a>(
     let alias = record.musicbrainz_lookup_alias();
     record
         .local_musicbrainz_id(catalog)
-        .filter(|local| *local == canonical || Some(*local) == alias)
+        .filter(|local| {
+            musicbrainz::same_id(local, canonical)
+                || alias.is_some_and(|alias| musicbrainz::same_id(local, alias))
+        })
         .or(alias)
         .or(Some(canonical))
 }
@@ -995,12 +1020,16 @@ fn recording_credit_targets<'a>(
             ]
             .into_iter()
             .flatten()
-            .map(|id| (record.key.as_str(), id))
+            .map(|id| (record.key.as_str(), musicbrainz::id_key(id)))
         })
         .collect();
     let mut targets = Vec::new();
     for recording in &catalog.recordings {
-        let Some(mbid) = recording.mbid.as_deref() else {
+        let Some(mbid) = recording
+            .mbid
+            .as_deref()
+            .filter(|id| musicbrainz::valid_id(id))
+        else {
             continue;
         };
         let Some(&track_id) = recording.track_ids.iter().find(|&&track_id| {
@@ -1028,8 +1057,9 @@ fn recording_credit_targets<'a>(
         };
         if !asked.again
             && recording.track_ids.iter().any(|&id| {
-                EntityRef::of(catalog, EntityKind::Track, id)
-                    .is_some_and(|reference| completed.contains(&(reference.key.as_str(), mbid)))
+                EntityRef::of(catalog, EntityKind::Track, id).is_some_and(|reference| {
+                    completed.contains(&(reference.key.as_str(), musicbrainz::id_key(mbid)))
+                })
             })
         {
             continue;
@@ -1055,7 +1085,7 @@ fn rich_credits(
     }
     if args.has("dry-run") {
         for (_, title, _) in &targets {
-            println!("  {}", ui::dim(title));
+            println!("  {}", ui::dim(&ui::literal(title)));
         }
         println!("  {}", ui::dim("nothing was asked: --dry-run"));
         return Ok(true);
@@ -1090,10 +1120,13 @@ fn rich_credits(
                 Some(mut candidate) => {
                     // Refreshing the already confirmed canonical recording
                     // must not discard its earlier verified lookup alias.
-                    let prior_alias = if candidate.mbid == mbid {
+                    let prior_alias = if musicbrainz::same_id(&candidate.mbid, mbid) {
                         held.get(&entity, sources::MUSICBRAINZ)
                             .filter(|record| {
-                                record.source_id.as_deref() == Some(candidate.mbid.as_str())
+                                record
+                                    .source_id
+                                    .as_deref()
+                                    .is_some_and(|id| musicbrainz::same_id(id, &candidate.mbid))
                             })
                             .and_then(SourceRecord::musicbrainz_lookup_alias)
                     } else {
@@ -1161,7 +1194,10 @@ fn edition_credit_targets<'a>(
         .releases
         .iter()
         .filter_map(|release| {
-            let mbid = release.mbid.as_deref()?;
+            let mbid = release
+                .mbid
+                .as_deref()
+                .filter(|id| musicbrainz::valid_id(id))?;
             if !asked.scope.has_release(release.id) {
                 return None;
             }
@@ -1206,7 +1242,7 @@ fn edition_credits(
     }
     if args.has("dry-run") {
         for (_, title, _) in &targets {
-            println!("  {}", ui::dim(title));
+            println!("  {}", ui::dim(&ui::literal(title)));
         }
         println!("  {}", ui::dim("nothing was asked: --dry-run"));
         return Ok(());
@@ -1248,7 +1284,26 @@ fn edition_credits(
                     if let Some(previous_record) = held.get(&entity, sources::MUSICBRAINZ)
                         && let Facts::Release(previous) = &previous_record.facts
                     {
-                        facts.cover_art = facts.cover_art.or_else(|| previous.cover_art.clone());
+                        // A credit refresh must not reattribute an earlier group's
+                        // or edition's artwork to a different MusicBrainz identity.
+                        if previous_record
+                            .source_id
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case(&candidate.mbid))
+                            && matches!(
+                                previous_record.musicbrainz_release_identity(),
+                                Some(sources::MusicBrainzReleaseIdentity::Edition(_))
+                            ) == (facts.edition_mbid.as_deref() == Some(candidate.mbid.as_str()))
+                            && (previous.edition_mbid.is_none()
+                                || previous_record.matches_edition(mbid)
+                                || facts
+                                    .edition_mbid
+                                    .as_deref()
+                                    .is_some_and(|id| previous_record.matches_edition(id)))
+                        {
+                            facts.cover_art =
+                                facts.cover_art.or_else(|| previous.cover_art.clone());
+                        }
                         if facts.edition_lookup_mbid.is_none()
                             && facts
                                 .edition_mbid
@@ -1257,7 +1312,11 @@ fn edition_credits(
                         {
                             facts.edition_lookup_mbid = previous.edition_lookup_mbid.clone();
                         }
-                        if previous_record.source_id.as_deref() == Some(candidate.mbid.as_str()) {
+                        if previous_record
+                            .source_id
+                            .as_deref()
+                            .is_some_and(|id| musicbrainz::same_id(id, &candidate.mbid))
+                        {
                             facts.lookup_mbid = previous.lookup_mbid.clone();
                         }
                     }
@@ -1403,12 +1462,16 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
     // say what a folder holds.
     let catalog = if let Some(reference) = scoped_lyrics {
         let catalog_path = aede_core::store::catalog_path(&data_dir);
-        let catalog =
-            if let Some(reader) = aede_core::store::sqlite::browse::Reader::open(&catalog_path)? {
-                reader.lyrics_track(&reference)?
-            } else {
-                super::load(args)?
-            };
+        let reader = if aede_core::store::sqlite::is_catalog(&catalog_path) {
+            aede_core::store::sqlite::browse::Reader::open(&catalog_path)?
+        } else {
+            None
+        };
+        let catalog = if let Some(reader) = reader {
+            reader.lyrics_track(&reference)?
+        } else {
+            super::load(args)?
+        };
         let expected = reference
             .resolve(&catalog)
             .and_then(|id| catalog.track(id))
@@ -1485,10 +1548,10 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
     if !scope.folders().is_empty() {
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "only what is under {}",
                 scope.folders().join(", ")
-            ))
+            )))
         );
     }
 
@@ -1496,8 +1559,9 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
     // archive does not generate must be refused before a summaries pass has
     // spent ten minutes on the network for it.
     let shell_locale = std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LANG"))
-        .ok();
+        .ok()
+        .filter(|locale| !locale.is_empty())
+        .or_else(|| std::env::var("LANG").ok());
     let asked = Asked {
         names: &wanted,
         scope: &scope,
@@ -1571,7 +1635,11 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
             if !args.has("full") && held.get(&entity, sources::MUSICBRAINZ).is_some() {
                 continue;
             }
-            targets.push((entity, artist.name.clone(), artist.mbid.clone()));
+            targets.push((
+                entity,
+                artist.name.clone(),
+                artist.mbid.clone().filter(|id| musicbrainz::valid_id(id)),
+            ));
         }
     }
     // The albums, decided before anything is asked, so that one estimate and
@@ -1613,10 +1681,10 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
     );
     if args.has("dry-run") {
         for (_, name, _) in &targets {
-            println!("  {}", ui::dim(name));
+            println!("  {}", ui::dim(&ui::literal(name)));
         }
         for title in super::releases::names(&albums) {
-            println!("  {}", ui::dim(title));
+            println!("  {}", ui::dim(&ui::literal(title)));
         }
         println!("  {}", ui::dim("nothing was asked: --dry-run"));
         return Ok(());
@@ -1716,7 +1784,9 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
                 let mut facts = candidate.facts;
                 facts.lookup_mbid = mbid
                     .as_ref()
-                    .filter(|id| musicbrainz::valid_id(id) && *id != &candidate.mbid)
+                    .filter(|id| {
+                        musicbrainz::valid_id(id) && !musicbrainz::same_id(id, &candidate.mbid)
+                    })
                     .cloned();
                 let retained_review =
                     continued_lookup_review(&held, entity, &candidate.mbid, mbid.as_deref());
@@ -1792,7 +1862,7 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
         );
     }
     offer_next_steps(&catalog, &held, &data_dir, &asked.langs);
-    println!("  {}", ui::dim(&path.display().to_string()));
+    println!("  {}", ui::dim(&ui::literal(&path.display().to_string())));
     Ok(())
 }
 

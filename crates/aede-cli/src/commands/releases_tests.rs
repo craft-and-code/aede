@@ -48,6 +48,45 @@ fn only(catalog: &Catalog) -> Target {
     found.remove(0)
 }
 
+#[test]
+fn malformed_local_identifiers_never_become_exact_album_lookups() {
+    let group = "11111111-1111-4111-8111-111111111111";
+    for invalid in [" ", "not-an-mbid", "../recording?query=other"] {
+        let catalog = library(
+            "Example Album",
+            "Example Band",
+            &[
+                ("musicbrainz_albumid", invalid),
+                ("musicbrainz_releasegroupid", group),
+            ],
+        );
+        assert!(
+            only(&catalog)
+                .url()
+                .contains(&format!("/release-group/{group}?")),
+            "invalid edition must not hide a usable group: {invalid}"
+        );
+        let catalog = library(
+            "Example Album",
+            "Example Band",
+            &[
+                ("musicbrainz_albumid", invalid),
+                ("musicbrainz_releasegroupid", invalid),
+            ],
+        );
+        let target = only(&catalog);
+        assert!(target.url().contains("/release-group/?query="));
+        let answer = parse(&format!(
+            r#"{{"release-groups":[{{"id":"{group}","title":"Example Album","score":100}}]}}"#
+        ))
+        .unwrap();
+        let (_, confidence) = target.read(&answer).unwrap();
+        assert!(!confidence.is_certain());
+        let edition = parse(&format!(r#"{{"id":"{group}","relations":[]}}"#)).unwrap();
+        assert!(edition_lookup(&edition, invalid).is_none());
+    }
+}
+
 struct Canned {
     answers: Vec<aede_core::json::Json>,
     asked: Vec<String>,
@@ -269,10 +308,16 @@ fn an_edition_identifier_asks_for_the_label_and_the_album_at_once() {
     let catalog = library(
         "Kind of Blue",
         "Miles Davis",
-        &[("musicbrainz_albumid", "59211ea4")],
+        &[(
+            "musicbrainz_albumid",
+            "59211ea4-0000-4000-8000-000000000001",
+        )],
     );
     let url = only(&catalog).url();
-    assert!(url.contains("/release/59211ea4"), "{url}");
+    assert!(
+        url.contains("/release/59211ea4-0000-4000-8000-000000000001"),
+        "{url}"
+    );
     assert!(url.contains("inc=labels+release-groups"), "{url}");
     assert!(!url.contains("query="), "a lookup, not a search: {url}");
 }
@@ -355,10 +400,16 @@ fn a_group_identifier_alone_asks_for_the_group() {
     let catalog = library(
         "Kind of Blue",
         "Miles Davis",
-        &[("musicbrainz_releasegroupid", "c9fdb94c")],
+        &[(
+            "musicbrainz_releasegroupid",
+            "c9fdb94c-0000-4000-8000-000000000001",
+        )],
     );
     let url = only(&catalog).url();
-    assert!(url.contains("/release-group/c9fdb94c"), "{url}");
+    assert!(
+        url.contains("/release-group/c9fdb94c-0000-4000-8000-000000000001"),
+        "{url}"
+    );
     assert!(!url.contains("query="), "still a lookup: {url}");
 }
 
@@ -399,10 +450,13 @@ fn a_lookup_is_a_certainty_and_a_search_is_scored() {
     let identified = library(
         "Kind of Blue",
         "Miles Davis",
-        &[("musicbrainz_albumid", "59211ea4")],
+        &[(
+            "musicbrainz_albumid",
+            "59211ea4-0000-4000-8000-000000000001",
+        )],
     );
     let answer = parse(
-        r#"{"id":"59211ea4","title":"Kind of Blue",
+        r#"{"id":"59211ea4-0000-4000-8000-000000000001","title":"Kind of Blue",
             "label-info":[{"label":{"name":"Columbia"}}],
             "release-group":{"id":"55555555-5555-4555-8555-555555555555","title":"Kind of Blue",
               "primary-type":"Album","first-release-date":"1959-08-17"}}"#,
@@ -420,7 +474,7 @@ fn a_lookup_is_a_certainty_and_a_search_is_scored() {
             label: Some("Columbia".to_string()),
             label_mbid: None,
             cover_art: None,
-            edition_mbid: Some("59211ea4".to_string()),
+            edition_mbid: Some("59211ea4-0000-4000-8000-000000000001".to_string()),
             edition_lookup_mbid: None,
             credits: vec![],
             relationships_complete: true,
@@ -483,7 +537,7 @@ fn an_album_already_answered_is_not_asked_about_twice() {
     held.set(SourceRecord {
         key: entity.key,
         source: sources::MUSICBRAINZ.to_string(),
-        source_id: Some("c9fdb94c".to_string()),
+        source_id: Some("c9fdb94c-0000-4000-8000-000000000001".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Release(ReleaseFacts::default()),

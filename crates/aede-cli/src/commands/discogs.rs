@@ -52,7 +52,12 @@ pub(super) fn run(
                 && (label.mbid.is_some()
                     || held
                         .get(&entity, sources::MUSICBRAINZ)
-                        .is_some_and(|r| r.source_id.is_some() && held.is_trusted(catalog, r)))
+                        .is_some_and(|r| {
+                            held.is_trusted(catalog, r)
+                                && (r.source_id.is_some()
+                                    || matches!(&r.facts, Facts::Label(facts)
+                                        if facts.discogs.as_deref().and_then(discogs::label_id).is_some()))
+                        }))
                 && !has_wikipedia_biography(catalog, held, &entity)
                 && (asked.again
                     || !held.get(&entity, discogs::SOURCE).is_some_and(|r| {
@@ -205,16 +210,17 @@ fn refresh(
             "review this label's MusicBrainz identity before fetching its Discogs profile".into(),
         );
     }
-    let mbid = previous
-        .as_ref()
-        .and_then(|row| super::fetch::lookup_selector(catalog, row).map(str::to_string))
-        .or_else(|| label.mbid.clone())
-        .ok_or("this label has no MusicBrainz ID; run aede fetch --labels first")?;
     let mut link = previous.as_ref().and_then(|row| match &row.facts {
         Facts::Label(facts) => facts.discogs.clone(),
         _ => None,
     });
     if link.is_none() {
+        let mbid = previous
+            .as_ref()
+            .and_then(|row| super::fetch::lookup_selector(catalog, row).map(str::to_string))
+            .or_else(|| label.mbid.clone())
+            .filter(|id| musicbrainz::valid_id(id))
+            .ok_or("this label has no usable MusicBrainz ID; run aede fetch --labels first")?;
         let url = format!(
             "{}/label/{mbid}?fmt=json&inc={}",
             musicbrainz::WEB_SERVICE,
@@ -242,9 +248,10 @@ fn refresh(
             });
             if let Facts::Label(facts) = &mut record.facts {
                 facts.discogs = Some(url.clone());
-                facts.lookup_mbid = (musicbrainz::valid_id(&mbid) && mbid != candidate.mbid)
-                    .then_some(mbid)
-                    .or(facts.lookup_mbid.take());
+                facts.lookup_mbid = (musicbrainz::valid_id(&mbid)
+                    && !musicbrainz::same_id(&mbid, &candidate.mbid))
+                .then_some(mbid)
+                .or(facts.lookup_mbid.take());
             }
             record.source_id = Some(candidate.mbid);
             held.set(record);
@@ -254,29 +261,48 @@ fn refresh(
             sources::save(held, path)?;
         }
     }
+    // Completing a link may reveal a canonical identity with its own rejection.
+    // Keep that confirmed evidence, but do not use its relationship as authority.
+    if held
+        .get(&entity, sources::MUSICBRAINZ)
+        .is_some_and(|record| !held.is_trusted(catalog, record))
+    {
+        return Err(
+            "review this label's MusicBrainz identity before fetching its Discogs profile".into(),
+        );
+    }
     let url = link.ok_or("MusicBrainz has no Discogs link for this label")?;
     let id = discogs::label_id(&url).ok_or("MusicBrainz gave an unusable Discogs label link")?;
+    let source_id = id.to_string();
     let answer = ask_discogs(&discogs::api_url(id)).map_err(|why| format!("Discogs: {why}"))?;
     let mut prose = discogs::profile(&answer, id, &label.name)
         .ok_or("Discogs returned no profile matching this label")?;
     let markup = prose.text.clone();
-    let cached_text = held.get(&entity, discogs::SOURCE).and_then(|record| {
-        let Facts::Label(facts) = &record.facts else {
-            return None;
-        };
-        (facts.summary_markup.as_deref() == Some(markup.as_str())
-            && facts.summary.as_ref().is_some_and(|summary| {
-                discogs::referenced_labels(&summary.text).is_empty()
-                    && discogs::referenced_artists(&summary.text).is_empty()
-            }))
-        .then(|| facts.summary.as_ref().map(|summary| summary.text.clone()))
-        .flatten()
-    });
-    prose.text = if let Some(text) = cached_text {
-        text
+    let label_ids = discogs::referenced_labels(&markup);
+    let artist_ids = discogs::referenced_artists(&markup);
+    let now = clock::now_seconds();
+    let cached_text = held
+        .get(&entity, discogs::SOURCE)
+        .filter(|record| {
+            (!label_ids.is_empty() || !artist_ids.is_empty())
+                && record.source_id.as_deref() == Some(source_id.as_str())
+                && discogs::fresh(record.fetched_at, now)
+        })
+        .and_then(|record| {
+            let Facts::Label(facts) = &record.facts else {
+                return None;
+            };
+            let summary = facts.summary.as_ref()?;
+            (facts.summary_markup.as_deref() == Some(markup.as_str())
+                && discogs::referenced_labels(&summary.text).is_empty()
+                && discogs::referenced_artists(&summary.text).is_empty())
+            .then(|| (summary.text.clone(), record.fetched_at))
+        });
+    let (text, fetched_at) = if let Some(cached) = cached_text {
+        // The bundle remains as old as its unchecked linked names. Repeated
+        // profile visits must not renew those names indefinitely.
+        cached
     } else {
-        let label_ids = discogs::referenced_labels(&markup);
-        let artist_ids = discogs::referenced_artists(&markup);
         let names_to_resolve = label_ids.len() + artist_ids.len();
         if names_to_resolve > 0 {
             println!("  Resolving {names_to_resolve} Discogs names...");
@@ -297,13 +323,14 @@ fn refresh(
                 .ok_or_else(|| format!("Discogs did not identify linked artist {artist_id}"))?;
             artists.insert(artist_id, name);
         }
-        discogs::render_profile(&markup, &labels, &artists)
+        (discogs::render_profile(&markup, &labels, &artists), now)
     };
+    prose.text = text;
     held.set(SourceRecord {
         key: entity.key,
         source: discogs::SOURCE.to_string(),
-        source_id: Some(id.to_string()),
-        fetched_at: clock::now_seconds(),
+        source_id: Some(source_id),
+        fetched_at,
         // This source was reached by its exact linked numeric identifier.
         // The reviewed MusicBrainz match keeps its own original confidence.
         confidence: sources::Confidence::Identified,

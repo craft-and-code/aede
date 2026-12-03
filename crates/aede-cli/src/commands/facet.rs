@@ -131,7 +131,6 @@ pub fn show_label(args: &Args) -> Res {
     print_albums(&catalog, &releases, args)?;
     print_artists(&catalog, &tracks, args)?;
     for &id in &ids {
-        super::sources_panel_for(args, &catalog, aede_core::model::EntityKind::Label, id);
         super::sources::panel_for_held(
             &catalog,
             aede_core::model::EntityKind::Label,

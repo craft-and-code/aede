@@ -68,11 +68,11 @@ pub fn run(
         if !wanted.is_empty() || !asked.scope.is_empty() {
             println!(
                 "  {}",
-                ui::dim(&super::fetch::nothing_named(
+                ui::dim(&ui::literal(&super::fetch::nothing_named(
                     wanted,
                     asked.scope,
                     self::targets(catalog, held, wanted, asked.scope, true).len()
-                ))
+                )))
             );
             return Ok(());
         }
@@ -172,7 +172,7 @@ fn browse(
         // asking again for the same nothing is how a miscount becomes a loop.
         let arrived = rows.len();
         for row in rows {
-            if !seen.insert(row.mbid.clone()) {
+            if !seen.insert(musicbrainz::id_key(&row.mbid).into_owned()) {
                 return Err(Refusal::Failed(
                     "MusicBrainz repeated an album across discography pages".into(),
                 ));
@@ -259,7 +259,11 @@ fn targets(
         let Facts::Artist(artist) = &record.facts else {
             continue;
         };
-        let Some(mbid) = record.source_id.clone() else {
+        let Some(mbid) = record
+            .source_id
+            .clone()
+            .filter(|id| musicbrainz::valid_id(id))
+        else {
             continue;
         };
         if !again && artist.discography_is_cached() {
@@ -505,7 +509,7 @@ fn left_out(rows: &[Absent], everything: bool) {
     }
 }
 
-/// Which artist a set-aside record belongs to, as the stored discographies say.
+/// The artists credited with a set-aside record, as the stored discographies say.
 ///
 /// Not kept on the record itself: a set-aside is keyed on the release group,
 /// which is globally unique, so no artist is needed to tell two apart. But a
@@ -517,6 +521,7 @@ fn left_out(rows: &[Absent], everything: bool) {
 /// is still shown, because a decision the reader took must not disappear
 /// because a fetch was undone.
 fn whose(catalog: &Catalog, held: &sources::Sources, release_group: &str) -> String {
+    let mut artists = std::collections::BTreeSet::new();
     for record in &held.records {
         if record.source != sources::MUSICBRAINZ {
             continue;
@@ -524,20 +529,26 @@ fn whose(catalog: &Catalog, held: &sources::Sources, release_group: &str) -> Str
         let Facts::Artist(facts) = &record.facts else {
             continue;
         };
-        if !facts.discography.iter().any(|k| k.mbid == release_group) {
+        if !facts
+            .discography
+            .iter()
+            .any(|k| musicbrainz::same_id(&k.mbid, release_group))
+        {
             continue;
         }
         // The catalog's spelling when it holds the artist, the layer's key
         // otherwise — a name is better than nothing, and this row exists to
         // be recognised.
-        return record
-            .entity()
-            .resolve(catalog)
-            .and_then(|id| catalog.artist(id))
-            .map(|artist| artist.name.clone())
-            .unwrap_or_else(|| record.key.clone());
+        artists.insert(
+            record
+                .entity()
+                .resolve(catalog)
+                .and_then(|id| catalog.artist(id))
+                .map(|artist| artist.name.clone())
+                .unwrap_or_else(|| record.key.clone()),
+        );
     }
-    String::new()
+    artists.into_iter().collect::<Vec<_>>().join(", ")
 }
 
 /// `aede missing --forget <text>`: take a record off the report, or put it back.
@@ -591,7 +602,12 @@ fn set_aside(
 
     let aside = local_asides(user);
     let all = absent(catalog, held, &aside, false);
-    let found: Vec<&Absent> = all.iter().filter(|a| matches(a, &wanted)).collect();
+    let mut groups = std::collections::BTreeSet::new();
+    let found: Vec<&Absent> = all
+        .iter()
+        .filter(|a| matches(a, &wanted))
+        .filter(|a| groups.insert(musicbrainz::id_key(&a.known.mbid)))
+        .collect();
     match found.len() {
         0 => Err("nothing missing answers to that".into()),
         // Several equally good answers are refused rather than arbitrated —
@@ -636,7 +652,7 @@ fn set_aside(
     }
 }
 
-/// The set-aside decisions a run is about, each with the artist it belongs to.
+/// The set-aside decisions a run is about, each with its credited artists.
 ///
 /// The names typed used to be **swallowed**: `aede missing "MIKA" --list`
 /// listed every decision on file and said nothing about the word. The fourth

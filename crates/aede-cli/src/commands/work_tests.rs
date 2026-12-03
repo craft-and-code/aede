@@ -6,6 +6,48 @@ use aede_core::sources::{
 use aede_core::tags::RawTags;
 
 #[test]
+fn m1_audit_work_recording_unions_compare_declared_uuid_identity_before_names() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for (local_id, source_id, same) in [
+        (lower.to_ascii_uppercase(), lower, true),
+        ("OPAQUE-WORK".into(), "opaque-work", false),
+    ] {
+        let work = aede_core::model::Work {
+            title: "Example Work".into(),
+            mbid: local_id,
+            recording_ids: vec![0],
+            ..Default::default()
+        };
+        let links = [
+            (1, source_id, true),
+            (2, "12345678-1234-4234-8234-123456789abc", true),
+            (3, source_id, false),
+        ]
+        .into_iter()
+        .map(|(recording_id, mbid, trusted)| sources::SourcedWorkLink {
+            recording_id,
+            work: WorkLink {
+                mbid: mbid.into(),
+                title: "Example Work".into(),
+                ..Default::default()
+            },
+            source: sources::MUSICBRAINZ.into(),
+            confidence: Confidence::Identified,
+            review: None,
+            trusted,
+            fetched_at: 1,
+        })
+        .collect::<Vec<_>>();
+        assert_eq!(
+            recordings_of_work(&work, &links)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            if same { vec![0, 1] } else { vec![0] }
+        );
+    }
+}
+
+#[test]
 fn canonical_work_unites_only_trusted_same_identity_recordings() {
     let mut scanned = Vec::new();
     for (index, recording, work) in [

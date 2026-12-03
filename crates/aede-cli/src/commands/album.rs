@@ -60,6 +60,7 @@ pub fn show_album(args: &Args) -> Res {
     let sourced_credits = held.credit_links(&catalog);
     let edition_credits = held.edition_credit_links(&catalog);
     let parent_works = held.work_parent_links(&catalog);
+    let artists = aede_core::credit_artists::CreditArtists::new(&catalog, &held);
 
     if kind == TitleMatch::Partial {
         println!(
@@ -81,6 +82,7 @@ pub fn show_album(args: &Args) -> Res {
             &sourced_credits,
             &edition_credits,
             &parent_works,
+            &artists,
         );
         super::sources_panel_for(args, &catalog, EntityKind::Release, release.id);
         super::panel_for(args, &catalog, EntityKind::Release, release.id);
@@ -161,6 +163,7 @@ fn print_album(
     sourced_credits: &[sources::SourcedCreditLink],
     edition_credits: &[sources::SourcedEditionCreditLink],
     parent_works: &[sources::SourcedWorkParentLink],
+    artists: &aede_core::credit_artists::CreditArtists<'_>,
 ) -> super::navigation::Navigation {
     let mut navigation = super::navigation::Navigation::default();
     let artist = release
@@ -333,7 +336,6 @@ fn print_album(
     .limit(2, 36)
     .limit(3, 36);
     let mut movement_count = 0;
-    let mut navigated_parents = std::collections::BTreeSet::new();
     for &track_id in &release.track_ids {
         let Some(track) = catalog.track(track_id) else {
             continue;
@@ -366,23 +368,21 @@ fn print_album(
                 link.trusted && link.applicable_recording_ids.contains(&track.recording_id)
             })
             .collect();
-        parents.sort_by(|left, right| left.parent.mbid.cmp(&right.parent.mbid));
-        parents.dedup_by(|left, right| left.parent.mbid == right.parent.mbid);
+        parents.sort_by(|left, right| {
+            aede_core::musicbrainz::id_key(&left.parent.mbid)
+                .cmp(&aede_core::musicbrainz::id_key(&right.parent.mbid))
+                .then_with(|| left.parent.mbid.cmp(&right.parent.mbid))
+        });
+        parents.dedup_by(|left, right| {
+            aede_core::musicbrainz::same_id(&left.parent.mbid, &right.parent.mbid)
+        });
         if tagged_movement.is_empty() && parents.is_empty() {
             continue;
         }
         let parent_names: Vec<_> = parents
             .iter()
             .map(|link| {
-                if navigated_parents.insert(link.parent.mbid.clone()) {
-                    navigation.add(
-                        "Parent work",
-                        format!(
-                            "aede work {}",
-                            super::navigation::shell_arg(&link.parent.mbid)
-                        ),
-                    );
-                }
+                navigation.source_work("Parent work", &link.parent.mbid);
                 let title = if link.parent.title.is_empty() {
                     link.parent.mbid.clone()
                 } else {
@@ -498,7 +498,7 @@ fn print_album(
                 .iter()
                 .any(|id| recording_ids.contains(id))
     }) {
-        navigation.source_artist(&link.credit.artist_mbid);
+        navigation.credit_artist(catalog, artists, &link.credit);
     }
     super::print_sourced_edition_credits(
         catalog,
@@ -512,7 +512,7 @@ fn print_album(
         .iter()
         .filter(|link| link.trusted && link.release_id == release.id)
     {
-        navigation.source_artist(&link.credit.artist_mbid);
+        navigation.credit_artist(catalog, artists, &link.credit);
     }
     navigation
 }

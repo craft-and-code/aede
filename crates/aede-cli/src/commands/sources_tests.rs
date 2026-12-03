@@ -15,6 +15,129 @@ use aede_core::sources::{ArtistFacts, ReleaseFacts};
 use aede_core::tags::RawTags;
 
 #[test]
+fn unreadable_completed_memberships_cannot_replace_retained_artist_links() {
+    use aede_core::{conclusions, json, user};
+
+    let catalog = catalog_with("Jazz", "Columbia");
+    let dir = saved("membership_import", &catalog);
+    let path = sources::sources_path(&dir);
+    let input = dir.join("incoming.json");
+    let audio = dir.join("original.flac");
+    let bytes = include_bytes!("../../../aede-core/tests/fixtures/track.flac");
+    std::fs::write(&audio, bytes).unwrap();
+    user::save(&Default::default(), &user::user_path(&dir)).unwrap();
+    conclusions::save(&Default::default(), &conclusions::conclusions_path(&dir)).unwrap();
+    let document = |members: &str| {
+        json::parse(&format!(
+            r#"{{"format_version":2,"records":[{{"entity":"{}","source":"musicbrainz","source_id":"artist-id","confidence":"identified","facts":{{"relationships_complete":true,"members":{members}}}}}]}}"#,
+            artist_of(&catalog).to_token()
+        )).unwrap()
+    };
+    let member = r#"{"mbid":"player-id","name":"A Player","side":"player","kind":"member of band","attributes":["guitar"]}"#;
+    let mut held = sources::from_json(&document(&format!("[{member}]"))).unwrap();
+    held.set_review(sources::SourceReview {
+        entity: artist_of(&catalog),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some("artist-id".into()),
+        decision: sources::ReviewDecision::Accepted,
+        reviewed_at: 1,
+    });
+    sources::save(&held, &path).unwrap();
+    assert_eq!(held.membership_links(&catalog).len(), 1);
+    let snapshot = || {
+        [
+            "catalog.json",
+            "sources.json",
+            "user.json",
+            "conclusions.json",
+            "original.flac",
+        ]
+        .map(|name| std::fs::read(dir.join(name)).unwrap())
+    };
+    let before = snapshot();
+    let command = args(&dir, &["--import", input.to_str().unwrap()]);
+    for members in [
+        "null".to_string(),
+        "{}".into(),
+        format!("[{member},null]"),
+        r#"[{"mbid":"player-id","side":"unknown"}]"#.into(),
+    ] {
+        std::fs::write(&input, document(&members).to_string_pretty()).unwrap();
+        assert!(
+            sources(&command).is_err(),
+            "unreadable completed memberships admitted: {members}"
+        );
+        assert_eq!(snapshot(), before);
+        assert_eq!(sources::load_all(&path).unwrap().unwrap(), held);
+    }
+    // A genuine empty answer remains an intentional valid replacement.
+    std::fs::write(&input, document("[]").to_string_pretty()).unwrap();
+    sources(&command).unwrap();
+    let empty = sources::load_all(&path).unwrap().unwrap();
+    assert!(empty.membership_links(&catalog).is_empty());
+    assert_eq!(empty.reviews, held.reviews);
+    assert_eq!(std::fs::read(audio).unwrap(), bytes);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn contradictory_biography_imports_cannot_erase_the_retained_prose_or_its_review() {
+    for kind in [EntityKind::Artist, EntityKind::Label] {
+        let dir = sandbox(&format!("biography_receipt_{kind:?}"));
+        let path = sources::sources_path(&dir);
+        let mut held = Sources::default();
+        let prose = sources::Prose {
+            text: "Retained biography".into(),
+            url: "https://en.wikipedia.org/wiki/Example".into(),
+            lang: "en".into(),
+            licence: "CC BY-SA 4.0".into(),
+        };
+        let record = SourceRecord {
+            key: "example".into(),
+            source: "wikipedia".into(),
+            source_id: Some("Q1".into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: match kind {
+                EntityKind::Artist => Facts::Artist(ArtistFacts {
+                    summary: Some(prose),
+                    ..Default::default()
+                }),
+                EntityKind::Label => Facts::Label(LabelFacts {
+                    summary: Some(prose),
+                    ..Default::default()
+                }),
+                _ => unreachable!(),
+            },
+        };
+        held.set_review(sources::SourceReview {
+            entity: record.entity(),
+            source: record.source.clone(),
+            source_id: record.source_id.clone(),
+            decision: sources::ReviewDecision::Accepted,
+            reviewed_at: 1,
+        });
+        held.set(record);
+        sources::save(&held, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        for summary in [
+            r#"{"text":"Uncredited replacement","lang":"en"}"#,
+            r#"{"text":"Another language","url":"https://de.wikipedia.org/wiki/Example","lang":"de","licence":"CC BY-SA 4.0"}"#,
+        ] {
+            let input = dir.join("incoming.json");
+            std::fs::write(&input, format!(
+                r#"{{"format_version":2,"records":[{{"entity":"{}:example","source":"wikipedia","source_id":"Q1","confidence":"identified","facts":{{"summary_languages":["fr","en"],"summary":{summary}}}}}]}}"#,
+                kind.as_str()
+            )).unwrap();
+            assert!(sources(&args(&dir, &["--import", input.to_str().unwrap()])).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert_eq!(sources::load_all(&path).unwrap().unwrap(), held);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn unreadable_facts_imports_preserve_existing_snapshots_and_all_other_stores() {
     use aede_core::json::{self, Json};
     use aede_core::sources::{LabelFacts, TrackFacts};
@@ -558,6 +681,144 @@ fn forgetting_a_source_nobody_stored_is_an_error_and_removes_nothing() {
 }
 
 #[test]
+fn m1_audit_unreadable_decisions_refuse_the_import_before_any_existing_store_changes() {
+    use aede_core::sources::{CreditExclusion, ReviewDecision, SourceReview};
+    use aede_core::{graph::RelationRef, json::Json};
+    let catalog = catalog_with("Jazz", "Columbia");
+    let dir = saved("unreadable_decision_import", &catalog);
+    let entity = artist_of(&catalog);
+    let held = Sources {
+        records: vec![SourceRecord {
+            key: entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some("aaaaaaaa-1111-4111-8111-111111111111".into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts {
+                area: Some("Retained source fact".into()),
+                ..Default::default()
+            }),
+        }],
+        reviews: vec![SourceReview {
+            entity: entity.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some("aaaaaaaa-1111-4111-8111-111111111111".into()),
+            decision: ReviewDecision::Rejected,
+            reviewed_at: 2,
+        }],
+        credit_exclusions: vec![CreditExclusion {
+            relation: RelationRef {
+                source: entity,
+                kind: "credit:producer".into(),
+                target: EntityRef::new(EntityKind::Recording, "mbid:recording"),
+                provenance: sources::MUSICBRAINZ.into(),
+                source_id: Some("bbbbbbbb-2222-4222-8222-222222222222".into()),
+            },
+            excluded_at: 3,
+        }],
+    };
+    sources::save(&held, &sources::sources_path(&dir)).unwrap();
+    let snapshots = || {
+        [
+            "catalog.json",
+            "sources.json",
+            "user.json",
+            "conclusions.json",
+        ]
+        .map(|name| std::fs::read(dir.join(name)).ok())
+    };
+    let before = snapshots();
+    let mut incoming = held.clone();
+    incoming.records[0].source_id = Some("cccccccc-3333-4333-8333-333333333333".into());
+    incoming.reviews[0].source_id = incoming.records[0].source_id.clone();
+    let input = dir.join("incoming.json");
+    let command = args(&dir, &["--import", input.to_str().unwrap()]);
+    for (table, field) in [
+        ("records", "source_id"),
+        ("reviews", "decision"),
+        ("credit_exclusions", "target"),
+    ] {
+        let mut document = sources::to_json(&incoming);
+        let mut row = document.get(table).unwrap().as_arr().unwrap()[0].clone();
+        row.set(field, false.into());
+        document.set(table, Json::Arr(vec![row]));
+        std::fs::write(&input, document.to_string_pretty()).unwrap();
+        assert!(sources(&command).is_err(), "{table}: {field}");
+        assert_eq!(snapshots(), before, "{table}: {field}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn importing_a_new_candidate_keeps_its_previously_recorded_rejection() {
+    use aede_core::sources::{ReviewDecision, SourceReview};
+
+    let catalog = catalog_with("Jazz", "Columbia");
+    let dir = saved("candidate_review_import", &catalog);
+    let path = sources::sources_path(&dir);
+    let entity = artist_of(&catalog);
+    let old_id = "aaaaaaaa-1111-4111-8111-111111111111";
+    let next_id = "bbbbbbbb-2222-4222-8222-222222222222";
+    let later_id = "cccccccc-3333-4333-8333-333333333333";
+    let record = |id: &str| SourceRecord {
+        key: entity.key.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(id.into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts::default()),
+    };
+    let review = |id: &str, decision| SourceReview {
+        entity: entity.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(id.into()),
+        reviewed_at: 2,
+        decision,
+    };
+    let next_review = review(&next_id.to_uppercase(), ReviewDecision::Rejected);
+    let later_review = review(later_id, ReviewDecision::Accepted);
+    let held = Sources {
+        records: vec![record(old_id)],
+        reviews: vec![
+            review(old_id, ReviewDecision::Accepted),
+            next_review.clone(),
+            later_review.clone(),
+        ],
+        ..Default::default()
+    };
+    sources::save(&held, &path).unwrap();
+    let unchanged = || {
+        ["catalog.json", "user.json", "conclusions.json"]
+            .map(|name| std::fs::read(dir.join(name)).ok())
+    };
+    let before = unchanged();
+    let mut incoming = Sources {
+        records: vec![record(next_id)],
+        ..Default::default()
+    };
+    let input = dir.join("incoming.json");
+    let command = args(&dir, &["--import", input.to_str().unwrap()]);
+    std::fs::write(&input, sources::to_json(&incoming).to_string_pretty()).unwrap();
+    sources(&command).unwrap();
+    let after = sources::load_all(&path).unwrap().unwrap();
+    assert_eq!(after.records, incoming.records);
+    assert_eq!(after.reviews, [next_review, later_review.clone()]);
+    assert!(!after.is_trusted(&catalog, &after.records[0]));
+    assert_eq!(unchanged(), before);
+
+    // An explicitly imported decision may still replace that exact rejection.
+    let accepted = review(next_id, ReviewDecision::Accepted);
+    incoming.reviews.push(accepted.clone());
+    std::fs::write(&input, sources::to_json(&incoming).to_string_pretty()).unwrap();
+    sources(&command).unwrap();
+    let after = sources::load_all(&path).unwrap().unwrap();
+    assert_eq!(after.reviews, [accepted, later_review]);
+    assert!(after.is_trusted(&catalog, &after.records[0]));
+    assert_eq!(unchanged(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn duplicate_review_import_is_refused_before_existing_evidence_changes() {
     use aede_core::sources::{Prose, ReviewDecision, SourceReview};
 
@@ -777,7 +1038,35 @@ fn importing_unreadable_completed_credits_preserves_every_store() {
             0,
             r#"{"relationships_complete":true,"works":[{"mbid":"work-id","credits":{}}]}"#,
         ),
+        (
+            0,
+            r#"{"relationships_complete":true,"credits":[{"role":"composer","artist_mbid":"writer-id","attributes":[{}]}]}"#,
+        ),
+        (
+            0,
+            r#"{"relationships_complete":true,"works":[{"mbid":"work-id","attributes":{}}]}"#,
+        ),
+        (
+            0,
+            r#"{"relationships_complete":true,"works":[{"mbid":"work-id","credits":[{"role":"composer","artist_mbid":"writer-id","attributes":[null]}]}]}"#,
+        ),
+        (
+            0,
+            r#"{"relationships_complete":true,"works":[{"mbid":"work-id","parents":{}}]}"#,
+        ),
+        (
+            0,
+            r#"{"relationships_complete":true,"works":[{"mbid":"work-id","parents":[{}]}]}"#,
+        ),
+        (
+            0,
+            r#"{"relationships_complete":true,"works":[{"mbid":"work-id","parents":[{"mbid":"parent-id","attributes":[{}]}]}]}"#,
+        ),
         (1, r#"{"relationships_complete":true,"credits":{}}"#),
+        (
+            1,
+            r#"{"relationships_complete":true,"credits":[{"role":"composer","artist_mbid":"writer-id","attributes":null}]}"#,
+        ),
     ] {
         let mut incoming = sources::to_json(&held);
         let mut records = incoming.get("records").unwrap().as_arr().unwrap().to_vec();
@@ -789,6 +1078,21 @@ fn importing_unreadable_completed_credits_preserves_every_store() {
         assert!(error.to_string().contains("completed credit"), "{error}");
         assert_eq!(snapshot(), before, "{body}");
         assert_eq!(std::fs::read(&audio).unwrap(), bytes);
+    }
+    for row in [0, 1] {
+        for marker in ["null", "1", r#""true""#, "[]", "{}"] {
+            let mut incoming = sources::to_json(&held);
+            let mut records = incoming.get("records").unwrap().as_arr().unwrap().to_vec();
+            let mut facts = records[row].get("facts").unwrap().clone();
+            facts.set("relationships_complete", json::parse(marker).unwrap());
+            records[row].set("facts", facts);
+            incoming.set("records", Json::Arr(records));
+            std::fs::write(&input, incoming.to_string_pretty()).unwrap();
+            let error = sources(&command).expect_err("completion markers must be boolean");
+            assert!(error.to_string().contains("relationship marker"), "{error}");
+            assert_eq!(snapshot(), before, "row {row}: {marker}");
+            assert_eq!(std::fs::read(&audio).unwrap(), bytes);
+        }
     }
     // A complete empty answer is still a valid replacement, unlike unreadable rows.
     let mut empty = held.clone();

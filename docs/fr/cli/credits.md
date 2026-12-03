@@ -4,7 +4,7 @@ credits audite hors ligne la couverture des crédits MusicBrainz d’enregistrem
 
 credited signifie crédits utilisables ; empty, recherche terminée sans crédit ; waiting, recherche à faire ; untrusted, preuve présente non admissible ; unidentified, identité d’enregistrement insuffisante. Ces états distinguent absence de crédits et absence de recherche. Crédits d’enregistrement et d’œuvre sont séparés.
 
-La couverture d’édition utilise les mêmes états, mais exige un identifiant MusicBrainz de sortie locale non vide et une réponse terminée, approuvée, pour cette édition exacte. Une identité de groupe de sorties ou une interrogation d’enregistrement ne termine pas celle de l’édition. Les crédits manuels d’édition sont comptés séparément : ils ne prétendent pas que MusicBrainz a été interrogé.
+Les recherches d’enregistrement et d’édition exigent un UUID MusicBrainz valide. Un identifiant local absent ou malformé donne l’état `unidentified`, et non `waiting`, sans déclencher de demande de crédits. La couverture d’édition exige aussi une réponse terminée et approuvée pour cette édition exacte. Une identité de groupe de sorties ou une interrogation d’enregistrement ne termine pas celle de l’édition. Les crédits manuels d’édition sont comptés séparément : ils ne prétendent pas que MusicBrainz a été interrogé.
 
 Pour un enregistrement ou une édition en attente, copier la commande fetch ciblée affichée. --full appartient à fetch si vous voulez répéter une réponse terminée, pas à credits. --json conserve les champs d’enregistrement et ajoute la couverture d’édition pour les outils ; aucune demande réseau.
 

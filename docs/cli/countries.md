@@ -2,6 +2,8 @@
 
 countries groups artists by their MusicBrainz country/area origin, with catalog-related counts. It requires held artist evidence and never infers origin from a name or filename. Fetch artist metadata first. Sort by name/title, albums, tracks, duration/length or size; the albums key follows the implementation’s artist-count ordering for this origin summary.
 
+Only trusted artist identities contribute an origin. Human listings and failed `artists --country` selections distinguish untrusted attachments from trusted answers without an area; `aede review --all` shows pending proposals and retained decisions. A rejected or pending identity does not mean MusicBrainz supplied no area. JSON/CSV contain only usable origins.
+
 This plural command takes no positional entity name. Use the singular/detail command to open one item rather than appending a name to the list. The displayed order is deterministic. Where pagination is offered, --offset counts skipped rows from zero, --limit must be positive and --all cannot be combined with --limit. CSV/JSON exports contain the filtered, paged result shown, not automatically the whole library. Add --all when supported for a complete export. The listing is read-only.
 
 ## Syntax and arguments

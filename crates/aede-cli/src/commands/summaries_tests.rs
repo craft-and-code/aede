@@ -373,6 +373,118 @@ fn malformed_provider_documents_preserve_biographies_and_remain_retryable() {
 }
 
 #[test]
+fn m1_audit_biography_rejections_apply_before_a_matching_answer_exists() {
+    use aede_core::sources::{LabelFacts, ReviewDecision, SourceReview};
+
+    for kind in [EntityKind::Artist, EntityKind::Label] {
+        for cached_id in [None, Some("Q42"), Some("Q11649")] {
+            for (reviewed_id, decision) in [
+                ("Q11649", ReviewDecision::Rejected),
+                ("Q99", ReviewDecision::Rejected),
+                ("Q11649", ReviewDecision::Accepted),
+            ] {
+                for full in [false, true] {
+                    let dir = sandbox(&format!(
+                        "orphan_review_{kind:?}_{cached_id:?}_{reviewed_id}_{decision:?}_{full}"
+                    ));
+                    let path = sources::sources_path(&dir);
+                    let entity = EntityRef {
+                        kind,
+                        key: "biography review fixture".into(),
+                    };
+                    let wikidata = Some("https://www.wikidata.org/wiki/Q11649".into());
+                    let mut layer = Sources::default();
+                    layer.set(SourceRecord {
+                        key: entity.key.clone(),
+                        source: sources::MUSICBRAINZ.into(),
+                        source_id: Some("11111111-1111-4111-8111-111111111111".into()),
+                        fetched_at: 1,
+                        confidence: Confidence::Identified,
+                        facts: match kind {
+                            EntityKind::Artist => Facts::Artist(ArtistFacts {
+                                wikidata,
+                                ..Default::default()
+                            }),
+                            EntityKind::Label => Facts::Label(LabelFacts {
+                                wikidata,
+                                ..Default::default()
+                            }),
+                            _ => unreachable!(),
+                        },
+                    });
+                    if let Some(id) = cached_id {
+                        store(
+                            &mut layer,
+                            &Target {
+                                entity: entity.clone(),
+                                name: entity.key.clone(),
+                                id: id.into(),
+                            },
+                            Some(Prose {
+                                text: "Retained biography.".into(),
+                                url: "https://en.wikipedia.org/wiki/Retained".into(),
+                                lang: "en".into(),
+                                licence: wikipedia::LICENCE.into(),
+                            }),
+                            &[],
+                        );
+                    }
+                    layer.set_review(SourceReview {
+                        entity: entity.clone(),
+                        source: wikipedia::SOURCE.into(),
+                        source_id: Some(reviewed_id.into()),
+                        decision,
+                        reviewed_at: 2,
+                    });
+                    sources::save(&layer, &path).unwrap();
+                    let previous = layer.clone();
+                    let bytes = std::fs::read(&path).unwrap();
+                    let mut transport = Canned {
+                        answers: vec![Ok(ENTITY.into()), Ok(SUMMARY.into())],
+                        asked: Vec::new(),
+                    };
+                    let langs = ["fr".into(), "en".into()];
+                    let mut request = asked(full);
+                    request.langs = langs.to_vec();
+                    run(
+                        &mut transport,
+                        &[],
+                        &langs,
+                        &mut layer,
+                        &path,
+                        &request,
+                        None,
+                    )
+                    .unwrap();
+                    let blocked =
+                        !full && reviewed_id == "Q11649" && decision == ReviewDecision::Rejected;
+                    assert_eq!(
+                        transport.asked.len(),
+                        if blocked { 0 } else { 2 },
+                        "{kind:?}, cached={cached_id:?}, review={reviewed_id}/{decision:?}, full={full}"
+                    );
+                    assert_eq!(layer.reviews, previous.reviews);
+                    if blocked {
+                        assert_eq!(layer, previous);
+                        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    } else {
+                        let record = layer.get(&entity, wikipedia::SOURCE).unwrap();
+                        assert_eq!(record.source_id.as_deref(), Some("Q11649"));
+                        assert_eq!(
+                            layer.is_trusted(&aede_core::model::Catalog::default(), record),
+                            reviewed_id != "Q11649" || decision != ReviewDecision::Rejected,
+                            "an explicit retry keeps the rejection effective"
+                        );
+                        assert_eq!(sources::load_all(&path).unwrap().unwrap(), layer);
+                    }
+                    std::fs::remove_dir_all(dir).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_label_summary_is_fetched_and_saved_with_its_credit() {
     let dir = sandbox("label_summary");
     let path = sources::sources_path(&dir);

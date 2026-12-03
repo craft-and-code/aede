@@ -150,6 +150,10 @@ pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
     let directory = resolved_path(&data_dir(args))?;
     for name in [
         store::CATALOG_FILE,
+        store::sqlite::FILE,
+        "catalog.sqlite3-wal",
+        "catalog.sqlite3-shm",
+        "catalog.sqlite3-journal",
         aede_core::user::USER_FILE,
         aede_core::sources::SOURCES_FILE,
         aede_core::conclusions::CONCLUSIONS_FILE,

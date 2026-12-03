@@ -10,6 +10,10 @@ fn an_export_cannot_replace_active_stores_or_writer_locks() {
     std::fs::create_dir(fixture.directory.join(".integrity-work")).unwrap();
     for name in [
         "catalog.json",
+        "catalog.sqlite3",
+        "catalog.sqlite3-wal",
+        "catalog.sqlite3-shm",
+        "catalog.sqlite3-journal",
         "user.json",
         "sources.json",
         "conclusions.json",

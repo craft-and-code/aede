@@ -67,11 +67,11 @@ pub fn run(
         if !wanted.is_empty() || !asked.scope.is_empty() {
             println!(
                 "  {}",
-                ui::dim(&super::fetch::nothing_named(
+                ui::dim(&ui::literal(&super::fetch::nothing_named(
                     wanted,
                     asked.scope,
                     self::targets(held, wanted, asked.scope, true, catalog, langs).len()
-                ))
+                )))
             );
             return Ok(());
         }
@@ -303,15 +303,16 @@ fn targets(
         };
         let entity = record.entity();
         if !again
+            && held
+                .review_for_identity(&entity, wikipedia::SOURCE, Some(&id))
+                .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
+        {
+            continue;
+        }
+        if !again
             && held.get(&entity, wikipedia::SOURCE).is_some_and(|cached| {
                 if cached.source_id.as_deref() != Some(id.as_str()) {
                     return false;
-                }
-                if held
-                    .review_for(cached)
-                    .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
-                {
-                    return true;
                 }
                 let (summary, completed) = match &cached.facts {
                     Facts::Artist(facts) => (&facts.summary, &facts.summary_languages),

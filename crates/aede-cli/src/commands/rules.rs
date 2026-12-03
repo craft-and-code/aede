@@ -48,11 +48,12 @@ pub fn rules(args: &Args) -> Res {
         user::save(&personal, &user_path)?;
         sources::save(&evidence, &sources_path)?;
         println!(
-            "{} {} added, {} updated, {} kept, {} source decisions imported",
+            "{} {} added, {} updated, {} kept, {}, {} source decisions imported",
             ui::green("→"),
             report.added,
             report.updated,
             report.kept,
+            ui::plural(report.collections, "collection"),
             source_changes
         );
         return Ok(());

@@ -6,11 +6,7 @@ use aede_core::contributors::SourcedContributor;
 use aede_core::model::{Catalog, EntityKind, Id};
 use aede_core::sources::{SourcedCreditLink, Sources};
 
-use super::{
-    Res, announce_window,
-    navigation::{Navigation, shell_arg},
-    role_label, selection_output,
-};
+use super::{Res, announce_window, navigation::Navigation, role_label, selection_output};
 use crate::args::Args;
 use crate::ui::{self, Align, Table};
 
@@ -25,12 +21,16 @@ pub fn show(args: &Args, catalog: &Catalog, sources: &Sources, artist: &SourcedC
     let mut links: Vec<SourcedCreditLink> = sources
         .credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && link.credit.artist_mbid == artist.mbid)
+        .filter(|link| {
+            link.trusted && aede_core::musicbrainz::same_id(&link.credit.artist_mbid, &artist.mbid)
+        })
         .collect();
     let mut edition_links: Vec<_> = sources
         .edition_credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && link.credit.artist_mbid == artist.mbid)
+        .filter(|link| {
+            link.trusted && aede_core::musicbrainz::same_id(&link.credit.artist_mbid, &artist.mbid)
+        })
         .collect();
     if let Some(role) = args.value("role") {
         let wanted = aede_core::text::normalize(role);
@@ -166,25 +166,16 @@ pub fn show(args: &Args, catalog: &Catalog, sources: &Sources, artist: &SourcedC
     }
 
     for &recording_id in &recording_ids {
-        let identity = catalog.recording(recording_id).and_then(|recording| {
-            recording.mbid.clone().or_else(|| {
-                aede_core::user::EntityRef::of(catalog, EntityKind::Recording, recording_id)
-                    .map(|reference| reference.key)
-            })
-        });
-        if let Some(identity) = identity {
-            navigation.add(
-                "Credited recording",
-                format!("aede recording {}", shell_arg(&identity)),
-            );
-        }
+        navigation.entity(
+            catalog,
+            "Credited recording",
+            EntityKind::Recording,
+            recording_id,
+        );
     }
     for link in &links {
         if let Some(work) = &link.work {
-            navigation.add(
-                "Credited work",
-                format!("aede work {}", shell_arg(&work.mbid)),
-            );
+            navigation.source_work("Credited work", &work.mbid);
         }
     }
     let total = links.len();

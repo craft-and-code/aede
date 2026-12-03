@@ -10,6 +10,42 @@ use aede_core::user::{
 use support::PersonalLibrary;
 
 #[test]
+fn m2_collections_audit_rules_import_reports_collections_separately() {
+    let library = PersonalLibrary::new();
+    let mut incoming = UserData::default();
+    incoming
+        .save_collection(LOCAL_USER, "Portable selection", "loved", 1)
+        .unwrap();
+    let path = library.dir.join("portable-rules.json");
+    for (expression, at, expected, kept) in [
+        ("loved", 1, 1, 0),
+        ("rating:4", 2, 1, 0),
+        ("rating:4", 2, 0, 1),
+    ] {
+        incoming.collections[0].expression = expression.into();
+        incoming.collections[0].updated_at = at;
+        let document = aede_core::portable_rules::to_json(&incoming, &Default::default());
+        std::fs::write(&path, document.to_string_pretty()).unwrap();
+        let result = library.run(&["rules", "--import", path.to_str().unwrap()]);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            library
+                .data()
+                .collection(LOCAL_USER, "Portable selection")
+                .unwrap()
+                .expression,
+            expression
+        );
+        let output = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            output.contains(&format!("{expected} collection")),
+            "{output}"
+        );
+        assert!(output.contains(&format!("{kept} kept")), "{output}");
+    }
+}
+
+#[test]
 fn personal_import_refuses_raw_bytes_beyond_the_store_budget_before_writing() {
     use std::io::Write;
 

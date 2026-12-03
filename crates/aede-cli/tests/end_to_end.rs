@@ -3163,6 +3163,122 @@ fn a_label_page_credits_a_fresh_discogs_profile_and_marks_an_expired_one() {
     assert!(out.contains("update needed"), "{out}");
 }
 
+#[test]
+fn m1_audit_label_source_panels_show_each_profile_and_provenance_once() {
+    use aede_core::sources::{Confidence, Facts, LabelFacts, Prose, SourceRecord, Sources};
+
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for mode in ["fresh", "expired", "other-sources-only"] {
+        let sandbox = Sandbox::new(&format!("label_source_panel_{mode}"));
+        let root = library();
+        let audio_path = root.join("track.flac");
+        let audio_before = std::fs::read(&audio_path).unwrap();
+        let (_, err, ok) = sandbox.run(&["scan", root.to_str().unwrap()]);
+        assert!(ok, "stderr: {err}");
+        let catalog_path = aede_core::store::catalog_path(&sandbox.dir);
+        let catalog_before = std::fs::read(&catalog_path).unwrap();
+        let mut held = Sources::default();
+        let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+        held.set(SourceRecord {
+            key: "columbia".into(),
+            source: "musicbrainz".into(),
+            source_id: Some(mbid.into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Label(LabelFacts {
+                wikidata: Some("https://www.wikidata.org/wiki/Q123".into()),
+                discogs: Some(aede_core::discogs::label_url(123)),
+                ..Default::default()
+            }),
+        });
+        held.set(SourceRecord {
+            key: "columbia".into(),
+            source: "wikipedia".into(),
+            source_id: Some("Q123".into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Label(LabelFacts {
+                summary: Some(Prose {
+                    text: "A distinct Wikipedia label biography.".into(),
+                    url: "https://en.wikipedia.org/wiki/Columbia_Records".into(),
+                    lang: "en".into(),
+                    licence: "CC BY-SA 4.0".into(),
+                }),
+                ..Default::default()
+            }),
+        });
+        let has_discogs = mode != "other-sources-only";
+        if has_discogs {
+            held.set(SourceRecord {
+                key: "columbia".into(),
+                source: "discogs".into(),
+                source_id: Some("123".into()),
+                fetched_at: aede_core::clock::now_seconds()
+                    - if mode == "expired" {
+                        aede_core::discogs::MAX_AGE_SECONDS
+                    } else {
+                        0
+                    },
+                confidence: Confidence::Identified,
+                facts: Facts::Label(LabelFacts {
+                    summary: Some(Prose {
+                        text: "A distinct Discogs label profile.\r\n\r\nLabel Code: LC 1234".into(),
+                        url: aede_core::discogs::label_url(123),
+                        lang: "und".into(),
+                        licence: "CC0".into(),
+                    }),
+                    ..Default::default()
+                }),
+            });
+        }
+        let path = aede_core::sources::sources_path(&sandbox.dir);
+        aede_core::sources::save(&held, &path).unwrap();
+        let source_before = std::fs::read(&path).unwrap();
+        let (out, err, ok) = sandbox.run(&["label", "Columbia", "--offline"]);
+        assert!(ok, "{mode}: {out}\n{err}");
+        for (marker, count) in [
+            ("What sources say".to_string(), 1),
+            ("A distinct Wikipedia label biography.".into(), 1),
+            (
+                format!("musicbrainz: https://musicbrainz.org/label/{mbid}"),
+                1,
+            ),
+            ("wikipedia: https://www.wikidata.org/wiki/Q123".into(), 1),
+            (
+                "A distinct Discogs label profile.".into(),
+                usize::from(has_discogs),
+            ),
+            ("Data provided by Discogs.".into(), usize::from(has_discogs)),
+            (
+                "discogs: https://www.discogs.com/label/123".into(),
+                usize::from(has_discogs),
+            ),
+            ("update needed".into(), usize::from(mode == "expired")),
+        ] {
+            observed.push((mode, marker.clone(), out.matches(&marker).count()));
+            expected.push((mode, marker, count));
+        }
+        if has_discogs {
+            assert!(
+                out.contains("  A distinct Discogs label profile.\n\n  Label Code: LC 1234"),
+                "{mode}: {out}"
+            );
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), source_before, "{mode}");
+        assert_eq!(
+            std::fs::read(&catalog_path).unwrap(),
+            catalog_before,
+            "{mode}"
+        );
+        assert_eq!(std::fs::read(&audio_path).unwrap(), audio_before, "{mode}");
+    }
+    assert_eq!(
+        observed, expected,
+        "the retained label panel must keep every source and its provenance without a second copy from the filtered loader"
+    );
+}
+
 /// The body of one `ui::section`, up to the next heading.
 ///
 /// Sections are headings in column zero; every row under one is indented.
@@ -7572,7 +7688,7 @@ fn every_pass_that_can_reach_the_network_stops_for_dry_run() {
         &held,
         r#"{"format_version":1,"records":[
              {"entity":"artist:miles davis","source":"musicbrainz",
-              "source_id":"561d854a","fetched_at":1756600000,
+              "source_id":"561d854a-0000-4000-8000-000000000001","fetched_at":1756600000,
               "confidence":"identified",
               "facts":{"wikidata":"https://www.wikidata.org/wiki/Q93341"}}
            ]}"#,
@@ -7900,6 +8016,52 @@ fn a_collaboration_is_the_artists_it_names_and_never_an_artist_of_its_own() {
     let (out, err, ok) = sandbox.run(&["artist", "Ozzy Osbourne", "--with", "Rob Zombie"]);
     assert!(ok, "stdout: {out}\nstderr: {err}");
     assert!(out.contains("Iron Head"), "{out}");
+}
+
+#[test]
+fn merge_listing_cannot_claim_applied_rules_without_a_readable_catalogue() {
+    use aede_core::user::{self, SameArtist, UserData};
+    for corrupt in [false, true] {
+        let sandbox = Sandbox::new(&format!("merge_without_catalogue_{corrupt}"));
+        let personal = UserData {
+            same_artist: vec![SameArtist {
+                owner: user::LOCAL_USER.into(),
+                spelling: "an older spelling".into(),
+                filed_as: "an artist".into(),
+                created_at: 1,
+            }],
+            ..Default::default()
+        };
+        user::save(&personal, &user::user_path(&sandbox.dir)).unwrap();
+        if corrupt {
+            std::fs::write(aede_core::store::catalog_path(&sandbox.dir), b"{").unwrap();
+        }
+        // Establish normal CLI coordination before checking retained data bytes.
+        drop(aede_core::store_lock::StoreLock::acquire(&sandbox.dir).unwrap());
+        let before = m1_filesystem::snapshot(&sandbox.dir);
+        let (out, err, ok) = sandbox.run(&["merge", "--list"]);
+        assert!(
+            ok,
+            "statements remain readable without a catalogue: {out}\n{err}"
+        );
+        assert!(
+            out.contains("an older spelling") && out.contains("an artist"),
+            "{out}"
+        );
+        assert!(
+            out.contains("not checked"),
+            "the application state is unknown: {out}"
+        );
+        assert!(
+            !out.contains("in effect"),
+            "a missing graph cannot prove application: {out}"
+        );
+        assert!(
+            out.contains("aede scan"),
+            "the listing explains how to check the state: {out}"
+        );
+        assert_eq!(m1_filesystem::snapshot(&sandbox.dir), before);
+    }
 }
 
 #[test]

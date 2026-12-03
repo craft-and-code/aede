@@ -3,7 +3,7 @@
 use aede_core::model::EntityKind;
 use aede_core::sources;
 
-use super::{Res, data_dir, load, navigation::Navigation, navigation::shell_arg};
+use super::{Res, data_dir, load, navigation::Navigation};
 use crate::args::Args;
 use crate::ui::{self, Table};
 
@@ -66,6 +66,7 @@ pub fn show_recording(args: &Args) -> Res {
         }
     }
     let held = sources::load(&sources::sources_path(&data_dir(args)))?.unwrap_or_default();
+    let artists = aede_core::credit_artists::CreditArtists::new(&catalog, &held);
     for link in held
         .work_links(&catalog)
         .into_iter()
@@ -90,10 +91,7 @@ pub fn show_recording(args: &Args) -> Res {
             ui::since(link.fetched_at)
         );
         if link.trusted {
-            navigation.add(
-                "Source work",
-                format!("aede work {}", shell_arg(&link.work.mbid)),
-            );
+            navigation.source_work("Source work", &link.work.mbid);
         }
     }
     let source_credits: Vec<_> = held
@@ -105,7 +103,7 @@ pub fn show_recording(args: &Args) -> Res {
         if !link.trusted {
             continue;
         }
-        navigation.source_artist(&link.credit.artist_mbid);
+        navigation.credit_artist(&catalog, &artists, &link.credit);
     }
     super::print_sourced_credits(&catalog, source_credits);
     super::panel_for(args, &catalog, EntityKind::Recording, recording.id);

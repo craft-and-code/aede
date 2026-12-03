@@ -238,11 +238,8 @@ fn run_sequence(
     }
     for (index, step) in steps.into_iter().enumerate() {
         if cancellation.load(Ordering::Acquire) {
-            if generation {
-                output.exit_code = 130;
-                return Ok(output);
-            }
-            return Err("administrative task cancelled before the next enrichment stage".into());
+            output.exit_code = 130;
+            return Ok(output);
         }
         let next = execute_step(step)?;
         if let Some(progress) = &enrichment {

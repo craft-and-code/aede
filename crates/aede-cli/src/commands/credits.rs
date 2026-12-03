@@ -93,7 +93,10 @@ pub fn show_credits(args: &Args) -> Res {
             .releases
             .iter()
             .filter(|release| {
-                release.mbid.as_deref() == Some(query.as_str())
+                release
+                    .mbid
+                    .as_deref()
+                    .is_some_and(|id| aede_core::musicbrainz::same_id(id, &query))
                     || aede_core::text::normalize(&release.title).contains(&wanted)
                     || Path::new(&release.folder) == canonical_path
             })

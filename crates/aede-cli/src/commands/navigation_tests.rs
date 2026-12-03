@@ -85,3 +85,103 @@ fn credited_artists_open_by_musicbrainz_id_even_when_absent_from_tags() {
     navigation.source_artist("artist-id");
     assert_eq!(navigation.rows.len(), 1);
 }
+
+#[test]
+fn m1_audit_source_artist_continuations_group_only_uuid_case_and_keep_supplied_spelling() {
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for (first, second, count) in [
+        (uuid.to_ascii_uppercase(), uuid, 1),
+        ("LEGACY-ARTIST".into(), "legacy-artist", 2),
+    ] {
+        let mut navigation = Navigation::default();
+        navigation.source_artist(&first);
+        navigation.source_artist(second);
+        assert_eq!(navigation.rows.len(), count);
+        let rendered = navigation.render();
+        assert!(
+            rendered.contains(&format!("aede artist '{}'", first)),
+            "{rendered}"
+        );
+        assert_eq!(
+            rendered.contains(&format!("aede artist '{second}'")),
+            count == 2,
+            "{rendered}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_virtual_recording_navigation_keeps_each_selected_member() {
+    for sacd in [false, true] {
+        let catalog = Catalog {
+            files: vec![aede_core::model::AudioFile {
+                path: "/music/disc.iso".into(),
+                ..Default::default()
+            }],
+            tracks: (0..2)
+                .map(|id| aede_core::model::Track {
+                    id,
+                    recording_id: id,
+                    image_member: (!sacd).then(|| format!("audio/{id}.flac")),
+                    sacd: sacd.then_some(aede_core::sacd::Selection {
+                        area: 0,
+                        track: id as u8,
+                        first_frame: id * 750,
+                        frames: 750,
+                    }),
+                    ..Default::default()
+                })
+                .collect(),
+            recordings: (0..2)
+                .map(|id| aede_core::model::Recording {
+                    id,
+                    track_ids: vec![id],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut navigation = Navigation::default();
+        for id in 0..2 {
+            let reference =
+                aede_core::user::EntityRef::of(&catalog, EntityKind::Recording, id).unwrap();
+            assert_eq!(
+                open_command(&catalog, EntityKind::Recording, id).unwrap(),
+                format!("aede recording {}", shell_arg(&reference.key)),
+                "SACD={sacd}, recording={id}"
+            );
+            navigation.entity(&catalog, "Recording", EntityKind::Recording, id);
+        }
+        assert_eq!(navigation.rows.len(), 2);
+    }
+}
+
+#[test]
+fn m1_audit_local_artist_navigation_preserves_an_exact_name_when_the_mbid_is_ambiguous() {
+    let catalog = Catalog {
+        artists: ["Example Musician", "E. Musician"]
+            .into_iter()
+            .enumerate()
+            .map(|(id, name)| aede_core::model::Artist {
+                id: id as Id,
+                name: name.into(),
+                key: aede_core::text::normalize(name),
+                mbid: Some("abcdefab-cdef-4abc-8def-abcdefabcdef".into()),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for artist in &catalog.artists {
+        let (matching, _) = catalog.find_artists(&artist.name);
+        assert_eq!(
+            matching.iter().map(|row| row.id).collect::<Vec<_>>(),
+            [artist.id]
+        );
+        assert_eq!(
+            open_command(&catalog, EntityKind::Artist, artist.id).unwrap(),
+            format!("aede artist {}", shell_arg(&artist.name)),
+            "a shared identifier must not silently open another local row"
+        );
+    }
+}

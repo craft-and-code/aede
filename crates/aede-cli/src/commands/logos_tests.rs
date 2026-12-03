@@ -16,6 +16,598 @@ use aede_core::sources::{ArtistFacts, Confidence, Sources};
 use aede_core::store;
 use aede_core::tags::RawTags;
 
+use super::super::fetch_test_capture as capture;
+
+#[test]
+fn m1_failures_audit_partial_fanart_images_remain_counted_when_the_logo_fails() {
+    const CHILD: &str = "AEDE_M1_FANART_PARTIAL_COUNT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        for scenario in ["logo_failed", "two_failures", "deferred"] {
+            let output = capture::current_test(CHILD, scenario);
+            assert!(output.status.success(), "{scenario}: {output:?}");
+            let shown = String::from_utf8_lossy(&output.stdout);
+            let reports: Vec<_> = shown
+                .lines()
+                .filter(|line| line.contains(" other images,"))
+                .collect();
+            let expected = match scenario {
+                "logo_failed" => vec![
+                    "0 logos, 1 other images, 0 with no logo found, 1 failed",
+                    "1 logos, 0 other images, 0 with no logo found, 0 failed",
+                ],
+                "two_failures" => vec![
+                    "0 logos, 1 other images, 0 with no logo found, 2 failed",
+                    "1 logos, 1 other images, 0 with no logo found, 0 failed",
+                ],
+                _ => vec!["1 logos, 1 other images, 0 with no logo found, 0 failed"],
+            };
+            assert_eq!(reports.len(), expected.len(), "{scenario}: {shown}");
+            for (report, expected) in reports.iter().zip(expected) {
+                assert!(
+                    report.contains(expected),
+                    "{scenario}: partial writes/errors must survive the logo result, and saved images must not be recounted on retry: {shown}"
+                );
+            }
+        }
+        return;
+    }
+
+    struct Partial {
+        response: aede_core::json::Json,
+        logo_failure: Option<Refusal>,
+        background_failure: bool,
+        asked: Vec<String>,
+    }
+    impl Ask for Partial {
+        fn get_json(&mut self, url: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.asked.push(url.into());
+            Ok(self.response.clone())
+        }
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            self.asked.push(url.into());
+            if url.ends_with("logo.png") {
+                if let Some(failure) = self.logo_failure.take() {
+                    return Err(failure);
+                }
+            } else if url.ends_with("background.png")
+                && std::mem::take(&mut self.background_failure)
+            {
+                return Err(Refusal::Failed("background transfer failed".into()));
+            }
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let scenario = std::env::var(CHILD).unwrap();
+    let deferred = scenario == "deferred";
+    let both_fail = scenario == "two_failures";
+    let dir = sandbox(&format!("partial_fanart_count_{scenario}"));
+    let catalog = one_album(&dir);
+    let mut layer = held();
+    let identity = entity();
+    let retained = SourceRecord {
+        key: identity.key.clone(),
+        source: fanarttv::LOGO_SOURCE.into(),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            logo: Some(Picture {
+                url: "https://images.example/previous.png".into(),
+            }),
+            ..Default::default()
+        }),
+    };
+    layer.set(retained.clone());
+    layer.set_review(sources::SourceReview {
+        entity: identity.clone(),
+        source: retained.source.clone(),
+        source_id: retained.source_id.clone(),
+        decision: sources::ReviewDecision::Accepted,
+        reviewed_at: 2,
+    });
+    let reviews = layer.reviews.clone();
+    let path = sources::sources_path(&dir);
+    sources::save(&layer, &path).unwrap();
+    let options = FanartOptions {
+        background: both_fail,
+        label_logo: false,
+        ..banner_options()
+    };
+    let destination = targets(
+        &catalog,
+        &layer,
+        &[],
+        &super::super::fetch::EVERYTHING,
+        &dir,
+        false,
+        options,
+    )
+    .remove(0)
+    .destination;
+    let asked = super::super::fetch::Asked {
+        names: &[],
+        scope: &super::super::fetch::EVERYTHING,
+        again: false,
+        dry_run: false,
+        size: super::super::covers::DEFAULT_SIZE,
+        size_requested: false,
+        images: false,
+        fanart: options,
+        langs: vec!["en".into()],
+        key: None,
+        portrait_key: None,
+    };
+    let mut transport = Partial {
+        response: aede_core::json::parse(r#"{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","musicbanner":[{"url":"https://images.example/banner.png"}],"artistbackground":[{"url":"https://images.example/background.png"}],"hdmusiclogo":[{"url":"https://images.example/logo.png"}]}"#).unwrap(),
+        logo_failure: Some(if deferred { Refusal::Unreachable("temporary logo outage".into()) } else { Refusal::Failed("logo transfer failed".into()) }),
+        background_failure: both_fail,
+        asked: Vec::new(),
+    };
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut layer,
+        &path,
+        &dir,
+        Some("fixture-key"),
+        &asked,
+    )
+    .unwrap();
+    let banner = std::fs::read(destination.join("banner.png")).unwrap();
+    assert_eq!(
+        banner,
+        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png")
+    );
+    assert_eq!(layer.reviews, reviews);
+    if !deferred {
+        assert!(!destination.join("logo.png").exists());
+        assert_eq!(
+            layer.get(&identity, fanarttv::LOGO_SOURCE),
+            Some(&retained),
+            "a failed logo refresh preserves its earlier evidence"
+        );
+        layer = sources::load_all(&path).unwrap().unwrap();
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &dir,
+            Some("fixture-key"),
+            &asked,
+        )
+        .unwrap();
+    }
+    assert!(destination.join("logo.png").is_file());
+    assert_eq!(
+        std::fs::read(destination.join("banner.png")).unwrap(),
+        banner
+    );
+    assert_eq!(
+        transport
+            .asked
+            .iter()
+            .filter(|url| url.ends_with("banner.png"))
+            .count(),
+        1,
+        "the already published banner is never transferred again"
+    );
+    assert_eq!(
+        transport
+            .asked
+            .iter()
+            .filter(|url| url.ends_with("logo.png"))
+            .count(),
+        2
+    );
+    assert_eq!(layer.reviews, reviews);
+    let before = transport.asked.clone();
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut layer,
+        &path,
+        &dir,
+        Some("fixture-key"),
+        &asked,
+    )
+    .unwrap();
+    assert_eq!(transport.asked, before, "completed artwork is reused");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn m1_audit_a_label_logo_directory_cannot_publish_a_receipt_and_block_its_retry() {
+    struct Provider {
+        metadata: usize,
+        images: usize,
+    }
+    impl Ask for Provider {
+        fn get_json(&mut self, _: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.metadata += 1;
+            Ok(aede_core::json::parse(r#"{"id":"b2b2b2b2-2222-4222-8222-222222222222","musiclabel":[{"url":"https://images.example/logo.png"}]}"#).unwrap())
+        }
+        fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
+            self.images += 1;
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let dir = sandbox("label_logo_directory_receipt");
+    let mut catalog = one_album(&dir);
+    catalog.labels.push(aede_core::model::Label {
+        id: 0,
+        name: "Example Records".into(),
+        key: "example records".into(),
+        mbid: Some("b2b2b2b2-2222-4222-8222-222222222222".into()),
+    });
+    let entity = EntityRef::of(&catalog, EntityKind::Label, 0).unwrap();
+    let destination = coverart::asset_destination(
+        &dir,
+        EntityKind::Label,
+        "b2b2b2b2-2222-4222-8222-222222222222",
+    )
+    .unwrap();
+    let blocked = destination.join("logo.png");
+    std::fs::create_dir_all(&blocked).unwrap();
+    std::fs::write(blocked.join("unrelated.txt"), b"retain this directory").unwrap();
+    let path = sources::sources_path(&dir);
+    let mut layer = held();
+    sources::save(&layer, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let asked = super::super::fetch::Asked {
+        names: &[],
+        scope: &super::super::fetch::EVERYTHING,
+        again: false,
+        dry_run: false,
+        size: super::super::covers::DEFAULT_SIZE,
+        size_requested: false,
+        images: false,
+        fanart: FanartOptions {
+            label_logo: true,
+            ..Default::default()
+        },
+        langs: vec!["en".into()],
+        key: None,
+        portrait_key: None,
+    };
+    let mut provider = Provider {
+        metadata: 0,
+        images: 0,
+    };
+    run(
+        &catalog,
+        &mut provider,
+        &[],
+        &mut layer,
+        &path,
+        &dir,
+        Some("fixture-key"),
+        &asked,
+    )
+    .unwrap();
+    assert!(
+        layer.get(&entity, fanarttv::LABEL_LOGO_SOURCE).is_none(),
+        "a directory is a failed publication, not an already-saved logo"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "a refused publication cannot rewrite the source store"
+    );
+    assert_eq!(
+        std::fs::read(blocked.join("unrelated.txt")).unwrap(),
+        b"retain this directory"
+    );
+    assert_eq!((provider.metadata, provider.images), (1, 1));
+    std::fs::remove_dir_all(&blocked).unwrap();
+    run(
+        &catalog,
+        &mut provider,
+        &[],
+        &mut layer,
+        &path,
+        &dir,
+        Some("fixture-key"),
+        &asked,
+    )
+    .unwrap();
+    assert_eq!(
+        (provider.metadata, provider.images),
+        (2, 2),
+        "an ordinary retry remains eligible after removing the blocker"
+    );
+    assert_eq!(
+        std::fs::read(&blocked).unwrap(),
+        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png")
+    );
+    assert!(layer.get(&entity, fanarttv::LABEL_LOGO_SOURCE).is_some());
+    run(
+        &catalog,
+        &mut provider,
+        &[],
+        &mut layer,
+        &path,
+        &dir,
+        Some("fixture-key"),
+        &asked,
+    )
+    .unwrap();
+    assert_eq!(
+        (provider.metadata, provider.images),
+        (2, 2),
+        "the successful retry is reused"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn m1_audit_deleted_positive_label_logos_resume_without_reopening_negative_or_rejected_answers() {
+    struct Provider {
+        metadata: usize,
+        images: usize,
+        positive: bool,
+    }
+    impl Ask for Provider {
+        fn get_json(&mut self, _: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.metadata += 1;
+            let rows = if self.positive {
+                r#"[{"url":"https://images.example/logo.png"}]"#
+            } else {
+                "[]"
+            };
+            Ok(aede_core::json::parse(&format!(
+                r#"{{"id":"b2b2b2b2-2222-4222-8222-222222222222","musiclabel":{rows}}}"#
+            ))
+            .unwrap())
+        }
+
+        fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
+            self.images += 1;
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+
+    let mbid = "b2b2b2b2-2222-4222-8222-222222222222";
+    for answer in ["positive", "negative", "rejected"] {
+        for existing in [false, true] {
+            let context = format!("answer={answer}, existing={existing}");
+            let dir = sandbox(&format!("resume_label_{answer}_{existing}"));
+            let mut catalog = one_album(&dir);
+            catalog.labels.push(aede_core::model::Label {
+                id: 0,
+                name: "Example Records".into(),
+                key: "example records".into(),
+                mbid: Some(mbid.into()),
+            });
+            let entity = EntityRef::of(&catalog, EntityKind::Label, 0).unwrap();
+            let destination = coverart::asset_destination(&dir, EntityKind::Label, mbid).unwrap();
+            let image = destination.join("logo.png");
+            let path = sources::sources_path(&dir);
+            let mut layer = held();
+            let asked = super::super::fetch::Asked {
+                names: &[],
+                scope: &super::super::fetch::EVERYTHING,
+                again: false,
+                dry_run: false,
+                size: super::super::covers::DEFAULT_SIZE,
+                size_requested: false,
+                images: false,
+                fanart: FanartOptions {
+                    label_logo: true,
+                    ..Default::default()
+                },
+                langs: vec!["en".into()],
+                key: None,
+                portrait_key: None,
+            };
+            let mut provider = Provider {
+                metadata: 0,
+                images: 0,
+                positive: answer != "negative",
+            };
+            run(
+                &catalog,
+                &mut provider,
+                &[],
+                &mut layer,
+                &path,
+                &dir,
+                Some("fixture-key"),
+                &asked,
+            )
+            .unwrap();
+            assert_eq!(provider.metadata, 1, "{context}");
+            assert_eq!(image.is_file(), answer != "negative", "{context}");
+            if answer == "rejected" {
+                layer.set_review(sources::SourceReview {
+                    entity: entity.clone(),
+                    source: fanarttv::LABEL_LOGO_SOURCE.into(),
+                    source_id: Some(mbid.into()),
+                    decision: sources::ReviewDecision::Rejected,
+                    reviewed_at: 2,
+                });
+                sources::save(&layer, &path).unwrap();
+            }
+            if existing {
+                std::fs::create_dir_all(&destination).unwrap();
+                std::fs::write(
+                    &image,
+                    include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+                )
+                .unwrap();
+            } else if image.is_file() {
+                std::fs::remove_file(&image).unwrap();
+            }
+            layer = sources::load_all(&path).unwrap().unwrap();
+            let before = layer.clone();
+            let stored = std::fs::read(&path).unwrap();
+            let calls = (provider.metadata, provider.images);
+            run(
+                &catalog,
+                &mut provider,
+                &[],
+                &mut layer,
+                &path,
+                &dir,
+                Some("fixture-key"),
+                &asked,
+            )
+            .unwrap();
+            let resumed = answer == "positive" && !existing;
+            assert_eq!(
+                (provider.metadata, provider.images),
+                (
+                    calls.0 + usize::from(resumed),
+                    calls.1 + usize::from(resumed)
+                ),
+                "a deleted positive logo is retryable, while retained images and exact negative/rejected answers need no request: {context}"
+            );
+            assert_eq!(image.is_file(), existing || resumed, "{context}");
+            assert_eq!(layer.reviews, before.reviews, "{context}");
+            if resumed {
+                assert_eq!(
+                    std::fs::read(&image).unwrap(),
+                    include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+                    "{context}"
+                );
+                run(
+                    &catalog,
+                    &mut provider,
+                    &[],
+                    &mut layer,
+                    &path,
+                    &dir,
+                    Some("fixture-key"),
+                    &asked,
+                )
+                .unwrap();
+                assert_eq!(
+                    (provider.metadata, provider.images),
+                    (calls.0 + 1, calls.1 + 1),
+                    "the recovered image is reused: {context}"
+                );
+            } else {
+                assert_eq!(layer, before, "{context}");
+                assert_eq!(std::fs::read(&path).unwrap(), stored, "{context}");
+                if existing {
+                    assert_eq!(
+                        std::fs::read(&image).unwrap(),
+                        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+                        "{context}"
+                    );
+                }
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn fanart_disc_images_keep_their_numbers_when_the_album_has_gaps() {
+    struct Images(Vec<String>);
+    impl Ask for Images {
+        fn get_json(&mut self, _: &str) -> Result<aede_core::json::Json, Refusal> {
+            panic!("the shared Fanart response is already available")
+        }
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            self.0.push(url.into());
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let dir = sandbox("numbered_disc_art");
+    let target = Target {
+        entity: entity(),
+        name: "Example Artist".into(),
+        mbid: "artist-id".into(),
+        destination: dir.clone(),
+        albums: vec![AlbumTarget {
+            entity: entity(),
+            release_group: "group-id".into(),
+            destination: dir.clone(),
+            cover_allowed: true,
+            cdart_allowed: true,
+        }],
+    };
+    let response = aede_core::json::parse(
+        r#"{"albums":[{"release_group_id":"group-id","cdart":[
+            {"disc":"4","url":"https://example.org/disc-4.png","likes":"1"},
+            {"disc":"2","url":"https://example.org/disc-2.png","likes":"2"}
+        ]}]}"#,
+    )
+    .unwrap();
+    let mut transport = Images(Vec::new());
+    let options = FanartOptions {
+        cdart: true,
+        ..Default::default()
+    };
+    let mut report = ExtraReport::default();
+    fetch_album_artwork(
+        &mut transport,
+        &[],
+        &target,
+        &response,
+        options,
+        &mut report,
+    )
+    .unwrap();
+    let folder = coverart::extras_in(&dir);
+    assert!(folder.join("media-02.png").is_file());
+    assert!(folder.join("media-04.png").is_file());
+    assert!(!folder.join("media-01.png").exists());
+    assert_eq!(report.written, 2);
+    assert_eq!(
+        transport.0,
+        [
+            "https://example.org/disc-2.png",
+            "https://example.org/disc-4.png"
+        ]
+    );
+    fetch_album_artwork(
+        &mut transport,
+        &[],
+        &target,
+        &response,
+        options,
+        &mut report,
+    )
+    .unwrap();
+    assert_eq!(
+        transport.0.len(),
+        2,
+        "an ordinary retry retains both exact discs"
+    );
+    assert_eq!(report.written, 2);
+    let response = aede_core::json::parse(
+        r#"{"albums":[{"release_group_id":"group-id","cdart":[
+            {"disc":"1","url":"https://example.org/disc-1.png","likes":"1"},
+            {"disc":"2","url":"https://example.org/disc-2.png","likes":"2"},
+            {"disc":"4","url":"https://example.org/disc-4.png","likes":"1"}
+        ]}]}"#,
+    )
+    .unwrap();
+    fetch_album_artwork(
+        &mut transport,
+        &[],
+        &target,
+        &response,
+        options,
+        &mut report,
+    )
+    .unwrap();
+    assert!(folder.join("media-01.png").is_file());
+    assert_eq!(
+        transport.0.len(),
+        3,
+        "filling a gap does not renumber or download retained discs"
+    );
+    assert_eq!(transport.0[2], "https://example.org/disc-1.png");
+    assert_eq!(report.written, 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn fanart_album_covers_reuse_existing_scanner_recognized_artwork_before_download() {
     struct Images(usize);
@@ -35,12 +627,14 @@ fn fanart_album_covers_reuse_existing_scanner_recognized_artwork_before_download
     let target = Target {
         entity: entity(),
         name: "Artist".into(),
-        mbid: "mbid-1".into(),
+        mbid: "a1a1a1a1-1111-4111-8111-111111111111".into(),
         destination: dir.clone(),
         albums: vec![AlbumTarget {
             entity: entity(),
             release_group: "group-1".into(),
             destination: album.clone(),
+            cover_allowed: true,
+            cdart_allowed: true,
         }],
     };
     let response = aede_core::json::parse(r#"{"albums":[{"release_group_id":"group-1","albumcover":[{"url":"https://example.org/front.png","likes":"1"}],"cdart":[] }]}"#).unwrap();
@@ -89,7 +683,7 @@ fn fanart_image_families_use_the_same_validation_and_preserve_existing_files() {
     let target = Target {
         entity: entity(),
         name: "Miles Davis".into(),
-        mbid: "mbid-1".into(),
+        mbid: "a1a1a1a1-1111-4111-8111-111111111111".into(),
         destination: dir.join("artist"),
         albums: Vec::new(),
     };
@@ -134,7 +728,10 @@ fn one_album(dir: &std::path::Path) -> Catalog {
     tags.insert("albumartist", "Miles Davis");
     tags.insert("album", "Kind of Blue");
     tags.insert("title", "So What");
-    tags.insert("musicbrainz_releasegroupid", "release-group-1");
+    tags.insert(
+        "musicbrainz_releasegroupid",
+        "f6f6f6f6-6666-4666-8666-666666666666",
+    );
     build(
         vec![ScannedFile {
             path: folder.join("01.flac").to_string_lossy().to_string(),
@@ -192,7 +789,7 @@ fn held() -> Sources {
     sources.set(SourceRecord {
         key: "miles davis".to_string(),
         source: sources::MUSICBRAINZ.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts::default()),
@@ -272,7 +869,9 @@ fn albums_that_share_no_folder_fall_back_to_assets() {
     assert_eq!(list.len(), 1);
     assert_eq!(
         list[0].destination,
-        store::assets_dir(&dir).join("artists").join("mbid-1"),
+        store::assets_dir(&dir)
+            .join("artists")
+            .join("a1a1a1a1-1111-4111-8111-111111111111"),
         "no shared parent to write beside, so the per-artist assets/ folder, \
          named by the identifier that can never collide"
     );
@@ -317,7 +916,9 @@ fn a_watched_root_is_never_treated_as_an_artist_folder() {
     assert_eq!(list.len(), 1);
     assert_eq!(
         list[0].destination,
-        store::assets_dir(&dir).join("artists").join("mbid-1"),
+        store::assets_dir(&dir)
+            .join("artists")
+            .join("a1a1a1a1-1111-4111-8111-111111111111"),
         "the root is not this artist's folder, so it falls back to assets/"
     );
 }
@@ -330,7 +931,7 @@ fn an_artist_with_a_stored_logo_is_not_a_target_again() {
     layer.set(SourceRecord {
         key: "miles davis".to_string(),
         source: fanarttv::LOGO_SOURCE.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
@@ -387,7 +988,7 @@ fn the_full_fanart_pass_revisits_an_old_logo_then_records_artist_and_album() {
     layer.set(SourceRecord {
         key: "miles davis".to_string(),
         source: fanarttv::LOGO_SOURCE.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
@@ -409,7 +1010,10 @@ fn the_full_fanart_pass_revisits_an_old_logo_then_records_artist_and_album() {
     );
     assert_eq!(list.len(), 1, "an old logo did not fetch the newer kinds");
     assert_eq!(list[0].albums.len(), 1);
-    assert_eq!(list[0].albums[0].release_group, "release-group-1");
+    assert_eq!(
+        list[0].albums[0].release_group,
+        "f6f6f6f6-6666-4666-8666-666666666666"
+    );
 
     write(
         &list[0],
@@ -500,7 +1104,7 @@ fn an_artist_with_a_logo_but_no_banner_is_still_a_target_when_banners_are_asked_
     layer.set(SourceRecord {
         key: "miles davis".to_string(),
         source: fanarttv::LOGO_SOURCE.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
@@ -565,7 +1169,7 @@ fn a_banner_already_on_disk_is_not_asked_about_again() {
     layer.set(SourceRecord {
         key: "miles davis".to_string(),
         source: fanarttv::LOGO_SOURCE.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
@@ -620,7 +1224,7 @@ fn store_records_a_written_logo_under_its_own_source_name() {
     let target = Target {
         entity: entity(),
         name: "Miles Davis".to_string(),
-        mbid: "mbid-1".to_string(),
+        mbid: "a1a1a1a1-1111-4111-8111-111111111111".to_string(),
         destination: dir.join("Miles Davis"),
         albums: Vec::new(),
     };
@@ -650,7 +1254,7 @@ fn store_records_nothing_found_too() {
     let target = Target {
         entity: entity(),
         name: "Miles Davis".to_string(),
-        mbid: "mbid-1".to_string(),
+        mbid: "a1a1a1a1-1111-4111-8111-111111111111".to_string(),
         destination: std::env::temp_dir().join("wherever"),
         albums: Vec::new(),
     };
@@ -676,7 +1280,7 @@ fn store_writing_a_logo_never_erases_a_portrait_already_on_record() {
     layer.set(SourceRecord {
         key: "miles davis".to_string(),
         source: fanarttv::SOURCE.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
@@ -690,7 +1294,7 @@ fn store_writing_a_logo_never_erases_a_portrait_already_on_record() {
     let target = Target {
         entity: entity(),
         name: "Miles Davis".to_string(),
-        mbid: "mbid-1".to_string(),
+        mbid: "a1a1a1a1-1111-4111-8111-111111111111".to_string(),
         destination: std::env::temp_dir().join("wherever"),
         albums: Vec::new(),
     };
@@ -732,13 +1336,13 @@ fn has_logo_reads_the_dedicated_source() {
         &layer,
         &entity(),
         fanarttv::LOGO_SOURCE,
-        "mbid-1"
+        "a1a1a1a1-1111-4111-8111-111111111111"
     ));
 
     layer.set(SourceRecord {
         key: "miles davis".to_string(),
         source: fanarttv::LOGO_SOURCE.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
@@ -752,7 +1356,7 @@ fn has_logo_reads_the_dedicated_source() {
         &layer,
         &entity(),
         fanarttv::LOGO_SOURCE,
-        "mbid-1"
+        "a1a1a1a1-1111-4111-8111-111111111111"
     ));
 }
 
@@ -766,7 +1370,7 @@ fn an_artist_already_asked_with_no_logo_is_not_asked_forever() {
         &Target {
             entity: entity(),
             name: "Miles Davis".to_string(),
-            mbid: "mbid-1".to_string(),
+            mbid: "a1a1a1a1-1111-4111-8111-111111111111".to_string(),
             destination: dir.join("Miles Davis"),
             albums: Vec::new(),
         },
@@ -823,7 +1427,7 @@ fn an_identified_label_becomes_a_fanart_label_target() {
     layer.set(SourceRecord {
         key: entity.key,
         source: sources::MUSICBRAINZ.to_string(),
-        source_id: Some("label-mbid".to_string()),
+        source_id: Some("b2b2b2b2-2222-4222-8222-222222222222".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Label(LabelFacts::default()),
@@ -837,10 +1441,10 @@ fn an_identified_label_becomes_a_fanart_label_target() {
         false,
     );
     assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0].mbid, "label-mbid");
+    assert_eq!(targets[0].mbid, "b2b2b2b2-2222-4222-8222-222222222222");
     assert_eq!(
         targets[0].destination,
-        store::assets_dir(&dir).join("labels/label-mbid")
+        store::assets_dir(&dir).join("labels/b2b2b2b2-2222-4222-8222-222222222222")
     );
     for unsafe_id in [
         "../outside",
@@ -900,7 +1504,7 @@ fn an_approximate_label_match_never_becomes_a_fanart_target() {
     layer.set(SourceRecord {
         key: entity.key,
         source: sources::MUSICBRAINZ.to_string(),
-        source_id: Some("candidate-only".to_string()),
+        source_id: Some("d4d4d4d4-4444-4444-8444-444444444444".to_string()),
         fetched_at: 1,
         confidence: Confidence::matched(99),
         facts: Facts::Label(LabelFacts::default()),
@@ -927,10 +1531,13 @@ fn existing_label_logos_are_reused_before_image_transfer() {
     }
     impl Ask for Metadata {
         fn get_json(&mut self, url: &str) -> Result<aede_core::json::Json, Refusal> {
-            assert_eq!(url, fanarttv::label_lookup_url("label-mbid", "fixture-key"));
+            assert_eq!(
+                url,
+                fanarttv::label_lookup_url("b2b2b2b2-2222-4222-8222-222222222222", "fixture-key")
+            );
             self.metadata_requests += 1;
             Ok(aede_core::json::parse(
-                r#"{"id":"label-mbid","musiclabel":[{"url":"https://images.example/logo.png"}]}"#,
+                r#"{"id":"b2b2b2b2-2222-4222-8222-222222222222","musiclabel":[{"url":"https://images.example/logo.png"}]}"#,
             )
             .expect("canned Fanart label response"))
         }
@@ -949,11 +1556,15 @@ fn existing_label_logos_are_reused_before_image_transfer() {
             id: 0,
             name: "Columbia".into(),
             key: "columbia".into(),
-            mbid: Some("label-mbid".into()),
+            mbid: Some("b2b2b2b2-2222-4222-8222-222222222222".into()),
         });
         let label = EntityRef::of(&catalog, EntityKind::Label, 0).expect("label");
-        let destination = coverart::asset_destination(&dir, EntityKind::Label, "label-mbid")
-            .expect("safe target");
+        let destination = coverart::asset_destination(
+            &dir,
+            EntityKind::Label,
+            "b2b2b2b2-2222-4222-8222-222222222222",
+        )
+        .expect("safe target");
         let previous = existing.map(|ext| {
             std::fs::create_dir_all(&destination).expect("existing assets folder");
             let path = destination.join(format!("logo.{ext}"));
@@ -1039,7 +1650,10 @@ fn an_explicit_local_label_id_is_enough_for_a_fanart_target() {
     tags.insert("album", "Kind of Blue");
     tags.insert("title", "So What");
     tags.insert("label", "Columbia");
-    tags.insert("musicbrainz_labelid", "local-label-id");
+    tags.insert(
+        "musicbrainz_labelid",
+        "c3c3c3c3-3333-4333-8333-333333333333",
+    );
     let catalog = build(
         vec![ScannedFile {
             path: dir.join("music/01.flac").to_string_lossy().to_string(),
@@ -1065,7 +1679,7 @@ fn an_explicit_local_label_id_is_enough_for_a_fanart_target() {
         false,
     );
     assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0].mbid, "local-label-id");
+    assert_eq!(targets[0].mbid, "c3c3c3c3-3333-4333-8333-333333333333");
 }
 
 #[test]
@@ -1235,12 +1849,23 @@ fn malformed_fanart_families_preserve_answers_and_completion_eligibility() {
         "albums",
     ]
     .into_iter()
-    .map(|field| (false, format!(r#"{{"mbid_id":"mbid-1","{field}":{{}}}}"#)))
+    .map(|field| {
+        (
+            false,
+            format!(r#"{{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","{field}":{{}}}}"#),
+        )
+    })
     .collect::<Vec<_>>();
     for field in ["albumcover", "cdart"] {
-        cases.push((false, format!(r#"{{"mbid_id":"mbid-1","albums":[{{"release_group_id":"release-group-1","{field}":{{}}}}]}}"#)));
+        cases.push((false, format!(r#"{{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","albums":[{{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","{field}":{{}}}}]}}"#)));
     }
-    cases.push((true, r#"{"id":"label-mbid","musiclabel":{}}"#.into()));
+    for disc in ["null", "\"0\"", "\"two\"", "7", "{}"] {
+        cases.push((false, format!(r#"{{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","albums":[{{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","cdart":[{{"disc":{disc},"url":"https://example.org/disc.png"}}]}}]}}"#)));
+    }
+    cases.push((
+        true,
+        r#"{"id":"b2b2b2b2-2222-4222-8222-222222222222","musiclabel":{}}"#.into(),
+    ));
     for row in [
         "null",
         r#""not-an-image""#,
@@ -1259,15 +1884,17 @@ fn malformed_fanart_families_preserve_answers_and_completion_eligibility() {
         ] {
             cases.push((
                 false,
-                format!(r#"{{"mbid_id":"mbid-1","{field}":[{row}]}}"#),
+                format!(
+                    r#"{{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","{field}":[{row}]}}"#
+                ),
             ));
         }
         for field in ["albumcover", "cdart"] {
-            cases.push((false, format!(r#"{{"mbid_id":"mbid-1","albums":[{{"release_group_id":"release-group-1","{field}":[{row}]}}]}}"#)));
+            cases.push((false, format!(r#"{{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","albums":[{{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","{field}":[{row}]}}]}}"#)));
         }
         cases.push((
             true,
-            format!(r#"{{"id":"label-mbid","musiclabel":[{row}]}}"#),
+            format!(r#"{{"id":"b2b2b2b2-2222-4222-8222-222222222222","musiclabel":[{row}]}}"#),
         ));
     }
     for row in [
@@ -1276,7 +1903,10 @@ fn malformed_fanart_families_preserve_answers_and_completion_eligibility() {
         r#"{"release_group_id":null}"#,
         r#"{"release_group_id":""}"#,
     ] {
-        cases.push((false, format!(r#"{{"mbid_id":"mbid-1","albums":[{row}]}}"#)));
+        cases.push((
+            false,
+            format!(r#"{{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","albums":[{row}]}}"#),
+        ));
     }
 
     for (case, (label, invalid)) in cases.into_iter().enumerate() {
@@ -1289,7 +1919,7 @@ fn malformed_fanart_families_preserve_answers_and_completion_eligibility() {
                     id: 0,
                     name: "Columbia".into(),
                     key: "columbia".into(),
-                    mbid: Some("label-mbid".into()),
+                    mbid: Some("b2b2b2b2-2222-4222-8222-222222222222".into()),
                 });
                 EntityRef::of(&catalog, aede_core::model::EntityKind::Label, 0).unwrap()
             } else {
@@ -1307,7 +1937,14 @@ fn malformed_fanart_families_preserve_answers_and_completion_eligibility() {
                         fanarttv::LOGO_SOURCE
                     }
                     .into(),
-                    source_id: Some(if label { "label-mbid" } else { "mbid-1" }.into()),
+                    source_id: Some(
+                        if label {
+                            "b2b2b2b2-2222-4222-8222-222222222222"
+                        } else {
+                            "a1a1a1a1-1111-4111-8111-111111111111"
+                        }
+                        .into(),
+                    ),
                     fetched_at: 7,
                     confidence: Confidence::Identified,
                     facts: if label {
@@ -1388,9 +2025,9 @@ fn malformed_fanart_families_preserve_answers_and_completion_eligibility() {
 
             // Omitted optional families and empty arrays remain valid absences.
             transport.doc = aede_core::json::parse(if label {
-                r#"{"id":"label-mbid","musiclabel":[]}"#
+                r#"{"id":"b2b2b2b2-2222-4222-8222-222222222222","musiclabel":[]}"#
             } else {
-                r#"{"mbid_id":"mbid-1","albums":[{"release_group_id":"release-group-1","albumcover":[],"cdart":[]}] }"#
+                r#"{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","albums":[{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","albumcover":[],"cdart":[]}] }"#
             }).unwrap();
             run(
                 &catalog,
@@ -1429,25 +2066,25 @@ fn album_fanart_never_treats_a_retained_edition_as_a_release_group() {
     for (name, response, local_group, expected_group) in [
         (
             "normal group answer",
-            r#"{"id":"edition-local","release-group":{"id":"source-group"}}"#,
+            r#"{"id":"c9c9c9c9-9999-4999-8999-999999999999","release-group":{"id":"a7a7a7a7-7777-4777-8777-777777777777"}}"#,
             None,
-            Some("source-group"),
+            Some("a7a7a7a7-7777-4777-8777-777777777777"),
         ),
         (
             "edition fallback only",
-            r#"{"id":"edition-local"}"#,
+            r#"{"id":"c9c9c9c9-9999-4999-8999-999999999999"}"#,
             None,
             None,
         ),
         (
             "local group takes precedence",
-            r#"{"id":"edition-local"}"#,
-            Some("local-group"),
-            Some("local-group"),
+            r#"{"id":"c9c9c9c9-9999-4999-8999-999999999999"}"#,
+            Some("b8b8b8b8-8888-4888-8888-888888888888"),
+            Some("b8b8b8b8-8888-4888-8888-888888888888"),
         ),
     ] {
         let mut catalog = one_album(&dir);
-        catalog.releases[0].mbid = Some("edition-local".into());
+        catalog.releases[0].mbid = Some("c9c9c9c9-9999-4999-8999-999999999999".into());
         catalog.releases[0].release_group_mbid = local_group.map(str::to_owned);
         catalog.releases[0].release_group_id = None;
         catalog.release_groups.clear();
@@ -1489,6 +2126,837 @@ fn album_fanart_never_treats_a_retained_edition_as_a_release_group() {
         );
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn m1_audit_album_fanart_uses_only_admissible_release_group_selectors() {
+    let artist_mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let group_mbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let edition_mbid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    struct Artwork {
+        requested: Vec<String>,
+        response: aede_core::json::Json,
+    }
+    impl Ask for Artwork {
+        fn get_json(&mut self, url: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.requested.push(url.into());
+            Ok(self.response.clone())
+        }
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            self.requested.push(url.into());
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    for selector in ["truncated-group", "../group?query=another", ""] {
+        for mode in [
+            "accepted",
+            "exact",
+            "pending",
+            "rejected",
+            "edition",
+            "none",
+            "conflicting-exact",
+        ] {
+            for again in [false, true] {
+                let dir = sandbox("admissible_fanart_groups");
+                let mut catalog = one_album(&dir);
+                catalog.releases[0].release_group_mbid = Some(selector.into());
+                for group in &mut catalog.release_groups {
+                    group.mbid = selector.into();
+                }
+                // Exact retained evidence is usable when no canonical local group
+                // was established. An established conflicting group still needs review.
+                if mode == "exact" {
+                    catalog.releases[0].release_group_id = None;
+                    catalog.release_groups.clear();
+                }
+                let album = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+                let mut layer = held();
+                layer.records[0].source_id = Some(artist_mbid.into());
+                if mode != "none" {
+                    layer.set(SourceRecord {
+                        key: album.key.clone(),
+                        source: sources::MUSICBRAINZ.into(),
+                        source_id: Some(
+                            if mode == "edition" {
+                                edition_mbid
+                            } else {
+                                group_mbid
+                            }
+                            .into(),
+                        ),
+                        fetched_at: 1,
+                        confidence: if mode == "pending" {
+                            Confidence::matched(90)
+                        } else {
+                            Confidence::Identified
+                        },
+                        facts: Facts::Release(ReleaseFacts {
+                            edition_mbid: (mode == "edition").then(|| edition_mbid.into()),
+                            ..Default::default()
+                        }),
+                    });
+                    if matches!(mode, "accepted" | "rejected" | "edition") {
+                        layer.set_review(sources::SourceReview {
+                            entity: album.clone(),
+                            source: sources::MUSICBRAINZ.into(),
+                            source_id: Some(
+                                if mode == "edition" {
+                                    edition_mbid
+                                } else {
+                                    group_mbid
+                                }
+                                .into(),
+                            ),
+                            decision: if mode == "rejected" {
+                                sources::ReviewDecision::Rejected
+                            } else {
+                                sources::ReviewDecision::Accepted
+                            },
+                            reviewed_at: 2,
+                        });
+                    }
+                }
+                for source in [fanarttv::ALBUM_COVER_SOURCE, fanarttv::CDART_SOURCE] {
+                    layer.set(SourceRecord {
+                        key: album.key.clone(),
+                        source: source.into(),
+                        source_id: Some("dddddddd-dddd-4ddd-8ddd-dddddddddddd".into()),
+                        fetched_at: 1,
+                        confidence: Confidence::Identified,
+                        facts: Facts::Release(Default::default()),
+                    });
+                    layer.set_review(sources::SourceReview {
+                        entity: album.clone(),
+                        source: source.into(),
+                        source_id: Some("dddddddd-dddd-4ddd-8ddd-dddddddddddd".into()),
+                        decision: sources::ReviewDecision::Rejected,
+                        reviewed_at: 2,
+                    });
+                }
+                let before = layer.clone();
+                let path = sources::sources_path(&dir);
+                sources::save(&layer, &path).unwrap();
+                let bytes = std::fs::read(&path).unwrap();
+                let selected = FanartOptions {
+                    album_cover: true,
+                    cdart: true,
+                    ..Default::default()
+                };
+                let eligible = matches!(mode, "accepted" | "exact");
+                let list = targets(
+                    &catalog,
+                    &layer,
+                    &[],
+                    &super::super::fetch::EVERYTHING,
+                    &dir,
+                    again,
+                    selected,
+                );
+                assert_eq!(
+                    list.iter()
+                        .flat_map(|target| target
+                            .albums
+                            .iter()
+                            .map(|album| album.release_group.as_str()))
+                        .collect::<Vec<_>>(),
+                    if eligible { vec![group_mbid] } else { vec![] },
+                    "mode={mode}, selector={selector:?}, full={again}"
+                );
+                let mut transport = Artwork { requested: Vec::new(), response: aede_core::json::parse(&format!(r#"{{"mbid_id":"{artist_mbid}","albums":[{{"release_group_id":"{group_mbid}","albumcover":[{{"url":"https://example.test/cover.png"}}],"cdart":[{{"url":"https://example.test/disc.png","disc":"1"}}]}}]}}"#)).unwrap() };
+                let asked = super::super::fetch::Asked {
+                    names: &[],
+                    scope: &super::super::fetch::EVERYTHING,
+                    again,
+                    dry_run: false,
+                    size: super::super::covers::DEFAULT_SIZE,
+                    size_requested: false,
+                    images: false,
+                    fanart: selected,
+                    langs: vec!["en".into()],
+                    key: None,
+                    portrait_key: None,
+                };
+                run(
+                    &catalog,
+                    &mut transport,
+                    &[],
+                    &mut layer,
+                    &path,
+                    &dir,
+                    Some("fixture-key"),
+                    &asked,
+                )
+                .unwrap();
+                assert_eq!(transport.requested.len(), if eligible { 3 } else { 0 });
+                let folder = coverart::extras_in(std::path::Path::new(&catalog.releases[0].folder));
+                for kind in [Kind::Front, Kind::Media] {
+                    assert_eq!(
+                        folder
+                            .join(coverart::image_name(kind, "png", 0, 1))
+                            .is_file(),
+                        eligible
+                    );
+                }
+                assert_eq!(
+                    layer.get(&album, sources::MUSICBRAINZ),
+                    before.get(&album, sources::MUSICBRAINZ)
+                );
+                if !eligible {
+                    assert_eq!(layer, before);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                }
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn m1_audit_artwork_selectors_are_validated_after_the_existing_identity_policy() {
+    use sources::ReviewDecision::{Accepted, Rejected};
+    struct Missing(Vec<String>);
+    impl Ask for Missing {
+        fn get_json(&mut self, url: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.0.push(url.into());
+            Err(Refusal::Missing)
+        }
+        fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
+            panic!("a missing metadata answer provides no image")
+        }
+    }
+    let valid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    for kind in [EntityKind::Artist, EntityKind::Label] {
+        for invalid in ["truncated-id", "../another?query=wrong", ""] {
+            for (name, local, sourced, certain, decision, expected) in [
+                ("invalid local only", Some(invalid), None, true, None, None),
+                (
+                    "invalid exact source",
+                    None,
+                    Some(invalid),
+                    true,
+                    None,
+                    None,
+                ),
+                (
+                    "invalid accepted source",
+                    Some(valid),
+                    Some(invalid),
+                    false,
+                    Some(Accepted),
+                    if kind == EntityKind::Label && invalid.is_empty() {
+                        Some(valid)
+                    } else {
+                        None
+                    },
+                ),
+                (
+                    "pending source allows local",
+                    Some(valid),
+                    Some(invalid),
+                    false,
+                    None,
+                    Some(valid),
+                ),
+                (
+                    "accepted source overrides invalid local",
+                    Some(invalid),
+                    Some(valid),
+                    false,
+                    Some(Accepted),
+                    Some(valid),
+                ),
+                (
+                    "valid local only",
+                    Some(valid),
+                    None,
+                    true,
+                    None,
+                    Some(valid),
+                ),
+                (
+                    "valid exact source",
+                    None,
+                    Some(valid),
+                    true,
+                    None,
+                    Some(valid),
+                ),
+                (
+                    "rejected source keeps existing local policy",
+                    Some(valid),
+                    Some(invalid),
+                    false,
+                    Some(Rejected),
+                    if kind == EntityKind::Label {
+                        Some(valid)
+                    } else {
+                        None
+                    },
+                ),
+            ] {
+                for again in [false, true] {
+                    let dir = sandbox("validated_identity_boundary");
+                    let mut catalog = one_album(&dir);
+                    let reference = if kind == EntityKind::Artist {
+                        catalog.artists[0].mbid = local.map(str::to_string);
+                        EntityRef::of(&catalog, kind, catalog.artists[0].id).unwrap()
+                    } else {
+                        catalog.labels.push(aede_core::model::Label {
+                            id: 0,
+                            name: "Example Records".into(),
+                            key: "example records".into(),
+                            mbid: local.map(str::to_string),
+                        });
+                        EntityRef::of(&catalog, kind, 0).unwrap()
+                    };
+                    let mut layer = Sources::default();
+                    if let Some(id) = sourced {
+                        layer.set(SourceRecord {
+                            key: reference.key.clone(),
+                            source: sources::MUSICBRAINZ.into(),
+                            source_id: Some(id.into()),
+                            fetched_at: 1,
+                            confidence: if certain {
+                                Confidence::Identified
+                            } else {
+                                Confidence::matched(90)
+                            },
+                            facts: if kind == EntityKind::Artist {
+                                Facts::Artist(Default::default())
+                            } else {
+                                Facts::Label(Default::default())
+                            },
+                        });
+                        if let Some(decision) = decision {
+                            layer.set_review(sources::SourceReview {
+                                entity: reference.clone(),
+                                source: sources::MUSICBRAINZ.into(),
+                                source_id: Some(id.into()),
+                                decision,
+                                reviewed_at: 2,
+                            });
+                        }
+                    }
+                    let before = layer.clone();
+                    if kind == EntityKind::Artist {
+                        let list = super::super::fetch::artist_image_candidates(
+                            &catalog,
+                            &layer,
+                            &[],
+                            &super::super::fetch::EVERYTHING,
+                        );
+                        assert_eq!(
+                            list.iter()
+                                .map(|(_, _, _, id)| id.as_str())
+                                .collect::<Vec<_>>(),
+                            expected.into_iter().collect::<Vec<_>>(),
+                            "{name}, invalid={invalid:?}, full={again}"
+                        );
+                    } else {
+                        let list = label_targets(
+                            &catalog,
+                            &layer,
+                            &[],
+                            &super::super::fetch::EVERYTHING,
+                            &dir,
+                            again,
+                        );
+                        assert_eq!(
+                            list.iter()
+                                .map(|target| target.mbid.as_str())
+                                .collect::<Vec<_>>(),
+                            expected.into_iter().collect::<Vec<_>>(),
+                            "{name}, invalid={invalid:?}, full={again}"
+                        );
+                    }
+                    let path = sources::sources_path(&dir);
+                    sources::save(&layer, &path).unwrap();
+                    let bytes = std::fs::read(&path).unwrap();
+                    let asked = super::super::fetch::Asked {
+                        names: &[],
+                        scope: &super::super::fetch::EVERYTHING,
+                        again,
+                        dry_run: false,
+                        size: super::super::covers::DEFAULT_SIZE,
+                        size_requested: false,
+                        images: false,
+                        fanart: FanartOptions {
+                            logo: kind == EntityKind::Artist,
+                            label_logo: kind == EntityKind::Label,
+                            ..Default::default()
+                        },
+                        langs: vec!["en".into()],
+                        key: None,
+                        portrait_key: None,
+                    };
+                    let mut transport = Missing(Vec::new());
+                    run(
+                        &catalog,
+                        &mut transport,
+                        &[],
+                        &mut layer,
+                        &path,
+                        &dir,
+                        Some("fixture-key"),
+                        &asked,
+                    )
+                    .unwrap();
+                    let expected_urls = expected
+                        .into_iter()
+                        .map(|id| {
+                            if kind == EntityKind::Artist {
+                                fanarttv::lookup_url(id, "fixture-key")
+                            } else {
+                                fanarttv::label_lookup_url(id, "fixture-key")
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(transport.0, expected_urls, "{kind:?}, {name}");
+                    assert_eq!(
+                        layer.get(&reference, sources::MUSICBRAINZ),
+                        before.get(&reference, sources::MUSICBRAINZ)
+                    );
+                    assert_eq!(layer.reviews, before.reviews);
+                    if expected.is_none() {
+                        assert_eq!(layer, before);
+                        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    }
+                    std::fs::remove_dir_all(dir).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn m1_audit_label_logo_reviews_apply_without_a_matching_provider_receipt() {
+    let mbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    struct Image {
+        requested: Vec<String>,
+        response: aede_core::json::Json,
+    }
+    impl Ask for Image {
+        fn get_json(&mut self, url: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.requested.push(url.into());
+            Ok(self.response.clone())
+        }
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            self.requested.push(url.into());
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    for receipt in ["different", "missing"] {
+        for again in [false, true] {
+            let dir = sandbox("incoming_label_logo_review");
+            let mut catalog = one_album(&dir);
+            catalog.labels.push(aede_core::model::Label {
+                id: 0,
+                name: "Example Records".into(),
+                key: "example records".into(),
+                mbid: Some(mbid.into()),
+            });
+            let entity = EntityRef::of(&catalog, EntityKind::Label, 0).unwrap();
+            let mut layer = Sources::default();
+            if receipt == "different" {
+                layer.set(SourceRecord {
+                    key: entity.key.clone(),
+                    source: fanarttv::LABEL_LOGO_SOURCE.into(),
+                    source_id: Some("cccccccc-cccc-4ccc-8ccc-cccccccccccc".into()),
+                    fetched_at: 1,
+                    confidence: Confidence::Identified,
+                    facts: Facts::Label(Default::default()),
+                });
+            }
+            layer.set_review(sources::SourceReview {
+                entity,
+                source: fanarttv::LABEL_LOGO_SOURCE.into(),
+                source_id: Some(mbid.to_ascii_uppercase()),
+                decision: sources::ReviewDecision::Rejected,
+                reviewed_at: 2,
+            });
+            let before = layer.clone();
+            let path = sources::sources_path(&dir);
+            sources::save(&layer, &path).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let asked = super::super::fetch::Asked {
+                names: &[],
+                scope: &super::super::fetch::EVERYTHING,
+                again,
+                dry_run: false,
+                size: super::super::covers::DEFAULT_SIZE,
+                size_requested: false,
+                images: false,
+                fanart: FanartOptions {
+                    label_logo: true,
+                    ..Default::default()
+                },
+                langs: vec!["en".into()],
+                key: None,
+                portrait_key: None,
+            };
+            let mut transport = Image {
+                requested: Vec::new(),
+                response: aede_core::json::parse(&format!(
+                    r#"{{"id":"{mbid}","musiclabel":[{{"url":"https://example.test/label.png"}}]}}"#
+                ))
+                .unwrap(),
+            };
+            run(
+                &catalog,
+                &mut transport,
+                &[],
+                &mut layer,
+                &path,
+                &dir,
+                Some("fixture-key"),
+                &asked,
+            )
+            .unwrap();
+            let image = coverart::asset_destination(&dir, EntityKind::Label, mbid)
+                .unwrap()
+                .join("logo.png");
+            assert_eq!(image.is_file(), again, "receipt={receipt}, full={again}");
+            assert_eq!(transport.requested.len(), if again { 2 } else { 0 });
+            assert_eq!(layer.reviews, before.reviews);
+            if !again {
+                assert_eq!(layer, before);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn m1_audit_fanart_respects_each_family_rejection_while_other_images_complete() {
+    assert_fanart_family_reviews("matching", false);
+}
+
+#[test]
+fn m1_audit_fanart_reviews_for_an_incoming_identity_apply_without_a_matching_receipt() {
+    for receipt in ["different", "missing"] {
+        assert_fanart_family_reviews(receipt, false);
+    }
+}
+
+#[test]
+fn m1_audit_legacy_fanart_rejections_block_the_completed_extra_families() {
+    assert_fanart_family_reviews("matching", true);
+}
+
+fn assert_fanart_family_reviews(receipt: &str, legacy: bool) {
+    struct RecordingTransport {
+        asked: Vec<String>,
+        response: aede_core::json::Json,
+    }
+    impl Ask for RecordingTransport {
+        fn get_json(&mut self, url: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.asked.push(url.into());
+            Ok(self.response.clone())
+        }
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            self.asked.push(url.into());
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let artist_mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let group_mbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let other_mbid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let response = aede_core::json::parse(&format!(r#"{{"mbid_id":"{artist_mbid}","hdmusiclogo":[{{"url":"https://example.test/logo.png"}}],"musicbanner":[{{"url":"https://example.test/banner.png"}}],"artist4kbackground":[{{"url":"https://example.test/background.png"}}],"artistthumb":[{{"url":"https://example.test/portrait.png"}}],"albums":[{{"release_group_id":"{group_mbid}","albumcover":[{{"url":"https://example.test/cover.png"}}],"cdart":[{{"url":"https://example.test/disc.png","disc":"1"}}]}}]}}"#)).unwrap();
+    let families = if legacy {
+        vec![
+            (fanarttv::ARTWORK_SOURCE, Kind::Background, false),
+            (fanarttv::ARTWORK_SOURCE, Kind::Front, true),
+        ]
+    } else {
+        vec![
+            (fanarttv::LOGO_SOURCE, Kind::Logo, false),
+            (fanarttv::BANNER_SOURCE, Kind::Banner, false),
+            (fanarttv::BACKGROUND_SOURCE, Kind::Background, false),
+            (fanarttv::PORTRAIT_ARTWORK_SOURCE, Kind::Artist, false),
+            (fanarttv::SOURCE, Kind::Artist, false),
+            (fanarttv::ALBUM_COVER_SOURCE, Kind::Front, true),
+            (fanarttv::CDART_SOURCE, Kind::Media, true),
+        ]
+    };
+    for (source, blocked_kind, album) in families {
+        for same_identity in [true, false] {
+            for again in [false, true] {
+                let dir = sandbox("per_family_review");
+                let mut catalog = one_album(&dir);
+                catalog.releases[0].release_group_mbid = Some(group_mbid.into());
+                let album_entity =
+                    EntityRef::of(&catalog, EntityKind::Release, catalog.releases[0].id).unwrap();
+                let target_entity = if album {
+                    album_entity.clone()
+                } else {
+                    entity()
+                };
+                let current_mbid = if album { group_mbid } else { artist_mbid };
+                let retained_id = if same_identity {
+                    current_mbid.to_uppercase()
+                } else {
+                    other_mbid.into()
+                };
+                let mut layer = held();
+                layer.records[0].source_id = Some(artist_mbid.into());
+                if receipt != "missing" {
+                    layer.set(SourceRecord {
+                        key: target_entity.key.clone(),
+                        source: source.into(),
+                        source_id: Some(if receipt == "different" {
+                            "dddddddd-dddd-4ddd-8ddd-dddddddddddd".into()
+                        } else {
+                            retained_id.clone()
+                        }),
+                        fetched_at: 1,
+                        confidence: Confidence::Identified,
+                        facts: if album {
+                            Facts::Release(Default::default())
+                        } else {
+                            Facts::Artist(ArtistFacts {
+                                logo: (source == fanarttv::LOGO_SOURCE).then(|| Picture {
+                                    url: "https://example.test/logo.png".into(),
+                                }),
+                                portrait: (source == fanarttv::SOURCE).then(|| Picture {
+                                    url: "https://example.test/portrait.png".into(),
+                                }),
+                                ..Default::default()
+                            })
+                        },
+                    });
+                }
+                layer.set_review(sources::SourceReview {
+                    entity: target_entity.clone(),
+                    source: source.into(),
+                    source_id: Some(retained_id),
+                    decision: sources::ReviewDecision::Rejected,
+                    reviewed_at: 2,
+                });
+                let before = layer.get(&target_entity, source).cloned();
+                let reviews = layer.reviews.clone();
+                let path = sources::sources_path(&dir);
+                sources::save(&layer, &path).unwrap();
+                let asked = super::super::fetch::Asked {
+                    names: &[],
+                    scope: &super::super::fetch::EVERYTHING,
+                    again,
+                    dry_run: false,
+                    size: super::super::covers::DEFAULT_SIZE,
+                    size_requested: false,
+                    images: false,
+                    fanart: all_options(),
+                    langs: vec!["en".into()],
+                    key: None,
+                    portrait_key: None,
+                };
+                let mut transport = RecordingTransport {
+                    asked: Vec::new(),
+                    response: response.clone(),
+                };
+                run(
+                    &catalog,
+                    &mut transport,
+                    &[],
+                    &mut layer,
+                    &path,
+                    &dir,
+                    Some("fixture-key"),
+                    &asked,
+                )
+                .unwrap();
+                let artist_folder = dir.join("music/Miles Davis");
+                let album_folder =
+                    coverart::extras_in(std::path::Path::new(&catalog.releases[0].folder));
+                let blocked = same_identity && !again;
+                for (kind, is_album, url) in [
+                    (Kind::Logo, false, "https://example.test/logo.png"),
+                    (Kind::Banner, false, "https://example.test/banner.png"),
+                    (
+                        Kind::Background,
+                        false,
+                        "https://example.test/background.png",
+                    ),
+                    (Kind::Artist, false, "https://example.test/portrait.png"),
+                    (Kind::Front, true, "https://example.test/cover.png"),
+                    (Kind::Media, true, "https://example.test/disc.png"),
+                ] {
+                    let same_family = is_album == album
+                        && if legacy {
+                            kind != Kind::Logo
+                        } else {
+                            kind == blocked_kind
+                        };
+                    let allowed = !blocked || !same_family;
+                    let folder = if is_album {
+                        &album_folder
+                    } else {
+                        &artist_folder
+                    };
+                    let image = folder.join(coverart::image_name(kind, "png", 0, 1));
+                    assert_eq!(
+                        image.is_file(),
+                        allowed,
+                        "source={source}, same={same_identity}, full={again}, kind={kind:?}"
+                    );
+                    assert_eq!(transport.asked.iter().any(|asked| asked == url), allowed);
+                }
+                if blocked {
+                    assert_eq!(layer.get(&target_entity, source), before.as_ref());
+                    assert_eq!(layer.reviews, reviews);
+                } else if same_identity {
+                    assert_eq!(
+                        layer.reviews, reviews,
+                        "full preserves its existing decision"
+                    );
+                }
+                assert_eq!(sources::load_all(&path).unwrap().unwrap(), layer);
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn m1_audit_rejected_logos_are_not_recovered_by_an_ordinary_logo_pass() {
+    assert_logo_recovery_respects_reviews(false);
+}
+
+#[test]
+fn m1_audit_rejected_logos_stay_blocked_while_a_banner_needs_completion() {
+    assert_logo_recovery_respects_reviews(true);
+}
+
+fn assert_logo_recovery_respects_reviews(banner: bool) {
+    use sources::ReviewDecision::{Accepted, Rejected};
+    struct RecordingTransport(Vec<String>);
+    impl Ask for RecordingTransport {
+        fn get_json(&mut self, url: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.0.push(url.into());
+            Ok(aede_core::json::parse(r#"{"mbid_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","hdmusiclogo":[{"url":"https://example.test/logo.png","likes":"1"}],"musicbanner":[{"url":"https://example.test/banner.png","likes":"1"}]}"#).unwrap())
+        }
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            self.0.push(url.into());
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    for decision in [None, Some(Accepted), Some(Rejected)] {
+        for again in [false, true] {
+            let dir = sandbox("reviewed_logo_recovery");
+            let catalog = one_album(&dir);
+            let mut layer = held();
+            layer.records[0].source_id = Some(mbid.into());
+            let selected = if banner {
+                banner_options()
+            } else {
+                logo_options()
+            };
+            let target = targets(
+                &catalog,
+                &layer,
+                &[],
+                &crate::commands::fetch::EVERYTHING,
+                &dir,
+                false,
+                selected,
+            )
+            .remove(0);
+            write(
+                &target,
+                Kind::Logo,
+                include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+            )
+            .unwrap();
+            store(
+                &mut layer,
+                &target,
+                &Outcome::Written {
+                    url: "https://example.test/logo.png".into(),
+                    new: true,
+                },
+            );
+            layer
+                .records
+                .iter_mut()
+                .find(|record| record.source == fanarttv::LOGO_SOURCE)
+                .unwrap()
+                .source_id = Some(mbid.to_ascii_uppercase());
+            if let Some(decision) = decision {
+                layer.set_review(sources::SourceReview {
+                    entity: entity(),
+                    source: fanarttv::LOGO_SOURCE.into(),
+                    source_id: Some(mbid.into()),
+                    decision,
+                    reviewed_at: 20,
+                });
+            }
+            std::fs::remove_file(target.destination.join("logo.png")).unwrap();
+            let path = sources::sources_path(&dir);
+            sources::save(&layer, &path).unwrap();
+            let before = layer.clone();
+            let before_bytes = std::fs::read(&path).unwrap();
+            let asked = super::super::fetch::Asked {
+                names: &[],
+                scope: &super::super::fetch::EVERYTHING,
+                again,
+                dry_run: false,
+                size: super::super::covers::DEFAULT_SIZE,
+                size_requested: false,
+                images: false,
+                fanart: selected,
+                langs: vec!["en".into()],
+                key: None,
+                portrait_key: None,
+            };
+            let mut transport = RecordingTransport(Vec::new());
+            run(
+                &catalog,
+                &mut transport,
+                &[],
+                &mut layer,
+                &path,
+                &dir,
+                Some("fixture-key"),
+                &asked,
+            )
+            .unwrap();
+            let allowed = again || decision != Some(Rejected);
+            assert_eq!(
+                target.destination.join("logo.png").is_file(),
+                allowed,
+                "decision={decision:?}, full={again}, banner={banner}"
+            );
+            assert_eq!(target.destination.join("banner.png").is_file(), banner);
+            let mut expected = Vec::new();
+            if allowed || banner {
+                expected.push(fanarttv::lookup_url(mbid, "fixture-key"));
+                if banner {
+                    expected.push("https://example.test/banner.png".into());
+                }
+                if allowed {
+                    expected.push("https://example.test/logo.png".into());
+                }
+            }
+            assert_eq!(transport.0, expected);
+            assert_eq!(
+                layer.reviews, before.reviews,
+                "refreshing never changes the owner's decision"
+            );
+            if !allowed {
+                assert_eq!(
+                    layer.get(&entity(), fanarttv::LOGO_SOURCE),
+                    before.get(&entity(), fanarttv::LOGO_SOURCE)
+                );
+                if !banner {
+                    assert_eq!(layer, before);
+                    assert_eq!(std::fs::read(&path).unwrap(), before_bytes);
+                }
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
 }
 
 #[test]

@@ -28,6 +28,7 @@ const DEFAULT_LIMIT: usize = 10;
 pub fn show_track(args: &Args) -> Res {
     let catalog = load(args)?;
     let held = sources::load(&sources::sources_path(&data_dir(args)))?.unwrap_or_default();
+    let artists = aede_core::credit_artists::CreditArtists::new(&catalog, &held);
     let sourced_credits = held.credit_links(&catalog);
     let edition_credits = held.edition_credit_links(&catalog);
     let parent_works = held.work_parent_links(&catalog);
@@ -116,7 +117,7 @@ pub fn show_track(args: &Args) -> Res {
     let words = args.has("lyrics");
     for track in &matches {
         print_track(&catalog, track);
-        let navigation = print_graph_links(&catalog, track, &held);
+        let navigation = print_graph_links(&catalog, track, &held, &artists);
         super::print_sourced_credits(
             &catalog,
             sourced_credits
@@ -167,6 +168,7 @@ fn print_graph_links(
     catalog: &Catalog,
     track: &Track,
     held: &sources::Sources,
+    artists: &aede_core::credit_artists::CreditArtists<'_>,
 ) -> super::navigation::Navigation {
     let Some(recording) = catalog.recording(track.recording_id) else {
         return super::navigation::Navigation::default();
@@ -194,17 +196,17 @@ fn print_graph_links(
             navigation.entity(catalog, "Work", EntityKind::Work, work.id);
         }
     }
-    let canonical: std::collections::BTreeSet<&str> = recording
+    let canonical: std::collections::BTreeSet<_> = recording
         .work_ids
         .iter()
         .filter_map(|&id| catalog.work(id))
-        .map(|work| work.mbid.as_str())
+        .map(|work| aede_core::musicbrainz::id_key(&work.mbid))
         .collect();
     for link in held
         .work_links(catalog)
         .into_iter()
         .filter(|link| link.recording_id == recording.id)
-        .filter(|link| !canonical.contains(link.work.mbid.as_str()))
+        .filter(|link| !canonical.contains(&aede_core::musicbrainz::id_key(&link.work.mbid)))
     {
         rows.push(vec![
             "source work".into(),
@@ -218,13 +220,7 @@ fn print_graph_links(
             ),
         ]);
         if link.trusted {
-            navigation.add(
-                "Source work",
-                format!(
-                    "aede work {}",
-                    super::navigation::shell_arg(&link.work.mbid)
-                ),
-            );
+            navigation.source_work("Source work", &link.work.mbid);
         }
     }
     let mut parents: Vec<_> = held
@@ -234,16 +230,21 @@ fn print_graph_links(
         .collect();
     // A pending observation must not conceal a trusted copy of the same link.
     parents.sort_by(|left, right| {
-        left.child_mbid
-            .cmp(&right.child_mbid)
-            .then_with(|| left.parent.mbid.cmp(&right.parent.mbid))
+        aede_core::musicbrainz::id_key(&left.child_mbid)
+            .cmp(&aede_core::musicbrainz::id_key(&right.child_mbid))
+            .then_with(|| {
+                aede_core::musicbrainz::id_key(&left.parent.mbid)
+                    .cmp(&aede_core::musicbrainz::id_key(&right.parent.mbid))
+            })
             .then_with(|| left.source.cmp(&right.source))
             .then_with(|| right.trusted.cmp(&left.trusted))
             .then_with(|| right.fetched_at.cmp(&left.fetched_at))
+            .then_with(|| left.child_mbid.cmp(&right.child_mbid))
+            .then_with(|| left.parent.mbid.cmp(&right.parent.mbid))
     });
     parents.dedup_by(|left, right| {
-        left.child_mbid == right.child_mbid
-            && left.parent.mbid == right.parent.mbid
+        aede_core::musicbrainz::same_id(&left.child_mbid, &right.child_mbid)
+            && aede_core::musicbrainz::same_id(&left.parent.mbid, &right.parent.mbid)
             && left.source == right.source
     });
     for link in parents {
@@ -258,13 +259,7 @@ fn print_graph_links(
             ),
         ]);
         if link.trusted {
-            navigation.add(
-                "Parent work",
-                format!(
-                    "aede work {}",
-                    super::navigation::shell_arg(&link.parent.mbid)
-                ),
-            );
+            navigation.source_work("Parent work", &link.parent.mbid);
         }
     }
     if let Some(release) = track.release_id.and_then(|id| catalog.release(id)) {
@@ -306,7 +301,7 @@ fn print_graph_links(
         .into_iter()
         .filter(|link| link.trusted && link.applicable_recording_ids.contains(&recording.id))
     {
-        navigation.source_artist(&link.credit.artist_mbid);
+        navigation.credit_artist(catalog, artists, &link.credit);
     }
     if let Some(release_id) = track.release_id {
         for credit in catalog.credits.iter().filter(|credit| {
@@ -324,7 +319,7 @@ fn print_graph_links(
             .into_iter()
             .filter(|link| link.trusted && link.release_id == release_id)
         {
-            navigation.source_artist(&link.credit.artist_mbid);
+            navigation.credit_artist(catalog, artists, &link.credit);
         }
     }
     navigation

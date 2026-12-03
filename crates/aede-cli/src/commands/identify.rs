@@ -10,10 +10,9 @@
 //! # It identifies. It does not correct.
 //!
 //! What comes back is filed **beside** the tags, in the attributed layer, and
-//! shown next to them by `aede sources`. Nothing here writes a tag, because
-//! nothing in Aède writes into an audio file: a file whose audio and tags
-//! disagree is reported, and what to do about it is the reader's decision,
-//! made in their own tagger.
+//! shown next to them by `aede sources`. This pass never writes tags. The
+//! separate administrator tag editor can stage human-chosen proposals through
+//! its reviewed writer; a fingerprint match cannot authorize publication.
 //!
 //! That is not a limitation to apologise for. A fingerprint match is a strong
 //! guess and is wrong in ways that are easy to picture — two masterings of one
@@ -56,6 +55,7 @@ struct Target {
     entity: EntityRef,
     path: String,
     fingerprint: aede_core::fingerprint::Fingerprint,
+    query: String,
 }
 
 /// What the pass would do, and why it would leave the rest alone.
@@ -65,6 +65,8 @@ struct Survey {
     no_fingerprint: usize,
     /// Skipped: the service was already asked about it.
     asked: usize,
+    /// A physical-file fingerprint does not measure a selected image track.
+    shared_source: usize,
 }
 
 /// The pass.
@@ -204,6 +206,7 @@ fn store(held: &mut sources::Sources, target: &Target, heard: Option<acoustid::H
         fetched_at: clock::now_seconds(),
         confidence: Confidence::matched(per_cent.unwrap_or(0)),
         facts: Facts::Track(TrackFacts {
+            acoustid_query: Some(target.query.clone()),
             recording: heard.as_ref().map(|h| h.recording.clone()),
             score: per_cent,
             title: heard.as_ref().and_then(|h| h.title.clone()),
@@ -230,6 +233,7 @@ fn survey(
         targets: Vec::new(),
         no_fingerprint: 0,
         asked: 0,
+        shared_source: 0,
     };
     for track in &catalog.tracks {
         let Some(file) = catalog.file(track.file_id) else {
@@ -249,6 +253,10 @@ fn survey(
                 continue;
             }
         }
+        if track.sacd.is_some() || track.image_member.is_some() {
+            out.shared_source += 1;
+            continue;
+        }
         let Some(fingerprint) = file.fingerprint.clone() else {
             out.no_fingerprint += 1;
             continue;
@@ -256,7 +264,12 @@ fn survey(
         let Some(entity) = EntityRef::of(catalog, EntityKind::Track, track.id) else {
             continue;
         };
-        if !again && held.get(&entity, acoustid::SOURCE).is_some() {
+        let query = acoustid::query_key(&fingerprint.data, fingerprint.seconds);
+        if !again
+            && held.get(&entity, acoustid::SOURCE).is_some_and(|record| {
+                matches!(&record.facts, Facts::Track(facts) if facts.acoustid_query.as_deref() == Some(query.as_str()))
+            })
+        {
             out.asked += 1;
             continue;
         }
@@ -264,6 +277,7 @@ fn survey(
             entity,
             path: file.path.clone(),
             fingerprint,
+            query,
         });
     }
     out
@@ -275,6 +289,14 @@ fn survey(
 /// fingerprinting anything is told exactly which command comes first, on the
 /// line where this one gives up.
 fn skipped(survey: &Survey) {
+    super::print_skipped_counts(
+        &[(
+            survey.shared_source,
+            "needs its own acoustic measurement; a whole-file fingerprint cannot identify it",
+            "need their own acoustic measurements; a whole-file fingerprint cannot identify them",
+        )],
+        "virtual track",
+    );
     super::print_skipped_counts(
         &[
             (

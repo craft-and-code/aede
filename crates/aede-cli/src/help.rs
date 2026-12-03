@@ -851,12 +851,27 @@ fn print_fetch_help() {
   --lang <code>        Preferred prose language; English remains the fallback
   --discography        All MusicBrainz releases credited to each artist
   --labels             Record-label identifiers from MusicBrainz
+  --discogs            Identifier-linked label profiles without Wikipedia prose
   --lyrics             Missing lyrics from public synchronized sources, written as .lrc sidecars
+  --lyrics-choice ID   One exact file, --lyrics alone: 0 searches versions;
+                       a positive LRCLIB ID selects and revalidates one.
+                       A unique match with known duration may be saved at once;
+                       otherwise AEDE_LYRICS_RESULT reports choices, not a file
+  --lyrics-track REF   Bind that operation to one stable catalogued track;
+                       requires --lyrics-choice and its exact file path
+  --artist-ref REF     One exact artist for --summaries alone, without names
+                       or folders; uncertain identities still need review
   --identify           Identify fingerprinted files through AcoustID
   --credits            Recording performers, instruments, production credits,
                        work composers and lyricists, plus exact-edition roles,
                        all with relationship details and work/part links
   --recordings         Compatibility alias for --credits
+  --credit-ref REF     One exact track or edition for --credits alone, without
+                       names, folders or other passes
+
+  Lyrics try LRCLIB, compatible timed alternatives, then the anonymous
+  Better Lyrics / Kugou cache. Existing words are never overwritten; a
+  failed optional cache retains valid plain words. See docs/design/lyrics.md.
 
 {}
   --covers             Missing front cover from Cover Art Archive

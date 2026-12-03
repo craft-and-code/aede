@@ -31,13 +31,27 @@ use crate::ui::{self, Align, Table};
 /// identifier where there is one, since two spellings with **different**
 /// identifiers are genuinely two people and two spellings with the same one
 /// should have been merged by the scan.
-fn one_artist<'a>(catalog: &'a Catalog, name: &str) -> Result<&'a Artist, Box<dyn Error>> {
-    if let Some(artist) = catalog
-        .artists
-        .iter()
-        .find(|artist| artist.mbid.as_deref() == Some(name))
+pub(super) fn one_artist<'a>(
+    catalog: &'a Catalog,
+    name: &str,
+) -> Result<&'a Artist, Box<dyn Error>> {
+    if let Some(artist) =
+        aede_core::user::EntityRef::new(EntityKind::Artist, format!("mbid:{name}"))
+            .resolve(catalog)
+            .and_then(|id| catalog.artist(id))
     {
         return Ok(artist);
+    }
+    if catalog.artists.iter().any(|artist| {
+        artist
+            .mbid
+            .as_deref()
+            .is_some_and(|id| aede_core::musicbrainz::same_id(id, name))
+    }) {
+        return Err(format!(
+            "several local artists claim MusicBrainz identity {name}; use an exact artist name"
+        )
+        .into());
     }
     let (found, _) = catalog.find_artists(name);
     match found.as_slice() {
@@ -87,17 +101,24 @@ enum ArtistPage<'a> {
 
 fn resolve_artist<'a>(
     catalog: &'a Catalog,
+    artists: &aede_core::credit_artists::CreditArtists<'_>,
     sourced: &'a [SourcedContributor],
     query: &str,
 ) -> Result<ArtistPage<'a>, Box<dyn Error>> {
-    if let Some(artist) = catalog
-        .artists
-        .iter()
-        .find(|artist| artist.mbid.as_deref() == Some(query))
+    if let Some(artist) = artists
+        .exact(query)
+        .or_else(|| {
+            aede_core::user::EntityRef::new(EntityKind::Artist, format!("mbid:{query}"))
+                .resolve(catalog)
+        })
+        .and_then(|id| catalog.artist(id))
     {
         return Ok(ArtistPage::Local(artist));
     }
-    if let Some(artist) = sourced.iter().find(|artist| artist.mbid == query) {
+    if let Some(artist) = sourced
+        .iter()
+        .find(|artist| aede_core::musicbrainz::same_id(&artist.mbid, query))
+    {
         return Ok(ArtistPage::Sourced(artist));
     }
     let (local, match_kind) = catalog.find_artists(query);
@@ -197,8 +218,9 @@ pub fn show_artist(args: &Args) -> Res {
         );
     }
     let held = super::sources_held(args)?;
+    let artists = aede_core::credit_artists::CreditArtists::new(&catalog, &held);
     let contributors = contributors::sourced(&catalog, &held);
-    let artist = match resolve_artist(&catalog, &contributors, &name)? {
+    let artist = match resolve_artist(&catalog, &artists, &contributors, &name)? {
         ArtistPage::Local(artist) => artist,
         ArtistPage::Sourced(artist) => {
             return super::sourced_artist::show(args, &catalog, &held, artist);
@@ -208,7 +230,7 @@ pub fn show_artist(args: &Args) -> Res {
     // `--with` turns one line of the collaboration table into the tracks it
     // counts: the graph is only useful if one can walk down it.
     if let Some(wanted) = args.value("with") {
-        return print_tracks_in_common(args, &catalog, artist.id, wanted);
+        return print_tracks_in_common(args, &catalog, &artists, artist.id, wanted);
     }
 
     // `--members` is the line-up, and it is its own answer rather than a
@@ -401,7 +423,7 @@ pub fn show_artist(args: &Args) -> Res {
     let source_credits: Vec<_> = held
         .credit_links(&catalog)
         .into_iter()
-        .filter(|link| artist.mbid.as_deref() == Some(link.credit.artist_mbid.as_str()))
+        .filter(|link| artists.credit(&link.credit) == Some(artist.id))
         .collect();
     for relation in catalog
         .relations_from(EntityKind::Artist, artist.id)
@@ -430,13 +452,13 @@ pub fn show_artist(args: &Args) -> Res {
             );
         }
         if let Some(work) = &link.work {
-            if let Some(local) = catalog.works.iter().find(|local| local.mbid == work.mbid) {
+            if let Some(local) = aede_core::user::EntityRef::new(EntityKind::Work, &work.mbid)
+                .resolve(&catalog)
+                .and_then(|id| catalog.work(id))
+            {
                 navigation.entity(&catalog, "Credited work", EntityKind::Work, local.id);
             } else {
-                navigation.add(
-                    "Sourced work",
-                    format!("aede work {}", super::navigation::shell_arg(&work.mbid)),
-                );
+                navigation.source_work("Sourced work", &work.mbid);
             }
         }
     }
@@ -444,7 +466,7 @@ pub fn show_artist(args: &Args) -> Res {
     let edition_credits: Vec<_> = held
         .edition_credit_links(&catalog)
         .into_iter()
-        .filter(|link| artist.mbid.as_deref() == Some(link.credit.artist_mbid.as_str()))
+        .filter(|link| artists.credit(&link.credit) == Some(artist.id))
         .collect();
     for link in edition_credits.iter().filter(|link| link.trusted) {
         navigation.entity(
@@ -581,12 +603,14 @@ fn print_members(args: &Args, catalog: &Catalog, artist: &Artist) -> Res {
         // for one tour are both on the record, and only one was in the band.
         let mut table = Table::new(&["Name", "Relation", "As", "Years", "Identity"])
             .limit(1, 32)
-            .limit(4, 40);
+            .limit(4, 44);
         for row in rows_in_order(rows) {
-            let local = catalog
-                .artists
-                .iter()
-                .any(|artist| artist.mbid.as_deref() == Some(&row.mbid));
+            let local = catalog.artists.iter().any(|artist| {
+                artist
+                    .mbid
+                    .as_deref()
+                    .is_some_and(|id| aede_core::musicbrainz::same_id(id, &row.mbid))
+            });
             table.push(vec![
                 row.name.clone(),
                 row.kind.clone(),
@@ -744,23 +768,20 @@ fn print_tracks_in_role(
     typed: &str,
     args: &Args,
 ) -> Res {
+    let artists = aede_core::credit_artists::CreditArtists::new(catalog, sources);
     let name = catalog
         .artist(artist_id)
         .map(|a| a.name.clone())
         .unwrap_or_default();
-    let mbid = catalog
-        .artist(artist_id)
-        .and_then(|artist| artist.mbid.as_deref())
-        .filter(|id| !id.is_empty());
     let links: Vec<_> = sources
         .credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && Some(link.credit.artist_mbid.as_str()) == mbid)
+        .filter(|link| link.trusted && artists.credit(&link.credit) == Some(artist_id))
         .collect();
     let editions: Vec<_> = sources
         .edition_credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && Some(link.credit.artist_mbid.as_str()) == mbid)
+        .filter(|link| link.trusted && artists.credit(&link.credit) == Some(artist_id))
         .collect();
     let source_roles: Vec<_> = links
         .iter()
@@ -864,11 +885,20 @@ fn print_tracks_in_role(
     )
 }
 
-fn print_tracks_in_common(args: &Args, catalog: &Catalog, artist_id: Id, wanted: &str) -> Res {
+fn print_tracks_in_common(
+    args: &Args,
+    catalog: &Catalog,
+    artists: &aede_core::credit_artists::CreditArtists<'_>,
+    artist_id: Id,
+    wanted: &str,
+) -> Res {
     if !["csv", "json", "m3u"].iter().any(|option| args.has(option)) {
         super::refuse_output_without_a_format(args)?;
     }
-    let other = one_artist(catalog, wanted)?;
+    let other = match artists.exact(wanted).and_then(|id| catalog.artist(id)) {
+        Some(artist) => artist,
+        None => one_artist(catalog, wanted)?,
+    };
 
     let tracks = tracks_in_page_order(catalog, &catalog.tracks_in_common(artist_id, other.id));
     let here = catalog

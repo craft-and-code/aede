@@ -389,7 +389,7 @@ fn export(args: &Args, path: &std::path::Path) -> Res {
         // the second is not what has just been established.
         return Err(
             "nothing has been fetched yet, so there is nothing to export.\n\
-             aede sources --template=<file> writes a document you can fill in"
+             aede sources --template --output=<file> writes a document you can fill in"
                 .into(),
         );
     }

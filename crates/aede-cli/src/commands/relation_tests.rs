@@ -96,6 +96,19 @@ fn empty_relations_keep_json_output_and_validate_windows_without_changing_stores
             let rows = aede_core::json::parse(&std::fs::read_to_string(&output).unwrap()).unwrap();
             assert!(matches!(rows, Json::Arr(rows) if rows.len() == 1));
         }
+        for words in [vec![], vec!["NoSuchEndpoint"], vec!["--offset=999999"]] {
+            std::fs::write(&output, "preserve the prior report").unwrap();
+            let result = relations(&arguments(&words));
+            assert!(
+                result.is_err(),
+                "relations --output without --json succeeded: has_edges={has_edges}, {words:?}"
+            );
+            assert!(result.unwrap_err().to_string().contains("--json"));
+            assert_eq!(
+                std::fs::read_to_string(&output).unwrap(),
+                "preserve the prior report"
+            );
+        }
         assert_eq!(snapshots(), before);
     }
 }

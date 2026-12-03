@@ -921,8 +921,9 @@ pub fn list_countries(args: &Args) -> Res {
         "{}",
         ui::section(&format!("Countries ({} in total)", places.len()))
     );
+    let untrusted = untrusted_origins(&catalog, &held);
     if places.is_empty() {
-        return nothing_to_show_from(&catalog, asked);
+        return nothing_to_show_from(&catalog, asked, untrusted);
     }
 
     let max = places.first().map(|p| p.artists.len()).unwrap_or(0);
@@ -968,6 +969,7 @@ pub fn list_countries(args: &Args) -> Res {
         &catalog,
         asked,
         places.iter().map(|p| p.artists.len()).sum(),
+        untrusted,
     );
     Ok(())
 }
@@ -1011,12 +1013,18 @@ fn what_these_places_are(places: &[aede_core::places::Place]) {
 
 /// What to say when the layer holds no country at all.
 ///
-/// Two states wearing one empty table, and the difference is everything: a
-/// library nobody has fetched, and a library MusicBrainz simply has no area
-/// for. The first has a next step and the second does not, so they are two
-/// messages — the lesson `fetch --covers` had to be taught four times, applied
-/// here before it could be got wrong.
-fn nothing_to_show_from(catalog: &aede_core::model::Catalog, asked: usize) -> Res {
+/// A pending or rejected identity cannot establish that the source has no
+/// area: its retained answer needs review before this listing can use it.
+fn nothing_to_show_from(
+    catalog: &aede_core::model::Catalog,
+    asked: usize,
+    untrusted: usize,
+) -> Res {
+    if untrusted > 0 {
+        println!("  {}", ui::dim("no trusted country is available"));
+        silent_about(catalog, asked, 0, untrusted);
+        return Ok(());
+    }
     match asked {
         0 => {
             println!("  {}", ui::dim("nothing has been asked about yet"));
@@ -1045,9 +1053,14 @@ fn nothing_to_show_from(catalog: &aede_core::model::Catalog, asked: usize) -> Re
 
 /// The artists this listing could not place, and why — printed under the table
 /// for the same reason the cover pass prints its skips: a reader looking at a
-/// count wants to know what is *not* in it, and the answer differs between
-/// "never asked" and "asked, and there was no answer".
-fn silent_about(catalog: &aede_core::model::Catalog, asked: usize, placed: usize) {
+/// count wants to know what is *not* in it. An untrusted attachment is kept
+/// separate from both "never asked" and a trusted answer without an area.
+fn silent_about(
+    catalog: &aede_core::model::Catalog,
+    asked: usize,
+    placed: usize,
+    untrusted: usize,
+) {
     let unasked = catalog.artists.len().saturating_sub(asked);
     if unasked > 0 {
         println!(
@@ -1058,7 +1071,10 @@ fn silent_about(catalog: &aede_core::model::Catalog, asked: usize, placed: usize
             ))
         );
     }
-    let blank = asked.saturating_sub(placed);
+    if untrusted > 0 {
+        println!("  {}", ui::dim(&untrusted_origin_hint(untrusted)));
+    }
+    let blank = asked.saturating_sub(placed).saturating_sub(untrusted);
     if blank > 0 {
         println!(
             "  {}",
@@ -1068,6 +1084,28 @@ fn silent_about(catalog: &aede_core::model::Catalog, asked: usize, placed: usize
             ))
         );
     }
+}
+
+fn untrusted_origins(
+    catalog: &aede_core::model::Catalog,
+    held: &aede_core::sources::Sources,
+) -> usize {
+    catalog
+        .artists
+        .iter()
+        .filter_map(|artist| {
+            aede_core::user::EntityRef::of(catalog, aede_core::model::EntityKind::Artist, artist.id)
+        })
+        .filter_map(|entity| held.get(&entity, aede_core::sources::MUSICBRAINZ))
+        .filter(|record| !held.is_trusted(catalog, record))
+        .count()
+}
+
+fn untrusted_origin_hint(count: usize) -> String {
+    format!(
+        "{} with an untrusted MusicBrainz identity: aede review --all",
+        ui::plural(count, "artist")
+    )
 }
 
 /// Every track credited to any of these artists, once each.
@@ -1081,13 +1119,8 @@ fn tracks_of_artists(catalog: &aede_core::model::Catalog, artists: &[Id]) -> Vec
 
 /// What to say when `--country` matches nothing.
 ///
-/// Three states, three sentences. "No such country" is the ordinary one, and
-/// the two others are the trap: a library that has never fetched holds no
-/// country whatever you type, and one that was fetched before this field
-/// existed holds none either. Answering all three with "no country matches
-/// France" would send a reader looking for a spelling mistake that is not
-/// there — the same fault `fetch --covers` printed for four states before it
-/// was taught to count them separately.
+/// Missing fetches, untrusted identities and trusted answers without an area
+/// require different next steps even when they leave the same empty listing.
 fn no_country(
     catalog: &aede_core::model::Catalog,
     held: &aede_core::sources::Sources,
@@ -1102,14 +1135,24 @@ fn no_country(
         );
     }
     let places = aede_core::places::countries(catalog, held);
-    if places.is_empty() {
+    let untrusted = untrusted_origins(catalog, held);
+    if places.is_empty() && untrusted == 0 {
         return format!(
             "{} asked about, and MusicBrainz gave an area for none of them.\n\
              There is nothing to filter on yet.",
             ui::plural(asked, "artist")
         );
     }
-    format!("no country matches \"{typed}\".\nRun \"aede countries\" for the list.")
+    let mut message = if places.is_empty() {
+        "no trusted country is available.".to_string()
+    } else {
+        format!("no country matches \"{typed}\".\nRun \"aede countries\" for the list.")
+    };
+    if untrusted > 0 {
+        message.push('\n');
+        message.push_str(&untrusted_origin_hint(untrusted));
+    }
+    message
 }
 
 #[cfg(test)]

@@ -51,13 +51,24 @@ pub fn check(args: &Args) -> Res {
     let catalog_file = store::catalog_path(&dir);
     let mut catalog = load(args)?;
 
+    if args.has("decode-test") {
+        let mut scope = Vec::new();
+        for raw in &args.positionals {
+            // An admitted file may disappear before the worker reaches it.
+            // Keep its exact selector so decoding can report its own verdict.
+            if catalog.files.iter().any(|file| file.path == *raw) {
+                scope.push(raw.clone());
+            } else {
+                scope.extend(super::scope_from(std::slice::from_ref(raw), &catalog)?);
+            }
+        }
+        return decode::run(&catalog, &scope, args.has("json"));
+    }
+
     // A folder given on the command line restricts the work to it. Verifying a
     // whole library at once is the kind of thing one wants to try on a corner
     // first.
     let scope = super::scope_of(args, &catalog)?;
-    if args.has("decode-test") {
-        return decode::run(&catalog, &scope, args.has("json"));
-    }
     let requested_threads = args.number_or("threads", 0)?;
     let queue = to_verify(&catalog, &scope, args.has("full"));
 

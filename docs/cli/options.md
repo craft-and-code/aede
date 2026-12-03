@@ -30,15 +30,17 @@ Short forms are separate options: `-j` means command-scoped `--json`, `-o FILE` 
 
 Valueless flags such as `--yes`, `--json` and `--help` refuse inline values, including `=false`, `=true` and an empty `=`. They are presence switches, not boolean-valued options. This validation happens before help/version, confirmation or any data change; omit `--yes` when confirmation should remain required.
 
+`--source` requires a nonblank provider/tool name, including with review or relation filters. For filtering operations, omit it to include every source. Nonblank names retain their literal spelling; quote a name containing spaces. Empty values used deliberately to clear text fields remain supported.
+
 ## Reusable families
 
 Pagination: `--limit N`, `--offset N`, `--all` only on the commands below. N is a whole number; limit must be positive, offset starts at zero, all and limit are incompatible. Ordinary paged lists generally default to 50; some reports choose smaller subsidiary lists. Export preserves the actual filtered/paged rows, so request all deliberately.
 
 Output: choose one of CSV, JSON or M3U where supported. `--output`/`-o` writes a real export, not arbitrary human pages. `--separator` requires CSV; `export --tracks` requires CSV. CSV uses RFC-compatible quoting; tools that split blindly on commas can corrupt quoted titles. `--separator tab` avoids that for simple tab-delimited shell workflows. M3U contains file paths and does not copy sound.
 
-Export destinations are checked before a command changes personal data. Active Aède stores and writer locks, existing audio files, symbolic links and non-regular targets are refused. An ordinary report is replaced atomically after its full content is written; missing report folders may be created. Human terminal output escapes control instructions in notes, paths and metadata. JSON/CSV exports preserve original values; treat CSV text as untrusted data when opening it in a spreadsheet.
+Export destinations are checked before a command changes personal data. Active Aède stores and writer locks, including JSON and SQLite catalogues and SQLite journal/shared-memory files, existing audio files, symbolic links and non-regular targets are refused. An ordinary report is replaced atomically after its full content is written; missing report folders may be created. Human terminal output escapes control instructions in notes, paths and metadata. JSON/CSV exports preserve original values; treat CSV text as untrusted data when opening it in a spreadsheet.
 
-Confirmation: `--yes` exists for reset, history, fetch, backup, restore, and the `--forget` modes of import/sources. It skips that command’s actual confirmation; it is not a universal “ignore errors” option. Without a terminal, a needed confirmation refuses unless deliberately accepted.
+Confirmation: `--yes` exists for reset, history, fetch, backup, restore, protected preset replacement/deletion, and the `--forget` modes of import/sources. It skips that command’s actual confirmation; it is not a universal “ignore errors” option. Without a terminal, a needed confirmation refuses unless deliberately accepted.
 
 Work reuse: `--full` belongs to scan/check/spectrum/fetch/fingerprint with different meanings; analyze uses `--force`. Never infer behavior from the name alone.
 
@@ -69,8 +71,8 @@ This inventory follows the current dispatcher and handlers. It lists accepted co
 | `--dsd-pcm-rate HZ` | [play](play.md), [copy](copy.md) |
 | `--ramp-ms N` | [play](play.md) |
 | `--assume-alac-layout` | [play](play.md) |
-| `--port N` | [serve](serve.md) |
-| `--replace` | [scan](scan.md), [copy](copy.md) |
+| `--port N` | [serve](serve.md), [cast](cast.md) |
+| `--replace` | [scan](scan.md), [copy](copy.md), [cast](cast.md) |
 | `--remove` | [roots](roots.md), [relation](relation.md), [missing](missing.md), [collection](collection.md), [love](love.md), [rate](rate.md), [note](note.md), [tag](tag.md), [played](played.md), [history](history.md) |
 | `--limit N` | [stats](stats.md), [doctor](doctor.md), [credits](credits.md), [import](import.md), [review](review.md), [relations](relations.md), [missing](missing.md), [query](query.md), [collection](collection.md), [favourites](favourites.md), [notes](notes.md), [history](history.md), [artists](artists.md), [countries](countries.md), [albums](albums.md), [genres](genres.md), [genre](genre.md), [labels](labels.md), [label](label.md), [artist](artist.md), [album](album.md), [track](track.md), [search](search.md) |
 | `--sort ORDER` | [query](query.md), [collection](collection.md), [artists](artists.md), [countries](countries.md), [albums](albums.md), [genres](genres.md), [labels](labels.md), [years](years.md) |
@@ -90,9 +92,9 @@ This inventory follows the current dispatcher and handlers. It lists accepted co
 | `--json-layout album\|artist` | [analyze](analyze.md) |
 | `--genre NAME` | [albums](albums.md) |
 | `--label NAME` | [albums](albums.md) |
-| `--json / -j` | [analyze](analyze.md), [stats](stats.md), [doctor](doctor.md), [credits](credits.md), [relations](relations.md), [query](query.md), [collection](collection.md), [favourites](favourites.md), [notes](notes.md), [artists](artists.md), [countries](countries.md), [albums](albums.md), [genres](genres.md), [genre](genre.md), [labels](labels.md), [label](label.md), [years](years.md), [artist](artist.md), [album](album.md), [track](track.md), [search](search.md), [export](export.md), [scan](scan.md) |
+| `--json / -j` | [integrity](integrity.md), [presets](presets.md), [check](check.md), [accounts](accounts.md), [scan](scan.md), [analyze](analyze.md), [export](export.md), [album](album.md), [artist](artist.md), [track](track.md), [genre](genre.md), [label](label.md), [search](search.md), [albums](albums.md), [artists](artists.md), [genres](genres.md), [labels](labels.md), [countries](countries.md), [years](years.md), [stats](stats.md), [doctor](doctor.md), [credits](credits.md), [favourites](favourites.md), [notes](notes.md), [query](query.md), [collection](collection.md), [relations](relations.md) |
 | `--no-color` | Shared (see above) |
-| `--yes` | [reset](reset.md), [backup](backup.md), [restore](restore.md), [fetch](fetch.md), [history](history.md), [import](import.md) / [sources](sources.md) with `--forget` |
+| `--yes` | [reset](reset.md), [history](history.md), [fetch](fetch.md), [backup](backup.md), [restore](restore.md), [import](import.md), [sources](sources.md), [presets](presets.md); import/sources require `--forget` |
 | `--forget` | [import](import.md), [sources](sources.md), [missing](missing.md), [merge](merge.md) |
 | `--pending` | [import](import.md) |
 | `--list` | [import](import.md), [sources](sources.md), [missing](missing.md), [merge](merge.md), [fingerprint](fingerprint.md) |
@@ -179,3 +181,29 @@ This inventory follows the current dispatcher and handlers. It lists accepted co
 | `--normalize off\|track\|album` | [play](play.md) |
 | `--bass DB` | [play](play.md) |
 | `--treble DB` | [play](play.md) |
+| `--protocol PROTOCOL` | [devices](devices.md), [cast](cast.md) |
+| `--device TARGET` | [devices](devices.md), [cast](cast.md) |
+| `--device-volume 0..100` | [cast](cast.md) |
+| `--device-certificate SHA256` | [cast](cast.md) |
+| `--original` | [cast](cast.md) |
+| `--password-stdin` | [accounts](accounts.md) |
+| `--bind IP` | [serve](serve.md), [devices](devices.md), [cast](cast.md) |
+| `--tls-cert FILE` | [serve](serve.md) |
+| `--tls-key FILE` | [serve](serve.md) |
+| `--authority HOST:PORT` | [serve](serve.md) |
+| `--decode-test` | [check](check.md) |
+| `--missing` | [fingerprint](fingerprint.md) |
+| `--credit-ref REF` | [fetch](fetch.md) |
+| `--dsp-profile FILE` | [play](play.md), [presets](presets.md), [cast](cast.md) |
+| `--spectrum-settings FILE` | [spectrum](spectrum.md) |
+| `--lyrics-choice ID` | [fetch](fetch.md) |
+| `--lyrics-track REF` | [fetch](fetch.md) |
+| `--dsp-preset ID` | [play](play.md) |
+| `--playback POLICY` | [play](play.md) |
+| `--output-device ID` | [play](play.md) |
+| `--dsd-output pcm\|dop` | [play](play.md) |
+| `--list-devices` | [play](play.md) |
+| `--seek TIME` | [play](play.md) |
+| `--repeat off\|one\|all` | [play](play.md) |
+| `--shuffle off\|random\|smart` | [play](play.md) |
+| `--seed U64` | [play](play.md) |

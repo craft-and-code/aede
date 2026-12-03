@@ -30,15 +30,17 @@ Raccourcis séparés : `-j` signifie `--json` de portée limitée ; `-o FICHIER`
 
 Les indicateurs sans valeur comme `--yes`, `--json` et `--help` refusent une valeur accolée, y compris `=false`, `=true` et un `=` vide. Ils agissent par leur présence et ne prennent pas une valeur booléenne. Ce contrôle précède aide/version, confirmation et toute modification ; omettre `--yes` pour conserver la demande de confirmation.
 
+`--source` exige un nom de fournisseur ou d’outil qui ne soit pas vide ou composé uniquement d’espaces, y compris pour filtrer les propositions ou relations. Pour les opérations de filtrage, omettre cette option pour inclure toutes les sources. Les noms non vides gardent leur écriture littérale ; citer un nom contenant des espaces. Les valeurs vides destinées à effacer un champ de texte restent utilisables.
+
 ## Familles réutilisées
 
 Pagination : `--limit N`, `--offset N`, `--all` seulement sur les commandes listées ci-dessous. N entier ; limite positive, décalage depuis zéro ; all et limit incompatibles. Une liste paginée demande généralement 50 lignes, certains rapports moins pour leurs listes secondaires. L’export garde les lignes filtrées/paginées ; demander tout volontairement.
 
 Sortie : choisir CSV, JSON ou M3U si proposé. `--output`/`-o` écrit un véritable export, pas toute page humaine. `--separator` exige CSV ; `export --tracks` exige CSV. CSV cite les titres contenant des virgules : un outil qui coupe aveuglément à chaque virgule casse ces colonnes. `--separator tab` convient aux traitements simples à tabulations. M3U garde des chemins, sans copier l’audio.
 
-La destination d’export est contrôlée avant toute modification des données personnelles. Les stores actifs et verrous d’Aède, fichiers audio existants, liens symboliques et cibles non ordinaires sont refusés. Un rapport ordinaire est remplacé atomiquement après écriture complète ; ses dossiers manquants peuvent être créés. L’affichage humain échappe les instructions de contrôle des notes, chemins et métadonnées. Les exports JSON/CSV gardent les valeurs originales ; traiter le texte CSV comme une donnée non fiable à l’ouverture dans un tableur.
+La destination d’export est contrôlée avant toute modification des données personnelles. Les stores actifs et verrous d’Aède, dont les catalogues JSON et SQLite et les fichiers de journal/mémoire partagée SQLite, ainsi que les fichiers audio existants, liens symboliques et cibles non ordinaires sont refusés. Un rapport ordinaire est remplacé atomiquement après écriture complète ; ses dossiers manquants peuvent être créés. L’affichage humain échappe les instructions de contrôle des notes, chemins et métadonnées. Les exports JSON/CSV gardent les valeurs originales ; traiter le texte CSV comme une donnée non fiable à l’ouverture dans un tableur.
 
-Confirmation : `--yes` existe pour reset, history, fetch, backup, restore et les modes `--forget` d’import/sources. Il accepte leur confirmation réelle, sans ignorer les erreurs. Sans terminal, une confirmation nécessaire refuse sauf acceptation volontaire.
+Confirmation : `--yes` existe pour reset, history, fetch, backup, restore, le remplacement/la suppression protégés de préréglages et les modes `--forget` d’import/sources. Il accepte leur confirmation réelle, sans ignorer les erreurs. Sans terminal, une confirmation nécessaire refuse sauf acceptation volontaire.
 
 Réutilisation : `--full` concerne scan/check/spectrum/fetch/fingerprint avec des effets différents ; analyze utilise `--force`. Ne pas déduire l’effet du nom seul.
 
@@ -71,8 +73,8 @@ Cette liste suit répartition et traitements actuels. Elle décrit la portée ac
 | `--dsd-pcm-rate HZ` | [play](play.md), [copy](copy.md) |
 | `--ramp-ms N` | [play](play.md) |
 | `--assume-alac-layout` | [play](play.md) |
-| `--port N` | [serve](serve.md) |
-| `--replace` | [scan](scan.md), [copy](copy.md) |
+| `--port N` | [serve](serve.md), [cast](cast.md) |
+| `--replace` | [scan](scan.md), [copy](copy.md), [cast](cast.md) |
 | `--remove` | [roots](roots.md), [relation](relation.md), [missing](missing.md), [collection](collection.md), [love](love.md), [rate](rate.md), [note](note.md), [tag](tag.md), [played](played.md), [history](history.md) |
 | `--limit N` | [stats](stats.md), [doctor](doctor.md), [credits](credits.md), [import](import.md), [review](review.md), [relations](relations.md), [missing](missing.md), [query](query.md), [collection](collection.md), [favourites](favourites.md), [notes](notes.md), [history](history.md), [artists](artists.md), [countries](countries.md), [albums](albums.md), [genres](genres.md), [genre](genre.md), [labels](labels.md), [label](label.md), [artist](artist.md), [album](album.md), [track](track.md), [search](search.md) |
 | `--sort ORDER` | [query](query.md), [collection](collection.md), [artists](artists.md), [countries](countries.md), [albums](albums.md), [genres](genres.md), [labels](labels.md), [years](years.md) |
@@ -92,9 +94,9 @@ Cette liste suit répartition et traitements actuels. Elle décrit la portée ac
 | `--json-layout album\|artist` | [analyze](analyze.md) |
 | `--genre NAME` | [albums](albums.md) |
 | `--label NAME` | [albums](albums.md) |
-| `--json / -j` | [analyze](analyze.md), [stats](stats.md), [doctor](doctor.md), [credits](credits.md), [relations](relations.md), [query](query.md), [collection](collection.md), [favourites](favourites.md), [notes](notes.md), [artists](artists.md), [countries](countries.md), [albums](albums.md), [genres](genres.md), [genre](genre.md), [labels](labels.md), [label](label.md), [years](years.md), [artist](artist.md), [album](album.md), [track](track.md), [search](search.md), [export](export.md), [scan](scan.md) |
+| `--json / -j` | [integrity](integrity.md), [presets](presets.md), [check](check.md), [accounts](accounts.md), [scan](scan.md), [analyze](analyze.md), [export](export.md), [album](album.md), [artist](artist.md), [track](track.md), [genre](genre.md), [label](label.md), [search](search.md), [albums](albums.md), [artists](artists.md), [genres](genres.md), [labels](labels.md), [countries](countries.md), [years](years.md), [stats](stats.md), [doctor](doctor.md), [credits](credits.md), [favourites](favourites.md), [notes](notes.md), [query](query.md), [collection](collection.md), [relations](relations.md) |
 | `--no-color` | Partagée (voir ci-dessus) |
-| `--yes` | [reset](reset.md), [backup](backup.md), [restore](restore.md), [fetch](fetch.md), [history](history.md), [import](import.md) / [sources](sources.md) avec `--forget` |
+| `--yes` | [reset](reset.md), [history](history.md), [fetch](fetch.md), [backup](backup.md), [restore](restore.md), [import](import.md), [sources](sources.md), [presets](presets.md) ; import/sources exigent `--forget` |
 | `--forget` | [import](import.md), [sources](sources.md), [missing](missing.md), [merge](merge.md) |
 | `--pending` | [import](import.md) |
 | `--list` | [import](import.md), [sources](sources.md), [missing](missing.md), [merge](merge.md), [fingerprint](fingerprint.md) |
@@ -181,3 +183,29 @@ Cette liste suit répartition et traitements actuels. Elle décrit la portée ac
 | `--normalize off\|track\|album` | [play](play.md) |
 | `--bass DB` | [play](play.md) |
 | `--treble DB` | [play](play.md) |
+| `--protocol PROTOCOL` | [devices](devices.md), [cast](cast.md) |
+| `--device TARGET` | [devices](devices.md), [cast](cast.md) |
+| `--device-volume 0..100` | [cast](cast.md) |
+| `--device-certificate SHA256` | [cast](cast.md) |
+| `--original` | [cast](cast.md) |
+| `--password-stdin` | [accounts](accounts.md) |
+| `--bind IP` | [serve](serve.md), [devices](devices.md), [cast](cast.md) |
+| `--tls-cert FILE` | [serve](serve.md) |
+| `--tls-key FILE` | [serve](serve.md) |
+| `--authority HOST:PORT` | [serve](serve.md) |
+| `--decode-test` | [check](check.md) |
+| `--missing` | [fingerprint](fingerprint.md) |
+| `--credit-ref REF` | [fetch](fetch.md) |
+| `--dsp-profile FILE` | [play](play.md), [presets](presets.md), [cast](cast.md) |
+| `--spectrum-settings FILE` | [spectrum](spectrum.md) |
+| `--lyrics-choice ID` | [fetch](fetch.md) |
+| `--lyrics-track REF` | [fetch](fetch.md) |
+| `--dsp-preset ID` | [play](play.md) |
+| `--playback POLICY` | [play](play.md) |
+| `--output-device ID` | [play](play.md) |
+| `--dsd-output pcm\|dop` | [play](play.md) |
+| `--list-devices` | [play](play.md) |
+| `--seek TIME` | [play](play.md) |
+| `--repeat off\|one\|all` | [play](play.md) |
+| `--shuffle off\|random\|smart` | [play](play.md) |
+| `--seed U64` | [play](play.md) |

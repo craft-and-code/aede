@@ -22,9 +22,24 @@ impl Navigation {
     /// Adds a ready-to-run command, ignoring duplicate destinations.
     pub fn add(&mut self, relation: impl Into<String>, command: impl Into<String>) {
         let command = command.into();
-        if self.commands.insert(command.clone()) {
+        self.add_with_key(relation, command.clone(), command);
+    }
+
+    fn add_with_key(&mut self, relation: impl Into<String>, command: String, key: String) {
+        if self.commands.insert(key) {
             self.rows.push((relation.into(), command));
         }
+    }
+
+    fn identified_entity(&mut self, relation: impl Into<String>, command: &str, mbid: &str) {
+        self.add_with_key(
+            relation,
+            format!("aede {command} {}", shell_arg(mbid)),
+            format!(
+                "aede {command} {}",
+                shell_arg(aede_core::musicbrainz::id_key(mbid).as_ref())
+            ),
+        );
     }
 
     /// Adds the command that opens a canonical catalog entity.
@@ -35,6 +50,12 @@ impl Navigation {
         kind: EntityKind,
         id: Id,
     ) {
+        if kind == EntityKind::Work {
+            if let Some(work) = catalog.work(id) {
+                self.source_work(relation, &work.mbid);
+            }
+            return;
+        }
         if let Some(command) = open_command(catalog, kind, id) {
             self.add(relation, command);
         }
@@ -46,10 +67,28 @@ impl Navigation {
     /// assumed. Callers add only trusted source relationships here.
     pub fn source_artist(&mut self, mbid: &str) {
         if !mbid.trim().is_empty() {
-            self.add(
-                "Credited artist",
-                format!("aede artist {}", shell_arg(mbid)),
-            );
+            self.identified_entity("Credited artist", "artist", mbid);
+        }
+    }
+
+    /// Open an explicit work identity while preserving its supplied spelling.
+    pub fn source_work(&mut self, relation: impl Into<String>, mbid: &str) {
+        if !mbid.trim().is_empty() {
+            self.identified_entity(relation, "work", mbid);
+        }
+    }
+
+    /// Follow the same named or identified artist endpoint as the credit graph.
+    pub fn credit_artist(
+        &mut self,
+        catalog: &Catalog,
+        artists: &aede_core::credit_artists::CreditArtists<'_>,
+        credit: &aede_core::sources::CreditLink,
+    ) {
+        if let Some(id) = artists.credit(credit) {
+            self.entity(catalog, "Credited artist", EntityKind::Artist, id);
+        } else {
+            self.source_artist(&credit.artist_mbid);
         }
     }
 
@@ -87,10 +126,22 @@ pub fn open_command(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<Strin
     let (command, value) = match kind {
         EntityKind::Artist => {
             let artist = catalog.artist(id)?;
-            (
-                "artist",
-                artist.mbid.clone().unwrap_or_else(|| artist.name.clone()),
-            )
+            let identity = artist
+                .mbid
+                .as_ref()
+                .filter(|mbid| {
+                    aede_core::user::EntityRef::new(EntityKind::Artist, format!("mbid:{mbid}"))
+                        .resolve(catalog)
+                        == Some(id)
+                })
+                .cloned()
+                .or_else(|| {
+                    super::artist::one_artist(catalog, &artist.name)
+                        .ok()
+                        .filter(|artist| artist.id == id)
+                        .map(|_| artist.name.clone())
+                })?;
+            ("artist", identity)
         }
         EntityKind::Release => {
             let release = catalog.release(id)?;
@@ -104,14 +155,7 @@ pub fn open_command(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<Strin
         }
         EntityKind::Track => ("track", catalog.track(id)?.title.clone()),
         EntityKind::Recording => {
-            let recording = catalog.recording(id)?;
-            let identity = recording.mbid.clone().or_else(|| {
-                recording.track_ids.iter().find_map(|&track_id| {
-                    let track = catalog.track(track_id)?;
-                    let file = catalog.file(track.file_id)?;
-                    Some(format!("local:{}", file.path))
-                })
-            })?;
+            let identity = aede_core::user::EntityRef::of(catalog, EntityKind::Recording, id)?.key;
             ("recording", identity)
         }
         EntityKind::Work => ("work", catalog.work(id)?.mbid.clone()),

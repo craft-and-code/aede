@@ -4,7 +4,7 @@ rules lists reproducible human choices, exports them as a versioned bundle or me
 
 This is deliberately different from backup: listening history, ordinary entity notes/favorites/ratings and remote biographies/artwork are not part of the rules bundle. Export/import your notes separately or use backup for the complete data snapshot.
 
---export writes to standard output or --output FILE. --import FILE merges the supported aede-rules document and reports added, updated, kept and imported source decisions. Export/import are mutually exclusive; --output without export is refused. Keep an ordinary backup before importing decisions you may want to reverse individually.
+--export writes to standard output or --output FILE. --import FILE merges the supported aede-rules document and reports added, updated, kept, imported collections (new or replaced definitions) and imported source decisions. Export/import are mutually exclusive; --output without export is refused. Keep an ordinary backup before importing decisions you may want to reverse individually.
 
 Import also enforces that scope: bundles containing listening data, ordinary entity annotations, client preferences, playlists, playback state, file relocation evidence, or fetched records from a source other than `manual` are refused. Use notes, sources, or backup for those documents. Both store destinations are checked before either is written, so an existing symbolic link or special file cannot cause half the bundle to be applied. This preflight does not make the two file replacements a transaction against power loss or concurrent filesystem changes.
 

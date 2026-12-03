@@ -10,6 +10,1025 @@ use aede_core::model::builder::{ScannedFile, build};
 use aede_core::tags::RawTags;
 
 #[test]
+fn m1_audit_recording_completion_reuses_uuid_case_variants_in_both_confirmed_selectors() {
+    let canonical = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let alias = "fedcba98-7654-4321-8abc-fedcba987654";
+    let different = "aabbccdd-0000-4000-8000-000000000001";
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (name, selector, upper_local, upper_cached, complete, again, decision, namespace, calls) in [
+        (
+            "canonical",
+            canonical,
+            false,
+            false,
+            true,
+            false,
+            None,
+            "recording",
+            0,
+        ),
+        (
+            "canonical-upper-local",
+            canonical,
+            true,
+            false,
+            true,
+            false,
+            None,
+            "recording",
+            0,
+        ),
+        (
+            "canonical-upper-cache",
+            canonical,
+            false,
+            true,
+            true,
+            false,
+            None,
+            "recording",
+            0,
+        ),
+        (
+            "alias-upper-local",
+            alias,
+            true,
+            false,
+            true,
+            false,
+            None,
+            "recording",
+            0,
+        ),
+        (
+            "alias-upper-cache",
+            alias,
+            false,
+            true,
+            true,
+            false,
+            None,
+            "recording",
+            0,
+        ),
+        (
+            "pending", canonical, true, false, true, false, None, "pending", 0,
+        ),
+        (
+            "rejected",
+            alias,
+            true,
+            false,
+            true,
+            false,
+            Some(sources::ReviewDecision::Rejected),
+            "recording",
+            0,
+        ),
+        (
+            "different",
+            different,
+            false,
+            false,
+            true,
+            false,
+            None,
+            "recording",
+            1,
+        ),
+        (
+            "incomplete",
+            canonical,
+            false,
+            false,
+            false,
+            false,
+            None,
+            "recording",
+            1,
+        ),
+        (
+            "full",
+            canonical,
+            false,
+            false,
+            true,
+            true,
+            None,
+            "recording",
+            1,
+        ),
+        (
+            "other-provider",
+            canonical,
+            false,
+            false,
+            true,
+            false,
+            None,
+            "other-provider",
+            1,
+        ),
+        (
+            "edition", canonical, false, false, true, false, None, "edition", 1,
+        ),
+    ] {
+        let dir = sandbox(&format!("recording_completion_case_{name}"));
+        let local = if upper_local {
+            selector.to_ascii_uppercase()
+        } else {
+            selector.into()
+        };
+        let mut tags = RawTags::default();
+        for (key, value) in [
+            ("artist", "Example Player"),
+            ("albumartist", "Example Player"),
+            ("album", "Example Album"),
+            ("title", "Example Performance"),
+            ("musicbrainz_recordingid", local.as_str()),
+        ] {
+            tags.insert(key, value);
+        }
+        let audio_path = dir.join("music/01.flac");
+        std::fs::create_dir_all(audio_path.parent().unwrap()).unwrap();
+        let audio = include_bytes!("../../../aede-core/tests/fixtures/track.flac");
+        std::fs::write(&audio_path, audio).unwrap();
+        let catalog = build(
+            vec![ScannedFile {
+                path: audio_path.to_string_lossy().into_owned(),
+                size: audio.len() as u64,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }],
+            vec![dir.join("music").to_string_lossy().into_owned()],
+            1,
+            &[],
+        );
+        let catalog_path = aede_core::store::catalog_path(&dir);
+        aede_core::store::save(&catalog, &catalog_path).unwrap();
+        let catalog_before = std::fs::read(&catalog_path).unwrap();
+        let entity = EntityRef::of(
+            &catalog,
+            if namespace == "edition" {
+                EntityKind::Release
+            } else {
+                EntityKind::Track
+            },
+            0,
+        )
+        .unwrap();
+        let cached = |id: &str| {
+            if upper_cached {
+                id.to_ascii_uppercase()
+            } else {
+                id.into()
+            }
+        };
+        let source = if namespace == "other-provider" {
+            "acoustid"
+        } else {
+            sources::MUSICBRAINZ
+        };
+        let facts = if namespace == "edition" {
+            Facts::Release(sources::ReleaseFacts {
+                edition_mbid: Some(cached(canonical)),
+                relationships_complete: complete,
+                ..Default::default()
+            })
+        } else {
+            Facts::Track(sources::TrackFacts {
+                recording: Some(cached(canonical)),
+                relationships_for: Some(cached(alias)),
+                relationships_complete: complete,
+                ..Default::default()
+            })
+        };
+        let mut held = sources::Sources::default();
+        held.set(SourceRecord {
+            key: entity.key.clone(),
+            source: source.into(),
+            source_id: Some(cached(canonical)),
+            fetched_at: 1,
+            confidence: if namespace == "pending" {
+                sources::Confidence::matched(42)
+            } else {
+                sources::Confidence::Identified
+            },
+            facts,
+        });
+        if let Some(decision) = decision {
+            held.set_review(sources::SourceReview {
+                entity,
+                source: source.into(),
+                source_id: Some(cached(canonical)),
+                decision,
+                reviewed_at: 2,
+            });
+        }
+        let source_path = sources::sources_path(&dir);
+        sources::save(&held, &source_path).unwrap();
+        let source_before = std::fs::read(&source_path).unwrap();
+        let mut options = vec!["--credits"];
+        if again {
+            options.push("--full");
+        }
+        let mut transport = Canned {
+            answers: vec![Err(Refusal::TooManyRequests)],
+            asked: Vec::new(),
+        };
+        let answer = run_with(&args(&dir, &options), &mut transport, &NO_WAIT);
+        actual.push((name, transport.asked.len(), answer.is_err()));
+        expected.push((name, calls, calls != 0));
+        assert_eq!(
+            std::fs::read(&source_path).unwrap(),
+            source_before,
+            "{name}"
+        );
+        assert_eq!(
+            std::fs::read(&catalog_path).unwrap(),
+            catalog_before,
+            "{name}"
+        );
+        assert_eq!(std::fs::read(&audio_path).unwrap(), audio, "{name}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    assert_eq!(
+        actual, expected,
+        "a completed identity is shared across UUID spellings, independently of source trust; other identities, namespaces, incomplete answers and full refreshes stay eligible"
+    );
+}
+
+#[test]
+fn m1_audit_case_only_edition_refresh_preserves_both_verified_namespaces() {
+    let edition = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let edition_alias = "fedcba98-7654-4321-8abc-fedcba987654";
+    let group = "aabbccdd-0000-4000-8000-000000000001";
+    let group_alias = "aabbccdd-0000-4000-8000-000000000002";
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for primary in [false, true] {
+        for grouped in [false, true] {
+            let dir = sandbox(&format!("edition_case_refresh_{primary}_{grouped}"));
+            let mut tags = RawTags::default();
+            for (key, value) in [
+                ("artist", "Example Player"),
+                ("albumartist", "Example Player"),
+                ("album", "Example Album"),
+                ("title", "Example Track"),
+                ("musicbrainz_albumid", &edition.to_ascii_uppercase()),
+            ] {
+                tags.insert(key, value);
+            }
+            if grouped {
+                tags.insert("musicbrainz_releasegroupid", group.to_ascii_uppercase());
+            }
+            let catalog = build(
+                vec![ScannedFile {
+                    path: dir.join("music/track.flac").to_string_lossy().into_owned(),
+                    tags,
+                    size: 1,
+                    mtime: 1,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                vec![dir.join("music").to_string_lossy().into_owned()],
+                1,
+                &[],
+            );
+            aede_core::store::save(&catalog, &aede_core::store::catalog_path(&dir)).unwrap();
+            let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+            let mut held = sources::Sources::default();
+            held.set(SourceRecord {
+                key: entity.key.clone(),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: Some(if grouped { group } else { edition }.into()),
+                fetched_at: 1,
+                confidence: sources::Confidence::Identified,
+                facts: Facts::Release(sources::ReleaseFacts {
+                    edition_mbid: Some(edition.into()),
+                    edition_lookup_mbid: Some(edition_alias.into()),
+                    lookup_mbid: grouped.then(|| group_alias.into()),
+                    relationships_complete: true,
+                    ..Default::default()
+                }),
+            });
+            let path = sources::sources_path(&dir);
+            sources::save(&held, &path).unwrap();
+            let grouped_facts = if grouped {
+                format!(
+                    r#", "release-group":{{"id":"{}","title":"Example Album"}}"#,
+                    group.to_ascii_uppercase()
+                )
+            } else {
+                String::new()
+            };
+            let mut transport = Canned {
+                answers: vec![Ok(format!(
+                    r#"{{"id":"{edition}","title":"Example Album"{grouped_facts},"relations":[]}}"#
+                ))],
+                asked: vec![],
+            };
+            if primary {
+                let targets =
+                    super::super::releases::targets(&catalog, &held, &[], &EVERYTHING, true);
+                super::super::releases::run(
+                    &mut transport,
+                    &NO_WAIT,
+                    &targets,
+                    &mut held,
+                    &path,
+                    0,
+                    1,
+                )
+                .unwrap();
+            } else {
+                run_with(
+                    &args(&dir, &["--credits", "--full"]),
+                    &mut transport,
+                    &NO_WAIT,
+                )
+                .unwrap();
+            }
+            let loaded = sources::load_all(&path).unwrap().unwrap();
+            let record = loaded.get(&entity, sources::MUSICBRAINZ).unwrap();
+            let Facts::Release(facts) = &record.facts else {
+                panic!("release facts");
+            };
+            actual.push((
+                primary,
+                grouped,
+                facts.edition_lookup_mbid.clone(),
+                facts.lookup_mbid.clone(),
+                record.matches_edition(edition_alias),
+            ));
+            expected.push((
+                primary,
+                grouped,
+                Some(edition_alias.to_string()),
+                grouped.then(|| group_alias.to_string()),
+                true,
+            ));
+            assert_eq!(transport.asked.len(), 1);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn m1_audit_canonical_case_refresh_keeps_the_verified_alias_for_every_named_entity() {
+    let canonical = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let alias = "fedcba98-7654-4321-8abc-fedcba987654";
+    for kind in [EntityKind::Artist, EntityKind::Label, EntityKind::Release] {
+        let dir = sandbox(&format!("named_entity_case_{kind:?}"));
+        let mut tags = RawTags::default();
+        for (key, value) in [
+            ("artist", "Example Player"),
+            ("albumartist", "Example Player"),
+            ("album", "Example Album"),
+            ("title", "Example Track"),
+            ("label", "Example Records"),
+        ] {
+            tags.insert(key, value);
+        }
+        let upper = canonical.to_uppercase();
+        match kind {
+            EntityKind::Artist => {
+                tags.insert("musicbrainz_artistid", &upper);
+                tags.insert("musicbrainz_albumartistid", &upper);
+            }
+            EntityKind::Label => tags.insert("musicbrainz_labelid", &upper),
+            EntityKind::Release => tags.insert("musicbrainz_releasegroupid", &upper),
+            _ => unreachable!(),
+        }
+        let catalog = build(
+            vec![ScannedFile {
+                path: dir.join("music/track.flac").to_string_lossy().into_owned(),
+                size: 1,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }],
+            vec![dir.join("music").to_string_lossy().into_owned()],
+            1,
+            &[],
+        );
+        aede_core::store::save(&catalog, &aede_core::store::catalog_path(&dir)).unwrap();
+        let entity = EntityRef::of(&catalog, kind, 0).unwrap();
+        let facts = match kind {
+            EntityKind::Artist => Facts::Artist(ArtistFacts {
+                lookup_mbid: Some(alias.into()),
+                ..Default::default()
+            }),
+            EntityKind::Label => Facts::Label(sources::LabelFacts {
+                lookup_mbid: Some(alias.into()),
+                ..Default::default()
+            }),
+            EntityKind::Release => Facts::Release(sources::ReleaseFacts {
+                lookup_mbid: Some(alias.into()),
+                ..Default::default()
+            }),
+            _ => unreachable!(),
+        };
+        let mut held = sources::Sources::default();
+        held.set(SourceRecord {
+            key: entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(canonical.into()),
+            fetched_at: 1,
+            confidence: sources::Confidence::Identified,
+            facts,
+        });
+        let path = sources::sources_path(&dir);
+        sources::save(&held, &path).unwrap();
+        let name = if kind == EntityKind::Label {
+            "Example Records"
+        } else {
+            "Example Player"
+        };
+        let response = format!(
+            r#"{{"id":"{canonical}","name":"{name}","title":"Example Album","primary-type":"Album","secondary-types":[],"relations":[]}}"#
+        );
+        let answers = match kind {
+            EntityKind::Artist => vec![Ok(response), Ok(NO_ALBUM.into())],
+            EntityKind::Label => vec![Ok(response)],
+            EntityKind::Release => vec![Ok(r#"{"artists":[]}"#.into()), Ok(response)],
+            _ => unreachable!(),
+        };
+        let mut transport = Canned {
+            answers,
+            asked: vec![],
+        };
+        let options = if kind == EntityKind::Label {
+            vec!["--labels", "--full"]
+        } else {
+            vec!["--full"]
+        };
+        run_with(&args(&dir, &options), &mut transport, &NO_WAIT).unwrap();
+        let loaded = sources::load_all(&path).unwrap().unwrap();
+        let record = loaded.get(&entity, sources::MUSICBRAINZ).unwrap();
+        assert_eq!(record.musicbrainz_lookup_alias(), Some(alias), "{kind:?}");
+        assert_eq!(record.source_id.as_deref(), Some(canonical));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn m1_audit_uuid_case_changes_preserve_lookup_continuity_and_explicit_rejection() {
+    let canonical = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let alias = "fedcba98-7654-4321-8abc-fedcba987654";
+    let redirected = "99999999-9999-4999-8999-999999999999";
+    let catalog = Catalog {
+        artists: vec![aede_core::model::Artist {
+            id: 0,
+            key: "example player".into(),
+            name: "Example Player".into(),
+            mbid: Some(canonical.to_uppercase()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let entity = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    let record = SourceRecord {
+        key: entity.key.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(canonical.into()),
+        fetched_at: 1,
+        confidence: sources::Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            lookup_mbid: Some(alias.into()),
+            ..Default::default()
+        }),
+    };
+    assert!(lookup_continues(&record, &canonical.to_uppercase(), None));
+    assert_eq!(
+        lookup_selector(&catalog, &record),
+        catalog.artists[0].mbid.as_deref()
+    );
+    let rejected = sources::SourceReview {
+        entity: entity.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(canonical.into()),
+        decision: sources::ReviewDecision::Rejected,
+        reviewed_at: 2,
+    };
+    let mut held = sources::Sources {
+        records: vec![record],
+        reviews: vec![rejected],
+        ..Default::default()
+    };
+    let review = continued_lookup_review(&held, &entity, redirected, Some(&alias.to_uppercase()))
+        .expect("a confirmed alias keeps the user's decision across a redirect");
+    assert_eq!(review.decision, sources::ReviewDecision::Rejected);
+    let mut replacement = held.records[0].clone();
+    replacement.source_id = Some(redirected.into());
+    held.set(replacement);
+    held.set_review(review);
+    assert!(!held.is_trusted(&catalog, &held.records[0]));
+    assert!(!lookup_continues(
+        &held.records[0],
+        canonical,
+        Some("11111111-1111-4111-8111-111111111111")
+    ));
+}
+
+#[test]
+fn m1_audit_a_canonical_recording_refresh_retains_its_earlier_alias_across_uuid_casing() {
+    let canonical = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let alias = "fedcba98-7654-4321-8abc-fedcba987654";
+    let entity = EntityRef::new(EntityKind::Track, "/music/track.flac");
+    let mut held = sources::Sources::default();
+    held.set(SourceRecord {
+        key: entity.key.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(canonical.into()),
+        fetched_at: 1,
+        confidence: sources::Confidence::Identified,
+        facts: Facts::Track(sources::TrackFacts {
+            recording: Some(canonical.into()),
+            relationships_for: Some(alias.into()),
+            relationships_complete: true,
+            ..Default::default()
+        }),
+    });
+    let dir = sandbox("canonical_uuid_case_alias");
+    let path = sources::sources_path(&dir);
+    let mut transport = Canned {
+        answers: vec![Ok(format!(r#"{{"id":"{canonical}","relations":[]}}"#))],
+        asked: vec![],
+    };
+    let mut progress = CreditProgress {
+        enabled: false,
+        total: 1,
+        done: 0,
+        failed: 0,
+    };
+    let queried = canonical.to_uppercase();
+    rich_credits(
+        vec![(entity.clone(), "Example recording", queried.as_str())],
+        &mut transport,
+        &NO_WAIT,
+        &mut held,
+        &path,
+        &args(&dir, &["--credits", "--full"]),
+        &mut progress,
+    )
+    .unwrap();
+    let loaded = sources::load_all(&path).unwrap().unwrap();
+    assert_eq!(
+        loaded
+            .get(&entity, sources::MUSICBRAINZ)
+            .unwrap()
+            .musicbrainz_lookup_alias(),
+        Some(alias)
+    );
+    assert_eq!(transport.asked.len(), 1);
+    assert_eq!((progress.done, progress.failed), (1, 0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_redirect_keeps_an_existing_canonical_review_instead_of_overwriting_it() {
+    let alias = "aaaaaaaa-1111-4111-8111-111111111111";
+    let canonical = "bbbbbbbb-2222-4222-8222-222222222222";
+    let entity = EntityRef::new(EntityKind::Artist, "example player");
+    for (prior, current) in [
+        (
+            sources::ReviewDecision::Accepted,
+            sources::ReviewDecision::Rejected,
+        ),
+        (
+            sources::ReviewDecision::Rejected,
+            sources::ReviewDecision::Accepted,
+        ),
+    ] {
+        let record = SourceRecord {
+            key: entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(alias.into()),
+            fetched_at: 1,
+            confidence: sources::Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts::default()),
+        };
+        let previous = sources::SourceReview {
+            entity: entity.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(alias.into()),
+            decision: prior,
+            reviewed_at: 20,
+        };
+        let chosen = sources::SourceReview {
+            source_id: Some(canonical.to_uppercase()),
+            decision: current,
+            reviewed_at: 10,
+            ..previous.clone()
+        };
+        let mut held = sources::Sources {
+            records: vec![record],
+            reviews: vec![previous.clone(), chosen.clone()],
+            ..Default::default()
+        };
+        let mut expected = chosen.clone();
+        expected.source_id = Some(canonical.into());
+        assert_eq!(
+            continued_lookup_review(&held, &entity, canonical, Some(alias)),
+            Some(expected.clone())
+        );
+        held.reviews = vec![chosen.clone()];
+        assert_eq!(
+            continued_lookup_review(&held, &entity, canonical, Some(alias)),
+            Some(expected.clone()),
+            "the exact canonical decision does not need an alias decision"
+        );
+        let mut replacement = held.records[0].clone();
+        replacement.source_id = Some(canonical.into());
+        held.set(replacement);
+        held.set_review(expected.clone());
+        assert_eq!(held.reviews, [expected]);
+
+        held.records[0].source_id = Some(alias.into());
+        held.reviews = vec![previous.clone()];
+        let mut forwarded = previous;
+        forwarded.source_id = Some(canonical.into());
+        assert_eq!(
+            continued_lookup_review(&held, &entity, canonical, Some(alias)),
+            Some(forwarded.clone())
+        );
+        for unrelated in [
+            sources::SourceReview {
+                source: "another-provider".into(),
+                ..chosen.clone()
+            },
+            sources::SourceReview {
+                entity: EntityRef::new(EntityKind::Artist, "another player"),
+                ..chosen.clone()
+            },
+        ] {
+            held.reviews.push(unrelated);
+            assert_eq!(
+                continued_lookup_review(&held, &entity, canonical, Some(alias)),
+                Some(forwarded.clone())
+            );
+        }
+        assert_eq!(
+            continued_lookup_review(&held, &entity, canonical, None),
+            None
+        );
+    }
+}
+
+#[test]
+fn m1_provenance_edition_refresh_does_not_rebind_a_former_cover_to_another_identity() {
+    use sources::ReleaseFacts;
+    let group = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let other_group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let edition = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let other_edition = "fedcba98-7654-4321-8abc-fedcba987654";
+    let merged = "33333333-3333-4333-8333-333333333333";
+    let upper_group = group.to_uppercase();
+    let upper_edition = edition.to_uppercase();
+    let upper_alias = other_edition.to_uppercase();
+    for (index, (previous_id, previous_edition, alias, queried, returned, next_group, preserve)) in
+        [
+            (
+                group,
+                Some(edition),
+                None,
+                edition,
+                edition,
+                Some(group),
+                true,
+            ),
+            (
+                group,
+                Some(edition),
+                None,
+                other_edition,
+                other_edition,
+                Some(other_group),
+                false,
+            ),
+            (
+                group,
+                Some(edition),
+                None,
+                other_edition,
+                other_edition,
+                Some(group),
+                false,
+            ),
+            (
+                group,
+                Some(edition),
+                Some(other_edition),
+                other_edition,
+                merged,
+                Some(group),
+                true,
+            ),
+            (group, None, None, edition, edition, Some(group), true),
+            (
+                group,
+                Some(group),
+                Some(other_edition),
+                other_edition,
+                other_edition,
+                Some(group),
+                false,
+            ),
+            (group, Some(edition), Some(group), group, group, None, false),
+            (
+                upper_group.as_str(),
+                Some(edition),
+                None,
+                edition,
+                edition,
+                Some(group),
+                true,
+            ),
+            (
+                group,
+                Some(upper_edition.as_str()),
+                None,
+                edition,
+                edition,
+                Some(group),
+                true,
+            ),
+            (
+                group,
+                Some(edition),
+                Some(upper_alias.as_str()),
+                other_edition,
+                merged,
+                Some(group),
+                true,
+            ),
+            (
+                group,
+                Some(edition),
+                None,
+                other_edition,
+                edition,
+                Some(group),
+                true,
+            ),
+            (
+                upper_edition.as_str(),
+                Some(edition),
+                None,
+                edition,
+                edition,
+                None,
+                true,
+            ),
+            (
+                edition,
+                Some(upper_edition.as_str()),
+                None,
+                edition,
+                edition,
+                None,
+                true,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+    {
+        let dir = sandbox(&format!("cover_identity_{index}"));
+        let entity = EntityRef {
+            kind: EntityKind::Release,
+            key: "example|album|/music/album".into(),
+        };
+        let cover = "https://example.test/retained-cover.jpg";
+        let mut held = sources::Sources::default();
+        held.set(SourceRecord {
+            key: entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(previous_id.into()),
+            fetched_at: 1,
+            confidence: sources::Confidence::Identified,
+            facts: Facts::Release(ReleaseFacts {
+                edition_mbid: previous_edition.map(str::to_string),
+                edition_lookup_mbid: alias.map(str::to_string),
+                relationships_complete: true,
+                cover_art: Some(cover.into()),
+                ..Default::default()
+            }),
+        });
+        let path = sources::sources_path(&dir);
+        sources::save(&held, &path).unwrap();
+        let nested = next_group
+            .map(|id| format!(r#", "release-group":{{"id":"{id}","title":"Example album"}}"#))
+            .unwrap_or_default();
+        let mut transport = Canned {
+            answers: vec![Ok(format!(
+                r#"{{"id":"{returned}","title":"Example album","relations":[]{nested}}}"#
+            ))],
+            asked: vec![],
+        };
+        let mut progress = CreditProgress {
+            enabled: false,
+            total: 1,
+            done: 0,
+            failed: 0,
+        };
+        edition_credits(
+            vec![(entity.clone(), "Example album", queried)],
+            &mut transport,
+            &NO_WAIT,
+            &mut held,
+            &path,
+            &args(&dir, &["--credits", "--full"]),
+            &mut progress,
+        )
+        .unwrap();
+        let restored = sources::load_all(&path).unwrap().unwrap();
+        let record = restored.get(&entity, sources::MUSICBRAINZ).unwrap();
+        let Facts::Release(facts) = &record.facts else {
+            panic!("release facts");
+        };
+        assert_eq!(
+            facts.cover_art.as_deref(),
+            preserve.then_some(cover),
+            "case {index}"
+        );
+        assert_eq!(
+            record.source_id.as_deref(),
+            Some(next_group.unwrap_or(returned))
+        );
+        assert_eq!(facts.edition_mbid.as_deref(), Some(returned));
+        assert_eq!(transport.asked.len(), 1);
+        assert_eq!((progress.done, progress.failed), (1, 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn malformed_artist_and_album_tags_use_reviewable_name_searches() {
+    let dir = sandbox("malformed_local_identifiers");
+    let artist_id = "11111111-1111-4111-8111-111111111111";
+    let group_id = "22222222-2222-4222-8222-222222222222";
+    let mut tags = RawTags::default();
+    for (key, value) in [
+        ("artist", "Example Band"),
+        ("albumartist", "Example Band"),
+        ("album", "Example Album"),
+        ("title", "Example Song"),
+        ("musicbrainz_artistid", "../artist?query=other"),
+        ("musicbrainz_albumartistid", "../artist?query=other"),
+        ("musicbrainz_albumid", "not-an-edition"),
+        ("musicbrainz_releasegroupid", "not-a-group"),
+    ] {
+        tags.insert(key, value);
+    }
+    let catalog = build(
+        vec![ScannedFile {
+            path: dir.join("music/01.flac").to_string_lossy().into_owned(),
+            size: 1,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![dir.join("music").to_string_lossy().into_owned()],
+        1,
+        &[],
+    );
+    let catalog_path = aede_core::store::catalog_path(&dir);
+    aede_core::store::save(&catalog, &catalog_path).unwrap();
+    let before = std::fs::read(&catalog_path).unwrap();
+    let mut transport = Canned {
+        answers: vec![
+            Ok(format!(
+                r#"{{"artists":[{{"id":"{artist_id}","name":"Example Band","score":100}}]}}"#
+            )),
+            Ok(format!(
+                r#"{{"release-groups":[{{"id":"{group_id}","title":"Example Album","score":100}}]}}"#
+            )),
+        ],
+        asked: vec![],
+    };
+    run_with(&args(&dir, &[]), &mut transport, &NO_WAIT).unwrap();
+    assert_eq!(transport.asked.len(), 2);
+    assert!(
+        transport.asked[0].contains("/artist/?query="),
+        "{}",
+        transport.asked[0]
+    );
+    assert!(transport.asked[1].contains("/release-group/?query="));
+    assert!(transport.answers.is_empty());
+    let held = sources::load_all(&sources::sources_path(&dir))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.records.len(), 2);
+    assert!(
+        held.records
+            .iter()
+            .all(|record| !record.confidence.is_certain() && !held.is_trusted(&catalog, record))
+    );
+    assert_eq!(std::fs::read(&catalog_path).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unreadable_album_types_preserve_the_previous_claim_and_its_review() {
+    let group = "11111111-1111-4111-8111-111111111111";
+    let edition = "22222222-2222-4222-8222-222222222222";
+    for by_edition in [false, true] {
+        let dir = sandbox(&format!("album_type_admission_{by_edition}"));
+        let catalog_path = aede_core::store::catalog_path(&dir);
+        let mut catalog = aede_core::store::load(&catalog_path).unwrap().unwrap();
+        catalog.releases[0].release_group_mbid = Some(group.into());
+        catalog.releases[0].mbid = by_edition.then(|| edition.into());
+        aede_core::store::save(&catalog, &catalog_path).unwrap();
+        let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+        let mut held = sources::Sources::default();
+        held.set(SourceRecord {
+            key: entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(group.into()),
+            fetched_at: 1,
+            confidence: sources::Confidence::Identified,
+            facts: Facts::Release(sources::ReleaseFacts {
+                primary_type: Some("Album".into()),
+                secondary_types: vec!["Live".into()],
+                edition_mbid: by_edition.then(|| edition.into()),
+                ..Default::default()
+            }),
+        });
+        held.set_review(sources::SourceReview {
+            entity: entity.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(group.into()),
+            decision: sources::ReviewDecision::Accepted,
+            reviewed_at: 1,
+        });
+        let path = sources::sources_path(&dir);
+        sources::save(&held, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let group_json = |types: &str| {
+            format!(
+                r#"{{"id":"{group}","title":"Kind of Blue","primary-type":"Album","secondary-types":{types}}}"#
+            )
+        };
+        let answer = |types: &str| {
+            if by_edition {
+                format!(
+                    r#"{{"id":"{edition}","title":"Kind of Blue","release-group":{}}}"#,
+                    group_json(types)
+                )
+            } else {
+                group_json(types)
+            }
+        };
+        for invalid in ["null", r#""Live""#, r#"["Live",7]"#] {
+            let mut transport = Canned {
+                answers: vec![Ok(answer(invalid))],
+                asked: Vec::new(),
+            };
+            run_with(
+                &args(&dir, &["--full", "Kind of Blue"]),
+                &mut transport,
+                &NO_WAIT,
+            )
+            .unwrap();
+            assert_eq!(transport.asked.len(), 1);
+            assert!(transport.answers.is_empty());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        let mut retry = Canned {
+            answers: vec![Ok(answer(r#"["Live"]"#))],
+            asked: Vec::new(),
+        };
+        run_with(
+            &args(&dir, &["--full", "Kind of Blue"]),
+            &mut retry,
+            &NO_WAIT,
+        )
+        .unwrap();
+        let restored = sources::load_all(&path).unwrap().unwrap();
+        assert_eq!(restored.reviews, held.reviews);
+        assert!(
+            matches!(&restored.get(&entity, sources::MUSICBRAINZ).unwrap().facts, Facts::Release(facts) if facts.secondary_types == ["Live"])
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn artwork_search_accepts_an_exact_tagged_artist_without_a_cached_musicbrainz_answer() {
     let catalog = Catalog {
         artists: vec![aede_core::model::Artist {
@@ -220,7 +1239,7 @@ fn artist_images_require_a_local_album_and_a_musicbrainz_identity() {
     held.set(SourceRecord {
         key: entity.key,
         source: sources::MUSICBRAINZ.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: sources::Confidence::Identified,
         facts: Facts::Artist(Default::default()),
@@ -229,12 +1248,12 @@ fn artist_images_require_a_local_album_and_a_musicbrainz_identity() {
     let candidates = artist_image_candidates(&catalog, &held, &[], &EVERYTHING);
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].1.id, artist.id);
-    assert_eq!(candidates[0].3, "mbid-1");
+    assert_eq!(candidates[0].3, "a1a1a1a1-1111-4111-8111-111111111111");
     assert!(artist_image_candidates(&catalog, &held, &["other".into()], &EVERYTHING).is_empty());
 
     held.records[0].source_id = None;
     assert!(artist_image_candidates(&catalog, &held, &[], &EVERYTHING).is_empty());
-    held.records[0].source_id = Some("mbid-1".to_string());
+    held.records[0].source_id = Some("a1a1a1a1-1111-4111-8111-111111111111".to_string());
     held.records[0].source = "not-musicbrainz".to_string();
     assert!(artist_image_candidates(&catalog, &held, &[], &EVERYTHING).is_empty());
     held.records[0].source = sources::MUSICBRAINZ.to_string();
@@ -252,7 +1271,7 @@ fn artist_artwork_requires_an_exact_or_accepted_identity() {
     held.set(SourceRecord {
         key: entity.key.clone(),
         source: sources::MUSICBRAINZ.into(),
-        source_id: Some("proposed-artist".into()),
+        source_id: Some("e5e5e5e5-5555-4555-8555-555555555555".into()),
         fetched_at: 1,
         confidence: sources::Confidence::Matched(95),
         facts: Facts::Artist(Default::default()),
@@ -760,6 +1779,61 @@ fn an_artist_lookup_redirect_keeps_only_the_queried_identitys_discography() {
 }
 
 #[test]
+fn ordinary_credit_fetches_skip_malformed_recording_and_edition_identifiers() {
+    let dir = sandbox("invalid_credit_identifiers");
+    for invalid in [
+        "not-a-uuid",
+        "https://musicbrainz.org/recording/11111111-1111-4111-8111-111111111111",
+        "../release/11111111-1111-4111-8111-111111111111",
+        "11111111-1111-4111-8111-11111111111g",
+    ] {
+        let mut tags = RawTags::default();
+        for (field, value) in [
+            ("artist", "Example Player"),
+            ("album", "Example Album"),
+            ("title", "Example Song"),
+            ("musicbrainz_recordingid", invalid),
+            ("musicbrainz_albumid", invalid),
+        ] {
+            tags.insert(field, value);
+        }
+        let catalog = build(
+            vec![ScannedFile {
+                path: "/music/01.flac".into(),
+                size: 1,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }],
+            vec!["/music".into()],
+            1,
+            &[],
+        );
+        let catalog_path = aede_core::store::catalog_path(&dir);
+        aede_core::store::save(&catalog, &catalog_path).unwrap();
+        let before = std::fs::read(&catalog_path).unwrap();
+        for options in [vec!["--credits"], vec!["--credits", "--full"]] {
+            let mut transport = Canned {
+                answers: Vec::new(),
+                asked: Vec::new(),
+            };
+            run_with(&args(&dir, &options), &mut transport, &NO_WAIT).unwrap();
+            assert!(
+                transport.asked.is_empty(),
+                "{invalid}: {:?}",
+                transport.asked
+            );
+            assert!(!sources::sources_path(&dir).exists());
+            assert_eq!(std::fs::read(&catalog_path).unwrap(), before);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn recording_credit_requests_honour_artist_and_album_names() {
     for name in ["Jimi Hendrix", "Electric Ladyland"] {
         let dir = sandbox(&text::normalize(name).replace(' ', "_"));
@@ -769,7 +1843,10 @@ fn recording_credit_requests_honour_artist_and_album_names() {
             ("albumartist", "Jimi Hendrix"),
             ("album", "Electric Ladyland"),
             ("title", "All Along the Watchtower"),
-            ("musicbrainz_recordingid", "recording-id"),
+            (
+                "musicbrainz_recordingid",
+                "11111111-1111-4111-8111-111111111111",
+            ),
         ] {
             tags.insert(field, value);
         }
@@ -795,7 +1872,7 @@ fn recording_credit_requests_honour_artist_and_album_names() {
         };
         run_with(&args(&dir, &["--credits", name]), &mut transport, &NO_WAIT).expect("pass");
         assert_eq!(transport.asked.len(), 1, "recording request for {name}");
-        assert!(transport.asked[0].contains("/recording/recording-id?"));
+        assert!(transport.asked[0].contains("/recording/11111111-1111-4111-8111-111111111111?"));
         assert!(
             !sources::sources_path(&dir).exists(),
             "the refused request stored no answer"
@@ -2314,7 +3391,10 @@ fn credits_fetches_recording_and_work_relationships_in_one_request() {
     tags.insert("albumartist", "Jimi Hendrix");
     tags.insert("album", "Electric Ladyland");
     tags.insert("title", "All Along the Watchtower");
-    tags.insert("musicbrainz_recordingid", "recording-id");
+    tags.insert(
+        "musicbrainz_recordingid",
+        "11111111-1111-4111-8111-111111111111",
+    );
     let catalog = build(
         vec![ScannedFile {
             path: "/music/Hendrix/01.flac".to_string(),
@@ -2333,7 +3413,7 @@ fn credits_fetches_recording_and_work_relationships_in_one_request() {
     aede_core::store::save(&catalog, &aede_core::store::catalog_path(&dir)).expect("saved");
     let mut transport = Canned {
         answers: vec![Ok(r#"{
-          "id":"recording-id","title":"All Along the Watchtower",
+          "id":"11111111-1111-4111-8111-111111111111","title":"All Along the Watchtower",
           "relations":[
             {"id":"performance","type":"instrument","type-id":"instrument-type",
              "target-type":"artist","target-credit":"Jimi Hendrix",
@@ -2603,7 +3683,10 @@ fn credits_fetches_exact_edition_roles_once_without_recording_ids() {
     tags.insert("albumartist", "A Band");
     tags.insert("album", "An Album");
     tags.insert("title", "A Song");
-    tags.insert("musicbrainz_albumid", "edition-id");
+    tags.insert(
+        "musicbrainz_albumid",
+        "22222222-2222-4222-8222-222222222222",
+    );
     tags.insert(
         "musicbrainz_releasegroupid",
         "55555555-5555-4555-8555-555555555555",
@@ -2626,7 +3709,7 @@ fn credits_fetches_exact_edition_roles_once_without_recording_ids() {
     aede_core::store::save(&catalog, &aede_core::store::catalog_path(&dir)).expect("saved");
     let mut transport = Canned {
         answers: vec![Ok(r#"{
-          "id":"edition-id","title":"An Album",
+          "id":"22222222-2222-4222-8222-222222222222","title":"An Album",
           "release-group":{"id":"55555555-5555-4555-8555-555555555555","title":"An Album"},
           "relations":[{"id":"producer-rel","type":"producer","target-type":"artist",
             "artist":{"id":"producer-id","name":"An Album Producer"}}]
@@ -2636,7 +3719,7 @@ fn credits_fetches_exact_edition_roles_once_without_recording_ids() {
     };
     run_with(&args(&dir, &["--credits"]), &mut transport, &NO_WAIT).expect("edition fetch");
     assert_eq!(transport.asked.len(), 1);
-    assert!(transport.asked[0].contains("/release/edition-id?"));
+    assert!(transport.asked[0].contains("/release/22222222-2222-4222-8222-222222222222?"));
     let held = sources::load(&sources::sources_path(&dir))
         .unwrap()
         .unwrap();
@@ -2690,8 +3773,14 @@ fn malformed_credit_answers_preserve_completed_work_and_initial_retry_eligibilit
             ("albumartist", "A Band"),
             ("album", "An Album"),
             ("title", "A Song"),
-            ("musicbrainz_recordingid", "recording-id"),
-            ("musicbrainz_albumid", "edition-id"),
+            (
+                "musicbrainz_recordingid",
+                "11111111-1111-4111-8111-111111111111",
+            ),
+            (
+                "musicbrainz_albumid",
+                "22222222-2222-4222-8222-222222222222",
+            ),
             (
                 "musicbrainz_releasegroupid",
                 "55555555-5555-4555-8555-555555555555",
@@ -2721,10 +3810,10 @@ fn malformed_credit_answers_preserve_completed_work_and_initial_retry_eligibilit
         let bad_answers = || {
             vec![
                 Ok(format!(
-                    r#"{{"id":"recording-id","title":"A Song","relations":{recording_relations}}}"#
+                    r#"{{"id":"11111111-1111-4111-8111-111111111111","title":"A Song","relations":{recording_relations}}}"#
                 )),
                 Ok(format!(
-                    r#"{{"id":"edition-id","title":"An Album","release-group":{{"id":"55555555-5555-4555-8555-555555555555","title":"An Album"}},"relations":{edition_relations}}}"#
+                    r#"{{"id":"22222222-2222-4222-8222-222222222222","title":"An Album","release-group":{{"id":"55555555-5555-4555-8555-555555555555","title":"An Album"}},"relations":{edition_relations}}}"#
                 )),
             ]
         };
@@ -2742,13 +3831,13 @@ fn malformed_credit_answers_preserve_completed_work_and_initial_retry_eligibilit
 
         let mut retry = Canned {
             answers: vec![
-                Ok(r#"{"id":"recording-id","title":"A Song","relations":[
+                Ok(r#"{"id":"11111111-1111-4111-8111-111111111111","title":"A Song","relations":[
                   {"target-type":"artist","type":"instrument","artist":{"id":"player","name":"A Player"}},
                   {"target-type":"work","type":"performance","work":{"id":"work","title":"A Work","relations":[
                     {"target-type":"artist","type":"composer","artist":{"id":"writer","name":"A Writer"}}
                   ]}}
                 ]}"#.into()),
-                Ok(r#"{"id":"edition-id","title":"An Album","release-group":{"id":"55555555-5555-4555-8555-555555555555","title":"An Album"},"relations":[
+                Ok(r#"{"id":"22222222-2222-4222-8222-222222222222","title":"An Album","release-group":{"id":"55555555-5555-4555-8555-555555555555","title":"An Album"},"relations":[
                   {"target-type":"artist","type":"producer","artist":{"id":"producer","name":"A Producer"}}
                 ]}"#.into()),
             ],
@@ -2807,8 +3896,8 @@ fn malformed_credit_answers_preserve_completed_work_and_initial_retry_eligibilit
 
         let mut empty = Canned {
             answers: vec![
-                Ok(r#"{"id":"recording-id","title":"A Song","relations":[]}"#.into()),
-                Ok(r#"{"id":"edition-id","title":"An Album","release-group":{"id":"55555555-5555-4555-8555-555555555555","title":"An Album"},"relations":[]}"#.into()),
+                Ok(r#"{"id":"11111111-1111-4111-8111-111111111111","title":"A Song","relations":[]}"#.into()),
+                Ok(r#"{"id":"22222222-2222-4222-8222-222222222222","title":"An Album","release-group":{"id":"55555555-5555-4555-8555-555555555555","title":"An Album"},"relations":[]}"#.into()),
             ],
             asked: Vec::new(),
         };
@@ -2974,6 +4063,74 @@ fn no_folder_at_all_reaches_everything() {
 }
 
 #[test]
+fn m1_strict_audit_folder_scope_keeps_local_track_artists_and_excludes_other_folders() {
+    let (original, dir) = two_shelves("local_track_artists");
+    let files = original
+        .files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| {
+            let mut tags = RawTags {
+                fields: file.tags.clone(),
+                ..Default::default()
+            };
+            tags.fields
+                .insert("artist".into(), vec![format!("Guest {index}")]);
+            tags.insert(
+                "musicbrainz_artistid",
+                format!("00000000-0000-4000-8000-{:012}", index + 1),
+            );
+            ScannedFile {
+                path: file.path.clone(),
+                size: 1,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let catalog = build(files, original.roots, 1, &[]);
+    let selected = catalog.files[0].path.clone();
+    let folder = std::path::Path::new(&selected)
+        .parent()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let scope = Scope::of(&catalog, &[folder]).unwrap();
+    for (index, file) in catalog.files.iter().enumerate() {
+        let guest = catalog
+            .artists
+            .iter()
+            .find(|artist| artist.name == format!("Guest {index}"))
+            .unwrap();
+        assert!(
+            EVERYTHING.has_artist(&guest.key),
+            "unscoped contributor portraits remain eligible"
+        );
+        assert_eq!(
+            scope.has_artist(&guest.key),
+            file.path == selected,
+            "{}",
+            guest.name
+        );
+    }
+    let album_artist = catalog
+        .tracks
+        .iter()
+        .find(|track| catalog.file(track.file_id).unwrap().path == selected)
+        .and_then(|track| track.release_id)
+        .and_then(|id| catalog.release(id))
+        .and_then(|release| release.album_artist_id)
+        .and_then(|id| catalog.artist(id))
+        .unwrap();
+    assert!(scope.has_artist(&album_artist.key));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_folder_the_catalog_has_never_seen_is_refused_rather_than_run_over() {
     // The same refusal `check` and `playlist` make, and for the same reason: a
     // folder added since the last scan would otherwise produce a cheerful
@@ -3095,7 +4252,10 @@ fn recording_credit_names_match_each_local_placement_title() {
             ("albumartist", "A Player"),
             ("album", album),
             ("title", title),
-            ("musicbrainz_recordingid", "shared-recording"),
+            (
+                "musicbrainz_recordingid",
+                "33333333-3333-4333-8333-333333333333",
+            ),
         ] {
             tags.insert(key, value);
         }
@@ -3118,7 +4278,7 @@ fn recording_credit_names_match_each_local_placement_title() {
     let before = std::fs::read(aede_core::store::catalog_path(&dir)).unwrap();
     let mut transport = Canned {
         answers: vec![Ok(
-            r#"{"id":"shared-recording","title":"Original title","relations":[]}"#.into(),
+            r#"{"id":"33333333-3333-4333-8333-333333333333","title":"Original title","relations":[]}"#.into(),
         )],
         asked: Vec::new(),
     };

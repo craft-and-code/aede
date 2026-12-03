@@ -2,6 +2,8 @@
 
 restore reads an Aède backup bundle and explains each store it can replace before asking for confirmation. A readable included store replaces its current counterpart. A store absent from the bundle or unsupported by this build is left untouched, never deleted. This is replacement, unlike notes/rules imports that merge.
 
+A supported catalogue in the backup can replace a corrupt selected SQLite file without switching the destination back to JSON.
+
 Stop the server first for a production recovery. Save the current data directory/bundle before restoring so you can go back. For a rehearsal, use a separate empty --data directory and inspect its contents before touching production. --yes skips the confirmation deliberately.
 
 Restoring accounts preserves their stable owners and password verifiers, but rotates the credential epoch to invalidate all previous sessions. Versions 1 and 2 contain no accounts and leave existing credentials untouched. Account destinations and credential archives must have private Unix permissions. [Reset](reset.md) also preserves accounts.

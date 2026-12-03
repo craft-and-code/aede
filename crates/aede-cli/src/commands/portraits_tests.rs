@@ -96,7 +96,7 @@ fn held(wikidata: Option<&str>) -> Sources {
     sources.set(SourceRecord {
         key: "miles davis".to_string(),
         source: sources::MUSICBRAINZ.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
@@ -120,9 +120,9 @@ fn downloaded_portraits_are_validated_and_existing_pictures_stay_unchanged() {
     let target = Target {
         entity: entity(),
         name: "Miles Davis".into(),
-        mbid: "mbid-1".into(),
+        mbid: "a1a1a1a1-1111-4111-8111-111111111111".into(),
         wikidata_id: Some("Q11649".into()),
-        fanarttv_mbid: Some("mbid-1".into()),
+        fanarttv_mbid: Some("a1a1a1a1-1111-4111-8111-111111111111".into()),
         destination: dir.join("artist"),
     };
     let png = include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png");
@@ -293,7 +293,9 @@ fn albums_that_share_no_folder_fall_back_to_assets() {
     assert_eq!(list.len(), 1);
     assert_eq!(
         list[0].destination,
-        store::assets_dir(&dir).join("artists").join("mbid-1"),
+        store::assets_dir(&dir)
+            .join("artists")
+            .join("a1a1a1a1-1111-4111-8111-111111111111"),
         "no shared parent to write beside, so the per-artist assets/ folder, \
          named by the identifier that can never collide"
     );
@@ -340,7 +342,9 @@ fn a_watched_root_is_never_treated_as_an_artist_folder() {
     assert_eq!(list.len(), 1);
     assert_eq!(
         list[0].destination,
-        store::assets_dir(&dir).join("artists").join("mbid-1"),
+        store::assets_dir(&dir)
+            .join("artists")
+            .join("a1a1a1a1-1111-4111-8111-111111111111"),
         "the root is not this artist's folder, so it falls back to assets/"
     );
 }
@@ -391,7 +395,442 @@ fn wikidata_is_tried_when_linked_and_fanarttv_needs_a_key() {
     );
     assert_eq!(fanarttv_only.len(), 1);
     assert!(fanarttv_only[0].wikidata_id.is_none());
-    assert_eq!(fanarttv_only[0].fanarttv_mbid.as_deref(), Some("mbid-1"));
+    assert_eq!(
+        fanarttv_only[0].fanarttv_mbid.as_deref(),
+        Some("a1a1a1a1-1111-4111-8111-111111111111")
+    );
+}
+
+#[test]
+fn a_deleted_portrait_is_recovered_without_full_or_repeating_a_negative_provider() {
+    const MBID: &str = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for wikidata in [true, false] {
+        let dir = sandbox(&format!("deleted_portrait_{wikidata}"));
+        let catalog = one_album(&dir);
+        let mut layer = held(Some("https://www.wikidata.org/wiki/Q11649"));
+        layer.records[0].source_id = Some(MBID.into());
+        let (source, id, other_source, other_id) = if wikidata {
+            (wikipedia::PORTRAIT_SOURCE, "Q11649", fanarttv::SOURCE, MBID)
+        } else {
+            (fanarttv::SOURCE, MBID, wikipedia::PORTRAIT_SOURCE, "Q11649")
+        };
+        layer.set(SourceRecord {
+            key: entity().key,
+            source: other_source.into(),
+            source_id: Some(other_id.into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts::default()),
+        });
+        let destination = targets(
+            &catalog,
+            &layer,
+            &[],
+            &super::super::fetch::EVERYTHING,
+            &dir,
+            Some("key"),
+            false,
+        )
+        .remove(0)
+        .destination;
+        let image = destination.join("artist.png");
+        let path = sources::sources_path(&dir);
+        let doc = aede_core::json::parse(if wikidata {
+            r#"{"entities":{"Q11649":{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Example.png"}}}]}}}}"#
+        } else {
+            r#"{"mbid_id":"abcdefab-cdef-4abc-8def-abcdefabcdef","artistthumb":[{"url":"https://assets.example/artist.png","likes":"1"}]}"#
+        }).unwrap();
+        let mut transport = PortraitMetadata {
+            doc: doc.clone(),
+            requested: Vec::new(),
+        };
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &dir,
+            Some("key"),
+            &portrait_asked(false),
+        )
+        .unwrap();
+        let png = std::fs::read(&image).unwrap();
+        assert_eq!(transport.requested.len(), 2);
+        if !wikidata {
+            layer
+                .records
+                .iter_mut()
+                .find(|record| record.source == fanarttv::SOURCE)
+                .unwrap()
+                .source_id = Some(MBID.to_ascii_uppercase());
+        }
+        layer.set_review(sources::SourceReview {
+            entity: entity(),
+            source: source.into(),
+            source_id: Some(id.into()),
+            decision: sources::ReviewDecision::Accepted,
+            reviewed_at: 2,
+        });
+        sources::save(&layer, &path).unwrap();
+        layer = sources::load_all(&path).unwrap().unwrap();
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &dir,
+            Some("key"),
+            &portrait_asked(false),
+        )
+        .unwrap();
+        assert_eq!(
+            transport.requested.len(),
+            2,
+            "the retained file needs no request"
+        );
+        std::fs::remove_file(&image).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let retained = layer.clone();
+        transport.doc = aede_core::json::parse("{}").unwrap();
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &dir,
+            Some("key"),
+            &portrait_asked(false),
+        )
+        .unwrap();
+        assert_eq!(
+            transport.requested.len(),
+            3,
+            "a missing positive portrait is retried"
+        );
+        assert!(!image.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(layer, retained);
+        transport.doc = doc;
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &dir,
+            Some("key"),
+            &portrait_asked(false),
+        )
+        .unwrap();
+        assert_eq!(
+            transport.requested.len(),
+            5,
+            "only the positive provider and image are requested"
+        );
+        assert_eq!(std::fs::read(&image).unwrap(), png);
+        assert_eq!(layer.reviews, retained.reviews);
+        assert_eq!(
+            layer.get(&entity(), other_source),
+            retained.get(&entity(), other_source)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_retained_portrait_under_a_verified_artist_alias_needs_no_recovery() {
+    let dir = sandbox("alias_portrait");
+    let catalog = scattered_albums(&dir);
+    let canonical = "11111111-1111-4111-8111-111111111111";
+    let alias = "22222222-2222-4222-8222-222222222222";
+    let mut layer = held(Some("https://www.wikidata.org/wiki/Q11649"));
+    layer.records[0].source_id = Some(canonical.into());
+    let Facts::Artist(facts) = &mut layer.records[0].facts else {
+        panic!("artist")
+    };
+    facts.lookup_mbid = Some(alias.into());
+    layer.set(SourceRecord {
+        key: entity().key,
+        source: wikipedia::PORTRAIT_SOURCE.into(),
+        source_id: Some("Q11649".into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            portrait: Some(Picture {
+                url: "https://retained.example/artist.png".into(),
+            }),
+            ..Default::default()
+        }),
+    });
+    let folder =
+        coverart::asset_destination(&dir, aede_core::model::EntityKind::Artist, alias).unwrap();
+    let png = include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png");
+    coverart::write_image(&folder, Kind::Artist, (0, 1), png).unwrap();
+    let path = sources::sources_path(&dir);
+    sources::save(&layer, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let mut transport = PortraitMetadata {
+        doc: aede_core::json::parse("{}").unwrap(),
+        requested: Vec::new(),
+    };
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut layer,
+        &path,
+        &dir,
+        None,
+        &portrait_asked(false),
+    )
+    .unwrap();
+    assert!(
+        transport.requested.is_empty(),
+        "the verified alias cache is still usable"
+    );
+    assert_eq!(std::fs::read(folder.join("artist.png")).unwrap(), png);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(
+        !coverart::asset_destination(&dir, aede_core::model::EntityKind::Artist, canonical)
+            .unwrap()
+            .exists()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn m1_audit_portrait_acquisition_respects_fanart_artwork_rejections_without_blocking_wikidata() {
+    assert_fanart_portrait_review(fanarttv::PORTRAIT_ARTWORK_SOURCE);
+}
+
+#[test]
+fn m1_audit_legacy_fanart_rejections_also_block_the_portrait_fallback() {
+    assert_fanart_portrait_review(fanarttv::ARTWORK_SOURCE);
+}
+
+fn assert_fanart_portrait_review(source: &str) {
+    let mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    for same_identity in [true, false] {
+        for again in [false, true] {
+            for wikidata in [false, true] {
+                let dir = sandbox("peer_portrait_rejection");
+                let catalog = one_album(&dir);
+                let mut layer = held(wikidata.then_some("https://www.wikidata.org/wiki/Q11649"));
+                layer.records[0].source_id = Some(mbid.into());
+                let retained_id = if same_identity {
+                    mbid.to_uppercase()
+                } else {
+                    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into()
+                };
+                layer.set(SourceRecord {
+                    key: entity().key,
+                    source: source.into(),
+                    source_id: Some(retained_id.clone()),
+                    fetched_at: 1,
+                    confidence: Confidence::Identified,
+                    facts: Facts::Artist(Default::default()),
+                });
+                layer.set_review(sources::SourceReview {
+                    entity: entity(),
+                    source: source.into(),
+                    source_id: Some(retained_id),
+                    decision: sources::ReviewDecision::Rejected,
+                    reviewed_at: 2,
+                });
+                let before = layer.clone();
+                let path = sources::sources_path(&dir);
+                sources::save(&layer, &path).unwrap();
+                let bytes = std::fs::read(&path).unwrap();
+                let mut transport = PortraitMetadata {
+                    doc: aede_core::json::parse(&format!(r#"{{"entities":{{"Q11649":{{"claims":{{"P18":[{{"rank":"normal","mainsnak":{{"property":"P18","snaktype":"value","datavalue":{{"type":"string","value":"Example portrait.png"}}}}}}]}}}}}},"mbid_id":"{mbid}","artistthumb":[{{"url":"https://example.test/portrait.png"}}]}}"#)).unwrap(),
+                    requested: Vec::new(),
+                };
+                run(
+                    &catalog,
+                    &mut transport,
+                    &[],
+                    &mut layer,
+                    &path,
+                    &dir,
+                    Some("fixture-key"),
+                    &portrait_asked(again),
+                )
+                .unwrap();
+                let allowed = wikidata || !same_identity || again;
+                assert_eq!(
+                    dir.join("music/Miles Davis/artist.png").is_file(),
+                    allowed,
+                    "same={same_identity}, full={again}, wikidata={wikidata}"
+                );
+                let expected = if wikidata {
+                    vec![
+                        wikipedia::entity_data_url("Q11649"),
+                        wikipedia::commons_file_url("Example portrait.png", PORTRAIT_WIDTH),
+                    ]
+                } else if allowed {
+                    vec![
+                        fanarttv::lookup_url(mbid, "fixture-key"),
+                        "https://example.test/portrait.png".into(),
+                    ]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(transport.requested, expected);
+                assert_eq!(layer.reviews, before.reviews);
+                assert_eq!(layer.get(&entity(), source), before.get(&entity(), source));
+                if !allowed {
+                    assert_eq!(layer, before);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                }
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn m1_audit_portrait_reviews_apply_without_a_matching_provider_receipt() {
+    let mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    for wikidata in [false, true] {
+        for receipt in ["different", "missing"] {
+            for again in [false, true] {
+                let dir = sandbox("incoming_portrait_review");
+                let catalog = one_album(&dir);
+                let mut layer = held(wikidata.then_some("https://www.wikidata.org/wiki/Q11649"));
+                layer.records[0].source_id = Some(mbid.into());
+                let source = if wikidata {
+                    wikipedia::PORTRAIT_SOURCE
+                } else {
+                    fanarttv::SOURCE
+                };
+                let id = if wikidata {
+                    "Q11649".into()
+                } else {
+                    mbid.to_ascii_uppercase()
+                };
+                if receipt == "different" {
+                    layer.set(SourceRecord {
+                        key: entity().key,
+                        source: source.into(),
+                        source_id: Some(
+                            if wikidata {
+                                "Q99999"
+                            } else {
+                                "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+                            }
+                            .into(),
+                        ),
+                        fetched_at: 1,
+                        confidence: Confidence::Identified,
+                        facts: Facts::Artist(Default::default()),
+                    });
+                }
+                layer.set_review(sources::SourceReview {
+                    entity: entity(),
+                    source: source.into(),
+                    source_id: Some(id),
+                    decision: sources::ReviewDecision::Rejected,
+                    reviewed_at: 2,
+                });
+                let path = sources::sources_path(&dir);
+                sources::save(&layer, &path).unwrap();
+                let before = layer.clone();
+                let bytes = std::fs::read(&path).unwrap();
+                let mut transport = PortraitMetadata {
+                    doc: aede_core::json::parse(&format!(r#"{{"entities":{{"Q11649":{{"claims":{{"P18":[{{"mainsnak":{{"datavalue":{{"value":"Example portrait.png"}}}}}}]}}}}}},"mbid_id":"{mbid}","artistthumb":[{{"url":"https://example.test/portrait.png"}}]}}"#)).unwrap(),
+                    requested: Vec::new(),
+                };
+                let key = (!wikidata).then_some("fixture-key");
+                run(
+                    &catalog,
+                    &mut transport,
+                    &[],
+                    &mut layer,
+                    &path,
+                    &dir,
+                    key,
+                    &portrait_asked(again),
+                )
+                .unwrap();
+                assert_eq!(dir.join("music/Miles Davis/artist.png").is_file(), again);
+                assert_eq!(
+                    transport.requested.len(),
+                    if again { 2 } else { 0 },
+                    "provider={source}, receipt={receipt}, full={again}"
+                );
+                assert_eq!(layer.reviews, before.reviews);
+                if !again {
+                    assert_eq!(layer, before);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                }
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rejected_portrait_is_not_automatically_recovered_when_its_file_is_absent() {
+    let mbid = "11111111-1111-4111-8111-111111111111";
+    for wikidata in [true, false] {
+        let dir = sandbox(&format!("rejected_portrait_{wikidata}"));
+        let catalog = one_album(&dir);
+        let mut layer = held(wikidata.then_some("https://www.wikidata.org/wiki/Q11649"));
+        layer.records[0].source_id = Some(mbid.into());
+        let source = if wikidata {
+            wikipedia::PORTRAIT_SOURCE
+        } else {
+            fanarttv::SOURCE
+        };
+        let source_id = if wikidata { "Q11649" } else { mbid };
+        layer.set(SourceRecord {
+            key: entity().key,
+            source: source.into(),
+            source_id: Some(source_id.into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts {
+                portrait: Some(Picture {
+                    url: "https://retained.example/artist.png".into(),
+                }),
+                ..Default::default()
+            }),
+        });
+        layer.set_review(sources::SourceReview {
+            entity: entity(),
+            source: source.into(),
+            source_id: Some(source_id.into()),
+            decision: sources::ReviewDecision::Rejected,
+            reviewed_at: 2,
+        });
+        let path = sources::sources_path(&dir);
+        sources::save(&layer, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let mut transport = PortraitMetadata {
+            doc: aede_core::json::parse("{}").unwrap(),
+            requested: Vec::new(),
+        };
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &dir,
+            (!wikidata).then_some("key"),
+            &portrait_asked(false),
+        )
+        .unwrap();
+        assert!(
+            transport.requested.is_empty(),
+            "the current portrait claim was rejected"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
@@ -399,6 +838,24 @@ fn an_artist_with_a_stored_picture_is_not_a_target_again() {
     let dir = sandbox("has_picture");
     let catalog = one_album(&dir);
     let mut layer = held(Some("https://www.wikidata.org/wiki/Q11649"));
+    let destination = targets(
+        &catalog,
+        &layer,
+        &[],
+        &crate::commands::fetch::EVERYTHING,
+        &dir,
+        Some("key"),
+        false,
+    )
+    .remove(0)
+    .destination;
+    coverart::write_image(
+        &destination,
+        Kind::Artist,
+        (0, 1),
+        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
     layer.set(SourceRecord {
         key: "miles davis".to_string(),
         source: wikipedia::PORTRAIT_SOURCE.to_string(),
@@ -423,6 +880,7 @@ fn an_artist_with_a_stored_picture_is_not_a_target_again() {
     );
     assert!(list.is_empty(), "a picture is already on record");
 
+    std::fs::remove_file(destination.join("artist.png")).unwrap();
     let again = targets(
         &catalog,
         &layer,
@@ -471,7 +929,10 @@ fn a_source_already_asked_and_empty_is_not_asked_again_but_the_other_still_is() 
         list[0].wikidata_id.is_none(),
         "wikidata already answered — not asked twice"
     );
-    assert_eq!(list[0].fanarttv_mbid.as_deref(), Some("mbid-1"));
+    assert_eq!(
+        list[0].fanarttv_mbid.as_deref(),
+        Some("a1a1a1a1-1111-4111-8111-111111111111")
+    );
 }
 
 #[test]
@@ -483,7 +944,7 @@ fn store_records_a_written_picture_under_the_source_that_found_it() {
         name: "Miles Davis".to_string(),
         wikidata_id: Some("Q11649".to_string()),
         fanarttv_mbid: None,
-        mbid: "mbid-1".to_string(),
+        mbid: "a1a1a1a1-1111-4111-8111-111111111111".to_string(),
         destination: dir.join("Miles Davis"),
     };
     store(
@@ -520,8 +981,8 @@ fn store_records_nothing_found_only_for_the_sources_actually_asked() {
         entity: entity(),
         name: "Miles Davis".to_string(),
         wikidata_id: Some("Q11649".to_string()),
-        fanarttv_mbid: Some("mbid-1".to_string()),
-        mbid: "mbid-1".to_string(),
+        fanarttv_mbid: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
+        mbid: "a1a1a1a1-1111-4111-8111-111111111111".to_string(),
         destination: std::env::temp_dir().join("wherever"),
     };
     store(
@@ -544,12 +1005,17 @@ fn store_records_nothing_found_only_for_the_sources_actually_asked() {
 #[test]
 fn has_portrait_reads_either_source() {
     let mut layer = Sources::default();
-    assert!(!has_portrait(&layer, &entity(), "mbid-1", None));
+    assert!(!has_source_portrait(
+        &layer,
+        &entity(),
+        fanarttv::SOURCE,
+        "a1a1a1a1-1111-4111-8111-111111111111"
+    ));
 
     layer.set(SourceRecord {
         key: "miles davis".to_string(),
         source: fanarttv::SOURCE.to_string(),
-        source_id: Some("mbid-1".to_string()),
+        source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".to_string()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
@@ -560,7 +1026,12 @@ fn has_portrait_reads_either_source() {
         }),
     });
     assert!(
-        has_portrait(&layer, &entity(), "mbid-1", None),
+        has_source_portrait(
+            &layer,
+            &entity(),
+            fanarttv::SOURCE,
+            "a1a1a1a1-1111-4111-8111-111111111111"
+        ),
         "a picture from either source counts"
     );
 }
@@ -700,7 +1171,7 @@ fn legacy_portrait_receipts_are_confirmed_once_without_overwriting_existing_imag
             layer.set(SourceRecord {
                 key: entity().key,
                 source: wikipedia::PORTRAIT_SOURCE.into(),
-                source_id: Some("mbid-1".into()),
+                source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".into()),
                 fetched_at: 1,
                 confidence: Confidence::Identified,
                 facts: Facts::Artist(ArtistFacts {
@@ -806,6 +1277,15 @@ fn changed_artwork_identity_reopens_portrait_answers_without_repeating_current_o
                         ..Default::default()
                     }),
                 });
+                if picture && !changed {
+                    coverart::write_image(
+                        Path::new(&catalog.releases[0].folder).parent().unwrap(),
+                        Kind::Artist,
+                        (0, 1),
+                        include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
+                    )
+                    .unwrap();
+                }
                 let path = sources::sources_path(&dir);
                 sources::save(&layer, &path).unwrap();
                 let mut transport = PortraitMetadata {
@@ -862,7 +1342,11 @@ fn malformed_portrait_metadata_preserves_answers_and_ordinary_retry() {
         (true, r#"{"entities":{"Q11649":null}}"#),
         (true, r#"{"entities":{"Q11649":{"claims":[]}}}"#),
         (true, r#"{"entities":{"Q11649":{"claims":{"P18":{}}}}}"#),
-        (false, r#"{"mbid_id":"mbid-1","artistthumb":{}}"#),
+        (true, r#"{"entities":{"Q11649":{"claims":{"P18":[null]}}}}"#),
+        (true, r#"{"entities":{"Q11649":{"claims":{"P18":[{"mainsnak":{}}]}}}}"#),
+        (true, r#"{"entities":{"Q11649":{"claims":{"P18":[{"rank":false,"mainsnak":{"datavalue":{"value":"Example.jpg"}}}]}}}}"#),
+        (true, r#"{"entities":{"Q11649":{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":1}}}]}}}}"#),
+        (false, r#"{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","artistthumb":{}}"#),
     ]
     .into_iter()
     .enumerate()
@@ -881,7 +1365,7 @@ fn malformed_portrait_metadata_preserves_answers_and_ordinary_retry() {
                 layer.set(SourceRecord {
                     key: entity().key,
                     source: source.into(),
-                    source_id: Some("mbid-1".into()),
+                    source_id: Some("a1a1a1a1-1111-4111-8111-111111111111".into()),
                     fetched_at: 7,
                     confidence: Confidence::Identified,
                     facts: Facts::Artist(ArtistFacts {
@@ -927,7 +1411,7 @@ fn malformed_portrait_metadata_preserves_answers_and_ordinary_retry() {
             transport.doc = aede_core::json::parse(if wikidata {
                 r#"{"entities":{"Q11649":{"sitelinks":{}}}}"#
             } else {
-                r#"{"mbid_id":"mbid-1","artistthumb":[]}"#
+                r#"{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","artistthumb":[]}"#
             })
             .unwrap();
             run(

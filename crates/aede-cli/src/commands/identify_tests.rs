@@ -37,7 +37,7 @@ impl Ask for Canned {
 }
 
 const HEARD: &str = r#"{"status":"ok","results":[{"id":"5c1b","score":0.97,
-    "recordings":[{"id":"a3e4f5c6","title":"So What",
+    "recordings":[{"id":"a3e4f5c6-1111-4111-8111-111111111111","title":"So What",
       "artists":[{"id":"561d","name":"Miles Davis"}],
       "releasegroups":[{"id":"c9fd","title":"Kind of Blue"}]}]}]}"#;
 
@@ -149,6 +149,315 @@ fn a_file_with_no_fingerprint_is_counted_and_told_where_to_go() {
 }
 
 #[test]
+fn a_whole_file_fingerprint_cannot_identify_each_selected_image_track() {
+    let ordinary = library(true);
+    assert_eq!(waiting(&ordinary, &sources::Sources::default()), 1);
+    for kind in ["sacd", "cue", "data_image"] {
+        let dir = sandbox(kind);
+        let mut catalog = ordinary.clone();
+        let mut second = catalog.tracks[0].clone();
+        second.id = 1;
+        second.title = "Another performance".into();
+        second.recording_id = 1;
+        let mut recording = catalog.recordings[0].clone();
+        recording.id = 1;
+        recording.title = second.title.clone();
+        recording.track_ids = vec![second.id];
+        catalog.recordings.push(recording);
+        catalog.tracks.push(second);
+        for (index, track) in catalog.tracks.iter_mut().enumerate() {
+            match kind {
+                "sacd" => {
+                    track.sacd = Some(aede_core::sacd::Selection {
+                        area: 0,
+                        track: index as u8,
+                        first_frame: index as u32 * 750,
+                        frames: 750,
+                    })
+                }
+                "cue" => track.image_member = Some(format!("cue-track-{:02}", index + 1)),
+                _ => track.image_member = Some(format!("disc/0{}.flac", index + 1)),
+            }
+        }
+        let mut layer = sources::Sources::default();
+        let mut transport = Canned {
+            answers: vec![Ok(HEARD.into()), Ok(HEARD.into())],
+            asked: vec![],
+        };
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &sources::sources_path(&dir),
+            &asked_for(true, false),
+        )
+        .unwrap();
+        assert!(
+            layer.records.is_empty(),
+            "{kind}: a container fingerprint became per-track identity"
+        );
+        assert!(
+            transport.asked.is_empty(),
+            "{kind}: the wrong audio was sent to AcoustID"
+        );
+        assert_eq!(waiting(&catalog, &layer), 0);
+        let selected = survey(
+            &catalog,
+            &layer,
+            &[],
+            &super::super::fetch::EVERYTHING,
+            false,
+        );
+        assert!(selected.targets.is_empty());
+        assert_eq!(selected.shared_source, 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn m1_audit_acoustic_receipts_follow_both_fingerprint_data_and_duration() {
+    for initially_known in [false, true] {
+        for changed in ["fingerprint", "duration"] {
+            let dir = sandbox("query_receipt");
+            let mut catalog = library(true);
+            let path = sources::sources_path(&dir);
+            let mut layer = sources::Sources::default();
+            let mut first = Canned {
+                answers: vec![Ok(if initially_known {
+                    HEARD
+                } else {
+                    r#"{"status":"ok","results":[]}"#
+                }
+                .into())],
+                asked: Vec::new(),
+            };
+            run(
+                &catalog,
+                &mut first,
+                &[],
+                &mut layer,
+                &path,
+                &asked_for(false, false),
+            )
+            .unwrap();
+            assert_eq!(first.asked.len(), 1);
+            if initially_known {
+                let record = &layer.records[0];
+                layer.set_review(sources::SourceReview {
+                    entity: record.entity(),
+                    source: acoustid::SOURCE.into(),
+                    source_id: record.source_id.clone(),
+                    decision: sources::ReviewDecision::Rejected,
+                    reviewed_at: 20,
+                });
+                sources::save(&layer, &path).unwrap();
+            }
+            let mut layer = sources::load_all(&path).unwrap().unwrap();
+            let before = layer.clone();
+            let bytes = std::fs::read(&path).unwrap();
+            let mut reused = Canned {
+                answers: Vec::new(),
+                asked: Vec::new(),
+            };
+            run(
+                &catalog,
+                &mut reused,
+                &[],
+                &mut layer,
+                &path,
+                &asked_for(false, false),
+            )
+            .unwrap();
+            assert!(reused.asked.is_empty(), "the same query stays complete");
+            assert_eq!(layer, before);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            let fingerprint = catalog.files[0].fingerprint.as_mut().unwrap();
+            if changed == "fingerprint" {
+                fingerprint.data.push_str("changed-input");
+            } else {
+                fingerprint.seconds += 1;
+            }
+            let expected = acoustid::lookup_url("TESTKEY", &fingerprint.data, fingerprint.seconds);
+            let raw = fingerprint.data.clone();
+            let mut failed = Canned {
+                answers: vec![Err(Refusal::Failed("temporary fixture failure".into()))],
+                asked: Vec::new(),
+            };
+            run(
+                &catalog,
+                &mut failed,
+                &[],
+                &mut layer,
+                &path,
+                &asked_for(false, false),
+            )
+            .unwrap();
+            assert_eq!(
+                failed.asked.as_slice(),
+                std::slice::from_ref(&expected),
+                "{changed}, known={initially_known}"
+            );
+            assert_eq!(
+                layer, before,
+                "a failed refresh preserves its earlier answer and decision"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let mut retry = Canned {
+                answers: vec![Ok(HEARD.into())],
+                asked: Vec::new(),
+            };
+            run(
+                &catalog,
+                &mut retry,
+                &[],
+                &mut layer,
+                &path,
+                &asked_for(false, false),
+            )
+            .unwrap();
+            assert_eq!(retry.asked, [expected]);
+            layer = sources::load_all(&path).unwrap().unwrap();
+            if initially_known {
+                assert_eq!(layer.reviews, before.reviews);
+            }
+            let encoded = sources::to_json(&layer).to_string_compact();
+            assert!(
+                !encoded.contains(&raw),
+                "query receipts do not duplicate the raw fingerprint"
+            );
+            assert!(!encoded.contains("TESTKEY"));
+            let mut done = Canned {
+                answers: Vec::new(),
+                asked: Vec::new(),
+            };
+            run(
+                &catalog,
+                &mut done,
+                &[],
+                &mut layer,
+                &path,
+                &asked_for(false, false),
+            )
+            .unwrap();
+            assert!(
+                done.asked.is_empty(),
+                "the updated query now has its own receipt"
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn m1_audit_legacy_acoustic_answers_are_confirmed_once_without_losing_reviews_on_failure() {
+    let dir = sandbox("legacy_query_receipt");
+    let catalog = library(true);
+    let entity = EntityRef::of(&catalog, EntityKind::Track, catalog.tracks[0].id).unwrap();
+    let recording = "a3e4f5c6-1111-4111-8111-111111111111";
+    let original = sources::Sources {
+        records: vec![SourceRecord {
+            key: entity.key.clone(),
+            source: acoustid::SOURCE.into(),
+            source_id: Some(recording.into()),
+            fetched_at: 1,
+            confidence: Confidence::matched(97),
+            facts: Facts::Track(TrackFacts {
+                recording: Some(recording.into()),
+                ..Default::default()
+            }),
+        }],
+        reviews: vec![sources::SourceReview {
+            entity,
+            source: acoustid::SOURCE.into(),
+            source_id: Some(recording.into()),
+            decision: sources::ReviewDecision::Rejected,
+            reviewed_at: 2,
+        }],
+        ..Default::default()
+    };
+    let mut encoded = sources::to_json(&original);
+    let mut records = encoded.get("records").unwrap().as_arr().unwrap().to_vec();
+    let mut facts = records[0].get("facts").unwrap().clone();
+    if let Json::Obj(fields) = &mut facts {
+        fields.remove("acoustid_query");
+    }
+    records[0].set("facts", facts);
+    encoded.set("records", Json::Arr(records));
+    let path = sources::sources_path(&dir);
+    std::fs::write(&path, encoded.to_string_pretty()).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let mut layer = sources::load_all(&path).unwrap().unwrap();
+    let mut dry = Canned {
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    run(
+        &catalog,
+        &mut dry,
+        &[],
+        &mut layer,
+        &path,
+        &asked_for(false, true),
+    )
+    .unwrap();
+    assert!(dry.asked.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let mut failed = Canned {
+        answers: vec![Err(Refusal::Failed("temporary fixture failure".into()))],
+        asked: Vec::new(),
+    };
+    run(
+        &catalog,
+        &mut failed,
+        &[],
+        &mut layer,
+        &path,
+        &asked_for(false, false),
+    )
+    .unwrap();
+    assert_eq!(
+        failed.asked.len(),
+        1,
+        "a legacy answer has no proof for this fingerprint"
+    );
+    assert_eq!(layer, original);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let mut retry = Canned {
+        answers: vec![Ok(HEARD.into())],
+        asked: Vec::new(),
+    };
+    run(
+        &catalog,
+        &mut retry,
+        &[],
+        &mut layer,
+        &path,
+        &asked_for(false, false),
+    )
+    .unwrap();
+    assert_eq!(retry.asked.len(), 1);
+    layer = sources::load_all(&path).unwrap().unwrap();
+    assert_eq!(layer.reviews, original.reviews);
+    let mut done = Canned {
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    run(
+        &catalog,
+        &mut done,
+        &[],
+        &mut layer,
+        &path,
+        &asked_for(false, false),
+    )
+    .unwrap();
+    assert!(done.asked.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn what_it_heard_is_stored_as_a_guess_and_never_as_a_certainty() {
     // The distinction the whole layer is built on: this file was recognised
     // by how it sounds, not named by an identifier its tags carried.
@@ -176,7 +485,10 @@ fn what_it_heard_is_stored_as_a_guess_and_never_as_a_certainty() {
         "a fingerprint match is a guess, however good"
     );
     assert_eq!(record.confidence, Confidence::matched(97));
-    assert_eq!(record.source_id.as_deref(), Some("a3e4f5c6"));
+    assert_eq!(
+        record.source_id.as_deref(),
+        Some("a3e4f5c6-1111-4111-8111-111111111111")
+    );
     match &record.facts {
         Facts::Track(t) => {
             assert_eq!(t.title.as_deref(), Some("So What"));
@@ -260,9 +572,17 @@ fn a_file_the_service_does_not_know_is_recorded_as_asked() {
 #[test]
 fn malformed_recording_metadata_cannot_erase_a_reviewed_identification_or_cache_a_miss() {
     let catalog = library(true);
-    for (index, recordings) in ["{}", "\"invalid\"", "[null]", "[{}]", r#"[{"id":" "}]"#]
-        .into_iter()
-        .enumerate()
+    for (index, recordings) in [
+        "{}",
+        "\"invalid\"",
+        "[null]",
+        "[{}]",
+        r#"[{"id":" "}]"#,
+        r#"[{"id":"not-a-recording-id"}]"#,
+        r#"[{"id":"https://musicbrainz.org/recording/11111111-1111-4111-8111-111111111111"}]"#,
+    ]
+    .into_iter()
+    .enumerate()
     {
         for previous in [false, true] {
             let dir = sandbox(&format!("recording_metadata_{index}_{previous}"));
@@ -328,7 +648,10 @@ fn malformed_recording_metadata_cannot_erase_a_reviewed_identification_or_cache_
                 1,
                 "an invalid first lookup must remain retryable"
             );
-            assert_eq!(layer.records[0].source_id.as_deref(), Some("a3e4f5c6"));
+            assert_eq!(
+                layer.records[0].source_id.as_deref(),
+                Some("a3e4f5c6-1111-4111-8111-111111111111")
+            );
             if previous {
                 assert_eq!(
                     layer.reviews, original.reviews,

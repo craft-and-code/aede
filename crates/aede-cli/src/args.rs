@@ -651,6 +651,7 @@ impl Args {
     /// `--album` on its own does not narrow anything, so the command would
     /// answer as if no filter had been asked for — the one case where being
     /// quiet gives a wrong answer rather than an incomplete one.
+    /// A source needs a provider/tool name; other empty values may clear fields.
     pub fn options_missing_a_value(&self) -> Vec<&str> {
         self.flags
             .iter()
@@ -658,6 +659,10 @@ impl Args {
                 value.is_none()
                     && (VALUED_WORD.contains(&name.as_str())
                         || VALUED_NAME.contains(&name.as_str()))
+                    || (name.as_str() == "source"
+                        && value
+                            .as_deref()
+                            .is_some_and(|value| value.trim().is_empty()))
             })
             .map(|(name, _)| name.as_str())
             .collect()

@@ -39,7 +39,7 @@
 //! nowhere: the next scan simply discovers it, exactly as it would one put
 //! there by hand.
 //!
-//! **Nothing is written into an audio file, here or anywhere in this program.**
+//! **This pass writes sidecars, never audio files or tags.**
 //!
 //! # A track the service has nothing for is asked about again
 //!
@@ -56,7 +56,7 @@
 
 use aede_core::lrclib::{self, Found};
 use aede_core::lyrics_lookup::{
-    Candidate, Query, candidates, read_better, read_candidate, read_plain,
+    Candidate, Query, candidates, read_better, read_candidate, read_direct, read_plain,
 };
 use aede_core::model::Catalog;
 use aede_core::musicbrainz;
@@ -79,12 +79,12 @@ struct Target {
     duration_ms: u64,
     /// Where the `.lrc` goes: beside the audio, same name.
     sidecar: std::path::PathBuf,
+    path: std::path::PathBuf,
+    source: PlaybackSource,
     hint: Option<DurationHint>,
 }
 
 struct DurationHint {
-    path: std::path::PathBuf,
-    source: PlaybackSource,
     recording: Option<String>,
     edition: Option<String>,
     placement: Option<String>,
@@ -135,6 +135,16 @@ pub fn run(
     if choice.is_some() && targets.len() > 1 {
         return Err("multiple tracks share the requested lyrics destination".into());
     }
+    if choice.is_some() && targets.is_empty() {
+        let why = if skipped.tagged > 0 {
+            "lyrics already exist in the selected track's tags; --lyrics-choice cannot replace them"
+        } else if skipped.sidecar > 0 {
+            "the lyrics destination is already occupied; --lyrics-choice cannot replace it"
+        } else {
+            "no eligible track for --lyrics-choice; check the audio source and catalogue metadata"
+        };
+        return Err(why.into());
+    }
 
     println!("{}", ui::section("Lyrics"));
     // Before the counts, and before anything is asked. A reader deciding
@@ -149,17 +159,14 @@ pub fn run(
     report(&skipped);
 
     if targets.is_empty() {
-        if choice.is_some() {
-            result("missing", &[]);
-        }
         match asked.names.is_empty() && asked.scope.is_empty() {
             true => println!("  {}", ui::dim("no track is missing its words")),
             false => println!(
                 "  {}",
-                ui::dim(&format!(
+                ui::dim(&ui::literal(&format!(
                     "no track missing its words answers to {}",
                     super::fetch::narrowing(asked.names, asked.scope)
-                ))
+                )))
             ),
         }
         return Ok(());
@@ -221,7 +228,9 @@ pub fn run(
         print!("\r  asking: {}/{}", done + 1, total);
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
-        let fetched = if let Some(hint) = &target.hint {
+        let fetched = if let Err(why) = current_source(target) {
+            Err(Refusal::Failed(why))
+        } else if let Some(hint) = &target.hint {
             let resolved = duration(transport, target, hint, backoff);
             resolved.and_then(|duration| {
                 match version_lookup(transport, target, duration, choice.unwrap_or(0), backoff)? {
@@ -231,11 +240,7 @@ pub fn run(
                             result("choose", &versions);
                             offered_versions = true;
                         } else {
-                            println!(
-                                "\n  {} — {} compatible versions; no lyrics file written",
-                                target.title,
-                                versions.len()
-                            );
+                            println!("\n  {}", version_choices(&target.title, versions.len()));
                         }
                         Ok(Found::Nothing)
                     }
@@ -245,10 +250,7 @@ pub fn run(
             lookup(transport, target, backoff)
         };
         match fetched {
-            Ok(Found::Words(words)) => match target
-                .hint
-                .as_ref()
-                .map_or(Ok(()), current_source)
+            Ok(Found::Words(words)) => match current_source(target)
                 .and_then(|()| write_beside(&target.sidecar, &words.text))
             {
                 Ok(()) => {
@@ -479,6 +481,8 @@ fn survey(
             album: album.to_owned(),
             duration_ms: if duration >= 1000 { duration } else { 0 },
             sidecar,
+            path: file.path.clone().into(),
+            source: PlaybackSource::from_catalog(catalog, file),
             hint: (versions || duration < 1000).then(|| {
                 let mbid = |key| {
                     file.first_tag(key)
@@ -486,8 +490,6 @@ fn survey(
                         .map(str::to_owned)
                 };
                 DurationHint {
-                    path: file.path.clone().into(),
-                    source: PlaybackSource::from_catalog(catalog, file),
                     recording: track.mbid.clone().filter(|id| musicbrainz::valid_id(id)),
                     edition: mbid("musicbrainz_albumid").or_else(|| {
                         track
@@ -507,9 +509,16 @@ fn survey(
     (targets, skipped)
 }
 
-fn current_source(hint: &DurationHint) -> Result<(), String> {
-    std::fs::symlink_metadata(&hint.path)
-        .is_ok_and(|metadata| hint.source.matches_metadata(&metadata))
+fn version_choices(title: &str, count: usize) -> String {
+    format!(
+        "{} — {count} compatible versions; no lyrics file written",
+        ui::literal(title)
+    )
+}
+
+fn current_source(target: &Target) -> Result<(), String> {
+    std::fs::symlink_metadata(&target.path)
+        .is_ok_and(|metadata| target.source.matches_metadata(&metadata))
         .then_some(())
         .ok_or_else(|| "audio source changed; rescan before retrieving lyrics".into())
 }
@@ -520,16 +529,16 @@ fn duration(
     hint: &DurationHint,
     backoff: &[std::time::Duration],
 ) -> Result<u64, Refusal> {
-    current_source(hint).map_err(Refusal::Failed)?;
+    current_source(target).map_err(Refusal::Failed)?;
     if target.duration_ms > 0 {
         return Ok(target.duration_ms);
     }
-    if let Some(ms) = aede_core::tags::read(&hint.path)
+    if let Some(ms) = aede_core::tags::read(&target.path)
         .ok()
         .and_then(|tags| tags.properties.duration_ms)
         .filter(|ms| *ms >= 1000)
     {
-        current_source(hint).map_err(Refusal::Failed)?;
+        current_source(target).map_err(Refusal::Failed)?;
         return Ok(ms);
     }
     let mut service = |url: &str| match ask_with_backoff(transport, url, backoff) {
@@ -569,6 +578,11 @@ fn duration(
 enum Version {
     Found(Found),
     Options(Vec<Candidate>),
+}
+
+fn direct_duration_is_supported(duration_ms: u64) -> bool {
+    // LRCLIB bounds the whole seconds encoded in the request, not milliseconds.
+    (1..=3600).contains(&(duration_ms / 1000))
 }
 
 fn version_lookup(
@@ -624,7 +638,7 @@ fn version_lookup(
     if duration_ms == 0 {
         return Ok(Version::Found(Found::Nothing));
     }
-    let initial = if duration_ms <= 3_600_000 {
+    let initial = if direct_duration_is_supported(duration_ms) {
         ask_with_backoff(
             transport,
             &lrclib::get_url(
@@ -640,6 +654,7 @@ fn version_lookup(
     };
     let plain = match initial {
         Ok(value) => {
+            let direct = read_direct(&value, &query).map_err(Refusal::Failed)?;
             // As with search, a timed response must match metadata and fit the timeline.
             if let Some(words) = read_candidate(&value, &query) {
                 return Ok(Version::Found(Found::Words(attributed(
@@ -647,7 +662,7 @@ fn version_lookup(
                     "LRCLIB",
                 )?)));
             }
-            match lrclib::read_checked(&value).map_err(Refusal::Failed)? {
+            match direct {
                 Found::Instrumental => return Ok(Version::Found(Found::Instrumental)),
                 Found::Words(words) if !words.synced => Found::Words(words),
                 _ => read_plain(&value, &query).map_or(Found::Nothing, Found::Words),
@@ -720,25 +735,25 @@ fn lookup(
     backoff: &[std::time::Duration],
 ) -> Result<Found, Refusal> {
     use aede_core::lyrics_lookup::{Query, read_better, read_search};
-    let direct = if target.duration_ms <= 3_600_000 {
-        ask_with_backoff(transport, &target.url, backoff)
-    } else {
-        Err(Refusal::Missing)
-    };
-    let initial = match direct {
-        Ok(value) => lrclib::read_checked(&value).map_err(Refusal::Failed)?,
-        Err(Refusal::Missing) => Found::Nothing,
-        Err(e) => return Err(e),
-    };
-    if initial == Found::Instrumental || matches!(&initial,Found::Words(words) if words.synced) {
-        return Ok(initial);
-    }
     let query = Query {
         artist: &target.artist,
         title: &target.title,
         album: &target.album,
         duration_ms: target.duration_ms,
     };
+    let direct = if direct_duration_is_supported(target.duration_ms) {
+        ask_with_backoff(transport, &target.url, backoff)
+    } else {
+        Err(Refusal::Missing)
+    };
+    let initial = match direct {
+        Ok(value) => read_direct(&value, &query).map_err(Refusal::Failed)?,
+        Err(Refusal::Missing) => Found::Nothing,
+        Err(e) => return Err(e),
+    };
+    if initial == Found::Instrumental || matches!(&initial,Found::Words(words) if words.synced) {
+        return Ok(initial);
+    }
     for (url, better) in [(query.search_url(), false), (query.better_url(), true)] {
         match ask_with_backoff(transport, &url, backoff) {
             Ok(answer) => {

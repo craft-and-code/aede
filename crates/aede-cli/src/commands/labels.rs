@@ -16,15 +16,11 @@
 //!
 //! # A lookup where one is free, a search otherwise
 //!
-//! No tag carries a label's MusicBrainz identifier — nothing like
-//! `MUSICBRAINZ_ARTISTID` exists for a label — so there is never one to read
-//! out of the files the way an artist or an edition lookup can be. But by the
-//! time this pass runs, the passive capture above may already have found one
-//! *for this very label*, on some other release. [`known_mbid`] looks for
-//! that first: when it finds one, this asks a **lookup**, the same certainty
-//! an edition lookup gives an album. Only when nothing has named this label's
-//! identifier yet does it fall back to a **search** by name, scored and
-//! refused below the floor like every other guess in this layer.
+//! `MUSICBRAINZ_LABELID` can name the label directly. Without that tag, the
+//! passive capture above may already have found one for this label on another
+//! release. [`known_mbid`] checks that the trusted credits agree before asking
+//! an exact **lookup**. Without one unambiguous identifier it uses a **search**
+//! by name, scored and refused below the floor like every other guess in this layer.
 //!
 //! # What is stored
 //!
@@ -212,7 +208,9 @@ pub fn run(
                 );
                 candidate.facts.lookup_mbid = queried
                     .as_deref()
-                    .filter(|id| musicbrainz::valid_id(id) && *id != candidate.mbid)
+                    .filter(|id| {
+                        musicbrainz::valid_id(id) && !musicbrainz::same_id(id, &candidate.mbid)
+                    })
                     .map(str::to_string);
                 if let Some(previous) = held.get(&target.entity, sources::MUSICBRAINZ)
                     && super::fetch::lookup_continues(previous, &candidate.mbid, queried.as_deref())
@@ -295,6 +293,7 @@ fn targets(
             known_mbid: label
                 .mbid
                 .clone()
+                .filter(|id| musicbrainz::valid_id(id))
                 .or_else(|| known_mbid(catalog, held, &label.key)),
         });
     }
@@ -304,13 +303,11 @@ fn targets(
 /// A label's own identifier, when a release lookup already named it.
 ///
 /// Every release this catalog has looked up that named *this* label — by its
-/// normalized name, [`text::normalize`], the same comparison the whole
-/// program uses to decide two spellings are one thing — is searched for the
-/// first trusted one that also carried an identifier. Passive capture (see the module
-/// doc) may have found it on any of them; which release does not matter, only
-/// that one did.
+/// normalized name, [`text::normalize`] — must agree on one trusted identifier.
+/// Conflicting label credits may name homonyms, so they require a search and
+/// cannot manufacture identifier certainty from whichever release came first.
 fn known_mbid(catalog: &Catalog, held: &sources::Sources, key: &str) -> Option<String> {
-    held.records.iter().find_map(|record| {
+    let mut ids = held.records.iter().filter_map(|record| {
         if record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
             return None;
         }
@@ -319,8 +316,11 @@ fn known_mbid(catalog: &Catalog, held: &sources::Sources, key: &str) -> Option<S
         };
         let name = facts.label.as_deref()?;
         let mbid = facts.label_mbid.as_deref()?;
-        (text::normalize(name) == key).then(|| mbid.to_string())
-    })
+        (text::normalize(name) == key && musicbrainz::valid_id(mbid)).then_some(mbid)
+    });
+    let first = ids.next()?;
+    ids.all(|id| id.eq_ignore_ascii_case(first))
+        .then(|| first.to_string())
 }
 
 #[cfg(test)]

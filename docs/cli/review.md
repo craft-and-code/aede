@@ -6,6 +6,10 @@ By default the list contains pending proposals. --all includes resolved ones as 
 
 No tags are rewritten. Trust and source confidence remain separate: accepting a proposed match records your decision, not a new identifier read from the audio. Decisions persist in sources.json and travel through rules export/import. Invalid, ambiguous or unavailable IDs are refused. doctor helps locate cases needing attention.
 
+A valid MusicBrainz UUID identifies the same claim in uppercase or lowercase. Its decision survives a case-only refresh and remains effective for review and undo. This also covers the MBID-keyed AcoustID/Fanart receipts and the UUID suffix of a constructed Cover Art Archive index URL, keeping its edition/group namespace. Import refuses duplicate decisions for equivalent identifiers; other provider selectors, arbitrary URLs and legacy non-UUID IDs retain literal equality. Retained rejections remain effective even before their matching cached answer exists.
+
+Replacing one candidate removes only that candidate's obsolete decision. Reviews retained for other identities survive, so a previously rejected incoming candidate stays rejected. A verified MusicBrainz redirect carries its alias's decision only if the canonical identity has no explicit decision of its own. An explicitly imported decision may still replace the exact matching choice.
+
 Cards and decision messages display imported names, facts, paths and URLs literally, without executing terminal controls. List pagination is validated even when no claim needs review.
 
 MusicBrainz album links use the retained release-group identity. If a lookup has no group and explicitly retains its edition ID instead, the link opens that edition. Review cards and source panels use the same address rule; reading never changes the stored identifiers.

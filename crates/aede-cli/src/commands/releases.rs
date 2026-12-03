@@ -125,6 +125,9 @@ pub(super) fn edition_lookup(
     answer: &aede_core::json::Json,
     queried: &str,
 ) -> Option<musicbrainz::Candidate<sources::ReleaseFacts>> {
+    if !musicbrainz::valid_id(queried) {
+        return None;
+    }
     // An absent group permits an edition fallback; a supplied but unreadable
     // group is not a completed answer and must not replace prior evidence.
     if let Some(group) = answer.get("release-group")
@@ -140,11 +143,11 @@ pub(super) fn edition_lookup(
     let returned = candidate.facts.edition_mbid.as_deref()?;
     // A changed selector must be a usable official identifier, not malformed
     // metadata which happened to arrive at the lookup endpoint.
-    if returned != queried && !musicbrainz::valid_id(returned) {
+    if !musicbrainz::valid_id(returned) {
         return None;
     }
     candidate.facts.edition_lookup_mbid =
-        (returned != queried && musicbrainz::valid_id(queried)).then(|| queried.to_string());
+        (!musicbrainz::same_id(returned, queried)).then(|| queried.to_string());
     Some(candidate)
 }
 
@@ -193,8 +196,11 @@ pub fn targets(
             entity,
             title: release.title.clone(),
             artist,
-            edition: release.mbid.clone(),
-            group: release.release_group_mbid.clone(),
+            edition: release.mbid.clone().filter(|id| musicbrainz::valid_id(id)),
+            group: release
+                .release_group_mbid
+                .clone()
+                .filter(|id| musicbrainz::valid_id(id)),
         });
     }
     targets
@@ -268,7 +274,9 @@ pub fn run(
                     },
                 );
                 candidate.facts.lookup_mbid = queried_group
-                    .filter(|id| musicbrainz::valid_id(id) && *id != candidate.mbid)
+                    .filter(|id| {
+                        musicbrainz::valid_id(id) && !musicbrainz::same_id(id, &candidate.mbid)
+                    })
                     .map(str::to_string);
                 if let Some(previous) = held.get(&target.entity, sources::MUSICBRAINZ)
                     && super::fetch::lookup_continues(previous, &candidate.mbid, queried_group)

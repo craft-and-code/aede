@@ -162,16 +162,26 @@ pub(super) fn run_contributors(
                 .or_insert(link.membership.name);
         }
     }
+    let credited_artists: std::collections::BTreeSet<_> = catalog
+        .credits
+        .iter()
+        .map(|credit| credit.artist_id)
+        .collect();
     for artist in &catalog.artists {
         if !asked.scope.has_artist(&artist.key)
             || !catalog.releases_as_album_artist(artist.id).is_empty()
         {
             continue;
         }
-        if let Some(mbid) = &artist.mbid {
-            targets
-                .entry(mbid.clone())
-                .or_insert_with(|| artist.name.clone());
+        let mbid = artist.mbid.clone().or_else(|| {
+            if !credited_artists.contains(&artist.id) {
+                return None;
+            }
+            aede_core::label_logo::Identity::artist(catalog, held, artist.id)
+                .and_then(|identity| identity.mbid)
+        });
+        if let Some(mbid) = mbid {
+            targets.entry(mbid).or_insert_with(|| artist.name.clone());
         }
     }
     targets.retain(|id, name| {
@@ -530,19 +540,39 @@ fn targets(
         let mbid = mbid.as_str();
         let linked = artist.wikidata.as_deref().and_then(wikipedia::entity_id);
 
-        if !again && has_portrait(held, &entity, mbid, linked.as_deref()) {
-            continue;
-        }
-        // `again` reruns a source that has already answered; without it, a
-        // source is worth trying only when it has not been asked yet — and
-        // not at all when there is nothing to ask it with, a missing
-        // Fanart.tv key above all, which is never a reason to keep retrying.
+        // Reuse completed absences for their exact provider identity. Positive
+        // receipts stay eligible until the disk check confirms an image is
+        // still present; a missing Fanart.tv key cannot enable its requests.
         let wikidata_id = linked.filter(|id| {
-            again || !super::fetch::has_source_answer(held, &entity, wikipedia::PORTRAIT_SOURCE, id)
+            again
+                || (!super::fetch::has_rejected_source(
+                    held,
+                    &entity,
+                    wikipedia::PORTRAIT_SOURCE,
+                    id,
+                ) && (!super::fetch::has_source_answer(
+                    held,
+                    &entity,
+                    wikipedia::PORTRAIT_SOURCE,
+                    id,
+                ) || has_source_portrait(held, &entity, wikipedia::PORTRAIT_SOURCE, id)))
         });
         let fanarttv_mbid = fanarttv_key
             .filter(|_| {
-                again || !super::fetch::has_source_answer(held, &entity, fanarttv::SOURCE, mbid)
+                again
+                    || ([
+                        fanarttv::SOURCE,
+                        fanarttv::PORTRAIT_ARTWORK_SOURCE,
+                        fanarttv::ARTWORK_SOURCE,
+                    ]
+                    .into_iter()
+                    .all(|source| !super::fetch::has_rejected_source(held, &entity, source, mbid))
+                        && (!super::fetch::has_source_answer(
+                            held,
+                            &entity,
+                            fanarttv::SOURCE,
+                            mbid,
+                        ) || has_source_portrait(held, &entity, fanarttv::SOURCE, mbid)))
             })
             .map(|_| mbid.to_string());
         if wikidata_id.is_none() && fanarttv_mbid.is_none() {
@@ -560,7 +590,11 @@ fn targets(
         ) else {
             continue;
         };
-        if coverart::exists_beside(&destination, Kind::Artist) {
+        if coverart::exists_beside(&destination, Kind::Artist)
+            || coverart::artist_source_folders(catalog, held, artist_row.id, data_dir)
+                .iter()
+                .any(|folder| coverart::exists_beside(folder, Kind::Artist))
+        {
             continue;
         }
 
@@ -576,25 +610,20 @@ fn targets(
     targets
 }
 
-/// `true` when a picture — not just an answer — is already on record.
-fn has_portrait(
+/// A positive receipt permits recovery if the current disk check finds no image.
+/// A completed absence remains cached for its exact provider identity.
+fn has_source_portrait(
     held: &sources::Sources,
     entity: &EntityRef,
-    mbid: &str,
-    wikidata_id: Option<&str>,
+    source: &str,
+    identity: &str,
 ) -> bool {
-    [
-        (wikipedia::PORTRAIT_SOURCE, wikidata_id),
-        (fanarttv::SOURCE, Some(mbid)),
-    ]
-    .iter()
-    .any(|(source, identity)| match held.get(entity, source) {
-        Some(SourceRecord {
-            facts: Facts::Artist(artist),
-            source_id,
-            ..
-        }) => identity.is_some() && source_id.as_deref() == *identity && artist.portrait.is_some(),
-        _ => false,
+    held.get(entity, source).is_some_and(|record| {
+        record.matches_source_id(identity)
+            && matches!(&record.facts, Facts::Artist(artist) if artist.portrait.is_some())
+            && held
+                .review_for(record)
+                .is_none_or(|review| review.decision != sources::ReviewDecision::Rejected)
     })
 }
 

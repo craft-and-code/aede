@@ -10,6 +10,125 @@ use sources::{Confidence, Facts, SourceRecord, Sources, TrackFacts, WorkLink};
 use support::Library;
 
 #[test]
+fn m1_audit_source_work_titles_keep_the_same_recording_union_as_the_selected_identity() {
+    const WORK: &str = "11111111-1111-4111-8111-111111111111";
+    const OTHER_WORK: &str = "22222222-2222-4222-8222-222222222222";
+    let recordings = [
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    ];
+    let titles = [
+        "Tagged Performance",
+        "Sourced Performance",
+        "Other Performance",
+    ];
+    let library = Library::new("work-spelling", false);
+    let mut scanned = Vec::new();
+    for (index, recording) in recordings.iter().enumerate() {
+        let path = library.music.join(format!("{:02}.flac", index + 1));
+        std::fs::write(&path, b"unchanged audio sentinel").unwrap();
+        let mut tags = RawTags::default();
+        tags.insert("artist", "A Performer");
+        tags.insert("album", "Performances");
+        tags.insert("title", titles[index]);
+        tags.insert("musicbrainz_recordingid", *recording);
+        if index != 1 {
+            tags.insert(
+                "musicbrainz_workid",
+                if index == 0 { WORK } else { OTHER_WORK },
+            );
+            tags.insert(
+                "work",
+                if index == 0 {
+                    "Canonical Composition"
+                } else {
+                    "Other Composition"
+                },
+            );
+        }
+        scanned.push(model::ScannedFile {
+            path: path.to_string_lossy().into_owned(),
+            size: 24,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        });
+    }
+    let catalog = model::build(
+        scanned,
+        vec![library.music.to_string_lossy().into_owned()],
+        1,
+        &[],
+    );
+    store::save(&catalog, &store::catalog_path(&library.data)).unwrap();
+    let observation = |index: usize, work: &str| SourceRecord {
+        key: library
+            .music
+            .join(format!("{:02}.flac", index + 1))
+            .to_string_lossy()
+            .into_owned(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(recordings[index].into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Track(TrackFacts {
+            recording: Some(recordings[index].into()),
+            works: vec![WorkLink {
+                mbid: work.into(),
+                title: "Source Spelling".into(),
+                ..Default::default()
+            }],
+            relationships_complete: true,
+            ..Default::default()
+        }),
+    };
+    let mut held = Sources::default();
+    held.set(observation(1, WORK));
+    sources::save(&held, &sources::sources_path(&library.data)).unwrap();
+    let music_before = filesystem::snapshot(&library.music);
+    let open = |selector: &str, success: bool| {
+        let before = filesystem::snapshot(&library.data);
+        let output = library.run(&["work", selector]);
+        assert_eq!(output.status.success(), success, "{selector}: {output:?}");
+        assert_eq!(filesystem::snapshot(&library.data), before);
+        assert_eq!(filesystem::snapshot(&library.music), music_before);
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    for selector in [WORK, "Canonical Composition", "Source Spelling"] {
+        let shown = open(selector, true);
+        for (index, title) in titles.iter().enumerate() {
+            assert_eq!(shown.contains(title), index < 2, "{selector}: {shown}");
+        }
+        let continuation = shown.split("Continue").nth(1).unwrap();
+        for (index, recording) in recordings.iter().enumerate() {
+            assert_eq!(
+                continuation.contains(recording),
+                index < 2,
+                "{selector}: {shown}"
+            );
+        }
+    }
+    // Equal source spellings do not join a different composition identity.
+    held.set(observation(2, OTHER_WORK));
+    sources::save(&held, &sources::sources_path(&library.data)).unwrap();
+    assert!(open("Source Spelling", false).contains("2 works match"));
+    let first = open(WORK, true);
+    assert!(first.contains(titles[0]) && first.contains(titles[1]));
+    assert!(!first.contains(titles[2]));
+    let other = open(OTHER_WORK, true);
+    assert!(other.contains(titles[2]));
+    assert!(!other.contains(titles[0]) && !other.contains(titles[1]));
+}
+
+#[test]
 fn work_pages_preserve_accepted_match_scores_and_each_sources_provenance() {
     const WORK: &str = "11111111-1111-1111-1111-111111111111";
     const RECORDING: &str = "73eac6f8-522a-4eab-8cf5-1e708f666e31";

@@ -24,6 +24,8 @@ mod doctor;
 mod export;
 mod facet;
 mod fetch;
+#[cfg(test)]
+mod fetch_test_capture;
 mod fingerprint;
 mod identify;
 mod import;

@@ -6,6 +6,10 @@ La liste normale montre les cas en attente. --all inclut les décisions résolue
 
 Aucun tag n’est réécrit. Confiance de source et décision personnelle restent séparées : accepter ne crée pas un identifiant lu dans l’audio. Les décisions restent dans sources.json et passent par rules export/import. Les identifiants invalides, ambigus ou absents sont refusés. doctor aide à trouver les cas à traiter.
 
+Un UUID MusicBrainz valide désigne la même preuve en majuscules ou minuscules. Sa décision survit à un rafraîchissement qui change seulement la casse et reste applicable à la revue et à son annulation. Cela couvre aussi les réponses AcoustID/Fanart identifiées par MBID et le suffixe UUID d’une URL d’index construite pour Cover Art Archive, en conservant son espace édition/groupe. L’import refuse les décisions en double pour ces identifiants équivalents ; les autres sélecteurs de fournisseurs, URL arbitraires et anciens identifiants qui ne sont pas des UUID restent littéraux. Les refus conservés restent applicables même avant l’existence de la réponse en cache correspondante.
+
+Remplacer une proposition retire seulement sa propre décision devenue obsolète. Les choix conservés pour d’autres identités restent valables : une nouvelle proposition déjà refusée reste refusée. Une redirection MusicBrainz vérifiée transmet la décision de son alias uniquement si l’identité canonique n’a pas déjà sa propre décision explicite. Une décision importée explicitement peut toujours remplacer le choix correspondant exactement.
+
 Les cartes et messages de décision affichent noms, faits, chemins et adresses importés littéralement, sans exécuter de caractères de contrôle du terminal. La pagination est vérifiée même si aucune proposition n’attend une décision.
 
 Les liens d’album MusicBrainz utilisent l’identité du groupe de sorties conservée. Si une réponse sans groupe garde explicitement son identifiant d’édition à la place, le lien ouvre cette édition. Cartes de revue et panneaux de sources suivent la même règle d’adresse ; la lecture ne modifie jamais les identifiants enregistrés.
