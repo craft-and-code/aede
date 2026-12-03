@@ -20,6 +20,7 @@ Local native/ffplay playback, progressive decoding, remote PCM/ACKs, queue occur
 | Terminal interrupt | Unix Ctrl-C requests an orderly Stop even after an incomplete ESC, CSI or SS3 key sequence. The interrupt clears pending parser state; real pseudo-terminal cases preserve input-mode restoration and stop before unavailable-device admission. |
 | Seek history | Submillisecond submitted segments now accumulate before final millisecond rounding. Eight one-frame segments at 8 kHz retain one millisecond in one incomplete listening record rather than disappearing. |
 | Local DoP history | A stopped visit rounded to zero milliseconds no longer creates a listening event, increments a counter or rewrites retained personal data. Positive visits retain the existing original-bit accounting. |
+| Failed local Resume | The local clock clears its paused state only after the output accepts Resume. A refused restart preserves the pause boundary for incomplete history instead of counting paused time against prefetched frames. |
 | Remote history confirmations | Single-track, finite-queue and interactive streams send `recorded` only for persisted visits of at least one millisecond. Shorter acknowledged source coverage still reaches Listen later without inventing a listening event. |
 | Interactive history cursor | After a seek or queue restart, a visit retains the source cursor of its latest acknowledged segment, including backward movement. Total consumed duration remains cumulative and skipped audio remains excluded. |
 

@@ -129,6 +129,8 @@ The decoder reopens the source and progressively discards the prefix, with bound
 
 Multiple moves during one visit create one incomplete listening record, excluding pauses and skipped prefixes. Submillisecond segments accumulate before the final millisecond rounding. A partial-track visit never publishes a full-track loudness measurement. Ordinary local history estimates submitted-and-active audio duration and can precede native consumption by the pending output buffer (up to 500 ms). Strict history instead counts native-consumed source frames; source EOF and output consumption are both required for completion. Neither establishes physical DAC playback. The remote native transport separately counts client-acknowledged frames.
 
+If the output refuses to resume, ordinary local history retains the pause boundary. The paused interval never becomes listening time.
+
 ## Repetition
 
 `off` plays every occurrence once and stops. `one` restarts the current occurrence at natural EOF. `all` starts another complete cycle after the final occurrence. Next bypasses repeat-one; Next after the last occurrence stops with repeat off or one, and starts the next cycle with repeat all. Stop always ends the session. Empty audio cannot repeat indefinitely.

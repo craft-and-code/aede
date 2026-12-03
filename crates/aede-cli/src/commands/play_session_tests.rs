@@ -2,6 +2,72 @@ use std::io;
 
 use super::*;
 
+struct CannotResume;
+
+impl Write for CannotResume {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl PlaybackOutput for CannotResume {
+    fn pause(&self) -> Res {
+        Ok(())
+    }
+
+    fn resume(&self) -> Res {
+        Err(io::Error::other("output refused to resume").into())
+    }
+}
+
+#[test]
+fn failed_resume_preserves_the_pause_boundary_in_partial_history() {
+    let format = PcmFormat::new(48_000, 2).unwrap();
+    let (sender, received) = mpsc::sync_channel(4);
+    let mut records = PlaybackRecords::new(&sender);
+    let mut clock = PlaybackClock::new();
+    let anchor = Instant::now();
+    clock.started = anchor;
+    clock.paused_since = Some(anchor);
+    records
+        .begin(1, 0, Path::new("paused.flac"), format, &clock)
+        .unwrap();
+    records
+        .submitted(Submitted::Bytes {
+            token: 1,
+            count: 19_200 * 2 * 8,
+        })
+        .unwrap();
+    // 400 ms is queued, but only 100 ms preceded a five-second pause.
+    clock.started = anchor - Duration::from_millis(5100);
+    clock.paused_since = Some(anchor - Duration::from_millis(5000));
+    assert_eq!(clock.active_ms(), 100);
+    let paused_since = clock.paused_since;
+    assert_eq!(
+        clock.toggle_pause(&CannotResume).unwrap_err().to_string(),
+        "output refused to resume"
+    );
+    records.finish(false, &clock).unwrap();
+    let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
+        panic!("expected a partial listening event");
+    };
+    assert_eq!(history.path, Path::new("paused.flac"));
+    assert_eq!(history.played_ms, 100, "paused time is never listened time");
+    assert!(!history.completed);
+    assert!(received.try_recv().is_err());
+    assert_eq!(clock.paused_since, paused_since);
+    assert_eq!(clock.active_ms(), 100);
+
+    let paused_for = clock.paused_since.unwrap().elapsed();
+    clock.toggle_pause(&Vec::<u8>::new()).unwrap();
+    assert!(clock.paused_since.is_none());
+    assert!(clock.paused_duration >= paused_for);
+}
+
 struct PartialThenBroken {
     accepted_bytes: usize,
     first_write_bytes: usize,

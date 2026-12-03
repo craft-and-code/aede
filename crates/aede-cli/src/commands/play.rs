@@ -522,9 +522,10 @@ impl PlaybackClock {
     }
 
     fn toggle_pause(&mut self, output: &impl PlaybackOutput) -> Res {
-        if let Some(paused_since) = self.paused_since.take() {
+        if let Some(paused_since) = self.paused_since {
             output.resume()?;
             self.paused_duration += paused_since.elapsed();
+            self.paused_since = None;
         } else {
             output.pause()?;
             self.paused_since = Some(Instant::now());

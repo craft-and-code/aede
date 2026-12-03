@@ -133,6 +133,8 @@ Le décodeur rouvre la source puis décode progressivement le début pour l’é
 
 Plusieurs déplacements pendant une même visite créent une seule écoute incomplète, excluant pauses et parties sautées. Les segments inférieurs à une milliseconde sont cumulés avant l’arrondi final. Une visite partielle ne publie jamais une mesure de loudness du morceau entier. L’historique local ordinaire estime l’audio soumis pendant le temps actif et peut devancer la consommation native du tampon de sortie en attente (jusqu’à 500 ms). L’historique strict compte les trames source consommées par la sortie native ; fin normale de la source et consommation de la sortie sont nécessaires à la complétion. Aucun ne prouve la lecture physique du DAC. Le transport natif distant compte séparément les trames confirmées par le client.
 
+Si la sortie refuse la reprise, l’historique local ordinaire conserve la limite atteinte avant la pause. Le temps passé en pause ne devient jamais du temps d’écoute.
+
 ## Répétition
 
 `off` joue chaque occurrence une fois puis s’arrête. `one` recommence l’occurrence actuelle à sa fin naturelle. `all` entame un nouveau cycle complet après la dernière occurrence. Suivant contourne la répétition du morceau ; après la dernière occurrence, il arrête avec off ou one et commence le cycle suivant avec all. Arrêt termine toujours la session. Un fichier audio vide ne peut pas boucler indéfiniment.
