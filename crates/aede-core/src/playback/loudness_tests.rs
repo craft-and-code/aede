@@ -577,3 +577,126 @@ fn complete_flaccompagnon_album_evidence_is_preferred_then_expires_as_one_progra
     assert_eq!(fresh[0].unwrap().label, "measured album");
     assert_ne!(fresh[0].unwrap().gain_db, 7.);
 }
+
+#[test]
+fn offline_album_unavailability_keeps_one_level_without_falling_back_to_track_tags() {
+    use super::super::{
+        gain_plan::{ReadyNormalization, plan_normalization},
+        normalization::Mode,
+    };
+    use crate::conclusions::{self, Conclusions};
+    use lofty::{
+        config::WriteOptions,
+        tag::{ItemKey, Tag, TagExt, TagType},
+    };
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/playback_fixtures/flac/playback-stereo.flac");
+    let source_before = std::fs::read(&source).unwrap();
+    let mut failures = Vec::new();
+    for (name, album_gains, complete_album) in [
+        ("track-only", [None, None], false),
+        ("partial-album", [Some("-6 dB"), None], false),
+        ("complete-album", [Some("-6 dB"), Some("-6 dB")], true),
+    ] {
+        let directory = crate::store_lock::test_support::Directory::new(name);
+        let paths = [
+            directory.path().join("01.flac"),
+            directory.path().join("02.flac"),
+        ];
+        for (index, path) in paths.iter().enumerate() {
+            std::fs::copy(&source, path).unwrap();
+            let mut tags = Tag::new(TagType::VorbisComments);
+            assert!(tags.insert_text(
+                ItemKey::ReplayGainTrackGain,
+                ["-3 dB", "-9 dB"][index].into(),
+            ));
+            if let Some(gain) = album_gains[index] {
+                assert!(tags.insert_text(ItemKey::ReplayGainAlbumGain, gain.into()));
+            }
+            tags.save_to_path(path, WriteOptions::default()).unwrap();
+            let actual = crate::tags::read(path).unwrap();
+            assert_eq!(
+                actual.first("replaygain_track_gain"),
+                Some(["-3 dB", "-9 dB"][index])
+            );
+            assert_eq!(actual.first("replaygain_album_gain"), album_gains[index]);
+        }
+        let files = paths
+            .iter()
+            .map(|path| identity(path).unwrap())
+            .collect::<Vec<_>>();
+        let original = paths
+            .iter()
+            .map(|path| std::fs::read(path).unwrap())
+            .collect::<Vec<_>>();
+        let cache = Conclusions {
+            loudness_programmes: vec![CachedProgramme {
+                files: files.clone(),
+                measurement: None,
+                listening_stereo: false,
+            }],
+            ..Default::default()
+        };
+        let cache_path = conclusions::conclusions_path(directory.path());
+        conclusions::save(&cache, &cache_path).unwrap();
+        let cache_before = std::fs::read(&cache_path).unwrap();
+        assert!(
+            conclusions::load(&cache_path)
+                .unwrap()
+                .unwrap()
+                .loudness_programmes[0]
+                .measurement
+                .is_none()
+        );
+        for mode in [Mode::Album, Mode::Track] {
+            let expected = (0..paths.len())
+                .map(|index| {
+                    if mode == Mode::Track {
+                        Some(("ReplayGain track", [-3., -9.][index]))
+                    } else if complete_album {
+                        Some(("ReplayGain album", -6.))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            let offline = plan_normalization(&paths, false, None, directory.path(), mode)
+                .unwrap()
+                .into_iter()
+                .map(|plan| plan.map(|plan| (plan.label, plan.gain_db)))
+                .collect::<Vec<_>>();
+            if offline != expected {
+                failures.push(format!(
+                    "{name} {mode:?} offline: {offline:?} != {expected:?}"
+                ));
+            }
+            let mut ready =
+                ReadyNormalization::new(&paths, false, None, directory.path(), mode).unwrap();
+            let mut live = Vec::new();
+            for index in 0..paths.len() {
+                live.push(
+                    ready
+                        .prepare(index)
+                        .unwrap()
+                        .map(|plan| (plan.label, plan.gain_db)),
+                );
+                assert!(
+                    !ready.is_measuring(),
+                    "current unavailable programme or exact tags need no measurement"
+                );
+                assert!(ready.finish_track(index, true).unwrap().is_none());
+            }
+            if live != expected {
+                failures.push(format!("{name} {mode:?} Ready: {live:?} != {expected:?}"));
+            }
+            assert_eq!(std::fs::read(&cache_path).unwrap(), cache_before);
+            for (index, path) in paths.iter().enumerate() {
+                assert_eq!(std::fs::read(path).unwrap(), original[index]);
+                assert_eq!(identity(path).unwrap(), files[index]);
+            }
+        }
+    }
+    assert_eq!(std::fs::read(source).unwrap(), source_before);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

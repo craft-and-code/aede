@@ -253,9 +253,7 @@ pub fn plan_normalization(
                 measured
             };
             for &index in &group {
-                plans[index] = measurement
-                    .map(|value| measured_plan(value, true, false))
-                    .or_else(|| metadata[index].map(metadata_plan));
+                plans[index] = measurement.map(|value| measured_plan(value, true, false));
             }
         }
     }
