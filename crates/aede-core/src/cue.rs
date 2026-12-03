@@ -33,15 +33,19 @@ impl Range {
         valid_basename(&self.sheet, "cue")
             && (1..=99).contains(&self.number)
             && name == coordinate(self.number)
-            && self.start < self.end
-            && self.end <= MAX_SECTORS * FRAMES_PER_SECTOR
-            && self.start.is_multiple_of(FRAMES_PER_SECTOR)
-            && self.end.is_multiple_of(FRAMES_PER_SECTOR)
+            && valid_frames(self.start, self.end)
     }
 
     pub(crate) fn duration_ms(&self) -> u64 {
         ((self.end - self.start) / FRAMES_PER_SECTOR) * 1_000 / 75
     }
+}
+
+pub(crate) fn valid_frames(start: u64, end: u64) -> bool {
+    start < end
+        && end <= MAX_SECTORS * FRAMES_PER_SECTOR
+        && start.is_multiple_of(FRAMES_PER_SECTOR)
+        && end.is_multiple_of(FRAMES_PER_SECTOR)
 }
 
 fn coordinate(number: u8) -> String {

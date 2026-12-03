@@ -108,6 +108,9 @@ pub struct PlaybackEntry {
     pub track: EntityRef,
     /// Evidence that prevents resuming a changed source as the old occurrence.
     pub source: PlaybackSource,
+    /// Exact selected CUE interval in source PCM frames. Missing legacy evidence
+    /// remains readable but cannot authorize resuming a current CUE selection.
+    pub cue_frames: Option<(u64, u64)>,
 }
 
 /// Processing settings restored explicitly with a native-player profile.
@@ -201,6 +204,9 @@ fn state_valid(state: &PlaybackState) -> bool {
                 && entry.track.key.len() <= 16384
                 && !entry.track.key.contains('\0')
                 && entry.source.valid()
+                && entry
+                    .cue_frames
+                    .is_none_or(|(start, end)| crate::cue::valid_frames(start, end))
         })
         && state
             .current_occurrence
@@ -351,6 +357,9 @@ fn to_json(state: &PlaybackState) -> Json {
                     if let Some(fraction) = entry.source.mtime_ns {
                         item.set("mtime_ns", fraction.into());
                     }
+                    if let Some((start, end)) = entry.cue_frames {
+                        item.set("cue_frames", Json::Arr(vec![start.into(), end.into()]));
+                    }
                     item
                 })
                 .collect(),
@@ -385,6 +394,26 @@ fn optional_u32(row: &Json, name: &str) -> Result<Option<u32>, StoreError> {
         .map(|value| {
             u32::try_from(value)
                 .map_err(|_| StoreError::Invalid("playback state number exceeds u32"))
+        })
+        .transpose()
+}
+
+fn cue_frames(row: &Json) -> Result<Option<(u64, u64)>, StoreError> {
+    row.get("cue_frames")
+        .map(|value| {
+            let invalid = StoreError::Invalid("malformed playback CUE frames");
+            let pair = value
+                .as_arr()
+                .filter(|pair| pair.len() == 2)
+                .ok_or(invalid)?;
+            Ok((
+                pair[0]
+                    .as_u64()
+                    .ok_or(StoreError::Invalid("invalid playback CUE start"))?,
+                pair[1]
+                    .as_u64()
+                    .ok_or(StoreError::Invalid("invalid playback CUE end"))?,
+            ))
         })
         .transpose()
 }
@@ -433,6 +462,7 @@ pub(super) fn read_states(root: &Json) -> Result<Vec<PlaybackState>, StoreError>
                         mtime: required_number(entry, "mtime")?,
                         mtime_ns: optional_u32(entry, "mtime_ns")?,
                     },
+                    cue_frames: cue_frames(entry)?,
                 })
             })
             .collect::<Result<Vec<_>, StoreError>>()?;

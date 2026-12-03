@@ -620,6 +620,15 @@ CREATE TABLE user_playback_entry (
     size INTEGER NOT NULL,
     mtime INTEGER NOT NULL,
     mtime_ns INTEGER,
+    cue_start_frame INTEGER,
+    cue_end_frame INTEGER,
+    CHECK (
+        (cue_start_frame IS NULL AND cue_end_frame IS NULL)
+        OR (cue_start_frame IS NOT NULL AND cue_end_frame IS NOT NULL
+            AND cue_start_frame >= 0 AND cue_start_frame < cue_end_frame
+            AND cue_end_frame <= 317520000
+            AND cue_start_frame % 588 = 0 AND cue_end_frame % 588 = 0)
+    ),
     PRIMARY KEY (owner, profile, position),
     UNIQUE (owner, profile, occurrence),
     FOREIGN KEY (owner, profile) REFERENCES user_playback_state (owner, profile)

@@ -630,6 +630,125 @@ fn stale_resume_identity_and_duplicate_live_profile_are_refused_without_overwrit
 }
 
 #[test]
+fn cue_profile_resume_refuses_rescanned_timing_changes_without_replacing_saved_state() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let music = fixture.0.data_dir.join("cue-music");
+        std::fs::create_dir(&music).unwrap();
+        let audio = music.join("programme.ape");
+        let cue = music.join("programme.cue");
+        let original_audio = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+        std::fs::write(&audio, original_audio).unwrap();
+        let sheet = "TITLE \"Example Edition\"\nPERFORMER \"Example Artist\"\nFILE \"programme.ape\" WAVE\nTRACK 01 AUDIO\nTITLE \"First\"\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE \"Second\"\nINDEX 01 00:01:00\n";
+        std::fs::write(&cue, sheet).unwrap();
+        let roots = [music];
+        let (catalog, report) = aede_core::scan::scan(&roots, None, &Default::default(), |_| {}).unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert_eq!(catalog.tracks.len(), 2);
+        let selected = catalog.tracks.iter().find(|track| track.image_member.as_deref() == Some("cue-track-02")).unwrap();
+        let original_frames = catalog.image_entry(selected).unwrap().cue_frames().unwrap();
+        let reference = EntityRef::of(&catalog, EntityKind::Track, selected.id).unwrap();
+        store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        *fixture.0.catalog.write().await = Some(catalog.clone());
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let alice = owner(&fixture, "alice");
+        let mut socket = upgraded_socket(address, &token);
+        start(&mut socket, &[&reference.to_token()], Some("cue-profile"));
+        next_text(&mut socket, "queue");
+        let format = next_text(&mut socket, "format");
+        assert_eq!(format["sample_rate"], 8000);
+        let channels = format["channels"].as_u64().unwrap() as usize;
+        let mut received = 0;
+        while received < 800 {
+            match socket.next() {
+                ServerFrame::Binary(bytes) => received += bytes.len() / (channels * 4),
+                ServerFrame::Text(frame) => assert_eq!(frame["type"], "track", "{frame}"),
+                ServerFrame::Close => panic!("CUE source closed before the partial checkpoint"),
+            }
+        }
+        let recorded = stopped(&mut socket, 0, 800);
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0]["ms_played"], 100);
+        let saved = private_data(&fixture).playback_state(&alice, "cue-profile").unwrap().clone();
+        assert_eq!(saved.position_ms, 100);
+        assert_eq!(saved.entries[0].cue_frames, Some(original_frames));
+
+        // Sheet text alone is not the selected programme identity.
+        let retitled = sheet.replace("TITLE \"Second\"", "TITLE \"Retitled Second\"");
+        std::fs::write(&cue, &retitled).unwrap();
+        let (retagged, report) = aede_core::scan::scan(&roots, Some(&catalog), &Default::default(), |_| {}).unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        let track = retagged.track(reference.resolve(&retagged).unwrap()).unwrap();
+        assert_eq!(track.title, "Retitled Second");
+        assert_eq!(retagged.image_entry(track).unwrap().cue_frames(), Some(original_frames));
+        store::save_catalog_only(&retagged, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        *fixture.0.catalog.write().await = Some(retagged.clone());
+        let mut socket = upgraded_socket(address, &token);
+        send(&mut socket, serde_json::json!({"type":"resume","profile":"cue-profile"}));
+        assert_eq!(next_text(&mut socket, "queue")["position_ms"], 100);
+        assert_eq!(next_text(&mut socket, "format")["position_ms"], 100);
+        assert!(stopped(&mut socket, 0, 0).is_empty());
+        let retained = private_data(&fixture);
+        assert_eq!(retained.plays.len(), 1);
+        let confirmed = retained.playback_state(&alice, "cue-profile").unwrap();
+        assert_eq!(confirmed.position_ms, 100);
+
+        // A legacy CUE checkpoint cannot establish that the selected interval is unchanged.
+        let user_path = user::user_path(&fixture.0.data_dir);
+        let proved = std::fs::read(&user_path).unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_slice(&proved).unwrap();
+        assert!(legacy["playback_states"][0]["entries"][0].as_object_mut().unwrap().remove("cue_frames").is_some());
+        std::fs::write(&user_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let before = std::fs::read(&user_path).unwrap();
+        let mut socket = upgraded_socket(address, &token);
+        send(&mut socket, serde_json::json!({"type":"resume","profile":"cue-profile"}));
+        let failure = next_text(&mut socket, "error");
+        assert_eq!(failure["code"], "source_changed", "{failure}");
+        assert!(matches!(socket.next(), ServerFrame::Close));
+        socket.close();
+        let profile = (alice.clone(), "cue-profile".to_owned());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fixture.0.player_profiles.lock().unwrap().contains(&profile) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a refused resume must release its profile after the close handshake");
+        assert_eq!(std::fs::read(&user_path).unwrap(), before, "legacy refusal must preserve its checkpoint and history");
+        std::fs::write(&user_path, proved).unwrap();
+
+        std::fs::write(&cue, retitled.replace("INDEX 01 00:01:00", "INDEX 01 00:01:01")).unwrap();
+        let (changed, report) = aede_core::scan::scan(&roots, Some(&retagged), &Default::default(), |_| {}).unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        let track = changed.track(reference.resolve(&changed).unwrap()).unwrap();
+        assert_eq!(EntityRef::of(&changed, EntityKind::Track, track.id), Some(reference.clone()));
+        assert_ne!(changed.image_entry(track).unwrap().cue_frames(), Some(original_frames));
+        let file = changed.file(track.file_id).unwrap();
+        assert_eq!(file.size, saved.entries[0].source.size);
+        assert_eq!(file.mtime, saved.entries[0].source.mtime);
+        assert_eq!(changed.file_mtime_subseconds.get(&file.path).copied(), saved.entries[0].source.mtime_ns);
+        store::save_catalog_only(&changed, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        *fixture.0.catalog.write().await = Some(changed);
+        let before = std::fs::read(&user_path).unwrap();
+        let mut socket = upgraded_socket(address, &token);
+        send(&mut socket, serde_json::json!({"type":"resume","profile":"cue-profile"}));
+        let first = match socket.next() {
+            ServerFrame::Text(frame) => frame,
+            ServerFrame::Binary(_) => panic!("changed CUE resume emitted PCM"),
+            ServerFrame::Close => panic!("changed CUE resume closed without an explicit refusal"),
+        };
+        socket.close();
+        let after = std::fs::read(&user_path).unwrap();
+        server.abort();
+        assert_eq!(first["type"], "error", "changed timing must refuse before any queue or format: {first}");
+        assert_eq!(first["code"], "source_changed", "{first}");
+        assert_eq!(after, before, "refused resume must retain the saved checkpoint and history bytes");
+        assert_eq!(std::fs::read(&audio).unwrap(), original_audio);
+    });
+}
+
+#[test]
 fn revoked_session_cannot_publish_a_later_checkpoint_or_listen() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

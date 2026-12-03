@@ -211,6 +211,10 @@ fn entry(source: &TrackSource, occurrence: u64) -> PlaybackEntry {
     PlaybackEntry {
         occurrence,
         track: source.reference.clone(),
+        cue_frames: source
+            .image_member
+            .as_ref()
+            .and_then(aede_core::data_image::Entry::cue_frames),
         source: PlaybackSource {
             size: source.file.size,
             mtime: source.file.mtime,
@@ -223,6 +227,11 @@ fn sources_match(entries: &[PlaybackEntry], sources: &[TrackSource]) -> bool {
     entries.len() == sources.len()
         && entries.iter().zip(sources).all(|(entry, source)| {
             entry.track == source.reference
+                && entry.cue_frames
+                    == source
+                        .image_member
+                        .as_ref()
+                        .and_then(aede_core::data_image::Entry::cue_frames)
                 && entry.source.size == source.file.size
                 && entry.source.mtime == source.file.mtime
                 && entry.source.mtime_ns == Some(source.mtime_subseconds)

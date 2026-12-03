@@ -11,6 +11,7 @@ fn state(owner: &str, profile: &str) -> PlaybackState {
         entries: vec![
             PlaybackEntry {
                 occurrence: 1,
+                cue_frames: None,
                 track: EntityRef::new(EntityKind::Track, "/music/first.flac"),
                 source: PlaybackSource {
                     size: 2048,
@@ -20,6 +21,7 @@ fn state(owner: &str, profile: &str) -> PlaybackState {
             },
             PlaybackEntry {
                 occurrence: 2,
+                cue_frames: None,
                 track: EntityRef::new(EntityKind::Track, "/music/first.flac"),
                 source: PlaybackSource {
                     size: 2048,
@@ -507,4 +509,80 @@ fn album_correction_intent_defaults_off_and_rejects_malformed_checkpoint_values(
         document.set("playback_states", Json::Arr(vec![malformed]));
         assert!(crate::user::from_json(&document).is_err());
     }
+}
+
+#[test]
+fn cue_checkpoint_frames_roundtrip_and_refuse_malformed_proof_without_mutating_the_store() {
+    let mut data = UserData::default();
+    data.set_playback_state(state("owner-one", "desktop"))
+        .unwrap();
+    let original = crate::user::to_json(&data);
+    let before = original.to_string_pretty();
+    let rows = original
+        .get("playback_states")
+        .and_then(Json::as_arr)
+        .unwrap();
+    let entries = rows[0].get("entries").and_then(Json::as_arr).unwrap();
+    let document_with = |value: Json| {
+        let mut document = original.clone();
+        let mut row = rows[0].clone();
+        let mut entries = entries.to_vec();
+        entries[0].set("cue_frames", value);
+        row.set("entries", Json::Arr(entries));
+        document.set("playback_states", Json::Arr(vec![row]));
+        document
+    };
+    let legacy = crate::user::from_json(&original).unwrap();
+    assert_eq!(crate::user::to_json(&legacy).to_string_pretty(), before);
+    let mut failures = Vec::new();
+    for (start, end) in [(0_u64, 588_u64), (44_100, 132_300), (0, 317_520_000)] {
+        let expected = Json::Arr(vec![start.into(), end.into()]);
+        let document = document_with(expected.clone());
+        let loaded = crate::user::from_json(&document).unwrap();
+        let encoded = crate::user::to_json(&loaded);
+        let actual = encoded
+            .get("playback_states")
+            .and_then(Json::as_arr)
+            .unwrap()[0]
+            .get("entries")
+            .and_then(Json::as_arr)
+            .unwrap()[0]
+            .get("cue_frames");
+        if actual != Some(&expected) {
+            failures.push(format!("CUE proof [{start},{end}] was lost in roundtrip"));
+        }
+        assert_eq!(
+            encoded.get("format_version"),
+            original.get("format_version")
+        );
+        assert!(loaded.plays.is_empty());
+        assert!(loaded.counts.is_empty());
+    }
+    for invalid in [
+        Json::Null,
+        Json::Bool(false),
+        "0,588".into(),
+        Json::obj(),
+        Json::Arr(vec![]),
+        Json::Arr(vec![0_u64.into()]),
+        Json::Arr(vec![0_u64.into(), 588_u64.into(), 1176_u64.into()]),
+        Json::Arr(vec![(-588_f64).into(), 588_u64.into()]),
+        Json::Arr(vec![0.5_f64.into(), 588_u64.into()]),
+        Json::Arr(vec![0_u64.into(), 588.5_f64.into()]),
+        Json::Arr(vec![0_u64.into(), "588".into()]),
+        Json::Arr(vec![588_u64.into(), 588_u64.into()]),
+        Json::Arr(vec![1176_u64.into(), 588_u64.into()]),
+        Json::Arr(vec![1_u64.into(), 588_u64.into()]),
+        Json::Arr(vec![0_u64.into(), 589_u64.into()]),
+        Json::Arr(vec![0_u64.into(), 317_520_588_u64.into()]),
+    ] {
+        if crate::user::from_json(&document_with(invalid.clone())).is_ok() {
+            failures.push(format!(
+                "malformed CUE proof accepted: {}",
+                invalid.to_string_compact()
+            ));
+        }
+        assert_eq!(crate::user::to_json(&data).to_string_pretty(), before);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
