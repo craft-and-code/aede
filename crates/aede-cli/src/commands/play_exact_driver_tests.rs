@@ -799,6 +799,167 @@ fn catalogue_sacd_selection_keeps_track_coordinates_through_cli_decode_and_histo
 }
 
 #[test]
+fn m3_audit_image_member_lyrics_follow_the_selected_track_without_container_fallback() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory =
+        std::env::temp_dir().join(format!("aede_image_lyrics_{}_{nonce}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("disc.iso");
+    std::fs::copy(fixture("../data-images/bridge.iso"), &path).unwrap();
+    let sidecar = directory.join("disc.lrc");
+    std::fs::write(&sidecar, "[00:00]Container words must not leak").unwrap();
+    let mut tags = aede_core::tags::read(&path).unwrap();
+    let members = &mut tags.data_image.as_mut().unwrap().entries;
+    assert_eq!(members.len(), 2);
+    for (index, member) in members.iter_mut().enumerate() {
+        // RawTags::insert appends values; replace this fixture's textual metadata.
+        member.tags.fields.clear();
+        member
+            .tags
+            .insert("title", format!("Image lyric member {index}"));
+        member.tags.insert("album", "Image lyric selection");
+        member.tags.insert("albumartist", "Image ensemble");
+        member.tags.insert("artist", "Image ensemble");
+        member.tags.insert("tracknumber", (index + 1).to_string());
+        member
+            .tags
+            .insert("lyrics", format!("[00:00]Member {index} words"));
+    }
+    let metadata = std::fs::metadata(&path).unwrap();
+    let mut catalog = aede_core::model::build(
+        vec![aede_core::model::ScannedFile {
+            path: path.to_str().unwrap().into(),
+            size: metadata.len(),
+            mtime: aede_core::clock::mtime_seconds(&metadata),
+            tags,
+            folder_cover: None,
+            sidecar: Some(sidecar.to_str().unwrap().into()),
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![],
+        0,
+        &[],
+    );
+    catalog.file_mtime_subseconds.insert(
+        path.to_str().unwrap().into(),
+        aede_core::clock::mtime_subseconds(&metadata),
+    );
+    let shape = |catalog: &Catalog| {
+        catalog
+            .tracks
+            .iter()
+            .map(|track| {
+                (
+                    track.title.clone(),
+                    track
+                        .release_id
+                        .and_then(|id| catalog.release(id))
+                        .map(|release| release.title.clone()),
+                    track.image_member.is_some(),
+                    catalog
+                        .image_entry(track)
+                        .and_then(|member| member.tags.first("lyrics"))
+                        .map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected_shape = (0..2)
+        .map(|index| {
+            (
+                format!("Image lyric member {index}"),
+                Some("Image lyric selection".to_owned()),
+                true,
+                Some(format!("[00:00]Member {index} words")),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shape(&catalog),
+        expected_shape,
+        "built graph must retain the fixture member metadata: {:?}",
+        catalog.files[0].data_image
+    );
+    let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+    assert_eq!(
+        shape(&catalog),
+        expected_shape,
+        "roundtrip must retain the fixture member metadata: {:?}",
+        catalog.files[0].data_image
+    );
+    for include_lyrics in [true, false] {
+        let mut catalog = catalog.clone();
+        if !include_lyrics {
+            for entry in &mut catalog.files[0].data_image.as_mut().unwrap().entries {
+                entry.tags.fields.remove("lyrics");
+            }
+        }
+        let files = catalog
+            .files
+            .iter()
+            .map(|file| (Path::new(&file.path), file))
+            .collect();
+        for index in 0..2 {
+            let title = format!("Image lyric member {index}");
+            let selection = resolve(&title, Some(&catalog), None).unwrap();
+            assert_eq!(selection.paths.as_slice(), std::slice::from_ref(&path));
+            assert_eq!(selection.image_members.len(), 1);
+            assert!(
+                selection.image_members[0]
+                    .as_ref()
+                    .unwrap()
+                    .tags
+                    .first("lyrics")
+                    .is_none()
+            );
+            let normalization = ReadyNormalization::new(
+                &selection.paths,
+                false,
+                Some(&catalog),
+                &directory,
+                NormalizationMode::Off,
+            )
+            .unwrap()
+            .with_selections(&selection.selections)
+            .unwrap()
+            .with_image_members(&selection.image_members)
+            .unwrap();
+            let current = current_lyrics_source(
+                0,
+                &selection.paths[0],
+                &normalization,
+                Some(&catalog),
+                Some(&files),
+            )
+            .unwrap();
+            let actual = aede_core::lyrics::read_current(current)
+                .unwrap()
+                .map(|lyrics| lyrics.text());
+            assert_eq!(
+                actual,
+                include_lyrics.then(|| format!("Member {index} words"))
+            );
+            let track = catalog
+                .tracks
+                .iter()
+                .find(|track| track.title == title)
+                .unwrap();
+            assert_eq!(
+                catalog
+                    .lyrics_of_track(track.id)
+                    .map(|lyrics| lyrics.text()),
+                include_lyrics.then(|| format!("Member {index} words"))
+            );
+        }
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn catalogue_data_image_selection_decodes_only_the_named_member_and_keeps_its_history_key() {
     let path = fixture("../data-images/bridge.iso").canonicalize().unwrap();
     let metadata = std::fs::metadata(&path).unwrap();
