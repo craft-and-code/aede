@@ -8,7 +8,7 @@ One physical image remains one `AudioFile`. Each admitted ordinary audio member 
 
 The format-3 catalogue retains the image filesystem metadata and member selections. Loading rejects absent, duplicate, traversing or inconsistent selections. Unchanged image snapshots can reuse their metadata; a changed unsupported image is reported rather than silently retaining stale child tracks. Whole-image analyses and measurements do not become measurements of every child. Member playback can use its own retained ReplayGain tags without learning a whole-image gain.
 
-Ordinary image members derive their release date and year from their own `originaldate`, then `date`, using the earliest announced year within an edition. A missing member date stays unknown rather than inheriting a container date. CUE selections retain their explicit sheet-date priority and ordinary files retain their existing original-date precedence. Existing catalogue dates are rebuilt by the next ordinary scan, using cached member metadata for unchanged images.
+Ordinary image members derive their release date and year from their own `originaldate`, then `date`, using the earliest announced year within an edition. A missing member date stays unknown rather than inheriting a container date. CUE selections retain their explicit sheet-date priority and ordinary files retain their existing original-date precedence. Missing-tag diagnostics likewise inspect each selected member’s cached tags while keeping the physical source path, size and timestamp. Existing catalogue dates are rebuilt by the next ordinary scan, using cached member metadata for unchanged images.
 
 ## Reading and export
 

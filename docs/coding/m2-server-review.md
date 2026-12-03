@@ -62,7 +62,7 @@ Personal cleanup checks exact owner/reference duplicate precedence before deleti
 
 Native catalogue, conclusion, source and personal JSON readers refuse non-regular targets before opening them, so a retained FIFO cannot stall startup or exhaust inspection workers. Regular-file JSON symlinks remain readable, initial absence remains distinct from an error, and personal reads retain their byte limit. SQLite applies its existing regular, nonlinked-file admission to the shared connection path, including indexed readers and startup preparation; an absent indexed database remains an error rather than an empty publication.
 
-Data-image release dates use the selected member metadata rather than the container tags, without broadening source identity or changing ordinary-file and CUE date priorities. Missing member dates remain unknown; see [data images](../design/data-images.md).
+Data-image release dates and missing-tag diagnostics use the selected member metadata rather than the container tags, without broadening source identity or changing ordinary-file and CUE date priorities. Missing member dates remain unknown; see [data images](../design/data-images.md).
 
 Inspection byte totals deduplicate physical file identities within each root, year, country and whole decade, including images shared between different albums. Counts and durations remain track/album measures, sums remain saturating, and no member receives an estimated share of its image. JSON and SQLite retain the same projections.
 

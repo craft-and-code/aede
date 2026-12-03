@@ -143,6 +143,111 @@ fn duplicate_size_estimates_saturate_instead_of_panicking() {
 }
 
 #[test]
+fn virtual_track_diagnostics_use_member_tags_without_container_fallback() {
+    fn image(
+        path: &str,
+        cue: bool,
+        container_fields: &[(&str, &str)],
+        member_fields: &[(&str, &str)],
+    ) -> ScannedFile {
+        let codec = if cue { "ape" } else { "flac" };
+        let mut physical = file(path, container_fields, Some(1000), codec);
+        physical.tags.properties.container = if cue { "ape" } else { "iso" }.into();
+        if !cue {
+            physical.tags.properties.codec = "data-image".into();
+            physical.tags.properties.duration_ms = None;
+        }
+        let mut member = file("member", member_fields, Some(1000), codec).tags;
+        member.properties.container = codec.into();
+        member.properties.channels = Some(2);
+        member.properties.bit_depth = Some(16);
+        member.insert("tracknumber", "1");
+        physical.tags.data_image = Some(crate::data_image::Metadata {
+            filesystem: if cue { crate::cue::FORMAT } else { "iso9660" }.into(),
+            entries: vec![crate::data_image::Entry {
+                path: if cue { "cue-track-01" } else { "Album/01.flac" }.into(),
+                size: if cue { physical.size } else { 1024 },
+                tags: member,
+                cue: cue.then(|| crate::cue::Range {
+                    sheet: "disc.cue".into(),
+                    number: 1,
+                    start: 0,
+                    end: 44_100,
+                }),
+            }],
+        });
+        physical
+    }
+
+    let complete = [
+        ("title", "Member song"),
+        ("artist", "Member artist"),
+        ("album", "Member edition"),
+        ("date", "2003"),
+        ("tracknumber", "1"),
+    ];
+    let container = [
+        ("title", "Container title"),
+        ("artist", "Container artist"),
+        ("album", "Container edition"),
+        ("date", "1991"),
+    ];
+    let catalog = model::build(
+        vec![
+            image("/music/complete/disc.iso", false, &[], &complete),
+            image("/music/incomplete/disc.iso", false, &container, &[]),
+            image("/music/cue/programme.ape", true, &[], &complete),
+            file("/music/ordinary/01.flac", &complete, Some(1000), "flac"),
+            file(
+                "/music/untagged/01.flac",
+                &[("tracknumber", "1")],
+                Some(1000),
+                "flac",
+            ),
+        ],
+        vec!["/music".into()],
+        100,
+        &[],
+    );
+    let roundtrip = crate::store::from_json(&crate::store::to_json(&catalog))
+        .expect("ISO and CUE selections remain valid catalogue models");
+    let mut failures = Vec::new();
+    for (phase, catalog) in [("built", &catalog), ("roundtrip", &roundtrip)] {
+        assert_eq!(catalog.files.len(), 5);
+        assert_eq!(catalog.tracks.len(), 5);
+        assert_eq!(
+            catalog
+                .tracks
+                .iter()
+                .filter(|t| t.image_member.is_some())
+                .count(),
+            3
+        );
+        let issues = diagnose(catalog, &crate::sources::Sources::default());
+        for kind in [
+            IssueKind::MissingTitle,
+            IssueKind::MissingArtist,
+            IssueKind::MissingAlbum,
+            IssueKind::MissingDate,
+        ] {
+            let mut paths: Vec<_> = issues
+                .iter()
+                .filter(|issue| issue.kind == kind)
+                .flat_map(|issue| issue.files.iter().map(String::as_str))
+                .collect();
+            paths.sort_unstable();
+            let expected = ["/music/incomplete/disc.iso", "/music/untagged/01.flac"];
+            if paths != expected {
+                failures.push(format!(
+                    "{phase}, {kind:?}: {paths:?}, expected {expected:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn detects_missing_tags() {
     let c = model::build(
         vec![file("/m/a/01 no tags.flac", &[], Some(1000), "flac")],

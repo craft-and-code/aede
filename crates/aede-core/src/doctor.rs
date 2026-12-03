@@ -308,7 +308,7 @@ pub fn summary(issues: &[Issue]) -> BTreeMap<Severity, usize> {
 
 fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
     for track in &catalog.tracks {
-        let Some(file) = catalog.file(track.file_id) else {
+        let Some(file) = catalog.file_of_track(track) else {
             continue;
         };
         let path = file.path.clone();
