@@ -2,7 +2,7 @@
 
 restore reads an Aède backup bundle and explains each store it can replace before asking for confirmation. A readable included store replaces its current counterpart. A store absent from the bundle or unsupported by this build is left untouched, never deleted. This is replacement, unlike notes/rules imports that merge.
 
-A supported catalogue in the backup can replace a corrupt selected SQLite file without switching the destination back to JSON.
+A supported catalogue in the backup can replace a corrupt selected SQLite file without switching the destination back to JSON. A pending rollback journal from interrupted index work is recovered before replacing the main database; a failed recovery refuses replacement rather than applying the old journal to the restored file. Other unreadable targets without that pending recovery retain the explicit replacement policy.
 
 Stop the server first for a production recovery. Save the current data directory/bundle before restoring so you can go back. For a rehearsal, use a separate empty --data directory and inspect its contents before touching production. --yes skips the confirmation deliberately.
 

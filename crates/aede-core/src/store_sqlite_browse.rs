@@ -78,7 +78,18 @@ pub(super) fn write_indexes(connection: &Connection) -> Result<(), StoreError> {
 /// The caller holds the data directory writer lock.
 pub fn prepare(path: &Path) -> Result<(), StoreError> {
     // Validate the publication before an older set of indexes can be changed.
-    drop(Reader::open(path)?);
+    let reader = match Reader::open(path) {
+        Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, _)))
+            if code.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =>
+        {
+            // An interrupted index transaction needs SQLite's own rollback.
+            // Only this writer-locked migration may open a recovery writer.
+            drop(connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?);
+            Reader::open(path)?
+        }
+        result => result?,
+    };
+    drop(reader);
     let read = read_connection(path)?;
     let (base, reference, facets, principal, genres, navigation): (
         bool,

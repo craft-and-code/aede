@@ -54,6 +54,8 @@ Explicit private-search sorts retain catalogue order at equal keys, independentl
 
 Desktop bootstrap after an explicit catalogue reset validates retained conclusions, then creates the empty catalogue without rewriting independent conclusions. JSON and SQLite retain waiting imported analyses, complete provenance and original conclusion bytes; corrupt retained conclusions still refuse creation.
 
+Interrupted SQLite index transactions are recovered under the data writer lock before index preparation or catalogue replacement. Only `SQLITE_READONLY_ROLLBACK` permits the targeted writable recovery, followed by strict validation/readback. An explicit restore cannot swallow a recovery failure or retain a journal belonging to the former main file. Pure reads and unrelated corrupt/future-format checks preserve their existing boundaries.
+
 Catalogue publication stamps include the shared native file-identity evidence for both the active catalogue and conclusions, supplementing size/mtime. Unix atomic replacements that retain date and size reload once and preserve the untouched store; this is metadata change detection, not a content digest.
 
 Native annotation pages and Subsonic favourites retain first-record precedence for exact legacy duplicates. Canonical artist/release annotations outrank retained conflicting aliases in read projections; no reconciliation evidence is erased.

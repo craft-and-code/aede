@@ -2,6 +2,259 @@ use super::*;
 use rusqlite::StatementStatus;
 
 #[test]
+fn m2_checkpoint_audit_index_preparation_recovers_an_interrupted_index_transaction() {
+    use crate::{conclusions, model, store, store_lock::StoreLock};
+
+    const CHILD_PATH: &str = "AEDE_SQLITE_INDEX_RECOVERY_TEST_PATH";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let path = Path::new(&path);
+        let _guard = StoreLock::acquire(path.parent().unwrap()).unwrap();
+        let mut connection = connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+        connection
+            .execute_batch("PRAGMA cache_size=5; PRAGMA cache_spill=1;")
+            .unwrap();
+        let transaction = connection.transaction().unwrap();
+        transaction.execute_batch(INDEXES).unwrap();
+        // The small cache reproduces page spill during a large index migration.
+        // Exit without dropping SQLite's transaction: ordinary unwinding would
+        // roll back and remove the very recovery evidence this test needs.
+        let journal = path.with_file_name(format!("{}-journal", super::super::FILE));
+        assert!(
+            std::fs::read(journal)
+                .unwrap()
+                .starts_with(&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7,])
+        );
+        std::process::exit(0);
+    }
+
+    let catalog = model::build(
+        (0..4096)
+            .map(|index| {
+                model::tests::track(
+                    &format!("/fictional/library/{index:05}.flac"),
+                    &[
+                        ("title", &format!("Fixture recording {index:05}")),
+                        ("artist", "Fixture performer"),
+                        ("album", "Fixture album"),
+                    ],
+                    10_000,
+                )
+            })
+            .collect(),
+        vec!["/fictional/library".into()],
+        42,
+        &[],
+    );
+    let mut conclusions = conclusions::Conclusions::default();
+    conclusions.analyses.push(crate::analysis::FileAnalysis {
+        path: "/temporarily-offline/analysed.flac".into(),
+        source: "flaccompagnon".into(),
+        imported_at: 41,
+        result_at_ns: 9_007_199_254_740_993,
+        ..Default::default()
+    });
+    let mut replacement = model::build(
+        (0..3)
+            .map(|index| {
+                model::tests::track(
+                    &format!("/restored/library/{index:05}.flac"),
+                    &[
+                        ("title", &format!("Restored recording {index}")),
+                        ("artist", "Restored performer"),
+                    ],
+                    20_000,
+                )
+            })
+            .collect(),
+        vec!["/restored/library".into()],
+        99,
+        &[],
+    );
+    conclusions.attach(&mut replacement);
+    let operations = ["migration", "save", "restore"]
+        .into_iter()
+        .chain(cfg!(unix).then_some("restore-unwritable"));
+    let mut results = Vec::new();
+    for operation in operations {
+        let directory = crate::store_lock::test_support::Directory::new(operation);
+        let path = directory.path().join(super::super::FILE);
+        let conclusions_path = conclusions::conclusions_path(directory.path());
+        let previous_revision = i64::MAX - 100;
+        {
+            let _guard = StoreLock::acquire(directory.path()).unwrap();
+            store::save_catalog_only(&catalog, &path).unwrap();
+            conclusions::save(&conclusions, &conclusions_path).unwrap();
+            let connection = connection(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+            connection
+                .execute("UPDATE catalog_header SET revision=?", [previous_revision])
+                .unwrap();
+            connection
+                .execute_batch(
+                    "DROP INDEX browse_release_artist;
+                 DROP INDEX browse_credit_artist;
+                 DROP INDEX browse_credit_target;
+                 DROP INDEX browse_genre_target;
+                 DROP INDEX browse_relation_artist;
+                 DROP INDEX browse_analysis_path;
+                 DROP TABLE browse_label_release;",
+                )
+                .unwrap();
+        }
+        let conclusions_before = std::fs::read(&conclusions_path).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "store::sqlite::browse::tests::m2_checkpoint_audit_index_preparation_recovers_an_interrupted_index_transaction",
+                "--nocapture",
+            ])
+            .env(CHILD_PATH, &path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let _guard = StoreLock::acquire(directory.path()).unwrap();
+        let journal = path.with_file_name(format!("{}-journal", super::super::FILE));
+        let journal_before = std::fs::read(&journal).unwrap();
+        let interrupted = std::fs::read(&path).unwrap();
+        assert!(matches!(
+            Reader::open(&path),
+            Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, _)))
+                if code.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), interrupted);
+        assert_eq!(std::fs::read(&journal).unwrap(), journal_before);
+
+        #[cfg(unix)]
+        if operation == "restore-unwritable" {
+            let permissions = std::fs::metadata(&path).unwrap().permissions();
+            let mut readonly = permissions.clone();
+            readonly.set_readonly(true);
+            std::fs::set_permissions(&path, readonly).unwrap();
+            // Privileged test runners may bypass Unix mode bits. Only use this
+            // failure fixture when opening this actual file for writing fails.
+            if std::fs::OpenOptions::new().write(true).open(&path).is_err() {
+                let result = store::restore_catalog(&replacement, &path);
+                results.push((
+                    operation,
+                    vec![
+                        result.is_err(),
+                        std::fs::read(&path).unwrap() == interrupted,
+                        std::fs::read(&journal).ok().as_deref() == Some(journal_before.as_slice()),
+                        std::fs::read(&conclusions_path).unwrap() == conclusions_before,
+                    ],
+                ));
+            }
+            std::fs::set_permissions(&path, permissions).unwrap();
+            continue;
+        }
+
+        let (publication, expected) = match operation {
+            "migration" => (
+                store::sqlite::migrate(directory.path()).map(|changed| {
+                    assert!(!changed);
+                }),
+                &catalog,
+            ),
+            "save" => (store::save(&replacement, &path), &replacement),
+            "restore" => (store::restore_catalog(&replacement, &path), &replacement),
+            _ => unreachable!(),
+        };
+        // Observe through read-only connections; repairing here would conceal
+        // a writer that published while retaining the previous main's journal.
+        let recovered = store::load(&path);
+        let graph_matches = recovered
+            .as_ref()
+            .ok()
+            .and_then(|value| value.as_ref())
+            .is_some_and(|value| {
+                store::to_json(value) == store::to_json(expected)
+                    && value.analyses == conclusions.analyses
+            });
+        let integrity = read_connection(&path).ok().and_then(|connection| {
+            connection
+                .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+                .ok()
+        });
+        let revision = Reader::open(&path)
+            .ok()
+            .flatten()
+            .map(|reader| reader.revision);
+        results.push((
+            operation,
+            vec![
+                publication.is_ok(),
+                !journal.exists(),
+                graph_matches,
+                integrity.as_deref() == Some("ok"),
+                std::fs::read(&conclusions_path).unwrap() == conclusions_before,
+                revision
+                    == Some(if operation == "migration" {
+                        previous_revision
+                    } else {
+                        previous_revision + 1
+                    }),
+            ],
+        ));
+
+        if operation == "migration" {
+            let connection = connection(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+            let installed: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_label_release')",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(installed);
+            assert_eq!(
+                Reader::open(&path)
+                    .unwrap()
+                    .unwrap()
+                    .tracks(directory.path(), 0, 3, "")
+                    .unwrap()
+                    .ids,
+                [0, 1, 2]
+            );
+            let mut header = super::super::super::catalog_header(&catalog);
+            header.set("format_version", (store::FORMAT_VERSION + 1).into());
+            connection
+                .execute(
+                    "UPDATE catalog_header SET payload=?",
+                    [header.to_string_compact()],
+                )
+                .unwrap();
+            connection
+                .execute_batch("DROP INDEX browse_label_key;")
+                .unwrap();
+            drop(connection);
+            let future = std::fs::read(&path).unwrap();
+            assert!(matches!(prepare(&path), Err(StoreError::Version { .. })));
+            assert_eq!(std::fs::read(&path).unwrap(), future);
+            std::fs::write(&path, b"unreadable SQLite catalogue").unwrap();
+            assert!(prepare(&path).is_err());
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                b"unreadable SQLite catalogue"
+            );
+            assert_eq!(
+                std::fs::read(&conclusions_path).unwrap(),
+                conclusions_before
+            );
+        }
+    }
+    assert!(
+        results
+            .iter()
+            .all(|(_, checks)| checks.iter().all(|check| *check)),
+        "{results:?}"
+    );
+}
+
+#[test]
 fn m2_sqlite_audit_name_ties_keep_catalogue_order_in_both_directions() {
     use crate::{model, store, store_lock::test_support::Directory};
 

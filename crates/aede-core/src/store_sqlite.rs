@@ -100,27 +100,45 @@ pub(super) fn save(
     catalog: Option<&Catalog>,
     replace: bool,
 ) -> Result<(), StoreError> {
-    let previous = if replace { previous_revision(path)? } else { 0 };
+    let previous = if replace {
+        previous_revision(path, false)?
+    } else {
+        0
+    };
     publish(path, catalog, replace, previous)
 }
 
-fn previous_revision(path: &Path) -> Result<i64, StoreError> {
-    if exists(path)? {
-        read_connection(path)?
-            .query_row(
-                "SELECT coalesce(max(revision),0) FROM catalog_header",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(StoreError::from)
-    } else {
-        Ok(0)
+fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreError> {
+    let read = || {
+        if exists(path)? {
+            read_connection(path)?
+                .query_row(
+                    "SELECT coalesce(max(revision),0) FROM catalog_header",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        } else {
+            Ok(0)
+        }
+    };
+    match read() {
+        Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, _)))
+            if code.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =>
+        {
+            // Recover against the retained main before replacing it. An old
+            // journal must never be replayed over a newly published catalogue.
+            drop(connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?);
+            read()
+        }
+        Err(_) if allow_unreadable => Ok(0),
+        result => result,
     }
 }
 
 /// A confirmed backup replacement may repair a catalogue whose revision is unreadable.
 pub(super) fn restore(path: &Path, catalog: &Catalog) -> Result<(), StoreError> {
-    let previous = previous_revision(path).unwrap_or(0);
+    let previous = previous_revision(path, true)?;
     publish(path, Some(catalog), true, previous)
 }
 
