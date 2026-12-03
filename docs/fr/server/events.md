@@ -41,6 +41,8 @@ Les codes d’échec incluent `scan_failed`, `store_error`, `catalog_unavailable
 
 ## Reconnexion et limites
 
+Les deux URL d’ouverture n’acceptent aucun paramètre. Après authentification, une query non vide est refusée par `400 invalid_query` avant de réserver une connexion de notifications ou de passer en WebSocket ; un prétendu filtre ou paramètre de reprise n’est jamais ignoré silencieusement.
+
 Les notifications ne sont pas garanties, sans rejeu ni certitude de recevoir chaque changement intermédiaire. Après déconnexion, reconnectez-vous avec un délai croissant en cas d’échecs répétés. Une nouvelle connexion donne un état actuel du catalogue, pas l’historique des tâches. Interrogez une tâche HTTP connue et authentifiée pour retrouver état/résultat. Perdre la connexion n’annule pas le travail.
 
 Les deux flux partagent une limite de 64 connexions ; au-delà, l’ouverture produit `503 connection_limit`. Trames/messages entrants : 1 Kio maximum. Un texte ou binaire applicatif ferme la connexion : aucun flux n’accepte de commandes. Ping/pong/close standards restent acceptés. Un envoi qui ne finit pas en cinq secondes ferme le client. Fermez les connexions inutiles. Les échecs de négociation peuvent ne pas suivre l’enveloppe JSON ; un HEAD ordinaire ne remplace pas l’ouverture WebSocket.

@@ -41,6 +41,8 @@ Failure codes include `scan_failed`, `store_error`, `catalog_unavailable`, `comm
 
 ## Reconnect and limits
 
+Both upgrade URLs accept no query parameters. After authentication, a nonempty query is refused with `400 invalid_query` before reserving a notification slot or upgrading the connection; an apparent replay/filter parameter is never silently ignored.
+
 Notifications are best effort, have no replay and do not guarantee every intermediate change. When disconnected, reconnect with a delay that grows after repeated failures. A new connection gives a current catalog snapshot, not prior task history. Poll a known authenticated HTTP job to recover its state/result. Do not assume that losing a socket cancelled work.
 
 Both streams share a maximum of 64 connections; excess handshakes return `503 connection_limit`. Incoming frames/messages are limited to 1 KiB. Application text/binary messages close the connection: neither stream accepts commands. Standard ping/pong/close remain supported. A send unable to finish within five seconds closes that client. Close unused connections. Upgrade failures are transport errors and may not use the JSON error envelope; ordinary HEAD is not a substitute for a WebSocket handshake.

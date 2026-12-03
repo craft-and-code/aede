@@ -7,6 +7,80 @@ use crate::test_support::{
 use std::io::{Read, Write};
 
 #[test]
+fn m2_strict_audit_notification_queries_are_refused_before_upgrade() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        {
+            let _lock = StoreLock::acquire(&fixture.0.data_dir).unwrap();
+            store::sqlite::migrate(&fixture.0.data_dir).unwrap();
+        }
+        let path = store::catalog_path(&fixture.0.data_dir);
+        let reader = store::sqlite::browse::Reader::open(&path)
+            .unwrap()
+            .unwrap();
+        let scanned_at = reader.scanned_at;
+        drop(reader);
+        *fixture.0.sqlite_scan.write().await = Some(scanned_at);
+        *fixture.0.catalog.write().await = None;
+        *fixture.0.loaded_stamp.write().await = runtime::storage_stamp(&path);
+        let bytes = std::fs::read(&path).unwrap();
+        let slots = fixture.0.websocket_slots.clone();
+        let available = slots.available_permits();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let handshake = |path: &str, bearer: Option<&str>| {
+            let authorization = bearer
+                .map(|token| format!("Authorization: Bearer {token}\r\n"))
+                .unwrap_or_default();
+            crate::test_support::response_headers(
+                address,
+                &format!(
+                    "GET {path} HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{authorization}\r\n"
+                ),
+            )
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap()
+        };
+        for route in ["/api/v1/events", "/api/v1/activity"] {
+            assert_eq!(handshake(&format!("{route}?after=123"), None), 401);
+            let mut socket = websocket_with_headers(
+                address,
+                route,
+                &format!("Authorization: Bearer {token}\r\n"),
+            );
+            let snapshot = websocket_event(&mut socket);
+            assert_eq!(snapshot["type"], "snapshot");
+            assert_eq!(snapshot["scanned_at"], scanned_at);
+        }
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while slots.available_permits() != available {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let mut statuses = Vec::new();
+        for route in ["/api/v1/events", "/api/v1/activity"] {
+            for query in ["after=123", "after=123&after=456"] {
+                let path = format!("{route}?{query}");
+                statuses.push((path.clone(), handshake(&path, Some(&token))));
+            }
+        }
+        server.abort();
+        assert!(
+            statuses.iter().all(|(_, status)| *status == 400),
+            "notification handshakes must refuse unsupported selectors: {statuses:?}"
+        );
+        assert_eq!(slots.available_permits(), available);
+        assert!(fixture.0.catalog.read().await.is_none());
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    });
+}
+
+#[test]
 fn m2_runtime_audit_notification_snapshots_keep_the_cold_sqlite_publication_date() {
     test_runtime().block_on(async {
         for storage in ["json", "absent", "sqlite"] {

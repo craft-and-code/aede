@@ -10,6 +10,8 @@ Browser origin validation, connection/body/frame/time limits, TLS handshake slot
 
 Server shutdown is terminal state retained by a Tokio watch channel, not a transient notification. Existing and late subscribers observe the same stopped state, including when authentication or policy preparation finishes after shutdown and only then constructs a media worker or upgrades a socket. Consuming or cancelling a wait cannot clear that state. Restart creates a fresh server state; blocking filesystem work still retains its existing admission and cleanup limits.
 
+Notification upgrades refuse nonempty query parameters before slot reservation or upgrade, retaining authentication and the ordinary no-query snapshot. Unsupported replay/filter selectors are explicit `400 invalid_query` errors.
+
 Notification upgrades retain shutdown from handshake admission. Waiting for the initial catalogue snapshot remains cancellable by shutdown and peer disconnection, handles control/forbidden frames and periodically rechecks the captured login; publication rechecks that login after the catalogue wait. A disconnected peer releases its notification slot without waiting for a catalogue writer. The initial snapshot has the same revocation boundary as subsequent events.
 
 Initial snapshots and the catalogue date attached to scan/fetch completion use retained publication metadata when the SQLite graph is still cold. They do not materialize the graph merely to recover its scan date, and reconnecting retains the same known publication date.

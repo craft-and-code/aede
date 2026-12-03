@@ -45,7 +45,9 @@ pub(super) async fn events(
     State(state): State<ApiState>,
     principal: Option<axum::Extension<auth::Principal>>,
     admin: Option<axum::Extension<auth::AdministrativeAccess>>,
+    request: Request,
 ) -> Result<Response, ApiError> {
+    personal::no_query(&request)?;
     upgrade_notifications(
         ws,
         state,
@@ -62,7 +64,9 @@ pub(super) async fn activity(
     State(state): State<ApiState>,
     principal: Option<axum::Extension<auth::Principal>>,
     admin: Option<axum::Extension<auth::AdministrativeAccess>>,
+    request: Request,
 ) -> Result<Response, ApiError> {
+    personal::no_query(&request)?;
     upgrade_notifications(
         ws,
         state,
