@@ -709,13 +709,34 @@ fn encoded_ids(ids: &[u32]) -> String {
     output
 }
 
+#[cfg(test)]
 pub(super) async fn run(
     protocol: DeviceProtocol,
     description_url: &str,
     tracks: &[DeviceTrack],
     urls: &[String],
     replace: bool,
+    shutdown: watch::Receiver<bool>,
+) -> Result<(), String> {
+    run_observed(
+        protocol,
+        description_url,
+        tracks,
+        urls,
+        replace,
+        shutdown,
+        None,
+    )
+    .await
+}
+pub(super) async fn run_observed(
+    protocol: DeviceProtocol,
+    description_url: &str,
+    tracks: &[DeviceTrack],
+    urls: &[String],
+    replace: bool,
     mut shutdown: watch::Receiver<bool>,
+    telemetry: Option<std::sync::Arc<crate::NetworkTelemetry>>,
 ) -> Result<(), String> {
     if tracks.is_empty() || tracks.len() > 64 || tracks.len() != urls.len() {
         return Err("device playback needs one to 64 tracks and matching media URLs".into());
@@ -748,10 +769,26 @@ pub(super) async fn run(
         let playback = async {
             match protocol {
                 DeviceProtocol::Upnp => {
-                    upnp_play(&device, service, tracks, urls, &controlled).await
+                    upnp_play(
+                        &device,
+                        service,
+                        tracks,
+                        urls,
+                        &controlled,
+                        telemetry.as_deref(),
+                    )
+                    .await
                 }
                 DeviceProtocol::Openhome => {
-                    openhome_play(service, tracks, urls, replace, &controlled).await
+                    openhome_play(
+                        service,
+                        tracks,
+                        urls,
+                        replace,
+                        &controlled,
+                        telemetry.as_deref(),
+                    )
+                    .await
                 }
                 DeviceProtocol::Slimproto | DeviceProtocol::Googlecast => {
                     Err("invalid device protocol".into())
@@ -765,6 +802,9 @@ pub(super) async fn run(
             result = &mut playback => (result, false),
         }
     };
+    if let Some(t) = &telemetry {
+        t.clear();
+    }
     if result.is_err() || was_cancelled {
         let error = result
             .as_ref()
@@ -807,6 +847,7 @@ async fn upnp_play(
     tracks: &[DeviceTrack],
     urls: &[String],
     controlled: &AtomicBool,
+    telemetry: Option<&crate::NetworkTelemetry>,
 ) -> Result<(), String> {
     let manager = device
         .services
@@ -831,7 +872,10 @@ async fn upnp_play(
         return Err("renderer is active; stop it before casting".into());
     }
     controlled.store(true, Ordering::Relaxed);
-    for ((track, url), mime) in tracks.iter().zip(urls).zip(mimes) {
+    for (index, ((track, url), mime)) in tracks.iter().zip(urls).zip(mimes).enumerate() {
+        if let Some(t) = telemetry {
+            t.clear();
+        }
         let metadata = metadata(track, url, mime)?;
         soap(
             service,
@@ -873,6 +917,16 @@ async fn upnp_play(
                 }
                 _ => return Err("unsupported renderer transport state".into()),
             }
+            if let Some(t) = telemetry {
+                t.confirm(
+                    index,
+                    match info.value("CurrentTransportState")? {
+                        "PLAYING" if actual == url => "playing",
+                        "PAUSED_PLAYBACK" if actual == url => "paused",
+                        _ => "pending",
+                    },
+                );
+            }
             if !playing && Instant::now() >= start_deadline {
                 return Err("renderer did not enter PLAYING within 30 seconds".into());
             }
@@ -888,6 +942,7 @@ async fn openhome_play(
     urls: &[String],
     replace: bool,
     controlled: &AtomicBool,
+    telemetry: Option<&crate::NetworkTelemetry>,
 ) -> Result<(), String> {
     let formats = soap(service, "ProtocolInfo", &[]).await?;
     let info = formats.value("Value")?;
@@ -1004,6 +1059,20 @@ async fn openhome_play(
                 return Err("OpenHome renderer did not confirm playback before stopping".into());
             }
             _ => return Err("invalid OpenHome transport state".into()),
+        }
+        if let Some(t) = telemetry {
+            if let Some(index) = ids.iter().position(|id| *id == current_id) {
+                t.confirm(
+                    index,
+                    match state.value("Value")? {
+                        "Playing" => "playing",
+                        "Paused" => "paused",
+                        _ => "pending",
+                    },
+                );
+            } else {
+                t.clear();
+            }
         }
         if !playing && Instant::now() >= start_deadline {
             return Err("OpenHome renderer did not enter Playing within 30 seconds".into());

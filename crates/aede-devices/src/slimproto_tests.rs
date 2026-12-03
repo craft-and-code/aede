@@ -677,6 +677,7 @@ fn all_admitted_slimproto_queue_lengths_complete_causal_five_message_progress() 
                 None,
                 &mut signal,
                 Limits::default(),
+                None,
             )
             .await;
             assert!(
@@ -746,6 +747,7 @@ fn slimproto_floods_without_completed_output_still_hit_a_control_packet_bound() 
                     None,
                     &mut signal,
                     Limits::default(),
+                    None,
                 ),
             )
             .await;

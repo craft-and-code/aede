@@ -425,3 +425,134 @@ fn network_wav_includes_the_shared_convolution_tail_without_resetting_the_filter
     assert_eq!(sample(2048, 0), 0.0625);
     assert_eq!(sample(2048, 1), -0.03125);
 }
+
+#[test]
+fn network_observation_records_executed_format_and_gain_not_requested_defaults() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/format-parity/pcm32.wav");
+    let mut profile = PlaybackProfile::neutral();
+    profile.preamp = -6.;
+    let output = render(
+        &path,
+        &expected(&path),
+        profile,
+        MAX_RENDITION_BYTES,
+        || Ok(()),
+    )
+    .unwrap();
+    let observed = &output.observation;
+    assert_eq!(observed["scope"], "prepared_pcm");
+    assert_eq!(observed["precision"], 64);
+    assert_eq!(observed["input"]["rate"], 48_000);
+    assert_eq!(observed["output"]["rate"], output.sample_rate);
+    assert_eq!(observed["output"]["channels"], 6);
+    assert_eq!(observed["output"]["mask"], 0x3f);
+    assert_eq!(observed["output"]["bits"], 32);
+    assert_eq!(observed["effects"], serde_json::json!(["gain"]));
+    assert_eq!(observed["renderedFrames"], output.frames);
+    assert_eq!(observed["diagnostics"]["sample_rate"], output.sample_rate);
+    assert_eq!(observed["consumedFrames"], serde_json::Value::Null);
+    assert!(!observed.to_string().contains("pcm32.wav"));
+}
+
+#[test]
+fn network_dsd_pcm_retains_decoded_words_without_reporting_one_bit_pcm() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures");
+    for name in ["tone.dsf", "dst/surround6-64.dff"] {
+        let path = root.join(name);
+        let original = std::fs::read(&path).unwrap();
+        let output = render(
+            &path,
+            &expected(&path),
+            PlaybackProfile::neutral(),
+            MAX_RENDITION_BYTES,
+            || Ok(()),
+        )
+        .unwrap();
+        assert!(
+            output.floating_point,
+            "derived DSD PCM was narrowed: {name}"
+        );
+        assert_eq!(output.bit_depth, 64);
+        assert_eq!(output.observation["input"]["bits"], serde_json::Value::Null);
+        assert_eq!(output.observation["source"]["codec"], "dsd");
+        assert_eq!(output.observation["source"]["bits"], 1);
+        let mut source = FileDecoder::open(&path).unwrap();
+        let mut decoded = FileDecoder::open(output.path()).unwrap();
+        assert_eq!(decoded.sample_rate(), source.sample_rate());
+        assert_eq!(
+            decoded.channel_layout(),
+            if source.channels() == 1 {
+                ChannelLayout::STEREO
+            } else {
+                source.channel_layout()
+            }
+        );
+        assert_eq!(output.observation["output"]["bits"], 53);
+        loop {
+            let mut input = vec![0.; 4096 * usize::from(source.channels())];
+            let mut rendered = vec![0.; 4096 * usize::from(decoded.channels())];
+            let frames = source.read_frames(&mut input).unwrap();
+            if frames == 0 {
+                assert_eq!(decoded.read_frames(&mut rendered).unwrap(), 0);
+                break;
+            }
+            rendered.truncate(frames * usize::from(decoded.channels()));
+            let mut received = 0;
+            while received < frames {
+                let offset = received * usize::from(decoded.channels());
+                let count = decoded.read_frames(&mut rendered[offset..]).unwrap();
+                assert!(count > 0);
+                received += count;
+            }
+            let samples = frames * usize::from(source.channels());
+            let wanted = if source.channels() == 1 {
+                input[..samples]
+                    .iter()
+                    .flat_map(|v| [*v, *v])
+                    .collect::<Vec<_>>()
+            } else {
+                input[..samples].to_vec()
+            };
+            assert_eq!(wanted, rendered, "{name}");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+}
+
+#[test]
+fn empty_network_source_cannot_establish_a_prepared_dsp_stream() {
+    let source = fixtures::wav(48000, 16, 1, 3, &[]);
+    for limited in [false, true] {
+        let mut profile = PlaybackProfile::neutral();
+        if limited {
+            profile.effects.ceiling_db = Some(-1.);
+        }
+        let result = render(
+            source.path(),
+            &expected(source.path()),
+            profile,
+            MAX_RENDITION_BYTES,
+            || Ok(()),
+        );
+        assert!(
+            result.is_err(),
+            "a header-only WAV was admitted as rendered audio"
+        );
+    }
+    let silent = fixtures::wav(48000, 16, 1, 3, &[0; 4]);
+    let rendered = render(
+        silent.path(),
+        &expected(silent.path()),
+        PlaybackProfile::neutral(),
+        MAX_RENDITION_BYTES,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(
+        rendered.frames, 1,
+        "actual silent programme must remain valid"
+    );
+    assert_eq!(rendered.sample_rate, 48000);
+    assert_eq!(rendered.channels, 2);
+}

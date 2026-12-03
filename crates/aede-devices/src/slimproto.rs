@@ -52,15 +52,16 @@ struct SessionOptions {
 /// Runs one finite original-file queue for the explicitly selected IPv4 player.
 /// Cancellation is cooperative so the player receives a bounded stop request.
 /// No listening history is inferred from these unauthenticated device reports.
-pub(super) async fn run(
+pub(super) async fn run_observed(
     listener: TcpListener,
     expected_peer: Ipv4Addr,
     tracks: &[DeviceTrack],
     urls: &[String],
     volume: Option<u8>,
     shutdown: watch::Receiver<bool>,
+    telemetry: Option<std::sync::Arc<crate::NetworkTelemetry>>,
 ) -> Result<(), String> {
-    run_with_limits(
+    run_with_limits_observed(
         listener,
         expected_peer,
         tracks,
@@ -68,19 +69,48 @@ pub(super) async fn run(
         shutdown,
         SessionOptions {
             volume,
-            limits: Limits::default(),
+            limits: Limits {
+                heartbeat: if telemetry.is_some() {
+                    Duration::from_secs(1)
+                } else {
+                    Limits::default().heartbeat
+                },
+                ..Limits::default()
+            },
         },
+        telemetry,
     )
     .await
 }
 
+#[cfg(test)]
 async fn run_with_limits(
+    listener: TcpListener,
+    expected_peer: Ipv4Addr,
+    tracks: &[DeviceTrack],
+    urls: &[String],
+    shutdown: watch::Receiver<bool>,
+    options: SessionOptions,
+) -> Result<(), String> {
+    run_with_limits_observed(
+        listener,
+        expected_peer,
+        tracks,
+        urls,
+        shutdown,
+        options,
+        None,
+    )
+    .await
+}
+async fn run_with_limits_observed(
     listener: TcpListener,
     expected_peer: Ipv4Addr,
     tracks: &[DeviceTrack],
     urls: &[String],
     mut shutdown: watch::Receiver<bool>,
     options: SessionOptions,
+    telemetry: Option<std::sync::Arc<crate::NetworkTelemetry>>,
 ) -> Result<(), String> {
     let SessionOptions { volume, limits } = options;
     if tracks.is_empty() || tracks.len() > MAX_QUEUE || tracks.len() != urls.len() {
@@ -149,8 +179,12 @@ async fn run_with_limits(
         volume,
         &mut shutdown,
         limits,
+        telemetry.as_deref(),
     )
     .await;
+    if let Some(t) = &telemetry {
+        t.clear();
+    }
     let stopped = stop(&mut writer, limits).await;
     reader_task.abort();
     // Preserve the original transport/decoder diagnosis if stopping also fails.
@@ -429,6 +463,7 @@ async fn play_queue(
     volume: Option<u8>,
     shutdown: &mut watch::Receiver<bool>,
     limits: Limits,
+    telemetry: Option<&crate::NetworkTelemetry>,
 ) -> Result<(), String> {
     if *shutdown.borrow_and_update() {
         return Ok(());
@@ -443,7 +478,7 @@ async fn play_queue(
     let mut heartbeat = interval(limits.heartbeat);
     // The first interval tick is immediate; strm s itself starts the heartbeat.
     heartbeat.tick().await;
-    for (track, request) in tracks.iter().zip(prepared) {
+    for (index, (track, request)) in tracks.iter().zip(prepared).enumerate() {
         if *shutdown.borrow_and_update() {
             return Ok(());
         }
@@ -457,6 +492,9 @@ async fn play_queue(
         // the next occurrence's control-packet budget.
         let mut burst_start = Instant::now();
         let mut burst = 0;
+        if let Some(t) = telemetry {
+            t.clear();
+        }
         send_frame(writer, b"strm", request, limits).await?;
         let mut started = false;
         let mut decoded = false;
@@ -504,6 +542,9 @@ async fn play_queue(
                         b"STMo" => return Err("SlimProto player ran out of audio while still downloading".into()),
                         b"STMp" => return Err("SlimProto device-side pause is not supported by this finite-queue profile".into()),
                         _ => {},
+                    }
+                    if started && let Some(t) = telemetry {
+                        t.confirm(index, "playing");
                     }
                 }
                 opcode if opcode == *b"DSCO" => {

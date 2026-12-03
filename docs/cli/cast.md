@@ -4,9 +4,12 @@
 aede cast /path/to/album --protocol slimproto --bind 192.168.1.10 --device 192.168.1.20 --device-volume 20
 aede cast /path/to/album --protocol upnp --bind 192.168.1.10 --device http://192.168.1.20:49152/device.xml
 aede cast /path/to/album --protocol openhome --bind 192.168.1.10 --device http://192.168.1.20:49152/device.xml
+aede cast /path/to/album --protocol googlecast --bind 192.168.1.10 --device 192.168.1.20 --device-certificate VERIFIED_RECEIVER_SHA256
 ```
 
 `--protocol`, `--bind` and `--device` are mandatory. SlimProto takes the expected player's IP; UPnP/OpenHome take its description URL, available through [`devices`](devices.md). SlimProto players must connect to Aède, normally at TCP port 3483; `--port N` changes it. `--device-volume 0..100` explicitly sets SlimProto linear digital gain; default preserves the device's gain, which can be muted on a fresh Squeezelite process. Other protocols reject these options. `--replace` authorizes replacing an existing OpenHome playlist or active Cast session; UPnP/SlimProto refuse it.
+
+Google Cast accepts an exact receiver IPv4, optionally with its control port (8009 by default), and requires `--device-certificate SHA256`. Observe the certificate through [`devices --protocol googlecast --device IP`](devices.md), independently identify the receiver on a trusted LAN, then supply its 64 hexadecimal SHA-256 digits without colons. `VERIFIED_RECEIVER_SHA256` above is a placeholder. Discovery/inspection does not establish trust; a different certificate refuses playback. This experimental profile retains receiver volume and refuses incompatible formats rather than transcoding them. See the [Cast profile and limits](../server/devices.md#google-cast).
 
 A file, folder, M3U/M3U8, collection or catalogued artist/album/track selects 1–64 ordered occurrences, including intentional duplicates. Without `--dsp-profile FILE`, original encoded files are sent directly: no DSP, WAV preparation, rate conversion or word reduction. `--original` makes that choice explicit and cannot be combined with a DSP profile. Connection and receiver buffering still take time. Unsupported advertised formats are refused.
 

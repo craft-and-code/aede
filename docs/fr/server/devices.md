@@ -93,6 +93,8 @@ Le serveur média, limité au secret de session et à l'IP choisie, fournit GET/
 
 Références : [architecture Cast](https://developers.google.com/cast/docs/web_receiver), [messages média](https://developers.google.com/cast/docs/media/messages), [formats pris en charge](https://developers.google.com/cast/docs/media) et [schéma CastMessage de Chromium](https://github.com/thibauts/node-castv2/blob/master/lib/cast_channel.proto). Google Cast est une marque de Google LLC.
 
+<div id="caller-owned-live-presentations" data-legacy-anchor></div>
+
 ## Présentations en direct fournies par le client
 
 Un client natif peut utiliser `aede-devices::cast_hls_controlled` pour transmettre sa propre présentation HLS en direct, déjà encodée en H.264 et audio compatible dans des fragments MP4, au récepteur Cast dont le certificat a été reconnu. Le client est responsable du codec audio et peut fournir une piste FLAC sans perte séparée ; le récepteur doit accepter ce format sans conversion implicite. LOAD déclare les deux formats HLS `fmp4`, une durée inconnue (`-1`) et omet `currentTime` pour commencer au bord du direct. L’URL doit utiliser HTTP sur l’adresse IPv4 locale choisie, avec un port non nul et un chemin de playlist HLS ; hôtes étrangers, identifiants intégrés, paramètres de requête et propriétaires annulés sont refusés avant connexion.
@@ -123,6 +125,8 @@ Pour un retour utile : version/commit Aède, système, modèle/firmware du lecte
 
 Commencer avec un FLAC stéréo ordinaire, puis un album, un M3U avec entrée répétée, MP3 et WAV entier pris en charge. Essayer une déconnexion pendant le transfert et une file modifiée sur l’appareil. Décrire le passage entre pistes sans parler de gapless mesuré en l’absence d’une capture appropriée. Utiliser un fichier synthétique ou non privé pour une reproduction. Conserver le premier problème observé plutôt que changer plusieurs réglages à la fois.
 
+<div id="phémios-upnp-api-profile" data-legacy-anchor></div>
+
 ## Profil API UPnP de Phémios
 
 La capacité `network_audio_upnp` donne accès à un premier contrôle UPnP fini, réservé aux sessions nominatives administrateur, y compris l’administrateur du moteur local. Les anciens jetons administratifs, les utilisateurs et les auditeurs sont refusés. Ce profil ne fournit pas AirPlay.
@@ -136,6 +140,8 @@ Toutes les routes de contrôle réseau revérifient la session administrateur ap
 
 La révocation, la fermeture du serveur et la perte du bail demandent l’annulation. Un appareil muet peut conserver des données déjà reçues ; Stop reste soumis à confirmation et aucun transfert ne crée un événement d’écoute. Le registre persistant, les contrôles complets et la validation sur matériel réel restent distincts de ce premier profil. Voir le [contrat détaillé](../../server/devices.md#phémios-upnp-api-profile).
 
+<div id="shared-graphical-network-player-selector" data-legacy-anchor></div>
+
 ## Sélecteur commun de lecteurs réseau
 
 La capacité additive `network_audio_profiles` étend les mêmes routes administrateur à OpenHome, Cast et SlimProto. `{bind}` conserve le comportement UPnP ; `{bind,all:true}` recherche aussi OpenHome et Cast et fournit un champ `protocol` par appareil. La lecture accepte `protocol`, `replace` (faux par défaut) et `certificate_sha256` (Cast uniquement). Les limites de 64 pistes, les contrôles de fichiers, le propriétaire exact et le bail restent communs.
@@ -144,10 +150,22 @@ La capacité additive `network_audio_profiles` étend les mêmes routes administ
 
 Phémios présente un sélecteur réseau unique, dans l’ordre OpenHome, Cast, SlimProto, UPnP. Les moteurs existants transmettent directement les originaux ; les commandes locales ne deviennent pas des commandes distantes de volume, DSP ou recherche dans le morceau. La validation sur appareil réel reste nécessaire. Voir le [contrat détaillé](../../server/devices.md#shared-graphical-network-player-selector).
 
+<div id="shared-network-dsp-rendering" data-legacy-anchor></div>
+
 ## DSP réseau partagé
 
 Phémios propose Original et DSP 64 bits. Sans DSP sélectionne initialement Original, sans demande de profil ni préparation WAV. Le DSP local activé sélectionne initialement le rendu du profil ; le choix réseau explicite peut remplacer cette sélection sans changer le mode local. En mode DSP, Aède prépare des WAV privés à partir du profil capturé au démarrage ; les fichiers d’origine ne sont pas modifiés. La fréquence source est conservée sauf conversion explicitement demandée par le profil. Les filtres source, le mapping stéréo, le gain, l’EQ, la convolution et la protection restent dans la session partagée. Les positions multicanales connues sont conservées dans un en-tête WAVEFORMATEXTENSIBLE, jusqu’à huit canaux ; le mono conventionnel reprend la duplication stéréo existante. Chromecast refuse les rendus multicanaux incompatibles plutôt que de les rabattre implicitement. Les positions inconnues sont refusées. La normalisation utilise les métadonnées ReplayGain/R128 disponibles, sans inventer de mesure.
 
 La route `POST /api/admin/v1/network-audio/play` annonce `network_audio_dsp_f64_v1`. `processing:"original"` est la valeur par défaut sans profil. `processing:"dsp"` ou un document portable `dsp` sélectionne explicitement le rendu ; `processing:"original"` transmet l’original et refuse un profil simultané. Phémios transmet son profil actif, y compris ses ressources de filtres, à un serveur compatible. Les changements de DSP nécessitent une nouvelle diffusion ; ce ne sont pas des commandes DSP temps réel du récepteur.
 
-La préparation ajoute un délai initial et conserve au maximum 1 Gio par WAV, 4 Gio pour la sélection, avec une mémoire bornée. Les fichiers privés sont retirés à la fin normale, à l’annulation ou à l’échec. Les Range HTTP portent sur les WAV terminés, avec leur vraie taille et leur fin de convolution. Les formats incompatibles sont refusés. Le bit-perfect strict, le DoP et HQPlayer restent distincts ; les sources entières 32 bits restent en PCM32, les sources PCM flottantes restent en float64 et les sources entières de profondeur inférieure utilisent PCM24. Chromecast refuse les précisions incompatibles plutôt que de les réduire. Les positions LFE/arrière non prises en charge ne sont jamais renommées frontales. Le format réseau ne certifie pas le comportement du DAC. La compatibilité matérielle reste à valider sur les récepteurs concernés.
+La préparation ajoute un délai initial et conserve au maximum 1 Gio par WAV, 4 Gio pour la sélection, avec une mémoire bornée. Les fichiers privés sont retirés à la fin normale, à l’annulation ou à l’échec. Les Range HTTP portent sur les WAV terminés, avec leur vraie taille et leur fin de convolution. Les formats incompatibles sont refusés. Le bit-perfect strict, le DoP et HQPlayer restent distincts ; les sources entières 32 bits restent en PCM32, les sources PCM flottantes restent en float64 et les sources entières de profondeur inférieure utilisent PCM24. Le PCM issu du DSD conserve aussi ses mots float64 ; la profondeur du DSD original reste une provenance distincte. Un fichier sans trames audio décodées est refusé ; de vraies trames silencieuses restent valides. Chromecast refuse les précisions incompatibles plutôt que de les réduire. Les positions LFE/arrière non prises en charge ne sont jamais renommées frontales. Le format réseau ne certifie pas le comportement du DAC. La compatibilité matérielle reste à valider sur les récepteurs concernés.
+
+<div id="observed-network-dsp-telemetry" data-legacy-anchor></div>
+
+## Télémétrie DSP réseau observée
+
+La capacité additive `network_audio_telemetry_v1` fournit un `audio_chain` facultatif dans l’état d’une diffusion appartenant à la session exacte. Les formats source/sortie, fréquence, précision utile, largeur de stockage, canaux/masque, effets appliqués et diagnostics proviennent du rendu terminé de `PlaybackSession`. `scope: prepared_pcm` décrit les mesures cumulées de préparation, y compris les fins de filtres ; ce n’est pas un indicateur temps réel du récepteur. Float64 conserve 53 bits utiles dans 64 bits de stockage. Une précision source inconnue reste inconnue.
+
+L’observation active exige à la fois un bloc HTTP média écrit avec succès et une confirmation récente du protocole pour l’occurrence possédée : session média Cast, TrackURI UPnP, identifiant de playlist OpenHome ou état de flux SlimProto. Le préchargement HTTP ne choisit pas la piste en lecture. `bytesSent` compte les blocs de corps écrits, y compris les plages répétées, sans les en-têtes, HEAD, OPTIONS ou plages refusées ; ce n’est ni un compteur de trames consommées ni une preuve de sortie acoustique. Le format réel du DAC, les conversions internes, les xruns, les tampons et la latence acoustique restent inconnus.
+
+Les originaux annoncent `scope: original_file`, `policy: original`, sans précision DSP ni diagnostic de traitement. La confirmation protocolaire expire après trois secondes ; SlimProto interroge son état chaque seconde. Arrêt, annulation, perte de propriété ou retrait de la diffusion suppriment l’observation. L’authentification et le bail de propriétaire de cinq secondes restent requis. La télémétrie ne modifie ni l’historique ni les contrats CLI des originaux, du PCM exact ou du DoP.

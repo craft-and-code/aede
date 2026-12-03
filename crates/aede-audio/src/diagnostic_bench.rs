@@ -26,17 +26,58 @@ pub struct Settings {
     pub maximum_frames: u64,
 }
 trait Sink {
-    fn push(&mut self, pcm: &[f64]) -> Result<(), String>;
+    /// Return time spent on the checksum, excluded from processing timings.
+    fn push(&mut self, pcm: &[f64]) -> Result<f64, String>;
+    fn fingerprint(&self) -> u64;
+    fn words(&self) -> u64;
 }
+// Preserve every final word bit, including float mantissas and wide integer low bits.
+trait Word: DeviceSample {
+    fn bits(self) -> u64;
+}
+macro_rules! integer_words {
+    ($($ty:ty),+) => { $(impl Word for $ty { fn bits(self) -> u64 { self as u64 } })+ };
+}
+integer_words!(i8, i16, i32, i64, u8, u16, u32, u64);
+impl Word for f32 {
+    fn bits(self) -> u64 {
+        u64::from(self.to_bits())
+    }
+}
+impl Word for f64 {
+    fn bits(self) -> u64 {
+        self.to_bits()
+    }
+}
+impl Word for cpal::I24 {
+    fn bits(self) -> u64 {
+        self.inner() as u64
+    }
+}
+impl Word for cpal::U24 {
+    fn bits(self) -> u64 {
+        self.inner() as u64
+    }
+}
+const FINGERPRINT_SEED: u64 = 0xcbf29ce484222325;
 struct Output<T> {
     producer: PcmProducer,
     consumer: PcmConsumer,
     buffer: Vec<T>,
     quantizer: OutputQuantizer,
     mono: bool,
+    fingerprint: u64,
+    words: u64,
 }
-impl<T: DeviceSample> Sink for Output<T> {
-    fn push(&mut self, pcm: &[f64]) -> Result<(), String> {
+impl<T: Word> Sink for Output<T> {
+    fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+    fn words(&self) -> u64 {
+        self.words
+    }
+    fn push(&mut self, pcm: &[f64]) -> Result<f64, String> {
+        let mut checksum_ms = 0.;
         for block in pcm.chunks(self.buffer.len()) {
             if self
                 .producer
@@ -65,9 +106,21 @@ impl<T: DeviceSample> Sink for Output<T> {
                     |sample| T::from_pcm(sample, &mut self.quantizer),
                 );
             }
-            std::hint::black_box(&self.buffer[..block.len()]);
+            let count = if self.mono {
+                block.len() / 2
+            } else {
+                block.len()
+            };
+            let before = Instant::now();
+            // Repeatability check only, not a cryptographic integrity assertion.
+            for word in &self.buffer[..count] {
+                self.fingerprint = (self.fingerprint ^ word.bits()).wrapping_mul(0x100000001b3);
+            }
+            self.words += count as u64;
+            checksum_ms += before.elapsed().as_secs_f64() * 1000.;
+            std::hint::black_box(&self.buffer[..count]);
         }
-        Ok(())
+        Ok(checksum_ms)
     }
 }
 fn sink(
@@ -76,7 +129,7 @@ fn sink(
     mode: QuantizationMode,
     mono: bool,
 ) -> Result<Box<dyn Sink>, String> {
-    fn make<T: DeviceSample + 'static>(
+    fn make<T: Word + 'static>(
         channels: usize,
         mode: QuantizationMode,
         mono: bool,
@@ -88,6 +141,8 @@ fn sink(
             buffer: vec![T::EQUILIBRIUM; 256 * channels],
             quantizer: OutputQuantizer::new(mode),
             mono,
+            fingerprint: FINGERPRINT_SEED,
+            words: 0,
         }))
     }
     match format {
@@ -175,21 +230,30 @@ pub fn run(
             dsp_ms += before.elapsed().as_secs_f64() * 1000.;
             produced += (pcm.samples.len() / processed_channels) as u64;
             let at = Instant::now();
-            sink.push(pcm.samples)?;
-            sink_ms += at.elapsed().as_secs_f64() * 1000.;
-            times.push(before.elapsed().as_secs_f64() * 1000.);
+            let checksum_ms = sink.push(pcm.samples)?;
+            sink_ms += (at.elapsed().as_secs_f64() * 1000. - checksum_ms).max(0.);
+            times.push((before.elapsed().as_secs_f64() * 1000. - checksum_ms).max(0.));
         }
         decoded += frames as u64;
     }
     let before = Instant::now();
-    for pcm in [
+    let tails = [
         session.end_track(settings.volume)?.samples.to_vec(),
         session.finish(settings.volume)?.samples.to_vec(),
-    ] {
+    ];
+    let mut checksum_ms = 0.;
+    for pcm in &tails {
         produced += (pcm.len() / processed_channels) as u64;
-        sink.push(&pcm)?;
+        checksum_ms += sink.push(pcm)?;
     }
-    let finish_ms = before.elapsed().as_secs_f64() * 1000.;
+    let finish_ms = (before.elapsed().as_secs_f64() * 1000. - checksum_ms).max(0.);
+    let written = sink.words();
+    if !written.is_multiple_of(u64::from(output.channels()))
+        || written / u64::from(output.channels()) != produced
+    {
+        return Err("benchmark sink lost or duplicated output frames".into());
+    }
+    let fingerprint = sink.fingerprint();
     current()?;
     if decoded == 0 {
         return Err("benchmark source has no PCM frames".into());
@@ -197,7 +261,7 @@ pub fn run(
     times.sort_by(f64::total_cmp);
     let quantile = |percent: usize| times[(times.len() * percent).div_ceil(100).saturating_sub(1)];
     Ok(
-        json!({"version":1,"scope":"decode_dsp_queue_conversion","input":{"rate":input.sample_rate(),"channels":input.channels(),"mask":input.layout().mask()},"output":{"rate":output.sample_rate(),"channels":output.channels(),"mask":output.layout().mask(),"sampleFormat":settings.sample_format.to_string()},"inputFrames":decoded,"outputFrames":produced,"complete":complete,"setupMs":setup_ms,"decodeMs":decode_ms,"dspMs":dsp_ms,"queueConversionMs":sink_ms,"finishMs":finish_ms,"wallMs":begin.elapsed().as_secs_f64()*1000.,"audioMs":decoded as f64*1000./f64::from(input.sample_rate()),"blocks":times.len(),"medianBlockMs":quantile(50),"p95BlockMs":quantile(95),"p99BlockMs":quantile(99),"maximumBlockMs":times.last(),"timingScope":"block_times_exclude_packet_decode","outputBufferBytes":256*processed_channels*settings.sample_format.sample_size()}),
+        json!({"version":1,"scope":"decode_dsp_queue_conversion","pcmFingerprint":format!("{fingerprint:016x}"),"fingerprintScope":"final_device_words","diagnostics":crate::playback::diagnostics_json(&session.diagnostics()),"input":{"rate":input.sample_rate(),"channels":input.channels(),"mask":input.layout().mask()},"output":{"rate":output.sample_rate(),"channels":output.channels(),"mask":output.layout().mask(),"sampleFormat":settings.sample_format.to_string()},"inputFrames":decoded,"outputFrames":written/u64::from(output.channels()),"complete":complete,"setupMs":setup_ms,"decodeMs":decode_ms,"dspMs":dsp_ms,"queueConversionMs":sink_ms,"finishMs":finish_ms,"wallMs":begin.elapsed().as_secs_f64()*1000.,"audioMs":decoded as f64*1000./f64::from(input.sample_rate()),"blocks":times.len(),"medianBlockMs":quantile(50),"p95BlockMs":quantile(95),"p99BlockMs":quantile(99),"maximumBlockMs":times.last(),"timingScope":"block_times_exclude_packet_decode","outputBufferBytes":256*processed_channels*settings.sample_format.sample_size()}),
     )
 }
 #[cfg(test)]

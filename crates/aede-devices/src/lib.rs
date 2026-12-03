@@ -31,10 +31,12 @@ mod media;
 /// Shared original-file MIME and HTTP byte-range policy, without API routes.
 pub mod original;
 mod slimproto;
+mod telemetry;
 mod upnp;
 
 pub use cast_report::CastLiveReport;
 pub use media::SelectedSource;
+pub use telemetry::NetworkTelemetry;
 pub use upnp::DeviceDescription;
 
 /// The device's control language, independent of the audio file format.
@@ -288,11 +290,54 @@ pub fn cast_dsp(
     result
 }
 
+/// Account-owned casting with actual rendition, HTTP delivery and owned protocol evidence.
+/// A missing profile keeps the original-file route and never asserts receiver bit-perfectness.
+pub fn cast_selected_observed(
+    options: CastOptions,
+    sources: Vec<SelectedSource>,
+    profile: Option<aede_core::playback::network::PlaybackProfile>,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    telemetry: std::sync::Arc<NetworkTelemetry>,
+) -> Result<(), String> {
+    if let Some(profile) = &profile {
+        profile.validate()?;
+    }
+    let flag = cancelled.clone();
+    cast_observed(
+        options,
+        || match profile {
+            Some(profile) => {
+                media::render_sources(media::prepare_selected_dsp(sources)?, profile, Some(&flag))
+            }
+            None => media::prepare_selected(sources),
+        },
+        Some(cancelled),
+        Some(telemetry),
+    )
+}
+
 fn cast_inner(
     options: CastOptions,
     prepare: impl FnOnce() -> Result<Vec<media::Source>, String>,
     cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<(), String> {
+    cast_observed(options, prepare, cancelled, None)
+}
+fn cast_observed(
+    options: CastOptions,
+    prepare: impl FnOnce() -> Result<Vec<media::Source>, String>,
+    cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    telemetry: Option<std::sync::Arc<NetworkTelemetry>>,
+) -> Result<(), String> {
+    struct Retire(Option<std::sync::Arc<NetworkTelemetry>>);
+    impl Drop for Retire {
+        fn drop(&mut self) {
+            if let Some(t) = &self.0 {
+                t.clear();
+            }
+        }
+    }
+    let _retire = Retire(telemetry.clone());
     let peer = options.validate()?;
     if cancelled
         .as_ref()
@@ -316,7 +361,9 @@ fn cast_inner(
     }
     let runtime = runtime()?;
     let result = runtime.block_on(async move {
-        let media = media::MediaServer::start(options.bind, peer, sources).await?;
+        let media =
+            media::MediaServer::start_observed(options.bind, peer, sources, telemetry.clone())
+                .await?;
         let (shutdown, signal) = watch::channel(false);
         let signal_task = tokio::spawn(async move {
             let result = if let Some(cancelled) = cancelled {
@@ -349,13 +396,14 @@ fn cast_inner(
                             "SlimProto: {} — connect the selected player to this address",
                             listener.local_addr().map_err(|error| error.to_string())?
                         );
-                        slimproto::run(
+                        slimproto::run_observed(
                             listener,
                             peer,
                             &tracks,
                             media.urls(),
                             options.volume,
                             signal,
+                            telemetry.clone(),
                         )
                         .await
                     }
@@ -363,7 +411,7 @@ fn cast_inner(
                 }
             }
             DeviceProtocol::Googlecast => {
-                googlecast::run(
+                googlecast::run_observed(
                     options.bind,
                     &options.device,
                     options
@@ -374,17 +422,19 @@ fn cast_inner(
                     media.urls(),
                     options.replace,
                     signal,
+                    telemetry.clone(),
                 )
                 .await
             }
             protocol => {
-                upnp::run(
+                upnp::run_observed(
                     protocol,
                     &options.device,
                     &tracks,
                     media.urls(),
                     options.replace,
                     signal,
+                    telemetry.clone(),
                 )
                 .await
             }

@@ -393,11 +393,31 @@ pub(super) struct MediaServer {
 }
 
 impl MediaServer {
+    #[cfg(test)]
     pub async fn start(
         bind: Ipv4Addr,
         peer: Ipv4Addr,
         sources: Vec<Source>,
     ) -> Result<Self, String> {
+        Self::start_observed(bind, peer, sources, None).await
+    }
+    pub async fn start_observed(
+        bind: Ipv4Addr,
+        peer: Ipv4Addr,
+        sources: Vec<Source>,
+        telemetry: Option<Arc<crate::NetworkTelemetry>>,
+    ) -> Result<Self, String> {
+        if let Some(t) = &telemetry {
+            t.prepare(sources.iter().map(|s| {
+                s._rendition.as_ref().map(|r| r.observation.clone()).unwrap_or_else(|| {
+                    let p = &s.track.properties;
+                    serde_json::json!({"version":1,"route":"network","destination":"network",
+                        "scope":"original_file","policy":"original","precision":null,"effects":[],
+                        "input":null,"output":{"rate":p.sample_rate,"channels":p.channels,"bits":null},
+                        "health":null,"consumedFrames":null,"diagnostics":null})
+                })
+            }).collect());
+        }
         let listener = TcpListener::bind((bind, 0))
             .await
             .map_err(|error| error.to_string())?;
@@ -407,7 +427,14 @@ impl MediaServer {
             .map(|index| format!("http://{address}/{token}/{index}"))
             .collect();
         let (shutdown, signal) = watch::channel(false);
-        let task = tokio::spawn(run(listener, peer, Arc::new(sources), token, signal));
+        let task = tokio::spawn(run(
+            listener,
+            peer,
+            Arc::new(sources),
+            token,
+            signal,
+            telemetry,
+        ));
         Ok(Self {
             address,
             urls,
@@ -435,6 +462,7 @@ async fn run(
     sources: Arc<Vec<Source>>,
     token: String,
     mut shutdown: watch::Receiver<bool>,
+    telemetry: Option<Arc<crate::NetworkTelemetry>>,
 ) {
     let slots = Arc::new(Semaphore::new(4));
     let mut tasks = JoinSet::new();
@@ -448,7 +476,8 @@ async fn run(
                 let Ok(permit) = slots.clone().try_acquire_owned() else { continue };
                 let sources = sources.clone();
                 let token = token.clone();
-                tasks.spawn(async move { let _ = response(stream, sources, &token, permit).await; });
+                let telemetry = telemetry.clone();
+                tasks.spawn(async move { let _ = response_observed(stream, sources, &token, permit, telemetry).await; });
             }
         }
     }
@@ -581,11 +610,21 @@ impl Drop for Cancelled {
     }
 }
 
+#[cfg(test)]
 async fn response(
+    stream: TcpStream,
+    sources: Arc<Vec<Source>>,
+    token: &str,
+    permit: OwnedSemaphorePermit,
+) -> Result<(), String> {
+    response_observed(stream, sources, token, permit, None).await
+}
+async fn response_observed(
     mut stream: TcpStream,
     sources: Arc<Vec<Source>>,
     token: &str,
     permit: OwnedSemaphorePermit,
+    telemetry: Option<Arc<crate::NetworkTelemetry>>,
 ) -> Result<(), String> {
     let raw = match tokio::time::timeout(PROGRESS_TIMEOUT, read_request(&mut stream)).await {
         Ok(Ok(raw)) => raw,
@@ -684,7 +723,11 @@ async fn response(
         .await
         .map_err(|_| "device media read stopped making progress")?
     {
-        write(&mut stream, &chunk?).await?;
+        let chunk = chunk?;
+        write(&mut stream, &chunk).await?;
+        if let Some(t) = &telemetry {
+            t.sent(request.index, chunk.len());
+        }
     }
     Ok(())
 }

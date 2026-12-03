@@ -103,6 +103,8 @@ aede play collection:Journey --shuffle smart --seed 42
 aede play "Kind of Blue" --lyrics
 ```
 
+<div id="terminal-controls" data-legacy-anchor></div>
+
 ## Commandes du Terminal
 
 Garder le terminal actif ; ces touches commandent directement Aède, sans Entrée. Windows Terminal et la console classique utilisent les événements clavier natifs ; PowerShell ISE et les autres hôtes sans entrée console ne fournissent pas ces commandes. Les lettres sont reconnues en minuscules et majuscules. Les relâchements de touche et les événements souris/fenêtre sans rapport ne déclenchent aucune action de lecture.

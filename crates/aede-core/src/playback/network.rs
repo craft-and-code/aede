@@ -44,6 +44,8 @@ pub struct Rendition {
     pub bit_depth: u16,
     /// Whether the WAV carries IEEE float64 instead of signed integer PCM.
     pub floating_point: bool,
+    /// Producer measurements of this completed rendition, not receiver/DAC measurements.
+    pub observation: serde_json::Value,
 }
 impl Rendition {
     /// Path of the private derived WAV, valid only while this owner lives.
@@ -86,10 +88,14 @@ pub fn render(
     let tags = crate::tags::read(path).map_err(|e| e.to_string())?;
     // Compressed float APE/WavPack deliberately have no integer precision in
     // shared tags. Keep their decoded words wide instead of guessing PCM24.
-    let encoding = if matches!(
-        tags.properties.codec.as_str(),
-        "pcm_float" | "fl32" | "fl64"
-    ) || (tags.properties.lossless && tags.properties.bit_depth.is_none())
+    // DSD bit depth belongs to its one-bit carrier, not to the decoded PCM words.
+    let decoded_dsd = tags.properties.codec == "dsd";
+    let encoding = if decoded_dsd
+        || matches!(
+            tags.properties.codec.as_str(),
+            "pcm_float" | "fl32" | "fl64"
+        )
+        || (tags.properties.lossless && tags.properties.bit_depth.is_none())
     {
         Encoding::Float64
     } else if tags.properties.bit_depth.is_some_and(|bits| bits > 32) {
@@ -168,6 +174,7 @@ pub fn render(
     };
     let mut samples = vec![0.; 4096 * usize::from(input.channels())];
     let mut path_checked = std::time::Instant::now();
+    let mut decoded_audio = false;
     loop {
         current()?;
         if path_checked.elapsed() >= std::time::Duration::from_secs(1) {
@@ -178,8 +185,12 @@ pub fn render(
             .read_frames(&mut samples)
             .map_err(|e| e.to_string())?;
         if count == 0 {
+            if !decoded_audio {
+                return Err("network DSP source contains no audio frames".into());
+            }
             break;
         }
+        decoded_audio = true;
         write(
             session
                 .push_source(&samples[..count * usize::from(input.channels())], 1.)?
@@ -234,6 +245,60 @@ pub fn render(
     header.extend_from_slice(&size.to_le_bytes());
     file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     file.write_all(&header).map_err(|e| e.to_string())?;
+    let diagnostics = session.diagnostics();
+    let profile = session.active_profile();
+    let mut effects = Vec::new();
+    for (enabled, name) in [
+        (profile.bass != 0. || profile.treble != 0., "tone"),
+        (
+            profile.preamp != 0. || diagnostics.source_gain_db.is_some_and(|db| db != 0.),
+            "gain",
+        ),
+        (profile.effects.equalizer.active(), "equalizer"),
+        (profile.effects.impulse.is_some(), "convolution"),
+        (profile.effects.crossfeed != 0., "crossfeed"),
+        (profile.effects.ceiling_db.is_some(), "limiter"),
+        (
+            profile.pre_downmix.as_ref().is_some_and(|p| p.enabled),
+            "source_channels",
+        ),
+        (input.sample_rate() != rate, "resampling"),
+        (input.layout() != layout, "channel_mapping"),
+    ] {
+        if enabled {
+            effects.push(name);
+        }
+    }
+    let source_float = matches!(
+        tags.properties.codec.as_str(),
+        "pcm_float" | "fl32" | "fl64"
+    );
+    let source_bits = tags
+        .properties
+        .bit_depth
+        .filter(|_| !decoded_dsd)
+        .map(|bits| {
+            if source_float {
+                match bits {
+                    32 => 24,
+                    64 => 53,
+                    _ => bits,
+                }
+            } else {
+                bits
+            }
+        });
+    let mut observation = serde_json::json!({
+        "version":1,"route":"network","destination":"network",
+        "scope":"prepared_pcm","policy":"dsp","precision":64,"effects":effects,
+        "input":{"rate":input.sample_rate(),"channels":input.channels(),"mask":input.layout().mask(),"bits":source_bits},
+        "output":{"rate":rate,"channels":channels,"mask":layout.mask(),"bits":if floating_point {53} else {bits},"storageBits":bits},
+        "renderedFrames":frames,"health":null,"consumedFrames":null,
+        "diagnostics":aede_audio::playback::diagnostics_json(&diagnostics)
+    });
+    if decoded_dsd {
+        observation["source"] = serde_json::json!({"codec":"dsd","rate":tags.properties.sample_rate,"bits":1,"channels":tags.properties.channels});
+    }
     Ok(Rendition {
         output,
         header_bytes,
@@ -242,6 +307,7 @@ pub fn render(
         channels,
         bit_depth: bits,
         floating_point,
+        observation,
     })
 }
 

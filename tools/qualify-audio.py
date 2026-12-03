@@ -53,7 +53,7 @@ def observe(pids, seconds):
             'cpuMs':cpu*1000,'cpuPercentOfOneCore':cpu/elapsed*100,'peakSampledRssBytes':peak,
             'samples':samples,'processCount':len(pids),'sampleIntervalMs':250,'acousticLatencyMs':None}
 
-def run(binary, arguments, timeout=90):
+def run(binary, arguments, timeout=90, progress=None):
     begin = time.monotonic()
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
         process = subprocess.Popen([str(binary), *arguments], stdout=output, stderr=errors)
@@ -67,6 +67,8 @@ def run(binary, arguments, timeout=90):
                         break
                     if time.monotonic() - begin > timeout:
                         raise subprocess.TimeoutExpired(arguments, timeout)
+                    if progress is not None:
+                        progress(process.pid)
                     time.sleep(0.02)
             else:
                 process.wait(timeout=timeout)
@@ -87,6 +89,73 @@ def run(binary, arguments, timeout=90):
     rss = usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024) if usage else None
     return {'experiment': report, 'process': {'wallMs': wall, 'cpuMs': cpu, 'peakRssBytes': rss,
             'scope': 'exact_benchmark_child_including_fixture_and_report', 'acousticLatencyMs': None}}
+
+def endurance(binary, seconds, checkpoint=None, maximum_rss_growth=64*1024*1024):
+    if not 1 <= seconds <= 86400 or maximum_rss_growth < 0:
+        raise ValueError('endurance requires 1–86400 seconds and a nonnegative RSS growth budget')
+    if sys.platform not in ('darwin', 'linux'):
+        raise ValueError('endurance resource sampling currently supports macOS/Linux')
+    begin = time.monotonic()
+    sampled_at = -1.
+    identity = None
+    resources = {'samples':0, 'peakSampledRssBytes':0, 'firstRssBytes':None, 'lastRssBytes':None,
+                 'warmupSeconds':30, 'warmSamples':0, 'warmBaselineRssBytes':None, 'warmPeakRssBytes':None,
+                 'maximumRssGrowthBytes':maximum_rss_growth, 'rssGrowthBudgetPassed':None}
+    state = {'version':1, 'state':'running', 'scope':'one_silent_software_child',
+             'requestedSeconds':seconds, 'resources':resources, 'acousticLatencyMs':None}
+    def save():
+        if checkpoint is None: return
+        # Replace only the explicitly reserved checkpoint, never truncate a reader's current report.
+        with tempfile.NamedTemporaryFile(mode='w', dir=checkpoint.parent, prefix='.audio-endurance-', delete=False) as target:
+            path = pathlib.Path(target.name)
+            try:
+                json.dump(state, target, allow_nan=False, indent=2)
+                target.write('\n')
+                target.flush()
+                os.fsync(target.fileno())
+                os.replace(path, checkpoint)
+            finally:
+                path.unlink(missing_ok=True)
+    if checkpoint is not None:
+        with checkpoint.open('x') as reserved:
+            reserved.write(json.dumps(state, allow_nan=False)+'\n')
+    def sample(pid):
+        nonlocal sampled_at, identity
+        elapsed = time.monotonic()-begin
+        if sampled_at >= 0 and elapsed-sampled_at < 1: return
+        value = subprocess.run(['ps','-p',str(pid),'-o','rss=','-o','lstart='], capture_output=True, text=True, timeout=3, check=True).stdout.split()
+        if len(value) < 2: raise ValueError('endurance process disappeared')
+        stamp = ' '.join(value[1:])
+        if identity is not None and stamp != identity: raise ValueError('endurance process was replaced')
+        identity = stamp
+        rss = int(value[0])*1024
+        resources['samples'] += 1
+        resources['peakSampledRssBytes'] = max(resources['peakSampledRssBytes'],rss)
+        if resources['firstRssBytes'] is None: resources['firstRssBytes'] = rss
+        resources['lastRssBytes'] = rss
+        if elapsed >= resources['warmupSeconds']:
+            if resources['warmBaselineRssBytes'] is None: resources['warmBaselineRssBytes'] = rss
+            resources['warmPeakRssBytes'] = max(resources['warmPeakRssBytes'] or 0,rss)
+            resources['warmSamples'] += 1
+            if resources['warmSamples'] >= 2:
+                resources['rssGrowthBudgetPassed'] = resources['warmPeakRssBytes']-resources['warmBaselineRssBytes'] <= maximum_rss_growth
+        state['elapsedMs'] = elapsed*1000
+        sampled_at = elapsed
+        save()
+    try:
+        result = run(binary,['--endurance',str(seconds)],timeout=seconds+90,progress=sample)
+        if result['experiment'].get('fingerprintScope') != 'final_device_words':
+            raise ValueError('endurance binary does not verify final device words; rebuild qualify_chain')
+        state.update(result)
+        state['elapsedMs'] = result.get('process',{}).get('wallMs',state.get('elapsedMs',0))
+        state['state'] = 'completed'
+        save()
+        return state
+    except BaseException:
+        state['state'] = 'interrupted_or_failed'
+        state['elapsedMs'] = (time.monotonic()-begin)*1000
+        save()
+        raise
 
 def digest(path):
     value = hashlib.sha256()
@@ -135,6 +204,9 @@ def evaluate(cases, binary, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary',type=pathlib.Path)
+    parser.add_argument('--endurance-seconds',type=int)
+    parser.add_argument('--checkpoint',type=pathlib.Path)
+    parser.add_argument('--max-rss-growth-mib',type=int,default=64)
     parser.add_argument('--observe-pid',type=int,action='append')
     parser.add_argument('--seconds',type=int,default=30)
     parser.add_argument('--max-realtime-ratio',type=float)
@@ -145,6 +217,12 @@ def main():
     args = parser.parse_args()
     if args.max_realtime_ratio is not None and (not math.isfinite(args.max_realtime_ratio) or args.max_realtime_ratio <= 0):
         parser.error('the processing/audio budget must be positive and finite')
+    if args.endurance_seconds is not None and (args.observe_pid or args.input or args.ebu_manifest):
+        parser.error('endurance uses the synthetic matrix, separately from file/reference/process observation')
+    if args.checkpoint and args.endurance_seconds is None:
+        parser.error('--checkpoint requires --endurance-seconds')
+    if args.checkpoint and args.output and args.checkpoint.resolve() == args.output.resolve():
+        parser.error('checkpoint and final output require distinct paths')
     if args.observe_pid:
         if args.binary or args.input or args.stress or args.ebu_manifest or args.max_realtime_ratio is not None:
             parser.error('process observation is separate from the synthetic experiment')
@@ -163,9 +241,17 @@ def main():
                 code = 'import hashlib,pathlib,sys\np=pathlib.Path(sys.argv[1]); data=bytes(range(256))*32768\nwhile True:\n p.write_bytes(data); hashlib.sha256(p.read_bytes()).digest()'
                 for n in range(2):
                     workers.append(subprocess.Popen([sys.executable,'-c',code,str(pathlib.Path(temporary)/str(n))],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL))
-            report = run(args.binary.resolve(), ['--input',str(args.input.resolve())] if args.input else ['--matrix'])
+            if args.endurance_seconds is not None:
+                report = endurance(args.binary.resolve(),args.endurance_seconds,args.checkpoint,args.max_rss_growth_mib*1024*1024)
+                ratio = report['experiment']['maximumProcessingAudioRatio']
+                report['throughput'] = {'maximumProcessingAudioRatio':ratio,
+                    'configuredMaximumRatio':args.max_realtime_ratio,
+                    'configuredBudgetPassed':ratio<=args.max_realtime_ratio if args.max_realtime_ratio is not None else None,
+                    'hardwareDeadlineQualified':False}
+            else:
+                report = run(args.binary.resolve(), ['--input',str(args.input.resolve())] if args.input else ['--matrix'])
+                report['throughput'] = throughput(report['experiment'],args.max_realtime_ratio)
             report['load'] = 'two_synthetic_cpu_memory_file_workers' if args.stress else 'none'
-            report['throughput'] = throughput(report['experiment'],args.max_realtime_ratio)
             if args.ebu_manifest:
                 document = json.loads(args.ebu_manifest.read_text())
                 if document.get('version') != 1 or set(document) != {'version','cases'}:
@@ -182,7 +268,7 @@ def main():
         with args.output.open('x') as output: output.write(text)
     else:
         print(text,end='')
-    return int(any(not item['passed'] for item in report.get('ebuReferences',[])) or report['throughput']['configuredBudgetPassed'] is False)
+    return int(any(not item['passed'] for item in report.get('ebuReferences',[])) or report['throughput']['configuredBudgetPassed'] is False or report.get('resources',{}).get('rssGrowthBudgetPassed') is False)
 
 if __name__ == '__main__':
     raise SystemExit(main())

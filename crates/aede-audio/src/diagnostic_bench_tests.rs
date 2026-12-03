@@ -40,6 +40,8 @@ fn final_software_sink_retains_pcm32_low_bits_and_float64_words_without_channel_
         buffer: vec![0; 1536],
         quantizer: OutputQuantizer::new(QuantizationMode::PreserveExact),
         mono: false,
+        fingerprint: FINGERPRINT_SEED,
+        words: 0,
     };
     let words = [i32::MIN, 1, -1, 0x1234567, 0, i32::MAX];
     let pcm: Vec<_> = words.iter().map(|n| f64::from(*n) / 2147483648.).collect();
@@ -52,6 +54,8 @@ fn final_software_sink_retains_pcm32_low_bits_and_float64_words_without_channel_
         buffer: vec![0.; 512],
         quantizer: OutputQuantizer::default(),
         mono: false,
+        fingerprint: FINGERPRINT_SEED,
+        words: 0,
     };
     let samples = [0.125 + 2f64.powi(-50), -0.5 + 2f64.powi(-52)];
     output.push(&samples).unwrap();
@@ -61,5 +65,38 @@ fn final_software_sink_retains_pcm32_low_bits_and_float64_words_without_channel_
             .map(|n| n.to_bits())
             .collect::<Vec<_>>(),
         samples.map(f64::to_bits)
+    );
+}
+
+#[test]
+fn endurance_fingerprint_is_repeatable_and_sensitive_to_executed_gain() {
+    let format = PcmFormat::new(8000, 2).unwrap();
+    let first = run_synthetic(format, &settings(), || Ok(())).unwrap();
+    let repeated = run_synthetic(format, &settings(), || Ok(())).unwrap();
+    assert_eq!(first["pcmFingerprint"], repeated["pcmFingerprint"]);
+    let mut changed = settings();
+    changed.profile.preamp = -6.;
+    let changed = run_synthetic(format, &changed, || Ok(())).unwrap();
+    assert_ne!(first["pcmFingerprint"], changed["pcmFingerprint"]);
+    assert_eq!(changed["diagnostics"]["guarded_samples"], 0);
+}
+
+#[test]
+fn endurance_fingerprint_covers_final_word_precision_and_mono_output() {
+    let format = PcmFormat::new(8000, 2).unwrap();
+    let stereo = run_synthetic(format, &settings(), || Ok(())).unwrap();
+    let mut narrowed = settings();
+    narrowed.sample_format = SampleFormat::F32;
+    let narrow = run_synthetic(format, &narrowed, || Ok(())).unwrap();
+    assert_ne!(
+        stereo["pcmFingerprint"], narrow["pcmFingerprint"],
+        "final word conversion was not fingerprinted"
+    );
+    let mut mono = settings();
+    mono.layout = Some(ChannelLayout::MONO);
+    let mono = run_synthetic(format, &mono, || Ok(())).unwrap();
+    assert_ne!(
+        stereo["pcmFingerprint"], mono["pcmFingerprint"],
+        "final mono mapping was not fingerprinted"
     );
 }

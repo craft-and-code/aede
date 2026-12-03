@@ -84,6 +84,7 @@ impl LoadProgress {
 }
 
 struct Controller {
+    telemetry: Option<std::sync::Arc<crate::NetworkTelemetry>>,
     writer: mpsc::Sender<(Message, oneshot::Sender<Result<(), String>>)>,
     messages: mpsc::Receiver<Result<Message, String>>,
     sender: String,
@@ -149,6 +150,7 @@ impl Controller {
             }
         });
         Self {
+            telemetry: None,
             writer: outgoing,
             messages,
             sender,
@@ -368,7 +370,10 @@ impl Controller {
         // Only polls allocate IDs between LOADs, so one range per occurrence
         // retains correlation without growing with playback duration.
         let mut retired_polls: Vec<(u32, u32)> = Vec::new();
-        for (track, url) in tracks.iter().zip(urls) {
+        for (index, (track, url)) in tracks.iter().zip(urls).enumerate() {
+            if let Some(t) = &self.telemetry {
+                t.clear();
+            }
             self.session = None;
             self.owns_application = true;
             let mut load = json!({
@@ -420,6 +425,9 @@ impl Controller {
                 started.store(true, std::sync::atomic::Ordering::Release);
             }
             let mut finished = playback_state(first, &mut self.rejection)?;
+            if let Some(t) = &self.telemetry {
+                t.confirm(index, observed_state(first));
+            }
             let mut next_poll = Instant::now() + Duration::from_secs(2);
             let mut last_status = Instant::now();
             let mut polls = None;
@@ -494,6 +502,9 @@ impl Controller {
                     }
                 }
                 finished = playback_state(status, &mut self.rejection)?;
+                if let Some(t) = &self.telemetry {
+                    t.confirm(index, observed_state(status));
+                }
             }
             if let Some(polls) = polls {
                 retired_polls.push(polls);
@@ -641,7 +652,8 @@ async fn cancelled(signal: &mut watch::Receiver<bool>) {
     }
 }
 
-pub(super) async fn run(
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_observed(
     bind: Ipv4Addr,
     target: &str,
     pin: &str,
@@ -649,6 +661,7 @@ pub(super) async fn run(
     urls: &[String],
     replace: bool,
     mut shutdown: watch::Receiver<bool>,
+    telemetry: Option<std::sync::Arc<crate::NetworkTelemetry>>,
 ) -> Result<(), String> {
     preflight(tracks)?;
     let peer = endpoint(target)?;
@@ -657,26 +670,41 @@ pub(super) async fn run(
         _ = cancelled(&mut shutdown) => return Ok(()),
         result = cast_tls::connect(bind, *peer.ip(), peer.port(), cast_tls::parse_pin(pin)?) => result?,
     };
-    run_stream(stream, tracks, urls, replace, shutdown).await
+    run_stream_observed(stream, tracks, urls, replace, shutdown, telemetry).await
 }
 
+#[cfg(test)]
 async fn run_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     stream: S,
     tracks: &[DeviceTrack],
     urls: &[String],
     replace: bool,
+    shutdown: watch::Receiver<bool>,
+) -> Result<(), String> {
+    run_stream_observed(stream, tracks, urls, replace, shutdown, None).await
+}
+async fn run_stream_observed<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    stream: S,
+    tracks: &[DeviceTrack],
+    urls: &[String],
+    replace: bool,
     mut shutdown: watch::Receiver<bool>,
+    telemetry: Option<std::sync::Arc<crate::NetworkTelemetry>>,
 ) -> Result<(), String> {
     if tracks.is_empty() || tracks.len() > 64 || tracks.len() != urls.len() {
         return Err("Cast playback needs one to 64 tracks and matching media URLs".into());
     }
     let sender = format!("sender-{}", aede_core::accounts::random_token()?);
     let mut controller = Controller::new(stream, sender);
+    controller.telemetry = telemetry;
     let result = tokio::select! {
         biased;
         _ = cancelled(&mut shutdown) => Ok(()),
         result = controller.play(tracks, urls, replace, false, None) => result,
     };
+    if let Some(t) = &controller.telemetry {
+        t.clear();
+    }
     match timeout(Duration::from_secs(3), controller.stop()).await {
         Ok(Ok(())) => result,
         stop => {
@@ -763,5 +791,13 @@ pub(super) async fn live(
                 Err(playback) => Err(format!("{playback}; {stop}")),
             }
         }
+    }
+}
+
+fn observed_state(status: &Value) -> &'static str {
+    match status["playerState"].as_str() {
+        Some("PLAYING") => "playing",
+        Some("PAUSED") => "paused",
+        _ => "pending",
     }
 }

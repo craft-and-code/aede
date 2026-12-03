@@ -10,13 +10,16 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+#[path = "qualify_chain/endurance.rs"]
+mod endurance;
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
 fn settings(profile: PlaybackProfile) -> Settings {
+    let rate = profile.render.output_rate;
     Settings {
         profile,
         volume: 1.,
-        rate: None,
+        rate,
         layout: None,
         sample_format: cpal::SampleFormat::F64,
         quantization: QuantizationMode::PreserveExact,
@@ -55,6 +58,11 @@ fn execute() -> Result<Value, String> {
         && mode == "--meter"
     {
         return meter(Path::new(file));
+    }
+    if let [mode, seconds] = args.as_slice()
+        && mode == "--endurance"
+    {
+        return endurance::run(seconds.parse().map_err(|_| "invalid endurance duration")?);
     }
     let begin = Instant::now();
     let valid = || {
@@ -103,7 +111,7 @@ fn execute() -> Result<Value, String> {
         }
         _ => {
             return Err(
-                "usage: qualify_chain --matrix | --input FILE [--profile JSON] | --meter FILE"
+                "usage: qualify_chain --matrix | --input FILE [--profile JSON] | --meter FILE | --endurance SECONDS"
                     .into(),
             );
         }

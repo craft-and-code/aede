@@ -53,5 +53,41 @@ class QualificationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qualify.evaluate([{'file':'../outside.wav','integratedLufs':-23}],pathlib.Path('unused'),root)
 
+class EnduranceTests(unittest.TestCase):
+    def test_endurance_observes_one_child_and_bounds_warm_rss_without_retaining_samples(self):
+        from types import SimpleNamespace
+        def child(_binary, arguments, timeout, progress):
+            self.assertEqual(arguments,['--endurance','32'])
+            for _ in range(3): progress(1234)
+            return {'experiment':{'stableFormatsFramesAndPcm':True,'fingerprintScope':'final_device_words'}}
+        readings = [SimpleNamespace(stdout=f'{rss} Mon Nov 30 12:00:00 2026') for rss in [1000,2000,3100]]
+        with patch.object(qualify,'run',side_effect=child), patch.object(qualify.time,'monotonic',side_effect=[0,0,31,32]), patch.object(qualify.subprocess,'run',side_effect=readings):
+            result = qualify.endurance(pathlib.Path('unused'),32,maximum_rss_growth=1024*1000)
+        self.assertEqual(result['state'],'completed')
+        self.assertEqual(result['resources']['samples'],3)
+        self.assertEqual(result['resources']['warmBaselineRssBytes'],2000*1024)
+        self.assertFalse(result['resources']['rssGrowthBudgetPassed'])
+        self.assertNotIn('pid',result)
+        self.assertIsNone(result['acousticLatencyMs'])
+
+    def test_interrupted_endurance_preserves_a_checkpoint_and_never_overwrites_an_existing_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            checkpoint = pathlib.Path(temporary)/'progress.json'
+            with patch.object(qualify,'run',side_effect=RuntimeError('test interruption')):
+                with self.assertRaises(RuntimeError): qualify.endurance(pathlib.Path('unused'),1,checkpoint)
+            self.assertEqual(json.loads(checkpoint.read_text())['state'],'interrupted_or_failed')
+            previous = checkpoint.read_bytes()
+            with self.assertRaises(FileExistsError): qualify.endurance(pathlib.Path('unused'),1,checkpoint)
+            self.assertEqual(checkpoint.read_bytes(),previous)
+
+    def test_endurance_refuses_old_binaries_that_do_not_fingerprint_final_words(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            checkpoint = pathlib.Path(temporary)/'progress.json'
+            old = {'experiment':{'stableFormatsFramesAndPcm':True}}
+            with patch.object(qualify,'run',return_value=old):
+                with self.assertRaisesRegex(ValueError,'final device words'):
+                    qualify.endurance(pathlib.Path('unused'),1,checkpoint)
+            self.assertEqual(json.loads(checkpoint.read_text())['state'],'interrupted_or_failed')
+
 if __name__ == '__main__':
     unittest.main()

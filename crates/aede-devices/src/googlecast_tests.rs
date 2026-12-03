@@ -33,9 +33,15 @@ async fn a_pinned_tls_receiver_fetches_exact_original_bytes_without_touching_the
         .iter()
         .map(|source| source.track.clone())
         .collect::<Vec<_>>();
-    let media = crate::media::MediaServer::start(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, sources)
-        .await
-        .unwrap();
+    let telemetry = Arc::new(crate::NetworkTelemetry::default());
+    let media = crate::media::MediaServer::start_observed(
+        Ipv4Addr::LOCALHOST,
+        Ipv4Addr::LOCALHOST,
+        sources,
+        Some(telemetry.clone()),
+    )
+    .await
+    .unwrap();
     let (cert, key) = crate::test_support::tls_material();
     let hash = rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256
         .tls13()
@@ -63,10 +69,24 @@ async fn a_pinned_tls_receiver_fetches_exact_original_bytes_without_touching_the
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let tls = acceptor.accept(stream).await.unwrap();
-        fixtures::receiver_with_original(tls, Scenario::Finish, None, Some(expected)).await
+        fixtures::receiver_with_original(tls, Scenario::Wait, None, Some(expected)).await
     });
-    let (_stop, signal) = watch::channel(false);
-    run(
+    let (stop, signal) = watch::channel(false);
+    let watching = telemetry.clone();
+    let observer = tokio::spawn(async move {
+        timeout(Duration::from_secs(3), async move {
+            loop {
+                if let Some(value) = watching.snapshot() {
+                    stop.send(true).unwrap();
+                    break value;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap()
+    });
+    run_observed(
         Ipv4Addr::LOCALHOST,
         &endpoint,
         &pin,
@@ -74,9 +94,18 @@ async fn a_pinned_tls_receiver_fetches_exact_original_bytes_without_touching_the
         media.urls(),
         false,
         signal,
+        Some(telemetry.clone()),
     )
     .await
     .unwrap();
+    let observed = observer.await.unwrap();
+    assert_eq!(observed["scope"], "original_file");
+    assert_eq!(observed["precision"], Value::Null);
+    assert_eq!(observed["bytesSent"], original.len());
+    assert!(
+        telemetry.snapshot().is_none(),
+        "completed playback cannot retain a live observation"
+    );
     assert!(
         server
             .await

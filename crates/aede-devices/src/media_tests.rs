@@ -576,3 +576,39 @@ fn temporary_media_refuses_a_different_device_peer() {
         media.stop().await;
     });
 }
+
+#[test]
+fn delivery_telemetry_excludes_head_options_refused_ranges_and_headers() {
+    let fixture = Fixture::new();
+    let sources = fixture.sources();
+    let size = fs::metadata(&fixture.path).unwrap().len();
+    let telemetry = Arc::new(crate::NetworkTelemetry::default());
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let server = MediaServer::start_observed(
+                Ipv4Addr::LOCALHOST,
+                Ipv4Addr::LOCALHOST,
+                sources,
+                Some(telemetry.clone()),
+            )
+            .await
+            .unwrap();
+            telemetry.confirm(0, "playing");
+            for (method, headers) in [
+                ("HEAD", ""),
+                ("OPTIONS", ""),
+                ("GET", "Range: bytes=999999999-\r\n"),
+            ] {
+                get(&server.urls()[0], method, headers).await;
+                assert!(telemetry.snapshot().is_none());
+            }
+            get(&server.urls()[0], "GET", "").await;
+            assert_eq!(telemetry.snapshot().unwrap()["bytesSent"], size);
+            get(&server.urls()[0], "GET", "Range: bytes=1-9\r\n").await;
+            assert_eq!(telemetry.snapshot().unwrap()["bytesSent"], size + 9);
+            server.stop().await;
+        });
+}
