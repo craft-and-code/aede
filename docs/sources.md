@@ -26,7 +26,7 @@ Date is the most common case. Your `DATE` tag says 1997 because that is the year
 
 **One request per album, regardless of your tags**. If they contain the MusicBrainz album ID, the response arrives with certainty and brings the label in the same request. If they only contain the release group ID (release-group), the response remains certain, but without the label — a release group doesn't have one, and completing it with the label of the first matching pressing would attribute an edition's label to the album itself. If they contain neither, the album title and artist are searched, evaluated, and rejected below 70% instead of being guessed.
 
-MusicBrainz allows **one request per second**; scanning a large library therefore takes time. The program displays the estimated duration before starting and asks for confirmation above 20 artists. It saves after each response, so an interrupted run loses nothing and a second run only costs the remaining requests.
+MusicBrainz allows **one request per second**; scanning a large library therefore takes time. Redirects, including merged identifiers, count as additional requests and retain that delay. Requests carrying provider credentials do not follow redirects. The program displays the estimated duration before starting and asks for confirmation above 20 artists. It saves after each response, so an interrupted run loses nothing and a second run only costs the remaining requests.
 
 Its search server sometimes returns a temporary `503` code, even when respecting the rate limit. The program waits — three attempts, with increasing delays — and stops only if the rejections persist.
 
@@ -42,7 +42,7 @@ Some artists return with no data stored, which confirms the system is working pr
 
 ## Prose Language
 
-Wikipedia enrichment retains the introductory REST summary, not every article section. A short biography therefore need not indicate a failed request. Its source URL, language and licence remain attached; Phémios can explicitly follow that exact title into its longer article reader. The text-extract API used there still omits some tables, references and media.
+Wikipedia enrichment retains the introductory REST summary, not every article section. A short biography therefore need not indicate a failed request. Its source URL, language and licence remain attached; an absent or blank canonical URL uses the address of the exact article requested. Phémios can explicitly follow that exact title into its longer article reader. The text-extract API used there still omits some tables, references and media.
 
 
 The summary is fetched in a **single** language and kept as such; the choice belongs to `fetch` and not to the subsequent display:
@@ -69,7 +69,7 @@ An artist without a French article gets the English version, and the credit belo
 
 This last line makes it possible to differentiate between an ignored preference, a non-existent article in your language, or data retrieved before setting a preference.
 
-`--full` is necessary to replace text that is already stored.
+Stored biographies are reused while their linked identity and recorded language preferences cover the current request. A newly requested language or a changed Wikidata identity can reopen retrieval without `--full`. Use `--full` to force a fresh lookup for the same identity and preferences.
 
 ## Identified or Matched
 
@@ -145,6 +145,10 @@ Import it:
 aede sources --import=fix.json
 ```
 
+Imports validate completed biography language preferences against their attributed text. A non-null summary with missing/blank attribution or a language outside its recorded preferences is refused before replacing any retained source or review. A completed answer without a summary remains a valid absence; legacy biographies without language-completion context remain readable.
+
+Relationship-completion markers must be booleans. Completed recording/release imports also require readable nested credits, works, parent works and attributes, so an invalid document cannot silently discard relationship evidence or alter existing stores. Empty completed answers and legacy incomplete snapshots retain their compatibility rules; see the [source format](design/attribution.md).
+
 `--source=manual` protects this entry. Any name works (`manual`, yours, `discogs`…), the key being to avoid `musicbrainz`, as a source only replaces what **it** previously stated.
 
 When the correction and the review decisions must be repeated on another Aède
@@ -219,7 +223,7 @@ Running `aede fetch` alone queries MusicBrainz for your artists and albums. Opti
 ```sh
 aede fetch --summaries      # the Wikipedia article behind each wikidata link
 aede fetch --discography    # everything MusicBrainz credits to each artist
-aede fetch --lyrics         # missing words from LRCLIB, as .lrc sidecars
+aede fetch --lyrics         # LRCLIB, then the Better Lyrics cache; .lrc sidecars
 aede fetch --covers         # the front image of every album that has none
 aede fetch --portraits      # Wikidata first, then Fanart.tv as fallback
 aede fetch --labels         # identify record labels through MusicBrainz
@@ -346,6 +350,8 @@ aede label roadracer
 
 The Discogs profile is kept in `sources.json` with its source, page and fetch time. Opening the page checks the current profile and replaces the stored copy if available. `--offline` skips the request. When a check fails, the label page shows the stored profile with an update notice; `--offline` also shows that notice when the copy is older than five hours. Other source views and exports still hide a profile that old. Aède verifies the Discogs label ID and name and never searches Discogs by name. Discogs label references such as `[l30552]` and artist references such as `[a1258936]` are resolved to their names independently of the local catalog; presentation tags such as `[b]` are removed. An already stored profile with unresolved artist codes is reprocessed on the next successful visit. The original profile is normally English: Discogs does not supply a French version of that field, even on its French site. The display includes “Data provided by Discogs.” and the source page. [Discogs' API terms](design/discogs.md) limit how old displayed data may be, so the offline fallback has a compliance limitation when a refresh is unavailable for a long time.
 
+Resolved Discogs label/artist names are reused only while fresh for the same source ID and unchanged markup. Their original observation date stays attached until those linked records are fetched again, so a recently checked profile may retain an earlier bundle date. Expired names are resolved again even when the profile has not changed.
+
 The label page preserves Discogs line breaks and blank lines between paragraphs, and emphasizes the label-code line when terminal styling is enabled. Long lines are wrapped without merging the paragraphs. This layout also applies to already stored profiles, including offline display.
 
 Articles are searched **primarily in the system language** (`LANG` variable), then in English.
@@ -428,6 +434,8 @@ aede fetch --fanart
 | Banner          | Best-liked wide banner                                | `banner.jpg` or `banner.png` beside the artist's music, or in `assets/`                      |
 | Album cover     | Best-liked Fanart.tv album cover                      | `artwork/cover.jpg` or `artwork/cover.png` inside the album folder                           |
 | cdART           | One image per disc                                    | `artwork/media.jpg`, or numbered `media-01.jpg`, `media-02.jpg`, and so on                   |
+
+cdART filenames retain the provider's disc numbers, including gaps: images for discs 2 and 4 become `media-02` and `media-04`, even when no other disc image exists. A sole disc-one image retains the unnumbered `media` name. Numeric spellings such as `2` and `02` share one best-liked image. An unreadable supplied disc number is a failed response, not a completed absence; an omitted legacy number still means disc one.
 
 Start from everything and remove only what you do not want:
 

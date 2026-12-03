@@ -30,7 +30,7 @@ La date est le cas le plus courant. Votre tag `DATE` indique 1997, l’année de
 
 **Une requête par album, quels que soient vos tags**. S’ils contiennent l’identifiant MusicBrainz de l’album, la réponse concerne précisément cet identifiant et inclut le label dans la même requête. S’ils contiennent seulement l’identifiant du groupe de sorties (`release-group`), la réponse reste précise mais ne contient pas de label : un groupe de sorties n’en possède pas. Lui attribuer celui du premier pressage correspondant reviendrait à appliquer le label d’une édition à l’album dans son ensemble. Sans aucun de ces identifiants, le titre et l’artiste de l’album sont recherchés ; la réponse est évaluée puis refusée si son score est inférieur à 70 %, plutôt que devinée.
 
-MusicBrainz autorise **une requête par seconde**. Une grande bibliothèque prend donc du temps à parcourir. Le programme annonce la durée estimée avant de commencer et demande une confirmation au-delà de 20 artistes. Il enregistre chaque réponse : interrompre une exécution ne fait perdre aucune réponse déjà obtenue et la suivante ne demande que les informations restantes.
+MusicBrainz autorise **une requête par seconde**. Les redirections, notamment après une fusion d’identifiants, comptent comme des requêtes supplémentaires et respectent ce délai. Les demandes portant des identifiants de connexion fournisseur ne suivent pas les redirections. Une grande bibliothèque prend donc du temps à parcourir. Le programme annonce la durée estimée avant de commencer et demande une confirmation au-delà de 20 artistes. Il enregistre chaque réponse : interrompre une exécution ne fait perdre aucune réponse déjà obtenue et la suivante ne demande que les informations restantes.
 
 Le serveur de recherche peut parfois répondre avec un code temporaire `503`, même si la limite de fréquence est respectée. Le programme attend et tente à nouveau, jusqu’à trois essais avec des délais croissants. Il ne s’arrête que si les refus persistent.
 
@@ -48,7 +48,7 @@ Certains artistes ne produisent aucune donnée enregistrée : c’est un fonctio
 
 ## Langue des textes
 
-L’enrichissement Wikipédia conserve le résumé introductif REST, pas toutes les sections de l’article. Une biographie courte ne signifie donc pas nécessairement un échec. Son URL source, sa langue et sa licence restent associées ; Phémios peut suivre explicitement ce titre exact dans sa vue de lecture longue. L’API d’extraction utilisée pour cette lecture omet encore certains tableaux, références et médias.
+L’enrichissement Wikipédia conserve le résumé introductif REST, pas toutes les sections de l’article. Une biographie courte ne signifie donc pas nécessairement un échec. Son URL source, sa langue et sa licence restent associées ; une URL canonique absente ou vide utilise l’adresse de l’article exact demandé. Phémios peut suivre explicitement ce titre exact dans sa vue de lecture longue. L’API d’extraction utilisée pour cette lecture omet encore certains tableaux, références et médias.
 
 
 Le résumé est récupéré dans **une seule** langue, puis conservé dans cette langue. Le choix appartient à `fetch`, pas à l’affichage ultérieur :
@@ -75,7 +75,7 @@ Un artiste sans article français reçoit la version anglaise. L’attribution s
 
 La dernière ligne permet de distinguer une préférence ignorée, l’absence d’article dans votre langue et des données obtenues avant que vous définissiez cette préférence.
 
-`--full` est nécessaire pour remplacer un texte déjà enregistré.
+Les biographies enregistrées sont réutilisées tant que leur identité liée et les préférences de langue mémorisées couvrent la demande courante. Une nouvelle langue demandée ou une identité Wikidata modifiée peuvent relancer la récupération sans `--full`. Utiliser `--full` pour forcer une nouvelle recherche avec la même identité et les mêmes préférences.
 
 <div id="identified-or-matched" data-legacy-anchor></div>
 
@@ -145,6 +145,10 @@ Importez-le :
 aede sources --import=fix.json
 ```
 
+L’import vérifie la cohérence entre la préférence de langues d’une biographie terminée et son texte attribué. Un résumé non nul dont l’attribution est absente ou vide, ou dont la langue ne figure pas dans les préférences conservées, est refusé avant tout remplacement de source ou de décision de revue. Une réponse terminée sans résumé reste une absence valide ; les anciennes biographies sans contexte de langues restent lisibles.
+
+Les marqueurs de relations complètes doivent être des booléens. Un import d’enregistrement ou d’édition marqué complet doit aussi contenir des crédits, œuvres, œuvres parentes et attributs imbriqués lisibles : un document invalide ne peut donc pas supprimer silencieusement ces preuves ni modifier les données existantes. Les réponses complètes vides et les anciennes preuves incomplètes conservent leurs règles de compatibilité ; voir le [format des sources](../design/attribution.md).
+
 `--source=manual` protège cette entrée. Tout nom convient (`manual`, votre nom, `discogs`…), à condition d’éviter `musicbrainz` : une source ne remplace que ce qu’**elle-même** avait déclaré.
 
 Pour appliquer la correction et les décisions de validation à un autre catalogue Aède, exportez les règles plutôt que toute la couche des informations récupérées :
@@ -205,7 +209,7 @@ Exécuter `aede fetch` seul interroge MusicBrainz pour vos artistes et albums. L
 ```sh
 aede fetch --summaries      # the Wikipedia article behind each wikidata link
 aede fetch --discography    # everything MusicBrainz credits to each artist
-aede fetch --lyrics         # missing words from LRCLIB, as .lrc sidecars
+aede fetch --lyrics         # LRCLIB, puis le cache Better Lyrics ; fichiers .lrc
 aede fetch --covers         # the front image of every album that has none
 aede fetch --portraits      # Wikidata first, then Fanart.tv as fallback
 aede fetch --labels         # identify record labels through MusicBrainz
@@ -301,6 +305,8 @@ aede label roadracer
 
 Le profil Discogs est conservé dans `sources.json` avec sa source, sa page et la date de récupération. Ouvrir la page vérifie le profil actuel et remplace la copie enregistrée si une réponse est disponible. `--offline` évite cette requête. Si la vérification échoue, la page du label affiche le profil enregistré avec un avis de mise à jour ; `--offline` affiche également cet avis si la copie date de plus de cinq heures. Les autres vues de sources et les exports masquent encore un profil aussi ancien. Aède vérifie l’identifiant et le nom du label Discogs et ne recherche jamais un label par son nom sur Discogs. Les références de labels comme `[l30552]` et d’artistes comme `[a1258936]` sont remplacées par leurs noms, indépendamment du catalogue local ; les balises de présentation telles que `[b]` sont supprimées. Un profil déjà enregistré contenant des codes d’artistes non résolus est retraité lors de la prochaine visite réussie. Le texte d’origine est normalement en anglais : Discogs ne fournit pas de version française de ce champ, même sur son site français. L’affichage inclut « Data provided by Discogs. » et la page source. Les [conditions de l’API Discogs](../design/discogs.md) limitent l’ancienneté des informations affichées ; le repli hors ligne est donc soumis à une limite de conformité si aucune actualisation n’est possible pendant longtemps.
 
+Les noms de labels/artistes Discogs résolus sont réutilisés seulement s’ils restent frais, pour le même identifiant et un texte source inchangé. Leur date d’observation d’origine est conservée jusqu’à une nouvelle vérification des entrées liées ; un profil récemment consulté peut donc garder une date d’ensemble antérieure. Les noms expirés sont résolus à nouveau même si le profil n’a pas changé.
+
 La page du label préserve les retours à la ligne Discogs et les lignes vides entre paragraphes. Elle met en évidence la ligne du code de label si le style du terminal est activé. Les lignes longues sont renvoyées à la ligne sans fusionner les paragraphes. Cette présentation s’applique également aux profils déjà enregistrés, y compris hors ligne.
 
 Les articles sont recherchés **d’abord dans la langue du système**, indiquée par `LANG`, puis en anglais.
@@ -391,6 +397,8 @@ aede fetch --fanart
 | Bannière | Bannière large la plus appréciée | `banner.jpg` ou `banner.png` à côté de la musique de l’artiste, ou dans `assets/` |
 | Couverture d’album | Couverture d’album Fanart.tv la plus appréciée | `artwork/cover.jpg` ou `artwork/cover.png` dans le dossier de l’album |
 | cdART | Une image par disque | `artwork/media.jpg`, ou fichiers numérotés `media-01.jpg`, `media-02.jpg`, etc. |
+
+Les noms cdART conservent les numéros de disque du fournisseur, même avec des trous : les images des disques 2 et 4 deviennent `media-02` et `media-04`, même sans autre image de disque. Une image du seul disque 1 garde le nom simple `media`. Les écritures numériques `2` et `02` partagent la même image la mieux appréciée. Un numéro fourni illisible provoque un échec, pas une absence mémorisée ; l’ancien cas sans numéro signifie toujours le disque 1.
 
 Partez de toutes les familles puis excluez uniquement celles que vous ne souhaitez pas :
 

@@ -1,6 +1,6 @@
 # Catalogue et sécurité des données
 
-Aède catalogue la musique locale ; il ne gère pas achats ou prêts de disques physiques. Le scan lit fichiers/tags sans réécrire les originaux. copy crée une destination distincte ; analyses, images, paroles et playlists peuvent créer des annexes explicitement demandées.
+Aède catalogue la musique locale. Sa [collection physique](../server/personal.md#physical-collection), privée par compte, conserve exemplaires, acquisitions et prêts via l’API et Phémios, indépendamment des fichiers scannés. Le scan lit fichiers/tags sans réécrire les originaux. copy crée une destination distincte ; analyses, images, paroles et playlists peuvent créer des annexes explicitement demandées. L’[éditeur de tags administrateur](../server/library-tools.md) constitue une écriture distincte, explicitement revue, avec sauvegarde des fichiers d’origine.
 
 ## Vocabulaire du graphe
 
@@ -15,14 +15,22 @@ Aède catalogue la musique locale ; il ne gère pas achats ou prêts de disques 
 
 Un titre ne suffit pas à créer une identité commune. Identifiants MusicBrainz et liens explicites distinguent éditions, performances et parties classiques. Copier Open/Continue pour une navigation précise.
 
-## Quatre magasins persistants
+<div id="four-persistent-stores" data-legacy-anchor></div>
+<div id="quatre-magasins-persistants" data-legacy-anchor></div>
+
+## Données persistantes
 
 | Fichier | Contenu | Récupération |
 | --- | --- | --- |
-| `catalog.json` | Graphe des tags et dossiers suivis/exclus | Reconstruire par scan ; renommer les racines après reset |
+| `catalog.json` ou `catalog.sqlite3` | Graphe des tags et dossiers suivis/exclus | Reconstruire par scan ; fournir à nouveau les racines après reset |
 | `conclusions.json` | Intégrité, empreintes, analyses importées/dérivées | Sauvegarder ; audio modifié = résultat obsolète |
-| `user.json` | Notes, étoiles, favoris, étiquettes, écoutes, collections, choix | Travail personnel irremplaçable à sauvegarder |
+| `user.json` | Notes, étoiles, favoris, écoutes, collections, choix, objets physiques et préférences privés par propriétaire | Travail personnel irremplaçable à sauvegarder |
 | `sources.json` | Propositions externes attribuées et décisions | Sauvegarder ; certains faits peuvent être récupérés à nouveau |
+| `accounts.json` | Identités, rôles et vérificateurs de mots de passe privés | Sauvegarde privée ; la restauration invalide les sessions |
+| `parental.json` | Politiques administrateur et consommation d’écoute | Sauvegarde privée, distincte des préférences personnelles |
+| `integrity.json` | Références de hachage des originaux, observations et contrôles reprenables | Sauvegarder ; une nouvelle observation ne recrée pas une référence originale fiable |
+
+[`migrate-sqlite`](../cli/migrate-sqlite.md) sélectionne le catalogue SQLite intégré. Le `catalog.json` conservé avant migration devient un instantané historique, pas le catalogue actif. Les photographies physiques gérées sont des originaux privés séparés ; la sauvegarde actuelle inclut celles qui restent référencées, tandis que les images partagées de la bibliothèque restent hors archive.
 
 Les faits externes restent à côté des tags avec provenance/confiance. Une identité proposée/en conflit exige review avant de devenir un lien de confiance. Le Markdown personnel reste intact ; son rendu relève du client, pas d’une réécriture du stockage.
 
@@ -34,6 +42,6 @@ Ne pas supprimer `.aede.lock`, éditer les JSON actifs ni mélanger anciens exé
 
 ## Portée d’une sauvegarde
 
-`aede backup FICHIER` garde les quatre magasins lisibles, historique inclus. Il ne copie pas musique, images, paroles ni playlists. Les sauvegarder séparément et garder une copie hors machine. `export` sert à inspecter/partager ; `rules` à reproduire des choix ; aucun ne remplace sauvegarde complète et originaux.
+`aede backup FICHIER` conserve le catalogue lisible et les données personnelles/sources/analyses dans un document portable versionné, avec comptes, données parentales et références d’intégrité originales. La version 6 inclut aussi les photographies référencées de la collection physique. Examiner les parties annoncées : la CLI peut omettre certains magasins illisibles pendant une récupération explicite ; des références d’intégrité ou photographies requises illisibles font refuser une archive incomplète. Le fichier ne copie pas musique/vidéo originales, images partagées, paroles annexes ni playlists sur disque. Les sauvegarder séparément et garder une copie hors machine. L’archive est privée : elle peut contenir vérificateurs de mots de passe et données de tous les propriétaires. `export` sert à inspecter/partager ; `rules` à reproduire des choix ; aucun ne remplace sauvegarde complète et originaux. Voir [backup](../cli/backup.md) pour les permissions et limites de récupération.
 
 Préserver l’ancien état avant mise à jour/restauration. Répéter restore dans un dossier `--data` vide distinct. Le catalogue restauré est daté ; scan le rapproche des fichiers actuels. Voir [backup](../cli/backup.md), [restore](../cli/restore.md), [sources](../cli/sources.md), [review](../cli/review.md).

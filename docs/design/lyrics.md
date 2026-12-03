@@ -33,7 +33,11 @@ the chorus`) is two lines, because the file means both and a player that kept
 only the first would fall silent at its second turn. The `[ar:]`, `[ti:]` and
 `[by:]` headers are dropped, since they repeat what the tags already say and a
 `.lrc` is not where an artist's name is settled; `[offset:]` is applied, since
-it exists precisely to shift a timing made against another encoding.
+it exists precisely to shift a timing made against another encoding. That offset
+applies to the entire track, including lines before the header when it appears
+in the middle or at the end of the file, as described in the
+[Lyrics Jukebox LRC guide](https://lyricsjukebox.net/know-how.html). Reading,
+version comparison and duration admission use the same shifted timeline.
 
 The static lyrics reader reads at most 256 KiB from a sidecar. Repeated timestamps share a text budget across the whole song: 1 MiB for sidecars, and the greater of 1 MiB or four times the input's UTF-8 byte length for tag lyrics. If expanding a line would exceed the remaining budget, that line is kept once as literal, unsynchronized text, including every original timestamp and word. Space is reserved for later lines so an oversized chorus cannot hide the rest of the song. Ordinary twice-timed choruses still produce both timed lines. Invalid timestamps that cannot fit in milliseconds likewise remain readable as literal text. Playback and the native lyrics API use a complete, bounded read and refuse excessive expansion instead of degrading its timing.
 
@@ -70,6 +74,8 @@ duration, it asks MusicBrainz for the exact edition placement, then the exact
 recording when an identifier is available. MusicBrainz provides matching
 metadata, never lyrics or line timestamps.
 
+LRCLIB’s [direct endpoint](https://lrclib.net/docs) accepts a duration from 1 to 3600 seconds. Aède sends whole seconds, so the final fractional second below 3601 seconds remains eligible for a direct lookup. Longer recordings still use the compatible search and public-cache paths.
+
 For ordinary batch retrieval with a duration already measured by the scanner:
 
 1. Ask LRCLIB `/get` with the complete available signature. A genuinely timed answer or an explicit instrumental result finishes the lookup.
@@ -79,6 +85,8 @@ For ordinary batch retrieval with a duration already measured by the scanner:
 
 The service field name does not establish synchronization: the shared parser must retain actual timestamped cues. Alternate answers with cues beyond the measured duration plus two seconds are refused. Timed empty clearing cues remain meaningful. Provider text is bounded to 256 KiB. Fallback sidecars carry a `[by:Aède via …]` attribution header, ignored by the normal parser.
 
+Direct LRCLIB answers also check their supplied performer/title/duration against the selected track, including plain and instrumental answers. A partial or contradictory supplied signature fails the request; legacy bodies with none of those fields retain the identity of the exact request. Direct synchronized cues must fit the measured track duration plus two seconds. If they do not, compatible timed alternatives and the public cache are still tried before retaining readable plain lyrics from that same answer. Without usable words no sidecar is created, and the next explicit pass can retry. In-range empty clearing cues retain their existing direct-answer meaning.
+
 The exact-track administrative job first searches LRCLIB for compatible timed
 versions. Identical timed lines are de-duplicated even when their LRC formatting
 differs. Distinct versions retain their
@@ -87,6 +95,8 @@ be established, even a lone timed result requires a choice. An explicit
 selection loads its stable LRCLIB identifier directly and checks its metadata,
 timestamps and current audio source before Aède creates its LRC. If timed search yields no candidate and the
 duration is known, Aède tries the direct LRCLIB lookup and the public cache.
+
+Exact track selection supports both legacy JSON and SQLite catalogues; only the latter uses the indexed reader, without an implicit migration. An explicit chooser request with no eligible local target fails before provider access. Existing embedded words or an occupied sidecar destination cause a local refusal rather than a `missing` provider result. Ordinary batches retain their skip behavior.
 
 The same HTTP client, identifying User-Agent and sequential throttle serve every stage. HTTP 429 or exhausted 503 backoff stops the pass rather than switching providers to evade it. An unavailable optional cache preserves a valid plain answer. For very large libraries, LRCLIB's published database remains preferable to repeated public requests.
 
@@ -124,6 +134,8 @@ should be able to do by accident, which is the refusal `--covers` already makes
 about artwork.
 
 Presence uses the same parser as display. Metadata-only LRC tags do not hide a missing lyric from acquisition. A genuinely timestamped answer is preferred, including the validated fallbacks above; otherwise readable plain lyrics are used. Metadata-only answers with neither form create no sidecar and no negative cache. Timed empty cues remain meaningful clearing instructions. This does not authorize replacing an existing local sidecar, even if that file contains only headers.
+
+All retrieval modes, including ordinary batches with known duration, require the current regular audio file to match the captured catalogue size and modification time, with subsecond precision when available. The same guard runs before the provider lookup and immediately before publication. A changed, removed or non-regular file receives no sidecar for its earlier recording and remains a reported failure until rescanned. This is metadata identity evidence, not a content hash or protection against a concurrent replacement after the final check.
 
 **Each answer is written as a `.lrc` beside its track**, which is the file every
 player already looks for and the one the walk already picks up. It is

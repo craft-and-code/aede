@@ -28,7 +28,7 @@ Choisir la passe : paroles `--lyrics`, discographie `--discography`, crédits `-
 
 ## Lecture : outil/périphérique
 
-Vérifier FFmpeg/ffplay dans le `PATH` du même terminal. Archives Linux : ffplay requis. Lire les tags ne garantit pas un décodeur natif. Les dispositions multicanal inconnues sont refusées ; celles connues peuvent devenir stéréo sans LFE. Les touches Windows ne sont pas développées. Interruptions/sous-alimentation peuvent rester audibles malgré le décodage correct ; la continuité physique n’est pas mesurée sur tous les périphériques. Lire les étapes DSP actives avant d’attribuer un faible niveau au fichier.
+Vérifier FFmpeg/ffplay dans le `PATH` du même terminal. Archives Linux : ffplay requis. Lire les tags ne garantit pas un décodeur natif. Les dispositions multicanal inconnues sont refusées ; celles connues peuvent devenir stéréo sans LFE. Les commandes clavier Windows sont implémentées pour la console native ; une entrée redirigée les désactive et PowerShell ISE ne fournit pas cette entrée console. La validation sur une vraie console et un périphérique Windows reste distincte. Voir les [commandes de lecture](../cli/play.md#terminal-controls). Interruptions/sous-alimentation peuvent rester audibles malgré le décodage correct ; la continuité physique n’est pas mesurée sur tous les périphériques. Lire les étapes DSP actives avant d’attribuer un faible niveau au fichier.
 
 ## Ctrl-C n’a pas arrêté scan/fetch
 

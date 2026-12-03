@@ -20,6 +20,21 @@ fn root() -> PathBuf {
 }
 
 #[test]
+fn data_safety_manuals_name_the_current_catalogue_and_private_stores() {
+    for guide in ["docs/manual/catalog.md", "docs/fr/manual/catalog.md"] {
+        let text = std::fs::read_to_string(root().join(guide)).unwrap();
+        for store in [
+            "catalog.sqlite3",
+            "accounts.json",
+            "parental.json",
+            "integrity.json",
+        ] {
+            assert!(text.contains(store), "{guide} omits {store}");
+        }
+    }
+}
+
+#[test]
 fn the_readmes_document_every_fanart_exclusion() {
     let repository = root();
     let front = std::fs::read_to_string(repository.join("README.md")).expect("the front page");

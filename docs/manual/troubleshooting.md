@@ -28,7 +28,7 @@ Use the right pass: lyrics require `--lyrics`, discographies `--discography`, cr
 
 ## Playback tool/device failure
 
-Check FFmpeg/ffplay in the same terminal’s `PATH`. Linux release archives require ffplay. Format tag support does not imply native decoder support. Unknown multichannel layouts are refused; known layouts can downmix to stereo without LFE. Windows keyboard transport is not implemented. Device interruptions/underruns can remain audible despite correct file decoding; the project has not measured physical gapless behavior on all devices. Read the active DSP stage report before interpreting a lower level as a file defect.
+Check FFmpeg/ffplay in the same terminal’s `PATH`. Linux release archives require ffplay. Format tag support does not imply native decoder support. Unknown multichannel layouts are refused; known layouts can downmix to stereo without LFE. Windows transport keys are implemented for the native console; redirected input disables them, and PowerShell ISE does not provide console input. Actual Windows console/device acceptance remains separate. See [playback controls](../cli/play.md#terminal-controls). Device interruptions/underruns can remain audible despite correct file decoding; the project has not measured physical gapless behavior on all devices. Read the active DSP stage report before interpreting a lower level as a file defect.
 
 ## Ctrl-C did not stop scan/fetch
 

@@ -57,6 +57,10 @@ Name the one you mean:
 
 MusicBrainz name searches remain proposals. An exact normalized name takes precedence over a broader result, but a search never produces identifier-level confidence. An equally ranked pair of different MBIDs is ambiguous even when both candidates have the same name; that explanation includes the identifiers so the reader can distinguish the homonyms. Repeated spellings of the same MBID do not create a second identity.
 
+Valid UUID case variants also name that same candidate. Artist, album and label searches share this comparison without rewriting supplied identifiers or increasing search confidence. Different UUIDs still require disambiguation; legacy non-UUID selectors keep literal comparison.
+
+Only a complete MusicBrainz UUID supplies an identifier lookup. Malformed artist, edition, group or label tags remain local evidence, without becoming URL path/query syntax or identifier certainty. A usable group can still identify an album whose edition tag is malformed; a label can reuse a usable trusted release-derived label ID. With no usable identifier, ordinary identification uses the existing reviewable name search. A malformed retained artist selector cannot start or complete a discography browse; its previous facts remain intact.
+
 The chosen answer is stored beside the tags, with its match score and provenance. `aede review` can accept, reject or undo the selected claim. A later answer for a different source identifier cannot inherit the previous claim's decision or discography. The trust and relationship-scope rules are documented in [the attributed layer](attribution.md#relationships-and-decisions).
 
 ## Who is not a person at all
@@ -149,7 +153,11 @@ re-reads nothing it does not have to, so this costs seconds.
 One statement is refused. Where **both** spellings carry a MusicBrainz
 identifier and the two differ, they are two people, said so by the only
 authority on the question, and the disagreement is with MusicBrainz rather than
-with your shelf:
+with your shelf.
+
+This compares valid UUID identity rather than letter case, including older
+catalogues whose case-equivalent artist rows have not yet been rebuilt. Local
+keys, tag spelling and legacy non-UUID identifiers are preserved. For example:
 
 ```
 $ aede merge "Angus Young" "Neil Young"
@@ -380,4 +388,4 @@ rather than a common parent, which the disc-folder rule does not recognise —
 arrives as two releases, and each would otherwise report the other as missing
 while it sits right there.
 
-The _other_ completeness question — which albums are missing from an artist's discography — uses the fetched MusicBrainz release groups through `fetch --discography` and `missing`. Nothing in the files alone can answer what was released. Only an exact or explicitly accepted artist identity supplies that report. A malformed or incomplete browse page leaves the earlier discography in place and remains a failed request, rather than replacing it with an apparent empty or complete answer. A successful complete browse records an optional `discography_fetched_at` timestamp, including for an empty result. Normal runs reuse that answer after reloading; `--full` requests it again. Old non-empty lists remain cached, while old empty lists without this evidence need one successful browse. Refreshing artist facts keeps the completion timestamp only for the same MusicBrainz identity.
+The _other_ completeness question — which albums are missing from an artist's discography — uses the fetched MusicBrainz release groups through `fetch --discography` and `missing`. Nothing in the files alone can answer what was released. Only an exact or explicitly accepted artist identity supplies that report. A malformed or incomplete browse page leaves the earlier discography in place and remains a failed request, rather than replacing it with an apparent empty or complete answer. A successful complete browse records an optional `discography_fetched_at` timestamp, including for an empty result. Normal runs reuse that answer after reloading; `--full` requests it again. Readable old non-empty lists with distinct group identities remain cached, while old empty lists without this evidence need one successful browse. Repeated group identities make a retained list incomplete and eligible for a new explicit browse; other artist facts and reviews remain available. Refreshing artist facts keeps the completion timestamp only for the same MusicBrainz identity.
