@@ -94,16 +94,33 @@ fn is_requested_scope(source: Source, mode: NormalizationMode) -> bool {
     )
 }
 
-fn album_groups(paths: &[PathBuf], is_album: bool, catalog: Option<&Catalog>) -> Vec<Vec<usize>> {
+fn album_groups(
+    paths: &[PathBuf],
+    is_album: bool,
+    catalog: Option<&Catalog>,
+    selections: &[Option<crate::sacd::Selection>],
+    members: &[Option<crate::data_image::Entry>],
+) -> Vec<Vec<usize>> {
     if !is_album {
         return vec![(0..paths.len()).collect()];
     }
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut previous = None;
     for (index, path) in paths.iter().enumerate() {
+        let selection = selections.get(index).copied().flatten();
+        let member = members
+            .get(index)
+            .and_then(Option::as_ref)
+            .map(|member| member.path.as_str());
         let release = catalog.and_then(|catalog| {
             let path = path.to_str()?;
             catalog.tracks.iter().find_map(|track| {
+                // Plain paths keep whole-file grouping; selected programmes bind their coordinates.
+                if (selection.is_some() || member.is_some())
+                    && (track.sacd != selection || track.image_member.as_deref() != member)
+                {
+                    return None;
+                }
                 (catalog.file(track.file_id)?.path == path)
                     .then_some(track.release_id)
                     .flatten()
@@ -187,7 +204,7 @@ pub fn plan_normalization(
                 .or_else(|| metadata[index].map(metadata_plan));
         }
     } else {
-        for group in album_groups(paths, is_album, catalog) {
+        for group in album_groups(paths, is_album, catalog, &[], &[]) {
             let imported_files = group
                 .iter()
                 .map(|&i| identities[i].clone())

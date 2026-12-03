@@ -1183,3 +1183,324 @@ fn a_dsd_listening_clock_preserves_pcm_loudness_evidence_and_cached_identity() {
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+fn image_album_catalogue(
+    image: &Path,
+    ordinary: Option<&Path>,
+    albums: [&str; 2],
+    track_gains: [Option<&str>; 2],
+    album_gains: [Option<&str>; 2],
+) -> (Catalog, Vec<crate::data_image::Entry>) {
+    let mut raw = tags::read(image).unwrap();
+    let members = &mut raw.data_image.as_mut().unwrap().entries;
+    assert_eq!(members.len(), 2);
+    for (index, member) in members.iter_mut().enumerate() {
+        member.tags.fields.clear();
+        for (name, value) in [
+            ("album", albums[index].to_owned()),
+            ("albumartist", "Image ensemble".to_owned()),
+            ("artist", "Image ensemble".to_owned()),
+            ("title", format!("Image member {index}")),
+            ("tracknumber", (index + 1).to_string()),
+        ] {
+            member.tags.fields.insert(name.into(), vec![value]);
+        }
+        for (name, value) in [
+            ("replaygain_track_gain", track_gains[index]),
+            ("replaygain_album_gain", album_gains[index]),
+        ] {
+            if let Some(value) = value {
+                member.tags.fields.insert(name.into(), vec![value.into()]);
+            }
+        }
+    }
+    let scanned = |path: &Path, tags| {
+        let metadata = std::fs::metadata(path).unwrap();
+        crate::model::ScannedFile {
+            path: path.to_str().unwrap().into(),
+            size: metadata.len(),
+            mtime: crate::clock::mtime_seconds(&metadata),
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }
+    };
+    let mut files = vec![scanned(image, raw)];
+    if let Some(path) = ordinary {
+        let mut raw = tags::read(path).unwrap();
+        for (name, value) in [
+            ("album", albums[0]),
+            ("albumartist", "Image ensemble"),
+            ("artist", "Image ensemble"),
+            ("title", "Ordinary member"),
+            ("tracknumber", "3"),
+        ] {
+            raw.fields.insert(name.into(), vec![value.into()]);
+        }
+        files.push(scanned(path, raw));
+    }
+    let mut catalog = crate::model::build(files, vec![], 0, &[]);
+    for file in &catalog.files {
+        catalog.file_mtime_subseconds.insert(
+            file.path.clone(),
+            crate::clock::mtime_subseconds(&std::fs::metadata(&file.path).unwrap()),
+        );
+    }
+    let encoded = crate::store::to_json(&catalog);
+    let catalog = crate::store::from_json(&encoded).unwrap();
+    assert_eq!(crate::store::to_json(&catalog), encoded);
+    let members = catalog
+        .files
+        .iter()
+        .find(|file| file.path == image.to_str().unwrap())
+        .unwrap()
+        .data_image
+        .as_ref()
+        .unwrap()
+        .entries
+        .clone();
+    (catalog, members)
+}
+
+#[test]
+fn image_album_gain_requires_complete_album_tags_without_whole_file_evidence_or_capture() {
+    let directory = crate::store_lock::test_support::Directory::new("image_album_tags");
+    let image = fixture_from(directory.path(), "disc.iso", "../data-images/bridge.iso");
+    let original = std::fs::read(&image).unwrap();
+    let file = loudness::identity(&image).unwrap();
+    let measurement = Some(loudness::Measurement {
+        integrated_lufs: -31.,
+        true_peak: Some(0.25),
+    });
+    let cache = Conclusions {
+        analyses: vec![fresh_analysis(&image)],
+        loudness_tracks: [(
+            file.key(),
+            CachedTrack {
+                size: file.size,
+                mtime: file.mtime,
+                mtime_subseconds: file.mtime_subseconds,
+                file_revision: file.file_revision.clone(),
+                measurement,
+            },
+        )]
+        .into(),
+        loudness_programmes: vec![CachedProgramme {
+            listening_stereo: false,
+            files: vec![file.clone(), file],
+            measurement,
+        }],
+        ..Default::default()
+    };
+    let cache_path = conclusions::conclusions_path(directory.path());
+    conclusions::save(&cache, &cache_path).unwrap();
+    let cache_before = std::fs::read(&cache_path).unwrap();
+    let mut failures = Vec::new();
+    for (name, track_gains, album_gains, album_gain) in [
+        ("untagged", [None, None], [None, None], None),
+        (
+            "track-only",
+            [Some("-3 dB"), Some("-9 dB")],
+            [None, None],
+            None,
+        ),
+        (
+            "partial-album",
+            [Some("-3 dB"), Some("-9 dB")],
+            [Some("-6 dB"), None],
+            None,
+        ),
+        (
+            "complete-album",
+            [Some("-3 dB"), Some("-9 dB")],
+            [Some("-6 dB"), Some("-6 dB")],
+            Some(-6.),
+        ),
+    ] {
+        let (catalog, members) = image_album_catalogue(
+            &image,
+            None,
+            ["One album", "One album"],
+            track_gains,
+            album_gains,
+        );
+        let paths = vec![image.clone(), image.clone()];
+        let members = members.into_iter().map(Some).collect::<Vec<_>>();
+        for mode in [NormalizationMode::Album, NormalizationMode::Track] {
+            let mut ready =
+                ReadyNormalization::new(&paths, true, Some(&catalog), directory.path(), mode)
+                    .unwrap()
+                    .with_selections(&[None, None])
+                    .unwrap()
+                    .with_image_members(&members)
+                    .unwrap();
+            for index in 0..2 {
+                let actual = ready
+                    .prepare(index)
+                    .unwrap()
+                    .map(|plan| (plan.label, plan.gain_db));
+                let expected = if mode == NormalizationMode::Album {
+                    album_gain.map(|gain| ("ReplayGain album", gain))
+                } else {
+                    track_gains[index].map(|_| ("ReplayGain track", [-3., -9.][index]))
+                };
+                if actual != expected {
+                    failures.push(format!(
+                        "{name} {mode:?} member {index}: {actual:?} != {expected:?}"
+                    ));
+                }
+                assert!(
+                    !ready.is_measuring(),
+                    "{name} {mode:?}: no whole-image capture"
+                );
+                ready
+                    .observe_source(PcmFormat::new(44_100, 2).unwrap(), &[0.; 16])
+                    .unwrap();
+                assert!(ready.finish_track(index, true).unwrap().is_none());
+            }
+        }
+    }
+    assert_eq!(std::fs::read(&image).unwrap(), original);
+    assert_eq!(std::fs::read(cache_path).unwrap(), cache_before);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn image_album_groups_follow_exact_members_and_preserve_explicit_programme_scope() {
+    let directory = crate::store_lock::test_support::Directory::new("image_album_groups");
+    let image = fixture_from(directory.path(), "disc.iso", "../data-images/bridge.iso");
+    let ordinary = replaygain_fixture(directory.path());
+    let image_before = std::fs::read(&image).unwrap();
+    let ordinary_before = std::fs::read(&ordinary).unwrap();
+    let mut failures = Vec::new();
+    for mixed in [true, false] {
+        let (catalog, members) = image_album_catalogue(
+            &image,
+            mixed.then_some(ordinary.as_path()),
+            if mixed {
+                ["Mixed album", "Other album"]
+            } else {
+                ["First album", "Second album"]
+            },
+            [Some("-3 dB"), Some("-9 dB")],
+            if mixed {
+                [None, None]
+            } else {
+                [Some("-6 dB"), None]
+            },
+        );
+        let release_for = |path: &Path, member: Option<&str>| {
+            catalog
+                .tracks
+                .iter()
+                .find(|track| {
+                    catalog.file(track.file_id).unwrap().path == path.to_str().unwrap()
+                        && track.image_member.as_deref() == member
+                })
+                .unwrap()
+                .release_id
+        };
+        let first = release_for(&image, Some(&members[0].path));
+        assert!(first.is_some());
+        if mixed {
+            // Physical folders retain separate editions; is_album=false joins the explicit programme.
+            assert_ne!(first, release_for(&ordinary, None));
+        } else {
+            assert_ne!(first, release_for(&image, Some(&members[1].path)));
+        }
+        for is_album in [true, false] {
+            for reverse in [false, true] {
+                let mut paths = if mixed {
+                    vec![ordinary.clone(), image.clone()]
+                } else {
+                    vec![image.clone(), image.clone()]
+                };
+                let mut selected = if mixed {
+                    vec![None, Some(members[0].clone())]
+                } else {
+                    members.iter().cloned().map(Some).collect()
+                };
+                let mut expected = if is_album {
+                    vec![Some(("ReplayGain album", -6.)), None]
+                } else {
+                    vec![None, None]
+                };
+                if reverse {
+                    paths.reverse();
+                    selected.reverse();
+                    expected.reverse();
+                }
+                let ready = ReadyNormalization::new(
+                    &paths,
+                    is_album,
+                    Some(&catalog),
+                    directory.path(),
+                    NormalizationMode::Album,
+                )
+                .unwrap();
+                // Both attachment orders must retain exact member coordinates.
+                let mut ready = if reverse {
+                    ready
+                        .with_image_members(&selected)
+                        .unwrap()
+                        .with_selections(&[None, None])
+                        .unwrap()
+                } else {
+                    ready
+                        .with_selections(&[None, None])
+                        .unwrap()
+                        .with_image_members(&selected)
+                        .unwrap()
+                };
+                for (index, expected) in expected.into_iter().enumerate() {
+                    let actual = ready
+                        .prepare(index)
+                        .unwrap()
+                        .map(|plan| (plan.label, plan.gain_db));
+                    if actual != expected {
+                        failures.push(format!("mixed={mixed} is_album={is_album} reverse={reverse} member {index}: {actual:?} != {expected:?}"));
+                    }
+                    assert!(
+                        !ready.is_measuring(),
+                        "a group with a member must not capture whole files"
+                    );
+                    assert!(ready.finish_track(index, true).unwrap().is_none());
+                }
+            }
+        }
+    }
+    assert_eq!(std::fs::read(&image).unwrap(), image_before);
+    let (catalog, members) = image_album_catalogue(
+        &image,
+        Some(&ordinary),
+        ["Mixed album", "Other album"],
+        [None, None],
+        [None, None],
+    );
+    let paths = vec![ordinary.clone(), image.clone()];
+    let mut ready = ReadyNormalization::new(
+        &paths,
+        false,
+        Some(&catalog),
+        directory.path(),
+        NormalizationMode::Album,
+    )
+    .unwrap()
+    .with_image_members(&[None, Some(members[0].clone())])
+    .unwrap();
+    // The later member's cached tags must be admitted before the first gain is returned.
+    append_source_byte(&image);
+    let changed = std::fs::read(&image).unwrap();
+    if let Ok(plan) = ready.prepare(0) {
+        failures.push(format!(
+            "stale later image member admitted before ordinary source: {:?}",
+            plan.map(|plan| (plan.label, plan.gain_db))
+        ));
+    }
+    assert_eq!(std::fs::read(&image).unwrap(), changed);
+    assert_eq!(std::fs::read(&ordinary).unwrap(), ordinary_before);
+    assert!(!conclusions::conclusions_path(directory.path()).exists());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

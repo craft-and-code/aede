@@ -137,6 +137,7 @@ pub struct ReadyNormalization<'a> {
     selections: Vec<Option<crate::sacd::Selection>>,
     image_members: Vec<Option<crate::data_image::Entry>>,
     catalog: Option<&'a Catalog>,
+    is_album: bool,
     mode: NormalizationMode,
     cache: Conclusions,
     legacy_seed: Option<Arc<Conclusions>>,
@@ -277,11 +278,12 @@ impl<'a> ReadyNormalization<'a> {
             image_members: vec![None; paths.len()],
             paths,
             catalog,
+            is_album,
             mode,
             cache,
             legacy_seed,
             groups: if mode == NormalizationMode::Album {
-                album_groups(paths, is_album, catalog)
+                album_groups(paths, is_album, catalog, &[], &[])
             } else {
                 Vec::new()
             },
@@ -311,6 +313,7 @@ impl<'a> ReadyNormalization<'a> {
             return Err("invalid playback source selections".into());
         }
         self.selections = selections.to_vec();
+        self.regroup_albums();
         Ok(self)
     }
 
@@ -365,16 +368,49 @@ impl<'a> ReadyNormalization<'a> {
             return Err("invalid data-image playback selections".into());
         }
         self.image_members = members.to_vec();
-        for group in &mut self.groups {
-            group.retain(|index| members[*index].is_none());
-        }
-        self.groups.retain(|group| !group.is_empty());
+        self.regroup_albums();
         Ok(self)
+    }
+
+    fn regroup_albums(&mut self) {
+        if self.mode == NormalizationMode::Album {
+            self.groups = album_groups(
+                self.paths,
+                self.is_album,
+                self.catalog,
+                &self.selections,
+                &self.image_members,
+            );
+        }
     }
 
     /// Exact encoded member for this occurrence, independent of the host path.
     pub fn source_member(&self, index: usize) -> Option<&crate::data_image::Entry> {
         self.image_members.get(index).and_then(Option::as_ref)
+    }
+
+    fn validate_member_source(&self, index: usize) -> Result<(), Box<dyn Error>> {
+        if self.source_member(index).is_none() {
+            return Ok(());
+        }
+        let path = &self.paths[index];
+        if let Some(catalog) = self.catalog
+            && let Some(file) = catalog
+                .files
+                .iter()
+                .find(|file| Path::new(&file.path) == path)
+        {
+            let metadata = std::fs::metadata(path)?;
+            let identity = crate::user::PlaybackSource {
+                size: file.size,
+                mtime: file.mtime,
+                mtime_ns: catalog.file_mtime_subseconds.get(&file.path).copied(),
+            };
+            if !identity.matches_metadata(&metadata) {
+                return Err("image changed before member normalization; scan again".into());
+            }
+        }
+        Ok(())
     }
 
     /// Reuse known gains without measuring or publishing new source loudness.
@@ -410,31 +446,18 @@ impl<'a> ReadyNormalization<'a> {
             return Ok(None);
         }
         if let Some(member) = self.source_member(index) {
-            if let Some(catalog) = self.catalog
-                && let Some(file) = catalog
-                    .files
-                    .iter()
-                    .find(|file| Path::new(&file.path) == path)
-            {
-                let metadata = std::fs::metadata(path)?;
-                let identity = crate::user::PlaybackSource {
-                    size: file.size,
-                    mtime: file.mtime,
-                    mtime_ns: catalog.file_mtime_subseconds.get(&file.path).copied(),
-                };
-                if !identity.matches_metadata(&metadata) {
-                    return Err("image changed before member normalization; scan again".into());
-                }
+            self.validate_member_source(index)?;
+            if self.mode == NormalizationMode::Track {
+                // Whole-image analyses and measurements cannot describe a member.
+                // Reuse only this encoded file's own ReplayGain/R128 tags.
+                let gain = normalization::select_raw(
+                    &member.tags,
+                    self.mode,
+                    normalization::DEFAULT_TARGET_LUFS,
+                )?;
+                self.capture = None;
+                return Ok(gain.map(metadata_plan));
             }
-            // Whole-image analyses and measurements cannot describe a member.
-            // Reuse only this encoded file's own ReplayGain/R128 tags.
-            let gain = normalization::select_raw(
-                &member.tags,
-                self.mode,
-                normalization::DEFAULT_TARGET_LUFS,
-            )?;
-            self.capture = None;
-            return Ok(gain.map(metadata_plan));
         }
         if self.mode == NormalizationMode::Album {
             if self.prepared[index] {
@@ -540,14 +563,12 @@ impl<'a> ReadyNormalization<'a> {
             .find(|group| group.contains(&index))
             .ok_or("playback album group is missing")?
             .clone();
-        if indices.iter().any(|&index| {
-            self.source_member(index)
-                .is_some_and(crate::data_image::Entry::is_cue)
-        }) {
-            for index in indices {
-                self.prepared[index] = true;
-            }
-            return Ok(());
+        let contains_members = indices
+            .iter()
+            .any(|&index| self.source_member(index).is_some());
+        // A whole-file programme/report cannot establish any member's album loudness.
+        for &index in &indices {
+            self.validate_member_source(index)?;
         }
         let files = indices
             .iter()
@@ -563,24 +584,34 @@ impl<'a> ReadyNormalization<'a> {
         for &i in &indices {
             self.plans[i] = None;
         }
-        let imported =
-            super::super::album_report::preferred(&self.cache.analyses, &files).or_else(|| {
-                self.catalog
-                    .and_then(|c| super::super::album_report::preferred(&c.analyses, &files))
-            });
-        if let Some(value) = imported {
-            for &i in &indices {
-                self.plans[i] = value.map(|value| measured_plan(value, true, true));
+        if !contains_members {
+            let imported = super::super::album_report::preferred(&self.cache.analyses, &files)
+                .or_else(|| {
+                    self.catalog
+                        .and_then(|c| super::super::album_report::preferred(&c.analyses, &files))
+                });
+            if let Some(value) = imported {
+                for &i in &indices {
+                    self.plans[i] = value.map(|value| measured_plan(value, true, true));
+                }
+                // Re-admit imported source identities on every source opening and seek.
+                return Ok(());
             }
-            // Re-admit imported source identities on every source opening and seek.
-            return Ok(());
         }
         let metadata = indices
             .iter()
             .map(|&index| {
-                let raw = tags::read(&self.paths[index])?;
-                normalization::select_raw(&raw, self.mode, normalization::DEFAULT_TARGET_LUFS)
-                    .map_err(|error| Box::new(error) as Box<dyn Error>)
+                let gain = if let Some(member) = self.source_member(index) {
+                    normalization::select_raw(
+                        &member.tags,
+                        self.mode,
+                        normalization::DEFAULT_TARGET_LUFS,
+                    )
+                } else {
+                    let raw = tags::read(&self.paths[index])?;
+                    normalization::select_raw(&raw, self.mode, normalization::DEFAULT_TARGET_LUFS)
+                };
+                gain.map_err(|error| Box::new(error) as Box<dyn Error>)
             })
             .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
         for (&source, file) in indices.iter().zip(&files) {
@@ -593,16 +624,19 @@ impl<'a> ReadyNormalization<'a> {
             for (&index, gain) in indices.iter().zip(metadata) {
                 self.plans[index] = gain.map(metadata_plan);
             }
-        } else if let Some(cached) = self.cache.loudness_programmes.iter().find(|cached| {
-            cached.files == files && cached.listening_stereo == self.listening_stereo
-        }) {
+        } else if !contains_members
+            && let Some(cached) = self.cache.loudness_programmes.iter().find(|cached| {
+                cached.files == files && cached.listening_stereo == self.listening_stereo
+            })
+        {
             let plan = cached
                 .measurement
                 .map(|value| measured_plan(value, true, false));
             for &index in &indices {
                 self.plans[index] = plan;
             }
-        } else if self.capture_enabled
+        } else if !contains_members
+            && self.capture_enabled
             && let Some(&first) = indices.first()
         {
             // Incomplete album metadata must not turn album mode into a series
