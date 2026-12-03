@@ -2,7 +2,7 @@
 
 scan parcourt récursivement les fichiers audio pris en charge, construit le graphe depuis leurs tags et enregistre le catalogue dans le dossier de données. Le premier scan exige au moins un dossier musical lisible. Sans argument, les scans suivants reprennent les dossiers suivis. Un dossier ajouté ensuite complète cette liste.
 
-Le scan normal réutilise les fichiers inchangés. --full relit les métadonnées tout en gardant les dossiers suivis. --replace conserve seulement ceux nommés dans cet appel : donner tous ceux à garder. Les exclusions restent appliquées. Un disque suivi débranché est signalé et ses anciennes entrées sont conservées pendant le scan des autres racines. Un nouveau dossier indisponible est refusé ; retirer volontairement une racine retire ses entrées.
+Le scan normal réutilise les fichiers inchangés. --full relit les métadonnées tout en gardant les dossiers suivis. --replace exige au moins un dossier nommé et conserve seulement ceux fournis dans cet appel : donner tous ceux à garder. Les exclusions restent appliquées. Un disque suivi débranché est signalé et ses anciennes entrées sont conservées pendant le scan des autres racines. Un nouveau dossier indisponible est refusé ; retirer volontairement une racine retire ses entrées.
 
 Le résumé indique fichiers, albums, artistes et problèmes de lecture. Un scan réussi produit un index, pas un verdict d’intégrité audio. Les rapports FlacCompagnon présents sont rattachés aux fichiers correspondants ; les fichiers modifiés rendent leurs anciennes conclusions obsolètes. L’audio et ses tags restent intacts.
 
@@ -20,7 +20,7 @@ Le scan incrémental prend en compte les ajouts, les modifications et les suppre
 aede scan [folder…]
 ```
 
-Zéro ou plusieurs chemins de dossiers musicaux existants. Entourer de guillemets les chemins contenant des espaces.
+Zéro ou plusieurs chemins de dossiers musicaux existants ; --replace en exige au moins un. Entourer de guillemets les chemins contenant des espaces.
 
 ## Options de cette commande
 
@@ -30,7 +30,7 @@ Zéro ou plusieurs chemins de dossiers musicaux existants. Entourer de guillemet
 | `--json / -j` | Produire le même bilan structuré, lors d’une prévision ou d’un scan réel. |
 | `--full` | Relire les tags au lieu de réutiliser les fichiers inchangés ; garder racines et magasins séparés. |
 | `--threads N` | Nombre de traitements parallèles. Un entier positif fixe ce nombre ; 0 le choisit automatiquement. La copie simple utilise un traitement par défaut. |
-| `--replace` | Garder seulement les dossiers explicitement fournis à ce scan ; les exclusions existantes restent. |
+| `--replace` | Garder seulement les dossiers explicitement fournis à ce scan ; au moins un est obligatoire. Les exclusions existantes restent. |
 | `--follow-symlinks` | Lors du scan, suivre les liens symboliques vers des fichiers ou dossiers. Sans cette option, ils ne sont pas suivis. |
 | `--include-hidden` | Inclure les fichiers et dossiers cachés lors du scan ; ils sont ignorés par défaut. |
 

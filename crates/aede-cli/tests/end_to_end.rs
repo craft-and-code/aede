@@ -4024,6 +4024,129 @@ fn output_is_refused_on_an_artist_page_with_nothing_to_write() {
 }
 
 #[test]
+fn m2_catalogue_roots_audit_replace_requires_a_named_folder_and_preserves_retained_stores() {
+    use aede_core::{analysis::FileAnalysis, conclusions, store, store_lock::StoreLock, user};
+
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "replace-empty-sqlite"
+        } else {
+            "replace-empty-json"
+        });
+        let music = sandbox.dir.join("music");
+        std::fs::create_dir(&music).unwrap();
+        let music = music.canonicalize().unwrap();
+        let audio = music.join("track.flac");
+        std::fs::copy(library_flac(), &audio).unwrap();
+        let audio_before = std::fs::read(&audio).unwrap();
+        let folder = music.to_str().unwrap();
+        let (out, err, ok) = sandbox.run(&["scan", folder]);
+        assert!(ok, "{out}\n{err}");
+        if sqlite {
+            let (out, err, ok) = sandbox.run(&["migrate-sqlite"]);
+            assert!(ok, "{out}\n{err}");
+        }
+        let catalog_path = store::catalog_path(&sandbox.dir);
+        let conclusions_path = conclusions::conclusions_path(&sandbox.dir);
+        let user_path = user::user_path(&sandbox.dir);
+        {
+            let _guard = StoreLock::acquire(&sandbox.dir).unwrap();
+            let mut catalog = store::load(&catalog_path).unwrap().unwrap();
+            assert_eq!(catalog.files.len(), 1);
+            catalog.analyses.push(FileAnalysis {
+                path: "/waiting/irreplaceable.flac".into(),
+                source: "flaccompagnon".into(),
+                imported_at: 41,
+                result_at_ns: 9_007_199_254_740_993,
+                ..Default::default()
+            });
+            store::save(&catalog, &catalog_path).unwrap();
+            let target =
+                user::EntityRef::of(&catalog, aede_core::model::EntityKind::Track, 0).unwrap();
+            let mut personal = user::UserData::default();
+            personal.entry(user::LOCAL_USER, &target, 1).note = Some("Keep my note".into());
+            personal.entry("another-owner", &target, 1).note = Some("Keep the other owner".into());
+            user::reconcile(&mut personal, &catalog);
+            user::save(&personal, &user_path).unwrap();
+        }
+        let preserved = [&catalog_path, &conclusions_path, &user_path];
+        let before = preserved.map(|path| std::fs::read(path).unwrap());
+        let (out, err, ok) = sandbox.run(&["scan", "--replace"]);
+        let changed = preserved.map(|path| std::fs::read(path).unwrap()) != before;
+        if ok || changed || !err.contains("folder") {
+            failures.push(format!(
+                "sqlite={sqlite}: replace without a folder succeeded={ok}, stores changed={changed}: {out}\n{err}"
+            ));
+        }
+
+        // Continue through the permitted operations even on an unfixed binary,
+        // so both storage formats and the intentional empty-root path are observed.
+        let (out, err, ok) = sandbox.run(&["scan", "--replace", folder]);
+        assert!(ok, "sqlite={sqlite}: {out}\n{err}");
+        let (out, err, ok) = sandbox.run(&["scan"]);
+        assert!(ok, "sqlite={sqlite}: {out}\n{err}");
+        let catalog = store::load(&catalog_path).unwrap().unwrap();
+        assert_eq!(catalog.roots, vec![folder.to_owned()]);
+        assert_eq!(catalog.files.len(), 1);
+        assert_eq!(catalog.analyses.len(), 1);
+        for deferred in [false, true] {
+            if deferred {
+                let (out, err, ok) = sandbox.run(&["scan", "--replace", folder]);
+                assert!(ok, "{out}\n{err}");
+            }
+            let arguments = if deferred {
+                vec!["roots", "--remove", folder, "--no-scan"]
+            } else {
+                vec!["roots", "--remove", folder]
+            };
+            let (out, err, ok) = sandbox.run(&arguments);
+            assert!(ok, "sqlite={sqlite}, deferred={deferred}: {out}\n{err}");
+            let catalog = store::load(&catalog_path).unwrap().unwrap();
+            assert!(catalog.roots.is_empty());
+            assert_eq!(catalog.files.len(), usize::from(deferred));
+            if deferred {
+                let (out, err, ok) = sandbox.run(&["scan"]);
+                assert!(
+                    ok,
+                    "a pending last-root removal must still scan empty: {out}\n{err}"
+                );
+                assert!(
+                    store::load(&catalog_path)
+                        .unwrap()
+                        .unwrap()
+                        .files
+                        .is_empty()
+                );
+            }
+            assert_eq!(
+                conclusions::load(&conclusions_path)
+                    .unwrap()
+                    .unwrap()
+                    .analyses
+                    .len(),
+                1
+            );
+            let personal = user::load(&user_path).unwrap().unwrap();
+            assert!(
+                personal
+                    .annotations
+                    .iter()
+                    .any(|row| row.note.as_deref() == Some("Keep my note"))
+            );
+            assert!(
+                personal
+                    .annotations
+                    .iter()
+                    .any(|row| row.note.as_deref() == Some("Keep the other owner"))
+            );
+        }
+        assert_eq!(std::fs::read(audio).unwrap(), audio_before);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn dropping_the_last_folder_lets_the_catalog_be_emptied() {
     // `roots --remove` runs the scan it makes necessary. When the folder
     // removed was the only one, that scan used to fail for want of a folder,

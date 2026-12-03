@@ -2,7 +2,7 @@
 
 Scan reads supported audio files recursively, derives the graph from their tags and saves a catalog in the data directory. The first scan needs at least one readable music folder. Subsequent scans without an argument reuse watched folders. A folder supplied later is added, not substituted.
 
-The normal scan reuses unchanged files. --full rereads metadata but keeps the watched roots. --replace keeps only the folders named in this invocation, so give all folders you intend to retain. Excluded roots remain excluded. An unplugged watched drive is reported and its previous entries are preserved while other roots are scanned. Newly supplied unavailable folders are refused; deliberately removing a root removes its entries.
+The normal scan reuses unchanged files. --full rereads metadata but keeps the watched roots. --replace requires at least one named folder and keeps only those supplied in this invocation, so give all folders you intend to retain. Excluded roots remain excluded. An unplugged watched drive is reported and its previous entries are preserved while other roots are scanned. Newly supplied unavailable folders are refused; deliberately removing a root removes its entries.
 
 The summary reports scanned files, albums, artists and parse issues. A successful scan is an index, not an audio integrity verdict. Imported FlacCompagnon reports beside the scanned folders are attached to matching files; changed files invalidate stale conclusions. Audio and tags are never rewritten.
 
@@ -20,7 +20,7 @@ An incremental scan picks up added, changed and removed sheets. Each track has a
 aede scan [folder…]
 ```
 
-Zero or more existing music-folder paths. Quote a path containing spaces.
+Zero or more existing music-folder paths; --replace requires at least one. Quote a path containing spaces.
 
 ## Options for this command
 
@@ -30,7 +30,7 @@ Zero or more existing music-folder paths. Quote a path containing spaces.
 | `--json / -j` | Produce a structured change report for either a preview or a published scan. |
 | `--full` | Bypass unchanged-file metadata reuse and reread tags; keep watched roots and existing separate stores. |
 | `--threads N` | Number of worker threads. A positive integer fixes the count; 0 selects an automatic count. Plain copying defaults to one worker. |
-| `--replace` | Keep only the watched folders explicitly supplied in this scan; existing exclusions remain. |
+| `--replace` | Keep only the watched folders explicitly supplied in this scan; at least one is required. Existing exclusions remain. |
 | `--follow-symlinks` | During scan, follow symbolic links to files/folders. Without this flag, links are not followed. |
 | `--include-hidden` | Include files and folders whose names are hidden during scan; they are skipped by default. |
 

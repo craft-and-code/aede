@@ -221,6 +221,9 @@ fn resolve_roots(
     stored: Option<&Catalog>,
     unavailable: &[(PathBuf, PathBuf)],
 ) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    if args.has("replace") && args.positionals.is_empty() {
+        return Err("--replace requires at least one named folder".into());
+    }
     let mut roots: Vec<PathBuf> = Vec::new();
 
     if !args.has("replace")
