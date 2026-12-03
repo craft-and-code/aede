@@ -1475,7 +1475,7 @@ fn describe_track(
         );
     }
     if let Some(description) = output.integer_description() {
-        println!("Output: {description} with TPDF dither");
+        println!("Output: {description} ({})", output.stage_description());
     }
     let resample = format.sample_rate() != track.format().sample_rate();
     if resample {

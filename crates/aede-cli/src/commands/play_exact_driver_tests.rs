@@ -441,6 +441,7 @@ struct ProcessedSink {
     bytes: Vec<u8>,
     format: Option<PcmFormat>,
     closed: bool,
+    integer_output: Option<(&'static str, &'static str)>,
 }
 
 impl Write for ProcessedSink {
@@ -466,6 +467,13 @@ impl PlaybackOutput for ProcessedSink {
 }
 
 impl SessionOutput for ProcessedSink {
+    fn stage_description(&self) -> &'static str {
+        self.integer_output
+            .map_or("test output", |(_, stage)| stage)
+    }
+    fn integer_description(&self) -> Option<&'static str> {
+        self.integer_output.map(|(description, _)| description)
+    }
     fn needs_reopen(&mut self, format: PcmFormat) -> Result<bool, Box<dyn Error>> {
         Ok(self.format.is_some_and(|held| held != format))
     }
@@ -489,6 +497,89 @@ impl SessionOutput for ProcessedSink {
     fn finish(&mut self) -> Res {
         Ok(())
     }
+}
+
+#[test]
+fn integer_output_description_matches_the_admitted_dither_policy() {
+    const CHILD: &str = "AEDE_M3_INTEGER_DESCRIPTION_CHILD";
+    const DONE: &str = "INTEGER_DESCRIPTION_CHILD_COMPLETED";
+    let cases = [
+        (
+            "without-effects",
+            "native integer; exact mapping when representable, otherwise TPDF quantization",
+        ),
+        ("dsp-profile", "native integer with TPDF dither"),
+    ];
+    let path = fixture("track.wav");
+    let original = std::fs::read(&path).unwrap();
+    if let Ok(mode) = std::env::var(CHILD) {
+        let (_, stage) = cases
+            .iter()
+            .find(|(name, _)| *name == mode.as_str())
+            .expect("a known isolated description scenario");
+        let integer = IntegerFileDecoder::open(&path).unwrap();
+        assert_eq!(integer.format().bits_per_sample(), 16);
+        let track = SourceTrack::open(&path, false).unwrap();
+        let sink = ProcessedSink {
+            integer_output: Some(("signed 16-bit PCM", stage)),
+            ..Default::default()
+        };
+        let profile = (mode == "dsp-profile").then(aede_audio::playback::PlaybackProfile::neutral);
+        assert_eq!(
+            describe_track(
+                &track,
+                track.format(),
+                &sink,
+                &PlaybackSettings {
+                    normalization_mode: NormalizationMode::Off,
+                    selected_gain: None,
+                    tone: ToneControls::FLAT,
+                },
+                false,
+                TrackDisplay {
+                    label: "16-bit source",
+                    spectrum: false,
+                    profile: profile.as_ref(),
+                },
+            )
+            .unwrap(),
+            0.
+        );
+        assert!(sink.bytes.is_empty());
+        assert!(sink.format.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        println!("{DONE}");
+        return;
+    }
+    let mut failures = Vec::new();
+    for (mode, stage) in cases {
+        let sink = ProcessedSink {
+            integer_output: Some(("signed 16-bit PCM", stage)),
+            ..Default::default()
+        };
+        let output = crate::commands::fetch_test_capture::current_test(CHILD, mode);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() || !stdout.contains(DONE) {
+            failures.push(format!(
+                "{mode}: child did not complete: {}\n{stdout}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        let actual = stdout
+            .lines()
+            .find_map(|line| line.find("Output: ").map(|at| &line[at..]));
+        let expected = format!(
+            "Output: {} ({})",
+            sink.integer_description().unwrap(),
+            sink.stage_description()
+        );
+        if actual != Some(expected.as_str()) {
+            failures.push(format!("{mode}: expected {expected:?}, got {actual:?}"));
+        }
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
