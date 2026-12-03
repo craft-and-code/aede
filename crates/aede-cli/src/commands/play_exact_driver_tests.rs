@@ -48,6 +48,8 @@ pub(super) struct EligibleSink {
     fail_route_check: Option<usize>,
     refuse_bits: Option<u32>,
     pub(super) consume_writes: bool,
+    fail_abort: bool,
+    stop_after_frames: Option<(u64, mpsc::SyncSender<Action>)>,
 }
 
 impl EligibleSink {
@@ -73,7 +75,7 @@ impl PlaybackOutput for EligibleSink {
         true
     }
     fn consumed_frames(&self) -> Option<u64> {
-        Some(self.consumed.get())
+        (!(self.aborted && self.fail_abort)).then(|| self.consumed.get())
     }
     fn write_exact(&mut self, values: &[i32], bytes: &[u8], offset: usize) -> io::Result<usize> {
         let format = self.source.unwrap();
@@ -92,6 +94,15 @@ impl PlaybackOutput for EligibleSink {
         self.stream_frames += (count / channels) as u64;
         if self.consume_writes {
             self.consumed.set(self.stream_frames);
+        }
+        if self
+            .stop_after_frames
+            .as_ref()
+            .is_some_and(|(frames, _)| self.stream_frames >= *frames)
+            && let Some((frames, actions)) = self.stop_after_frames.take()
+        {
+            self.consumed.set(frames);
+            actions.send(Action::Stop).unwrap();
         }
         Ok(count * 4)
     }
@@ -176,7 +187,11 @@ impl SessionOutput for EligibleSink {
     fn abort(&mut self) -> Res {
         self.aborted = true;
         self.consumed.set(0);
-        Ok(())
+        if self.fail_abort {
+            Err("simulated strict host stop failure".into())
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -184,6 +199,15 @@ pub(super) fn drive<O: SessionOutput>(
     paths: &[PathBuf],
     sink: &mut O,
     options: crate::args::PlaybackOptions,
+) -> (Res, Vec<HistoryItem>) {
+    drive_controlled(paths, sink, options, None)
+}
+
+fn drive_controlled<O: SessionOutput>(
+    paths: &[PathBuf],
+    sink: &mut O,
+    options: crate::args::PlaybackOptions,
+    controls: Option<&Controls>,
 ) -> (Res, Vec<HistoryItem>) {
     let directory = Path::new("unused-strict-normalization-cache");
     let mut normalization =
@@ -194,7 +218,7 @@ pub(super) fn drive<O: SessionOutput>(
         paths,
         None,
         &mut normalization,
-        None,
+        controls,
         sink,
         &sender,
         SelectionSettings {
@@ -305,6 +329,49 @@ fn strict_output_failure_records_only_consumed_audio_before_abort_resets_the_clo
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].played_ms, 100);
     assert!(!records[0].completed);
+}
+
+#[cfg(unix)]
+#[test]
+fn m3_audit_failed_strict_stop_preserves_consumed_history_and_the_host_error() {
+    let path = fixture("track.wav");
+    let mut failures = Vec::new();
+    for consumed in [4410_u64, 0] {
+        let (actions, receiver) = mpsc::sync_channel(1);
+        let controls = Controls::from_actions_for_test(receiver);
+        let mut sink = EligibleSink {
+            fail_abort: true,
+            stop_after_frames: Some((consumed, actions)),
+            ..Default::default()
+        };
+        let (result, records) = drive_controlled(
+            std::slice::from_ref(&path),
+            &mut sink,
+            Default::default(),
+            Some(&controls),
+        );
+        assert!(sink.stop_after_frames.is_none(), "the sink must emit Stop");
+        assert!(sink.aborted);
+        assert_eq!(sink.finished, 0);
+        assert_eq!(sink.consumed_frames(), None, "abort retires its counter");
+        let message = result.err().map(|error| error.to_string());
+        if message.as_deref() != Some("simulated strict host stop failure") {
+            failures.push(format!("consumed={consumed}: wrong failure {message:?}"));
+        }
+        let expected = usize::from(consumed > 0);
+        if records.len() != expected {
+            failures.push(format!(
+                "consumed={consumed}: expected {expected} listening record, got {}",
+                records.len()
+            ));
+        }
+        if let Some(record) = records.first() {
+            assert_eq!(record.path, path);
+            assert_eq!(record.played_ms, 100);
+            assert!(!record.completed);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

@@ -3,6 +3,7 @@
 use std::io;
 use std::process::{Command, Stdio};
 
+#[cfg_attr(test, derive(Default))]
 pub(super) struct TerminalMode {
     original: Option<String>,
 }

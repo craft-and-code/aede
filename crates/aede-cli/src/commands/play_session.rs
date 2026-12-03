@@ -1381,7 +1381,9 @@ fn play_selection_with<O: SessionOutput>(
     })();
     if result.is_err() {
         playback_clock.clear_visualizer();
-        records.observe_consumption(output)?;
+        if let Err(error) = records.observe_consumption(output) {
+            eprintln!("Warning: could not refresh consumed output frames: {error}");
+        }
         if let Err(error) = output.abort() {
             eprintln!("Warning: could not stop output: {error}");
         }

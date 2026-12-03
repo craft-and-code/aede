@@ -193,3 +193,7 @@ impl Controls {
 #[cfg(test)]
 #[path = "play_controls_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "play_controls_test_support.rs"]
+mod test_support;
