@@ -176,17 +176,24 @@ impl EntityRef {
             EntityKind::Artist => catalog.artist(id).map(|a| a.key.clone())?,
             EntityKind::Recording => {
                 let recording = catalog.recording(id)?;
-                recording.mbid.clone().or_else(|| {
-                    recording
-                        .track_ids
-                        .first()
-                        .and_then(|track| catalog.track(*track))
-                        .and_then(|track| {
-                            catalog
-                                .file(track.file_id)
-                                .map(|file| format!("local:{}", track.source_key(&file.path)))
-                        })
-                })?
+                recording
+                    .mbid
+                    .clone()
+                    .filter(|mbid| {
+                        EntityRef::new(EntityKind::Recording, mbid.clone()).resolve(catalog)
+                            == Some(id)
+                    })
+                    .or_else(|| {
+                        recording
+                            .track_ids
+                            .first()
+                            .and_then(|track| catalog.track(*track))
+                            .and_then(|track| {
+                                catalog
+                                    .file(track.file_id)
+                                    .map(|file| format!("local:{}", track.source_key(&file.path)))
+                            })
+                    })?
             }
             EntityKind::Work => catalog.work(id).map(|w| w.mbid.clone())?,
             EntityKind::ReleaseGroup => catalog.release_group(id).map(|g| g.mbid.clone())?,
@@ -213,21 +220,23 @@ impl EntityRef {
                 .artists
                 .iter()
                 .find(|a| a.key == self.key)
+                .map(|artist| artist.id)
                 .or_else(|| {
                     let mbid = self.key.strip_prefix("mbid:")?;
-                    let mut matched = catalog
-                        .artists
-                        .iter()
-                        .filter(|artist| artist.mbid.as_deref() == Some(mbid));
-                    let artist = matched.next()?;
-                    matched.next().is_none().then_some(artist)
-                })
-                .map(|a| a.id),
-            EntityKind::Recording => catalog
-                .recordings
-                .iter()
-                .find(|recording| {
-                    recording.mbid.as_deref() == Some(&self.key)
+                    unique_reference(catalog.artists.iter().filter_map(|artist| {
+                        artist
+                            .mbid
+                            .as_deref()
+                            .is_some_and(|id| crate::musicbrainz::same_id(id, mbid))
+                            .then_some(artist.id)
+                    }))
+                }),
+            EntityKind::Recording => {
+                unique_reference(catalog.recordings.iter().filter_map(|recording| {
+                    (recording
+                        .mbid
+                        .as_deref()
+                        .is_some_and(|id| crate::musicbrainz::same_id(id, &self.key))
                         || self.key.strip_prefix("local:").is_some_and(|path| {
                             recording.track_ids.iter().any(|track| {
                                 catalog.track(*track).is_some_and(|track| {
@@ -236,19 +245,18 @@ impl EntityRef {
                                     })
                                 })
                             })
-                        })
-                })
-                .map(|recording| recording.id),
-            EntityKind::Work => catalog
-                .works
-                .iter()
-                .find(|work| work.mbid == self.key)
-                .map(|work| work.id),
-            EntityKind::ReleaseGroup => catalog
-                .release_groups
-                .iter()
-                .find(|group| group.mbid == self.key)
-                .map(|group| group.id),
+                        }))
+                    .then_some(recording.id)
+                }))
+            }
+            EntityKind::Work => unique_reference(catalog.works.iter().filter_map(|work| {
+                crate::musicbrainz::same_id(&work.mbid, &self.key).then_some(work.id)
+            })),
+            EntityKind::ReleaseGroup => {
+                unique_reference(catalog.release_groups.iter().filter_map(|group| {
+                    crate::musicbrainz::same_id(&group.mbid, &self.key).then_some(group.id)
+                }))
+            }
             EntityKind::Label => catalog
                 .labels
                 .iter()
@@ -280,6 +288,11 @@ impl EntityRef {
             _ => self.key.clone(),
         })
     }
+}
+
+fn unique_reference(mut matches: impl Iterator<Item = Id>) -> Option<Id> {
+    let id = matches.next()?;
+    matches.next().is_none().then_some(id)
 }
 
 enum RelationAnnotationMatch {

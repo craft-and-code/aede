@@ -41,6 +41,292 @@ fn sample() -> Catalog {
 }
 
 #[test]
+fn m2_selectors_audit_track_search_uses_each_image_members_own_tags() {
+    let mut catalog = sample();
+    let entries = (0..2)
+        .map(|index| {
+            let file = &catalog.files[index];
+            let mut tags = RawTags {
+                fields: file.tags.clone(),
+                properties: file.properties.clone(),
+                ..Default::default()
+            };
+            tags.fields
+                .insert("comment".into(), vec![format!("MemberNeedle{index}")]);
+            tags.insert(&format!("memberfield{index}"), "Custom value");
+            crate::data_image::Entry {
+                path: format!("Album/0{index}.flac"),
+                size: file.size,
+                tags,
+                cue: None,
+            }
+        })
+        .collect();
+    let mut image = catalog.files[0].clone();
+    image.path = "/library/disc.iso".into();
+    image.size = 4096;
+    image.properties.container = "iso".into();
+    image.tags = [("containerfield".into(), vec!["ContainerNeedle".into()])].into();
+    image.data_image = Some(crate::data_image::Metadata {
+        filesystem: "iso9660".into(),
+        entries,
+    });
+    let mut ordinary = catalog.files[2].clone();
+    ordinary.id = 1;
+    ordinary
+        .tags
+        .insert("ordinaryfield".into(), vec!["OrdinaryNeedle".into()]);
+    catalog.files = vec![image, ordinary];
+    for (index, track) in catalog.tracks.iter_mut().enumerate() {
+        track.file_id = if index < 2 { 0 } else { 1 };
+        track.image_member = (index < 2).then(|| format!("Album/0{index}.flac"));
+    }
+    let catalog = super::super::from_json(&super::super::to_json(&catalog)).unwrap();
+    let directory = Directory::new("image_member_track_search");
+    let path = directory.path().join(FILE);
+    super::super::save_catalog_only(&catalog, &path).unwrap();
+    let loaded = super::super::load_catalog_only(&path).unwrap().unwrap();
+    assert_eq!(loaded.files.len(), 2);
+    assert_eq!(loaded.tracks.len(), 3);
+    let cases = [
+        ("MemberNeedle0", vec![0]),
+        ("memberfield0", vec![0]),
+        ("MemberNeedle1", vec![1]),
+        ("memberfield1", vec![1]),
+        ("MemberNeedle", vec![0, 1]),
+        ("ContainerNeedle", vec![]),
+        ("containerfield", vec![]),
+        ("ordinaryfield", vec![2]),
+        ("OrdinaryNeedle", vec![2]),
+    ];
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (query, ids) in &cases {
+        let needle = text::normalize(query);
+        let fields: Vec<_> = loaded
+            .tracks
+            .iter()
+            .filter(|track| {
+                track_search_fields(&loaded, track)
+                    .any(|field| text::normalize(field).contains(&needle))
+            })
+            .map(|track| track.id)
+            .collect();
+        let page = track_window(&path, 0, 10, query).unwrap();
+        actual.push((*query, fields, page.ids, page.total));
+        expected.push((*query, ids.clone(), ids.clone(), ids.len()));
+    }
+    assert_eq!(actual, expected);
+
+    // A normal publication rebuilds the derived index of an older snapshot.
+    let sql = Connection::open(&path).unwrap();
+    sql.execute(
+        "UPDATE track_text SET searchable='old container text' WHERE id<2",
+        [],
+    )
+    .unwrap();
+    sql.execute(
+        "INSERT INTO track_search(track_search) VALUES ('rebuild')",
+        [],
+    )
+    .unwrap();
+    drop(sql);
+    super::super::save_catalog_only(&loaded, &path).unwrap();
+    assert_eq!(track_window(&path, 0, 1, "MemberNeedle").unwrap().ids, [0]);
+    assert_eq!(track_window(&path, 1, 1, "MemberNeedle").unwrap().ids, [1]);
+    assert!(
+        track_window(&path, 2, 1, "MemberNeedle")
+            .unwrap()
+            .ids
+            .is_empty()
+    );
+}
+
+#[test]
+fn m2_storage_audit_missing_track_index_rows_cannot_shift_or_repeat_an_unfiltered_page() {
+    let directory = Directory::new("catalog_sqlite_index_gap");
+    let data = directory.path();
+    let path = data.join(FILE);
+    let catalog = sample();
+    super::super::save_catalog_only(&catalog, &path).unwrap();
+    assert_eq!(track_window(&path, 1, 1, "").unwrap().ids, [1]);
+    assert_eq!(track_window(&path, 1, 1, "Marie").unwrap().ids, [2]);
+    Connection::open(&path)
+        .unwrap()
+        .execute("DELETE FROM track_text WHERE id=1", [])
+        .unwrap();
+    let loaded = super::super::load(&path).unwrap().unwrap();
+    assert_eq!(
+        super::super::to_json(&loaded),
+        super::super::to_json(&catalog)
+    );
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let direct = track_window(&path, 1, 1, "").map(|page| page.ids);
+    let projected = reader.tracks(data, 1, 1, "").map(|page| page.ids);
+    assert!(
+        direct.is_err() && projected.is_err(),
+        "a missing index row must not substitute track2 for track1 and repeat it on the next page: direct={direct:?}, projected={projected:?}"
+    );
+    assert_eq!(track_window(&path, 1, 1, "Marie").unwrap().ids, [2]);
+    assert_eq!(reader.tracks(data, 1, 1, "Marie").unwrap().ids, [2]);
+    assert!(track_window(&path, 3, 1, "").unwrap().ids.is_empty());
+    assert!(reader.tracks(data, 3, 1, "").unwrap().ids.is_empty());
+}
+
+#[test]
+fn m2_storage_audit_out_of_range_offsets_return_empty_indexed_track_pages() {
+    use crate::query::browse::TrackFilter;
+
+    let directory = Directory::new("catalog_sqlite_track_offsets");
+    let data = directory.path();
+    let path = data.join(FILE);
+    let mut catalog = sample();
+    for release in &mut catalog.releases {
+        release.year = Some(1984);
+    }
+    super::super::save_catalog_only(&catalog, &path).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    for mode in ["none", "both"] {
+        for query in ["", "ÉCHOS"] {
+            for reverse in [false, true] {
+                let filter = TrackFilter::from_browse(&format!(
+                    r#"{{"view":"tracks","mode":"{mode}","years":[1984,1984],"alphabet":[0,26],"includeUnknownYear":true,"query":"{query}","reverse":{reverse}}}"#
+                ))
+                .unwrap();
+                let (expected, expected_histogram) = filter.select(&catalog, true);
+                for histogram in [false, true] {
+                    for offset in [0, expected.len(), expected.len() + 1, usize::MAX] {
+                        let context = format!(
+                            "mode={mode}, query={query:?}, reverse={reverse}, histogram={histogram}, offset={offset}"
+                        );
+                        let (page, bins) = reader
+                            .tracks_filtered(data, offset, 1, &filter, histogram)
+                            .unwrap_or_else(|error| panic!("{context}: {error}"));
+                        assert_eq!(page.total, expected.len(), "{context}");
+                        assert_eq!(page.ids.first(), expected.get(offset), "{context}");
+                        assert_eq!(
+                            page.ids.len(),
+                            usize::from(expected.get(offset).is_some()),
+                            "{context}"
+                        );
+                        if histogram {
+                            assert_eq!(
+                                serde_json::to_value(bins).unwrap(),
+                                serde_json::to_value(&expected_histogram).unwrap(),
+                                "{context}"
+                            );
+                        } else {
+                            assert!(bins.is_none(), "{context}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn m2_storage_audit_out_of_range_offsets_return_empty_artist_track_pages() {
+    let directory = Directory::new("catalog_sqlite_artist_track_offsets");
+    let data = directory.path();
+    let path = data.join(FILE);
+    let catalog = sample();
+    super::super::save_catalog_only(&catalog, &path).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let artist = &catalog.artists[0];
+    for query in ["", "ÉCHOS"] {
+        let complete = reader
+            .artist_tracks(data, &artist.key, query, 0, 200)
+            .unwrap()
+            .unwrap();
+        assert!(!complete.ids.is_empty());
+        for offset in [0, complete.total, complete.total + 1, usize::MAX] {
+            let page = reader
+                .artist_tracks(data, &artist.key, query, offset, 1)
+                .unwrap_or_else(|error| panic!("artist tracks {query:?}/{offset}: {error}"))
+                .unwrap();
+            assert_eq!(page.total, complete.total);
+            assert_eq!(page.ids.first(), complete.ids.get(offset));
+            assert_eq!(
+                page.ids.len(),
+                usize::from(complete.ids.get(offset).is_some())
+            );
+        }
+    }
+}
+
+#[test]
+fn m2_storage_audit_index_preparation_refuses_future_catalogues_before_writing() {
+    let future = super::super::FORMAT_VERSION + 1;
+    for version in [
+        Some(future),
+        Some(super::super::FORMAT_VERSION),
+        Some(1),
+        None,
+    ] {
+        let directory = Directory::new("catalog_sqlite_prepare_version");
+        let data = directory.path();
+        let path = data.join(FILE);
+        let catalog = sample();
+        save(&path, version.map(|_| &catalog), false).unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch("DROP INDEX browse_label_key;")
+                .unwrap();
+            if let Some(version) = version {
+                let payload: String = connection
+                    .query_row("SELECT payload FROM catalog_header", [], |row| row.get(0))
+                    .unwrap();
+                let mut header = json::parse(&payload).unwrap();
+                header.set("format_version", version.into());
+                connection
+                    .execute(
+                        "UPDATE catalog_header SET payload=?",
+                        [header.to_string_compact()],
+                    )
+                    .unwrap();
+            }
+        }
+        let before = std::fs::read(&path).unwrap();
+        let prepared = browse::prepare(&path);
+        let after = std::fs::read(&path).unwrap();
+        if version == Some(future) {
+            assert!(
+                matches!(&prepared, Err(StoreError::Version { found, expected })
+                    if *found == future && *expected == super::super::FORMAT_VERSION)
+                    && after == before,
+                "an unsupported catalogue must be refused before index migration: result={prepared:?}, database_changed={}",
+                after != before
+            );
+        } else {
+            prepared.unwrap();
+            let index_exists: bool = Connection::open(&path)
+                .unwrap()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_label_key')",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(index_exists, "version={version:?}");
+            let reader = browse::Reader::open(&path).unwrap();
+            if version.is_none() {
+                assert!(
+                    reader.is_none(),
+                    "empty storage remains selected without a catalogue"
+                );
+            } else {
+                assert_eq!(
+                    reader.unwrap().tracks(data, 0, 3, "").unwrap().ids,
+                    [0, 1, 2]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn migration_preserves_the_graph_and_original_and_publishes_updated_index_on_write() {
     let directory = Directory::new("catalog_sqlite");
     let data = directory.path();

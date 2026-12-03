@@ -5,6 +5,310 @@ use serde_json::json;
 fn filters() -> Value {
     json!({"view":"albums","mode":"years","years":[1990,2000],"alphabet":[0,26],"includeUnknownYear":false,"query":""})
 }
+
+#[test]
+fn m2_sqlite_audit_artist_collections_keep_the_sort_name_initial_selected_in_browse() {
+    use crate::{
+        model,
+        sources::{self, ArtistFacts, Confidence, Facts, SourceRecord, Sources},
+        store,
+        store_lock::test_support::Directory,
+    };
+
+    let catalog = model::build(
+        [
+            ("Blue Album", "The Blue Players", "Folk"),
+            ("Other Album", "Elsewhere", "Jazz"),
+        ]
+        .into_iter()
+        .map(|(album, artist, genre)| {
+            model::tests::track(
+                &format!("/library/{album}/opening.flac"),
+                &[
+                    ("title", "Opening"),
+                    ("album", album),
+                    ("artist", "Solo Guest"),
+                    ("albumartist", artist),
+                    ("genre", genre),
+                    ("date", "1995"),
+                ],
+                1000,
+            )
+        })
+        .collect(),
+        vec!["/library".into()],
+        42,
+        &[],
+    );
+    let artist = catalog
+        .artists
+        .iter()
+        .find(|row| row.name == "The Blue Players")
+        .unwrap();
+    assert_eq!(artist.sort_name, "Blue Players, The");
+    let album = catalog
+        .releases
+        .iter()
+        .find(|row| row.title == "Blue Album")
+        .unwrap();
+    let expected_tracks = album.track_ids.clone();
+    let directory = Directory::new("artist-collection-initials");
+    let path = directory.path().join(store::sqlite::FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = store::sqlite::browse::Reader::open(&path).unwrap().unwrap();
+    let data = UserData::default();
+
+    for (manual_sort, selected_initial) in [(None, 2), (Some("Zed Players"), 26)] {
+        let mut sources = Sources::default();
+        if let Some(sort_name) = manual_sort {
+            sources.set(SourceRecord {
+                key: artist.key.clone(),
+                source: sources::ARTIST_DISPLAY.into(),
+                source_id: None,
+                confidence: Confidence::Identified,
+                fetched_at: 1,
+                facts: Facts::Artist(ArtistFacts {
+                    sort_name: Some(sort_name.into()),
+                    ..Default::default()
+                }),
+            });
+        }
+        let context = Context::new(&catalog, &data, "alice").with_sources(&sources);
+        let displayed = reader
+            .select_artists(
+                0,
+                10,
+                &store::sqlite::browse::Selection {
+                    by_name: true,
+                    principal: true,
+                    artist_display: Some(&sources),
+                    alphabet: Some((selected_initial, selected_initial)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(displayed.ids, [artist.id]);
+
+        for view in ["artists", "countries", "genres"] {
+            let mut rule = filters();
+            rule["view"] = json!(view);
+            rule["mode"] = json!("alphabet");
+            if view == "countries" {
+                rule["countries"] = json!([null]);
+            } else if view == "genres" {
+                rule["genres"] = json!(["Folk"]);
+            }
+            for initial in [selected_initial, 20] {
+                rule["alphabet"] = json!([initial, initial]);
+                let expected = if initial == selected_initial {
+                    expected_tracks.clone()
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(
+                    tracks(&parse(&rule.to_string()).unwrap(), &context),
+                    expected,
+                    "{view}: retained sort={manual_sort:?}, initial={initial}"
+                );
+            }
+            // Hiding the alphabet rail must not retain its last interval.
+            rule["mode"] = json!("years");
+            let selected = tracks(&parse(&rule.to_string()).unwrap(), &context);
+            assert!(selected.iter().all(|id| catalog.track(*id).is_some()));
+            assert_eq!(selected.len(), if view == "genres" { 1 } else { 2 });
+        }
+    }
+    assert_eq!(artist.name, "The Blue Players");
+    assert_eq!(artist.sort_name, "Blue Players, The");
+}
+
+#[test]
+fn m2_sqlite_audit_artist_collections_search_the_projected_manual_names() {
+    use crate::{
+        model,
+        sources::{self, ArtistFacts, Confidence, Facts, SourceRecord, Sources},
+        store,
+        store_lock::test_support::Directory,
+    };
+
+    let catalog = model::build(
+        vec![model::tests::track(
+            "/library/album/opening.flac",
+            &[
+                ("title", "Opening"),
+                ("album", "Blue Album"),
+                ("artist", "The Blue Players"),
+            ],
+            1000,
+        )],
+        vec!["/library".into()],
+        42,
+        &[],
+    );
+    let artist = &catalog.artists[0];
+    let mut sources = Sources::default();
+    sources.set(SourceRecord {
+        key: artist.key.clone(),
+        source: sources::ARTIST_DISPLAY.into(),
+        source_id: None,
+        confidence: Confidence::Identified,
+        fetched_at: 1,
+        facts: Facts::Artist(ArtistFacts {
+            sort_name: Some("Zed Players".into()),
+            aliases: vec!["Quiet Stage".into()],
+            ..Default::default()
+        }),
+    });
+    let directory = Directory::new("artist-collection-display-search");
+    let path = directory.path().join(store::sqlite::FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = store::sqlite::browse::Reader::open(&path).unwrap().unwrap();
+    assert_eq!(
+        reader
+            .select_artists(
+                0,
+                10,
+                &store::sqlite::browse::Selection {
+                    query: "Zed Players",
+                    principal: true,
+                    artist_display: Some(&sources),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .ids,
+        [artist.id]
+    );
+    let data = UserData::default();
+    for projected in [true, false] {
+        let context = Context::new(&catalog, &data, "alice");
+        let context = if projected {
+            context.with_sources(&sources)
+        } else {
+            context
+        };
+        for view in ["artists", "countries", "genres"] {
+            for query in [
+                "Zed Players",
+                "Quiet Stage",
+                "The Blue Players",
+                "Unrelated",
+            ] {
+                let mut rule = filters();
+                rule["view"] = json!(view);
+                rule["mode"] = json!("none");
+                rule["query"] = json!(query);
+                let expected = if query == "The Blue Players"
+                    || (projected && matches!(query, "Zed Players" | "Quiet Stage"))
+                {
+                    vec![catalog.tracks[0].id]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(
+                    tracks(&parse(&rule.to_string()).unwrap(), &context),
+                    expected,
+                    "{view}: projected={projected}, query={query}"
+                );
+            }
+        }
+    }
+    assert_eq!(artist.name, "The Blue Players");
+    assert_eq!(artist.sort_name, "Blue Players, The");
+    assert!(artist.aliases.is_empty());
+
+    // A catalogue alias can come from another album: the canonical album's
+    // raw tags cannot substitute for keeping that alias in artist search.
+    let catalog = model::build(
+        [
+            ("Blue Album", "The Blue Players"),
+            ("Alias Album", "Blue Ensemble"),
+        ]
+        .into_iter()
+        .map(|(album, artist)| {
+            model::tests::track(
+                &format!("/library/{album}/opening.flac"),
+                &[("title", "Opening"), ("album", album), ("artist", artist)],
+                1000,
+            )
+        })
+        .collect(),
+        vec!["/library".into()],
+        42,
+        &[model::identity::Chosen {
+            spelling: crate::text::normalize("Blue Ensemble"),
+            filed_as: crate::text::normalize("The Blue Players"),
+        }],
+    );
+    assert_eq!(catalog.artists.len(), 1);
+    assert_eq!(catalog.releases.len(), 2);
+    let artist = &catalog.artists[0];
+    assert!(
+        catalog
+            .releases
+            .iter()
+            .all(|release| release.album_artist_id == Some(artist.id))
+    );
+    let original_name = artist.name.clone();
+    let original_sort_name = artist.sort_name.clone();
+    assert_eq!(artist.aliases, ["blue ensemble"]);
+    let expected_tracks: Vec<_> = catalog
+        .releases
+        .iter()
+        .flat_map(|release| release.track_ids.iter().copied())
+        .collect();
+    assert_eq!(expected_tracks.len(), 2);
+    let directory = Directory::new("artist-collection-graph-alias-search");
+    let path = directory.path().join(store::sqlite::FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = store::sqlite::browse::Reader::open(&path).unwrap().unwrap();
+    assert_eq!(
+        reader
+            .select_artists(
+                0,
+                10,
+                &store::sqlite::browse::Selection {
+                    query: "blue ensemble",
+                    principal: true,
+                    artist_display: Some(&sources),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .ids,
+        [artist.id]
+    );
+    for projected in [false, true] {
+        let context = Context::new(&catalog, &data, "alice");
+        let context = if projected {
+            context.with_sources(&sources)
+        } else {
+            context
+        };
+        for view in ["artists", "countries", "genres"] {
+            for query in ["Blue Ensemble", "Zed Players", "Quiet Stage"] {
+                let mut rule = filters();
+                rule["view"] = json!(view);
+                rule["mode"] = json!("none");
+                rule["query"] = json!(query);
+                let expected = if query == "Blue Ensemble" || projected {
+                    expected_tracks.clone()
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(
+                    tracks(&parse(&rule.to_string()).unwrap(), &context),
+                    expected,
+                    "{view}: retained graph alias, projected={projected}, query={query}"
+                );
+            }
+        }
+    }
+    assert_eq!(artist.name, original_name);
+    assert_eq!(artist.sort_name, original_sort_name);
+    assert_eq!(artist.aliases, ["blue ensemble"]);
+}
+
 #[test]
 fn dynamic_filters_accept_future_releases_and_hidden_rails_do_not_filter() {
     let mut c = Catalog {

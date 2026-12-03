@@ -510,12 +510,12 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                     label
                         .mbid
                         .as_deref()
-                        .is_some_and(|id| id.eq_ignore_ascii_case(&wanted))
+                        .is_some_and(|id| crate::musicbrainz::same_id(id, &wanted))
                         || context
                             .sourced
                             .label_mbids
                             .get(&label.id)
-                            .is_some_and(|id| id.eq_ignore_ascii_case(&wanted))
+                            .is_some_and(|id| crate::musicbrainz::same_id(id, &wanted))
                 }),
                 Field::Label => context
                     .catalog
@@ -535,7 +535,7 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                         if by_mbid {
                             a.mbid
                                 .as_deref()
-                                .is_some_and(|id| id.eq_ignore_ascii_case(&wanted))
+                                .is_some_and(|id| crate::musicbrainz::same_id(id, &wanted))
                         } else {
                             a.key.contains(&wanted)
                                 || a.aliases
@@ -550,7 +550,7 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                         .flatten()
                         .any(|credit| {
                             if by_mbid {
-                                credit.artist_mbid.eq_ignore_ascii_case(&wanted)
+                                crate::musicbrainz::same_id(&credit.artist_mbid, &wanted)
                             } else {
                                 text::normalize(&credit.artist_name).contains(&wanted)
                                     || credit
@@ -592,7 +592,7 @@ pub struct Context<'a> {
     /// Whose opinions count.
     pub owner: &'a str,
     /// Certain external relationships, indexed once for this evaluation.
-    sourced: SourcedRelations,
+    sourced: SourcedRelations<'a>,
     browse_claims: browse::Claims,
     local: indexes::LocalIndexes<'a>,
     pub(crate) artist_display: std::collections::BTreeMap<Id, (String, Vec<String>)>,
@@ -650,7 +650,8 @@ impl<'a> Context<'a> {
 }
 
 #[derive(Default)]
-struct SourcedRelations {
+struct SourcedRelations<'a> {
+    artists: Option<crate::credit_artists::CreditArtists<'a>>,
     works: BTreeMap<Id, Vec<crate::sources::WorkLink>>,
     work_parents: BTreeMap<Id, Vec<crate::sources::WorkParentLink>>,
     credits: BTreeMap<Id, Vec<crate::sources::CreditLink>>,
@@ -658,9 +659,12 @@ struct SourcedRelations {
     label_mbids: BTreeMap<Id, String>,
 }
 
-impl SourcedRelations {
-    fn new(catalog: &Catalog, sources: &crate::sources::Sources) -> SourcedRelations {
-        let mut indexed = SourcedRelations::default();
+impl<'a> SourcedRelations<'a> {
+    fn new(catalog: &'a Catalog, sources: &crate::sources::Sources) -> Self {
+        let mut indexed = SourcedRelations {
+            artists: Some(crate::credit_artists::CreditArtists::new(catalog, sources)),
+            ..Default::default()
+        };
         for link in sources
             .work_links(catalog)
             .into_iter()
@@ -795,7 +799,7 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
         Test::MusicBrainz(wanted) if supports_mbid(&term.field) => {
             values_of(&term.field, context, track, true)
                 .iter()
-                .any(|value| value.eq_ignore_ascii_case(wanted))
+                .any(|value| crate::musicbrainz::same_id(value, wanted))
         }
         Test::MusicBrainz(_) => false,
     }
@@ -947,7 +951,7 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
                 }
             }
             for credit in sourced_credits(context, track) {
-                extend_sourced_credit_values(credit, &mut values, mbids);
+                extend_sourced_credit_values(context, credit, &mut values, mbids);
             }
             values
         }
@@ -1086,9 +1090,11 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
                 }
             }
             for credit in sourced_credits(context, track) {
-                if let Some(reference) =
-                    EntityRef::parse_token(&format!("artist:mbid:{}", credit.artist_mbid))
-                    && let Some(id) = reference.resolve(catalog)
+                if let Some(id) = context
+                    .sourced
+                    .artists
+                    .as_ref()
+                    .and_then(|artists| artists.credit(credit))
                 {
                     entities.push((EntityKind::Artist, id));
                 }
@@ -1233,12 +1239,23 @@ fn sourced_credits<'a>(
 }
 
 fn extend_sourced_credit_values(
+    context: &Context,
     credit: &crate::sources::CreditLink,
     values: &mut Vec<String>,
     mbids: bool,
 ) {
+    if let Some(id) = context
+        .sourced
+        .artists
+        .as_ref()
+        .and_then(|artists| artists.credit(credit))
+    {
+        extend_artist_values(context.catalog, id, values, mbids);
+    }
     if mbids {
-        push_unique(values, credit.artist_mbid.clone());
+        if !credit.artist_mbid.is_empty() {
+            push_unique(values, credit.artist_mbid.clone());
+        }
         return;
     }
     push_unique(values, credit.artist_name.clone());
@@ -1268,7 +1285,7 @@ fn credit_values(
         .into_iter()
         .filter(|credit| wanted(&credit.role, &credit.attributes))
     {
-        extend_sourced_credit_values(credit, &mut values, mbids);
+        extend_sourced_credit_values(context, credit, &mut values, mbids);
     }
     values
 }
@@ -1302,7 +1319,7 @@ fn participation_values(
     distinct_performers.extend(
         sourced_performing
             .iter()
-            .map(|credit| sourced_artist_key(catalog, credit)),
+            .map(|credit| sourced_artist_key(context, credit)),
     );
     if matches!(field, Field::Contributor) {
         let mut values = Vec::new();
@@ -1316,13 +1333,13 @@ fn participation_values(
             .into_iter()
             .filter(|credit| !crate::model::is_performing_role(&credit.role))
         {
-            extend_sourced_credit_values(credit, &mut values, mbids);
+            extend_sourced_credit_values(context, credit, &mut values, mbids);
         }
         return values;
     }
     let Some(release) = release else {
         return if matches!(field, Field::Collaborator) && distinct_performers.len() > 1 {
-            performer_values(catalog, &performing, &sourced_performing, mbids)
+            performer_values(context, &performing, &sourced_performing, mbids)
         } else {
             Vec::new()
         };
@@ -1337,8 +1354,8 @@ fn participation_values(
                     }
                 }
                 for credit in sourced_performing {
-                    if !is_album_artist(catalog, release, credit) {
-                        extend_sourced_credit_values(credit, &mut values, mbids);
+                    if !is_album_artist(context, release, credit) {
+                        extend_sourced_credit_values(context, credit, &mut values, mbids);
                     }
                 }
             }
@@ -1351,15 +1368,15 @@ fn participation_values(
                     }
                 }
                 for credit in sourced_performing {
-                    if !is_album_artist(catalog, release, credit) {
-                        extend_sourced_credit_values(credit, &mut values, mbids);
+                    if !is_album_artist(context, release, credit) {
+                        extend_sourced_credit_values(context, credit, &mut values, mbids);
                     }
                 }
             }
         }
         Field::Contributor => unreachable!("contributors are handled before release lookup"),
         Field::Collaborator if distinct_performers.len() > 1 => {
-            return performer_values(catalog, &performing, &sourced_performing, mbids);
+            return performer_values(context, &performing, &sourced_performing, mbids);
         }
         _ => {}
     }
@@ -1372,15 +1389,25 @@ fn local_artist_key(catalog: &Catalog, artist_id: Id) -> String {
         .map(|artist| {
             artist
                 .mbid
-                .clone()
+                .as_deref()
+                .map(|id| crate::musicbrainz::id_key(id).into_owned())
                 .unwrap_or_else(|| format!("name:{}", artist.key))
         })
         .unwrap_or_else(|| format!("local:{artist_id}"))
 }
 
-fn sourced_artist_key(catalog: &Catalog, credit: &crate::sources::CreditLink) -> String {
+fn sourced_artist_key(context: &Context, credit: &crate::sources::CreditLink) -> String {
+    let catalog = context.catalog;
+    if let Some(id) = context
+        .sourced
+        .artists
+        .as_ref()
+        .and_then(|artists| artists.credit(credit))
+    {
+        return local_artist_key(catalog, id);
+    }
     if !credit.artist_mbid.trim().is_empty() {
-        return credit.artist_mbid.clone();
+        return crate::musicbrainz::id_key(&credit.artist_mbid).into_owned();
     }
     let credited_key = credit.credited_as.as_deref().map(text::normalize);
     if let Some(artist) = catalog.artists.iter().find(|artist| {
@@ -1393,22 +1420,26 @@ fn sourced_artist_key(catalog: &Catalog, credit: &crate::sources::CreditLink) ->
 }
 
 fn is_album_artist(
-    catalog: &Catalog,
+    context: &Context,
     release: &crate::model::Release,
     credit: &crate::sources::CreditLink,
 ) -> bool {
-    let Some(artist) = release.album_artist_id.and_then(|id| catalog.artist(id)) else {
+    let Some(artist) = release
+        .album_artist_id
+        .and_then(|id| context.catalog.artist(id))
+    else {
         return false;
     };
-    local_artist_key(catalog, artist.id) == sourced_artist_key(catalog, credit)
+    local_artist_key(context.catalog, artist.id) == sourced_artist_key(context, credit)
 }
 
 fn performer_values(
-    catalog: &Catalog,
+    context: &Context,
     local: &[&crate::model::Credit],
     sourced: &[&crate::sources::CreditLink],
     mbids: bool,
 ) -> Vec<String> {
+    let catalog = context.catalog;
     let mut values = Vec::new();
     let mut seen = BTreeSet::new();
     for credit in local {
@@ -1417,7 +1448,7 @@ fn performer_values(
         }
     }
     for credit in sourced {
-        extend_sourced_credit_values(credit, &mut values, mbids);
+        extend_sourced_credit_values(context, credit, &mut values, mbids);
     }
     values
 }

@@ -151,9 +151,10 @@ impl Catalog {
                 .iter()
                 .filter(|recording| {
                     recording.track_ids.iter().any(|&track_id| {
-                        self.track(track_id)
-                            .and_then(|track| self.file(track.file_id))
-                            .is_some_and(|file| file.path == path)
+                        self.track(track_id).is_some_and(|track| {
+                            self.file(track.file_id)
+                                .is_some_and(|file| track.matches_source_key(&file.path, path))
+                        })
                     })
                 })
                 .collect();
@@ -164,7 +165,10 @@ impl Catalog {
             .filter(|recording| {
                 recording.key == key
                     || recording.key.contains(&key)
-                    || recording.mbid.as_deref() == Some(query)
+                    || recording
+                        .mbid
+                        .as_deref()
+                        .is_some_and(|id| crate::musicbrainz::same_id(id, query))
             })
             .collect()
     }
@@ -174,7 +178,11 @@ impl Catalog {
         let key = text::normalize(query);
         self.works
             .iter()
-            .filter(|work| work.key == key || work.key.contains(&key) || work.mbid == query)
+            .filter(|work| {
+                work.key == key
+                    || work.key.contains(&key)
+                    || crate::musicbrainz::same_id(&work.mbid, query)
+            })
             .collect()
     }
 
@@ -183,7 +191,11 @@ impl Catalog {
         let key = text::normalize(query);
         self.release_groups
             .iter()
-            .filter(|group| group.key == key || group.key.contains(&key) || group.mbid == query)
+            .filter(|group| {
+                group.key == key
+                    || group.key.contains(&key)
+                    || crate::musicbrainz::same_id(&group.mbid, query)
+            })
             .collect()
     }
 
@@ -721,7 +733,12 @@ impl Catalog {
         let identified: Vec<&Release> = self
             .releases
             .iter()
-            .filter(|release| release.mbid.as_deref() == Some(title))
+            .filter(|release| {
+                release
+                    .mbid
+                    .as_deref()
+                    .is_some_and(|id| crate::musicbrainz::same_id(id, title))
+            })
             .collect();
         if !identified.is_empty() {
             return (identified, TitleMatch::Exact);
@@ -847,7 +864,12 @@ impl Catalog {
     /// Releases holding at least one track of a genre, or carrying it whole.
     pub fn releases_of_genre(&self, genre_id: Id) -> Vec<Id> {
         let tracks: BTreeSet<Id> = self.tracks_of_genre(genre_id).into_iter().collect();
-        let mut releases: BTreeSet<Id> = BTreeSet::new();
+        let mut releases: BTreeSet<Id> = self
+            .genre_links
+            .iter()
+            .filter(|link| link.genre_id == genre_id && link.entity_kind == EntityKind::Release)
+            .filter_map(|link| self.release(link.entity_id).map(|release| release.id))
+            .collect();
         for track in self.tracks.iter().filter(|t| tracks.contains(&t.id)) {
             if let Some(id) = track.release_id {
                 releases.insert(id);

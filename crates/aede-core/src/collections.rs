@@ -143,7 +143,21 @@ impl ManualCollection {
         }
         for station in stations {
             station.validate()?;
-            next.radios.insert(station.uuid.clone(), station.clone());
+            let mut matching = next
+                .radios
+                .keys()
+                .filter(|uuid| uuid.eq_ignore_ascii_case(&station.uuid));
+            let mut snapshot = station.clone();
+            if let Some(uuid) = matching.next() {
+                if matching.next().is_some() {
+                    return Err(
+                        "Radio identity has multiple retained snapshots; remove it before adding it again."
+                            .into(),
+                    );
+                }
+                snapshot.uuid = uuid.clone();
+            }
+            next.radios.insert(snapshot.uuid.clone(), snapshot);
         }
         next.encode()?;
         Ok(next)
@@ -167,7 +181,10 @@ impl ManualCollection {
                     return Err("Adding a radio requires its directory snapshot.".into());
                 }
                 radio::validate_uuid(uuid)?;
-                result.radios.remove(uuid);
+                // Legacy documents retain case variants until an explicit removal.
+                result
+                    .radios
+                    .retain(|identity, _| !identity.eq_ignore_ascii_case(uuid));
                 continue;
             }
             let reference = EntityRef::parse_token(token)

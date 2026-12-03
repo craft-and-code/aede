@@ -21,7 +21,7 @@ pub struct Relink {
     // Local IDs may be reassigned on import. Keep the original sequence to
     // distinguish successive decisions made in the same second on one store.
     pub(super) origin_id: u64,
-    pub(super) before: UserData,
+    pub(crate) before: UserData,
 }
 
 /// Counts of personal records moved by one explicit reattachment.

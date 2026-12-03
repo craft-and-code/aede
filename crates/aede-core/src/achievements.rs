@@ -168,6 +168,41 @@ pub fn refresh(
     advanced: bool,
     at: u64,
 ) -> Result<Value, String> {
+    let (projection, value, unlocked_count) = prepare(catalog, data, owner, advanced, at)?;
+    if unlocked_count > 256 || !crate::user::valid_preference(KEY, &value) {
+        return Err("achievement store exceeds its bound".into());
+    }
+    if let Some(row) = data
+        .client_preferences
+        .iter_mut()
+        .find(|row| row.owner == owner && row.key == KEY)
+    {
+        row.value = value;
+    } else {
+        if data.client_preferences.len() >= 8192 {
+            return Err("personal store is full".into());
+        }
+        data.client_preferences.push(ClientPreference {
+            owner: owner.into(),
+            key: KEY.into(),
+            value,
+        });
+    }
+    Ok(projection)
+}
+
+/// Project current progress without retaining unlocks or reserving a preference slot.
+pub fn project(catalog: &Catalog, data: &UserData, owner: &str, at: u64) -> Result<Value, String> {
+    prepare(catalog, data, owner, false, at).map(|(projection, _, _)| projection)
+}
+
+fn prepare(
+    catalog: &Catalog,
+    data: &UserData,
+    owner: &str,
+    advanced: bool,
+    at: u64,
+) -> Result<(Value, String, usize), String> {
     let row = data
         .client_preferences
         .iter()
@@ -202,36 +237,15 @@ pub fn refresh(
         }
     }
     let value = json!({"version":1,"unlocked":unlocked,"search":search}).to_string();
-    if !crate::user::valid_preference(KEY, &value) {
-        return Err("achievement store exceeds its bound".into());
-    }
-    match row {
-        Some(i) => data.client_preferences[i].value = value,
-        None => {
-            if data.client_preferences.len() >= 8192
-                || data
-                    .client_preferences
-                    .iter()
-                    .filter(|r| r.owner == owner)
-                    .count()
-                    >= 64
-            {
-                return Err("personal store is full".into());
-            }
-            data.client_preferences.push(ClientPreference {
-                owner: owner.into(),
-                key: KEY.into(),
-                value,
-            });
-        }
-    }
     let items:Vec<_>=definitions.iter().enumerate().map(|(index,d)| {
   if let Some(at)=unlocked.get(&d.id) {json!({"slot":index,"unlocked_at":at,"title":{"fr":d.fr,"en":d.en},"description":{"fr":d.detail_fr,"en":d.detail_en},"icon":d.icon})}
   else {json!({"slot":index,"unlocked_at":null})}
  }).collect();
-    Ok(
+    Ok((
         json!({"items":items,"unlocked":definitions.iter().filter(|d|unlocked.contains_key(&d.id)).count(),"total":definitions.len()}),
-    )
+        value,
+        unlocked.len(),
+    ))
 }
 #[cfg(test)]
 #[path = "achievements_tests.rs"]

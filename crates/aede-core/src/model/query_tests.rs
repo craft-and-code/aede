@@ -9,6 +9,213 @@ use crate::model::build;
 use crate::model::tests::{example_catalog, first_release, track};
 
 #[test]
+fn m2_transfer_audit_direct_release_genres_survive_an_empty_track_set() {
+    use crate::{store, store_lock::test_support::Directory};
+
+    let catalog = Catalog {
+        roots: vec!["/library".into()],
+        scanned_at: 42,
+        artists: vec![Artist {
+            id: 0,
+            name: "Example Player".into(),
+            sort_name: "Example Player".into(),
+            key: "example player".into(),
+            ..Default::default()
+        }],
+        releases: vec![Release {
+            id: 0,
+            title: "Empty Edition".into(),
+            key: "empty edition".into(),
+            folder: "/library/Empty Edition".into(),
+            album_artist_id: Some(0),
+            ..Default::default()
+        }],
+        genres: vec![Genre {
+            id: 0,
+            name: "Ambient".into(),
+            key: "ambient".into(),
+        }],
+        genre_links: vec![crate::model::GenreLink {
+            entity_kind: EntityKind::Release,
+            entity_id: 0,
+            genre_id: 0,
+        }],
+        ..Default::default()
+    };
+    let directory = Directory::new("empty-release-genre");
+    let path = directory.path().join("catalog.json");
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let restored = store::load_catalog_only(&path).unwrap().unwrap();
+    assert_eq!(restored.releases.len(), 1);
+    assert!(restored.releases[0].track_ids.is_empty());
+    assert_eq!(
+        restored.genres_of(EntityKind::Release, 0)[0].name,
+        "Ambient"
+    );
+    assert!(restored.tracks_of_genre(0).is_empty());
+    let data = crate::user::UserData::default();
+    let context = crate::query::Context::new(&restored, &data, "local");
+    assert!(crate::query::run(&crate::query::parse("genre:Ambient").unwrap(), &context).is_empty());
+    assert_eq!(restored.releases_of_genre(0), [0]);
+
+    let mut mixed = build(
+        vec![track(
+            "/library/Full Edition/opening.flac",
+            &[
+                ("title", "Opening"),
+                ("album", "Full Edition"),
+                ("artist", "Example Player"),
+                ("genre", "Ambient"),
+            ],
+            1000,
+        )],
+        vec!["/library".into()],
+        42,
+        &[],
+    );
+    assert_eq!(mixed.genres[0].name, "Ambient");
+    let mut empty = restored.releases[0].clone();
+    empty.id = 1;
+    mixed.releases.push(empty);
+    for (entity_kind, entity_id) in [
+        (EntityKind::Release, 1),
+        (EntityKind::Release, 1),
+        (EntityKind::Track, 0),
+    ] {
+        mixed.genre_links.push(crate::model::GenreLink {
+            entity_kind,
+            entity_id,
+            genre_id: 0,
+        });
+    }
+    crate::model::rebuild_relations(&mut mixed);
+    store::save_catalog_only(&mixed, &path).unwrap();
+    let mixed = store::load_catalog_only(&path).unwrap().unwrap();
+    assert_eq!(mixed.tracks_of_genre(0), [0]);
+    assert_eq!(mixed.releases_of_genre(0), [0, 1]);
+    assert!(mixed.releases_of_genre(99).is_empty());
+}
+
+#[test]
+fn m1_audit_virtual_recordings_resolve_their_exact_source_references() {
+    for sacd in [false, true] {
+        let catalog = Catalog {
+            files: vec![AudioFile {
+                path: "/music/disc.iso".into(),
+                ..Default::default()
+            }],
+            tracks: (0..2)
+                .map(|id| Track {
+                    id,
+                    recording_id: id,
+                    image_member: (!sacd).then(|| format!("audio/{id}.flac")),
+                    sacd: sacd.then_some(crate::sacd::Selection {
+                        area: 0,
+                        track: id as u8,
+                        first_frame: id * 750,
+                        frames: 750,
+                    }),
+                    ..Default::default()
+                })
+                .collect(),
+            recordings: (0..2)
+                .map(|id| Recording {
+                    id,
+                    track_ids: vec![id],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        for id in 0..2 {
+            let reference =
+                crate::user::EntityRef::of(&catalog, EntityKind::Recording, id).unwrap();
+            assert_eq!(
+                catalog
+                    .find_recordings(&reference.key)
+                    .iter()
+                    .map(|row| row.id)
+                    .collect::<Vec<_>>(),
+                [id],
+                "SACD={sacd}, recording={id}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_audit_declared_entity_identifiers_match_uuid_case_and_keep_legacy_literal() {
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for (stored, query, expected) in [
+        (uuid.to_ascii_uppercase(), uuid, vec![0]),
+        ("OPAQUE-ID".into(), "opaque-id", vec![]),
+        ("OPAQUE-ID".into(), "OPAQUE-ID", vec![0]),
+    ] {
+        let catalog = Catalog {
+            recordings: vec![Recording {
+                title: "Example Performance".into(),
+                key: "example performance".into(),
+                mbid: Some(stored.clone()),
+                ..Default::default()
+            }],
+            works: vec![Work {
+                title: "Example Work".into(),
+                key: "example work".into(),
+                mbid: stored.clone(),
+                ..Default::default()
+            }],
+            release_groups: vec![ReleaseGroup {
+                title: "Example Group".into(),
+                key: "example group".into(),
+                mbid: stored.clone(),
+                ..Default::default()
+            }],
+            releases: vec![Release {
+                title: "Example Edition".into(),
+                key: "example edition".into(),
+                mbid: Some(stored.clone()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for (kind, actual) in [
+            (
+                "recording",
+                catalog
+                    .find_recordings(query)
+                    .iter()
+                    .map(|row| row.id)
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "work",
+                catalog.find_works(query).iter().map(|row| row.id).collect(),
+            ),
+            (
+                "group",
+                catalog
+                    .find_release_groups(query)
+                    .iter()
+                    .map(|row| row.id)
+                    .collect(),
+            ),
+            (
+                "release",
+                catalog
+                    .find_releases(query)
+                    .0
+                    .iter()
+                    .map(|row| row.id)
+                    .collect(),
+            ),
+        ] {
+            assert_eq!(actual, expected, "{kind}: {stored} queried as {query}");
+        }
+        assert_eq!(catalog.works[0].mbid, stored);
+    }
+}
+
+#[test]
 fn artist_lookup_keeps_merged_spellings_and_preserves_ambiguous_aliases() {
     let mut catalog = build(
         vec![

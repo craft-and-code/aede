@@ -3,6 +3,90 @@ use crate::model::builder::{ScannedFile, build};
 use crate::sources::{ArtistFacts, Confidence, SourceRecord, Sources};
 use crate::tags::RawTags;
 
+#[test]
+fn missing_comparison_respects_uuid_case_for_owned_redirected_and_set_aside_groups() {
+    use crate::model::EntityKind;
+    use crate::sources::ReleaseFacts;
+    use crate::user::{EntityRef, SetAside};
+    let canonical = "abcdef01-2345-4678-9abc-abcdef012345";
+    let alias = "fedcba98-7654-4321-8fed-cba987654321";
+    let other = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    for (local, known, redirected, expected_missing) in [
+        (
+            canonical.to_uppercase(),
+            canonical.to_string(),
+            false,
+            false,
+        ),
+        (
+            canonical.to_string(),
+            canonical.to_uppercase(),
+            false,
+            false,
+        ),
+        (alias.to_uppercase(), canonical.to_string(), true, false),
+        (canonical.to_uppercase(), alias.to_uppercase(), true, false),
+        (other.to_string(), canonical.to_string(), true, true),
+        (alias.to_string(), canonical.to_string(), false, true),
+    ] {
+        let catalog = shelf(&[("Local title", Some(&local))]);
+        let mut held = Sources::default();
+        held.set(SourceRecord {
+            key: "example artist".into(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts {
+                discography: vec![KnownRelease {
+                    mbid: known.clone(),
+                    title: "Provider title".into(),
+                    first_released: None,
+                    primary_type: Some("Album".into()),
+                    secondary_types: vec![],
+                }],
+                ..Default::default()
+            }),
+        });
+        if redirected {
+            held.set(SourceRecord {
+                key: EntityRef::of(&catalog, EntityKind::Release, 0).unwrap().key,
+                source: sources::MUSICBRAINZ.into(),
+                source_id: Some(canonical.into()),
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Release(ReleaseFacts {
+                    lookup_mbid: Some(alias.into()),
+                    ..Default::default()
+                }),
+            });
+        }
+        let loaded = sources::from_json(&sources::to_json(&held)).unwrap();
+        assert_eq!(
+            absent(&catalog, &loaded, &[], false).len(),
+            usize::from(expected_missing),
+            "local={local}, known={known}, redirect={redirected}"
+        );
+        let aside = vec![SetAside {
+            release_group: known.to_uppercase(),
+            title: "Provider title".into(),
+            owner: crate::user::LOCAL_USER.into(),
+            created_at: 1,
+        }];
+        assert!(absent(&catalog, &loaded, &aside, false).is_empty());
+        let all = absent(&catalog, &loaded, &aside, true);
+        assert_eq!(all.len(), usize::from(expected_missing));
+        if expected_missing {
+            assert!(all[0].set_aside);
+        }
+        assert_eq!(
+            catalog.releases[0].release_group_mbid.as_deref(),
+            Some(local.as_str())
+        );
+        assert_eq!(sources::to_json(&loaded), sources::to_json(&held));
+    }
+}
+
 fn shelf(albums: &[(&str, Option<&str>)]) -> Catalog {
     shelf_for(
         &albums
@@ -375,5 +459,358 @@ fn explicit_group_identity_precedes_title_fallback_without_losing_a_tagged_shelf
             usize::from(expected_missing)
         );
         assert_eq!(sources::to_json(&held), before);
+    }
+}
+
+#[test]
+fn m1_strict_audit_trusted_group_identification_recognizes_an_untagged_owned_album() {
+    use crate::model::EntityKind;
+    use crate::sources::{ReleaseFacts, ReviewDecision, SourceReview};
+    use crate::user::EntityRef;
+
+    let group = "11111111-1111-4111-8111-111111111111";
+    let other = "22222222-2222-4222-8222-222222222222";
+    for (name, local, confidence, decision, edition, detached, source, expected) in [
+        (
+            "identified",
+            None,
+            Confidence::Identified,
+            None,
+            false,
+            false,
+            sources::MUSICBRAINZ,
+            [0, 1],
+        ),
+        (
+            "pending",
+            None,
+            Confidence::Matched(85),
+            None,
+            false,
+            false,
+            sources::MUSICBRAINZ,
+            [1, 0],
+        ),
+        (
+            "accepted",
+            None,
+            Confidence::Matched(85),
+            Some(ReviewDecision::Accepted),
+            false,
+            false,
+            sources::MUSICBRAINZ,
+            [0, 1],
+        ),
+        (
+            "rejected",
+            None,
+            Confidence::Identified,
+            Some(ReviewDecision::Rejected),
+            false,
+            false,
+            sources::MUSICBRAINZ,
+            [1, 0],
+        ),
+        (
+            "tag conflict",
+            Some(other),
+            Confidence::Matched(85),
+            Some(ReviewDecision::Accepted),
+            false,
+            false,
+            sources::MUSICBRAINZ,
+            [1, 1],
+        ),
+        (
+            "edition fallback",
+            None,
+            Confidence::Matched(85),
+            Some(ReviewDecision::Accepted),
+            true,
+            false,
+            sources::MUSICBRAINZ,
+            [1, 0],
+        ),
+        (
+            "detached",
+            None,
+            Confidence::Identified,
+            None,
+            false,
+            true,
+            sources::MUSICBRAINZ,
+            [1, 0],
+        ),
+        (
+            "foreign provider",
+            None,
+            Confidence::Identified,
+            None,
+            false,
+            false,
+            "other",
+            [1, 0],
+        ),
+        (
+            "owned tag stays authoritative",
+            Some(group),
+            Confidence::Matched(85),
+            Some(ReviewDecision::Accepted),
+            false,
+            false,
+            sources::MUSICBRAINZ,
+            [0, 0],
+        ),
+    ] {
+        for (variant, (local_title, known_title, source_group)) in [
+            ("Local spelling", "Official spelling", group),
+            ("Same title", "Same title", other),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let expected = expected[variant];
+            let catalog = shelf(&[(local_title, local)]);
+            let mut entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+            if detached {
+                entity.key = "an album removed from the catalogue".into();
+            }
+            let mut held = Sources::default();
+            held.set(SourceRecord {
+                key: "example artist".into(),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into()),
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Artist(ArtistFacts {
+                    discography: vec![KnownRelease {
+                        mbid: group.into(),
+                        title: known_title.into(),
+                        first_released: Some("2020".into()),
+                        primary_type: Some("Album".into()),
+                        secondary_types: vec![],
+                    }],
+                    discography_fetched_at: Some(1),
+                    ..Default::default()
+                }),
+            });
+            held.set(SourceRecord {
+                key: entity.key.clone(),
+                source: source.into(),
+                source_id: Some(source_group.into()),
+                fetched_at: 2,
+                confidence,
+                facts: Facts::Release(ReleaseFacts {
+                    edition_mbid: edition.then(|| source_group.into()),
+                    ..Default::default()
+                }),
+            });
+            if let Some(decision) = decision {
+                held.set_review(SourceReview {
+                    entity,
+                    source: source.into(),
+                    source_id: Some(source_group.into()),
+                    decision,
+                    reviewed_at: 3,
+                });
+            }
+            let loaded = sources::from_json(&sources::to_json(&held)).unwrap();
+            let before = sources::to_json(&loaded);
+            for all in [false, true] {
+                assert_eq!(
+                    absent(&catalog, &loaded, &[], all).len(),
+                    expected,
+                    "{name}, variant={variant}, all={all}"
+                );
+            }
+            assert_eq!(
+                absent_for(&catalog, &loaded, &[], catalog.artists[0].id),
+                expected,
+                "{name}, variant={variant}"
+            );
+            assert_eq!(
+                catalog.releases[0].release_group_mbid.as_deref(),
+                local,
+                "{name}: tags remain local truth"
+            );
+            assert_eq!(
+                sources::to_json(&loaded),
+                before,
+                "{name}: sources remain unchanged"
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_strict_audit_verified_group_aliases_identify_only_unambiguous_untagged_albums() {
+    use crate::model::EntityKind;
+    use crate::sources::{ReleaseFacts, ReviewDecision, SourceReview};
+    use crate::user::EntityRef;
+
+    let alias = "11111111-1111-4111-8111-111111111111";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let other = "33333333-3333-4333-8333-333333333333";
+    for (name, confidence, decision, edition, detached, tagged, conflicting, expected) in [
+        (
+            "identified",
+            Confidence::Identified,
+            None,
+            false,
+            false,
+            false,
+            false,
+            0,
+        ),
+        (
+            "accepted",
+            Confidence::Matched(85),
+            Some(ReviewDecision::Accepted),
+            false,
+            false,
+            false,
+            false,
+            0,
+        ),
+        (
+            "pending",
+            Confidence::Matched(85),
+            None,
+            false,
+            false,
+            false,
+            false,
+            1,
+        ),
+        (
+            "rejected",
+            Confidence::Identified,
+            Some(ReviewDecision::Rejected),
+            false,
+            false,
+            false,
+            false,
+            1,
+        ),
+        (
+            "edition",
+            Confidence::Identified,
+            None,
+            true,
+            false,
+            false,
+            false,
+            1,
+        ),
+        (
+            "detached",
+            Confidence::Identified,
+            None,
+            false,
+            true,
+            false,
+            false,
+            1,
+        ),
+        (
+            "tagged",
+            Confidence::Matched(85),
+            Some(ReviewDecision::Accepted),
+            false,
+            false,
+            true,
+            false,
+            1,
+        ),
+        (
+            "conflicting references",
+            Confidence::Identified,
+            None,
+            false,
+            false,
+            false,
+            true,
+            1,
+        ),
+    ] {
+        let local = tagged.then_some(other);
+        let catalog = shelf(&[("Local spelling", local)]);
+        let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+        let mut held = Sources::default();
+        held.set(SourceRecord {
+            key: "example artist".into(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts {
+                discography: vec![KnownRelease {
+                    mbid: alias.into(),
+                    title: "Official spelling".into(),
+                    first_released: Some("2020".into()),
+                    primary_type: Some("Album".into()),
+                    secondary_types: vec![],
+                }],
+                discography_fetched_at: Some(1),
+                ..Default::default()
+            }),
+        });
+        let record = SourceRecord {
+            key: if detached {
+                "unavailable album".into()
+            } else {
+                entity.key.clone()
+            },
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(canonical.into()),
+            fetched_at: 2,
+            confidence,
+            facts: Facts::Release(ReleaseFacts {
+                lookup_mbid: Some(alias.into()),
+                edition_mbid: edition.then(|| canonical.into()),
+                edition_lookup_mbid: edition.then(|| alias.into()),
+                ..Default::default()
+            }),
+        };
+        held.set(record.clone());
+        if let Some(decision) = decision {
+            held.set_review(SourceReview {
+                entity: record.entity(),
+                source: record.source.clone(),
+                source_id: record.source_id.clone(),
+                decision,
+                reviewed_at: 3,
+            });
+        }
+        if conflicting {
+            let mut conflict = record;
+            conflict.key = format!("{}/Disc 1", entity.key);
+            assert_eq!(
+                conflict.entity().resolve(&catalog),
+                Some(0),
+                "a retained reference to the same album"
+            );
+            conflict.source_id = Some(other.into());
+            held.set(conflict);
+        }
+        for reverse in [false, true] {
+            let loaded = sources::from_json(&sources::to_json(&held)).unwrap();
+            let before = sources::to_json(&loaded);
+            for all in [false, true] {
+                assert_eq!(
+                    absent(&catalog, &loaded, &[], all).len(),
+                    expected,
+                    "{name}, all={all}, reverse={reverse}"
+                );
+            }
+            assert_eq!(
+                absent_for(&catalog, &loaded, &[], catalog.artists[0].id),
+                expected,
+                "{name}"
+            );
+            assert_eq!(catalog.releases[0].release_group_mbid.as_deref(), local);
+            assert_eq!(sources::to_json(&loaded), before);
+            held.records.reverse();
+        }
     }
 }

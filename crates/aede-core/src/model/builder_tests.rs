@@ -8,6 +8,135 @@ use super::*;
 use crate::model::tests::{example_catalog, first_release, track};
 
 #[test]
+fn m1_audit_uuid_casing_groups_recording_work_and_release_group_placements_without_rewriting_tags()
+{
+    let id = "abcdef01-2345-4678-9abc-abcdef012345";
+    let upper = id.to_uppercase();
+    let other = "abcdef02-2345-4678-9abc-abcdef012345";
+    for tag in [
+        "musicbrainz_recordingid",
+        "musicbrainz_workid",
+        "musicbrainz_releasegroupid",
+    ] {
+        for (first, second, equivalent) in [
+            (id, id, true),
+            (id, upper.as_str(), true),
+            (upper.as_str(), id, true),
+            (id, other, false),
+            ("legacy-id", "LEGACY-ID", false),
+        ] {
+            let make = |path, value| {
+                track(
+                    path,
+                    &[
+                        ("artist", "Shared Artist"),
+                        ("album", "An Album"),
+                        ("title", "Shared Song"),
+                        ("grouping", "A Work"),
+                        (tag, value),
+                    ],
+                    1_000,
+                )
+            };
+            let catalog = build(
+                vec![
+                    make("/music/Second/01.flac", second),
+                    make("/music/First/01.flac", first),
+                ],
+                vec!["/music".into()],
+                0,
+                &[],
+            );
+            assert_eq!(catalog.files.len(), 2);
+            assert_eq!(catalog.tracks.len(), 2);
+            for (file, original) in catalog.files.iter().zip([first, second]) {
+                assert_eq!(
+                    file.tags.get(tag),
+                    Some(&vec![original.to_string()]),
+                    "{tag}: tags stay literal"
+                );
+            }
+            let (retained, placements, endpoints): (Vec<_>, Vec<_>, Vec<_>) = match tag {
+                "musicbrainz_recordingid" => (
+                    catalog
+                        .recordings
+                        .iter()
+                        .map(|recording| recording.mbid.as_deref().unwrap())
+                        .collect(),
+                    catalog
+                        .recordings
+                        .iter()
+                        .map(|recording| recording.track_ids.clone())
+                        .collect(),
+                    catalog
+                        .tracks
+                        .iter()
+                        .map(|track| track.recording_id)
+                        .collect(),
+                ),
+                "musicbrainz_workid" => (
+                    catalog
+                        .works
+                        .iter()
+                        .map(|work| work.mbid.as_str())
+                        .collect(),
+                    catalog
+                        .works
+                        .iter()
+                        .map(|work| work.recording_ids.clone())
+                        .collect(),
+                    catalog
+                        .recordings
+                        .iter()
+                        .map(|recording| {
+                            assert_eq!(recording.work_ids.len(), 1);
+                            recording.work_ids[0]
+                        })
+                        .collect(),
+                ),
+                _ => (
+                    catalog
+                        .release_groups
+                        .iter()
+                        .map(|group| group.mbid.as_str())
+                        .collect(),
+                    catalog
+                        .release_groups
+                        .iter()
+                        .map(|group| group.release_ids.clone())
+                        .collect(),
+                    catalog
+                        .releases
+                        .iter()
+                        .map(|release| release.release_group_id.unwrap())
+                        .collect(),
+                ),
+            };
+            let expected_ids = if equivalent {
+                vec![first]
+            } else {
+                vec![first, second]
+            };
+            let expected_placements = if equivalent {
+                vec![vec![0, 1]]
+            } else {
+                vec![vec![0], vec![1]]
+            };
+            assert_eq!(retained, expected_ids, "{tag}: {first}/{second}");
+            assert_eq!(
+                placements, expected_placements,
+                "{tag}: every placement is retained"
+            );
+            assert_eq!(
+                endpoints,
+                vec![0, if equivalent { 0 } else { 1 }],
+                "{tag}: both directions agree"
+            );
+        }
+    }
+}
+
+#[test]
 fn repeated_genre_spellings_do_not_duplicate_track_links() {
     let catalog = build(
         vec![track(

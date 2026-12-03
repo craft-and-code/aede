@@ -1,5 +1,5 @@
 use super::*;
-use crate::{http::Client, json::Json, store, url::encode_component};
+use crate::{http::Client, json::Json, url::encode_component};
 
 const COMMONS: &str = "https://commons.wikimedia.org";
 const UPLOADS: &str = "https://upload.wikimedia.org/wikipedia/commons/";
@@ -12,6 +12,14 @@ pub fn discover_filename(
     mbid: &str,
     wikidata: Option<&str>,
 ) -> Result<Option<String>, String> {
+    discover_filename_with(mbid, wikidata, |url| client.get_json(url))
+}
+
+fn discover_filename_with(
+    mbid: &str,
+    wikidata: Option<&str>,
+    mut get: impl FnMut(&str) -> Result<Json, crate::http::Error>,
+) -> Result<Option<String>, String> {
     use crate::{musicbrainz, wikipedia};
     if !musicbrainz::valid_id(mbid) {
         return Err("invalid MusicBrainz artist ID".into());
@@ -23,14 +31,14 @@ pub fn discover_filename(
             "{}/artist/{mbid}?inc=url-rels&fmt=json",
             musicbrainz::WEB_SERVICE
         );
-        let response = match client.get_json(&url) {
+        let response = match get(&url) {
             Ok(response) => response,
             Err(crate::http::Error::Status(404)) => return Ok(None),
             Err(error) => return Err(error.to_string()),
         };
         let artist = musicbrainz::artist(&response)
-            .filter(|artist| artist.mbid.eq_ignore_ascii_case(mbid))
-            .ok_or("MusicBrainz returned a different artist identity")?;
+            .filter(|_| musicbrainz::lookup_id(&response, mbid).is_some())
+            .ok_or("MusicBrainz returned no valid artist identity")?;
         artist
             .facts
             .wikidata
@@ -40,9 +48,7 @@ pub fn discover_filename(
     let Some(id) = id else {
         return Ok(None);
     };
-    let response = client
-        .get_json(&wikipedia::entity_data_url(&id))
-        .map_err(|failure| failure.to_string())?;
+    let response = get(&wikipedia::entity_data_url(&id)).map_err(|failure| failure.to_string())?;
     wikipedia::validate_portrait(&response, &id)?;
     Ok(wikipedia::portrait_file(&response, &id).filter(|file| valid_filename(file)))
 }
@@ -164,7 +170,7 @@ impl Download {
                 .ok_or("portrait destination has no directory")?,
         )
         .map_err(|failure| failure.to_string())?;
-        store::write_new_atomic(&path, &bytes).map_err(|failure| failure.to_string())
+        coverart::write_new_image_file(&path, &bytes)
     }
 }
 

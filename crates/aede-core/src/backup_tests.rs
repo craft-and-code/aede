@@ -11,6 +11,81 @@ use crate::sources::{ArtistFacts, Confidence, Facts, SourceRecord};
 use crate::tags::RawTags;
 
 #[test]
+fn m2_storage_audit_explicit_restore_repairs_a_corrupt_catalogue_without_changing_storage_choice() {
+    let mut minimal = whole();
+    minimal.conclusions = Part::Empty;
+    minimal.user = Part::Empty;
+    minimal.sources = Part::Empty;
+    let bundle = from_json(&to_json(&minimal)).unwrap();
+    let expected = crate::store::to_json(bundle.catalog.held().unwrap());
+    for corruption in ["sqlite-bytes", "sqlite-header", "json-bytes"] {
+        let target = temporary_directory("restore_corrupt_catalogue");
+        let sqlite = corruption.starts_with("sqlite");
+        if sqlite {
+            crate::store::sqlite::migrate(&target).unwrap();
+        }
+        let selected = crate::store::catalog_path(&target);
+        crate::store::save_catalog_only(bundle.catalog.held().unwrap(), &selected).unwrap();
+        if corruption == "sqlite-header" {
+            rusqlite::Connection::open(&selected)
+                .unwrap()
+                .execute_batch("DROP TABLE catalog_header;")
+                .unwrap();
+        } else {
+            std::fs::write(&selected, b"unreadable catalogue bytes").unwrap();
+        }
+        let legacy = target.join(crate::store::CATALOG_FILE);
+        if sqlite {
+            std::fs::write(&legacy, b"retained pre-migration snapshot").unwrap();
+        }
+        crate::user::save(&user(), &crate::user::user_path(&target)).unwrap();
+        crate::sources::save(&sources(), &crate::sources::sources_path(&target)).unwrap();
+        std::fs::write(
+            crate::conclusions::conclusions_path(&target),
+            b"retained unreadable independent conclusions",
+        )
+        .unwrap();
+        let retained = || {
+            [
+                crate::user::user_path(&target),
+                crate::sources::sources_path(&target),
+                crate::conclusions::conclusions_path(&target),
+            ]
+            .map(|path| std::fs::read(path).unwrap())
+        };
+        let before = retained();
+        let corrupt_bytes = std::fs::read(&selected).unwrap();
+        if sqlite {
+            assert!(
+                crate::store::save_catalog_only(bundle.catalog.held().unwrap(), &selected).is_err(),
+                "an ordinary publication must still refuse an unreadable prior database"
+            );
+            assert_eq!(std::fs::read(&selected).unwrap(), corrupt_bytes);
+        }
+        let restored = restore_to(&bundle, &target);
+        assert!(
+            restored.is_ok(),
+            "a valid explicitly restored catalogue must replace {corruption}: {restored:?}"
+        );
+        assert_eq!(restored.unwrap(), 1);
+        let active = crate::store::catalog_path(&target);
+        assert_eq!(crate::store::sqlite::is_catalog(&active), sqlite);
+        assert_eq!(
+            crate::store::to_json(&crate::store::load_catalog_only(&active).unwrap().unwrap()),
+            expected
+        );
+        assert_eq!(retained(), before, "absent backup parts stay untouched");
+        if sqlite {
+            assert_eq!(
+                std::fs::read(legacy).unwrap(),
+                b"retained pre-migration snapshot"
+            );
+        }
+        std::fs::remove_dir_all(target).unwrap();
+    }
+}
+
+#[test]
 fn backup_keeps_legacy_eac_baselines_even_without_a_catalogue() {
     let directory = temporary_directory("rip_references");
     std::fs::create_dir(directory.join("eac")).unwrap();

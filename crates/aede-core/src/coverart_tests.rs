@@ -12,6 +12,48 @@ mod test_support;
 use test_support::{ImageFolder, JPEG, PNG};
 
 #[test]
+fn m1_audit_directories_cannot_count_as_existing_or_completed_images() {
+    let mut admitted = Vec::new();
+    for (kind, position) in [
+        (Kind::Front, (0, 1)),
+        (Kind::Logo, (0, 1)),
+        (Kind::Artist, (0, 1)),
+        (Kind::Banner, (0, 1)),
+        (Kind::Booklet, (0, 2)),
+        (Kind::Media, (1, 3)),
+    ] {
+        let temporary = ImageFolder::new();
+        let destination = temporary
+            .path()
+            .join(image_name(kind, "png", position.0, position.1));
+        std::fs::create_dir(&destination).unwrap();
+        let retained = destination.join("unrelated.txt");
+        std::fs::write(&retained, b"retained directory contents").unwrap();
+        if exists_image(temporary.path(), kind, position) {
+            admitted.push(format!("{kind:?}: directory counted as an image"));
+        }
+        if write_image(temporary.path(), kind, position, PNG).is_ok() {
+            admitted.push(format!("{kind:?}: directory counted as a completed write"));
+        }
+        assert!(destination.is_dir());
+        assert_eq!(
+            std::fs::read(retained).unwrap(),
+            b"retained directory contents"
+        );
+        assert!(
+            !temporary
+                .path()
+                .join(image_name(kind, "jpg", position.0, position.1))
+                .exists()
+        );
+    }
+    assert!(
+        admitted.is_empty(),
+        "non-image destinations admitted: {admitted:?}"
+    );
+}
+
+#[test]
 fn artwork_asset_identifiers_and_existing_directories_stay_inside_the_cache() {
     use crate::model::EntityKind;
     for (kind, family, image_kind) in [
@@ -113,6 +155,36 @@ fn a_malformed_index_is_not_a_verified_absence_of_artwork() {
     assert!(validate_index(&json(r#"{"images":[]}"#)).is_ok());
 }
 
+#[test]
+fn unreadable_artwork_classification_is_not_a_completed_index() {
+    // Mutations of the documented CAA index shape must not become negative receipts.
+    for fields in [
+        r#""front":null"#,
+        r#""front":"true""#,
+        r#""front":1"#,
+        r#""types":null"#,
+        r#""types":{}"#,
+        r#""types":[null]"#,
+        r#""types":["Front",null]"#,
+        r#""approved":"true","front":true"#,
+    ] {
+        let body = format!(
+            r#"{{"images":[{{"image":"https://coverartarchive.org/x/222.jpg",{fields}}}]}}"#
+        );
+        assert!(validate_index(&json(&body)).is_err(), "{body}");
+    }
+    for fields in [
+        "",
+        r#", "front":false, "types":[]"#,
+        r#", "types":["Future type"]"#,
+    ] {
+        let body = format!(
+            r#"{{"images":[{{"image":"https://coverartarchive.org/x/222.jpg"{fields}}}]}}"#
+        );
+        assert!(validate_index(&json(&body)).is_ok(), "{body}");
+    }
+}
+
 /// An index as `coverartarchive.org/release-group/<mbid>` answers.
 ///
 /// Abbreviated: the real document repeats the same keys per image, and a
@@ -135,6 +207,64 @@ const INDEX: &str = r#"{
 
 fn json(text: &str) -> crate::json::Json {
     parse(text).expect("the fixture is valid JSON")
+}
+
+#[test]
+fn m1_audit_archive_images_with_supported_thumbnails_survive_other_requested_sizes() {
+    let response = json(
+        r#"{"images":[
+        {"types":["Booklet"],"image":" \t","thumbnails":{"1200":"https://example.test/booklet-1200.jpg","500":" \t","250":"https://example.test/booklet-250.jpg"}},
+        {"front":true,"approved":true,"image":null,"thumbnails":{"1200":" \t","500":"https://example.test/front-500.jpg","250":"https://example.test/front-250.jpg"}},
+        {"front":true,"approved":false,"image":"https://example.test/unapproved-original.jpg"}
+    ]}"#,
+    );
+    assert!(
+        validate_index(&response).is_ok(),
+        "supported thumbnails establish real images"
+    );
+    for (asked, front_width, booklet_width) in [
+        (Size::Original, 500, 1200),
+        (Size::Thumbnail(1200), 500, 1200),
+        (Size::Thumbnail(500), 500, 1200),
+        (Size::Thumbnail(250), 250, 250),
+    ] {
+        let selected = front(&response, asked).expect("the approved front remains usable");
+        assert_eq!(
+            selected.url,
+            format!("https://example.test/front-{front_width}.jpg")
+        );
+        assert_eq!(selected.size, Size::Thumbnail(front_width));
+        let selected = images(&response, asked);
+        assert_eq!(
+            selected.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+            [Kind::Front, Kind::Front, Kind::Booklet]
+        );
+        assert_eq!(
+            selected[0].1.url,
+            format!("https://example.test/front-{front_width}.jpg")
+        );
+        assert_eq!(
+            selected[2].1.url,
+            format!("https://example.test/booklet-{booklet_width}.jpg")
+        );
+        assert_eq!(selected[2].1.size, Size::Thumbnail(booklet_width));
+    }
+    let original = json(
+        r#"{"images":[{"front":true,"image":"https://example.test/original.jpg","thumbnails":{"1200":" \t","500":"https://example.test/500.jpg"}}]}"#,
+    );
+    assert_eq!(
+        front(&original, Size::Thumbnail(1200)),
+        Some(Front {
+            url: "https://example.test/original.jpg".into(),
+            size: Size::Original
+        })
+    );
+    let blank = json(
+        r#"{"images":[{"front":true,"image":" \t","thumbnails":{"1200":" \t","500":"","250":"\n"}}]}"#,
+    );
+    assert!(validate_index(&blank).is_err());
+    assert_eq!(front(&blank, Size::Original), None);
+    assert!(images(&blank, Size::Thumbnail(1200)).is_empty());
 }
 
 #[test]

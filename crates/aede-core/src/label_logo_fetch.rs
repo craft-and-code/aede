@@ -85,7 +85,7 @@ impl Identity {
                 "{}/release/{edition}?inc=labels&fmt=json",
                 musicbrainz::WEB_SERVICE
             );
-            let Some(response) = lookup(client, &url, edition)? else {
+            let Some(response) = lookup(client, "release", &url, edition)? else {
                 continue;
             };
             for id in edition_labels(&response, &self.key) {
@@ -184,16 +184,56 @@ fn fanart_image(
     Logo::validated(Origin::Fanart { source: url }, &bytes).map(Some)
 }
 
-fn lookup(client: &mut http::Client, url: &str, mbid: &str) -> Result<Option<Json>, String> {
-    match client.get_json(url) {
-        Ok(response)
-            if response
-                .field_str("id")
-                .is_some_and(|id| id.eq_ignore_ascii_case(mbid)) =>
-        {
+fn lookup(
+    client: &mut http::Client,
+    kind: &str,
+    url: &str,
+    mbid: &str,
+) -> Result<Option<Json>, String> {
+    lookup_with(kind, mbid, || client.get_json(url))
+}
+
+fn lookup_with(
+    kind: &str,
+    mbid: &str,
+    get: impl FnOnce() -> Result<Json, http::Error>,
+) -> Result<Option<Json>, String> {
+    if !musicbrainz::valid_id(mbid) {
+        return Err("invalid MusicBrainz lookup ID".into());
+    }
+    // Exact lookups may return a canonical UUID after a MusicBrainz merge.
+    match get() {
+        Ok(response) if musicbrainz::lookup_id(&response, mbid).is_some() => {
+            let readable = match kind {
+                "release" => musicbrainz::readable_label_info(&response),
+                "artist" | "label" => {
+                    musicbrainz::url_relationship_rows(&response, &["logo"]).is_some_and(|rows| {
+                        let direct = direct_logo(&response).is_some();
+                        let valid_ended = rows.iter().all(|row| {
+                            let consumed = row.field_str("type").as_deref() == Some("logo")
+                                || (!direct
+                                    && kind == "label"
+                                    && row.field_str("type").as_deref() == Some("discogs"));
+                            !consumed || musicbrainz::readable_bool(row, "ended")
+                        });
+                        // A usable direct logo does not consume the fallback's artist or label facts.
+                        valid_ended
+                            && (direct
+                                || if kind == "artist" {
+                                    musicbrainz::artist(&response).is_some()
+                                } else {
+                                    musicbrainz::label(&response).is_some()
+                                })
+                    })
+                }
+                _ => false,
+            };
+            if !readable {
+                return Err("MusicBrainz returned unreadable artwork metadata".into());
+            }
             Ok(Some(response))
         }
-        Ok(_) => Err("MusicBrainz returned a different identity".into()),
+        Ok(_) => Err("MusicBrainz returned no valid identity".into()),
         Err(http::Error::Status(404)) => Ok(None),
         Err(failure) => Err(failure.to_string()),
     }
@@ -215,7 +255,7 @@ fn commons_logo(
         "{}/{kind}/{mbid}?inc=url-rels&fmt=json",
         musicbrainz::WEB_SERVICE
     );
-    let Some(response) = lookup(client, &url, mbid)? else {
+    let Some(response) = lookup(client, kind, &url, mbid)? else {
         return Ok((None, None));
     };
     if let Some(filename) = direct_logo(&response) {

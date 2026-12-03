@@ -3,7 +3,7 @@ use crate::{
     contributor_portrait::Attribution,
     coverart::{self, RenderedImage},
     model::{Catalog, EntityKind, Id},
-    musicbrainz, sources, store,
+    musicbrainz, sources,
 };
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
@@ -305,7 +305,7 @@ impl Logo {
                 .ok_or("label logo destination has no directory")?,
         )
         .map_err(|error| error.to_string())?;
-        store::write_new_atomic(&path, &bytes).map_err(|error| error.to_string())
+        coverart::write_new_image_file(&path, &bytes)
     }
 }
 

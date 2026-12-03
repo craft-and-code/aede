@@ -221,6 +221,26 @@ fn a_response_with_no_canonical_url_is_still_credited() {
 }
 
 #[test]
+fn a_blank_canonical_url_keeps_the_queried_article_attribution() {
+    let asked = Article {
+        lang: "fr".into(),
+        title: "Édith Piaf".into(),
+    };
+    for url in ["", " ", "\t\r\n"] {
+        let mut response = json(r#"{"lang":"fr","extract":"Chanteuse française."}"#);
+        let mut desktop = Json::obj();
+        desktop.set("page", url.into());
+        let mut content_urls = Json::obj();
+        content_urls.set("desktop", desktop);
+        response.set("content_urls", content_urls);
+        let found = prose(&response, &asked).unwrap();
+        assert_eq!(found.url, "https://fr.wikipedia.org/wiki/%C3%89dith_Piaf");
+        assert_eq!(found.lang, "fr");
+        assert_eq!(found.licence, LICENCE);
+    }
+}
+
+#[test]
 fn a_page_with_nothing_to_say_says_nothing() {
     let asked = Article {
         lang: "en".to_string(),
@@ -334,6 +354,54 @@ fn unusable_portrait_statements_do_not_hide_a_valid_later_image() {
         portrait_file(&response, "Q11649").as_deref(),
         Some("Nirvana around 1992.jpg")
     );
+}
+
+#[test]
+fn unreadable_image_statement_values_are_failures_instead_of_cached_absences() {
+    for property in ["P18", "P154"] {
+        for statements in [
+            "[null]",
+            "[{}]",
+            r#"[{"rank":false,"mainsnak":{"datavalue":{"value":"Example.jpg"}}}]"#,
+            r#"[{"rank":"unknown","mainsnak":{"datavalue":{"value":"Example.jpg"}}}]"#,
+            r#"[{"mainsnak":false}]"#,
+            r#"[{"mainsnak":{"snaktype":false}}]"#,
+            r#"[{"mainsnak":{"snaktype":"unknown"}}]"#,
+            r#"[{"mainsnak":{"property":"P999","snaktype":"novalue"}}]"#,
+            r#"[{"mainsnak":{}}]"#,
+            r#"[{"mainsnak":{"datavalue":false}}]"#,
+            r#"[{"mainsnak":{"datavalue":{"value":1}}}]"#,
+            r#"[{"mainsnak":{"datavalue":{"value":"Example.jpg","type":false}}}]"#,
+        ] {
+            let reply = json(&format!(
+                r#"{{"entities":{{"Q1":{{"claims":{{"{property}":{statements}}}}}}}}}"#
+            ));
+            let result = if property == "P18" {
+                validate_portrait(&reply, "Q1")
+            } else {
+                validate_logo(&reply, "Q1")
+            };
+            assert!(result.is_err(), "{property}: {statements}");
+        }
+        for statements in [
+            "[]",
+            r#"[{"rank":"deprecated"}]"#,
+            r#"[{"mainsnak":{"snaktype":"novalue"}}]"#,
+            r#"[{"mainsnak":{"snaktype":"somevalue"}}]"#,
+            r#"[{"mainsnak":{"datavalue":{"value":""}}}]"#,
+            r#"[{"rank":"preferred","mainsnak":{"snaktype":"value","datavalue":{"value":"Example.jpg","type":"string"}}}]"#,
+        ] {
+            let reply = json(&format!(
+                r#"{{"entities":{{"Q1":{{"claims":{{"{property}":{statements}}}}}}}}}"#
+            ));
+            let result = if property == "P18" {
+                validate_portrait(&reply, "Q1")
+            } else {
+                validate_logo(&reply, "Q1")
+            };
+            assert!(result.is_ok(), "{property}: {statements}");
+        }
+    }
 }
 
 #[test]

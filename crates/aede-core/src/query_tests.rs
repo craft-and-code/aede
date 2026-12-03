@@ -35,6 +35,303 @@ fn exact_membership_selects_an_entity_without_confusing_equal_display_names() {
 }
 
 #[test]
+fn m1_audit_named_manual_contributors_participate_in_exact_artist_membership() {
+    let mut catalog = catalog();
+    let artist_id = catalog.artists.len() as Id;
+    catalog.artists.push(model::Artist {
+        id: artist_id,
+        name: "Example Producer".into(),
+        key: "example producer".into(),
+        ..Default::default()
+    });
+    let mut sources = Sources::default();
+    let scope = EntityRef::of(&catalog, EntityKind::Recording, 0)
+        .unwrap()
+        .to_token();
+    let credit = crate::credit_edit::add(
+        &catalog,
+        &mut sources,
+        &scope,
+        "Example Producer",
+        "",
+        "producer",
+        None,
+    )
+    .unwrap();
+    let projected =
+        crate::graph::select(&crate::graph::edges(&catalog, &sources), &credit).unwrap();
+    assert_eq!(
+        projected.reference.source.resolve(&catalog),
+        Some(artist_id)
+    );
+    let token = EntityRef::of(&catalog, EntityKind::Artist, artist_id)
+        .unwrap()
+        .to_token();
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER).with_sources(&sources);
+    assert_eq!(
+        run(&parse("producer:=\"Example Producer\"").unwrap(), &context),
+        [0]
+    );
+    assert_eq!(
+        run(&parse(&format!("member:=\"{token}\"")).unwrap(), &context),
+        [0]
+    );
+}
+
+#[test]
+fn m1_audit_performer_uuid_casing_cannot_invent_a_collaborator_or_guest() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = lower.to_ascii_uppercase();
+    let original = model::build(
+        vec![model::tests::track(
+            "/music/example.flac",
+            &[
+                ("artist", "Example Player"),
+                ("albumartist", "Example Player"),
+                ("musicbrainz_artistid", &upper),
+                ("musicbrainz_albumartistid", &upper),
+                ("album", "Example Album"),
+                ("title", "Example Song"),
+            ],
+            1_000,
+        )],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let mut original_sources = Sources::default();
+    let scope = EntityRef::of(&original, EntityKind::Recording, 0)
+        .unwrap()
+        .to_token();
+    crate::credit_edit::add(
+        &original,
+        &mut original_sources,
+        &scope,
+        "Example Player",
+        lower,
+        "performer",
+        None,
+    )
+    .unwrap();
+    let data = UserData::default();
+    for (local, sourced, separate) in [(&*upper, lower, false), ("LEGACY-ID", "legacy-id", true)] {
+        let mut catalog = original.clone();
+        catalog.artists[0].mbid = Some(local.into());
+        let mut sources = original_sources.clone();
+        let Facts::Track(facts) = &mut sources.records[0].facts else {
+            panic!("track facts")
+        };
+        facts.credits[0].artist_mbid = sourced.into();
+        let context = Context::new(&catalog, &data, LOCAL_USER).with_sources(&sources);
+        for field in ["with", "guest"] {
+            let expression = format!("{field}.mbid:={sourced}");
+            assert_eq!(
+                run(&parse(&expression).unwrap(), &context),
+                if separate { vec![0] } else { vec![] },
+                "{expression}: local={local}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_audit_mbid_predicates_fold_only_real_uuids_and_keep_opaque_identities_distinct() {
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let original = model::build(
+        vec![model::tests::track(
+            "/music/example.flac",
+            &[
+                ("artist", "Example Player"),
+                ("composer", "Example Writer"),
+                ("album", "Example Album"),
+                ("title", "Example Song"),
+                ("label", "Example Label"),
+            ],
+            1_000,
+        )],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let writer = original
+        .artists
+        .iter()
+        .position(|artist| artist.name == "Example Writer")
+        .unwrap();
+    let data = UserData::default();
+    for identifier in [uuid, "legacy-id"] {
+        for sourced in [false, true] {
+            let mut catalog = original.clone();
+            let mut sources = Sources::default();
+            if sourced {
+                let scope = EntityRef::of(&catalog, EntityKind::Recording, 0)
+                    .unwrap()
+                    .to_token();
+                crate::credit_edit::add(
+                    &catalog,
+                    &mut sources,
+                    &scope,
+                    "Example Writer",
+                    uuid,
+                    "composer",
+                    None,
+                )
+                .unwrap();
+                let Facts::Track(facts) = &mut sources.records[0].facts else {
+                    panic!("track facts")
+                };
+                // Retained legacy evidence predates the UUID-only edit input.
+                facts.credits[0].artist_mbid = identifier.into();
+                sources.set(SourceRecord {
+                    key: EntityRef::of(&catalog, EntityKind::Label, 0).unwrap().key,
+                    source: MUSICBRAINZ.into(),
+                    source_id: Some(identifier.into()),
+                    fetched_at: 1,
+                    confidence: Confidence::Identified,
+                    facts: Facts::Label(LabelFacts::default()),
+                });
+            } else {
+                catalog.artists[writer].mbid = Some(identifier.into());
+                catalog.labels[0].mbid = Some(identifier.into());
+            }
+            let before = crate::sources::to_json(&sources);
+            let context = Context::new(&catalog, &data, LOCAL_USER).with_sources(&sources);
+            for wanted in [identifier.to_owned(), identifier.to_ascii_uppercase()] {
+                let matching = identifier == uuid || identifier == wanted;
+                for (field, vocabulary) in [("composer", "artist"), ("label", "label")] {
+                    let expression = format!("{field}.mbid:={wanted}");
+                    let query = parse(&expression).unwrap();
+                    assert_eq!(
+                        run(&query, &context),
+                        if matching { vec![0] } else { vec![] },
+                        "{expression}: sourced={sourced}"
+                    );
+                    assert_eq!(
+                        unknown_values(&query, &context),
+                        if matching {
+                            vec![]
+                        } else {
+                            vec![(vocabulary.into(), wanted.clone())]
+                        },
+                        "vocabulary for {expression}: sourced={sourced}"
+                    );
+                }
+            }
+            assert_eq!(crate::sources::to_json(&sources), before);
+        }
+    }
+}
+
+#[test]
+fn m1_audit_work_credit_and_parent_uuid_case_apply_to_every_exact_realization() {
+    let child = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let parent = "12345678-1234-4234-8234-123456789abc";
+    let writer = "fedcba98-7654-4abc-8def-fedcba987654";
+    let upper = child.to_ascii_uppercase();
+    let catalog = model::build(
+        (0..2)
+            .map(|id| {
+                model::tests::track(
+                    &format!("/music/{id}.flac"),
+                    &[
+                        ("artist", "Example Player"),
+                        ("album", "Example Album"),
+                        ("title", &format!("Performance {id}")),
+                        (
+                            "musicbrainz_recordingid",
+                            &format!("00000000-0000-4000-8000-{id:012}"),
+                        ),
+                        ("musicbrainz_workid", &upper),
+                        ("work", "Example Work"),
+                    ],
+                    1_000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let held = Sources {
+        records: vec![SourceRecord {
+            key: "/music/0.flac".into(),
+            source: "manual".into(),
+            source_id: None,
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Track(TrackFacts {
+                works: vec![WorkLink {
+                    mbid: child.into(),
+                    title: "Example Work".into(),
+                    credits: vec![CreditLink {
+                        relation_id: Some("explicit-work-composer".into()),
+                        role_id: None,
+                        role: "composer".into(),
+                        direction: None,
+                        artist_mbid: writer.into(),
+                        artist_name: "Example Writer".into(),
+                        credited_as: None,
+                        attributes: vec![],
+                        began: None,
+                        ended: None,
+                        over: None,
+                        order: None,
+                    }],
+                    parents: vec![WorkParentLink {
+                        mbid: parent.into(),
+                        title: "Parent Programme".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        }],
+        ..Default::default()
+    };
+    let before = crate::sources::to_json(&held);
+    let data = UserData::default();
+    for split_cache in [false, true] {
+        let mut selected = catalog.clone();
+        if split_cache {
+            let mut work = selected.works[0].clone();
+            work.id = 1;
+            work.mbid = child.into();
+            work.recording_ids = vec![1];
+            selected.works[0].recording_ids = vec![0];
+            selected.recordings[1].work_ids = vec![1];
+            selected.works.push(work);
+        }
+        let context = Context::new(&selected, &data, LOCAL_USER).with_sources(&held);
+        for expression in [
+            format!("composer.mbid:={writer}"),
+            format!("work.mbid:={parent}"),
+        ] {
+            assert_eq!(
+                run(&parse(&expression).unwrap(), &context),
+                [0, 1],
+                "split cache={split_cache}, {expression}"
+            );
+        }
+        assert_eq!(
+            held.credit_links(&selected)[0]
+                .applicable_recording_ids
+                .as_ref(),
+            [0, 1]
+        );
+        assert_eq!(
+            held.work_parent_links(&selected)[0]
+                .applicable_recording_ids
+                .as_ref(),
+            [0, 1]
+        );
+        assert_eq!(crate::sources::to_json(&held), before);
+        assert_eq!(selected.works[0].mbid, upper);
+    }
+}
+
+#[test]
 fn excluded_album_tracks_are_an_exact_owner_private_boolean_selection() {
     let catalog = catalog();
     let first = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();

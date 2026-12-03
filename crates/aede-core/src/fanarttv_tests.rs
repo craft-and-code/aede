@@ -12,6 +12,102 @@ fn json(text: &str) -> Json {
 }
 
 #[test]
+fn m1_audit_fanart_responses_and_album_pools_use_musicbrainz_uuid_identity() {
+    let artist = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let label = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let group = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let different = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    for (asked, supplied) in [(false, true), (true, false)] {
+        let spelling = |id: &str, upper: bool| match upper {
+            true => id.to_ascii_uppercase(),
+            false => id.to_string(),
+        };
+        let response = json(&format!(
+            r#"{{"mbid_id":"{}","albums":[{{"release_group_id":"{}","albumcover":[{{"url":"https://example.test/cover.png"}}],"cdart":[{{"disc":"2","url":"https://example.test/disc.png"}}]}}]}}"#,
+            spelling(artist, supplied),
+            spelling(group, supplied),
+        ));
+        let before = response.clone();
+        assert!(artist_response(&response, &spelling(artist, asked)).is_ok());
+        assert!(artist_response(&response, different).is_err());
+        let artwork = album_artwork(&response, &spelling(group, asked))
+            .expect("the same MusicBrainz group retains its available artwork");
+        assert_eq!(
+            artwork.cover.as_deref(),
+            Some("https://example.test/cover.png")
+        );
+        assert_eq!(artwork.discs, [(2, "https://example.test/disc.png".into())]);
+        assert!(album_artwork(&response, different).is_none());
+        assert_eq!(
+            response, before,
+            "comparison preserves supplied identifiers"
+        );
+
+        let response = json(&format!(
+            r#"{{"id":"{}","musiclabel":[{{"url":"https://example.test/label.png"}}]}}"#,
+            spelling(label, supplied)
+        ));
+        assert_eq!(
+            checked_label_logo_url(&response, &spelling(label, asked)),
+            Ok(Some("https://example.test/label.png".into()))
+        );
+        assert!(checked_label_logo_url(&response, different).is_err());
+    }
+    assert!(artist_response(&json(r#"{"mbid_id":"legacy-ID"}"#), "legacy-id").is_err());
+    assert!(label_response(&json(r#"{"id":"legacy-ID"}"#), "legacy-id").is_err());
+    assert!(
+        album_artwork(
+            &json(r#"{"albums":[{"release_group_id":"legacy-ID"}]}"#),
+            "legacy-id"
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn m1_audit_unreadable_fanart_album_selectors_cannot_complete_an_artist_answer() {
+    let artist = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let wanted_group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    for unusable in [
+        "truncated-group",
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbg",
+        "https://musicbrainz.org/release-group/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    ] {
+        let response = json(&format!(
+            r#"{{"mbid_id":"{artist}","albums":[{{"release_group_id":"{unusable}","albumcover":[],"cdart":[]}}]}}"#
+        ));
+        assert!(
+            artist_response(&response, artist).is_err(),
+            "an unreadable pool selector cannot prove that {wanted_group} is absent: {unusable}"
+        );
+    }
+    for other in [
+        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC",
+    ] {
+        let response = json(&format!(
+            r#"{{"mbid_id":"{artist}","albums":[{{"release_group_id":"{other}","albumcover":[],"cdart":[]}}]}}"#
+        ));
+        assert!(
+            artist_response(&response, artist).is_ok(),
+            "a readable different group is a real answer"
+        );
+        assert!(album_artwork(&response, wanted_group).is_none());
+    }
+    let opaque = json(
+        r#"{"albums":[{"release_group_id":"opaque-legacy-group","albumcover":[{"url":"https://example.test/legacy.png"}]}]}"#,
+    );
+    assert_eq!(
+        album_artwork(&opaque, "opaque-legacy-group")
+            .unwrap()
+            .cover
+            .as_deref(),
+        Some("https://example.test/legacy.png")
+    );
+    assert!(album_artwork(&opaque, "OPAQUE-LEGACY-GROUP").is_none());
+}
+
+#[test]
 fn identifiers_and_keys_cannot_add_query_or_path_components() {
     let expected = "artist%2Fid%3Fother%3D1?api_key=key%26secret%3Dvalue%23fragment";
     assert_eq!(
@@ -231,6 +327,55 @@ fn an_hd_background_is_the_fallback_when_no_4k_image_exists() {
 }
 
 #[test]
+fn cdart_disc_numbers_are_numeric_identities_and_malformed_numbers_remain_retryable() {
+    let response = json(
+        r#"{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","albums":[{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","cdart":[
+            {"disc":"02","url":"https://x/less-liked.png","likes":"1"},
+            {"disc":"2","url":"https://x/preferred.png","likes":"3"},
+            {"disc":"4","url":"https://x/four.png","likes":"1"}
+        ]}]}"#,
+    );
+    assert!(artist_response(&response, "a1a1a1a1-1111-4111-8111-111111111111").is_ok());
+    assert_eq!(
+        album_artwork(&response, "f6f6f6f6-6666-4666-8666-666666666666")
+            .unwrap()
+            .discs,
+        [
+            (2, "https://x/preferred.png".into()),
+            (4, "https://x/four.png".into())
+        ]
+    );
+    for disc in [
+        "null",
+        "0",
+        "\"0\"",
+        "\"two\"",
+        "\"\"",
+        "{}",
+        "\"4294967296\"",
+    ] {
+        let response = json(&format!(
+            r#"{{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","albums":[{{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","cdart":[{{"disc":{disc},"url":"https://x/disc.png"}}]}}]}}"#
+        ));
+        assert!(
+            artist_response(&response, "a1a1a1a1-1111-4111-8111-111111111111").is_err(),
+            "{disc}"
+        );
+    }
+    let legacy = json(
+        r#"{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","albums":[{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","cdart":[{"url":"https://x/disc.png"}]}]}"#,
+    );
+    assert!(artist_response(&legacy, "a1a1a1a1-1111-4111-8111-111111111111").is_ok());
+    assert_eq!(
+        album_artwork(&legacy, "f6f6f6f6-6666-4666-8666-666666666666")
+            .unwrap()
+            .discs
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn album_artwork_keeps_one_cover_and_one_image_per_disc() {
     let response = json(
         r#"{"albums":[{
@@ -250,7 +395,10 @@ fn album_artwork_keeps_one_cover_and_one_image_per_disc() {
     assert_eq!(artwork.cover.as_deref(), Some("https://x/cover-b.jpg"));
     assert_eq!(
         artwork.discs,
-        ["https://x/disc-1.png", "https://x/disc-2-b.png"]
+        [
+            (1, "https://x/disc-1.png".into()),
+            (2, "https://x/disc-2-b.png".into())
+        ]
     );
     assert!(album_artwork(&response, "another").is_none());
 }

@@ -410,7 +410,8 @@ impl Builder {
         if mbid.is_empty() {
             return None;
         }
-        if let Some(&id) = self.release_groups.get(mbid) {
+        let identity = crate::musicbrainz::id_key(mbid);
+        if let Some(&id) = self.release_groups.get(identity.as_ref()) {
             return Some(id);
         }
         let id = self.catalog.release_groups.len() as Id;
@@ -421,7 +422,7 @@ impl Builder {
             mbid: mbid.to_string(),
             release_ids: Vec::new(),
         });
-        self.release_groups.insert(mbid.to_string(), id);
+        self.release_groups.insert(identity.into_owned(), id);
         Some(id)
     }
 
@@ -514,7 +515,7 @@ impl Builder {
             .first("musicbrainz_recordingid")
             .map(str::to_owned);
         let key = match &mbid {
-            Some(id) => format!("mbid:{id}"),
+            Some(id) => format!("mbid:{}", crate::musicbrainz::id_key(id)),
             None => format!(
                 "local:{}",
                 member_key.unwrap_or_else(
@@ -547,7 +548,8 @@ impl Builder {
             if mbid.is_empty() {
                 continue;
             }
-            let work_id = match self.works.get(mbid) {
+            let identity = crate::musicbrainz::id_key(mbid);
+            let work_id = match self.works.get(identity.as_ref()) {
                 Some(&id) => id,
                 None => {
                     let title = item
@@ -565,7 +567,7 @@ impl Builder {
                         mbid: mbid.to_string(),
                         recording_ids: Vec::new(),
                     });
-                    self.works.insert(mbid.to_string(), id);
+                    self.works.insert(identity.into_owned(), id);
                     id
                 }
             };

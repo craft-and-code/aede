@@ -98,6 +98,20 @@ pub fn lookup_url(key: &str, fingerprint: &str, seconds: u32) -> String {
     )
 }
 
+/// Internal cache identity for the exact duration and fingerprint submitted.
+///
+/// MD5 is used only to avoid retaining a second copy of the long fingerprint;
+/// this key does not authenticate data or establish recording identity.
+pub fn query_key(fingerprint: &str, seconds: u32) -> String {
+    use md5::{Digest, Md5};
+
+    let mut digest = Md5::new();
+    digest.update(b"aede-acoustid-query-v1\0");
+    digest.update(seconds.to_le_bytes());
+    digest.update(fingerprint.as_bytes());
+    format!("v1:{:x}", digest.finalize())
+}
+
 /// What the service says one file is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Heard {
@@ -134,7 +148,7 @@ pub fn best(response: &Json) -> Option<Heard> {
     candidates(response).into_iter().next()
 }
 
-/// All distinct recording candidates, ranked by score and stable recording identity.
+/// All distinct recording candidates with usable MusicBrainz UUIDs, ranked by score and identity.
 /// The caller must retain user choice: one fingerprint does not identify an edition.
 pub fn candidates(response: &Json) -> Vec<Heard> {
     if response.get("status").and_then(Json::as_str) != Some("ok") {
@@ -159,14 +173,18 @@ pub fn candidates(response: &Json) -> Vec<Heard> {
             .into_iter()
             .flatten()
         {
-            let Some(id) = recording.field_str("id").filter(|id| !id.trim().is_empty()) else {
+            let Some(id) = recording
+                .field_str("id")
+                .filter(|id| crate::musicbrainz::valid_id(id))
+            else {
                 continue;
             };
-            if found.get(&id).is_some_and(|old| old.score >= score) {
+            let key = id.to_ascii_lowercase();
+            if found.get(&key).is_some_and(|old| old.score >= score) {
                 continue;
             }
             found.insert(
-                id.clone(),
+                key,
                 Heard {
                     recording: id,
                     score,
@@ -188,11 +206,8 @@ pub fn candidates(response: &Json) -> Vec<Heard> {
         }
     }
     let mut values: Vec<_> = found.into_values().collect();
-    values.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
-            .then(a.recording.cmp(&b.recording))
-    });
+    // Stable score sorting retains the canonical UUID order supplied by the map.
+    values.sort_by(|a, b| b.score.total_cmp(&a.score));
     values
 }
 
@@ -205,7 +220,7 @@ pub fn candidates(response: &Json) -> Vec<Heard> {
 /// Only `ok` with a result array is a successful lookup; an empty array is a
 /// genuine miss, while a missing or malformed array is a failed answer.
 /// Recording metadata is optional, but a present recording table must contain
-/// identified recordings. An unreadable table is not a negative identification.
+/// valid MusicBrainz recording UUIDs. An unreadable table is not a negative identification.
 pub fn refused(response: &Json) -> Option<String> {
     match response.field_str("status").as_deref() {
         Some("ok") => {
@@ -232,7 +247,7 @@ pub fn refused(response: &Json) -> Option<String> {
                             recording
                                 .get("id")
                                 .and_then(Json::as_str)
-                                .is_none_or(|id| id.trim().is_empty())
+                                .is_none_or(|id| !crate::musicbrainz::valid_id(id))
                         })
                     })
                 })

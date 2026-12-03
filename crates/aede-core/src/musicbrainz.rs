@@ -18,6 +18,7 @@ use crate::sources::{
     WorkLink,
 };
 use crate::text;
+use std::borrow::Cow;
 
 /// Base address of the web service, kept here so the client has nothing to
 /// decide.
@@ -35,12 +36,32 @@ pub fn valid_id(id: &str) -> bool {
         })
 }
 
+/// UUID casing does not change an identity; keep legacy non-UUID selectors literal.
+pub fn same_id(left: &str, right: &str) -> bool {
+    left == right || (valid_id(left) && valid_id(right) && left.eq_ignore_ascii_case(right))
+}
+
+/// A comparison key for provider UUIDs, preserving opaque legacy identifiers.
+pub fn id_key(id: &str) -> Cow<'_, str> {
+    if valid_id(id) && id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(id.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(id)
+    }
+}
+
+/// Canonical identity from an exact identifier lookup, including a merged UUID.
+/// Callers must have queried that entity endpoint, never a name-search result.
+pub(crate) fn lookup_id<'a>(response: &'a Json, queried: &str) -> Option<&'a str> {
+    if !valid_id(queried) {
+        return None;
+    }
+    response.get("id")?.as_str().filter(|id| valid_id(id))
+}
+
 /// Length of an exact recording, used only when local timing is unavailable.
 pub fn recording_length(response: &Json, recording: &str) -> Option<u64> {
-    response
-        .field_str("id")?
-        .eq_ignore_ascii_case(recording)
-        .then_some(())?;
+    lookup_id(response, recording)?;
     response
         .field_u64("length")
         .filter(|length| *length >= 1000)
@@ -56,10 +77,7 @@ pub fn edition_track_length(
     disc: u32,
     position: Option<u32>,
 ) -> Option<u64> {
-    response
-        .field_str("id")?
-        .eq_ignore_ascii_case(edition)
-        .then_some(())?;
+    lookup_id(response, edition)?;
     let mut lengths = response
         .get("media")?
         .as_arr()?
@@ -76,7 +94,7 @@ pub fn edition_track_length(
             let has_id = |row: &Json, expected: &str| {
                 row.get("id")
                     .and_then(Json::as_str)
-                    .is_some_and(|id| id.eq_ignore_ascii_case(expected))
+                    .is_some_and(|id| same_id(id, expected))
             };
             if let Some(placement) = placement {
                 return has_id(track, placement)
@@ -243,7 +261,7 @@ pub fn best_match<F: Clone>(
     // groups. Only another spelling of the same identity is not a tie.
     let tied: Vec<&&Candidate<F>> = pool
         .iter()
-        .filter(|c| c.score == best.score && c.mbid != best.mbid)
+        .filter(|c| c.score == best.score && !same_id(&c.mbid, &best.mbid))
         .collect();
     if !tied.is_empty() {
         let ambiguous: Vec<&Candidate<F>> = std::iter::once(*best)
@@ -322,13 +340,17 @@ fn field(value: &Json, key: &str) -> Option<String> {
 }
 
 /// The search score, which MusicBrainz gives as a number 0–100.
-fn score_of(value: &Json) -> u8 {
-    value
-        .field_u32("score")
-        .unwrap_or(0)
-        .min(100)
-        .try_into()
-        .unwrap_or(100)
+/// A malformed supplied score cannot join the pool, even at zero: an exact
+/// name would otherwise hide a readable broader candidate. Legacy omissions
+/// and nulls retain their unranked score.
+fn score_of(value: &Json) -> Option<u8> {
+    match value.get("score") {
+        None | Some(Json::Null) => Some(0),
+        Some(score) => score
+            .as_u32()
+            .and_then(|score| u8::try_from(score).ok())
+            .filter(|score| *score <= 100),
+    }
 }
 
 /// Artists, as `/ws/2/artist/?query=…&fmt=json` returns them.
@@ -340,9 +362,44 @@ fn score_of(value: &Json) -> u8 {
 ///
 /// One extractor rather than two: the two answers carry the same artist, and
 /// reading it in two places is how one of them quietly stops keeping a field.
-fn artist_facts(row: &Json) -> ArtistFacts {
+fn artist_facts(row: &Json) -> Option<ArtistFacts> {
+    let names = |value: &Json| {
+        value
+            .as_arr()
+            .is_some_and(|rows| rows.iter().all(|row| has_nonblank_string(row, "name")))
+    };
+    let votes = row.get("genres").or_else(|| row.get("tags"));
+    if !readable_strings(
+        row,
+        &["name", "country", "type", "disambiguation", "sort-name"],
+    ) || !row.get("aliases").is_none_or(names)
+        || !votes.is_none_or(|value| {
+            names(value)
+                && value.as_arr().is_some_and(|rows| {
+                    rows.iter().all(|row| match row.get("count") {
+                        None | Some(Json::Null) => true,
+                        Some(Json::Num(count)) => count.is_finite() && count.fract() == 0.0,
+                        _ => false,
+                    })
+                })
+        })
+        || !match row.get("area") {
+            None | Some(Json::Null) => true,
+            Some(area @ Json::Obj(_)) => readable_strings(area, &["name"]),
+            _ => false,
+        }
+        || !match row.get("life-span") {
+            None | Some(Json::Null) => true,
+            Some(life @ Json::Obj(_)) => {
+                readable_strings(life, &["begin", "end"]) && readable_bool(life, "ended")
+            }
+            _ => false,
+        }
+    {
+        return None;
+    }
     let life = row.get("life-span");
-    ArtistFacts {
+    Some(ArtistFacts {
         lookup_mbid: None,
         relationships_complete: false,
         // `country` is a code, `area.name` is the name a reader wants. Both
@@ -399,7 +456,7 @@ fn artist_facts(row: &Json) -> ArtistFacts {
         portrait: None,
         // Same story again: `fetch --logos` is the only pass that fills this.
         logo: None,
-    }
+    })
 }
 
 /// Band memberships, from the `artist-rels` a lookup was asked for.
@@ -532,9 +589,9 @@ fn linked(row: &Json, relation: &str) -> Option<String> {
 /// asking a question that has already been answered, and accepting a guess in
 /// place of a certainty.
 pub fn artist(response: &Json) -> Option<Candidate<ArtistFacts>> {
-    relationship_rows(response)?;
+    artist_relationship_rows(response)?;
     let mbid = field(response, "id")?;
-    let mut facts = artist_facts(response);
+    let mut facts = artist_facts(response)?;
     facts.relationships_complete = true;
     Some(Candidate {
         mbid,
@@ -553,17 +610,32 @@ pub fn artist(response: &Json) -> Option<Candidate<ArtistFacts>> {
 /// local canonical graph.
 pub fn recording(response: &Json) -> Option<Candidate<TrackFacts>> {
     let mbid = field(response, "id")?;
+    if !readable_strings(response, &["title"]) {
+        return None;
+    }
     for relation in credit_relationship_rows(response)? {
         if relation.field_str("target-type").as_deref() == Some("work") {
             let work = relation.get("work")?;
-            if !has_nonblank_string(work, "id") {
+            if !has_nonblank_string(work, "id")
+                || !readable_strings(work, &["title"])
+                || !readable_strings(relation, &["id", "type", "type-id"])
+                || !readable_direction(relation)
+                || !readable_relationship_attributes(relation)
+            {
                 return None;
             }
             for nested in credit_relationship_rows(work)? {
+                if is_parts_work_relation(nested)
+                    && (!readable_strings(nested, &["type-id"]) || !readable_direction(nested))
+                {
+                    return None;
+                }
                 if is_parent_work_relation(nested)
-                    && !nested
-                        .get("work")
-                        .is_some_and(|parent| has_nonblank_string(parent, "id"))
+                    && (!nested.get("work").is_some_and(|parent| {
+                        has_nonblank_string(parent, "id") && readable_strings(parent, &["title"])
+                    }) || !readable_strings(nested, &["id", "type-id"])
+                        || !readable_order(nested)
+                        || !readable_relationship_attributes(nested))
                 {
                     return None;
                 }
@@ -583,6 +655,7 @@ pub fn recording(response: &Json) -> Option<Candidate<TrackFacts>> {
                     Some(WorkLink {
                         mbid: field(work, "id")?,
                         title: field(work, "title").unwrap_or_default(),
+                        credit_only: false,
                         relation_id: field(relation, "id"),
                         relation_type: field(relation, "type"),
                         relation_type_id: field(relation, "type-id"),
@@ -636,11 +709,15 @@ fn work_parent_links(work: &Json) -> Vec<crate::sources::WorkParentLink> {
 }
 
 fn is_parent_work_relation(relation: &Json) -> bool {
+    is_parts_work_relation(relation)
+        && relation.field_str("direction").as_deref() == Some("backward")
+}
+
+fn is_parts_work_relation(relation: &Json) -> bool {
     const PARTS_TYPE_ID: &str = "ca8d3642-ce5f-49f8-91f2-125d72524e6a";
     relation.field_str("target-type").as_deref() == Some("work")
-        && relation.field_str("direction").as_deref() == Some("backward")
         && match relation.field_str("type-id") {
-            Some(id) => id == PARTS_TYPE_ID,
+            Some(id) => same_id(&id, PARTS_TYPE_ID),
             None => relation.field_str("type").as_deref() == Some("parts"),
         }
 }
@@ -651,11 +728,15 @@ fn credit_relationship_rows(entity: &Json) -> Option<&[Json]> {
     let rows = relationship_rows(entity)?;
     rows.iter()
         .all(|relation| {
-            relation.field_str("target-type").as_deref() != Some("artist")
-                || (has_nonblank_string(relation, "type")
-                    && relation
-                        .get("artist")
-                        .is_some_and(|artist| has_nonblank_string(artist, "id")))
+            readable_strings(relation, &["target-type"])
+                && (relation.field_str("target-type").as_deref() != Some("artist")
+                    || (has_nonblank_string(relation, "type")
+                        && relation.get("artist").is_some_and(|artist| {
+                            has_nonblank_string(artist, "id") && readable_strings(artist, &["name"])
+                        })
+                        && readable_credit_fields(relation)
+                        && readable_order(relation)
+                        && readable_relationship_attributes(relation)))
         })
         .then_some(rows)
 }
@@ -669,9 +750,107 @@ fn has_nonblank_string(entity: &Json, key: &str) -> bool {
 fn relationship_rows(entity: &Json) -> Option<&[Json]> {
     match entity.get("relations") {
         None => Some(&[]),
-        Some(Json::Arr(rows)) if rows.iter().all(|row| matches!(row, Json::Obj(_))) => Some(rows),
+        Some(Json::Arr(rows))
+            if rows
+                .iter()
+                .all(|row| matches!(row, Json::Obj(_)) && readable_strings(row, &["type"])) =>
+        {
+            Some(rows)
+        }
         _ => None,
     }
+}
+
+fn artist_relationship_rows(entity: &Json) -> Option<&[Json]> {
+    let rows = url_relationship_rows(entity, &["wikidata", "discogs", "official homepage"])?;
+    rows.iter()
+        .all(|relation| {
+            !relation
+                .field_str("type")
+                .is_some_and(|kind| MEMBER_RELATIONS.contains(&kind.as_str()))
+                || (relation.get("artist").is_some_and(|artist| {
+                    has_nonblank_string(artist, "id") && readable_strings(artist, &["name"])
+                }) && readable_credit_fields(relation)
+                    && relationship_attribute_names(relation).is_some())
+        })
+        .then_some(rows)
+}
+
+pub(crate) fn url_relationship_rows<'a>(entity: &'a Json, kinds: &[&str]) -> Option<&'a [Json]> {
+    let rows = relationship_rows(entity)?;
+    rows.iter()
+        .all(|relation| {
+            !relation
+                .field_str("type")
+                .is_some_and(|kind| kinds.contains(&kind.as_str()))
+                || relation
+                    .get("url")
+                    .is_some_and(|url| has_nonblank_string(url, "resource"))
+        })
+        .then_some(rows)
+}
+
+fn readable_direction(relation: &Json) -> bool {
+    match relation.get("direction") {
+        None | Some(Json::Null) => true,
+        Some(Json::Str(direction)) => matches!(direction.as_str(), "forward" | "backward"),
+        _ => false,
+    }
+}
+
+fn readable_strings(entity: &Json, keys: &[&str]) -> bool {
+    keys.iter()
+        .all(|key| matches!(entity.get(key), None | Some(Json::Null | Json::Str(_))))
+}
+
+pub(crate) fn readable_bool(entity: &Json, key: &str) -> bool {
+    matches!(entity.get(key), None | Some(Json::Null | Json::Bool(_)))
+}
+
+fn readable_order(relation: &Json) -> bool {
+    match relation.get("ordering-key") {
+        None | Some(Json::Null) => true,
+        Some(value) => value.as_u32().is_some(),
+    }
+}
+
+fn readable_credit_fields(relation: &Json) -> bool {
+    readable_strings(
+        relation,
+        &["id", "type-id", "target-credit", "begin", "end"],
+    ) && readable_direction(relation)
+        && readable_bool(relation, "ended")
+}
+
+fn relationship_attribute_names(relation: &Json) -> Option<&[Json]> {
+    match relation.get("attributes") {
+        None => Some(&[]),
+        Some(Json::Arr(rows))
+            if rows
+                .iter()
+                .all(|row| row.as_str().is_some_and(|name| !name.trim().is_empty())) =>
+        {
+            Some(rows)
+        }
+        _ => None,
+    }
+}
+
+fn readable_relationship_attributes(relation: &Json) -> bool {
+    let Some(names) = relationship_attribute_names(relation) else {
+        return false;
+    };
+    ["attribute-ids", "attribute-values", "attribute-credits"]
+        .iter()
+        .all(|key| match relation.get(key) {
+            None => true,
+            Some(Json::Obj(values)) => names.iter().all(|name| {
+                name.as_str().is_some_and(|name| {
+                    matches!(values.get(name), None | Some(Json::Null | Json::Str(_)))
+                })
+            }),
+            _ => false,
+        })
 }
 
 /// Artist relationships carried by one recording or work response.
@@ -751,13 +930,13 @@ pub fn artists(response: &Json) -> Vec<Candidate<ArtistFacts>> {
         .unwrap_or(&[]);
     rows.iter()
         .filter_map(|row| {
-            relationship_rows(row)?;
+            artist_relationship_rows(row)?;
             let mbid = field(row, "id")?;
             Some(Candidate {
                 mbid,
                 name: field(row, "name").unwrap_or_default(),
-                score: score_of(row),
-                facts: artist_facts(row),
+                score: score_of(row)?,
+                facts: artist_facts(row)?,
             })
         })
         .collect()
@@ -780,8 +959,8 @@ pub fn release_groups(response: &Json) -> Vec<Candidate<ReleaseFacts>> {
             Some(Candidate {
                 mbid,
                 name: field(row, "title").unwrap_or_default(),
-                score: score_of(row),
-                facts: release_facts(row),
+                score: score_of(row)?,
+                facts: release_facts(row)?,
             })
         })
         .collect()
@@ -797,8 +976,11 @@ pub fn release_groups(response: &Json) -> Vec<Candidate<ReleaseFacts>> {
 /// The label is deliberately **not** read here. A group has none; a release
 /// does. Filling it from whichever edition answered first would attribute one
 /// pressing's label to the album itself.
-fn release_facts(group: &Json) -> ReleaseFacts {
-    ReleaseFacts {
+fn release_facts(group: &Json) -> Option<ReleaseFacts> {
+    if !readable_release_facts(group) {
+        return None;
+    }
+    Some(ReleaseFacts {
         lookup_mbid: None,
         primary_type: field(group, "primary-type"),
         secondary_types: group
@@ -817,7 +999,15 @@ fn release_facts(group: &Json) -> ReleaseFacts {
         edition_lookup_mbid: None,
         credits: Vec::new(),
         relationships_complete: false,
-    }
+    })
+}
+
+fn readable_release_facts(group: &Json) -> bool {
+    readable_strings(group, &["title", "first-release-date"])
+        && crate::sources::KnownRelease::readable_types(
+            group.get("primary-type"),
+            group.get("secondary-types"),
+        )
 }
 
 /// One release group, as a lookup answers: `/ws/2/release-group/<mbid>`.
@@ -831,7 +1021,7 @@ pub fn release_group(response: &Json) -> Option<Candidate<ReleaseFacts>> {
         mbid,
         name: field(response, "title").unwrap_or_default(),
         score: 100,
-        facts: release_facts(response),
+        facts: release_facts(response)?,
     })
 }
 
@@ -849,8 +1039,19 @@ pub fn release_group(response: &Json) -> Option<Candidate<ReleaseFacts>> {
 /// was learnt.
 pub fn release(response: &Json) -> Option<Candidate<ReleaseFacts>> {
     credit_relationship_rows(response)?;
+    if !readable_label_info(response) {
+        return None;
+    }
     let group = response.get("release-group");
-    let mut facts = group.map(release_facts).unwrap_or_default();
+    if group.and_then(|group| field(group, "title")).is_none()
+        && !readable_strings(response, &["title"])
+    {
+        return None;
+    }
+    let mut facts = match group {
+        Some(group) => release_facts(group)?,
+        None => ReleaseFacts::default(),
+    };
     facts.edition_mbid = field(response, "id");
     facts.credits = relationship_credits(response);
     facts.relationships_complete = true;
@@ -944,13 +1145,13 @@ pub fn discography(response: &Json) -> (Vec<crate::sources::KnownRelease>, usize
 /// discography. Network callers must reject `None` and keep their prior answer.
 ///
 /// Unlike [`discography`], this requires an array, an integral total, and an
-/// identifier on every row. Skipping a malformed row would make the caller's
-/// pagination offset and completeness conclusion unreliable.
+/// identifier on every row and readable supplied classification. Skipping a
+/// malformed row or its types would invalidate pagination or album filtering.
 pub fn discography_page(response: &Json) -> Option<(Vec<crate::sources::KnownRelease>, usize)> {
     let rows = response.get("release-groups")?.as_arr()?;
     let total = response.field_u32("release-group-count")? as usize;
     let (page, _) = discography(response);
-    (page.len() == rows.len()).then_some((page, total))
+    (page.len() == rows.len() && rows.iter().all(readable_release_facts)).then_some((page, total))
 }
 
 /// A label credited on a release: its name and, when the same entry carried
@@ -976,6 +1177,23 @@ pub struct LabelOfRelease {
 /// identifier already carried by local tags.
 pub fn label_of_release(response: &Json) -> Option<LabelOfRelease> {
     labels_of_release(response).next()
+}
+
+pub(crate) fn readable_label_info(response: &Json) -> bool {
+    response.get("label-info").is_none_or(|value| {
+        value.as_arr().is_some_and(|rows| {
+            rows.iter().all(|row| {
+                matches!(row, Json::Obj(_))
+                    && match row.get("label") {
+                        None | Some(Json::Null) => true,
+                        Some(label) => {
+                            has_nonblank_string(label, "name")
+                                && matches!(label.get("id"), None | Some(Json::Null | Json::Str(_)))
+                        }
+                    }
+            })
+        })
+    })
 }
 
 /// Read every label credit on this precise edition, without pairing different rows.
@@ -1004,7 +1222,10 @@ pub(crate) fn labels_of_release(response: &Json) -> impl Iterator<Item = LabelOf
 /// No tag ever carries it directly, so unlike [`artist`] this is never asked
 /// with a value read out of the files.
 pub fn label(response: &Json) -> Option<Candidate<LabelFacts>> {
-    relationship_rows(response)?;
+    url_relationship_rows(response, &["wikidata", "discogs"])?;
+    if !readable_strings(response, &["name"]) {
+        return None;
+    }
     let mbid = field(response, "id")?;
     Some(Candidate {
         mbid,
@@ -1027,11 +1248,14 @@ pub fn labels(response: &Json) -> Vec<Candidate<LabelFacts>> {
     let rows = response.get("labels").and_then(Json::as_arr).unwrap_or(&[]);
     rows.iter()
         .filter_map(|row| {
+            if !readable_strings(row, &["name"]) {
+                return None;
+            }
             let mbid = field(row, "id")?;
             Some(Candidate {
                 mbid,
                 name: field(row, "name").unwrap_or_default(),
-                score: score_of(row),
+                score: score_of(row)?,
                 facts: LabelFacts::default(),
             })
         })

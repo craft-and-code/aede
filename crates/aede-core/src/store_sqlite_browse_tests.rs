@@ -2,6 +2,379 @@ use super::*;
 use rusqlite::StatementStatus;
 
 #[test]
+fn m2_sqlite_audit_name_ties_keep_catalogue_order_in_both_directions() {
+    use crate::{model, store, store_lock::test_support::Directory};
+
+    let mut catalog = model::build(
+        ["Same Album", "Same Album", "Zebra Album"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, album)| {
+                model::tests::track(
+                    &format!("/library/{index}/opening.flac"),
+                    &[
+                        ("title", "Opening"),
+                        ("album", album),
+                        ("artist", &format!("Artist {index}")),
+                    ],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/library".into()],
+        42,
+        &[],
+    );
+    assert_eq!(catalog.artists.len(), 3);
+    assert_eq!(catalog.releases.len(), 3);
+    for (index, artist) in catalog.artists.iter_mut().enumerate() {
+        artist.sort_name = if index < 2 {
+            "Same Artist"
+        } else {
+            "Zebra Artist"
+        }
+        .into();
+    }
+    let directory = Directory::new("name-sort-ties");
+    let path = directory.path().join(super::super::FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = Reader::open(&path).unwrap().unwrap();
+    for album in [false, true] {
+        for descending in [false, true] {
+            let expected = if descending {
+                vec![2, 0, 1]
+            } else {
+                vec![0, 1, 2]
+            };
+            for offset in 0..=expected.len() {
+                let selection = Selection {
+                    by_name: true,
+                    descending,
+                    ..Default::default()
+                };
+                let page = if album {
+                    reader.select_albums(offset, 1, &selection)
+                } else {
+                    reader.select_artists(offset, 1, &selection)
+                }
+                .unwrap();
+                assert_eq!(page.total, 3);
+                assert_eq!(
+                    page.ids,
+                    expected
+                        .iter()
+                        .copied()
+                        .skip(offset)
+                        .take(1)
+                        .collect::<Vec<_>>(),
+                    "album={album}, descending={descending}, offset={offset}"
+                );
+            }
+        }
+        let selection = Selection {
+            descending: true,
+            ..Default::default()
+        };
+        let page = if album {
+            reader.select_albums(0, 3, &selection)
+        } else {
+            reader.select_artists(0, 3, &selection)
+        }
+        .unwrap();
+        assert_eq!(page.ids, [2, 1, 0]);
+    }
+}
+
+#[test]
+fn m2_sqlite_audit_album_initial_filters_match_saved_collections_without_changing_sort() {
+    use crate::{model, query, store, store_lock::test_support::Directory, user::UserData};
+    use serde_json::json;
+
+    let titles = [
+        "The Beginning",
+        "A Quiet Day",
+        "Le Jardin",
+        "…Échos",
+        "Écho",
+    ];
+    let catalog = model::build(
+        titles
+            .iter()
+            .enumerate()
+            .map(|(index, title)| {
+                let year = if index == 3 { "" } else { "1995" };
+                model::tests::track(
+                    &format!("/library/album-{index}/opening.flac"),
+                    &[
+                        ("title", "Opening"),
+                        ("album", title),
+                        ("artist", "Example Player"),
+                        ("composer", "Zed Writer"),
+                        ("date", year),
+                    ],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/library".into()],
+        42,
+        &[],
+    );
+    let directory = Directory::new("album-title-initials");
+    let path = directory.path().join(super::super::FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = Reader::open(&path).unwrap().unwrap();
+    let data = UserData::default();
+    let context = query::Context::new(&catalog, &data, "alice");
+    let composers: [String; 0] = [];
+    let alphabet = json!([
+        {"value":0,"count":1},
+        {"value":1,"count":1},
+        {"value":5,"count":1},
+        {"value":12,"count":1},
+        {"value":20,"count":1}
+    ]);
+
+    for layout in ["name", "picker", "composer"] {
+        let selection = Selection {
+            by_name: layout != "picker",
+            picker_order: layout == "picker",
+            composers: (layout == "composer").then_some(composers.as_slice()),
+            histogram: true,
+            ..Default::default()
+        };
+        let unfiltered = reader.select_albums(0, 10, &selection).unwrap();
+        let sorted: Vec<_> = unfiltered
+            .ids
+            .iter()
+            .map(|id| catalog.release(*id).unwrap().title.as_str())
+            .collect();
+        assert_eq!(
+            sorted,
+            if layout == "picker" {
+                vec![
+                    "…Échos",
+                    "A Quiet Day",
+                    "Écho",
+                    "Le Jardin",
+                    "The Beginning",
+                ]
+            } else {
+                vec![
+                    "…Échos",
+                    "A Quiet Day",
+                    "The Beginning",
+                    "Écho",
+                    "Le Jardin",
+                ]
+            },
+            "{layout}: existing title ordering"
+        );
+        if layout != "picker" {
+            let landmarks = reader
+                .select_albums(
+                    0,
+                    10,
+                    &Selection {
+                        alphabet_index: true,
+                        ..selection
+                    },
+                )
+                .unwrap()
+                .order
+                .unwrap();
+            // These are positions in sort order, independent of title filters.
+            assert_eq!(
+                landmarks.keys[2].initial(),
+                if layout == "composer" { 'Z' } else { 'B' }
+            );
+            let letters: String = landmarks
+                .alphabet
+                .unwrap()
+                .iter()
+                .map(|entry| entry.letter)
+                .collect();
+            assert_eq!(letters, if layout == "composer" { "Z" } else { "#ABEJ" });
+        }
+
+        for bounds in [(20, 20), (1, 1), (12, 12), (0, 0), (5, 5), (0, 26)] {
+            let mut rule = json!({
+                "view":if layout == "composer" { "composers" } else { "albums" },
+                "mode":"alphabet", "years":[0,9999], "alphabet":[bounds.0,bounds.1],
+                "includeUnknownYear":true, "query":""
+            });
+            if layout == "composer" {
+                rule["composers"] = json!([]);
+            }
+            let expected: BTreeSet<_> = query::run(
+                &query::parse(&format!("browse-v1:{rule}")).unwrap(),
+                &context,
+            )
+            .into_iter()
+            .filter_map(|id| catalog.track(id).unwrap().release_id)
+            .collect();
+            assert_eq!(expected.len(), if bounds == (0, 26) { 5 } else { 1 });
+            let expected_ids: Vec<_> = unfiltered
+                .ids
+                .iter()
+                .copied()
+                .filter(|id| expected.contains(id))
+                .collect();
+            let years = if bounds == (0, 0) {
+                json!([])
+            } else {
+                json!([{"value":1995,"count":if bounds == (0,26) { 4 } else { 1 }}])
+            };
+            for offset in 0..=expected.len() {
+                let page = reader
+                    .select_albums(
+                        offset,
+                        1,
+                        &Selection {
+                            alphabet: Some(bounds),
+                            ..selection
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(page.total, expected.len(), "{layout} {bounds:?}");
+                assert_eq!(
+                    page.ids,
+                    expected_ids
+                        .iter()
+                        .copied()
+                        .skip(offset)
+                        .take(1)
+                        .collect::<Vec<_>>(),
+                    "{layout} {bounds:?} offset={offset}"
+                );
+                assert_eq!(
+                    serde_json::to_value(page.histogram.unwrap()).unwrap(),
+                    json!({"years":years,"alphabet":alphabet}),
+                    "{layout} {bounds:?}: title histogram is independent of page and its own bounds"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn m2_storage_audit_artist_references_preserve_graph_resolution_after_retag() {
+    use crate::{
+        model::{Artist, ScannedFile},
+        store_lock::test_support::Directory,
+        tags::RawTags,
+        user::EntityRef,
+    };
+
+    let lower = "f7e02a3d-b6ac-4179-bb15-ec9ad327e0cf";
+    let upper = "F7E02A3D-B6AC-4179-BB15-EC9AD327E0CF";
+    let directory = Directory::new("artist-reference-retag");
+    let path = directory.path().join(super::super::FILE);
+    for (name, tagged, requested, other, exact_key, expected) in [
+        ("retag to lower", lower, upper, None, false, Some(0)),
+        ("retag to upper", upper, lower, None, false, Some(0)),
+        ("ambiguous UUID", lower, lower, Some(upper), false, None),
+        (
+            "exact local key wins",
+            lower,
+            lower,
+            Some(upper),
+            true,
+            Some(1),
+        ),
+        (
+            "opaque lower remains distinct",
+            "legacy-artist",
+            "legacy-artist",
+            Some("LEGACY-ARTIST"),
+            false,
+            Some(0),
+        ),
+        (
+            "opaque upper remains distinct",
+            "legacy-artist",
+            "LEGACY-ARTIST",
+            Some("LEGACY-ARTIST"),
+            false,
+            Some(1),
+        ),
+        (
+            "opaque spelling is not an alias",
+            "legacy-artist",
+            "LEGACY-ARTIST",
+            None,
+            false,
+            None,
+        ),
+    ] {
+        let mut tags = RawTags::default();
+        for (key, value) in [
+            ("title", "Opening"),
+            ("album", "Example Album"),
+            ("artist", "Example Performer"),
+            ("musicbrainz_artistid", tagged),
+        ] {
+            tags.insert(key, value);
+        }
+        let mut catalog = crate::model::build(
+            vec![ScannedFile {
+                path: "/music/album/opening.flac".into(),
+                tags,
+                size: 1,
+                mtime: 1,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }],
+            vec!["/music".into()],
+            42,
+            &[],
+        );
+        // A retained MBID reference must survive a tag's spelling changing at
+        // the next scan. An old catalogue can also contain distinct local rows.
+        let reference = EntityRef::new(EntityKind::Artist, format!("mbid:{requested}"));
+        if let Some(other) = other {
+            catalog.artists.push(Artist {
+                id: 1,
+                key: if exact_key {
+                    reference.key.clone()
+                } else {
+                    "other performer".into()
+                },
+                name: "Other Performer".into(),
+                mbid: Some(other.into()),
+                ..Default::default()
+            });
+        }
+        assert_eq!(reference.resolve(&catalog), expected, "{name}: graph");
+        super::super::super::save_catalog_only(&catalog, &path).unwrap();
+        let reader = Reader::open(&path).unwrap().unwrap();
+        let page = reader
+            .select_artists(
+                0,
+                10,
+                &Selection {
+                    reference: Some(&reference.key),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(page.ids, expected.into_iter().collect::<Vec<_>>(), "{name}");
+        assert_eq!(page.total, usize::from(expected.is_some()), "{name}");
+        let tracks = reader
+            .artist_tracks(directory.path(), &reference.key, "", 0, 10)
+            .unwrap();
+        assert_eq!(tracks.is_some(), expected.is_some(), "{name}: tracks");
+        if let Some(tracks) = tracks {
+            let expected_tracks = if expected == Some(0) { vec![0] } else { vec![] };
+            assert_eq!(tracks.ids, expected_tracks, "{name}: credited tracks");
+            assert_eq!(tracks.total, expected_tracks.len(), "{name}: track count");
+        }
+    }
+}
+
+#[test]
 fn artist_artwork_reads_principal_folders_without_guest_releases() {
     use crate::{model::ScannedFile, store_lock::test_support::Directory, tags::RawTags};
 

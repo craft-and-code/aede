@@ -85,6 +85,109 @@ fn a_source_contradicting_a_tag_is_reported_and_not_resolved() {
 }
 
 #[test]
+fn m1_coverage_audit_incomplete_credit_advice_distinguishes_local_identity_from_trust() {
+    use crate::model::builder::{ScannedFile, build};
+    use crate::sources::SourceReview;
+    use crate::tags::RawTags;
+
+    let recording = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let mut advice = Vec::new();
+    for provider in [crate::sources::MUSICBRAINZ, crate::acoustid::SOURCE] {
+        for local in [None, Some("not-a-recording-id"), Some(recording)] {
+            for accepted in [false, true] {
+                let base = catalog_with("Columbia", "1959");
+                let file = &base.files[0];
+                let mut tags = RawTags {
+                    fields: file.tags.clone(),
+                    properties: file.properties.clone(),
+                    ..Default::default()
+                };
+                if let Some(local) = local {
+                    tags.insert("musicbrainz_recordingid", local);
+                }
+                let catalog = build(
+                    vec![ScannedFile {
+                        path: file.path.clone(),
+                        size: file.size,
+                        mtime: file.mtime,
+                        tags,
+                        folder_cover: None,
+                        sidecar: None,
+                        integrity: None,
+                        fingerprint: None,
+                    }],
+                    base.roots,
+                    1,
+                    &[],
+                );
+                let entity = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+                let mut held = Sources::default();
+                held.set(SourceRecord {
+                    key: entity.key.clone(),
+                    source: provider.into(),
+                    source_id: Some(recording.into()),
+                    fetched_at: 1,
+                    confidence: Confidence::matched(96),
+                    facts: Facts::Track(TrackFacts {
+                        recording: Some(recording.into()),
+                        relationships_complete: false,
+                        ..Default::default()
+                    }),
+                });
+                if accepted {
+                    held.set_review(SourceReview {
+                        entity: entity.clone(),
+                        source: provider.into(),
+                        source_id: Some(recording.into()),
+                        decision: ReviewDecision::Accepted,
+                        reviewed_at: 2,
+                    });
+                }
+                let local_usable = local == Some(recording);
+                assert_eq!(
+                    crate::credit_coverage::targeted_credits(&catalog, &entity).is_some(),
+                    local_usable,
+                    "a source observation cannot create a local credit lookup selector"
+                );
+                assert_eq!(
+                    crate::credit_coverage::recordings(&catalog, &held)[0].status,
+                    if local_usable {
+                        crate::credit_coverage::CreditStatus::Waiting
+                    } else {
+                        crate::credit_coverage::CreditStatus::Unidentified
+                    }
+                );
+                let before_sources = crate::sources::to_json(&held);
+                let before_catalog = crate::store::to_json(&catalog);
+                let issues = diagnose(&catalog, &held);
+                let incomplete: Vec<_> = issues
+                    .iter()
+                    .filter(|issue| issue.kind == IssueKind::IncompleteSourceCredits)
+                    .collect();
+                assert_eq!(
+                    incomplete.len(),
+                    usize::from(accepted),
+                    "{provider}, local={local:?}"
+                );
+                if let Some(issue) = incomplete.first() {
+                    assert_eq!(issue.files, [catalog.files[0].path.clone()]);
+                    advice.push((provider, local, issue.detail.clone()));
+                }
+                assert_eq!(crate::sources::to_json(&held), before_sources);
+                assert_eq!(crate::store::to_json(&catalog), before_catalog);
+            }
+        }
+    }
+    assert!(
+        advice
+            .iter()
+            .all(|(_, _, detail)| detail.contains("aede credits")
+                && !detail.contains("aede fetch --credits")),
+        "doctor must retain the incomplete evidence diagnostic while directing the reader to distinguish unidentified recordings from fetchable waiting lookups: {advice:?}"
+    );
+}
+
+#[test]
 fn an_approximate_identity_is_reviewed_before_incomplete_credits_are_trusted() {
     let catalog = catalog_with("Columbia", "1959");
     let entity = EntityRef::of(&catalog, EntityKind::Track, 0).expect("a track");

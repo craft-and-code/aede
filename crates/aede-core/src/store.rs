@@ -259,6 +259,15 @@ pub fn save_catalog_only(catalog: &Catalog, path: &Path) -> Result<(), StoreErro
     Ok(())
 }
 
+/// Replace the catalogue from a validated backup, including a damaged SQLite target.
+pub(crate) fn restore_catalog(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
+    if sqlite::is_catalog(path) {
+        sqlite::restore(path, catalog)
+    } else {
+        save_catalog_only(catalog, path)
+    }
+}
+
 /// Loads a catalog without writing anything, including during legacy migration.
 /// Returns `Ok(None)` if the file does not exist yet.
 pub fn load(path: &Path) -> Result<Option<Catalog>, StoreError> {

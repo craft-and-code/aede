@@ -399,11 +399,13 @@ pub(super) fn resolve_release(reference: &EntityRef, catalog: &Catalog) -> Optio
 /// Building once keeps a referenced library from being walked for every record.
 struct ReferenceIndex {
     current: BTreeMap<EntityRef, (Id, usize)>,
+    artist_mbids: BTreeMap<String, (Id, usize)>,
 }
 
 impl ReferenceIndex {
     fn new(catalog: &Catalog, kinds: BTreeSet<EntityKind>) -> Self {
         let mut current: BTreeMap<EntityRef, (Id, usize)> = BTreeMap::new();
+        let mut artist_mbids: BTreeMap<String, (Id, usize)> = BTreeMap::new();
         for kind in kinds {
             let ids: Vec<_> = match kind {
                 EntityKind::Track => catalog.tracks.iter().map(|row| row.id).collect(),
@@ -426,22 +428,12 @@ impl ReferenceIndex {
                 }
             }
             if kind == EntityKind::Artist {
-                let mut by_mbid = BTreeMap::<&str, (Id, usize)>::new();
                 for artist in &catalog.artists {
                     if let Some(mbid) = artist.mbid.as_deref() {
-                        by_mbid
-                            .entry(mbid)
+                        artist_mbids
+                            .entry(crate::musicbrainz::id_key(mbid).into_owned())
                             .and_modify(|row| row.1 += 1)
                             .or_insert((artist.id, 1));
-                    }
-                }
-                for (mbid, (id, count)) in by_mbid {
-                    if count == 1 {
-                        // Match EntityRef::resolve: exact keys win, and a
-                        // fallback MBID must identify precisely one artist.
-                        current
-                            .entry(EntityRef::new(kind, format!("mbid:{mbid}")))
-                            .or_insert((id, 1));
                     }
                 }
             }
@@ -462,12 +454,24 @@ impl ReferenceIndex {
                 }
             }
         }
-        Self { current }
+        Self {
+            current,
+            artist_mbids,
+        }
     }
 
     fn resolve(&self, target: &EntityRef) -> Option<Id> {
         if let Some((id, _)) = self.current.get(target) {
             return Some(*id);
+        }
+        if target.kind == EntityKind::Artist {
+            // Exact local keys keep their priority over the UUID-normalized
+            // fallback, which must still identify precisely one artist.
+            let mbid = target.key.strip_prefix("mbid:")?;
+            return self
+                .artist_mbids
+                .get(crate::musicbrainz::id_key(mbid).as_ref())
+                .and_then(|(id, count)| (*count == 1).then_some(*id));
         }
         if target.kind != EntityKind::Release {
             return None;

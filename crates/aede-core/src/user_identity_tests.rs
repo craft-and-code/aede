@@ -1,6 +1,92 @@
 use super::*;
 
 #[test]
+fn m1_audit_artist_alias_reconciliation_matches_direct_uuid_identity_resolution() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = lower.to_ascii_uppercase();
+    let other = "12345678-1234-4234-8234-123456789abc";
+    let exact_lower = format!("mbid:{lower}");
+    let exact_upper = format!("mbid:{upper}");
+    for (artists, selected, expected) in [
+        (vec![("first", lower)], upper.as_str(), Some(0)),
+        (vec![("first", upper.as_str())], lower, Some(0)),
+        (
+            vec![("first", lower), ("second", upper.as_str())],
+            lower,
+            None,
+        ),
+        (
+            vec![("first", lower), ("second", upper.as_str())],
+            upper.as_str(),
+            None,
+        ),
+        (vec![("first", lower), ("second", lower)], lower, None),
+        (vec![("first", "legacy-id")], "LEGACY-ID", None),
+        (vec![("first", "legacy-id")], "legacy-id", Some(0)),
+        (
+            vec![("first", "legacy-id"), ("second", "LEGACY-ID")],
+            "LEGACY-ID",
+            Some(1),
+        ),
+        (
+            vec![("first", lower), (exact_upper.as_str(), other)],
+            upper.as_str(),
+            Some(1),
+        ),
+        (
+            vec![("first", lower), (exact_lower.as_str(), other)],
+            upper.as_str(),
+            Some(0),
+        ),
+    ] {
+        let catalog = Catalog {
+            artists: artists
+                .into_iter()
+                .enumerate()
+                .map(|(id, (key, mbid))| crate::model::Artist {
+                    id: id as crate::model::Id,
+                    name: key.into(),
+                    key: key.into(),
+                    mbid: Some(mbid.into()),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let alias = EntityRef::new(EntityKind::Artist, format!("mbid:{selected}"));
+        assert_eq!(alias.resolve(&catalog), expected);
+        let first = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+        let mut data = UserData::default();
+        data.entry("first", &alias, 1).note = Some("Retained artist note".into());
+        data.entry("second", &first, 2).rating = Some(5);
+        let report = reconcile(&mut data, &catalog);
+        assert_eq!(data.find("second", &first).unwrap().rating, Some(5));
+        if let Some(id) = expected {
+            let canonical = EntityRef::of(&catalog, EntityKind::Artist, id).unwrap();
+            assert_eq!(
+                (report.moved, report.waiting),
+                (usize::from(canonical != alias), 0),
+                "the indexed pass must agree with direct resolution of {selected}"
+            );
+            assert_eq!(
+                data.find("first", &canonical).unwrap().note.as_deref(),
+                Some("Retained artist note")
+            );
+        } else {
+            assert_eq!(
+                (report.moved, report.waiting),
+                (0, 1),
+                "an ambiguous UUID cannot choose a local homonym: {selected}"
+            );
+            assert_eq!(
+                data.find("first", &alias).unwrap().note.as_deref(),
+                Some("Retained artist note")
+            );
+        }
+    }
+}
+
+#[test]
 fn artist_mbid_aliases_reconcile_without_crossing_owners_or_ambiguous_identities() {
     let mut catalog = super::super::test_support::library(&["/m/Legion/01.flac"]);
     catalog.artists[0].mbid = Some("artist-id".into());

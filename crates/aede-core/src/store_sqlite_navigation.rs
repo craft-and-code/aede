@@ -144,6 +144,7 @@ impl Reader {
                 |r| r.get::<_,u32>(0))? as usize
         };
         let order = if filter.reverse { "DESC" } else { "ASC" };
+        let offset = offset.min(total);
         let mut statement = sql.prepare(&format!(
             "SELECT n.id {base} {extra} ORDER BY n.id {order} LIMIT :limit OFFSET :offset"
         ))?;
@@ -425,7 +426,14 @@ impl Reader {
         let Some(mbid) = key.strip_prefix("mbid:") else {
             return Ok(None);
         };
-        let mut lookup = self.sql.prepare("SELECT ordinal FROM catalog_row WHERE kind='artist' AND json_extract(payload,'$.mbid')=? LIMIT 2")?;
+        // UUIDs keep their identity after a tag changes case; opaque legacy
+        // selectors remain literal, as in EntityRef::resolve.
+        let query = if crate::musicbrainz::valid_id(mbid) {
+            "SELECT ordinal FROM catalog_row WHERE kind='artist' AND json_extract(payload,'$.mbid')=? COLLATE NOCASE LIMIT 2"
+        } else {
+            "SELECT ordinal FROM catalog_row WHERE kind='artist' AND json_extract(payload,'$.mbid')=? LIMIT 2"
+        };
+        let mut lookup = self.sql.prepare(query)?;
         let ids = lookup
             .query_map([mbid], |r| r.get(0))?
             .collect::<Result<Vec<Id>, _>>()?;
@@ -459,6 +467,7 @@ impl Reader {
             params![artist, query],
             |r| r.get::<_, u32>(0),
         )? as usize;
+        let offset = offset.min(total);
         let mut statement = self.sql.prepare(&format!(
             "SELECT t.id {from} ORDER BY t.id LIMIT ?3 OFFSET ?4"
         ))?;

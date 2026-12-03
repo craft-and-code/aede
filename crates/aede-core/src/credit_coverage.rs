@@ -5,10 +5,13 @@
 //! inflate the recording figures. Each local edition has its own lookup;
 //! manual edition corrections are counted without pretending it was queried.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Catalog, EntityKind, Id, Recording, Release};
-use crate::sources::{Facts, MUSICBRAINZ, ReviewDecision, Sources, trusted_with_identity};
+use crate::sources::{
+    Facts, MUSICBRAINZ, ReviewDecision, Sources, source_id_key, trusted_with_identity,
+};
 use crate::user::EntityRef;
 
 /// Exact local scopes for explicit MusicBrainz credit requests.
@@ -190,12 +193,18 @@ fn edition_rows(
                 let Facts::Release(facts) = &record.facts else {
                     continue;
                 };
-                let exact_edition = local_id.is_some_and(|id| record.matches_edition(id));
+                // Manual corrections keep their declared local scope even
+                // when its tag cannot be queried as a MusicBrainz UUID.
+                let exact_edition = release
+                    .mbid
+                    .as_deref()
+                    .filter(|id| !id.trim().is_empty())
+                    .is_some_and(|id| record.matches_edition(id));
                 let review = reviews
                     .get(&(
                         record.key.as_str(),
                         record.source.as_str(),
-                        record.source_id.as_deref(),
+                        source_id_key(&record.source, record.source_id.as_deref()),
                     ))
                     .copied();
                 let local_identity = record
@@ -206,7 +215,7 @@ fn edition_rows(
                     if trusted && (facts.edition_mbid.is_none() || exact_edition) {
                         coverage.manual_credits = facts.credits.len();
                     }
-                } else if exact_edition && facts.relationships_complete {
+                } else if local_id.is_some() && exact_edition && facts.relationships_complete {
                     if !trusted {
                         coverage.status = CreditStatus::Untrusted;
                     } else {
@@ -225,13 +234,13 @@ fn edition_rows(
 }
 
 fn usable_id(id: Option<&str>) -> Option<&str> {
-    id.filter(|id| !id.trim().is_empty())
+    id.filter(|id| crate::musicbrainz::valid_id(id))
 }
 
 fn reviews_by_claim(
     sources: &Sources,
     kind: EntityKind,
-) -> BTreeMap<(&str, &str, Option<&str>), ReviewDecision> {
+) -> BTreeMap<(&str, &str, Option<Cow<'_, str>>), ReviewDecision> {
     let mut result = BTreeMap::new();
     for review in sources
         .reviews
@@ -243,7 +252,7 @@ fn reviews_by_claim(
             .entry((
                 review.entity.key.as_str(),
                 review.source.as_str(),
-                review.source_id.as_deref(),
+                source_id_key(&review.source, review.source_id.as_deref()),
             ))
             .or_insert(review.decision);
     }
@@ -346,7 +355,7 @@ fn recording_rows<'a>(
                     .get(&(
                         record.key.as_str(),
                         record.source.as_str(),
-                        record.source_id.as_deref(),
+                        source_id_key(&record.source, record.source_id.as_deref()),
                     ))
                     .copied();
                 if !trusted_with_identity(record, local_id, review) {

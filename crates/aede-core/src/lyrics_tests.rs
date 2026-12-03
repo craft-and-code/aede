@@ -162,6 +162,42 @@ fn the_metadata_headers_are_dropped_and_the_offset_applied() {
 }
 
 #[test]
+fn m1_audit_lrc_offsets_apply_to_the_whole_track_from_any_metadata_position() {
+    let body = ["[00:01][00:03]Chorus", "[00:02]Verse", "[00:04]"];
+    for (metadata, times) in [
+        ("[offset:500]", [1500, 3500, 2500, 4500]),
+        ("[offset:-1500]", [0, 1500, 500, 2500]),
+        (" [ OffSet : +500 ] ", [1500, 3500, 2500, 4500]),
+    ] {
+        for position in 0..=body.len() {
+            for repeated in [false, true] {
+                let mut raw = body.iter().map(|line| line.to_string()).collect::<Vec<_>>();
+                raw.insert(position, metadata.to_owned());
+                if repeated {
+                    raw.push(metadata.to_owned());
+                }
+                let raw = format!("\u{feff}{}\n", raw.join("\n"));
+                let expected = times
+                    .into_iter()
+                    .zip(["Chorus", "Chorus", "Verse", ""])
+                    .map(|(at, text)| Line {
+                        at_ms: Some(at),
+                        text: text.into(),
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    parse(&raw),
+                    expected,
+                    "metadata={metadata}, position={position}, repeated={repeated}"
+                );
+                assert_eq!(parse_complete(&raw, MAX_TEXT_BYTES).unwrap(), expected);
+                assert_eq!(from_tag("track.flac", &raw).unwrap().lines, expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_tag_holding_lrc_is_read_as_lrc() {
     // Plenty of taggers write the synced text straight into `LYRICS`, and a
     // reader that only understood plain text would show a page of

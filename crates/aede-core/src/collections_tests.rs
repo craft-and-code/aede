@@ -27,6 +27,55 @@ fn manual_radios_round_trip_deduplicate_and_keep_atomic_music_edits() {
         ManualCollection::decode(&populated.encode().unwrap()).unwrap(),
         populated
     );
+    let mut uppercase = radio.clone();
+    uppercase.uuid = uppercase.uuid.to_ascii_uppercase();
+    let repeated = populated.add_radios(&[uppercase.clone()]).unwrap();
+    assert_eq!(repeated.radios.len(), 1);
+    assert_eq!(repeated.encode().unwrap(), populated.encode().unwrap());
+    let removed = populated
+        .edit(
+            &Catalog::default(),
+            false,
+            &[format!("radio:{}", uppercase.uuid)],
+        )
+        .unwrap();
+    assert!(removed.radios.is_empty());
+    let uppercase_only = ManualCollection {
+        radios: BTreeMap::from([(uppercase.uuid.clone(), uppercase.clone())]),
+        ..Default::default()
+    };
+    let uppercase_document = uppercase_only.encode().unwrap();
+    let restored = ManualCollection::decode(&uppercase_document).unwrap();
+    assert_eq!(restored, uppercase_only);
+    assert_eq!(
+        restored
+            .add_radios(std::slice::from_ref(&radio))
+            .unwrap()
+            .encode()
+            .unwrap(),
+        uppercase_document
+    );
+
+    // Older writers could retain both spellings with different snapshots.
+    // Reads preserve them; adding must not choose one or silently merge them.
+    let mut legacy = populated.clone();
+    let mut older_snapshot = uppercase.clone();
+    older_snapshot.name = "Other retained snapshot".into();
+    legacy.radios.insert(uppercase.uuid.clone(), older_snapshot);
+    let legacy_document = legacy.encode().unwrap();
+    let restored = ManualCollection::decode(&legacy_document).unwrap();
+    assert_eq!(restored, legacy);
+    assert_eq!(restored.encode().unwrap(), legacy_document);
+    assert!(restored.add_radios(std::slice::from_ref(&radio)).is_err());
+    assert_eq!(restored.encode().unwrap(), legacy_document);
+    let explicitly_removed = restored
+        .edit(
+            &Catalog::default(),
+            false,
+            &[format!("radio:{}", uppercase.uuid)],
+        )
+        .unwrap();
+    assert!(explicitly_removed.radios.is_empty());
     let mut invalid = radio.clone();
     invalid.uuid = "invalid".into();
     assert!(populated.add_radios(&[invalid]).is_err());

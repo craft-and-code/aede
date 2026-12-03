@@ -117,6 +117,141 @@ fn repeated_trusted_relationships_display_the_most_recent_snapshot() {
 }
 
 #[test]
+fn m1_audit_repeated_musicbrainz_relationship_uuid_casing_counts_one_graph_edge() {
+    let catalog = catalog();
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for provenance in [
+        crate::sources::MUSICBRAINZ,
+        crate::acoustid::SOURCE,
+        "other",
+    ] {
+        for id in [uuid, "legacy-relation"] {
+            let records = (0..2)
+                .map(|index| {
+                    let mut record = source(
+                        index,
+                        Confidence::Identified,
+                        u64::from(index),
+                        "Example Producer",
+                    );
+                    record.source = provenance.into();
+                    let Facts::Track(facts) = &mut record.facts else {
+                        panic!("track facts")
+                    };
+                    facts.credits[0].relation_id = Some(if index == 0 {
+                        id.into()
+                    } else {
+                        id.to_ascii_uppercase()
+                    });
+                    record
+                })
+                .collect();
+            let sources = Sources {
+                records,
+                ..Default::default()
+            };
+            let credits = edges(&catalog, &sources)
+                .into_iter()
+                .filter(|edge| edge.reference.kind == "credit:producer")
+                .collect::<Vec<_>>();
+            let same = provenance == crate::sources::MUSICBRAINZ && id == uuid;
+            assert_eq!(
+                credits.len(),
+                if same { 1 } else { 2 },
+                "{provenance}: {id}"
+            );
+            assert_eq!(credits.iter().map(|edge| edge.weight).sum::<u32>(), 2);
+            if same {
+                assert_eq!(credits[0].weight, 2);
+            }
+            let mut simultaneous = sources.clone();
+            for record in &mut simultaneous.records {
+                record.fetched_at = 10;
+            }
+            let first = edges(&catalog, &simultaneous);
+            simultaneous.records.reverse();
+            assert_eq!(
+                edges(&catalog, &simultaneous),
+                first,
+                "{provenance}: {id}: stable snapshot"
+            );
+        }
+    }
+}
+
+#[test]
+fn credit_exclusions_and_context_survive_musicbrainz_relationship_uuid_casing() {
+    let catalog = catalog();
+    for provenance in [
+        crate::sources::MUSICBRAINZ,
+        crate::acoustid::SOURCE,
+        crate::fanarttv::SOURCE,
+        crate::coverart::SOURCE,
+        "manual",
+        "other",
+    ] {
+        for id in ["abcdefab-cdef-4abc-8def-abcdefabcdef", "legacy-credit"] {
+            let equivalent =
+                provenance == crate::sources::MUSICBRAINZ && crate::musicbrainz::valid_id(id);
+            let mut record = source(0, Confidence::Identified, 10, "A Producer");
+            record.source = provenance.into();
+            let Facts::Track(facts) = &mut record.facts else {
+                panic!("track facts")
+            };
+            facts.credits[0].relation_id = Some(id.into());
+            let mut held = Sources {
+                records: vec![record],
+                ..Default::default()
+            };
+            let original = credit_reference(&catalog, &held.credit_links(&catalog)[0]).unwrap();
+            let mut personal = crate::user::UserData::default();
+            personal
+                .relation_entry_in(&catalog, crate::user::LOCAL_USER, &original, 11)
+                .unwrap()
+                .note = Some("Retained credit context".into());
+            held.exclude_credit_in(&catalog, original.clone(), 12);
+            let mut held = crate::sources::from_json(&crate::sources::to_json(&held)).unwrap();
+            let mut changed = held.records[0].clone();
+            let Facts::Track(facts) = &mut changed.facts else {
+                panic!("track facts")
+            };
+            facts.credits[0].relation_id = Some(id.to_uppercase());
+            held.set(changed);
+            let link = &held.credit_links(&catalog)[0];
+            let current = credit_reference(&catalog, link).unwrap();
+            assert_eq!(link.excluded, equivalent, "{provenance}: {id}");
+            assert_eq!(link.trusted, !equivalent);
+            assert_eq!(
+                personal
+                    .find_relation_in(&catalog, crate::user::LOCAL_USER, &current)
+                    .is_some(),
+                equivalent
+            );
+            assert!(
+                personal
+                    .find_relation_in(&catalog, "another-owner", &current)
+                    .is_none()
+            );
+            let mut unrelated = vec![original.clone(); 5];
+            unrelated[0].source_id = Some("99999999-9999-4999-8999-999999999999".into());
+            unrelated[1].source = EntityRef::new(EntityKind::Artist, "mbid:another-artist");
+            unrelated[2].target = EntityRef::new(EntityKind::Recording, "mbid:another-recording");
+            unrelated[3].kind = "credit:composer".into();
+            unrelated[4].provenance = format!("{provenance}:other");
+            for unrelated in unrelated {
+                assert!(!same_credit_relation(&catalog, &original, &unrelated));
+            }
+            assert_eq!(
+                crate::credit_edit::exclude(&catalog, &mut held, &current.id(), false).is_ok(),
+                equivalent
+            );
+            assert_eq!(held.credit_exclusions.is_empty(), equivalent);
+            assert_eq!(personal.relation_annotations.len(), 1);
+        }
+    }
+}
+
+#[test]
 fn a_credit_exclusion_survives_an_external_artist_becoming_local() {
     let mut catalog = catalog();
     let mut sources = Sources {
@@ -280,4 +415,97 @@ fn a_nonunique_artist_identifier_does_not_hide_new_credit_context_or_exclusions(
     assert!(user.relation_annotations.is_empty());
     assert!(sources.credit_exclusions.is_empty());
     assert!(sources.credit_links(&catalog)[0].trusted);
+}
+
+#[test]
+fn m1_audit_manual_artist_uuid_casing_uses_the_local_credit_endpoint() {
+    let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let mut catalog = catalog();
+    catalog.artists.push(crate::model::Artist {
+        name: "Example Musician".into(),
+        key: "example musician".into(),
+        mbid: Some(mbid.to_ascii_uppercase()),
+        ..Default::default()
+    });
+    let mut sources = Sources::default();
+    let id = crate::credit_edit::add(
+        &catalog,
+        &mut sources,
+        "recording:recording-1",
+        "Example Musician",
+        mbid,
+        "producer",
+        None,
+    )
+    .unwrap();
+    let edge = select(&edges(&catalog, &sources), &id).unwrap();
+    assert_eq!(edge.reference.source.resolve(&catalog), Some(0));
+    assert_eq!(edge.reference.source.key, "example musician");
+}
+
+#[test]
+fn m1_audit_external_credit_endpoints_keep_context_exclusions_and_graph_identity() {
+    let catalog = catalog();
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for work_scope in [false, true] {
+        for id in [uuid, "legacy-endpoint"] {
+            let mut original = source(0, Confidence::Identified, 10, "Example Producer");
+            let Facts::Track(facts) = &mut original.facts else {
+                panic!("track facts")
+            };
+            facts.works.clear();
+            if work_scope {
+                facts.works.push(WorkLink {
+                    mbid: id.into(),
+                    title: "Example Work".into(),
+                    credits: std::mem::take(&mut facts.credits),
+                    ..Default::default()
+                });
+            } else {
+                facts.credits[0].artist_mbid = id.into();
+            }
+            let mut held = Sources {
+                records: vec![original.clone()],
+                ..Default::default()
+            };
+            let reference = credit_reference(&catalog, &held.credit_links(&catalog)[0]).unwrap();
+            let mut user = crate::user::UserData::default();
+            user.relation_entry_in(&catalog, crate::user::LOCAL_USER, &reference, 11)
+                .unwrap()
+                .note = Some("Retained source credit context".into());
+            held.exclude_credit_in(&catalog, reference, 12);
+            let mut changed = original.clone();
+            changed.fetched_at = 20;
+            let Facts::Track(facts) = &mut changed.facts else {
+                panic!("track facts")
+            };
+            if work_scope {
+                facts.works[0].mbid = id.to_ascii_uppercase();
+            } else {
+                facts.credits[0].artist_mbid = id.to_ascii_uppercase();
+            }
+            held.set(changed);
+            let link = &held.credit_links(&catalog)[0];
+            let current = credit_reference(&catalog, link).unwrap();
+            let equivalent = id == uuid;
+            assert_eq!(link.excluded, equivalent, "work={work_scope}, {id}");
+            assert_eq!(
+                user.find_relation_in(&catalog, crate::user::LOCAL_USER, &current)
+                    .is_some(),
+                equivalent
+            );
+            original.key = "/music/1.flac".into();
+            held.set(original);
+            let credits = edges(&catalog, &held)
+                .into_iter()
+                .filter(|edge| edge.reference.kind == "credit:producer")
+                .collect::<Vec<_>>();
+            assert_eq!(
+                credits.len(),
+                if equivalent { 1 } else { 2 },
+                "work={work_scope}, {id}"
+            );
+            assert_eq!(credits.iter().map(|edge| edge.weight).sum::<u32>(), 2);
+        }
+    }
 }

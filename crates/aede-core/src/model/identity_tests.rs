@@ -246,3 +246,55 @@ fn a_statement_that_says_nothing_is_ignored() {
     );
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn m1_audit_artist_uuid_casing_neither_splits_aliases_nor_invents_a_homonym_conflict() {
+    let id = "abcdef01-2345-4678-9abc-abcdef012345";
+    let upper = id.to_uppercase();
+    let other = "abcdef02-2345-4678-9abc-abcdef012345";
+    for (first, second, equivalent) in [
+        (id, id, true),
+        (id, upper.as_str(), true),
+        (id, other, false),
+        ("legacy-id", "LEGACY-ID", false),
+    ] {
+        for shared_spelling in [false, true] {
+            let pairs = if shared_spelling {
+                vec![
+                    (first, "Long Artist"),
+                    (first, "Common Artist"),
+                    (second, "Common Artist"),
+                    (second, "A. Artist"),
+                ]
+            } else {
+                vec![
+                    (first, "Long Artist"),
+                    (first, "Long Artist"),
+                    (second, "A. Artist"),
+                ]
+            };
+            let found = said(&pairs);
+            if equivalent {
+                let winner = if shared_spelling {
+                    "common artist"
+                } else {
+                    "long artist"
+                };
+                assert_eq!(
+                    filed_as(&found, "a artist"),
+                    winner,
+                    "{first}/{second}, shared={shared_spelling}"
+                );
+                assert_eq!(filed_as(&found, "long artist"), winner);
+            } else {
+                assert!(found.is_empty(), "distinct identities: {first}/{second}");
+            }
+            let reversed: Vec<_> = pairs.into_iter().rev().collect();
+            assert_eq!(
+                said(&reversed),
+                found,
+                "input order must not affect identity"
+            );
+        }
+    }
+}

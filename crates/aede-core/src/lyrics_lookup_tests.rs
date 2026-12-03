@@ -3,6 +3,43 @@ fn json(value: &str) -> Json {
     crate::json::parse(value).unwrap()
 }
 #[test]
+fn direct_answers_retain_legacy_words_clearing_cues_and_duration_tolerance() {
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Album",
+        duration_ms: 120_000,
+    };
+    for (text, synced) in [
+        ("Plain words", false),
+        ("[02:02]Last cue", true),
+        ("[00:01]", true),
+    ] {
+        let mut answer = json(r#"{"instrumental":false,"plainLyrics":null,"syncedLyrics":null}"#);
+        answer.set("syncedLyrics", text.into());
+        let Found::Words(words) = read_direct(&answer, &query).unwrap() else {
+            panic!("legacy answer lost");
+        };
+        assert_eq!(words.text, text);
+        assert_eq!(words.synced, synced);
+    }
+    let mut answer = json(
+        r#"{"artistName":" Artist ","trackName":"song","duration":122,"instrumental":true,"plainLyrics":null,"syncedLyrics":null}"#,
+    );
+    assert_eq!(read_direct(&answer, &query).unwrap(), Found::Instrumental);
+    for invalid in [Json::from(122.001), Json::from(117u64), Json::Null] {
+        answer.set("duration", invalid);
+        assert!(read_direct(&answer, &query).is_err());
+    }
+    let partial = json(
+        r#"{"artistName":"Artist","instrumental":false,"plainLyrics":"Words","syncedLyrics":null}"#,
+    );
+    assert!(read_direct(&partial, &query).is_err());
+    let late =
+        json(r#"{"instrumental":false,"plainLyrics":null,"syncedLyrics":"[02:02.001]Late"}"#);
+    assert_eq!(read_direct(&late, &query).unwrap(), Found::Nothing);
+}
+#[test]
 fn search_refuses_other_recordings_and_prefers_the_matching_release() {
     let q = Query {
         artist: "Artist",
@@ -147,4 +184,72 @@ fn fractional_track_duration_is_checked_before_candidate_rounding() {
     assert!(read_candidate(&version("118.9"), &query).is_some());
     assert!(read_candidate(&version("118.899"), &query).is_none());
     assert!(read_candidate(&version("122.901"), &query).is_none());
+}
+
+#[test]
+fn m1_audit_global_lrc_offsets_govern_version_compatibility_and_deduplication() {
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Album",
+        duration_ms: 120_000,
+    };
+    let record = |id: u64, text: &str| {
+        let mut row = json(
+            r#"{"artistName":"Artist","trackName":"Song","albumName":"Album","duration":120,"instrumental":false,"plainLyrics":"Plain fallback","syncedLyrics":null}"#,
+        );
+        row.set("id", id.into());
+        row.set("syncedLyrics", text.into());
+        row
+    };
+    for (stamp, offset, permitted, at) in [
+        ("02:00", 2000, true, 122_000),
+        ("02:00", 2001, false, 122_001),
+        ("02:03", -1000, true, 122_000),
+        ("02:03", -999, false, 122_001),
+    ] {
+        for text in [
+            format!("[offset:{offset}]\n[{stamp}]Words"),
+            format!("[{stamp}]Words\n[offset:{offset}]"),
+        ] {
+            let row = record(1, &text);
+            let candidate = read_candidate(&row, &query);
+            assert_eq!(
+                candidate.is_some(),
+                permitted,
+                "the shifted timeline governs compatibility: {text}"
+            );
+            if let Some(candidate) = candidate {
+                assert_eq!(
+                    crate::lyrics::parse(&candidate.words.text)[0].at_ms,
+                    Some(at)
+                );
+            }
+            let Found::Words(direct) = read_direct(&row, &query).unwrap() else {
+                panic!("the matching record retains readable words");
+            };
+            assert_eq!(direct.synced, permitted, "{text}");
+            assert_eq!(
+                direct.text,
+                if permitted {
+                    text.as_str()
+                } else {
+                    "Plain fallback"
+                }
+            );
+        }
+    }
+    let versions = Json::Arr(vec![
+        record(1, "[offset:500]\n[00:01]Same timing"),
+        record(2, "[00:01]Same timing\n[offset:500]"),
+        record(3, "[00:02]Different timing"),
+    ]);
+    assert_eq!(
+        candidates(&versions, &query)
+            .iter()
+            .map(|candidate| candidate.id)
+            .collect::<Vec<_>>(),
+        [1, 3],
+        "moving global metadata cannot invent an additional lyrics version"
+    );
 }

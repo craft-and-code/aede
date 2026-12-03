@@ -26,6 +26,9 @@ use crate::json::Json;
 /// The name records from this service carry in `sources.json`.
 pub const SOURCE: &str = "coverartarchive";
 
+/// Separate completion record for non-front archive images.
+pub const ARTWORK_SOURCE: &str = "coverartarchive-artwork";
+
 /// Base address of the service.
 pub const WEB_SERVICE: &str = "https://coverartarchive.org";
 
@@ -83,17 +86,52 @@ pub fn release_index_url(release: &str) -> String {
     format!("{WEB_SERVICE}/release/{release}")
 }
 
+/// Identity named by one of the archive index URLs constructed by this module.
+/// Other URLs and legacy selectors do not establish this namespace.
+pub fn index_identity(url: &str) -> Option<crate::sources::MusicBrainzReleaseIdentity<'_>> {
+    use crate::sources::MusicBrainzReleaseIdentity;
+    let path = url.strip_prefix(WEB_SERVICE)?.strip_prefix('/')?;
+    let (id, edition) = if let Some(id) = path.strip_prefix("release-group/") {
+        (id, false)
+    } else {
+        (path.strip_prefix("release/")?, true)
+    };
+    crate::musicbrainz::valid_id(id).then_some(if edition {
+        MusicBrainzReleaseIdentity::Edition(id)
+    } else {
+        MusicBrainzReleaseIdentity::ReleaseGroup(id)
+    })
+}
+
 /// Refuses a malformed index before a caller records it as having no artwork.
 ///
 /// An empty `images` array is a valid absence. Missing or wrongly typed arrays,
-/// and image entries with no original or supported thumbnail address, are
-/// failed responses and must remain eligible for a later fetch.
+/// image entries with no original or supported thumbnail address, and unreadable
+/// supplied classification flags/types are failed responses. They must remain
+/// eligible for a later fetch instead of establishing an absent front.
 pub fn validate_index(response: &Json) -> Result<(), String> {
     let rows = response
         .get("images")
         .and_then(Json::as_arr)
         .ok_or_else(|| "the Cover Art Archive returned no valid images array".to_string())?;
     for row in rows {
+        for field in ["front", "approved"] {
+            if row
+                .get(field)
+                .is_some_and(|value| !matches!(value, Json::Bool(_)))
+            {
+                return Err(format!(
+                    "the Cover Art Archive returned an invalid {field} flag"
+                ));
+            }
+        }
+        if row.get("types").is_some_and(|types| {
+            types
+                .as_arr()
+                .is_none_or(|types| types.iter().any(|kind| !matches!(kind, Json::Str(_))))
+        }) {
+            return Err("the Cover Art Archive returned invalid image types".to_string());
+        }
         let has_original = row
             .get("image")
             .and_then(Json::as_str)
@@ -416,7 +454,18 @@ pub fn exists_image(folder: &std::path::Path, kind: Kind, where_: (usize, usize)
     let (index, of) = where_;
     ["jpg", "png"]
         .iter()
-        .any(|format| folder.join(image_name(kind, format, index, of)).exists())
+        .any(|format| folder.join(image_name(kind, format, index, of)).is_file())
+}
+
+/// Publish validated image data without treating a non-file blocker as a saved image.
+pub(crate) fn write_new_image_file(path: &std::path::Path, bytes: &[u8]) -> Result<bool, String> {
+    match crate::store::write_new_atomic(path, bytes) {
+        Ok(false) if !path.is_file() => Err(format!(
+            "{} already exists but is not a regular image file",
+            path.display()
+        )),
+        answer => answer.map_err(|error| format!("{}: {error}", path.display())),
+    }
 }
 
 /// Writes one image of a known kind, under the name that says what it is.
@@ -461,13 +510,10 @@ pub fn write_image(
         std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }
     let path = folder.join(image_name(kind, format, index, of));
-    if path.exists() {
-        return Ok(Written::Already(path));
-    }
-    match crate::store::write_new_atomic(&path, bytes) {
+    match write_new_image_file(&path, bytes) {
         Ok(true) => Ok(Written::New(path)),
         Ok(false) => Ok(Written::Already(path)),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => Err(error),
     }
 }
 
@@ -498,20 +544,31 @@ pub fn images(response: &Json, size: Size) -> Vec<(Kind, Front)> {
     out
 }
 
-/// One image's address at the size asked for, falling back to the original.
+/// Prefer the requested size, then the original, then the largest supported thumbnail.
 fn at_size(image: &Json, size: Size) -> Option<Front> {
-    if let Size::Thumbnail(px) = size
-        && let Some(url) = image
+    let thumbnail = |px: u32| {
+        image
             .get("thumbnails")
             .and_then(|t| t.field_str(&px.to_string()))
-        && !url.is_empty()
+            .filter(|url| !url.trim().is_empty())
+            .map(|url| Front {
+                url,
+                size: Size::Thumbnail(px),
+            })
+    };
+    if let Size::Thumbnail(px) = size
+        && let Some(found) = thumbnail(px)
     {
-        return Some(Front { url, size });
+        return Some(found);
     }
-    Some(Front {
-        url: image.field_str("image").filter(|u| !u.is_empty())?,
-        size: Size::Original,
-    })
+    image
+        .field_str("image")
+        .filter(|url| !url.trim().is_empty())
+        .map(|url| Front {
+            url,
+            size: Size::Original,
+        })
+        .or_else(|| [1200, 500, 250].into_iter().find_map(thumbnail))
 }
 
 #[cfg(test)]
@@ -588,4 +645,33 @@ pub fn artist_destination(
                 .any(|root| root == folder.to_string_lossy().as_ref())
         })
         .or_else(|| asset_destination(data_dir, crate::model::EntityKind::Artist, mbid))
+}
+
+/// Cache folders supplied by a trusted artist identity and its verified merged alias.
+/// Local artwork remains a separate first choice through [`artist_destination`].
+pub fn artist_source_folders(
+    catalog: &crate::model::Catalog,
+    sources: &crate::sources::Sources,
+    id: crate::model::Id,
+    data_dir: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
+    let Some(entity) = crate::user::EntityRef::of(catalog, crate::model::EntityKind::Artist, id)
+    else {
+        return Vec::new();
+    };
+    let Some(record) = sources
+        .get(&entity, crate::sources::MUSICBRAINZ)
+        .filter(|record| sources.is_trusted(catalog, record))
+    else {
+        return Vec::new();
+    };
+    [
+        record.source_id.as_deref(),
+        record.musicbrainz_lookup_alias(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|id| crate::musicbrainz::valid_id(id))
+    .filter_map(|id| asset_destination(data_dir, crate::model::EntityKind::Artist, id))
+    .collect()
 }

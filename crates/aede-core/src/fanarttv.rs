@@ -124,7 +124,7 @@ pub fn label_lookup_url(mbid: &str, key: &str) -> String {
 /// "this artist has no logo".
 pub fn artist_response(response: &Json, mbid: &str) -> Result<(), String> {
     match response.field_str("mbid_id") {
-        Some(found) if found == mbid => Ok(()),
+        Some(found) if crate::musicbrainz::same_id(&found, mbid) => Ok(()),
         Some(found) => Err(format!(
             "Fanart.tv answered for MusicBrainz id {found}, not {mbid}"
         )),
@@ -156,7 +156,7 @@ pub fn artist_response(response: &Json, mbid: &str) -> Result<(), String> {
 /// Refuses a response whose identity does not match the label requested.
 pub fn label_response(response: &Json, mbid: &str) -> Result<(), String> {
     match response.field_str("id") {
-        Some(found) if found == mbid => Ok(()),
+        Some(found) if crate::musicbrainz::same_id(&found, mbid) => Ok(()),
         Some(found) => Err(format!(
             "Fanart.tv answered for MusicBrainz label id {found}, not {mbid}"
         )),
@@ -185,11 +185,15 @@ fn validate_arrays(response: &Json, fields: &[&str]) -> Result<(), String> {
             "url"
         };
         if rows.iter().any(|row| {
-            row.get(required)
-                .and_then(Json::as_str)
-                .is_none_or(|text| text.trim().is_empty())
+            row.get(required).and_then(Json::as_str).is_none_or(|text| {
+                text.trim().is_empty()
+                    || (*field == "albums" && !crate::musicbrainz::valid_id(text))
+            })
         }) {
             return Err(format!("Fanart.tv returned an unreadable {field} entry"));
+        }
+        if *field == "cdart" && rows.iter().any(|row| disc_number(row).is_none()) {
+            return Err("Fanart.tv returned an unreadable disc number".into());
         }
     }
     Ok(())
@@ -279,8 +283,15 @@ pub fn background_url(response: &Json) -> Option<String> {
 pub struct AlbumArtwork {
     /// The most liked album cover, when present.
     pub cover: Option<String>,
-    /// The best disc image for each disc number, in disc order.
-    pub discs: Vec<String>,
+    /// The best image for each positive disc number, retaining gaps in disc order.
+    pub discs: Vec<(u32, String)>,
+}
+
+fn disc_number(row: &Json) -> Option<u32> {
+    match row.get("disc") {
+        None => Some(1),
+        Some(value) => value.as_str()?.parse().ok().filter(|disc| *disc > 0),
+    }
 }
 
 /// Reads the album artwork embedded in an artist response from API v3.2.
@@ -289,19 +300,21 @@ pub struct AlbumArtwork {
 /// Disc art is not: disc one and disc two depict different objects, so the
 /// most-liked image for every distinct `disc` value is retained.
 pub fn album_artwork(response: &Json, release_group: &str) -> Option<AlbumArtwork> {
-    let album = response
-        .get("albums")?
-        .as_arr()?
-        .iter()
-        .find(|album| album.field_str("release_group_id").as_deref() == Some(release_group))?;
+    let album = response.get("albums")?.as_arr()?.iter().find(|album| {
+        album
+            .field_str("release_group_id")
+            .is_some_and(|id| crate::musicbrainz::same_id(&id, release_group))
+    })?;
     let cover = best(album, "albumcover").map(|thumb| thumb.url);
 
-    let mut discs = std::collections::BTreeMap::<String, Thumb>::new();
+    let mut discs = std::collections::BTreeMap::<u32, Thumb>::new();
     for row in album.get("cdart").and_then(Json::as_arr).unwrap_or(&[]) {
         let Some(url) = row.field_str("url").filter(|url| !url.is_empty()) else {
             continue;
         };
-        let disc = row.field_str("disc").unwrap_or_else(|| "1".to_string());
+        let Some(disc) = disc_number(row) else {
+            continue;
+        };
         let likes = row
             .field_str("likes")
             .and_then(|likes| likes.parse::<u32>().ok())
@@ -320,16 +333,12 @@ pub fn album_artwork(response: &Json, release_group: &str) -> Option<AlbumArtwor
             }
         }
     }
-    let mut discs: Vec<_> = discs.into_iter().collect();
-    discs.sort_by(|(a, _), (b, _)| {
-        a.parse::<u32>()
-            .unwrap_or(u32::MAX)
-            .cmp(&b.parse::<u32>().unwrap_or(u32::MAX))
-            .then_with(|| a.cmp(b))
-    });
     Some(AlbumArtwork {
         cover,
-        discs: discs.into_iter().map(|(_, image)| image.url).collect(),
+        discs: discs
+            .into_iter()
+            .map(|(disc, image)| (disc, image.url))
+            .collect(),
     })
 }
 

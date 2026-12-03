@@ -41,6 +41,7 @@ pub mod text;
 pub mod collections;
 pub mod copy;
 pub mod coverart;
+pub mod credit_artists;
 pub mod credit_coverage;
 pub mod credit_edit;
 mod cue;

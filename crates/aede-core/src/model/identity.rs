@@ -119,7 +119,11 @@ pub fn aliases(said: impl Iterator<Item = Said>, chosen: &[Chosen]) -> Aliases {
         if mbid.trim().is_empty() || key.is_empty() {
             continue;
         }
-        *seen.entry(mbid).or_default().entry(key).or_insert(0) += 1;
+        *seen
+            .entry(crate::musicbrainz::id_key(&mbid).into_owned())
+            .or_default()
+            .entry(key)
+            .or_insert(0) += 1;
     }
 
     // How many tracks each spelling names, whatever identifier it came under.

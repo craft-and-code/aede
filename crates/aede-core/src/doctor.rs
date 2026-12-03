@@ -506,7 +506,7 @@ fn check_source_quality(
         issues.push(Issue {
             kind: IssueKind::IncompleteSourceCredits,
             detail: format!(
-                "{} identified without a complete relationship pass — run aede fetch --credits",
+                "{} identified without a complete relationship pass — run aede credits to inspect lookup status",
                 match reported_recordings.len() {
                     1 => "1 recording is".to_string(),
                     count => format!("{count} recordings are"),

@@ -28,22 +28,27 @@ pub struct SourcedContributor {
 }
 
 struct Builder {
+    mbid: String,
     name: String,
     fetched_at: u64,
     names: BTreeSet<String>,
     recording_ids: BTreeSet<Id>,
     release_ids: BTreeSet<Id>,
-    work_mbids: BTreeSet<String>,
+    work_mbids: BTreeMap<String, String>,
 }
 
 /// Group trusted source credits into stable, non-local artist identities.
 pub fn sourced(catalog: &Catalog, sources: &Sources) -> Vec<SourcedContributor> {
-    let local_mbids: BTreeSet<&str> = catalog
+    let artists = crate::credit_artists::CreditArtists::new(catalog, sources);
+    let local_mbids: BTreeSet<_> = catalog
         .artists
         .iter()
         .filter_map(|artist| artist.mbid.as_deref())
+        .map(crate::musicbrainz::id_key)
         .collect();
-    collect(catalog, sources, |mbid| !local_mbids.contains(mbid))
+    collect(catalog, sources, |mbid| {
+        !local_mbids.contains(&crate::musicbrainz::id_key(mbid)) && artists.exact(mbid).is_none()
+    })
 }
 
 /// Read the trusted credits of one external identity independently of local
@@ -53,7 +58,7 @@ pub fn sourced_by_mbid(
     sources: &Sources,
     mbid: &str,
 ) -> Option<SourcedContributor> {
-    collect(catalog, sources, |id| id == mbid).pop()
+    collect(catalog, sources, |id| crate::musicbrainz::same_id(id, mbid)).pop()
 }
 
 fn collect(
@@ -72,14 +77,20 @@ fn collect(
             continue;
         }
         let name = link.credit.artist_name.trim();
-        let builder = grouped.entry(mbid.to_string()).or_insert_with(|| Builder {
-            name: name.to_string(),
-            fetched_at: link.fetched_at,
-            names: BTreeSet::new(),
-            recording_ids: BTreeSet::new(),
-            release_ids: BTreeSet::new(),
-            work_mbids: BTreeSet::new(),
-        });
+        let builder = grouped
+            .entry(crate::musicbrainz::id_key(mbid).into_owned())
+            .or_insert_with(|| Builder {
+                mbid: mbid.to_string(),
+                name: name.to_string(),
+                fetched_at: link.fetched_at,
+                names: BTreeSet::new(),
+                recording_ids: BTreeSet::new(),
+                release_ids: BTreeSet::new(),
+                work_mbids: BTreeMap::new(),
+            });
+        if mbid < builder.mbid.as_str() {
+            builder.mbid = mbid.to_string();
+        }
         if !name.is_empty() {
             builder.names.insert(name.to_string());
             if builder.name.is_empty()
@@ -99,7 +110,15 @@ fn collect(
             .recording_ids
             .extend(link.applicable_recording_ids.iter().copied());
         if let Some(work) = &link.work {
-            builder.work_mbids.insert(work.mbid.clone());
+            builder
+                .work_mbids
+                .entry(crate::musicbrainz::id_key(&work.mbid).into_owned())
+                .and_modify(|held| {
+                    if work.mbid.as_str() < held.as_str() {
+                        held.clone_from(&work.mbid);
+                    }
+                })
+                .or_insert_with(|| work.mbid.clone());
         }
     }
     for link in sources
@@ -112,14 +131,20 @@ fn collect(
             continue;
         }
         let name = link.credit.artist_name.trim();
-        let builder = grouped.entry(mbid.to_string()).or_insert_with(|| Builder {
-            name: name.to_string(),
-            fetched_at: link.fetched_at,
-            names: BTreeSet::new(),
-            recording_ids: BTreeSet::new(),
-            release_ids: BTreeSet::new(),
-            work_mbids: BTreeSet::new(),
-        });
+        let builder = grouped
+            .entry(crate::musicbrainz::id_key(mbid).into_owned())
+            .or_insert_with(|| Builder {
+                mbid: mbid.to_string(),
+                name: name.to_string(),
+                fetched_at: link.fetched_at,
+                names: BTreeSet::new(),
+                recording_ids: BTreeSet::new(),
+                release_ids: BTreeSet::new(),
+                work_mbids: BTreeMap::new(),
+            });
+        if mbid < builder.mbid.as_str() {
+            builder.mbid = mbid.to_string();
+        }
         if !name.is_empty() {
             builder.names.insert(name.to_string());
             if builder.name.is_empty()
@@ -138,18 +163,18 @@ fn collect(
         builder.release_ids.insert(link.release_id);
     }
     grouped
-        .into_iter()
-        .map(|(mbid, builder)| SourcedContributor {
+        .into_values()
+        .map(|builder| SourcedContributor {
             name: if builder.name.is_empty() {
-                mbid.clone()
+                builder.mbid.clone()
             } else {
                 builder.name
             },
-            mbid,
+            mbid: builder.mbid,
             names: builder.names.into_iter().collect(),
             recording_ids: builder.recording_ids.into_iter().collect(),
             release_ids: builder.release_ids.into_iter().collect(),
-            work_mbids: builder.work_mbids.into_iter().collect(),
+            work_mbids: builder.work_mbids.into_values().collect(),
         })
         .collect()
 }

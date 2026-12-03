@@ -625,7 +625,7 @@ pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::erro
         count += 1;
     }
     if let Some(c) = held.catalog.held() {
-        crate::store::save_catalog_only(c, &crate::store::catalog_path(data))?;
+        crate::store::restore_catalog(c, &crate::store::catalog_path(data))?;
         count += 1;
     }
     if let Some(c) = held.conclusions.held() {

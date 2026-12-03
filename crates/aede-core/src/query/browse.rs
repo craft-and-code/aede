@@ -414,7 +414,17 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
             .get(&artist.id)
             .cloned()
             .flatten();
-        let valid = (!artist_view || (principal.contains(&artist.id) && alphabet(&artist.name, f)))
+        let (sort_name, aliases) = context.artist_display.get(&artist.id).map_or(
+            (artist.sort_name.as_str(), artist.aliases.as_slice()),
+            |(sort_name, aliases)| (sort_name.as_str(), aliases.as_slice()),
+        );
+        let alphabet_name = if sort_name.is_empty() {
+            artist.name.as_str()
+        } else {
+            sort_name
+        };
+        let valid = (!artist_view
+            || (principal.contains(&artist.id) && alphabet(alphabet_name, f)))
             && (f.countries.is_empty() || f.countries.contains(&country))
             && (f.genres.is_empty() || f.genres.iter().any(|g| genres.contains(g.as_str())));
         if valid {
@@ -423,7 +433,7 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
         artist_text.insert(
             artist.id,
             folded(&format!(
-                "{} {} {} {} {} {} {} {}",
+                "{} {} {} {} {} {} {} {} {} {}",
                 artist.name,
                 artist.sort_name,
                 artist.mbid.as_deref().unwrap_or(""),
@@ -436,7 +446,9 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
                     .get(&artist.id)
                     .cloned()
                     .unwrap_or_default(),
-                annotation(context, EntityKind::Artist, artist.id)
+                annotation(context, EntityKind::Artist, artist.id),
+                sort_name,
+                aliases.join(" "),
             )),
         );
     }

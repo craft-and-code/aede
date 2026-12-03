@@ -31,6 +31,86 @@ fn an_unknown_status_or_malformed_result_table_is_not_a_successful_lookup() {
 }
 
 #[test]
+fn m1_audit_acoustic_candidates_keep_one_recording_across_uuid_case_variants() {
+    let recording = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let other = "99999999-9999-4999-8999-999999999999";
+    for upper_wins in [false, true] {
+        let upper = recording.to_uppercase();
+        let (preferred, duplicate) = if upper_wins {
+            (upper.as_str(), recording)
+        } else {
+            (recording, upper.as_str())
+        };
+        for reverse in [false, true] {
+            let mut rows = vec![
+                json(&format!(
+                    r#"{{"id":"first-acoustic-result","score":0.8,"recordings":[{{"id":"{duplicate}","title":"Earlier metadata"}}]}}"#
+                )),
+                json(&format!(
+                    r#"{{"id":"preferred-acoustic-result","score":0.95,"recordings":[{{"id":"{preferred}","title":"Preferred metadata"}}]}}"#
+                )),
+                json(&format!(
+                    r#"{{"id":"another-acoustic-result","score":0.9,"recordings":[{{"id":"{other}","title":"A distinct recording"}}]}}"#
+                )),
+            ];
+            if reverse {
+                rows.reverse();
+            }
+            let mut response = Json::obj();
+            response.set("status", "ok".into());
+            response.set("results", Json::Arr(rows));
+            assert_eq!(refused(&response), None);
+            let found = candidates(&response);
+            assert_eq!(found.len(), 2, "one recording must occupy only one choice");
+            assert_eq!(
+                found[0].recording, preferred,
+                "preserve the preferred response's spelling"
+            );
+            assert_eq!(found[0].score, 0.95);
+            assert_eq!(found[0].title.as_deref(), Some("Preferred metadata"));
+            assert_eq!(found[1].recording, other);
+            assert_eq!(best(&response), Some(found[0].clone()));
+        }
+    }
+    for (first, second) in [
+        (
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB",
+        ),
+        (
+            "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        ),
+    ] {
+        let response = json(&format!(
+            r#"{{"status":"ok","results":[{{"id":"tied-result","score":0.9,"recordings":[{{"id":"{second}"}},{{"id":"{first}"}}]}}]}}"#
+        ));
+        assert_eq!(
+            best(&response).unwrap().recording,
+            first,
+            "UUID case cannot change the tied recording order"
+        );
+    }
+}
+
+#[test]
+fn malformed_musicbrainz_recording_ids_cannot_be_acoustic_candidates() {
+    for invalid in [
+        "not-a-recording-id",
+        "11111111-1111-4111-8111-11111111111g",
+        "https://musicbrainz.org/recording/11111111-1111-4111-8111-111111111111",
+        "11111111-1111-4111-8111-111111111111?query=another",
+    ] {
+        let reply = json(&format!(
+            r#"{{"status":"ok","results":[{{"id":"acoustic-track","score":1,"recordings":[{{"id":"{invalid}","title":"False candidate"}}]}}]}}"#
+        ));
+        assert!(refused(&reply).is_some(), "{invalid}");
+        assert!(candidates(&reply).is_empty(), "{invalid}");
+        assert_eq!(best(&reply), None, "{invalid}");
+    }
+}
+
+#[test]
 fn a_score_outside_the_services_range_is_not_an_identification() {
     for score in ["-0.1", "1.1", "null", "\"0.9\""] {
         let response = json(&format!(
@@ -49,11 +129,11 @@ const ANSWER: &str = r#"{
   "results": [
     { "id": "9ff43b6a", "score": 0.71,
       "recordings": [
-        { "id": "b1a9c0de", "title": "So What (live)", "duration": 545,
+        { "id": "b1a9c0de-2222-4222-8222-222222222222", "title": "So What (live)", "duration": 545,
           "artists": [{ "id": "561d854a", "name": "Miles Davis" }] } ] },
     { "id": "5c1b3f77", "score": 0.98,
       "recordings": [
-        { "id": "a3e4f5c6", "title": "So What", "duration": 545,
+        { "id": "a3e4f5c6-1111-4111-8111-111111111111", "title": "So What", "duration": 545,
           "artists": [{ "id": "561d854a", "name": "Miles Davis" },
                       { "id": "0f1e2d3c", "name": "John Coltrane" }],
           "releasegroups": [{ "id": "c9fdb94c", "title": "Kind of Blue",
@@ -64,7 +144,7 @@ const ANSWER: &str = r#"{
 #[test]
 fn the_best_score_wins_whatever_order_the_answer_came_in() {
     let heard = best(&json(ANSWER)).expect("a match");
-    assert_eq!(heard.recording, "a3e4f5c6");
+    assert_eq!(heard.recording, "a3e4f5c6-1111-4111-8111-111111111111");
     assert_eq!(heard.score, 0.98);
     assert_eq!(heard.title.as_deref(), Some("So What"));
     assert_eq!(heard.artists, vec!["Miles Davis", "John Coltrane"]);
@@ -114,10 +194,13 @@ fn two_runs_over_one_unchanged_file_answer_the_same_thing() {
     // storing it.
     let tied = json(
         r#"{"status":"ok","results":[
-             {"id":"x","score":0.9,"recordings":[{"id":"ffff","title":"B"}]},
-             {"id":"y","score":0.9,"recordings":[{"id":"aaaa","title":"A"}]}]}"#,
+             {"id":"x","score":0.9,"recordings":[{"id":"ffffffff-ffff-4fff-8fff-ffffffffffff","title":"B"}]},
+             {"id":"y","score":0.9,"recordings":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","title":"A"}]}]}"#,
     );
-    assert_eq!(best(&tied).expect("a match").recording, "aaaa");
+    assert_eq!(
+        best(&tied).expect("a match").recording,
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    );
     assert_eq!(best(&tied), best(&tied));
 }
 
@@ -175,6 +258,6 @@ fn interactive_candidates_keep_distinct_recordings_in_confidence_order() {
     let values = candidates(&response);
     assert_eq!(values.len(), 2);
     assert_eq!(values[0], best(&response).unwrap());
-    assert_eq!(values[1].recording, "b1a9c0de");
+    assert_eq!(values[1].recording, "b1a9c0de-2222-4222-8222-222222222222");
     assert!(candidates(&json(r#"{"status":"error","results":[]}"#)).is_empty());
 }

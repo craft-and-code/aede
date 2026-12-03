@@ -16,7 +16,12 @@
 //! does so for every other program on the same address.
 
 use crate::json::Json;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use ureq::unversioned::{
+    resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+    transport::{Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport},
+};
 
 /// How long to wait for one answer before giving up on it.
 const TIMEOUT: Duration = Duration::from_secs(25);
@@ -72,6 +77,127 @@ pub struct Client {
     user_agent: String,
     interval: Duration,
     last: Option<Instant>,
+    timing: Arc<Mutex<RequestTiming>>,
+}
+
+#[derive(Debug, Default)]
+struct RequestTiming {
+    first_request: bool,
+    deadline: Option<Instant>,
+}
+
+#[derive(Debug)]
+struct ThrottledResolver {
+    inner: DefaultResolver,
+    interval: Duration,
+    timing: Arc<Mutex<RequestTiming>>,
+}
+
+impl ThrottledResolver {
+    fn wait_redirect(&self, budget: Option<Duration>) -> (Duration, bool) {
+        let (first, deadline) = {
+            let mut timing = self
+                .timing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (std::mem::take(&mut timing.first_request), timing.deadline)
+        };
+        if first {
+            return (Duration::ZERO, true);
+        }
+        let started = Instant::now();
+        let global = deadline.map(|deadline| deadline.saturating_duration_since(started));
+        let budget = match (budget, global) {
+            (Some(local), Some(global)) => Some(local.min(global)),
+            (local, global) => local.or(global),
+        };
+        std::thread::sleep(budget.map_or(self.interval, |remaining| remaining.min(self.interval)));
+        (
+            started.elapsed(),
+            budget.is_none_or(|remaining| remaining >= self.interval),
+        )
+    }
+}
+
+#[derive(Debug, Default)]
+struct BudgetConnector(DefaultConnector);
+
+impl Connector<()> for BudgetConnector {
+    type Out = BudgetTransport;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<()>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        if details.timeout.after.is_zero() {
+            return Err(ureq::Error::Timeout(details.timeout.reason));
+        }
+        self.0
+            .connect(details, chained)
+            .map(|transport| transport.map(BudgetTransport))
+    }
+}
+
+#[derive(Debug)]
+struct BudgetTransport(Box<dyn Transport>);
+
+impl Transport for BudgetTransport {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.0.buffers()
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        // ureq's socket adapter otherwise replaces a zero budget with one second.
+        if timeout.after.is_zero() {
+            return Err(ureq::Error::Timeout(timeout.reason));
+        }
+        self.0.transmit_output(amount, timeout)
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        if timeout.after.is_zero() {
+            return Err(ureq::Error::Timeout(timeout.reason));
+        }
+        self.0.await_input(timeout)
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.0.is_open()
+    }
+    fn is_tls(&self) -> bool {
+        self.0.is_tls()
+    }
+}
+
+impl Resolver for ThrottledResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        mut timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let budget = (!timeout.after.is_not_happening()).then_some(*timeout.after);
+        let (waited, complete) = self.wait_redirect(budget);
+        if !complete {
+            return Err(ureq::Error::Timeout(timeout.reason));
+        }
+        if !timeout.after.is_not_happening() {
+            let remaining = timeout.after.saturating_sub(waited);
+            if remaining.is_zero() {
+                return Err(ureq::Error::Timeout(timeout.reason));
+            }
+            timeout.after = remaining.into();
+        }
+        self.inner.resolve(uri, config, timeout)
+    }
+
+    fn empty(&self) -> ResolvedSocketAddrs {
+        // Proxy targets skip DNS, including requests using a pooled connection.
+        // Resolving a new CONNECT proxy can conservatively wait once more.
+        self.wait_redirect(None);
+        self.inner.empty()
+    }
 }
 
 impl Client {
@@ -84,14 +210,23 @@ impl Client {
     /// program that could not be bothered either. Build it with
     /// [`Client::identify`].
     pub fn new(user_agent: impl Into<String>, interval: Duration) -> Client {
+        let timing = Arc::new(Mutex::new(RequestTiming::default()));
         Self {
-            agent: ureq::Agent::config_builder()
-                .timeout_global(Some(TIMEOUT))
-                .build()
-                .into(),
+            agent: ureq::Agent::with_parts(
+                ureq::Agent::config_builder()
+                    .timeout_global(Some(TIMEOUT))
+                    .build(),
+                BudgetConnector::default(),
+                ThrottledResolver {
+                    inner: DefaultResolver::default(),
+                    interval,
+                    timing: timing.clone(),
+                },
+            ),
             user_agent: user_agent.into(),
             interval,
             last: None,
+            timing,
         }
     }
 
@@ -106,6 +241,7 @@ impl Client {
             user_agent: user_agent.into(),
             interval: Duration::ZERO,
             last: None,
+            timing: Arc::new(Mutex::new(RequestTiming::default())),
         }
     }
 
@@ -142,9 +278,9 @@ impl Client {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let mut response = request
-            .send_form(fields.iter().copied())
-            .map_err(from_ureq)?;
+        let response = request.send_form(fields.iter().copied());
+        self.last = Some(Instant::now());
+        let mut response = response.map_err(from_ureq)?;
         read_json_body(response.body_mut())
     }
 
@@ -161,11 +297,17 @@ impl Client {
             .header("User-Agent", &self.user_agent)
             .header("Accept", "application/json");
         let request = if let Some(value) = authorization {
-            request.header("Authorization", value)
+            request
+                .config()
+                .max_redirects(0)
+                .build()
+                .header("Authorization", value)
         } else {
             request
         };
-        let mut response = request.call().map_err(from_ureq)?;
+        let response = request.call();
+        self.last = Some(Instant::now());
+        let mut response = response.map_err(from_ureq)?;
         read_json_body(response.body_mut())
     }
 
@@ -183,12 +325,13 @@ impl Client {
 
     pub(crate) fn get_bytes_limited(&mut self, url: &str, limit: u64) -> Result<Vec<u8>, Error> {
         self.wait_turn();
-        let mut response = self
+        let response = self
             .agent
             .get(url)
             .header("User-Agent", &self.user_agent)
-            .call()
-            .map_err(from_ureq)?;
+            .call();
+        self.last = Some(Instant::now());
+        let mut response = response.map_err(from_ureq)?;
         let reader = response.body_mut().with_config().limit(limit + 1).reader();
         read_limited(reader, limit)
     }
@@ -202,6 +345,17 @@ impl Client {
             }
         }
         self.last = Some(Instant::now());
+        let mut timing = self
+            .timing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        timing.first_request = true;
+        timing.deadline = self
+            .agent
+            .config()
+            .timeouts()
+            .global
+            .and_then(|timeout| Instant::now().checked_add(timeout));
     }
 
     /// The minimum delay between the starts of two requests on this client.

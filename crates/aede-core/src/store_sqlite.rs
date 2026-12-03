@@ -74,7 +74,6 @@ fn read_connection(path: &Path) -> Result<Connection, StoreError> {
 pub fn migrate(data_dir: &Path) -> Result<bool, StoreError> {
     let database = data_dir.join(FILE);
     if exists(&database)? {
-        browse::Reader::open(&database)?;
         browse::prepare(&database)?;
         return Ok(false);
     }
@@ -101,15 +100,36 @@ pub(super) fn save(
     catalog: Option<&Catalog>,
     replace: bool,
 ) -> Result<(), StoreError> {
-    let previous: i64 = if replace && exists(path)? {
-        read_connection(path)?.query_row(
-            "SELECT coalesce(max(revision),0) FROM catalog_header",
-            [],
-            |row| row.get(0),
-        )?
+    let previous = if replace { previous_revision(path)? } else { 0 };
+    publish(path, catalog, replace, previous)
+}
+
+fn previous_revision(path: &Path) -> Result<i64, StoreError> {
+    if exists(path)? {
+        read_connection(path)?
+            .query_row(
+                "SELECT coalesce(max(revision),0) FROM catalog_header",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(StoreError::from)
     } else {
-        0
-    };
+        Ok(0)
+    }
+}
+
+/// A confirmed backup replacement may repair a catalogue whose revision is unreadable.
+pub(super) fn restore(path: &Path, catalog: &Catalog) -> Result<(), StoreError> {
+    let previous = previous_revision(path).unwrap_or(0);
+    publish(path, Some(catalog), true, previous)
+}
+
+fn publish(
+    path: &Path,
+    catalog: Option<&Catalog>,
+    replace: bool,
+    previous: i64,
+) -> Result<(), StoreError> {
     let revision = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -275,9 +295,13 @@ pub fn track_search_fields<'a>(
     track: &'a Track,
 ) -> impl Iterator<Item = &'a str> {
     let release = track.release_id.and_then(|id| catalog.release(id));
+    let tags = catalog
+        .image_entry(track)
+        .map(|entry| &entry.tags.fields)
+        .or_else(|| catalog.file(track.file_id).map(|file| &file.tags));
     std::iter::once(track.title.as_str())
-        .chain(catalog.file(track.file_id).into_iter().flat_map(|file| {
-            file.tags.iter().flat_map(|(key, values)| {
+        .chain(tags.into_iter().flat_map(|tags| {
+            tags.iter().flat_map(|(key, values)| {
                 std::iter::once(key.as_str()).chain(values.iter().map(String::as_str))
             })
         }))
@@ -357,10 +381,24 @@ fn track_window_on(
             ids.push(row?);
         }
     }
+    let total =
+        usize::try_from(total).map_err(|_| StoreError::Invalid("invalid SQLite track count"))?;
+    // Only the unfiltered catalogue has dense IDs. A missing index row cannot
+    // shift a page to its neighbour or return that neighbour twice.
+    if ids.len() != (limit as usize).min(total.saturating_sub(offset as usize))
+        || (query.is_empty()
+            && ids
+                .iter()
+                .enumerate()
+                .any(|(index, id)| *id as usize != offset as usize + index))
+    {
+        return Err(StoreError::Invalid(
+            "SQLite track index differs from catalog",
+        ));
+    }
     Ok(TrackWindow {
         ids,
-        total: usize::try_from(total)
-            .map_err(|_| StoreError::Invalid("invalid SQLite track count"))?,
+        total,
         scanned_at: u64::try_from(scanned_at)
             .map_err(|_| StoreError::Invalid("invalid SQLite scan date"))?,
         revision,

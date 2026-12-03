@@ -167,11 +167,15 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
         .artists
         .iter()
         .filter(|a| {
-            let (sort, aliases) = context.artist_display.get(&a.id).map_or(
-                (a.sort_name.as_str(), a.aliases.as_slice()),
-                |(sort, aliases)| (sort.as_str(), aliases.as_slice()),
-            );
-            has(&a.name) || has(sort) || aliases.iter().any(|alias| has(alias))
+            has(&a.name)
+                || has(&a.sort_name)
+                || a.aliases.iter().any(|alias| has(alias))
+                || context
+                    .artist_display
+                    .get(&a.id)
+                    .is_some_and(|(sort, aliases)| {
+                        has(sort) || aliases.iter().any(|alias| has(alias))
+                    })
         })
         .map(|a| a.id)
         .collect();

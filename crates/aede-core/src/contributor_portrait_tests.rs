@@ -1,5 +1,44 @@
 use super::*;
 
+#[test]
+fn a_merged_artist_identifier_can_still_supply_the_declared_contributor_portrait() {
+    let original = "11111111-1111-4111-8111-111111111111";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let mut requested = Vec::new();
+    let found = discover_filename_with(original, None, |url| {
+        requested.push(url.to_string());
+        Ok(if url.contains("/artist/") {
+            crate::json::parse(&format!(r#"{{"id":"{canonical}","name":"Example Contributor","relations":[{{"type":"wikidata","url":{{"resource":"https://www.wikidata.org/wiki/Q123"}}}}]}}"#)).unwrap()
+        } else {
+            crate::json::parse(r#"{"entities":{"Q123":{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Example contributor.jpg"}}}]}}}}"#).unwrap()
+        })
+    }).unwrap();
+    assert_eq!(found.as_deref(), Some("Example contributor.jpg"));
+    assert_eq!(
+        requested,
+        [
+            format!("https://musicbrainz.org/ws/2/artist/{original}?inc=url-rels&fmt=json"),
+            crate::wikipedia::entity_data_url("Q123"),
+        ]
+    );
+    for invalid in ["", "not-a-uuid", "https://example.test/artist"] {
+        let mut calls = 0;
+        assert!(
+            discover_filename_with(original, None, |_| {
+                calls += 1;
+                let mut response = Json::obj();
+                response.set("id", invalid.into());
+                Ok(response)
+            })
+            .is_err()
+        );
+        assert_eq!(
+            calls, 1,
+            "an invalid identity cannot start a Wikidata request"
+        );
+    }
+}
+
 fn payload(url: &str, license: &str) -> Json {
     crate::json::parse(&format!(
         r#"{{"query":{{"pages":[{{"title":"File:An example.png","imageinfo":[{{"url":"{url}","mime":"image/png","size":100,"extmetadata":{{"Artist":{{"value":"<a href='x'>Author &amp; Co.</a>"}},"LicenseShortName":{{"value":"CC BY-SA 4.0"}},"LicenseUrl":{{"value":"{license}"}}}}}}]}}]}}}}"#
@@ -88,6 +127,38 @@ fn publishes_portrait_and_attribution_together_and_keeps_the_first_import() {
         download.bytes
     );
     assert!(image(&directory, "../not-an-id", None).is_none());
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn m1_audit_a_portrait_bundle_directory_is_not_an_already_published_import() {
+    let directory =
+        std::env::temp_dir().join(format!("aede-portrait-blocked-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    let mbid = "11111111-1111-4111-8111-111111111111";
+    let destination = path(&directory, mbid).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    fs::write(destination.join("retained.txt"), b"retain this directory").unwrap();
+    let response = payload(
+        "https://upload.wikimedia.org/wikipedia/commons/a/ab/Example.png",
+        "https://creativecommons.org/licenses/by-sa/4.0/",
+    );
+    let download = Download {
+        attribution: details(&response).unwrap().0,
+        bytes: include_bytes!("../tests/fixtures/images/rgba.png").to_vec(),
+    };
+    assert!(
+        download.publish(&directory, mbid).is_err(),
+        "an unreadable directory cannot be reported as a previously published portrait"
+    );
+    assert!(attribution(&directory, mbid).is_none());
+    assert_eq!(
+        fs::read(destination.join("retained.txt")).unwrap(),
+        b"retain this directory"
+    );
+    fs::remove_dir_all(&destination).unwrap();
+    assert!(download.publish(&directory, mbid).unwrap());
+    assert!(image(&directory, mbid, None).is_some());
     fs::remove_dir_all(directory).unwrap();
 }
 

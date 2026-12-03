@@ -1,6 +1,288 @@
 use super::*;
 
 #[test]
+fn m1_audit_a_merged_entity_redirect_waits_before_the_canonical_http_request() {
+    use std::io::{Read, Write};
+    let original = "11111111-1111-4111-8111-111111111111";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut arrivals = Vec::new();
+        for id in [original, canonical] {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(connection) => break connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            Instant::now() < deadline,
+                            "the redirect target was never requested"
+                        );
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(error) => panic!("fixture accept failed: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let mut chunk = [0; 1024];
+                let length = stream.read(&mut chunk).unwrap();
+                assert!(length > 0);
+                request.extend_from_slice(&chunk[..length]);
+                assert!(request.len() < 8192);
+            }
+            assert!(
+                String::from_utf8(request)
+                    .unwrap()
+                    .starts_with(&format!("GET /ws/2/artist/{id}?fmt=json HTTP/1.1"))
+            );
+            arrivals.push(Instant::now());
+            if id == original {
+                write!(stream, "HTTP/1.1 301 Moved Permanently\r\nLocation: http://{address}/ws/2/artist/{canonical}?fmt=json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            } else {
+                let body = format!(r#"{{"id":"{canonical}","name":"An artist"}}"#);
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        }
+        arrivals[1].duration_since(arrivals[0])
+    });
+    let interval = Duration::from_millis(250);
+    let mut client = Client::new("Aede redirect fixture", interval);
+    let reply = client.get_json(&format!("http://{address}/ws/2/artist/{original}?fmt=json"));
+    let gap = server.join().unwrap();
+    let found = crate::musicbrainz::artist(&reply.unwrap()).unwrap();
+    assert_eq!(found.mbid, canonical, "the merged lookup remains usable");
+    assert!(
+        gap >= interval - Duration::from_millis(50),
+        "redirect requests started only {gap:?} apart"
+    );
+}
+
+#[test]
+fn m1_audit_a_pooled_proxy_redirect_cannot_send_after_its_total_budget_expires() {
+    use std::io::{Read, Write};
+    for expires in [true, false] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let read_head = |stream: &mut std::net::TcpStream| {
+                let mut bytes = Vec::new();
+                while !bytes.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                    let mut chunk = [0; 1024];
+                    let length = stream.read(&mut chunk)?;
+                    if length == 0 {
+                        return Ok::<_, std::io::Error>(None);
+                    }
+                    bytes.extend_from_slice(&chunk[..length]);
+                    assert!(bytes.len() < 8192);
+                }
+                Ok(Some(String::from_utf8(bytes).unwrap()))
+            };
+            assert!(
+                read_head(&mut stream)
+                    .unwrap()
+                    .unwrap()
+                    .starts_with("CONNECT fixture.invalid:80 HTTP/1.1")
+            );
+            write!(stream, "HTTP/1.1 200 Connection Established\r\n\r\n").unwrap();
+            assert!(
+                read_head(&mut stream)
+                    .unwrap()
+                    .unwrap()
+                    .starts_with("GET /warm HTTP/1.1")
+            );
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n{{}}").unwrap();
+            assert!(
+                read_head(&mut stream)
+                    .unwrap()
+                    .unwrap()
+                    .starts_with("GET /alias HTTP/1.1")
+            );
+            if expires {
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            write!(stream, "HTTP/1.1 301 Moved Permanently\r\nLocation: /canonical\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n").unwrap();
+            match read_head(&mut stream) {
+                Ok(Some(request)) => {
+                    assert!(request.starts_with("GET /canonical HTTP/1.1"));
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+                    true
+                }
+                Ok(None) => false,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    false
+                }
+                Err(error) => panic!("proxy fixture read failed: {error}"),
+            }
+        });
+        let interval = Duration::from_millis(300);
+        let mut client = Client::new("Aede budget fixture", interval);
+        client.agent = ureq::Agent::with_parts(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_millis(600)))
+                .proxy(Some(
+                    ureq::Proxy::new(&format!("http://{address}")).unwrap(),
+                ))
+                .build(),
+            BudgetConnector::default(),
+            ThrottledResolver {
+                inner: DefaultResolver::default(),
+                interval,
+                timing: client.timing.clone(),
+            },
+        );
+        client.get_json("http://fixture.invalid/warm").unwrap();
+        let response = client.get_json("http://fixture.invalid/alias");
+        drop(client);
+        let canonical_was_requested = server.join().unwrap();
+        if expires {
+            assert!(
+                matches!(&response, Err(Error::Network(detail)) if detail.contains("timeout")),
+                "{response:?}"
+            );
+            assert!(
+                !canonical_was_requested,
+                "the expired call must not send its canonical request"
+            );
+        } else {
+            assert!(
+                response.is_ok(),
+                "a relative redirect over the pooled proxy remains readable: {response:?}"
+            );
+            assert!(canonical_was_requested);
+        }
+    }
+}
+
+#[test]
+fn m1_audit_credentialed_gets_and_fixed_providers_do_not_follow_redirects() {
+    use std::io::{Read, Write};
+    for authenticated in [true, false] {
+        let destination = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        destination.set_nonblocking(true).unwrap();
+        let redirect = destination.local_addr().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let mut chunk = [0; 1024];
+                let length = stream.read(&mut chunk).unwrap();
+                assert!(length > 0);
+                request.extend_from_slice(&chunk[..length]);
+                assert!(request.len() < 8192);
+            }
+            let request = String::from_utf8(request).unwrap();
+            assert!(request.starts_with("GET /provider HTTP/1.1"));
+            assert_eq!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer fictional-token"),
+                authenticated
+            );
+            write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://{redirect}/unrequested\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let mut client = if authenticated {
+            Client::new("Aede credential fixture", Duration::ZERO)
+        } else {
+            Client::fixed_provider("Aede fixed fixture", Duration::from_secs(2))
+        };
+        assert!(
+            client
+                .get_json_with_auth(
+                    &format!("http://{address}/provider"),
+                    authenticated.then_some("Bearer fictional-token")
+                )
+                .is_err()
+        );
+        server.join().unwrap();
+        assert_eq!(
+            destination.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+}
+
+#[test]
+fn m1_audit_gzip_transport_preserves_decoded_limits_utf8_and_truncation_errors() {
+    use std::io::{Read, Write};
+    // gzip streams generated from 64/65 x bytes, invalid UTF-8 JSON, and a truncated {} stream.
+    let bodies: &[&[u8]] = &[
+        &[
+            31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 168, 160, 12, 0, 0, 18, 172, 210, 58, 64, 0, 0,
+            0,
+        ],
+        &[
+            31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 168, 160, 16, 0, 0, 103, 181, 95, 127, 65, 0,
+            0, 0,
+        ],
+        &[
+            31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 86, 202, 75, 204, 77, 85, 178, 82, 250, 175,
+            84, 11, 0, 108, 190, 251, 122, 12, 0, 0, 0,
+        ],
+        &[
+            31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 174, 5, 0, 67, 191, 166, 163,
+        ],
+    ];
+    for (index, body) in bodies.iter().enumerate() {
+        let body = body.to_vec();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let mut chunk = [0; 1024];
+                let length = stream.read(&mut chunk).unwrap();
+                assert!(length > 0);
+                request.extend_from_slice(&chunk[..length]);
+                assert!(request.len() < 8192);
+            }
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        let mut client = Client::new("Aede gzip fixture", Duration::ZERO);
+        let url = format!("http://{address}/body");
+        match index {
+            0 => assert_eq!(client.get_bytes_limited(&url, 64).unwrap(), vec![b'x'; 64]),
+            1 => assert_eq!(
+                client.get_bytes_limited(&url, 64),
+                Err(Error::BodyTooLarge(64))
+            ),
+            2 => assert!(matches!(client.get_json(&url), Err(Error::NotJson(_)))),
+            _ => assert!(
+                client.get_json(&url).is_err(),
+                "a valid prefix cannot hide a truncated gzip footer"
+            ),
+        }
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn the_decoded_response_is_bounded_before_its_remaining_bytes_are_read() {
     let mut decoded = std::io::Cursor::new(vec![b'x'; 1024]);
     assert_eq!(read_limited(&mut decoded, 16), Err(Error::BodyTooLarge(16)));

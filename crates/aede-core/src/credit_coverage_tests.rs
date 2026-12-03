@@ -31,14 +31,14 @@ fn catalog() -> Catalog {
                 id: 0,
                 file_id: 0,
                 recording_id: 0,
-                mbid: Some("recording-1".into()),
+                mbid: Some("11111111-1111-4111-8111-111111111111".into()),
                 ..Default::default()
             },
             Track {
                 id: 1,
                 file_id: 1,
                 recording_id: 0,
-                mbid: Some("recording-1".into()),
+                mbid: Some("11111111-1111-4111-8111-111111111111".into()),
                 ..Default::default()
             },
             Track {
@@ -51,7 +51,7 @@ fn catalog() -> Catalog {
         recordings: vec![
             Recording {
                 id: 0,
-                mbid: Some("recording-1".into()),
+                mbid: Some("11111111-1111-4111-8111-111111111111".into()),
                 track_ids: vec![0, 1],
                 ..Default::default()
             },
@@ -83,6 +83,77 @@ fn credit() -> CreditLink {
 }
 
 #[test]
+fn credit_audits_use_the_same_review_identity_as_source_navigation() {
+    let id = "abcdef01-2345-4678-9abc-abcdef012345";
+    for (decision, expected, confidence) in [
+        (
+            ReviewDecision::Rejected,
+            CreditStatus::Untrusted,
+            Confidence::Identified,
+        ),
+        (
+            ReviewDecision::Accepted,
+            CreditStatus::Credited,
+            Confidence::matched(80),
+        ),
+    ] {
+        let mut recordings_catalog = catalog();
+        recordings_catalog.recordings[0].mbid = Some(id.into());
+        let mut recording = source(
+            "/music/first.flac",
+            TrackFacts {
+                recording: Some(id.into()),
+                relationships_complete: true,
+                credits: vec![credit()],
+                ..Default::default()
+            },
+        );
+        recording.source_id = Some(id.into());
+        recording.confidence = confidence;
+        let mut editions_catalog = edition_catalog();
+        editions_catalog.release_groups[0].mbid = id.into();
+        editions_catalog.releases[0].release_group_mbid = Some(id.into());
+        let mut edition = edition_source(
+            &editions_catalog,
+            0,
+            ReleaseFacts {
+                edition_mbid: editions_catalog.releases[0].mbid.clone(),
+                relationships_complete: true,
+                credits: vec![credit()],
+                ..Default::default()
+            },
+        );
+        edition.source_id = Some(id.into());
+        edition.confidence = confidence;
+        for (catalog, record, is_edition) in [
+            (&recordings_catalog, recording, false),
+            (&editions_catalog, edition, true),
+        ] {
+            let mut held = Sources::default();
+            held.set(record.clone());
+            held.set_review(SourceReview {
+                entity: record.entity(),
+                source: MUSICBRAINZ.into(),
+                source_id: Some(id.to_uppercase()),
+                decision,
+                reviewed_at: 2,
+            });
+            let held = crate::sources::from_json(&crate::sources::to_json(&held)).unwrap();
+            assert_eq!(
+                held.is_trusted(catalog, &record),
+                decision == ReviewDecision::Accepted
+            );
+            let actual = if is_edition {
+                editions(catalog, &held)[0].status
+            } else {
+                recordings(catalog, &held)[0].status
+            };
+            assert_eq!(actual, expected, "edition={is_edition}, {decision:?}");
+        }
+    }
+}
+
+#[test]
 fn release_coverage_counts_distinct_recordings_instead_of_track_placements() {
     let mut catalog = catalog();
     catalog.releases.push(Release {
@@ -102,7 +173,7 @@ fn source(path: &str, facts: TrackFacts) -> SourceRecord {
     SourceRecord {
         key: path.into(),
         source: MUSICBRAINZ.into(),
-        source_id: Some("recording-1".into()),
+        source_id: Some("11111111-1111-4111-8111-111111111111".into()),
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Track(facts),
@@ -339,19 +410,24 @@ fn edition_catalog() -> Catalog {
         mbid: "group-1".into(),
         ..Default::default()
     });
-    catalog.releases = [Some("edition-1"), Some("edition-2"), None, Some(" ")]
-        .into_iter()
-        .enumerate()
-        .map(|(id, mbid)| Release {
-            id: id as Id,
-            title: format!("Edition {id}"),
-            folder: format!("/music/edition-{id}"),
-            mbid: mbid.map(str::to_string),
-            release_group_id: Some(0),
-            track_ids: if id < 3 { vec![id as Id] } else { vec![] },
-            ..Default::default()
-        })
-        .collect();
+    catalog.releases = [
+        Some("22222222-2222-4222-8222-222222222222"),
+        Some("33333333-3333-4333-8333-333333333333"),
+        None,
+        Some(" "),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(id, mbid)| Release {
+        id: id as Id,
+        title: format!("Edition {id}"),
+        folder: format!("/music/edition-{id}"),
+        mbid: mbid.map(str::to_string),
+        release_group_id: Some(0),
+        track_ids: if id < 3 { vec![id as Id] } else { vec![] },
+        ..Default::default()
+    })
+    .collect();
     catalog
 }
 
@@ -366,6 +442,78 @@ fn edition_source(catalog: &Catalog, release_id: Id, facts: ReleaseFacts) -> Sou
         confidence: Confidence::Identified,
         facts: Facts::Release(facts),
     }
+}
+
+#[test]
+fn malformed_musicbrainz_identifiers_cannot_wait_for_or_complete_credit_lookups() {
+    for invalid in [
+        "not-a-uuid",
+        "https://musicbrainz.org/recording/11111111-1111-4111-8111-111111111111",
+        "../release/11111111-1111-4111-8111-111111111111",
+        "11111111-1111-4111-8111-11111111111g",
+    ] {
+        let mut catalog = edition_catalog();
+        catalog.recordings[0].mbid = Some(invalid.into());
+        catalog.releases[0].mbid = Some(invalid.into());
+        let mut held = Sources::default();
+        let mut record = source(
+            "/music/first.flac",
+            TrackFacts {
+                recording: Some(invalid.into()),
+                relationships_complete: true,
+                credits: vec![credit()],
+                ..Default::default()
+            },
+        );
+        record.source_id = Some(invalid.into());
+        held.set(record);
+        held.set(edition_source(
+            &catalog,
+            0,
+            ReleaseFacts {
+                edition_mbid: Some(invalid.into()),
+                relationships_complete: true,
+                credits: vec![credit()],
+                ..Default::default()
+            },
+        ));
+        for evidence in [&Sources::default(), &held] {
+            let recording = recordings(&catalog, evidence)[0];
+            let edition = editions(&catalog, evidence)[0];
+            assert_eq!(recording.status, CreditStatus::Unidentified, "{invalid}");
+            assert_eq!(edition.status, CreditStatus::Unidentified, "{invalid}");
+            assert_eq!(recording.recording_credits, 0);
+            assert_eq!(edition.edition_credits, 0);
+        }
+        for kind in [EntityKind::Track, EntityKind::Release] {
+            let entity = EntityRef::of(&catalog, kind, 0).unwrap();
+            assert!(targeted_credits(&catalog, &entity).is_none());
+        }
+    }
+}
+
+#[test]
+fn manual_edition_corrections_remain_counted_with_malformed_local_identifiers() {
+    let mut catalog = edition_catalog();
+    catalog.releases[0].mbid = Some("old-local-identifier".into());
+    let mut held = Sources::default();
+    let mut manual = edition_source(
+        &catalog,
+        0,
+        ReleaseFacts {
+            edition_mbid: catalog.releases[0].mbid.clone(),
+            credits: vec![credit()],
+            ..Default::default()
+        },
+    );
+    manual.source = "manual".into();
+    manual.source_id = None;
+    held.set(manual);
+    let row = editions(&catalog, &held)[0];
+    assert_eq!(row.status, CreditStatus::Unidentified);
+    assert_eq!(row.edition_credits, 0);
+    assert_eq!(row.manual_credits, 1);
+    assert_eq!(held.edition_credit_links(&catalog).len(), 1);
 }
 
 #[test]
@@ -429,7 +577,7 @@ fn edition_coverage_requires_a_completed_exact_lookup_and_a_usable_local_id() {
         &catalog,
         0,
         ReleaseFacts {
-            edition_mbid: Some("edition-1".into()),
+            edition_mbid: Some("22222222-2222-4222-8222-222222222222".into()),
             ..Default::default()
         },
     ));
@@ -438,7 +586,7 @@ fn edition_coverage_requires_a_completed_exact_lookup_and_a_usable_local_id() {
         &catalog,
         0,
         ReleaseFacts {
-            edition_mbid: Some("edition-1".into()),
+            edition_mbid: Some("22222222-2222-4222-8222-222222222222".into()),
             relationships_complete: true,
             ..Default::default()
         },
@@ -447,7 +595,7 @@ fn edition_coverage_requires_a_completed_exact_lookup_and_a_usable_local_id() {
         &catalog,
         0,
         ReleaseFacts {
-            edition_mbid: Some("edition-2".into()),
+            edition_mbid: Some("33333333-3333-4333-8333-333333333333".into()),
             relationships_complete: true,
             credits: vec![credit()],
             ..Default::default()
@@ -482,7 +630,7 @@ fn recording_and_work_credits_do_not_fill_an_edition_or_its_reissue() {
         &catalog,
         0,
         ReleaseFacts {
-            edition_mbid: Some("edition-1".into()),
+            edition_mbid: Some("22222222-2222-4222-8222-222222222222".into()),
             relationships_complete: true,
             credits: vec![credit()],
             ..Default::default()
@@ -506,7 +654,7 @@ fn edition_reviews_remain_bound_to_the_exact_claim_without_widening_its_scope() 
         &catalog,
         0,
         ReleaseFacts {
-            edition_mbid: Some("edition-1".into()),
+            edition_mbid: Some("22222222-2222-4222-8222-222222222222".into()),
             relationships_complete: true,
             credits: vec![credit()],
             ..Default::default()
@@ -542,7 +690,7 @@ fn edition_reviews_remain_bound_to_the_exact_claim_without_widening_its_scope() 
     let Facts::Release(facts) = &mut record.facts else {
         panic!("release");
     };
-    facts.edition_mbid = Some("edition-2".into());
+    facts.edition_mbid = Some("33333333-3333-4333-8333-333333333333".into());
     held.set(record);
     assert_eq!(editions(&catalog, &held)[0].status, CreditStatus::Waiting);
     assert_eq!(editions(&catalog, &held)[1].status, CreditStatus::Waiting);
@@ -587,7 +735,7 @@ fn manual_edition_corrections_are_visible_without_fabricating_a_completed_lookup
         &catalog,
         0,
         ReleaseFacts {
-            edition_mbid: Some("edition-2".into()),
+            edition_mbid: Some("33333333-3333-4333-8333-333333333333".into()),
             credits: vec![credit()],
             ..Default::default()
         },
@@ -605,7 +753,7 @@ fn edition_coverage_accepts_exact_fallbacks_without_confusing_group_identifiers(
             id: 0,
             key: "example artist|example album|/music/example".into(),
             title: "Example Album".into(),
-            mbid: Some("edition-local".into()),
+            mbid: Some("44444444-4444-4444-8444-444444444444".into()),
             release_group_mbid: Some("group-local".into()),
             release_group_id: Some(0),
             ..Default::default()
@@ -621,22 +769,22 @@ fn edition_coverage_accepts_exact_fallbacks_without_confusing_group_identifiers(
     for (name, response, expected) in [
         (
             "exact group and edition",
-            r#"{"id":"edition-local","release-group":{"id":"group-local"}}"#,
+            r#"{"id":"44444444-4444-4444-8444-444444444444","release-group":{"id":"group-local"}}"#,
             CreditStatus::Credited,
         ),
         (
             "exact edition fallback",
-            r#"{"id":"edition-local"}"#,
+            r#"{"id":"44444444-4444-4444-8444-444444444444"}"#,
             CreditStatus::Credited,
         ),
         (
             "different group",
-            r#"{"id":"edition-local","release-group":{"id":"group-other"}}"#,
+            r#"{"id":"44444444-4444-4444-8444-444444444444","release-group":{"id":"group-other"}}"#,
             CreditStatus::Untrusted,
         ),
         (
             "different edition fallback",
-            r#"{"id":"edition-other"}"#,
+            r#"{"id":"55555555-5555-4555-8555-555555555555"}"#,
             CreditStatus::Waiting,
         ),
     ] {

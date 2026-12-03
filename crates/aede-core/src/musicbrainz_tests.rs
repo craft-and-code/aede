@@ -7,19 +7,224 @@
 use super::*;
 
 #[test]
+fn m1_audit_unreadable_search_scores_cannot_win_or_hide_a_valid_candidate() {
+    fn select(response: &Json, kind: &str) -> Result<(String, Confidence), NoMatch> {
+        match kind {
+            "artists" => best_match(&artists(response), "Example")
+                .map(|(candidate, confidence)| (candidate.mbid, confidence)),
+            "release-groups" => best_match(&release_groups(response), "Example")
+                .map(|(candidate, confidence)| (candidate.mbid, confidence)),
+            "labels" => best_match(&labels(response), "Example")
+                .map(|(candidate, confidence)| (candidate.mbid, confidence)),
+            _ => unreachable!(),
+        }
+    }
+    let invalid_id = "11111111-1111-4111-8111-111111111111";
+    let valid_id = "22222222-2222-4222-8222-222222222222";
+    for (kind, name_field) in [
+        ("artists", "name"),
+        ("release-groups", "title"),
+        ("labels", "name"),
+    ] {
+        for score in [
+            "101",
+            "4294967295",
+            "4294967296",
+            "-1",
+            "90.5",
+            r#""100""#,
+            "false",
+            "[]",
+            "{}",
+        ] {
+            let invalid = parse(&format!(
+                r#"{{"id":"{invalid_id}","{name_field}":"Example","score":{score}}}"#
+            ));
+            for (valid_name, valid_score, confidence) in [
+                ("Example", 90, Confidence::matched(90)),
+                ("Example", 100, Confidence::matched(95)),
+                ("Example Ensemble", 90, Confidence::matched(65)),
+            ] {
+                let valid = parse(&format!(
+                    r#"{{"id":"{valid_id}","{name_field}":"{valid_name}","score":{valid_score}}}"#
+                ));
+                for rows in [
+                    vec![invalid.clone(), valid.clone()],
+                    vec![valid.clone(), invalid.clone()],
+                ] {
+                    let mut response = Json::obj();
+                    response.set(kind, Json::Arr(rows));
+                    assert_eq!(
+                        select(&response, kind),
+                        Ok((valid_id.into(), confidence)),
+                        "{kind}, invalid score={score}, valid={valid_name}/{valid_score}"
+                    );
+                }
+            }
+            let mut response = Json::obj();
+            response.set(kind, Json::Arr(vec![invalid.clone()]));
+            assert!(select(&response, kind).is_err(), "{kind}: {score}");
+            let looked_up = match kind {
+                "artists" => artist(&invalid).map(|candidate| candidate.mbid),
+                "release-groups" => release_group(&invalid).map(|candidate| candidate.mbid),
+                "labels" => label(&invalid).map(|candidate| candidate.mbid),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                looked_up.as_deref(),
+                Some(invalid_id),
+                "an exact lookup does not depend on a search score"
+            );
+        }
+        for score in [0, 69, 70, 100] {
+            let row = parse(&format!(
+                r#"{{"id":"{valid_id}","{name_field}":"Example","score":{score}}}"#
+            ));
+            let mut response = Json::obj();
+            response.set(kind, Json::Arr(vec![row]));
+            assert_eq!(
+                select(&response, kind),
+                if score < 70 {
+                    Err(NoMatch::TooWeak {
+                        best: "Example".into(),
+                        score,
+                    })
+                } else {
+                    Ok((valid_id.into(), Confidence::matched(score.min(95))))
+                },
+                "{kind}: valid score {score} retains the existing floor"
+            );
+        }
+        for legacy in ["", ",\"score\":null"] {
+            let mut response = Json::obj();
+            response.set(
+                kind,
+                Json::Arr(vec![parse(&format!(
+                    r#"{{"id":"{valid_id}","{name_field}":"Example"{legacy}}}"#
+                ))]),
+            );
+            assert_eq!(
+                select(&response, kind),
+                Err(NoMatch::TooWeak {
+                    best: "Example".into(),
+                    score: 0,
+                }),
+                "{kind}: absent/null legacy scores stay unranked"
+            );
+        }
+    }
+}
+
+#[test]
+fn album_classification_is_checked_in_searches_groups_and_folded_edition_answers() {
+    let identity = "11111111-1111-4111-8111-111111111111";
+    for (field, invalid) in [
+        ("primary-type", "false"),
+        ("primary-type", "{}"),
+        ("secondary-types", "null"),
+        ("secondary-types", "{}"),
+        ("secondary-types", r#""Live""#),
+        ("secondary-types", "[null]"),
+        ("secondary-types", r#"["Live",7]"#),
+        ("secondary-types", r#"[" "]"#),
+    ] {
+        let mut group = parse(&format!(
+            r#"{{"id":"{identity}","title":"Example album","score":100,"primary-type":"Album","secondary-types":["Live"]}}"#
+        ));
+        group.set(field, parse(invalid));
+        assert!(release_group(&group).is_none(), "lookup: {field}={invalid}");
+        let mut search = Json::obj();
+        search.set("release-groups", Json::Arr(vec![group.clone()]));
+        assert!(
+            release_groups(&search).is_empty(),
+            "search: {field}={invalid}"
+        );
+        let mut edition = parse(&format!(
+            r#"{{"id":"{identity}","title":"Example edition"}}"#
+        ));
+        edition.set("release-group", group);
+        assert!(release(&edition).is_none(), "edition: {field}={invalid}");
+    }
+    for classification in [
+        "",
+        r#", "primary-type":null,"secondary-types":[]"#,
+        r#", "primary-type":"Future type","secondary-types":["Future secondary type"]"#,
+    ] {
+        let group = parse(&format!(
+            r#"{{"id":"{identity}","title":"Example album"{classification}}}"#
+        ));
+        assert!(release_group(&group).is_some());
+        let mut edition = parse(&format!(r#"{{"id":"{identity}"}}"#));
+        edition.set("release-group", group);
+        assert!(release(&edition).is_some());
+    }
+}
+
+#[test]
+fn merged_lookup_ids_supply_lyrics_lengths_without_widening_track_scope() {
+    let original = "11111111-1111-4111-8111-111111111111";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let recording = "33333333-3333-4333-8333-333333333333";
+    let placement = "44444444-4444-4444-8444-444444444444";
+    let other = "55555555-5555-4555-8555-555555555555";
+    let response = parse(&format!(r#"{{"id":"{canonical}","length":120000}}"#));
+    assert_eq!(recording_length(&response, original), Some(120000));
+    let edition = parse(&format!(
+        r#"{{"id":"{canonical}","media":[{{"position":1,"tracks":[{{"id":"{placement}","position":1,"recording":{{"id":"{recording}"}},"length":125000}}]}}]}}"#
+    ));
+    assert_eq!(
+        edition_track_length(
+            &edition,
+            original,
+            Some(placement),
+            Some(recording),
+            1,
+            Some(1)
+        ),
+        Some(125000)
+    );
+    assert_eq!(
+        edition_track_length(&edition, original, Some(other), Some(recording), 1, Some(1)),
+        None
+    );
+    assert_eq!(
+        edition_track_length(&edition, original, Some(placement), Some(other), 1, Some(1)),
+        None
+    );
+    for invalid in ["", "not-a-uuid", "https://example.test/recording"] {
+        let response = parse(&format!(
+            r#"{{"id":"{invalid}","length":120000,"media":[]}}"#
+        ));
+        assert_eq!(recording_length(&response, original), None);
+        assert_eq!(
+            edition_track_length(
+                &response,
+                original,
+                Some(placement),
+                Some(recording),
+                1,
+                Some(1)
+            ),
+            None
+        );
+    }
+}
+
+#[test]
 fn a_lyrics_length_prefers_the_exact_edition_placement() {
+    let edition_id = "11111111-1111-4111-8111-111111111111";
     let edition = parse(
-        r#"{"id":"edition","media":[
+        r#"{"id":"11111111-1111-4111-8111-111111111111","media":[
       {"position":1,"tracks":[{"id":"first","position":1,"recording":{"id":"rec"},"length":145000}]},
       {"position":2,"tracks":[{"id":"second","position":1,"recording":{"id":"rec"},"length":150000}]}
     ]}"#,
     );
     assert_eq!(
-        edition_track_length(&edition, "edition", Some("second"), Some("rec"), 1, None),
+        edition_track_length(&edition, edition_id, Some("second"), Some("rec"), 1, None),
         Some(150000)
     );
     assert_eq!(
-        edition_track_length(&edition, "edition", None, Some("rec"), 1, Some(1)),
+        edition_track_length(&edition, edition_id, None, Some("rec"), 1, Some(1)),
         Some(145000)
     );
     assert_eq!(
@@ -29,7 +234,7 @@ fn a_lyrics_length_prefers_the_exact_edition_placement() {
     assert_eq!(
         edition_track_length(
             &edition,
-            "edition",
+            edition_id,
             Some("first"),
             Some("other"),
             1,
@@ -38,7 +243,7 @@ fn a_lyrics_length_prefers_the_exact_edition_placement() {
         None
     );
     assert_eq!(
-        edition_track_length(&edition, "edition", None, Some("rec"), 1, None),
+        edition_track_length(&edition, edition_id, None, Some("rec"), 1, None),
         None
     );
 }
@@ -574,6 +779,42 @@ fn discography_pages_distinguish_a_complete_empty_answer_from_unreadable_data() 
 }
 
 #[test]
+fn unreadable_discography_classification_cannot_become_a_completed_studio_album() {
+    for (field, invalid) in [
+        ("primary-type", "false"),
+        ("primary-type", "[]"),
+        ("secondary-types", "null"),
+        ("secondary-types", "false"),
+        ("secondary-types", r#""Live""#),
+        ("secondary-types", "{}"),
+        ("secondary-types", "[null]"),
+        ("secondary-types", r#"[" "]"#),
+        ("secondary-types", r#"["Live",1]"#),
+    ] {
+        let mut row = parse(
+            r#"{"id":"11111111-1111-4111-8111-111111111111","title":"A missing album","primary-type":"Album","secondary-types":[]}"#,
+        );
+        row.set(field, parse(invalid));
+        let mut reply = Json::obj();
+        reply.set("release-group-count", 1u32.into());
+        reply.set("release-groups", Json::Arr(vec![row]));
+        assert!(discography_page(&reply).is_none(), "{field}={invalid}");
+    }
+    for (types, studio) in [
+        ("[]", true),
+        (r#"["Live"]"#, false),
+        (r#"["Future type"]"#, false),
+    ] {
+        let reply = parse(&format!(
+            r#"{{"release-group-count":1,"release-groups":[{{"id":"11111111-1111-4111-8111-111111111111","title":"A missing album","primary-type":"Album","secondary-types":{types}}}]}}"#
+        ));
+        let (page, total) = discography_page(&reply).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(page[0].is_studio_album(), studio);
+    }
+}
+
+#[test]
 fn a_browse_asks_by_identifier_and_never_by_name() {
     let url = discography_url("561d854a", 0);
     assert!(url.contains("/release-group?artist=561d854a"), "{url}");
@@ -715,6 +956,40 @@ fn a_band_that_never_split_says_so() {
     // No `life-span` at all is a silence, not an answer.
     let silent = parse(r#"{"artists":[{"id":"z","score":100,"name":"Someone"}]}"#);
     assert_eq!(artists(&silent)[0].facts.active, None);
+}
+
+#[test]
+fn source_selection_recognizes_uuid_case_variants_as_one_search_candidate() {
+    let id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for score in [80, 100] {
+        let mut lower = candidate("Example Player", score);
+        lower.mbid = id.into();
+        let mut upper = lower.clone();
+        upper.mbid = id.to_uppercase();
+        let mut found = vec![lower, upper];
+        for _ in 0..2 {
+            let before = found.clone();
+            let (selected, confidence) = best_match(&found, "Example Player")
+                .expect("a UUID case change is not a second candidate");
+            assert!(same_id(&selected.mbid, id));
+            assert_eq!(confidence, Confidence::matched(score.min(95)));
+            assert_eq!(found, before, "search evidence keeps its supplied spelling");
+            found.reverse();
+        }
+    }
+    for (first, second) in [
+        (id, "99999999-9999-4999-8999-999999999999"),
+        ("legacy-id", "LEGACY-ID"),
+    ] {
+        let mut first_candidate = candidate("Example Player", 100);
+        first_candidate.mbid = first.into();
+        let mut second_candidate = first_candidate.clone();
+        second_candidate.mbid = second.into();
+        assert!(matches!(
+            best_match(&[first_candidate, second_candidate], "Example Player"),
+            Err(NoMatch::Ambiguous(_))
+        ));
+    }
 }
 
 #[test]
@@ -1026,4 +1301,549 @@ fn musicbrainz_entity_ids_are_path_components_not_urls_or_queries() {
     ] {
         assert!(!valid_id(value), "{value}");
     }
+}
+
+fn m1_audit_recording_with_relationship(scope: &str, relation: Json) -> Json {
+    let rows = match scope {
+        "recording" | "work link" => vec![relation],
+        "work" | "parent work" => vec![{
+            let mut work = parse(r#"{"id":"work-id","title":"A work"}"#);
+            work.set("relations", Json::Arr(vec![relation]));
+            let mut performance = parse(r#"{"target-type":"work","type":"performance"}"#);
+            performance.set("work", work);
+            performance
+        }],
+        _ => panic!("unknown test scope"),
+    };
+    let mut response = parse(r#"{"id":"recording-id","title":"A recording"}"#);
+    response.set("relations", Json::Arr(rows));
+    response
+}
+
+#[test]
+fn m1_audit_unreadable_attributes_cannot_complete_recording_work_or_edition_credits() {
+    for malformed in [
+        "null",
+        "false",
+        "{}",
+        r#""guitar""#,
+        "[null]",
+        r#"["guitar",null]"#,
+        r#"[""]"#,
+        r#"[" "]"#,
+    ] {
+        for scope in ["recording", "work", "work link", "parent work"] {
+            let mut relation = parse(match scope {
+                "work link" => {
+                    r#"{"target-type":"work","type":"performance","work":{"id":"work-id"}}"#
+                }
+                "parent work" => {
+                    r#"{"target-type":"work","type":"parts","direction":"backward","work":{"id":"parent-id"}}"#
+                }
+                _ => {
+                    r#"{"target-type":"artist","type":"instrument","artist":{"id":"artist-id","name":"A player"}}"#
+                }
+            });
+            relation.set("attributes", parse(malformed));
+            let response = m1_audit_recording_with_relationship(scope, relation);
+            assert!(recording(&response).is_none(), "{scope}: {malformed}");
+            if scope == "recording" {
+                assert!(release(&response).is_none(), "edition: {malformed}");
+            }
+        }
+    }
+}
+
+#[test]
+fn m1_audit_unreadable_attribute_details_cannot_complete_recording_work_or_edition_credits() {
+    for key in ["attribute-ids", "attribute-values", "attribute-credits"] {
+        for malformed in ["null", "false", "[]", r#"{"guitar":17}"#] {
+            for scope in ["recording", "work", "work link", "parent work"] {
+                let mut relation = parse(match scope {
+                    "work link" => {
+                        r#"{"target-type":"work","type":"performance","work":{"id":"work-id"}}"#
+                    }
+                    "parent work" => {
+                        r#"{"target-type":"work","type":"parts","direction":"backward","work":{"id":"parent-id"}}"#
+                    }
+                    _ => {
+                        r#"{"target-type":"artist","type":"instrument","artist":{"id":"artist-id","name":"A player"}}"#
+                    }
+                });
+                relation.set("attributes", parse(r#"["guitar"]"#));
+                relation.set(key, parse(malformed));
+                let response = m1_audit_recording_with_relationship(scope, relation);
+                assert!(recording(&response).is_none(), "{scope}: {key}={malformed}");
+                if scope == "recording" {
+                    assert!(release(&response).is_none(), "edition: {key}={malformed}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn m1_audit_unreadable_recognized_memberships_cannot_become_completed_absences_or_inverted_links() {
+    for (key, malformed) in [
+        ("artist", "null"),
+        ("artist", "{}"),
+        ("artist", r#"{"id":17,"name":"A player"}"#),
+        ("artist", r#"{"id":" ","name":"A player"}"#),
+        ("direction", "17"),
+        ("direction", r#""sideways""#),
+        ("attributes", r#""guitar""#),
+        ("attributes", "[null]"),
+        ("attributes", r#"["guitar",null]"#),
+    ] {
+        for kind in MEMBER_RELATIONS {
+            let mut relation =
+                parse(r#"{"direction":"backward","artist":{"id":"artist-id","name":"A player"}}"#);
+            relation.set("type", kind.into());
+            relation.set(key, parse(malformed));
+            let mut response = parse(r#"{"id":"group-id","name":"A group","score":100}"#);
+            response.set("relations", Json::Arr(vec![relation]));
+            assert!(artist(&response).is_none(), "{kind}: {key}={malformed}");
+            let mut search = Json::obj();
+            search.set("artists", Json::Arr(vec![response]));
+            assert!(
+                artists(&search).is_empty(),
+                "search {kind}: {key}={malformed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_audit_optional_attributes_and_unconsumed_relationships_remain_compatible() {
+    for attributes in [
+        "",
+        r#", "attributes":[]"#,
+        r#", "attributes":["guitar"],"attribute-ids":{},"attribute-values":{},"attribute-credits":{}"#,
+        r#", "attributes":["guitar"],"attribute-ids":{"guitar":null},"attribute-values":{"guitar":null},"attribute-credits":{"guitar":null}"#,
+    ] {
+        let response = parse(&format!(
+            r#"{{"id":"recording-id","title":"A recording","relations":[{{"target-type":"artist","type":"instrument","artist":{{"id":"artist-id"}}{attributes}}}]}}"#
+        ));
+        assert!(recording(&response).unwrap().facts.relationships_complete);
+        assert!(release(&response).unwrap().facts.relationships_complete);
+        let response = parse(&format!(
+            r#"{{"id":"group-id","name":"A group","relations":[{{"type":"member of band","artist":{{"id":"artist-id"}}{attributes}}}]}}"#
+        ));
+        let found = artist(&response).unwrap();
+        assert!(found.facts.relationships_complete);
+        assert_eq!(found.facts.members.len(), 1);
+    }
+
+    let response = parse(
+        r#"{"id":"entity-id","name":"An entity","relations":[{"target-type":"unknown","type":"future relation","attributes":false,"artist":null},{"target-type":"work","type":"parts","direction":"forward","attributes":false,"work":null}]}"#,
+    );
+    assert!(artist(&response).unwrap().facts.members.is_empty());
+    let mut work = parse(r#"{"target-type":"work","type":"performance","work":{"id":"work-id"}}"#);
+    let mut target = parse(r#"{"id":"work-id"}"#);
+    target.set("relations", response.get("relations").unwrap().clone());
+    work.set("work", target);
+    let response = m1_audit_recording_with_relationship("work link", work);
+    let found = recording(&response).unwrap();
+    assert!(found.facts.relationships_complete);
+    assert!(found.facts.works[0].parents.is_empty());
+}
+
+#[test]
+fn m1_audit_unreadable_recognized_urls_cannot_complete_artist_or_label_details() {
+    for kind in ["wikidata", "discogs", "official homepage"] {
+        for malformed in [
+            "null",
+            "false",
+            "[]",
+            "{}",
+            r#"{"resource":17}"#,
+            r#"{"resource":null}"#,
+            r#"{"resource":" "}"#,
+        ] {
+            let mut relation = Json::obj();
+            relation.set("type", kind.into());
+            relation.set("url", parse(malformed));
+            let mut response = parse(r#"{"id":"entity-id","name":"An entity","score":100}"#);
+            response.set("relations", Json::Arr(vec![relation]));
+            assert!(artist(&response).is_none(), "artist {kind}: {malformed}");
+            if kind != "official homepage" {
+                assert!(label(&response).is_none(), "label {kind}: {malformed}");
+            }
+            let mut search = Json::obj();
+            search.set("artists", Json::Arr(vec![response]));
+            assert!(artists(&search).is_empty(), "search {kind}: {malformed}");
+        }
+    }
+    let response = parse(
+        r#"{"id":"entity-id","name":"An entity","relations":[{"type":"future URL relation","url":null}]}"#,
+    );
+    assert!(artist(&response).unwrap().facts.relationships_complete);
+    assert_eq!(label(&response).unwrap().facts.wikidata, None);
+}
+
+#[test]
+fn m1_audit_unreadable_edition_label_info_cannot_erase_retained_label_facts() {
+    for malformed in [
+        "null",
+        "false",
+        "{}",
+        r#""a label""#,
+        "[null]",
+        "[17]",
+        r#"[{"label":17}]"#,
+        r#"[{"label":{}}]"#,
+        r#"[{"label":{"name":17}}]"#,
+        r#"[{"label":{"name":" "}}]"#,
+        r#"[{"label":{"name":"A label","id":17}}]"#,
+        r#"[{"label":{"name":"A label"}},null]"#,
+    ] {
+        let mut response = parse(r#"{"id":"edition-id","title":"An edition"}"#);
+        response.set("label-info", parse(malformed));
+        assert!(release(&response).is_none(), "{malformed}");
+    }
+    for label_info in [
+        "[]",
+        r#"[{}]"#,
+        r#"[{"catalog-number":"CAT-1"}]"#,
+        r#"[{"label":null}]"#,
+        r#"[{"label":{"name":"A label"}}]"#,
+        r#"[{"label":{"name":"A label","id":null}}]"#,
+    ] {
+        let mut response = parse(r#"{"id":"edition-id","title":"An edition"}"#);
+        response.set("label-info", parse(label_info));
+        assert!(release(&response).is_some(), "compatible: {label_info}");
+    }
+}
+
+#[test]
+fn m1_audit_unreadable_consumed_relationship_metadata_cannot_complete_credits_or_memberships() {
+    for (key, malformed) in [
+        ("id", "17"),
+        ("type-id", "[]"),
+        ("target-credit", "false"),
+        ("direction", "17"),
+        ("begin", "17"),
+        ("end", "false"),
+        ("ended", r#""false""#),
+        ("ordering-key", "1.5"),
+        ("ordering-key", "-1"),
+    ] {
+        for scope in ["recording", "work"] {
+            let mut relation = parse(
+                r#"{"target-type":"artist","type":"instrument","artist":{"id":"artist-id","name":"A player"}}"#,
+            );
+            relation.set(key, parse(malformed));
+            let response = m1_audit_recording_with_relationship(scope, relation.clone());
+            assert!(recording(&response).is_none(), "{scope}: {key}={malformed}");
+            if scope == "recording" {
+                assert!(release(&response).is_none(), "edition: {key}={malformed}");
+                if key != "ordering-key" {
+                    relation.set("type", "member of band".into());
+                    let mut artist_response = parse(r#"{"id":"group-id","name":"A group"}"#);
+                    artist_response.set("relations", Json::Arr(vec![relation]));
+                    assert!(
+                        artist(&artist_response).is_none(),
+                        "membership: {key}={malformed}"
+                    );
+                }
+            }
+        }
+    }
+    for scope in ["recording", "work"] {
+        let response = m1_audit_recording_with_relationship(
+            scope,
+            parse(
+                r#"{"target-type":"artist","type":"instrument","id":null,"type-id":null,"direction":null,"target-credit":null,"begin":null,"end":null,"ended":null,"ordering-key":null,"artist":{"id":"artist-id","name":null}}"#,
+            ),
+        );
+        assert!(recording(&response).is_some(), "nullable {scope}");
+        if scope == "recording" {
+            assert!(release(&response).is_some());
+        }
+    }
+    let response = parse(
+        r#"{"id":"group-id","name":"A group","relations":[{"type":"member of band","id":null,"type-id":null,"direction":null,"target-credit":null,"begin":null,"end":null,"ended":null,"artist":{"id":"artist-id","name":null}}]}"#,
+    );
+    assert_eq!(artist(&response).unwrap().facts.members.len(), 1);
+}
+
+#[test]
+fn m1_audit_unreadable_work_link_and_parent_metadata_cannot_drop_completed_evidence() {
+    for scope in ["work link", "parent work"] {
+        for (key, malformed) in [
+            ("id", "17"),
+            ("type-id", "17"),
+            ("direction", "17"),
+            ("direction", r#""sideways""#),
+            ("type", "17"),
+            ("ordering-key", "1.5"),
+        ] {
+            if (scope == "work link" && key == "ordering-key")
+                || (scope == "parent work" && key == "type")
+            {
+                continue;
+            }
+            let mut relation = parse(match scope {
+                "work link" => {
+                    r#"{"target-type":"work","type":"performance","direction":"forward","work":{"id":"work-id"}}"#
+                }
+                _ => {
+                    r#"{"target-type":"work","type":"parts","direction":"backward","work":{"id":"parent-id"}}"#
+                }
+            });
+            relation.set(key, parse(malformed));
+            let response = m1_audit_recording_with_relationship(scope, relation);
+            assert!(recording(&response).is_none(), "{scope}: {key}={malformed}");
+        }
+    }
+}
+
+#[test]
+fn m1_audit_unreadable_supplied_credit_names_cannot_erase_display_evidence() {
+    for scope in ["recording", "work", "work link", "parent work"] {
+        let relation = parse(match scope {
+            "work link" => {
+                r#"{"target-type":"work","type":"performance","work":{"id":"work-id","title":17}}"#
+            }
+            "parent work" => {
+                r#"{"target-type":"work","type":"parts","direction":"backward","work":{"id":"parent-id","title":17}}"#
+            }
+            _ => {
+                r#"{"target-type":"artist","type":"instrument","artist":{"id":"artist-id","name":17}}"#
+            }
+        });
+        let response = m1_audit_recording_with_relationship(scope, relation.clone());
+        assert!(recording(&response).is_none(), "{scope}");
+        if scope == "recording" {
+            assert!(release(&response).is_none());
+            let mut relation = relation;
+            relation.set("type", "member of band".into());
+            let mut artist_response = parse(r#"{"id":"group-id","name":"A group"}"#);
+            artist_response.set("relations", Json::Arr(vec![relation]));
+            assert!(artist(&artist_response).is_none());
+        }
+    }
+}
+
+#[test]
+fn m1_audit_unreadable_relationship_discriminators_cannot_hide_consumed_targets() {
+    for relation in [
+        r#"{"target-type":17,"type":"instrument","artist":{"id":"artist-id"}}"#,
+        r#"{"target-type":[],"type":"performance","work":{"id":"work-id"}}"#,
+        r#"{"target-type":"unknown","type":17}"#,
+    ] {
+        let response = m1_audit_recording_with_relationship("recording", parse(relation));
+        assert!(recording(&response).is_none(), "recording: {relation}");
+        assert!(release(&response).is_none(), "edition: {relation}");
+    }
+    let response = parse(
+        r#"{"id":"artist-id","name":"An artist","relations":[{"type":17,"artist":{"id":"player-id"}}]}"#,
+    );
+    assert!(artist(&response).is_none());
+    assert!(label(&response).is_none());
+
+    for relation in [
+        r#"{"target-type":null,"type":null}"#,
+        r#"{"target-type":"future target","type":"future relation","artist":null,"attributes":false}"#,
+    ] {
+        let response = m1_audit_recording_with_relationship("recording", parse(relation));
+        assert!(recording(&response).is_some(), "compatible: {relation}");
+        assert!(release(&response).is_some(), "compatible: {relation}");
+    }
+}
+
+#[test]
+fn m1_audit_unreadable_consumed_artist_facts_cannot_replace_retained_lists_or_dates() {
+    let mut invalid_fields = Vec::new();
+    for key in ["genres", "tags", "aliases"] {
+        for malformed in [
+            "null",
+            "false",
+            "{}",
+            r#""a name""#,
+            "[null]",
+            "[17]",
+            "[{}]",
+            r#"[{"name":17}]"#,
+            r#"[{"name":" "}]"#,
+            r#"[{"name":"A name"},null]"#,
+        ] {
+            invalid_fields.push((key, malformed));
+        }
+    }
+    for key in ["genres", "tags"] {
+        invalid_fields.push((key, r#"[{"name":"A genre","count":"ten"}]"#));
+    }
+    invalid_fields.extend([
+        ("area", "17"),
+        ("area", "false"),
+        ("area", "[]"),
+        ("area", r#"{"name":17}"#),
+        ("life-span", "17"),
+        ("life-span", "false"),
+        ("life-span", "[]"),
+        ("life-span", r#"{"begin":17}"#),
+        ("life-span", r#"{"end":false}"#),
+        ("life-span", r#"{"ended":"false"}"#),
+    ]);
+    for (key, malformed) in invalid_fields {
+        let mut response = parse(r#"{"id":"artist-id","name":"An artist","score":100}"#);
+        response.set(key, parse(malformed));
+        assert!(artist(&response).is_none(), "lookup {key}={malformed}");
+        let mut search = Json::obj();
+        search.set("artists", Json::Arr(vec![response]));
+        assert!(artists(&search).is_empty(), "search {key}={malformed}");
+    }
+
+    for compatible in [
+        "",
+        r#", "genres":[],"tags":[],"aliases":[],"area":null,"life-span":null"#,
+        r#", "genres":[],"tags":false,"area":{},"life-span":{}"#,
+        r#", "genres":[{"name":"Rock","count":null,"future":[]}],"tags":[null],"aliases":[{"name":"An alias","future":null}],"area":{"name":null},"life-span":{"begin":null,"end":null,"ended":null}"#,
+        r#", "tags":[{"name":"Rock","count":-1}],"future-field":false"#,
+    ] {
+        let response = parse(&format!(
+            r#"{{"id":"artist-id","name":"An artist"{compatible}}}"#
+        ));
+        assert!(artist(&response).is_some(), "compatible: {compatible}");
+    }
+}
+
+#[test]
+fn m1_audit_parent_relation_type_uuid_casing_does_not_remove_the_parent() {
+    for type_id in [
+        "ca8d3642-ce5f-49f8-91f2-125d72524e6a",
+        "CA8D3642-CE5F-49F8-91F2-125D72524E6A",
+    ] {
+        let response = m1_audit_recording_with_relationship(
+            "parent work",
+            parse(&format!(
+                r#"{{"target-type":"work","type":"parts","type-id":"{type_id}","direction":"backward","work":{{"id":"parent-id","title":"A parent"}}}}"#
+            )),
+        );
+        let found = recording(&response).unwrap();
+        assert_eq!(found.facts.works[0].parents.len(), 1, "{type_id}");
+        assert_eq!(found.facts.works[0].parents[0].mbid, "parent-id");
+    }
+}
+
+#[test]
+fn m1_audit_edition_timing_keeps_opaque_legacy_selectors_literal() {
+    let edition_id = "11111111-1111-4111-8111-111111111111";
+    let response = parse(&format!(
+        r#"{{"id":"{edition_id}","media":[{{"position":1,"tracks":[{{"id":"placement","position":1,"recording":{{"id":"recording"}},"length":120000}}]}}]}}"#
+    ));
+    assert_eq!(
+        edition_track_length(
+            &response,
+            edition_id,
+            Some("PLACEMENT"),
+            Some("recording"),
+            1,
+            Some(1)
+        ),
+        None
+    );
+    assert_eq!(
+        edition_track_length(
+            &response,
+            edition_id,
+            Some("placement"),
+            Some("RECORDING"),
+            1,
+            Some(1)
+        ),
+        None
+    );
+    assert_eq!(
+        edition_track_length(&response, edition_id, None, Some("RECORDING"), 1, Some(1)),
+        None
+    );
+    assert_eq!(
+        edition_track_length(
+            &response,
+            edition_id,
+            Some("placement"),
+            Some("recording"),
+            1,
+            Some(1)
+        ),
+        Some(120000)
+    );
+    let uuid_response = parse(&format!(
+        r#"{{"id":"{edition_id}","media":[{{"position":1,"tracks":[{{"id":"abcdef01-abcd-abcd-abcd-abcdef012345","position":1,"recording":{{"id":"abcdef02-abcd-abcd-abcd-abcdef012345"}},"length":120000}}]}}]}}"#
+    ));
+    assert_eq!(
+        edition_track_length(
+            &uuid_response,
+            edition_id,
+            Some("ABCDEF01-ABCD-ABCD-ABCD-ABCDEF012345"),
+            Some("ABCDEF02-ABCD-ABCD-ABCD-ABCDEF012345"),
+            1,
+            Some(1)
+        ),
+        Some(120000)
+    );
+}
+
+#[test]
+fn m1_audit_unreadable_consumed_entity_text_cannot_replace_retained_facts() {
+    for malformed in ["17", "false", "[]", "{}"] {
+        for key in ["name", "country", "type", "disambiguation", "sort-name"] {
+            let mut response = parse(r#"{"id":"artist-id","name":"An artist","score":100}"#);
+            response.set(key, parse(malformed));
+            assert!(artist(&response).is_none(), "artist {key}={malformed}");
+            let mut search = Json::obj();
+            search.set("artists", Json::Arr(vec![response]));
+            assert!(
+                artists(&search).is_empty(),
+                "artist search {key}={malformed}"
+            );
+        }
+        for key in ["title", "first-release-date"] {
+            let mut group = parse(r#"{"id":"group-id","title":"An album","score":100}"#);
+            group.set(key, parse(malformed));
+            assert!(release_group(&group).is_none(), "group {key}={malformed}");
+            let mut search = Json::obj();
+            search.set("release-groups", Json::Arr(vec![group.clone()]));
+            assert!(release_groups(&search).is_empty());
+            let mut edition = parse(r#"{"id":"edition-id","title":"An edition"}"#);
+            edition.set("release-group", group);
+            assert!(
+                release(&edition).is_none(),
+                "nested group {key}={malformed}"
+            );
+            search.set("release-group-count", 1u32.into());
+            assert!(discography_page(&search).is_none());
+        }
+        let response = parse(&format!(
+            r#"{{"id":"recording-or-edition","title":{malformed}}}"#
+        ));
+        assert!(
+            recording(&response).is_none(),
+            "recording title={malformed}"
+        );
+        assert!(release(&response).is_none(), "edition title={malformed}");
+        let response = parse(&format!(
+            r#"{{"id":"label-id","name":{malformed},"score":100}}"#
+        ));
+        assert!(label(&response).is_none(), "label name={malformed}");
+        let mut search = Json::obj();
+        search.set("labels", Json::Arr(vec![response]));
+        assert!(labels(&search).is_empty());
+    }
+    assert!(artist(&parse(r#"{"id":"artist-id","name":null,"country":null,"type":null,"disambiguation":null,"sort-name":null}"#)).is_some());
+    assert!(recording(&parse(r#"{"id":"recording-id","title":null}"#)).is_some());
+    assert!(
+        release_group(&parse(
+            r#"{"id":"group-id","title":null,"first-release-date":null}"#
+        ))
+        .is_some()
+    );
+    assert!(release(&parse(r#"{"id":"edition-id","title":null,"date":17}"#)).is_some());
+    assert!(label(&parse(r#"{"id":"label-id","name":null}"#)).is_some());
+    let response = parse(
+        r#"{"id":"edition-id","title":17,"date":false,"release-group":{"id":"group-id","title":"A readable group"}}"#,
+    );
+    assert_eq!(release(&response).unwrap().name, "A readable group");
 }

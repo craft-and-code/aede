@@ -117,6 +117,42 @@ fn matching_duration(candidate: &Json, query: &Query<'_>) -> Option<u64> {
     Some(duration_ms)
 }
 
+/// Check direct answers too: supplied signatures must match and cues must fit.
+/// Legacy bodies without signature fields retain their requested-track identity.
+pub fn read_direct(value: &Json, query: &Query<'_>) -> Result<Found, String> {
+    let found = lrclib::read_checked(value)?;
+    let duration = if ["artistName", "trackName", "duration"]
+        .iter()
+        .any(|field| value.get(field).is_some())
+    {
+        matching_duration(value, query)
+            .ok_or("LRCLIB returned a different or unreadable track signature")?
+    } else {
+        query.duration_ms
+    };
+    let end = if query.duration_ms == 0 {
+        duration
+    } else {
+        duration.min(query.duration_ms)
+    }
+    .saturating_add(2000);
+    match found {
+        Found::Words(words)
+            if words.synced
+                && crate::lyrics::parse(&words.text)
+                    .iter()
+                    .any(|line| line.at_ms.is_some_and(|at| at > end)) =>
+        {
+            Ok(value
+                .field_str("plainLyrics")
+                .and_then(Words::parse)
+                .filter(|words| !words.synced)
+                .map_or(Found::Nothing, Found::Words))
+        }
+        found => Ok(found),
+    }
+}
+
 /// Keep plain lyrics from a matching record when its synchronized text is unusable.
 pub fn read_plain(value: &Json, query: &Query<'_>) -> Option<Words> {
     matching_duration(value, query)?;

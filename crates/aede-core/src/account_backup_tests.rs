@@ -31,6 +31,131 @@ fn seed(data: &Path) -> UserData {
 }
 
 #[test]
+fn m2_transitions_audit_personal_transfer_preserves_reattachment_history_and_undo_for_the_new_owner()
+ {
+    use crate::model::{AudioFile, Catalog, Track};
+
+    let source = Directory::new("account_relink_source");
+    let target = Directory::new("account_relink_target");
+    let catalog = Catalog {
+        files: vec![AudioFile {
+            id: 0,
+            path: "/music/current.flac".into(),
+            ..Default::default()
+        }],
+        tracks: vec![Track {
+            id: 0,
+            file_id: 0,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let from = EntityRef::new(EntityKind::Track, "/old/moved.flac");
+    let to = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let mut personal = seed(source.path());
+    personal.entry("alice", &from, 2).note = Some("Keep this reversible decision".into());
+    let id = personal.relink("alice", &from, &to, &catalog, 3).unwrap();
+    personal.entry("bob", &from, 2).note = Some("Another owner's reversible decision".into());
+    personal.relink("bob", &from, &to, &catalog, 4).unwrap();
+    user::save(&personal, &user::user_path(source.path())).unwrap();
+    let source_before = std::fs::read(user::user_path(source.path())).unwrap();
+    let retained = user::load(&user::user_path(source.path()))
+        .unwrap()
+        .unwrap();
+    assert!(retained.preview_undo_relink("alice", id).is_ok());
+    let archive = capture(source.path(), "alice").unwrap();
+    assert_eq!(archive.personal().relinks.len(), 1);
+    let document = to_json(&archive);
+    let parsed = from_json(&document).unwrap();
+    assert_eq!(
+        parsed.personal().relinks.len(),
+        1,
+        "portable parsing lost the decision"
+    );
+    let mut invalid = capture(source.path(), "alice").unwrap();
+    invalid.personal.relinks[0].from = EntityRef::new(EntityKind::Track, "/unknown.flac");
+    assert!(
+        from_json(&to_json(&invalid)).is_err(),
+        "an unreadable undo snapshot must refuse the archive"
+    );
+    let mut invalid = capture(source.path(), "alice").unwrap();
+    invalid.personal.relinks[0]
+        .before
+        .save_collection("foreign", "Unrelated", "played:>=0", 1)
+        .unwrap();
+    assert!(
+        from_json(&to_json(&invalid)).is_err(),
+        "foreign records inside an undo snapshot must refuse the archive"
+    );
+    let mut invalid = capture(source.path(), "alice").unwrap();
+    invalid.personal.relinks[0]
+        .before
+        .same_artist
+        .push(user::SameArtist {
+            owner: OWNER.into(),
+            spelling: "old spelling".into(),
+            filed_as: "current spelling".into(),
+            created_at: 1,
+        });
+    assert!(
+        from_json(&to_json(&invalid)).is_err(),
+        "installation state inside an undo snapshot must refuse the archive"
+    );
+
+    let mut current = for_owner(&retained, "bob");
+    current.entry("recipient", &from, 4).note = Some("Old recipient snapshot".into());
+    let bob = user::to_json(&for_owner(&current, "bob"));
+    let (prepared, photos) = prepare(&current, parsed, "recipient", target.path()).unwrap();
+    assets::restore(target.path(), &photos).unwrap();
+    user::save(&prepared, &user::user_path(target.path())).unwrap();
+    let mut restored = user::load(&user::user_path(target.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(user::to_json(&for_owner(&restored, "bob")), bob);
+    assert!(restored.annotations.iter().all(|row| row.owner != "alice"));
+    assert_eq!(
+        restored
+            .relinks
+            .iter()
+            .filter(|row| row.owner == "recipient")
+            .count(),
+        1,
+        "destination rebinding lost the decision"
+    );
+    assert!(restored.find("recipient", &from).is_none());
+    assert_eq!(
+        restored.find("recipient", &to).unwrap().note.as_deref(),
+        Some("Keep this reversible decision")
+    );
+    let preview = restored.preview_undo_relink("recipient", id).unwrap();
+    assert_eq!(preview.annotations, 1);
+    restored.undo_relink("recipient", id, 5).unwrap();
+    user::save(&restored, &user::user_path(target.path())).unwrap();
+    let restored = user::load(&user::user_path(target.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        restored.find("recipient", &from).unwrap().note.as_deref(),
+        Some("Keep this reversible decision")
+    );
+    assert!(restored.find("recipient", &to).is_none());
+    assert_eq!(user::to_json(&for_owner(&restored, "bob")), bob);
+    assert_eq!(
+        restored
+            .relinks
+            .iter()
+            .find(|row| row.owner == "recipient")
+            .unwrap()
+            .undone_at,
+        Some(5)
+    );
+    assert_eq!(
+        std::fs::read(user::user_path(source.path())).unwrap(),
+        source_before
+    );
+}
+
+#[test]
 fn snapshot_and_restore_preserve_other_accounts_and_never_carry_credentials() {
     let folder = Directory::new("private_account_backup");
     let original = seed(folder.path());

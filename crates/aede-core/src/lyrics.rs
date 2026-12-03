@@ -212,19 +212,20 @@ fn parse_bounded(text: &str, budget: usize, complete: bool) -> (Vec<Line>, bool)
     let mut offset_ms: i64 = 0;
     let mut lines = Vec::new();
     let mut used_text = 0usize;
+    // ID tags can follow the lyrics; their offset applies to every timestamp.
     // Reserve the raw spelling of later lines, so an accepted chorus cannot
     // consume the space needed to retain subsequent words and timestamps.
-    let mut remaining_raw = text
-        .lines()
-        .fold(0usize, |bytes, line| bytes.saturating_add(line.len()));
+    let mut remaining_raw = 0usize;
+    for raw in text.lines() {
+        remaining_raw = remaining_raw.saturating_add(raw.len());
+        if let Some(value) = header(raw, "offset") {
+            offset_ms = value.trim().parse().unwrap_or(0);
+        }
+    }
     for raw in text.lines() {
         remaining_raw = remaining_raw.saturating_sub(raw.len());
         let raw = raw.trim_end_matches('\r');
-        if let Some(value) = header(raw, "offset") {
-            offset_ms = value.trim().parse().unwrap_or(0);
-            continue;
-        }
-        if is_header(raw) {
+        if header(raw, "offset").is_some() || is_header(raw) {
             continue;
         }
         let (times, rest) = timestamps(raw);

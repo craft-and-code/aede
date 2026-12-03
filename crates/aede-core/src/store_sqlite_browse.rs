@@ -77,6 +77,8 @@ pub(super) fn write_indexes(connection: &Connection) -> Result<(), StoreError> {
 /// Install the derived indexes on catalogues written before indexed presentation.
 /// The caller holds the data directory writer lock.
 pub fn prepare(path: &Path) -> Result<(), StoreError> {
+    // Validate the publication before an older set of indexes can be changed.
+    drop(Reader::open(path)?);
     let read = read_connection(path)?;
     let (base, reference, facets, principal, genres, navigation): (
         bool,
@@ -578,6 +580,12 @@ impl Reader {
             // Keep the search key independent from the display order. Ordinary titles retain
             // their catalogue key; punctuation-led titles use the same order as the picker.
             self.sql.create_scalar_function(
+                "aede_initial",
+                1,
+                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                |context| Ok(crate::query::browse::initial(context.get_raw(0).as_str()?) as u32),
+            )?;
+            self.sql.create_scalar_function(
                 "aede_album_title",
                 2,
                 rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
@@ -612,8 +620,7 @@ impl Reader {
         }
         let release_filter = if album {
             "AND (:artist IS NULL OR r.ordinal IN (
-               SELECT ar.release FROM catalog_row a JOIN browse_artist_release ar ON ar.artist=a.ordinal
-               WHERE a.kind='artist' AND json_extract(a.payload,'$.key')=:artist))
+               SELECT ar.release FROM browse_artist_release ar WHERE ar.artist=:artist))
              AND (:genres IS NULL OR r.ordinal IN (
                 SELECT ar.release FROM catalog_row g
                 CROSS JOIN browse_artist_genre edge ON edge.genre=g.ordinal
@@ -652,16 +659,22 @@ impl Reader {
                 SELECT edge.release, min(aede_normalize(json_extract(credit.payload,'$.name'))) AS name
                 FROM browse_composer_release edge JOIN catalog_row credit
                     ON credit.kind='artist' AND credit.ordinal=edge.artist
-                WHERE json_array_length(:composers)=0 OR json_extract(credit.payload,'$.key') IN
+                WHERE json_array_length(:composers)=0 OR edge.artist IN
                     (SELECT value FROM json_each(:composers))
                 GROUP BY edge.release
              ) composer ON composer.release=r.ordinal"
         } else {
             ""
         };
-        let initial = format!(
-            "CASE WHEN substr({order_name},1,1) BETWEEN 'a' AND 'z' THEN unicode({order_name})-96 ELSE 0 END"
-        );
+        let initial = if album {
+            // Collection filters use the title's first character, including
+            // articles; alphabet landmarks still describe the chosen sort key.
+            "aede_initial(json_extract(r.payload,'$.title'))".to_owned()
+        } else {
+            format!(
+                "CASE WHEN substr({order_name},1,1) BETWEEN 'a' AND 'z' THEN unicode({order_name})-96 ELSE 0 END"
+            )
+        };
         let identity = if reference_id.is_some() {
             "AND r.ordinal=:reference"
         } else {
@@ -724,12 +737,26 @@ impl Reader {
             .then(|| serde_json::to_string(selection.genres))
             .transpose()
             .map_err(|_| StoreError::Invalid("invalid genre selection"))?;
-        let composers = selection
+        // Keep unresolved selections nonempty: [] intentionally means every composer.
+        let composer_ids = selection
             .composers
+            .map(|keys| {
+                keys.iter()
+                    .map(|key| self.artist_id(key).map(|id| id.map_or(-1, i64::from)))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        let composers = composer_ids
+            .as_ref()
             .map(serde_json::to_string)
             .transpose()
             .map_err(|_| StoreError::Invalid("invalid composer selection"))?;
         let query = text::normalize(selection.query);
+        // A supplied unresolved identity remains an empty filter, never an absent one.
+        let artist_id = match (album, selection.artist) {
+            (true, Some(key)) => Some(self.artist_id(key)?.map_or(-1, i64::from)),
+            _ => None,
+        };
         let mut args: Vec<(&str, &dyn rusqlite::ToSql)> = vec![
             (":q", &query),
             (":alpha_low", &alpha_low),
@@ -750,7 +777,7 @@ impl Reader {
             args.extend([
                 (":added_low", &added_low as &dyn rusqlite::ToSql),
                 (":added_high", &added_high),
-                (":artist", &selection.artist as &dyn rusqlite::ToSql),
+                (":artist", &artist_id as &dyn rusqlite::ToSql),
                 (":compilation", &selection.compilation),
                 (":boxset", &selection.boxset),
             ]);
@@ -807,7 +834,7 @@ impl Reader {
              aede_album_title(json_extract(r.payload,'$.title'),aede_normalize(json_extract(r.payload,'$.title'))) {direction}, r.ordinal"
             )
         } else if selection.by_name {
-            format!("{sort_key} {direction}, r.ordinal {direction}")
+            format!("{sort_key} {direction}, r.ordinal ASC")
         } else {
             format!("r.ordinal {direction}")
         };
@@ -1172,11 +1199,6 @@ impl Reader {
         query: &str,
     ) -> Result<Window, StoreError> {
         let page = track_window_on(&self.sql, offset, limit, query)?;
-        if page.ids.len() != limit.min(page.total.saturating_sub(offset)) {
-            return Err(StoreError::Invalid(
-                "SQLite track index differs from catalog",
-            ));
-        }
         self.project_tracks(data_dir, page.ids, page.total)
     }
 

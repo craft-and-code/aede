@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 
 use crate::model::{Catalog, CreditAttribute, EntityKind};
 use crate::sources::{
-    Confidence, ReviewDecision, Side, SourcedCreditLink, SourcedEditionCreditLink, Sources,
+    Confidence, CreditLink, ReviewDecision, Side, SourcedCreditLink, SourcedEditionCreditLink,
+    Sources,
 };
 use crate::user::EntityRef;
 
@@ -110,7 +111,7 @@ pub fn edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
     edges.extend(membership_edges(catalog, sources));
     let mut by_reference: BTreeMap<RelationRef, GraphEdge> = BTreeMap::new();
     for edge in edges {
-        match by_reference.entry(edge.reference.clone()) {
+        match by_reference.entry(relation_key(&edge.reference)) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(edge);
             }
@@ -121,8 +122,12 @@ pub fn edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
                 let previous_priority = (previous.trusted, previous.fetched_at);
                 if priority > previous_priority
                     || (priority == previous_priority
-                        && (&edge.source_name, &edge.target_name)
-                            < (&previous.source_name, &previous.target_name))
+                        && (&edge.source_name, &edge.target_name, &edge.reference)
+                            < (
+                                &previous.source_name,
+                                &previous.target_name,
+                                &previous.reference,
+                            ))
                 {
                     *previous = edge;
                 }
@@ -131,6 +136,32 @@ pub fn edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
         }
     }
     by_reference.into_values().collect()
+}
+
+fn endpoint_key(reference: &EntityRef) -> EntityRef {
+    let key = match reference.kind {
+        EntityKind::Artist => reference
+            .key
+            .strip_prefix("mbid:")
+            .map(|id| format!("mbid:{}", crate::musicbrainz::id_key(id))),
+        EntityKind::Recording | EntityKind::Work | EntityKind::ReleaseGroup => {
+            Some(crate::musicbrainz::id_key(&reference.key).into_owned())
+        }
+        _ => None,
+    };
+    EntityRef::new(reference.kind, key.unwrap_or_else(|| reference.key.clone()))
+}
+
+fn relation_key(reference: &RelationRef) -> RelationRef {
+    let mut key = reference.clone();
+    key.source = endpoint_key(&reference.source);
+    key.target = endpoint_key(&reference.target);
+    if key.provenance == crate::sources::MUSICBRAINZ {
+        key.source_id = key
+            .source_id
+            .map(|id| crate::musicbrainz::id_key(&id).into_owned());
+    }
+    key
 }
 
 fn local_edges(catalog: &Catalog) -> Vec<GraphEdge> {
@@ -439,7 +470,7 @@ pub(crate) fn same_credit_relation(
     current: &RelationRef,
 ) -> bool {
     let same_endpoint = |left: &EntityRef, right: &EntityRef| {
-        left == right
+        endpoint_key(left) == endpoint_key(right)
             || (left.kind == right.kind
                 && left
                     .resolve(catalog)
@@ -447,7 +478,13 @@ pub(crate) fn same_credit_relation(
     };
     held.kind == current.kind
         && held.provenance == current.provenance
-        && held.source_id == current.source_id
+        && (held.source_id == current.source_id
+            || (held.provenance == crate::sources::MUSICBRAINZ
+                && held
+                    .source_id
+                    .as_deref()
+                    .zip(current.source_id.as_deref())
+                    .is_some_and(|(left, right)| crate::musicbrainz::same_id(left, right))))
         && same_endpoint(&held.source, &current.source)
         && same_endpoint(&held.target, &current.target)
 }
@@ -472,6 +509,12 @@ pub(crate) fn canonical_credit_relation(
     relation
 }
 
+/// Artist endpoint used by graph credits and source-backed navigation.
+/// A named credit without an identifier retains the graph's exact local-name policy.
+pub fn credit_artist_reference(catalog: &Catalog, credit: &CreditLink) -> EntityRef {
+    artist_endpoint(catalog, &credit.artist_mbid, &credit.artist_name).0
+}
+
 fn artist_endpoint(catalog: &Catalog, mbid: &str, name: &str) -> (EntityRef, String) {
     if mbid.is_empty() {
         if let Some(artist) = catalog
@@ -490,18 +533,13 @@ fn artist_endpoint(catalog: &Catalog, mbid: &str, name: &str) -> (EntityRef, Str
             name.to_string(),
         );
     }
-    if let Some(artist) = catalog
-        .artists
-        .iter()
-        .find(|artist| artist.mbid.as_deref() == Some(mbid))
+    let external = EntityRef::new(EntityKind::Artist, format!("mbid:{mbid}"));
+    if let Some(artist) = external.resolve(catalog).and_then(|id| catalog.artist(id))
         && let Some(reference) = EntityRef::of(catalog, EntityKind::Artist, artist.id)
     {
         return (reference, artist.name.clone());
     }
-    (
-        EntityRef::new(EntityKind::Artist, format!("mbid:{mbid}")),
-        name.to_string(),
-    )
+    (external, name.to_string())
 }
 
 /// Finds a relationship by its full ID or an unambiguous prefix.

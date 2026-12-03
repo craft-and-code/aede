@@ -3,6 +3,38 @@ use super::*;
 const PNG: &[u8] = include_bytes!("../tests/fixtures/images/rgba.png");
 
 #[test]
+fn m1_audit_a_logo_bundle_directory_is_not_an_already_published_import() {
+    let dir = std::env::temp_dir().join(format!("aede-label-logo-blocked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let identity = Identity {
+        key: "blocked example".into(),
+        kind: EntityKind::Label,
+        mbid: None,
+        #[cfg(feature = "fetch")]
+        editions: None,
+        #[cfg(feature = "fetch")]
+        wikidata: None,
+    };
+    let destination = path(&dir, identity.kind, &identity.key).unwrap();
+    std::fs::create_dir_all(&destination).unwrap();
+    std::fs::write(destination.join("retained.txt"), b"retain this directory").unwrap();
+    let logo = Logo::manual(PNG).unwrap();
+    assert!(
+        logo.publish(&dir, &identity).is_err(),
+        "an unreadable directory cannot be reported as a previously published logo"
+    );
+    assert!(origin(&dir, &identity.key).is_none());
+    assert_eq!(
+        std::fs::read(destination.join("retained.txt")).unwrap(),
+        b"retain this directory"
+    );
+    std::fs::remove_dir_all(&destination).unwrap();
+    assert!(logo.publish(&dir, &identity).unwrap());
+    assert_eq!(origin(&dir, &identity.key), Some(Origin::Manual));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn logo_import_is_scoped_to_the_catalogue_identity_and_keeps_its_provenance() {
     let dir = std::env::temp_dir().join(format!(
         "aede-label-logo-{}-{}",

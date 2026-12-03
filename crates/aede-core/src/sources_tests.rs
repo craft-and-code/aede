@@ -7,9 +7,592 @@
 use super::*;
 
 #[test]
+fn completed_artist_memberships_cannot_disappear_during_import() {
+    let document = |body: &str| {
+        crate::json::parse(&format!(
+            r#"{{"format_version":2,"records":[{{"entity":"artist:a band","source":"musicbrainz","source_id":"band-id","confidence":"identified","facts":{body}}}]}}"#
+        )).unwrap()
+    };
+    for members in [
+        "null",
+        "{}",
+        "[null]",
+        "[{}]",
+        r#"[{"mbid":7,"side":"player"}]"#,
+        r#"[{"mbid":"player-id"}]"#,
+        r#"[{"mbid":"player-id","side":"unknown"}]"#,
+        r#"[{"mbid":"player-id","side":"player","attributes":{}}]"#,
+        r#"[{"mbid":"player-id","side":"player","attributes":["guitar",null]}]"#,
+    ] {
+        let body = format!(r#"{{"relationships_complete":true,"members":{members}}}"#);
+        assert!(
+            from_json(&document(&body)).is_err(),
+            "completed membership evidence lost: {members}"
+        );
+        for marker in ["", r#""relationships_complete":false,"#] {
+            let legacy = format!(r#"{{{marker}"members":{members}}}"#);
+            assert!(
+                from_json(&document(&legacy)).is_ok(),
+                "legacy incomplete snapshots remain readable"
+            );
+        }
+    }
+    for body in [
+        r#"{"relationships_complete":true}"#,
+        r#"{"relationships_complete":true,"members":[]}"#,
+        r#"{"relationships_complete":true,"members":[{"mbid":"player-id","side":"player"},{"mbid":"group-id","side":"group","attributes":["guitar","guest"]}]}"#,
+    ] {
+        let held = from_json(&document(body)).unwrap();
+        assert_eq!(from_json(&to_json(&held)).unwrap(), held);
+    }
+}
+
+#[test]
+fn m1_audit_review_selectors_stay_stable_for_the_same_provider_identity() {
+    let catalog = crate::model::tests::example_catalog();
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for (provider, id, same_identity) in [
+        (MUSICBRAINZ, uuid.to_string(), true),
+        (crate::fanarttv::LOGO_SOURCE, uuid.to_string(), true),
+        (crate::acoustid::SOURCE, uuid.to_string(), true),
+        (
+            crate::coverart::SOURCE,
+            crate::coverart::index_url(uuid),
+            true,
+        ),
+        ("custom", uuid.to_string(), false),
+        (MUSICBRAINZ, "opaque-id".into(), false),
+    ] {
+        let kind = match provider {
+            crate::acoustid::SOURCE => crate::model::EntityKind::Track,
+            crate::coverart::SOURCE => crate::model::EntityKind::Release,
+            _ => crate::model::EntityKind::Artist,
+        };
+        let entity = EntityRef::of(&catalog, kind, 0).unwrap();
+        let facts = match kind {
+            crate::model::EntityKind::Track => Facts::Track(TrackFacts::default()),
+            crate::model::EntityKind::Release => Facts::Release(ReleaseFacts::default()),
+            _ => Facts::Artist(ArtistFacts::default()),
+        };
+        let mut held = Sources::default();
+        held.set(SourceRecord {
+            key: entity.key.clone(),
+            source: provider.into(),
+            source_id: Some(id.clone()),
+            fetched_at: 1,
+            confidence: Confidence::Matched(88),
+            facts,
+        });
+        let before = held.review_items(&catalog)[0].id.clone();
+        held.decide(&catalog, &before, ReviewDecision::Accepted, 2)
+            .unwrap();
+        let mut refreshed = held.records[0].clone();
+        let updated = if provider == crate::coverart::SOURCE {
+            crate::coverart::index_url(&uuid.to_ascii_uppercase())
+        } else {
+            id.to_ascii_uppercase()
+        };
+        refreshed.source_id = Some(updated.clone());
+        held.set(refreshed);
+        let current = held.review_items(&catalog)[0].id.clone();
+        assert_eq!(
+            current == before,
+            same_identity,
+            "{provider}: {id} -> {updated}"
+        );
+        if same_identity {
+            assert_eq!(
+                held.review_for(&held.records[0]).unwrap().decision,
+                ReviewDecision::Accepted
+            );
+            held.clear_review(&catalog, &before)
+                .expect("the same proposal's selector still permits undo");
+            assert!(held.reviews.is_empty());
+        }
+        assert_eq!(
+            held.records[0].source_id.as_deref(),
+            Some(updated.as_str()),
+            "stored spelling is retained"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_memberships_bind_only_a_unique_case_equivalent_local_artist() {
+    let band = "00000000-1111-4111-8111-000000000001";
+    let member = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let mut actual = Vec::new();
+    for (local, related, duplicate) in [
+        (member.to_ascii_uppercase(), member.to_string(), false),
+        (member.to_string(), member.to_string(), true),
+        ("legacy".into(), "legacy".into(), false),
+        ("LEGACY".into(), "legacy".into(), false),
+    ] {
+        let mut catalog = crate::model::Catalog {
+            artists: vec![
+                crate::model::Artist {
+                    id: 0,
+                    key: "the band".into(),
+                    name: "The Band".into(),
+                    mbid: Some(band.into()),
+                    ..Default::default()
+                },
+                crate::model::Artist {
+                    id: 1,
+                    key: "a player".into(),
+                    name: "A Player".into(),
+                    mbid: Some(local),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        if duplicate {
+            catalog.artists.push(crate::model::Artist {
+                id: 2,
+                key: "another player".into(),
+                name: "Another Player".into(),
+                mbid: Some(member.to_ascii_uppercase()),
+                ..Default::default()
+            });
+        }
+        let held = Sources {
+            records: vec![SourceRecord {
+                key: "the band".into(),
+                source: MUSICBRAINZ.into(),
+                source_id: Some(band.into()),
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Artist(ArtistFacts {
+                    members: vec![Membership {
+                        relation_id: None,
+                        role_id: None,
+                        direction: None,
+                        mbid: related,
+                        name: "A Player".into(),
+                        credited_as: None,
+                        side: Side::Player,
+                        kind: "member of band".into(),
+                        attributes: vec![],
+                        began: None,
+                        ended: None,
+                        over: Some(false),
+                    }],
+                    ..Default::default()
+                }),
+            }],
+            ..Default::default()
+        };
+        let links = held.membership_links(&catalog);
+        assert_eq!(links.len(), 1);
+        actual.push(links[0].related_artist_id);
+    }
+    assert_eq!(actual, vec![Some(1), None, Some(1), None]);
+}
+
+#[test]
+fn m1_audit_sourced_work_uuid_case_variants_share_navigation_and_all_evidence() {
+    let catalog = crate::model::tests::example_catalog();
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let mut actual = Vec::new();
+    for (one, two) in [
+        (uuid.to_string(), uuid.to_ascii_uppercase()),
+        ("legacy".into(), "LEGACY".into()),
+    ] {
+        let held = Sources {
+            records: catalog
+                .tracks
+                .iter()
+                .take(2)
+                .zip([&one, &two])
+                .map(|(track, id)| SourceRecord {
+                    key: track.source_key(&catalog.file(track.file_id).unwrap().path),
+                    source: MUSICBRAINZ.into(),
+                    source_id: None,
+                    fetched_at: 1,
+                    confidence: Confidence::Identified,
+                    facts: Facts::Track(TrackFacts {
+                        works: vec![WorkLink {
+                            mbid: id.clone(),
+                            title: "Shared Composition".into(),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let named = held.find_sourced_works(&catalog, "Shared Composition");
+        let explicit = held.find_sourced_works(&catalog, &one);
+        actual.push((
+            named.len(),
+            named.iter().map(|work| work.links.len()).sum::<usize>(),
+            explicit.len(),
+            explicit.iter().map(|work| work.links.len()).sum::<usize>(),
+        ));
+        assert_eq!(
+            held.work_links(&catalog)
+                .iter()
+                .map(|link| link.work.mbid.as_str())
+                .collect::<Vec<_>>(),
+            vec![one.as_str(), two.as_str()],
+            "stored evidence keeps its spelling"
+        );
+    }
+    assert_eq!(actual, vec![(1, 2, 1, 2), (2, 2, 1, 1)]);
+}
+
+#[test]
+fn m1_audit_contradictory_recording_facts_cannot_supply_trusted_navigation() {
+    let canonical = "aaaaaaaa-1111-4111-8111-111111111111";
+    let other = "bbbbbbbb-2222-4222-8222-222222222222";
+    let mut catalog = crate::model::tests::example_catalog();
+    catalog.recordings[0].mbid = Some(canonical.into());
+    let token = EntityRef::of(&catalog, EntityKind::Recording, 0)
+        .unwrap()
+        .to_token();
+    let mut seed = Sources::default();
+    crate::credit_edit::add(
+        &catalog,
+        &mut seed,
+        &token,
+        "Example Producer",
+        "",
+        "producer",
+        None,
+    )
+    .unwrap();
+    let mut record = seed.records.remove(0);
+    record.source = MUSICBRAINZ.into();
+    record.source_id = Some(canonical.into());
+    let Facts::Track(facts) = &mut record.facts else {
+        panic!("track facts")
+    };
+    facts.relationships_complete = true;
+    facts.works.push(WorkLink {
+        mbid: "cccccccc-3333-4333-8333-333333333333".into(),
+        title: "Example Work".into(),
+        ..Default::default()
+    });
+    let coherent = record.clone();
+    let Facts::Track(facts) = &mut record.facts else {
+        unreachable!()
+    };
+    facts.recording = Some(other.into());
+    for decision in [
+        None,
+        Some(ReviewDecision::Accepted),
+        Some(ReviewDecision::Rejected),
+    ] {
+        let mut held = Sources {
+            records: vec![record.clone()],
+            ..Default::default()
+        };
+        if let Some(decision) = decision {
+            held.set_review(SourceReview {
+                entity: record.entity(),
+                source: MUSICBRAINZ.into(),
+                source_id: Some(canonical.into()),
+                decision,
+                reviewed_at: 2,
+            });
+        }
+        let loaded = from_json(&to_json(&held)).unwrap();
+        assert_eq!(loaded, held, "incoherent evidence stays retained");
+        assert!(
+            !loaded.is_trusted(&catalog, &loaded.records[0]),
+            "{decision:?}"
+        );
+        let credits = loaded.credit_links(&catalog);
+        let works = loaded.work_links(&catalog);
+        assert!(!credits.is_empty());
+        assert!(!works.is_empty());
+        assert!(credits.iter().all(|credit| !credit.trusted), "{decision:?}");
+        assert!(works.iter().all(|work| !work.trusted), "{decision:?}");
+    }
+    let coherent = Sources {
+        records: vec![coherent],
+        ..Default::default()
+    };
+    assert!(coherent.is_trusted(&catalog, &coherent.records[0]));
+    assert!(
+        coherent
+            .credit_links(&catalog)
+            .iter()
+            .all(|credit| credit.trusted)
+    );
+}
+
+#[test]
+fn m1_audit_provider_receipts_compare_their_declared_musicbrainz_identity_namespace() {
+    let id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = id.to_uppercase();
+    let mut cases: Vec<(&str, String, String)> = [
+        MUSICBRAINZ,
+        crate::acoustid::SOURCE,
+        crate::fanarttv::SOURCE,
+        crate::fanarttv::LOGO_SOURCE,
+        crate::fanarttv::LABEL_LOGO_SOURCE,
+        crate::fanarttv::ARTWORK_SOURCE,
+        crate::fanarttv::PORTRAIT_ARTWORK_SOURCE,
+        crate::fanarttv::BACKGROUND_SOURCE,
+        crate::fanarttv::BANNER_SOURCE,
+        crate::fanarttv::ALBUM_COVER_SOURCE,
+        crate::fanarttv::CDART_SOURCE,
+    ]
+    .into_iter()
+    .map(|source| (source, id.to_string(), upper.clone()))
+    .collect();
+    for source in [crate::coverart::SOURCE, "coverartarchive-artwork"] {
+        for namespace in ["release", "release-group"] {
+            cases.push((
+                source,
+                format!("https://coverartarchive.org/{namespace}/{id}"),
+                format!("https://coverartarchive.org/{namespace}/{upper}"),
+            ));
+        }
+    }
+    for (source, lower, upper) in cases {
+        let record = SourceRecord {
+            key: "example entity".into(),
+            source: source.into(),
+            source_id: Some(lower),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts::default()),
+        };
+        let review = SourceReview {
+            entity: record.entity(),
+            source: source.into(),
+            source_id: Some(upper.clone()),
+            decision: ReviewDecision::Rejected,
+            reviewed_at: 2,
+        };
+        let mut held = Sources {
+            records: vec![record],
+            reviews: vec![review.clone()],
+            ..Default::default()
+        };
+        assert_eq!(held.review_for(&held.records[0]), Some(&review), "{source}");
+        let mut encoded = to_json(&held);
+        let mut duplicate = encoded.get("reviews").unwrap().as_arr().unwrap()[0].clone();
+        duplicate.set(
+            "source_id",
+            held.records[0].source_id.clone().unwrap().into(),
+        );
+        let existing = encoded.get("reviews").unwrap().as_arr().unwrap()[0].clone();
+        encoded.set("reviews", Json::Arr(vec![existing, duplicate]));
+        assert!(
+            from_json(&encoded).is_err(),
+            "equivalent duplicate decision: {source}"
+        );
+        let mut updated = held.records[0].clone();
+        updated.source_id = Some(upper.clone());
+        held.set(updated);
+        assert_eq!(held.reviews, [review]);
+        assert_eq!(held.records[0].source_id.as_deref(), Some(upper.as_str()));
+    }
+    for (source, first, second) in [
+        ("manual", id.to_string(), upper.clone()),
+        ("other-provider", id.to_string(), upper.clone()),
+        (
+            crate::coverart::SOURCE,
+            crate::coverart::index_url(id),
+            crate::coverart::release_index_url(id),
+        ),
+        (
+            crate::coverart::SOURCE,
+            format!("https://other.example/release/{id}"),
+            format!("https://other.example/release/{upper}"),
+        ),
+    ] {
+        assert!(
+            !same_source_id(source, Some(&first), Some(&second)),
+            "{source}: {first} / {second}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_unreadable_review_and_exclusion_rows_cannot_disappear_or_change_identity() {
+    let entity = EntityRef::new(EntityKind::Artist, "example player");
+    let held = Sources {
+        records: vec![SourceRecord {
+            key: entity.key.clone(),
+            source: MUSICBRAINZ.into(),
+            source_id: Some("abcdefab-cdef-4abc-8def-abcdefabcdef".into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts::default()),
+        }],
+        reviews: vec![SourceReview {
+            entity: entity.clone(),
+            source: MUSICBRAINZ.into(),
+            source_id: Some("abcdefab-cdef-4abc-8def-abcdefabcdef".into()),
+            reviewed_at: 1,
+            decision: ReviewDecision::Rejected,
+        }],
+        credit_exclusions: vec![CreditExclusion {
+            relation: RelationRef {
+                source: entity,
+                kind: "credit:producer".into(),
+                target: EntityRef::new(EntityKind::Recording, "mbid:recording"),
+                provenance: MUSICBRAINZ.into(),
+                source_id: Some("fedcba98-7654-4321-8abc-fedcba987654".into()),
+            },
+            excluded_at: 2,
+        }],
+    };
+    let original = to_json(&held);
+    for invalid in ["null", "1", "false", "{}", "[]"] {
+        let mut document = original.clone();
+        let mut row = document.get("records").unwrap().as_arr().unwrap()[0].clone();
+        row.set("source", crate::json::parse(invalid).unwrap());
+        document.set("records", Json::Arr(vec![row]));
+        assert!(from_json(&document).is_err(), "record provider={invalid}");
+    }
+    for table in ["records", "reviews", "credit_exclusions"] {
+        for invalid in ["1", "false", "{}", "[]"] {
+            let mut document = original.clone();
+            let mut row = document.get(table).unwrap().as_arr().unwrap()[0].clone();
+            row.set("source_id", crate::json::parse(invalid).unwrap());
+            document.set(table, Json::Arr(vec![row]));
+            assert!(
+                from_json(&document).is_err(),
+                "{table}: source_id={invalid}"
+            );
+        }
+    }
+    for table in ["reviews", "credit_exclusions"] {
+        for invalid in ["null", "{}", "42", "[]"] {
+            let mut document = original.clone();
+            document.set(table, Json::Arr(vec![crate::json::parse(invalid).unwrap()]));
+            assert!(from_json(&document).is_err(), "{table}: {invalid}");
+        }
+        let required = if table == "reviews" {
+            &["entity", "source", "decision"][..]
+        } else {
+            &["source", "relation", "target", "provenance"][..]
+        };
+        for field in required {
+            let mut document = original.clone();
+            let mut row = document.get(table).unwrap().as_arr().unwrap()[0].clone();
+            row.set(field, Json::Null);
+            document.set(table, Json::Arr(vec![row]));
+            assert!(from_json(&document).is_err(), "{table}: {field}");
+        }
+    }
+    assert_eq!(from_json(&original).unwrap(), held);
+    for table in ["records", "reviews", "credit_exclusions"] {
+        let mut document = original.clone();
+        let mut row = document.get(table).unwrap().as_arr().unwrap()[0].clone();
+        row.set("source_id", Json::Null);
+        document.set(table, Json::Arr(vec![row]));
+        assert!(
+            from_json(&document).is_ok(),
+            "a missing optional identity stays supported"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_recording_uuid_casing_keeps_its_identity_and_verified_alias() {
+    let id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let alias = "fedcba98-7654-4321-8abc-fedcba987654";
+    for source_id in [id.to_string(), id.to_uppercase()] {
+        for recording in [id.to_string(), id.to_uppercase()] {
+            let record = SourceRecord {
+                key: "/music/track.flac".into(),
+                source: MUSICBRAINZ.into(),
+                source_id: Some(source_id.clone()),
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Track(TrackFacts {
+                    recording: Some(recording),
+                    relationships_complete: true,
+                    relationships_for: Some(alias.into()),
+                    ..Default::default()
+                }),
+            };
+            let held = Sources {
+                records: vec![record],
+                ..Default::default()
+            };
+            let held = from_json(&to_json(&held)).unwrap();
+            let record = &held.records[0];
+            assert_eq!(
+                record.musicbrainz_recording_identity(),
+                Some(source_id.as_str())
+            );
+            assert_eq!(record.musicbrainz_lookup_alias(), Some(alias));
+        }
+    }
+    for (source_id, recording) in [
+        (id, "99999999-9999-4999-8999-999999999999"),
+        ("legacy-id", "LEGACY-ID"),
+    ] {
+        let record = SourceRecord {
+            key: "/music/track.flac".into(),
+            source: MUSICBRAINZ.into(),
+            source_id: Some(source_id.into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Track(TrackFacts {
+                recording: Some(recording.into()),
+                relationships_complete: true,
+                relationships_for: Some(alias.into()),
+                ..Default::default()
+            }),
+        };
+        assert_eq!(record.musicbrainz_recording_identity(), None);
+        assert_eq!(record.musicbrainz_lookup_alias(), None);
+    }
+}
+
+#[test]
+fn m1_audit_label_resolution_agrees_with_uuid_case_equivalence() {
+    let canonical = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let alias = "fedcba98-7654-4321-8abc-fedcba987654";
+    for local in [canonical.to_uppercase(), alias.to_uppercase()] {
+        let catalog = crate::model::Catalog {
+            labels: vec![crate::model::Label {
+                id: 0,
+                key: "example records".into(),
+                name: "Example Records".into(),
+                mbid: Some(local),
+            }],
+            ..Default::default()
+        };
+        let entity = EntityRef::of(&catalog, EntityKind::Label, 0).unwrap();
+        let record = SourceRecord {
+            key: entity.key,
+            source: MUSICBRAINZ.into(),
+            source_id: Some(canonical.into()),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Label(LabelFacts {
+                lookup_mbid: Some(alias.into()),
+                ..Default::default()
+            }),
+        };
+        let held = Sources {
+            records: vec![record],
+            ..Default::default()
+        };
+        assert!(held.is_trusted(&catalog, &held.records[0]));
+        assert!(matches!(
+            held.label_identity(&catalog, 0),
+            Some(LabelIdentityResolution::Agrees { .. })
+        ));
+        assert_eq!(held.label_identities(&catalog).len(), 1);
+    }
+}
+
+#[test]
 fn edition_aliases_survive_reload_without_widening_other_source_scopes() {
-    let alias = "11111111-1111-4111-8111-111111111111";
-    let canonical = "22222222-2222-4222-8222-222222222222";
+    let alias = "aaaaaaaa-1111-4111-8111-111111111111";
+    let canonical = "bbbbbbbb-2222-4222-8222-222222222222";
     let group = "33333333-3333-4333-8333-333333333333";
     let unrelated = "44444444-4444-4444-8444-444444444444";
     for source in [MUSICBRAINZ, "manual", "other"] {
@@ -44,6 +627,12 @@ fn edition_aliases_survive_reload_without_widening_other_source_scopes() {
                     && captured == Some(alias);
                 assert!(record.matches_edition(canonical));
                 assert_eq!(record.matches_edition(alias), proven);
+                assert_eq!(
+                    record.matches_edition(&canonical.to_uppercase()),
+                    source == MUSICBRAINZ,
+                    "UUID case equivalence applies only to MusicBrainz"
+                );
+                assert_eq!(record.matches_edition(&alias.to_uppercase()), proven);
                 assert!(
                     !record.matches_edition(unrelated),
                     "a group alias cannot identify an edition"
@@ -801,6 +1390,39 @@ fn an_unreadable_discography_does_not_cache_its_readable_subset() {
 }
 
 #[test]
+fn unreadable_cached_discography_classification_reopens_the_browse_without_losing_artist_facts() {
+    for (field, invalid) in [
+        ("primary_type", "false"),
+        ("primary_type", "[]"),
+        ("secondary_types", "null"),
+        ("secondary_types", "false"),
+        ("secondary_types", r#""Live""#),
+        ("secondary_types", "{}"),
+        ("secondary_types", "[null]"),
+        ("secondary_types", r#"[" "]"#),
+        ("secondary_types", r#"["Live",1]"#),
+    ] {
+        let mut root = crate::json::parse(&format!(
+            r#"{{"format_version":{SOURCES_FORMAT_VERSION},"records":[{{"entity":"artist:example","source":"musicbrainz","source_id":"11111111-1111-4111-8111-111111111111","confidence":"identified","facts":{{"area":"Retained area","discography":[{{"mbid":"22222222-2222-4222-8222-222222222222","title":"Valid album"}},{{"mbid":"33333333-3333-4333-8333-333333333333","title":"Unreadable album","primary_type":"Album","secondary_types":[]}}],"discography_fetched_at":17}}}}]}}"#
+        )).unwrap();
+        let mut rows = root.get("records").unwrap().as_arr().unwrap().to_vec();
+        let mut facts = rows[0].get("facts").unwrap().clone();
+        let mut discography = facts.get("discography").unwrap().as_arr().unwrap().to_vec();
+        discography[1].set(field, crate::json::parse(invalid).unwrap());
+        facts.set("discography", Json::Arr(discography));
+        rows[0].set("facts", facts);
+        root.set("records", Json::Arr(rows));
+        let read = from_json(&root).unwrap();
+        let Facts::Artist(artist) = &read.records[0].facts else {
+            panic!("artist facts")
+        };
+        assert!(!artist.discography_is_cached(), "{field}={invalid}");
+        assert!(artist.discography.is_empty());
+        assert_eq!(artist.area.as_deref(), Some("Retained area"));
+    }
+}
+
+#[test]
 fn a_round_trip_keeps_every_field() {
     let mut sources = Sources::default();
     sources.set(SourceRecord {
@@ -1530,6 +2152,72 @@ fn label_identity_reconciliation_reports_agreement_proposals_and_conflicts() {
 }
 
 #[test]
+fn replacing_a_candidate_keeps_reviews_of_other_source_identities() {
+    let catalog = crate::model::tests::example_catalog();
+    let entity = EntityRef::of(&catalog, EntityKind::Track, catalog.tracks[0].id).unwrap();
+    let old_id = "aaaaaaaa-1111-4111-8111-111111111111";
+    let next_id = "bbbbbbbb-2222-4222-8222-222222222222";
+    let later_id = "cccccccc-3333-4333-8333-333333333333";
+    for source in [MUSICBRAINZ, "fingerprint"] {
+        let claim = |id: &str| SourceRecord {
+            key: entity.key.clone(),
+            source: source.into(),
+            source_id: Some(id.into()),
+            fetched_at: 1,
+            confidence: Confidence::matched(90),
+            facts: Facts::Track(TrackFacts::default()),
+        };
+        let mut held = Sources::default();
+        held.set(claim(old_id));
+        let review = |id: Option<&str>, decision| SourceReview {
+            entity: entity.clone(),
+            source: source.into(),
+            source_id: id.map(str::to_string),
+            decision,
+            reviewed_at: 2,
+        };
+        let old_spelling = if source == MUSICBRAINZ {
+            old_id.to_uppercase()
+        } else {
+            old_id.into()
+        };
+        held.set_review(review(Some(&old_spelling), ReviewDecision::Accepted));
+        let retained = [
+            review(Some(next_id), ReviewDecision::Rejected),
+            review(Some(later_id), ReviewDecision::Accepted),
+            review(None, ReviewDecision::Rejected),
+            SourceReview {
+                source: "another-provider".into(),
+                ..review(Some(old_id), ReviewDecision::Rejected)
+            },
+            SourceReview {
+                entity: EntityRef::new(EntityKind::Artist, "someone else"),
+                ..review(Some(old_id), ReviewDecision::Rejected)
+            },
+        ];
+        for row in &retained {
+            held.set_review(row.clone());
+        }
+        let mut held = from_json(&to_json(&held)).unwrap();
+        held.set(claim(next_id));
+        assert_eq!(held.reviews, retained, "{source}");
+        assert_eq!(
+            held.review_for(&held.records[0]).unwrap().decision,
+            ReviewDecision::Rejected
+        );
+        assert!(!held.is_trusted(&catalog, &held.records[0]));
+        held.set(claim(later_id));
+        assert_eq!(held.reviews, retained[1..], "{source}");
+        assert_eq!(
+            held.review_for(&held.records[0]).unwrap().decision,
+            ReviewDecision::Accepted
+        );
+        assert!(held.is_trusted(&catalog, &held.records[0]));
+        assert_eq!(from_json(&to_json(&held)).unwrap(), held);
+    }
+}
+
+#[test]
 fn a_refetch_only_keeps_a_review_when_the_claim_identity_is_unchanged() {
     let catalog = crate::model::tests::example_catalog();
     let track = &catalog.tracks[0];
@@ -1942,6 +2630,75 @@ fn duplicate_source_snapshots_are_refused_instead_of_picking_the_first() {
 }
 
 #[test]
+fn uuid_casing_cannot_bypass_drop_or_duplicate_a_musicbrainz_review() {
+    let id = "abcdef01-2345-4678-9abc-abcdef012345";
+    let mut claim = record(
+        "someone",
+        MUSICBRAINZ,
+        Facts::Artist(ArtistFacts::default()),
+    );
+    claim.source_id = Some(id.to_uppercase());
+    claim.confidence = Confidence::Identified;
+    let rejection = SourceReview {
+        entity: claim.entity(),
+        source: MUSICBRAINZ.into(),
+        source_id: Some(id.into()),
+        decision: ReviewDecision::Rejected,
+        reviewed_at: 1,
+    };
+    let catalog = crate::model::Catalog::default();
+    let mut held = Sources {
+        records: vec![claim.clone()],
+        reviews: vec![rejection.clone()],
+        ..Default::default()
+    };
+    assert!(
+        !held.is_trusted(&catalog, &claim),
+        "a UUID case variant must keep its rejection"
+    );
+    let encoded = to_json(&held);
+    let mut duplicate = encoded.clone();
+    let mut reviews = duplicate.get("reviews").unwrap().as_arr().unwrap().to_vec();
+    let mut accepted = reviews[0].clone();
+    accepted.set("source_id", id.to_uppercase().into());
+    accepted.set("decision", "accepted".into());
+    reviews.push(accepted);
+    duplicate.set("reviews", Json::Arr(reviews));
+    assert!(
+        from_json(&duplicate).is_err(),
+        "equivalent UUID review keys must not depend on array order"
+    );
+    held = from_json(&encoded).unwrap();
+    claim.source_id = Some(id.into());
+    held.set(claim.clone());
+    assert_eq!(
+        held.reviews,
+        std::slice::from_ref(&rejection),
+        "case-only refresh must preserve the decision"
+    );
+    let selected = held.review_items(&catalog)[0].id.clone();
+    held.clear_review(&catalog, &selected).unwrap();
+    assert!(held.reviews.is_empty());
+    held.set_review(SourceReview {
+        source_id: Some(id.to_uppercase()),
+        decision: ReviewDecision::Accepted,
+        ..rejection.clone()
+    });
+    assert!(held.is_trusted(&catalog, &claim));
+    assert!(held.set_review(rejection));
+    assert_eq!(held.reviews.len(), 1);
+    assert!(!held.is_trusted(&catalog, &claim));
+    let upper = held.reviews[0].source_id.as_ref().unwrap().to_uppercase();
+    held.reviews[0].source_id = Some(upper);
+    let selected = held.review_items(&catalog)[0].id.clone();
+    held.clear_review(&catalog, &selected).unwrap();
+    assert!(
+        held.reviews.is_empty(),
+        "undo also follows UUID equivalence"
+    );
+}
+
+#[test]
 fn duplicate_exact_review_keys_are_refused_without_collapsing_decisions() {
     let claim = record(
         "someone",
@@ -2043,7 +2800,10 @@ fn work_credit_scope_reaches_exact_performances_without_inventing_observations()
                 tags.insert(key, value);
             }
             tags.insert("title", format!("Song {index}"));
-            tags.insert("musicbrainz_recordingid", format!("recording-{index}"));
+            tags.insert(
+                "musicbrainz_recordingid",
+                format!("00000000-0000-4000-8000-{index:012}"),
+            );
             if let Some(work) = work {
                 tags.insert("musicbrainz_workid", work);
                 tags.insert("work", "One shared title");
@@ -2096,7 +2856,7 @@ fn work_credit_scope_reaches_exact_performances_without_inventing_observations()
     let membership = SourceRecord {
         key: "/music/3.flac".into(),
         source: MUSICBRAINZ.into(),
-        source_id: Some("recording-3".into()),
+        source_id: Some("00000000-0000-4000-8000-000000000003".into()),
         fetched_at: 8,
         confidence: Confidence::matched(90),
         facts: Facts::Track(TrackFacts {
@@ -2553,6 +3313,90 @@ fn work_parent_scope_reaches_exact_performances_without_reassigning_observations
 }
 
 #[test]
+fn m1_provenance_complete_imports_cannot_silently_drop_nested_relationships() {
+    let document = |kind: &str, body: &str| {
+        crate::json::parse(&format!(
+        r#"{{"format_version":2,"records":[{{"entity":"{kind}:/music/example","source":"musicbrainz","source_id":"11111111-1111-4111-8111-111111111111","confidence":"identified","facts":{body}}}]}}"#
+    )).unwrap()
+    };
+    let mut accepted = Vec::new();
+    let attributes = ["null", "{}", "[null]", "[{}]", r#"[{"name":7}]"#];
+    for kind in ["track", "release"] {
+        for value in attributes {
+            let body = format!(
+                r#"{{"relationships_complete":true,"credits":[{{"role":"instrument","artist_mbid":"artist-id","attributes":{value}}}]}}"#
+            );
+            if from_json(&document(kind, &body)).is_ok() {
+                accepted.push(format!("{kind} credit attributes: {value}"));
+            }
+        }
+    }
+    for value in attributes {
+        for body in [
+            format!(
+                r#"{{"relationships_complete":true,"works":[{{"mbid":"work-id","attributes":{value}}}]}}"#
+            ),
+            format!(
+                r#"{{"relationships_complete":true,"works":[{{"mbid":"work-id","credits":[{{"role":"composer","artist_mbid":"artist-id","attributes":{value}}}]}}]}}"#
+            ),
+            format!(
+                r#"{{"relationships_complete":true,"works":[{{"mbid":"work-id","parents":[{{"mbid":"parent-id","attributes":{value}}}]}}]}}"#
+            ),
+        ] {
+            if from_json(&document("track", &body)).is_ok() {
+                accepted.push(body);
+            }
+        }
+    }
+    for value in ["null", "{}", "[null]", "[{}]", r#"[{"mbid":7}]"#] {
+        let body = format!(
+            r#"{{"relationships_complete":true,"works":[{{"mbid":"work-id","parents":{value}}}]}}"#
+        );
+        if from_json(&document("track", &body)).is_ok() {
+            accepted.push(body);
+        }
+    }
+    for kind in ["artist", "track", "release"] {
+        for marker in ["null", "1", r#""true""#, "[]", "{}"] {
+            let body = format!(r#"{{"relationships_complete":{marker}}}"#);
+            if from_json(&document(kind, &body)).is_ok() {
+                accepted.push(format!("{kind} completion: {marker}"));
+            }
+        }
+        for body in [
+            "{}",
+            r#"{"relationships_complete":false}"#,
+            r#"{"relationships_complete":true}"#,
+        ] {
+            let held = from_json(&document(kind, body)).unwrap();
+            assert_eq!(from_json(&to_json(&held)).unwrap(), held);
+        }
+    }
+    let valid = document(
+        "track",
+        r#"{"relationships_complete":true,"works":[{"mbid":"work-id","attributes":[{"name":"live"}],"credits":[{"role":"composer","artist_mbid":"writer-id","attributes":[{"name":"instrument","value":"piano"}]}],"parents":[{"mbid":"parent-id","attributes":[{"name":"movement","value":"1"}]}]}]}"#,
+    );
+    let held = from_json(&valid).unwrap();
+    let Facts::Track(facts) = &held.records[0].facts else {
+        panic!("track facts");
+    };
+    assert_eq!(facts.works[0].parents[0].mbid, "parent-id");
+    assert_eq!(
+        facts.works[0].parents[0].attributes[0].value.as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        facts.works[0].credits[0].attributes[0].value.as_deref(),
+        Some("piano")
+    );
+    assert_eq!(from_json(&to_json(&held)).unwrap(), held);
+    assert!(
+        accepted.is_empty(),
+        "unreadable completed evidence accepted: {accepted:?}"
+    );
+}
+
+#[test]
 fn complete_credit_snapshots_refuse_unreadable_relationship_collections() {
     let document = |kind: &str, facts: Json, version: u32| {
         let mut row = Json::obj();
@@ -2964,6 +3808,52 @@ fn malformed_biography_language_completion_is_refused_instead_of_claiming_a_cach
                 from_json(&crate::json::parse(&text).unwrap()).is_err(),
                 "invalid {kind} language context: {marker}"
             );
+        }
+    }
+}
+
+#[test]
+fn completed_biographies_require_readable_prose_in_a_recorded_language() {
+    for kind in ["artist", "label"] {
+        for summary in [
+            "false",
+            "[]",
+            "{}",
+            r#"{"text":"Words","url":"https://en.wikipedia.org/wiki/Example","lang":"en"}"#,
+            r#"{"text":"Words","url":"https://en.wikipedia.org/wiki/Example","lang":"en","licence":false}"#,
+            r#"{"text":"Words","url":"https://en.wikipedia.org/wiki/Example","lang":"en","licence":" "}"#,
+            r#"{"text":"Words","url":"https://de.wikipedia.org/wiki/Example","lang":"de","licence":"CC BY-SA 4.0"}"#,
+        ] {
+            let document = crate::json::parse(&format!(
+                r#"{{"format_version":2,"records":[{{"entity":"{kind}:example","source":"wikipedia","source_id":"Q1","confidence":"identified","facts":{{"summary_languages":["fr","en"],"summary":{summary}}}}}]}}"#
+            )).unwrap();
+            assert!(
+                from_json(&document).is_err(),
+                "{kind}: invalid completed biography {summary}"
+            );
+        }
+        for (summary, expected_language) in [
+            ("null", None),
+            (
+                r#"{"text":"Words","url":"https://fr.wikipedia.org/wiki/Example","lang":"fr","licence":"CC BY-SA 4.0"}"#,
+                Some("fr"),
+            ),
+            (
+                r#"{"text":"Words","url":"https://en.wikipedia.org/wiki/Example","lang":"en","licence":"CC BY-SA 4.0"}"#,
+                Some("en"),
+            ),
+        ] {
+            let document = crate::json::parse(&format!(
+                r#"{{"format_version":2,"records":[{{"entity":"{kind}:example","source":"wikipedia","source_id":"Q1","confidence":"identified","facts":{{"summary_languages":["fr","en"],"summary":{summary}}}}}]}}"#
+            )).unwrap();
+            let read = from_json(&document).unwrap();
+            let prose = match &read.records[0].facts {
+                Facts::Artist(facts) => facts.summary.as_ref(),
+                Facts::Label(facts) => facts.summary.as_ref(),
+                _ => unreachable!(),
+            };
+            assert_eq!(prose.map(|prose| prose.lang.as_str()), expected_language);
+            assert_eq!(from_json(&to_json(&read)).unwrap(), read);
         }
     }
 }

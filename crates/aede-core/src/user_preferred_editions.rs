@@ -5,6 +5,19 @@ use std::collections::BTreeSet;
 /// One deterministic browse representative per authoritative local group.
 /// Ambiguous imported preferences retain the default; playback still reports the conflict.
 pub fn representatives(catalog: &Catalog, preferred: &[EntityRef]) -> Vec<super::Id> {
+    representatives_for(
+        catalog,
+        preferred,
+        catalog.releases.iter().map(|row| row.id),
+    )
+}
+
+/// Choose among the supplied available editions, retaining complete group and CUE evidence.
+pub fn representatives_for(
+    catalog: &Catalog,
+    preferred: &[EntityRef],
+    editions: impl IntoIterator<Item = super::Id>,
+) -> Vec<super::Id> {
     let preferred: BTreeSet<_> = preferred
         .iter()
         .filter(|row| row.kind == EntityKind::Release)
@@ -12,7 +25,10 @@ pub fn representatives(catalog: &Catalog, preferred: &[EntityRef]) -> Vec<super:
         .collect();
     let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
     let mut ids = Vec::new();
-    for release in &catalog.releases {
+    for id in editions {
+        let Some(release) = catalog.release(id) else {
+            continue;
+        };
         match release
             .release_group_id
             .or_else(|| catalog.cue_edition_group(release))
@@ -23,6 +39,7 @@ pub fn representatives(catalog: &Catalog, preferred: &[EntityRef]) -> Vec<super:
     }
     for mut members in groups.into_values() {
         members.sort_unstable();
+        members.dedup();
         let choices: Vec<_> = members
             .iter()
             .filter(|id| preferred.contains(id))
@@ -37,6 +54,7 @@ pub fn representatives(catalog: &Catalog, preferred: &[EntityRef]) -> Vec<super:
         }
     }
     ids.sort_unstable();
+    ids.dedup();
     ids
 }
 

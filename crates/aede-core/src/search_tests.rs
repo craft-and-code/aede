@@ -3,6 +3,107 @@ use crate::{
     model,
     user::{EntityRef, UserData},
 };
+
+#[test]
+fn m2_collections_audit_global_artist_search_keeps_local_and_projected_names() {
+    use crate::sources::{self, ArtistFacts, Confidence, Facts, SourceRecord, Sources};
+
+    let mut catalog = model::build(
+        [
+            ("Blue Album", "The Blue Players"),
+            ("Alias Album", "Blue Ensemble"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (album, artist))| {
+            model::tests::track(
+                &format!("/music/{index}/opening.flac"),
+                &[("title", "Opening"), ("album", album), ("artist", artist)],
+                1000,
+            )
+        })
+        .collect(),
+        vec!["/music".into()],
+        42,
+        &[model::identity::Chosen {
+            spelling: text::normalize("Blue Ensemble"),
+            filed_as: text::normalize("The Blue Players"),
+        }],
+    );
+    assert_eq!(catalog.artists.len(), 1);
+    assert_eq!(catalog.releases.len(), 2);
+    // A readable catalogue may retain an older filing name independently of
+    // the current display override. It remains a search identity too.
+    catalog.artists[0].sort_name = "Catalogue Filing".into();
+    let artist = &catalog.artists[0];
+    assert_eq!(artist.aliases, ["blue ensemble"]);
+    let original = (
+        artist.name.clone(),
+        artist.sort_name.clone(),
+        artist.aliases.clone(),
+    );
+    let mut sources = Sources::default();
+    sources.set(SourceRecord {
+        key: artist.key.clone(),
+        source: sources::ARTIST_DISPLAY.into(),
+        source_id: None,
+        confidence: Confidence::Identified,
+        fetched_at: 1,
+        facts: Facts::Artist(ArtistFacts {
+            sort_name: Some("Zed Players".into()),
+            aliases: vec!["Quiet Stage".into()],
+            ..Default::default()
+        }),
+    });
+    let data = UserData::default();
+    let expected_tracks: Vec<_> = catalog.tracks.iter().map(|track| track.id).collect();
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for projected in [false, true] {
+        let context = Context::new(&catalog, &data, "alice");
+        let context = if projected {
+            context.with_sources(&sources)
+        } else {
+            context
+        };
+        for value in [
+            "The Blue Players",
+            "Catalogue Filing",
+            "Blue Ensemble",
+            "Zed Players",
+            "Quiet Stage",
+            "Unrelated",
+        ] {
+            let expression = collection_expression(value, CollectionScope::Artists).unwrap();
+            actual.push((
+                projected,
+                value,
+                catalogue(&context, value).artists,
+                query::run(&query::parse(&expression).unwrap(), &context),
+            ));
+            let matches = matches!(
+                value,
+                "The Blue Players" | "Catalogue Filing" | "Blue Ensemble"
+            ) || (projected && matches!(value, "Zed Players" | "Quiet Stage"));
+            expected.push((
+                projected,
+                value,
+                if matches { vec![artist.id] } else { Vec::new() },
+                if matches {
+                    expected_tracks.clone()
+                } else {
+                    Vec::new()
+                },
+            ));
+        }
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(
+        (&artist.name, &artist.sort_name, &artist.aliases),
+        (&original.0, &original.1, &original.2)
+    );
+}
+
 #[test]
 fn literal_search_reuses_graph_fields_aliases_and_exact_owner_annotations() {
     let mut catalog = model::build(

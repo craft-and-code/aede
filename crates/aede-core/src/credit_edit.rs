@@ -65,7 +65,10 @@ pub fn add(
         Scope::Work {
             recording_id, mbid, ..
         } => (
-            EntityRef::new(EntityKind::Work, mbid.clone()),
+            EntityRef::new(
+                EntityKind::Work,
+                crate::musicbrainz::id_key(mbid).into_owned(),
+            ),
             representative_track(catalog, *recording_id)?,
         ),
         Scope::Edition(id) => (
@@ -127,10 +130,11 @@ pub fn add(
                 .and_then(|recording| recording.mbid.clone());
             // One observation can also carry work credits, whose scope is
             // independent. Only its direct credits capture this performance.
-            if facts
-                .recording
-                .as_ref()
-                .is_some_and(|held| recording_mbid.as_ref() != Some(held))
+            if !facts.credits.is_empty()
+                && facts
+                    .recording
+                    .as_ref()
+                    .is_some_and(|held| recording_mbid.as_ref() != Some(held))
             {
                 return Err(
                     "manual credits belong to a different recording; refusing to retarget them"
@@ -141,12 +145,17 @@ pub fn add(
             &mut facts.credits
         }
         (Scope::Work { mbid, title, .. }, Facts::Track(facts)) => {
-            let index = match facts.works.iter().position(|work| work.mbid == *mbid) {
+            let index = match facts
+                .works
+                .iter()
+                .position(|work| crate::musicbrainz::same_id(&work.mbid, mbid))
+            {
                 Some(index) => index,
                 None => {
                     facts.works.push(WorkLink {
                         mbid: mbid.clone(),
                         title: title.clone(),
+                        credit_only: true,
                         ..Default::default()
                     });
                     facts.works.len() - 1
@@ -160,10 +169,11 @@ pub fn add(
                 .and_then(|release| release.mbid.clone());
             // This snapshot also carries earlier credits. A new assertion
             // must not move those retained claims onto a different edition.
-            if facts
-                .edition_mbid
-                .as_ref()
-                .is_some_and(|held| edition_mbid.as_ref() != Some(held))
+            if !facts.credits.is_empty()
+                && facts
+                    .edition_mbid
+                    .as_ref()
+                    .is_some_and(|held| edition_mbid.as_ref() != Some(held))
             {
                 return Err(
                     "manual credits belong to a different edition; refusing to retarget them"
@@ -315,7 +325,7 @@ fn already_attached(
 ) -> bool {
     // Identifying a previously local recording changes its seed. Retain only
     // the deterministic IDs of its still-current file placements as aliases.
-    let mut local_ids = if let Scope::Recording(recording_id) = scope
+    let mut legacy_ids = if let Scope::Recording(recording_id) = scope
         && let Some(recording) = catalog
             .recording(*recording_id)
             .filter(|recording| recording.mbid.is_some())
@@ -337,12 +347,28 @@ fn already_attached(
     } else {
         Vec::new()
     };
-    local_ids.sort_unstable();
-    local_ids.dedup();
+    // Older manual work seeds retained the supplied UUID spelling.
+    if let Scope::Work { mbid, .. } = scope {
+        let mut old_seed = seed.clone();
+        for record in held.records.iter().filter(|record| record.source == MANUAL) {
+            if let Facts::Track(facts) = &record.facts {
+                for work in facts
+                    .works
+                    .iter()
+                    .filter(|work| crate::musicbrainz::same_id(&work.mbid, mbid))
+                {
+                    old_seed.target.key.clone_from(&work.mbid);
+                    legacy_ids.push(format!("manual:{}", old_seed.id()));
+                }
+            }
+        }
+    }
+    legacy_ids.sort_unstable();
+    legacy_ids.dedup();
     let same_id = |credit: &CreditLink| {
         credit.relation_id.as_deref().is_some_and(|held| {
             held == id
-                || local_ids
+                || legacy_ids
                     .binary_search_by(|local| local.as_str().cmp(held))
                     .is_ok()
         })
@@ -356,7 +382,7 @@ fn already_attached(
                 (Scope::Work { mbid, .. }, Facts::Track(facts)) => facts
                     .works
                     .iter()
-                    .filter(|work| work.mbid == *mbid)
+                    .filter(|work| crate::musicbrainz::same_id(&work.mbid, mbid))
                     .any(|work| work.credits.iter().any(same_id)),
                 _ => false,
             }
@@ -370,9 +396,10 @@ fn already_attached(
                 Scope::Recording(recording_id) => {
                     link.work.is_none() && link.recording_id == *recording_id
                 }
-                Scope::Work { mbid, .. } => {
-                    link.work.as_ref().is_some_and(|work| work.mbid == *mbid)
-                }
+                Scope::Work { mbid, .. } => link
+                    .work
+                    .as_ref()
+                    .is_some_and(|work| crate::musicbrainz::same_id(&work.mbid, mbid)),
                 // Editions retain their existing exact local-key guard.
                 Scope::Edition(_) => false,
             }
@@ -425,7 +452,7 @@ fn resolve_scope(
             let local = catalog
                 .works
                 .iter()
-                .find(|work| work.mbid == key)
+                .find(|work| crate::musicbrainz::same_id(&work.mbid, key))
                 .and_then(|work| {
                     work.recording_ids
                         .first()
@@ -435,7 +462,7 @@ fn resolve_scope(
             let sourced = sources
                 .find_sourced_works(catalog, key)
                 .into_iter()
-                .find(|work| work.mbid == key)
+                .find(|work| crate::musicbrainz::same_id(&work.mbid, key))
                 .and_then(|work| {
                     work.links
                         .first()

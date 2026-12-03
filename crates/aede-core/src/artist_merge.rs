@@ -63,7 +63,7 @@ pub fn set(
     // MusicBrainz rather than in a file on this disk.
     if let (Some(one), Some(other)) = (left, right)
         && let (Some(a), Some(b)) = (&one.mbid, &other.mbid)
-        && a != b
+        && !crate::musicbrainz::same_id(a, b)
     {
         return Err(format!(
             "MusicBrainz says these are two people, so they were not merged:\n\

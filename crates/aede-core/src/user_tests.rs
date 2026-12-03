@@ -9,6 +9,141 @@ use super::*;
 use crate::model;
 
 #[test]
+fn m1_audit_explicit_musicbrainz_references_preserve_uuid_casing_and_ambiguity() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = lower.to_ascii_uppercase();
+    for kind in [
+        EntityKind::Artist,
+        EntityKind::Recording,
+        EntityKind::Work,
+        EntityKind::ReleaseGroup,
+    ] {
+        let make_catalog = |ids: &[&str]| Catalog {
+            artists: ids
+                .iter()
+                .enumerate()
+                .map(|(id, mbid)| model::Artist {
+                    id: id as Id,
+                    key: format!("example {id}"),
+                    mbid: Some((*mbid).into()),
+                    ..Default::default()
+                })
+                .collect(),
+            recordings: ids
+                .iter()
+                .enumerate()
+                .map(|(id, mbid)| model::Recording {
+                    id: id as Id,
+                    mbid: Some((*mbid).into()),
+                    ..Default::default()
+                })
+                .collect(),
+            works: ids
+                .iter()
+                .enumerate()
+                .map(|(id, mbid)| model::Work {
+                    id: id as Id,
+                    mbid: (*mbid).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            release_groups: ids
+                .iter()
+                .enumerate()
+                .map(|(id, mbid)| model::ReleaseGroup {
+                    id: id as Id,
+                    mbid: (*mbid).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let reference = |mbid: &str| {
+            EntityRef::new(
+                kind,
+                if kind == EntityKind::Artist {
+                    format!("mbid:{mbid}")
+                } else {
+                    mbid.to_string()
+                },
+            )
+        };
+        assert_eq!(
+            reference(lower).resolve(&make_catalog(&[&upper])),
+            Some(0),
+            "{kind:?}"
+        );
+        assert_eq!(
+            reference(lower).resolve(&make_catalog(&[lower, &upper])),
+            None,
+            "{kind:?}: ambiguous"
+        );
+        assert_eq!(
+            reference("legacy-id").resolve(&make_catalog(&["LEGACY-ID"])),
+            None,
+            "{kind:?}: legacy casing"
+        );
+        assert_eq!(
+            reference("legacy-id").resolve(&make_catalog(&["legacy-id"])),
+            Some(0),
+            "{kind:?}: literal legacy"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_ambiguous_recording_ids_keep_precise_local_reference_round_trips() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = lower.to_ascii_uppercase();
+    for ids in [
+        [lower, upper.as_str()],
+        ["legacy-recording", "legacy-recording"],
+    ] {
+        let catalog = Catalog {
+            files: (0..2)
+                .map(|id| model::AudioFile {
+                    id,
+                    path: format!("/music/{id}.flac"),
+                    ..Default::default()
+                })
+                .collect(),
+            tracks: (0..2)
+                .map(|id| model::Track {
+                    id,
+                    file_id: id,
+                    recording_id: id,
+                    ..Default::default()
+                })
+                .collect(),
+            recordings: ids
+                .into_iter()
+                .enumerate()
+                .map(|(id, mbid)| model::Recording {
+                    id: id as Id,
+                    mbid: Some(mbid.into()),
+                    track_ids: vec![id as Id],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(
+            EntityRef::new(EntityKind::Recording, ids[0]).resolve(&catalog),
+            None
+        );
+        for id in 0..2 {
+            let reference = EntityRef::of(&catalog, EntityKind::Recording, id).unwrap();
+            assert_eq!(reference.key, format!("local:/music/{id}.flac"));
+            assert_eq!(reference.resolve(&catalog), Some(id));
+            assert_eq!(
+                catalog.recordings[id as usize].mbid.as_deref(),
+                Some(ids[id as usize])
+            );
+        }
+    }
+}
+
+#[test]
 fn missing_legacy_owners_and_explicit_owners_survive_loading_and_saving() {
     use super::test_support::{TemporaryUser, owner_scoped_rows};
     use crate::json::Json;

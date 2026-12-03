@@ -201,11 +201,57 @@ fn validate_image_claim(response: &Json, id: &str, property: &str) -> Result<(),
     let Json::Obj(claims) = claims else {
         return Err("Wikidata returned no valid claims table");
     };
-    if claims
-        .get(property)
-        .is_some_and(|value| !matches!(value, Json::Arr(_)))
-    {
-        return Err("Wikidata returned no valid image statements array");
+    let Some(value) = claims.get(property) else {
+        return Ok(());
+    };
+    let statements = value
+        .as_arr()
+        .ok_or("Wikidata returned no valid image statements array")?;
+    for statement in statements {
+        let rank = match statement.get("rank") {
+            None => "normal",
+            Some(value) => value
+                .as_str()
+                .ok_or("Wikidata returned an unreadable image rank")?,
+        };
+        // Deprecated values are not consumed by image_claim, even if their
+        // obsolete payload no longer has the current shape.
+        match rank {
+            "deprecated" => continue,
+            "normal" | "preferred" => {}
+            _ => return Err("Wikidata returned an unknown image rank"),
+        }
+        let snak = statement
+            .get("mainsnak")
+            .filter(|value| matches!(value, Json::Obj(_)))
+            .ok_or("Wikidata returned an unreadable image statement")?;
+        if snak
+            .get("property")
+            .is_some_and(|value| value.as_str() != Some(property))
+        {
+            return Err("Wikidata returned a different image property");
+        }
+        let kind = match snak.get("snaktype") {
+            None => "value",
+            Some(value) => value
+                .as_str()
+                .ok_or("Wikidata returned an unreadable image value kind")?,
+        };
+        match kind {
+            "novalue" | "somevalue" => continue,
+            "value" => {}
+            _ => return Err("Wikidata returned an unknown image value kind"),
+        }
+        let data = snak
+            .get("datavalue")
+            .ok_or("Wikidata returned no readable image value")?;
+        if data.get("value").and_then(Json::as_str).is_none()
+            || data
+                .get("type")
+                .is_some_and(|value| value.as_str() != Some("string"))
+        {
+            return Err("Wikidata returned no readable image value");
+        }
     }
     Ok(())
 }
@@ -382,7 +428,7 @@ pub fn prose(response: &Json, asked: &Article) -> Option<Prose> {
         .get("content_urls")
         .and_then(|c| c.get("desktop"))
         .and_then(|d| d.field_str("page"))
-        .filter(|u| !u.is_empty());
+        .filter(|u| !u.trim().is_empty());
     let lang = response
         .field_str("lang")
         .filter(|l| !l.is_empty())

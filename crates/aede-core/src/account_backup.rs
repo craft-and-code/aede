@@ -31,7 +31,7 @@ impl Archive {
 }
 
 // Exhaustive destructuring forces every future personal table to choose an ownership rule.
-fn select(data: &mut UserData, keep: impl Fn(&str) -> bool, replacement: Option<&str>) {
+fn select(data: &mut UserData, keep: &dyn Fn(&str) -> bool, replacement: Option<&str>) {
     let UserData {
         physical_items,
         listen_later,
@@ -83,10 +83,17 @@ fn select(data: &mut UserData, keep: impl Fn(&str) -> bool, replacement: Option<
         scrobbles,
         playback_states,
         set_aside,
-        relinks,
         listen_later.entries,
         listen_later.completed
     );
+    relinks.retain(|row| keep(&row.owner));
+    if let Some(owner) = replacement {
+        for row in relinks {
+            // Undo records retain the same owner boundary as their live records.
+            select(&mut row.before, &|found| found == row.owner, replacement);
+            row.owner = owner.into();
+        }
+    }
     // Shared filing/relocation evidence is not owned by the account being exported.
     same_artist.clear();
     track_identities.clear();
@@ -95,7 +102,10 @@ fn select(data: &mut UserData, keep: impl Fn(&str) -> bool, replacement: Option<
 /// Keep only the chosen owner's records, without exporting shared installation state.
 pub fn for_owner(data: &UserData, owner: &str) -> UserData {
     let mut selected = data.clone();
-    select(&mut selected, |found| found == owner, None);
+    select(&mut selected, &|found| found == owner, None);
+    for row in &mut selected.relinks {
+        select(&mut row.before, &|found| found == owner, None);
+    }
     selected
 }
 
@@ -105,7 +115,7 @@ pub fn capture(data: &Path, owner: &str) -> Result<Archive, StoreError> {
     let mut personal = for_owner(&retained, owner);
     let mut photos = assets::capture_with_budget(data, &personal.physical_items, MAX_BYTES / 2)?
         .unwrap_or_default();
-    select(&mut personal, |_| true, Some(OWNER));
+    select(&mut personal, &|_| true, Some(OWNER));
     for photo in &mut photos {
         photo.owner = OWNER.into();
     }
@@ -145,7 +155,14 @@ pub fn from_json(value: &Json) -> Result<Archive, StoreError> {
     {
         return Err(invalid());
     }
-    let personal = crate::user::from_json(value.get("personal").ok_or_else(invalid)?)?;
+    let document = value.get("personal").ok_or_else(invalid)?;
+    let personal = crate::user::from_json(document)?;
+    if let Some(history) = document.get("relinks") {
+        // A portable replacement must refuse a damaged undo record, never discard it silently.
+        if history.as_arr().ok_or_else(invalid)?.len() != personal.relinks.len() {
+            return Err(invalid());
+        }
+    }
     let filtered = for_owner(&personal, OWNER);
     if crate::user::to_json(&filtered) != crate::user::to_json(&personal) {
         return Err(invalid());
@@ -184,11 +201,11 @@ pub fn prepare(
     let mut restored = current.clone();
     let shared_filing = restored.same_artist.clone();
     let shared_identities = restored.track_identities.clone();
-    select(&mut restored, |found| found != owner, None);
+    select(&mut restored, &|found| found != owner, None);
     restored.same_artist = shared_filing;
     restored.track_identities = shared_identities;
     let mut incoming = archive.personal;
-    select(&mut incoming, |found| found == OWNER, Some(owner));
+    select(&mut incoming, &|found| found == OWNER, Some(owner));
     let UserData {
         physical_items,
         listen_later,

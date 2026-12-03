@@ -27,6 +27,229 @@ fn correction_fixture() -> (Catalog, String) {
 }
 
 #[test]
+fn m1_strict_audit_manual_work_credits_do_not_create_new_realizations_after_rescan() {
+    use crate::{model, query, user};
+
+    let original_recording = "11111111-1111-4111-8111-111111111111";
+    let replacement_recording = "22222222-2222-4222-8222-222222222222";
+    let other_recording = "33333333-3333-4333-8333-333333333333";
+    let work = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let replacement_work = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let parent_work = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    let catalog = |first_recording: &str, first_work: &str, second_work: &str| {
+        model::build(
+            [
+                ("/music/a.flac", first_recording, first_work),
+                ("/music/b.flac", other_recording, second_work),
+            ]
+            .into_iter()
+            .map(|(path, recording, work)| {
+                model::tests::track(
+                    path,
+                    &[
+                        ("artist", "Player"),
+                        ("album", "Performances"),
+                        ("title", path),
+                        ("musicbrainz_recordingid", recording),
+                        ("musicbrainz_workid", work),
+                        (
+                            "work",
+                            if work == replacement_work {
+                                "Another composition"
+                            } else {
+                                "Original composition"
+                            },
+                        ),
+                    ],
+                    1_000,
+                )
+            })
+            .collect(),
+            vec!["/music".into()],
+            1,
+            &[],
+        )
+    };
+    for preceding_recording_credit in [false, true] {
+        for changed_work in [false, true] {
+            let original = catalog(original_recording, work, work);
+            let mut held = sources::Sources::default();
+            if preceding_recording_credit {
+                add(
+                    &original,
+                    &mut held,
+                    &format!("recording:{original_recording}"),
+                    "Recording Engineer",
+                    "",
+                    "producer",
+                    None,
+                )
+                .unwrap();
+            }
+            let id = add(
+                &original,
+                &mut held,
+                &format!("work:{work}"),
+                "Composition Author",
+                "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                "composer",
+                None,
+            )
+            .unwrap();
+            if let Facts::Track(facts) = &mut held.records[0].facts {
+                facts.works[0].parents.push(sources::WorkParentLink {
+                    mbid: parent_work.into(),
+                    title: "Containing composition".into(),
+                    ..Default::default()
+                });
+            }
+            let held = sources::from_json(&sources::to_json(&held)).unwrap();
+            let before = sources::to_json(&held).to_string_pretty();
+            let rescanned = catalog(
+                replacement_recording,
+                if changed_work { replacement_work } else { work },
+                work,
+            );
+            let host = EntityRef::new(EntityKind::Track, "/music/a.flac")
+                .resolve(&rescanned)
+                .unwrap();
+            let other = EntityRef::new(EntityKind::Track, "/music/b.flac")
+                .resolve(&rescanned)
+                .unwrap();
+            let data = user::UserData::default();
+            let context =
+                query::Context::new(&rescanned, &data, user::LOCAL_USER).with_sources(&held);
+            let mut expected = if changed_work {
+                vec![other]
+            } else {
+                vec![host, other]
+            };
+            expected.sort_unstable();
+            assert_eq!(
+                query::run(
+                    &query::parse("composer:=\"Composition Author\"").unwrap(),
+                    &context
+                ),
+                expected,
+                "changed_work={changed_work}, preceding_recording_credit={preceding_recording_credit}"
+            );
+            assert_eq!(
+                query::run(
+                    &query::parse(&format!("work.mbid:={parent_work}")).unwrap(),
+                    &context
+                ),
+                expected,
+                "the independent work-to-parent claim keeps the child's true realizations"
+            );
+            if changed_work {
+                assert!(
+                    !held
+                        .work_links(&rescanned)
+                        .iter()
+                        .any(|link| link.recording_id
+                            == rescanned.track(host).unwrap().recording_id
+                            && link.work.mbid == work),
+                    "the credit's observation host cannot assert that the replacement performs its work"
+                );
+            }
+            if preceding_recording_credit {
+                assert!(
+                    query::run(
+                        &query::parse("producer:=\"Recording Engineer\"").unwrap(),
+                        &context
+                    )
+                    .is_empty()
+                );
+            }
+            let retained = graph::select(&graph::edges(&rescanned, &held), &id).unwrap();
+            assert_eq!(
+                retained.reference.target,
+                EntityRef::new(EntityKind::Work, work)
+            );
+            assert!(
+                graph::edges(&rescanned, &held)
+                    .iter()
+                    .any(|edge| edge.reference.kind == "part_of_work" && edge.trusted)
+            );
+            let mut excluded = held.clone();
+            exclude(&rescanned, &mut excluded, &id, true).unwrap();
+            let excluded_context =
+                query::Context::new(&rescanned, &data, user::LOCAL_USER).with_sources(&excluded);
+            assert!(
+                query::run(
+                    &query::parse("composer:=\"Composition Author\"").unwrap(),
+                    &excluded_context
+                )
+                .is_empty()
+            );
+            assert!(
+                excluded
+                    .credit_links(&rescanned)
+                    .iter()
+                    .filter(|link| link.work.is_some())
+                    .all(|link| link.excluded && link.applicable_recording_ids.is_empty())
+            );
+            exclude(&rescanned, &mut excluded, &id, false).unwrap();
+            assert_eq!(sources::to_json(&excluded).to_string_pretty(), before);
+
+            let without_performances =
+                catalog(replacement_recording, replacement_work, replacement_work);
+            let empty_context = query::Context::new(&without_performances, &data, user::LOCAL_USER)
+                .with_sources(&held);
+            for predicate in [
+                "composer:=\"Composition Author\"".to_string(),
+                format!("work.mbid:={parent_work}"),
+            ] {
+                assert!(query::run(&query::parse(&predicate).unwrap(), &empty_context).is_empty());
+            }
+            assert!(
+                held.work_parent_links(&without_performances)[0]
+                    .applicable_recording_ids
+                    .is_empty()
+            );
+            let known_work = held.find_sourced_works(&without_performances, work);
+            assert_eq!(known_work.len(), 1);
+            assert!(known_work[0].links.is_empty());
+            assert!(graph::select(&graph::edges(&without_performances, &held), &id).is_ok());
+
+            // Unmarked legacy/imported manual snapshots still assert the
+            // recording-to-work relationship they have always represented.
+            let mut explicit = held.clone();
+            if let Facts::Track(facts) = &mut explicit.records[0].facts {
+                facts.works[0].credit_only = false;
+            }
+            let explicit = sources::from_json(&sources::to_json(&explicit)).unwrap();
+            assert_eq!(explicit.work_links(&without_performances).len(), 1);
+            assert_eq!(
+                explicit.work_parent_links(&without_performances)[0]
+                    .applicable_recording_ids
+                    .as_ref(),
+                [without_performances.track(host).unwrap().recording_id]
+            );
+            // The marker never removes a provider's conflicting evidence.
+            let mut provider = held.clone();
+            provider.records[0].source = sources::MUSICBRAINZ.into();
+            provider.records[0].source_id = Some(original_recording.into());
+            let observed = provider.work_links(&without_performances);
+            assert_eq!(observed.len(), 1);
+            assert!(!observed[0].trusted);
+            assert_eq!(sources::to_json(&held).to_string_pretty(), before);
+        }
+    }
+}
+
+#[test]
+fn m1_strict_audit_manual_work_credit_scope_refuses_unreadable_markers() {
+    for marker in ["null", "0", "\"true\"", "[]", "{}"] {
+        let document = crate::json::parse(&format!(
+            r#"{{"format_version":2,"records":[{{"entity":"track:/music/a.flac","source":"manual","confidence":"identified","facts":{{"works":[{{"mbid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","credit_only":{marker}}}]}}}}]}}"#
+        ))
+        .unwrap();
+        assert!(sources::from_json(&document).is_err(), "marker={marker}");
+    }
+}
+
+#[test]
 fn artist_identifiers_accept_artist_urls_without_accepting_other_entity_urls() {
     let (catalog, scope) = correction_fixture();
     let mut held = sources::Sources::default();
@@ -63,6 +286,76 @@ fn artist_identifiers_accept_artist_urls_without_accepting_other_entity_urls() {
             "{invalid}"
         );
         assert_eq!(held, before);
+    }
+}
+
+#[test]
+fn m1_audit_manual_work_uuid_selectors_keep_one_scope_and_refuse_case_only_duplicates() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = lower.to_ascii_uppercase();
+    for legacy in [false, true] {
+        let (mut catalog, _) = correction_fixture();
+        catalog.works.push(crate::model::Work {
+            title: "Example Work".into(),
+            mbid: upper.clone(),
+            recording_ids: vec![0],
+            ..Default::default()
+        });
+        let mut held = sources::Sources::default();
+        add(
+            &catalog,
+            &mut held,
+            &format!("work:{upper}"),
+            "Example Writer",
+            "",
+            "composer",
+            None,
+        )
+        .unwrap();
+        if legacy {
+            let seed = RelationRef {
+                source: EntityRef::new(EntityKind::Artist, "manual:example writer"),
+                kind: "credit:composer".into(),
+                target: EntityRef::new(EntityKind::Work, &upper),
+                provenance: "manual".into(),
+                source_id: None,
+            };
+            let Facts::Track(facts) = &mut held.records[0].facts else {
+                panic!("track facts")
+            };
+            facts.works[0].credits[0].relation_id = Some(format!("manual:{}", seed.id()));
+        }
+        add(
+            &catalog,
+            &mut held,
+            &format!("work:{lower}"),
+            "Example Writer",
+            "",
+            "lyricist",
+            None,
+        )
+        .expect("an equivalent declared work UUID must still resolve");
+        let Facts::Track(facts) = &held.records[0].facts else {
+            panic!("track facts")
+        };
+        assert_eq!(facts.works.len(), 1);
+        catalog.works[0].mbid = lower.into();
+        let before = sources::to_json(&held);
+        let duplicate = add(
+            &catalog,
+            &mut held,
+            &format!("work:{lower}"),
+            "Example Writer",
+            "",
+            "composer",
+            None,
+        )
+        .expect_err("a case-only work identity cannot duplicate a retained assertion");
+        assert!(
+            duplicate.contains("already present"),
+            "legacy={legacy}: {duplicate}"
+        );
+        assert_eq!(sources::to_json(&held), before);
     }
 }
 
@@ -120,6 +413,103 @@ fn permanent_removal_erases_only_the_exact_manual_assertion_and_its_exclusion() 
         &catalog, &mut held, &scope, "Musician", "", "producer", None,
     )
     .unwrap();
+}
+
+#[test]
+fn removing_the_last_manual_credit_releases_only_its_obsolete_scope() {
+    let old = "11111111-1111-4111-8111-111111111111";
+    let new = "22222222-2222-4222-8222-222222222222";
+    for edition in [false, true] {
+        let (mut catalog, _) = correction_fixture();
+        catalog.recordings[0].mbid = Some(old.into());
+        catalog.releases.push(crate::model::Release {
+            id: 0,
+            mbid: Some(old.into()),
+            ..Default::default()
+        });
+        let kind = if edition {
+            EntityKind::Release
+        } else {
+            EntityKind::Recording
+        };
+        let scope = EntityRef::of(&catalog, kind, 0).unwrap().to_token();
+        let mut held = sources::Sources::default();
+        let removed = add(
+            &catalog,
+            &mut held,
+            &scope,
+            "Old Musician",
+            "",
+            "producer",
+            None,
+        )
+        .unwrap();
+        if !edition && let Facts::Track(facts) = &mut held.records[0].facts {
+            facts.works.push(WorkLink {
+                mbid: "33333333-3333-4333-8333-333333333333".into(),
+                title: "Retained composition".into(),
+                credits: vec![facts.credits[0].clone()],
+                ..Default::default()
+            });
+        }
+        exclude(&catalog, &mut held, &removed, true).unwrap();
+        remove(&catalog, &mut held, &removed).unwrap();
+        let composition = held
+            .work_links(&catalog)
+            .into_iter()
+            .map(|link| link.work)
+            .collect::<Vec<_>>();
+        catalog.recordings[0].mbid = Some(new.into());
+        catalog.releases[0].mbid = Some(new.into());
+        let scope = EntityRef::of(&catalog, kind, 0).unwrap().to_token();
+        let added = add(
+            &catalog,
+            &mut held,
+            &scope,
+            "New Musician",
+            "",
+            "producer",
+            None,
+        )
+        .expect("an empty old scope must not prevent a new correction");
+        assert_ne!(added, removed);
+        assert!(held.credit_exclusions.is_empty());
+        assert_eq!(
+            held.work_links(&catalog)
+                .into_iter()
+                .map(|link| link.work)
+                .collect::<Vec<_>>(),
+            composition
+        );
+        let edges = graph::edges(&catalog, &held);
+        assert!(
+            edges
+                .iter()
+                .any(|edge| edge.reference.id() == added && edge.trusted)
+        );
+        assert!(!edges.iter().any(|edge| edge.reference.id() == removed));
+        let before = held.clone();
+        catalog.recordings[0].mbid = Some(old.into());
+        catalog.releases[0].mbid = Some(old.into());
+        let scope = EntityRef::of(&catalog, kind, 0).unwrap().to_token();
+        assert!(
+            add(
+                &catalog,
+                &mut held,
+                &scope,
+                "Another Musician",
+                "",
+                "producer",
+                None
+            )
+            .is_err()
+        );
+        assert_eq!(
+            held, before,
+            "a nonempty scope must still refuse retargeting"
+        );
+        assert_eq!(sources::from_json(&sources::to_json(&held)).unwrap(), held);
+    }
 }
 
 #[test]

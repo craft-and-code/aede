@@ -2,6 +2,7 @@
 use crate::model::Catalog;
 use crate::sources::{self, Facts, KnownRelease};
 use crate::text;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One record credited to an artist that this catalog does not hold.
 pub struct Absent<'a> {
@@ -28,11 +29,15 @@ pub struct Absent<'a> {
 /// reading, so the day an album is added to the library it stops being listed —
 /// with nothing to update and nothing to go stale.
 ///
-/// Two ways of recognising a record you already have, in this order:
+/// Records already owned are recognised in this order:
 ///
 /// 1. the **release-group identifier**, when your tags carry one, including a
-///    trusted exact lookup's verified alias. Edition IDs never establish groups.
-/// 2. the **normalised title**, otherwise. `text::normalize` is the same
+///    trusted exact lookup's verified alias;
+/// 2. a **trusted group identification** attached to an existing local release
+///    with no tagged group, including its verified aliases. Edition identifiers
+///    never establish groups, and conflicting claims cannot choose one;
+/// 3. the **normalised title**, only when that local release's group identity
+///    remains unknown. `text::normalize` is the same
 ///    function that decides two spellings are one name everywhere else in this
 ///    program, so a shelf that says "Kind Of Blue" is not told it is missing
 ///    "Kind of Blue".
@@ -54,26 +59,79 @@ pub fn absent<'a>(
     everything: bool,
 ) -> Vec<Absent<'a>> {
     let mut out: Vec<Absent<'a>> = Vec::new();
-    let mut ids: std::collections::BTreeSet<&str> = catalog
+    let key = |id: &str| {
+        if crate::musicbrainz::valid_id(id) {
+            id.to_ascii_lowercase()
+        } else {
+            id.to_string()
+        }
+    };
+    let mut ids: BTreeSet<String> = catalog
         .releases
         .iter()
         .filter_map(|release| release.release_group_mbid.as_deref())
         .filter(|id| !id.trim().is_empty())
+        .map(key)
         .collect();
-    // A verified redirect describes the same group on either side of a retag.
-    // Keep literal tag identities; add only the confirmed equivalent of an
-    // owned group, never an edition fallback or a conflicting accepted claim.
+    let mut identified_groups = BTreeMap::<crate::model::Id, Option<String>>::new();
+    let mut verified_aliases = BTreeMap::<crate::model::Id, BTreeSet<String>>::new();
+    // A trusted group identity can complete an untagged local album. Tagged
+    // groups stay authoritative, with verified redirects on either side of a retag.
     for record in &held.records {
-        let (Some(sources::MusicBrainzReleaseIdentity::ReleaseGroup(canonical)), Some(alias)) = (
-            record.musicbrainz_release_identity(),
-            record.musicbrainz_lookup_alias(),
-        ) else {
+        let Some(sources::MusicBrainzReleaseIdentity::ReleaseGroup(canonical)) =
+            record.musicbrainz_release_identity()
+        else {
             continue;
         };
-        let local = record.local_musicbrainz_id(catalog);
-        if (local == Some(canonical) || local == Some(alias)) && held.is_trusted(catalog, record) {
-            ids.insert(canonical);
-            ids.insert(alias);
+        let Some(release) = record
+            .entity()
+            .resolve(catalog)
+            .and_then(|id| catalog.release(id))
+        else {
+            continue;
+        };
+        if canonical.trim().is_empty() || !held.is_trusted(catalog, record) {
+            continue;
+        }
+        let local = release
+            .release_group_mbid
+            .as_deref()
+            .filter(|id| !id.trim().is_empty());
+        if local.is_none() {
+            let group = key(canonical);
+            identified_groups
+                .entry(release.id)
+                .and_modify(|existing| {
+                    // Legacy references can resolve to the same album. Conflicting
+                    // identities cannot choose which missing album to suppress.
+                    if existing.as_ref() != Some(&group) {
+                        *existing = None;
+                    }
+                })
+                .or_insert(Some(group));
+            if let Some(alias) = record.musicbrainz_lookup_alias() {
+                verified_aliases
+                    .entry(release.id)
+                    .or_default()
+                    .insert(key(alias));
+            }
+            continue;
+        }
+        let Some(alias) = record.musicbrainz_lookup_alias() else {
+            continue;
+        };
+        if local.is_some_and(|local| {
+            crate::musicbrainz::same_id(local, canonical)
+                || crate::musicbrainz::same_id(local, alias)
+        }) {
+            ids.insert(key(canonical));
+            ids.insert(key(alias));
+        }
+    }
+    ids.extend(identified_groups.values().flatten().cloned());
+    for (release, aliases) in verified_aliases {
+        if identified_groups.get(&release).is_some_and(Option::is_some) {
+            ids.extend(aliases);
         }
     }
     for record in &held.records {
@@ -111,6 +169,9 @@ pub fn absent<'a>(
                 .release_group_mbid
                 .as_deref()
                 .is_none_or(|id| id.trim().is_empty())
+                && identified_groups
+                    .get(&release.id)
+                    .is_none_or(Option::is_none)
             {
                 titles.push(text::normalize(&release.title));
             }
@@ -138,7 +199,9 @@ pub fn absent<'a>(
             // keeps them apart everywhere else: MusicBrainz still says this is
             // an album, and the user still says it is not one they want listed.
             // Deleting the record would lose the first to record the second.
-            let put_aside = aside.iter().any(|a| a.release_group == known.mbid);
+            let put_aside = aside
+                .iter()
+                .any(|a| crate::musicbrainz::same_id(&a.release_group, &known.mbid));
 
             // Both reasons, in the order a reader meets them: what it is, then
             // what they decided about it. A record can be both, and naming only
@@ -155,8 +218,8 @@ pub fn absent<'a>(
                 continue;
             }
 
-            let have = ids.contains(known.mbid.as_str())
-                || titles.contains(&text::normalize(&known.title));
+            let have =
+                ids.contains(&key(&known.mbid)) || titles.contains(&text::normalize(&known.title));
             if !have {
                 out.push(Absent {
                     artist: artist.name.clone(),

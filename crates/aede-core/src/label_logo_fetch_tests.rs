@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn artwork_lookups_admit_merged_identifiers_but_refuse_unusable_canonical_ids() {
+    let original = "11111111-1111-4111-8111-111111111111";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let response = crate::json::parse(&format!(r#"{{"id":"{canonical}"}}"#)).unwrap();
+    assert_eq!(
+        lookup_with("artist", original, || Ok(response.clone())).unwrap(),
+        Some(response)
+    );
+    for invalid in ["", "not-a-uuid", "https://example.test/label"] {
+        let mut response = Json::obj();
+        response.set("id", invalid.into());
+        assert!(lookup_with("artist", original, || Ok(response)).is_err());
+    }
+    assert_eq!(
+        lookup_with("artist", original, || Err(http::Error::Status(404))).unwrap(),
+        None
+    );
+    assert!(lookup_with("artist", original, || Err(http::Error::Status(429))).is_err());
+    let mut requested = false;
+    assert!(
+        lookup_with("artist", "not-an-id", || {
+            requested = true;
+            Ok(Json::obj())
+        })
+        .is_err()
+    );
+    assert!(
+        !requested,
+        "invalid selectors are refused before provider access"
+    );
+}
+
+#[test]
 fn exact_edition_keeps_the_matching_label_credit_and_detects_homonyms() {
     let response = crate::json::parse(
         r#"{"label-info":[
@@ -51,4 +84,121 @@ fn discogs_fallback_uses_only_one_active_exact_label_page() {
     );
     assert_eq!(label_links(&held(&format!("{one},{other}"))).1, None);
     assert_eq!(label_links(&held(artist)).1, None);
+}
+
+#[test]
+fn m1_audit_artwork_discovery_keeps_malformed_musicbrainz_answers_retryable() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    for (kind, malformed) in [
+        ("artist", r#""relations":null"#),
+        ("artist", r#""relations":[{"type":"wikidata","url":null}]"#),
+        (
+            "label",
+            r#""relations":[{"type":"discogs","url":{"resource":17}}]"#,
+        ),
+        (
+            "artist",
+            r#""relations":[{"type":"official homepage","url":{}}]"#,
+        ),
+        (
+            "artist",
+            r#""relations":[{"type":"logo","url":{"resource":null}}]"#,
+        ),
+        (
+            "artist",
+            r#""relations":[{"type":"member of band","artist":null}]"#,
+        ),
+        ("release", r#""label-info":false"#),
+        ("release", r#""label-info":[{"label":{"name":17}}]"#),
+    ] {
+        let response = crate::json::parse(&format!(r#"{{"id":"{id}",{malformed}}}"#)).unwrap();
+        assert!(
+            lookup_with(kind, id, || Ok(response)).is_err(),
+            "{kind}: {malformed}"
+        );
+    }
+    for compatible in [
+        "",
+        r#", "relations":[]"#,
+        r#", "relations":[{"type":"future URL relation","url":null}]"#,
+        r#", "label-info":[{"label":null}]"#,
+        r#", "label-info":[]"#,
+    ] {
+        let response = crate::json::parse(&format!(r#"{{"id":"{id}"{compatible}}}"#)).unwrap();
+        for kind in ["artist", "label", "release"] {
+            assert_eq!(
+                lookup_with(kind, id, || Ok(response.clone())).unwrap(),
+                Some(response.clone())
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_audit_artwork_discovery_cannot_treat_unreadable_retirement_as_an_active_link() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    for kind in ["logo", "discogs"] {
+        let endpoint = if kind == "discogs" { "label" } else { "artist" };
+        for malformed in ["17", r#""true""#, "[]", "{}"] {
+            let response = crate::json::parse(&format!(
+                r#"{{"id":"{id}","relations":[{{"type":"{kind}","ended":{malformed},"url":{{"resource":"https://example.test/"}}}}]}}"#
+            )).unwrap();
+            assert!(
+                lookup_with(endpoint, id, || Ok(response)).is_err(),
+                "{kind}: {malformed}"
+            );
+        }
+        for ended in ["null", "false", "true"] {
+            let response = crate::json::parse(&format!(
+                r#"{{"id":"{id}","relations":[{{"type":"{kind}","ended":{ended},"url":{{"resource":"https://example.test/"}}}}]}}"#
+            )).unwrap();
+            assert!(
+                lookup_with(endpoint, id, || Ok(response)).is_ok(),
+                "compatible {kind}: {ended}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_audit_artwork_discovery_cannot_publish_new_entity_parser_refusals_as_absences() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    for (kind, malformed) in [
+        ("artist", r#""name":17"#),
+        ("artist", r#""genres":false"#),
+        ("artist", r#""aliases":[null]"#),
+        ("artist", r#""life-span":17"#),
+        ("label", r#""name":17"#),
+    ] {
+        let response = crate::json::parse(&format!(
+            r#"{{"id":"{id}",{malformed},"relations":[{{"type":"wikidata","url":{{"resource":"https://www.wikidata.org/wiki/Q1"}}}}]}}"#
+        )).unwrap();
+        assert!(
+            lookup_with(kind, id, || Ok(response)).is_err(),
+            "{kind}: {malformed}"
+        );
+    }
+    for (kind, unused) in [
+        ("artist", r#""genres":false,"aliases":[null],"name":17"#),
+        ("label", r#""name":17"#),
+    ] {
+        let response = crate::json::parse(&format!(
+            r#"{{"id":"{id}",{unused},"relations":[{{"type":"logo","url":{{"resource":"https://commons.wikimedia.org/wiki/File:Example.svg"}}}}]}}"#
+        )).unwrap();
+        assert!(direct_logo(&response).is_some());
+        assert!(
+            lookup_with(kind, id, || Ok(response)).is_ok(),
+            "direct {kind}: {unused}"
+        );
+    }
+    for (kind, unused) in [
+        ("label", r#""genres":false,"life-span":17"#),
+        ("release", r#""name":17,"genres":false,"label-info":[]"#),
+    ] {
+        let response = crate::json::parse(&format!(r#"{{"id":"{id}",{unused}}}"#)).unwrap();
+        assert!(
+            lookup_with(kind, id, || Ok(response)).is_ok(),
+            "unused {kind}: {unused}"
+        );
+    }
 }

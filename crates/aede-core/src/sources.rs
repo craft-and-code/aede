@@ -19,6 +19,7 @@ use crate::graph::RelationRef;
 use crate::json::Json;
 use crate::model::{CreditAttribute, EntityKind, Id};
 use crate::user::EntityRef;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -541,6 +542,19 @@ pub struct KnownRelease {
 }
 
 impl KnownRelease {
+    /// Validate supplied types without turning unreadable classification into a studio album.
+    /// Missing legacy fields and unknown future type names remain admissible.
+    pub(crate) fn readable_types(primary: Option<&Json>, secondary: Option<&Json>) -> bool {
+        primary.is_none_or(|value| matches!(value, Json::Null | Json::Str(_)))
+            && secondary.is_none_or(|value| {
+                value.as_arr().is_some_and(|types| {
+                    types
+                        .iter()
+                        .all(|value| value.as_str().is_some_and(|name| !name.trim().is_empty()))
+                })
+            })
+    }
+
     /// `true` for a studio album: primary type Album, and nothing else.
     ///
     /// The filter that makes a completeness report readable rather than a wall.
@@ -758,6 +772,9 @@ pub struct LabelFacts {
 pub struct TrackFacts {
     /// The MusicBrainz recording identifier the source named.
     pub recording: Option<String>,
+    /// Opaque AcoustID request-cache key for the measured fingerprint and duration.
+    /// Missing legacy context is confirmed on the next explicit acoustic pass.
+    pub acoustid_query: Option<String>,
     /// How sure the source said it was, as a percentage.
     ///
     /// Rounded on the way in, from the fraction the service states. A
@@ -836,6 +853,9 @@ pub struct WorkLink {
     pub mbid: String,
     /// Title as the source spells it.
     pub title: String,
+    /// A manual work-scope container, without a recording-to-work assertion.
+    /// Older snapshots and other providers retain their recording relationship.
+    pub credit_only: bool,
     /// Identifier of the recording-to-work relationship, when exposed.
     pub relation_id: Option<String>,
     /// Relationship type, normally `performance`.
@@ -1163,6 +1183,11 @@ impl MusicBrainzReleaseIdentity<'_> {
 }
 
 impl SourceRecord {
+    /// Whether this record captures the same selector in its provider's namespace.
+    pub fn matches_source_id(&self, id: &str) -> bool {
+        same_source_id(&self.source, self.source_id.as_deref(), Some(id))
+    }
+
     /// Retained MusicBrainz recording identity when its two stored selectors agree.
     /// Legacy snapshots may carry only the source ID or only the recording fact;
     /// two contradictory present IDs establish neither as a reusable identity.
@@ -1175,7 +1200,9 @@ impl SourceRecord {
             return None;
         };
         match (self.source_id.as_deref(), facts.recording.as_deref()) {
-            (Some(source), Some(recording)) if source != recording => None,
+            (Some(source), Some(recording)) if !crate::musicbrainz::same_id(source, recording) => {
+                None
+            }
             (source, recording) => source.or(recording),
         }
         .filter(|id| !id.trim().is_empty())
@@ -1238,7 +1265,9 @@ impl SourceRecord {
         else {
             return false;
         };
-        if id == canonical {
+        if id == canonical
+            || (self.source == MUSICBRAINZ && crate::musicbrainz::same_id(id, canonical))
+        {
             return true;
         }
         self.source == MUSICBRAINZ
@@ -1249,7 +1278,10 @@ impl SourceRecord {
                 .is_some_and(crate::musicbrainz::valid_id)
             && crate::musicbrainz::valid_id(canonical)
             && crate::musicbrainz::valid_id(id)
-            && facts.edition_lookup_mbid.as_deref() == Some(id)
+            && facts
+                .edition_lookup_mbid
+                .as_deref()
+                .is_some_and(|alias| crate::musicbrainz::same_id(alias, id))
     }
 
     /// The entity this record describes.
@@ -1273,8 +1305,9 @@ impl SourceRecord {
 
     /// The retained MusicBrainz album identifier with its original namespace.
     ///
-    /// An edition fallback is identified by the same ID in `source_id` and
+    /// An edition fallback is identified by the same UUID in `source_id` and
     /// [`ReleaseFacts::edition_mbid`], as stored by [`crate::musicbrainz::release`].
+    /// Valid UUID case variants retain that namespace.
     /// Older snapshots without an edition ID retain their established group
     /// interpretation. This classifies the stored claim; it neither establishes
     /// trust nor invents a missing group identifier.
@@ -1286,11 +1319,17 @@ impl SourceRecord {
             return None;
         };
         let id = self.source_id.as_deref()?;
-        Some(if facts.edition_mbid.as_deref() == Some(id) {
-            MusicBrainzReleaseIdentity::Edition(id)
-        } else {
-            MusicBrainzReleaseIdentity::ReleaseGroup(id)
-        })
+        Some(
+            if facts
+                .edition_mbid
+                .as_deref()
+                .is_some_and(|edition| crate::musicbrainz::same_id(edition, id))
+            {
+                MusicBrainzReleaseIdentity::Edition(id)
+            } else {
+                MusicBrainzReleaseIdentity::ReleaseGroup(id)
+            },
+        )
     }
 }
 
@@ -1317,6 +1356,54 @@ pub(crate) fn display_names(record: &SourceRecord) -> Option<(&str, &[String])> 
         return None;
     };
     Some((facts.sort_name.as_deref()?, &facts.aliases))
+}
+
+/// Keep indexed projections and direct decisions on the same provider identity key.
+pub(crate) fn source_id_key<'a>(source: &str, id: Option<&'a str>) -> Option<Cow<'a, str>> {
+    id.map(|id| {
+        let musicbrainz_uuid = matches!(
+            source,
+            MUSICBRAINZ
+                | crate::acoustid::SOURCE
+                | crate::fanarttv::SOURCE
+                | crate::fanarttv::LOGO_SOURCE
+                | crate::fanarttv::LABEL_LOGO_SOURCE
+                | crate::fanarttv::ARTWORK_SOURCE
+                | crate::fanarttv::PORTRAIT_ARTWORK_SOURCE
+                | crate::fanarttv::BACKGROUND_SOURCE
+                | crate::fanarttv::BANNER_SOURCE
+                | crate::fanarttv::ALBUM_COVER_SOURCE
+                | crate::fanarttv::CDART_SOURCE
+        );
+        if musicbrainz_uuid {
+            crate::musicbrainz::id_key(id)
+        } else if matches!(
+            source,
+            crate::coverart::SOURCE | crate::coverart::ARTWORK_SOURCE
+        ) && let Some(identity) = crate::coverart::index_identity(id)
+        {
+            let uuid = match identity {
+                MusicBrainzReleaseIdentity::Edition(uuid)
+                | MusicBrainzReleaseIdentity::ReleaseGroup(uuid) => uuid,
+            };
+            if uuid.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                Cow::Owned(format!(
+                    "{}{}",
+                    &id[..id.len() - uuid.len()],
+                    uuid.to_ascii_lowercase()
+                ))
+            } else {
+                Cow::Borrowed(id)
+            }
+        } else {
+            Cow::Borrowed(id)
+        }
+    })
+}
+
+/// Compare captured provider selectors, preserving namespace and legacy literal IDs.
+pub fn same_source_id(source: &str, left: Option<&str>, right: Option<&str>) -> bool {
+    left == right || source_id_key(source, left) == source_id_key(source, right)
 }
 
 impl Sources {
@@ -1350,11 +1437,24 @@ impl Sources {
 
     /// The current decision for this exact source claim.
     pub fn review_for(&self, record: &SourceRecord) -> Option<&SourceReview> {
-        let entity = record.entity();
+        self.review_for_identity(
+            &record.entity(),
+            &record.source,
+            record.source_id.as_deref(),
+        )
+    }
+
+    /// A retained decision for an exact provider identity, even without a cached snapshot.
+    pub fn review_for_identity(
+        &self,
+        entity: &EntityRef,
+        source: &str,
+        source_id: Option<&str>,
+    ) -> Option<&SourceReview> {
         self.reviews.iter().find(|review| {
-            review.entity == entity
-                && review.source == record.source
-                && review.source_id == record.source_id
+            review.entity == *entity
+                && review.source == source
+                && same_source_id(source, review.source_id.as_deref(), source_id)
         })
     }
 
@@ -1509,7 +1609,11 @@ impl Sources {
         self.reviews.retain(|review| {
             !(review.entity == item.entity
                 && review.source == item.source
-                && review.source_id == item.source_id)
+                && same_source_id(
+                    &item.source,
+                    review.source_id.as_deref(),
+                    item.source_id.as_deref(),
+                ))
         });
         if self.reviews.len() == before {
             return Err(format!("review {} has no decision to undo", item.id));
@@ -1526,7 +1630,11 @@ impl Sources {
         let same = |held: &SourceReview| {
             held.entity == review.entity
                 && held.source == review.source
-                && held.source_id == review.source_id
+                && same_source_id(
+                    &review.source,
+                    held.source_id.as_deref(),
+                    review.source_id.as_deref(),
+                )
         };
         match self.reviews.iter().position(same) {
             Some(index) => {
@@ -1554,10 +1662,24 @@ impl Sources {
         };
         match self.records.iter().position(same) {
             Some(i) => {
-                if self.records[i].source_id != record.source_id {
-                    let old = self.records[i].entity();
-                    self.reviews
-                        .retain(|review| !(review.entity == old && review.source == record.source));
+                if !same_source_id(
+                    &record.source,
+                    self.records[i].source_id.as_deref(),
+                    record.source_id.as_deref(),
+                ) {
+                    let previous = &self.records[i];
+                    let old = previous.entity();
+                    // Replacing this claim cannot erase independent decisions
+                    // retained for a future candidate or another source identity.
+                    self.reviews.retain(|review| {
+                        !(review.entity == old
+                            && review.source == record.source
+                            && same_source_id(
+                                &record.source,
+                                review.source_id.as_deref(),
+                                previous.source_id.as_deref(),
+                            ))
+                    });
                 }
                 self.records[i] = record;
                 true
@@ -1576,6 +1698,13 @@ impl Sources {
     /// Resolving this only when read keeps rescans and source updates
     /// independent. Conflicting sources are intentionally all returned.
     pub fn work_links(&self, catalog: &crate::model::Catalog) -> Vec<SourcedWorkLink> {
+        self.observed_work_links(catalog)
+            .into_iter()
+            .filter(|link| recording_work_asserted(&link.source, &link.work))
+            .collect()
+    }
+
+    fn observed_work_links(&self, catalog: &crate::model::Catalog) -> Vec<SourcedWorkLink> {
         if !self
             .records
             .iter()
@@ -1615,7 +1744,7 @@ impl Sources {
 
     /// Explicit part-of-work assertions, retaining the attachment's trust.
     pub fn work_parent_links(&self, catalog: &crate::model::Catalog) -> Vec<SourcedWorkParentLink> {
-        let links = self.work_links(catalog);
+        let links = self.observed_work_links(catalog);
         if !links.iter().any(|link| !link.work.parents.is_empty()) {
             return Vec::new();
         }
@@ -1623,14 +1752,17 @@ impl Sources {
             catalog,
             links
                 .iter()
-                .filter(|link| link.trusted)
+                .filter(|link| link.trusted && recording_work_asserted(&link.source, &link.work))
                 .map(|link| (link.recording_id, link.work.mbid.as_str())),
         );
         links
             .iter()
             .flat_map(|link| {
-                let applicable_recording_ids = match work_recordings.get(link.work.mbid.as_str()) {
+                let applicable_recording_ids = match work_recordings
+                    .get(crate::musicbrainz::id_key(&link.work.mbid).as_ref())
+                {
                     Some(recordings) if link.trusted => Arc::clone(recordings),
+                    _ if !recording_work_asserted(&link.source, &link.work) => Arc::default(),
                     _ => vec![link.recording_id].into(),
                 };
                 link.work
@@ -1704,13 +1836,18 @@ impl Sources {
                 });
             }
             for work in &facts.works {
-                if trusted && !work.mbid.is_empty() {
+                if trusted && !work.mbid.is_empty() && recording_work_asserted(&record.source, work)
+                {
                     sourced_works.push((recording_id, work.mbid.as_str()));
                 }
                 for credit in &work.credits {
                     links.push(SourcedCreditLink {
                         recording_id,
-                        applicable_recording_ids: vec![recording_id].into(),
+                        applicable_recording_ids: if recording_work_asserted(&record.source, work) {
+                            vec![recording_id].into()
+                        } else {
+                            Arc::default()
+                        },
                         work: Some(work.clone()),
                         credit: credit.clone(),
                         source: record.source.clone(),
@@ -1739,12 +1876,15 @@ impl Sources {
                 link.trusted &= !link.excluded;
             }
             if link.trusted
-                && let Some(recordings) = link
-                    .work
-                    .as_ref()
-                    .and_then(|work| work_recordings.get(work.mbid.as_str()))
+                && let Some(work) = &link.work
             {
-                link.applicable_recording_ids = Arc::clone(recordings);
+                match work_recordings.get(crate::musicbrainz::id_key(&work.mbid).as_ref()) {
+                    Some(recordings) => link.applicable_recording_ids = Arc::clone(recordings),
+                    None if !recording_work_asserted(&link.source, work) => {
+                        link.applicable_recording_ids = Arc::default();
+                    }
+                    None => {}
+                }
             }
         }
         links
@@ -1890,11 +2030,18 @@ impl Sources {
             let review = self.review_for(record).map(|review| review.decision);
             let trusted = self.is_trusted(catalog, record);
             for membership in &facts.members {
-                let related_artist_id = catalog
+                let mut related_artists = catalog
                     .artists
                     .iter()
-                    .find(|artist| artist.mbid.as_deref() == Some(&membership.mbid))
+                    .filter(|artist| {
+                        artist
+                            .mbid
+                            .as_deref()
+                            .is_some_and(|id| crate::musicbrainz::same_id(id, &membership.mbid))
+                    })
                     .map(|artist| artist.id);
+                let first = related_artists.next();
+                let related_artist_id = related_artists.next().is_none().then_some(first).flatten();
                 links.push(SourcedMembershipLink {
                     artist_id,
                     related_artist_id,
@@ -1923,16 +2070,18 @@ impl Sources {
         let key = crate::text::normalize(query);
         let mut grouped: BTreeMap<String, SourcedWork> = BTreeMap::new();
         for link in self
-            .work_links(catalog)
+            .observed_work_links(catalog)
             .into_iter()
             .filter(|link| link.trusted)
             .filter(|link| {
                 let title = crate::text::normalize(&link.work.title);
-                link.work.mbid == query || title == key || title.contains(&key)
+                crate::musicbrainz::same_id(&link.work.mbid, query)
+                    || title == key
+                    || title.contains(&key)
             })
         {
             let entry = grouped
-                .entry(link.work.mbid.clone())
+                .entry(crate::musicbrainz::id_key(&link.work.mbid).into_owned())
                 .or_insert_with(|| SourcedWork {
                     mbid: link.work.mbid.clone(),
                     title: link.work.title.clone(),
@@ -1941,7 +2090,7 @@ impl Sources {
             if entry.title.is_empty() && !link.work.title.is_empty() {
                 entry.title = link.work.title.clone();
             }
-            if !entry.links.contains(&link) {
+            if recording_work_asserted(&link.source, &link.work) && !entry.links.contains(&link) {
                 entry.links.push(link);
             }
         }
@@ -2010,7 +2159,12 @@ impl Sources {
                 source: record.source.clone(),
                 fetched_at: record.fetched_at,
             }),
-            Some(local) if local == sourced || record.musicbrainz_lookup_alias() == Some(local) => {
+            Some(local)
+                if crate::musicbrainz::same_id(local, sourced)
+                    || record
+                        .musicbrainz_lookup_alias()
+                        .is_some_and(|alias| crate::musicbrainz::same_id(alias, local)) =>
+            {
                 Some(LabelIdentityResolution::Agrees {
                     mbid: sourced.to_string(),
                     source: record.source.clone(),
@@ -2113,24 +2267,27 @@ fn recordings_by_source_key(catalog: &crate::model::Catalog) -> BTreeMap<String,
         .collect()
 }
 
+fn recording_work_asserted(source: &str, work: &WorkLink) -> bool {
+    source != "manual" || !work.credit_only
+}
+
 fn recordings_by_work<'a>(
     catalog: &'a crate::model::Catalog,
     sourced: impl IntoIterator<Item = (Id, &'a str)>,
-) -> BTreeMap<&'a str, Arc<[Id]>> {
-    let mut recordings: BTreeMap<&str, BTreeSet<Id>> = catalog
-        .works
-        .iter()
-        .filter(|work| !work.mbid.is_empty())
-        .map(|work| {
-            (
-                work.mbid.as_str(),
-                work.recording_ids.iter().copied().collect(),
-            )
-        })
-        .collect();
+) -> BTreeMap<Cow<'a, str>, Arc<[Id]>> {
+    let mut recordings: BTreeMap<Cow<'a, str>, BTreeSet<Id>> = BTreeMap::new();
+    for work in catalog.works.iter().filter(|work| !work.mbid.is_empty()) {
+        recordings
+            .entry(crate::musicbrainz::id_key(&work.mbid))
+            .or_default()
+            .extend(work.recording_ids.iter().copied());
+    }
     for (recording_id, mbid) in sourced {
         if !mbid.is_empty() {
-            recordings.entry(mbid).or_default().insert(recording_id);
+            recordings
+                .entry(crate::musicbrainz::id_key(mbid))
+                .or_default()
+                .insert(recording_id);
         }
     }
     recordings
@@ -2166,8 +2323,11 @@ fn identity_conflict_with_id(
         return None;
     }
     let local = local_id?.trim();
-    let verified_alias = record.musicbrainz_lookup_alias() == Some(local);
-    (local != sourced && !verified_alias).then(|| (local.to_string(), sourced.to_string()))
+    let verified_alias = record
+        .musicbrainz_lookup_alias()
+        .is_some_and(|alias| crate::musicbrainz::same_id(alias, local));
+    (!crate::musicbrainz::same_id(local, sourced) && !verified_alias)
+        .then(|| (local.to_string(), sourced.to_string()))
 }
 
 /// Apply the ordinary trust rule after a caller has resolved the identity
@@ -2177,6 +2337,15 @@ pub(crate) fn trusted_with_identity(
     local_musicbrainz_id: Option<&str>,
     review: Option<ReviewDecision>,
 ) -> bool {
+    // Contradictory canonical fields establish no recording scope, including
+    // for a reviewed claim. Legacy snapshots with one selector stay readable.
+    if record.source == MUSICBRAINZ
+        && record.source_id.is_some()
+        && matches!(&record.facts, Facts::Track(facts) if facts.recording.is_some())
+        && record.musicbrainz_recording_identity().is_none()
+    {
+        return false;
+    }
     if let Some(decision) = review {
         return decision == ReviewDecision::Accepted;
     }
@@ -2188,11 +2357,12 @@ fn review_id(record: &SourceRecord) -> String {
     // FNV-1a is used only as a stable compact selector, never as identity or
     // security. The command still rejects an ambiguous prefix.
     let mut hash = 0xcbf29ce484222325u64;
+    let identity = source_id_key(&record.source, record.source_id.as_deref());
     for part in [
         record.facts.kind().as_str(),
         record.key.as_str(),
         record.source.as_str(),
-        record.source_id.as_deref().unwrap_or(""),
+        identity.as_deref().unwrap_or(""),
     ] {
         for byte in part.as_bytes().iter().copied().chain(std::iter::once(0)) {
             hash ^= u64::from(byte);
@@ -2470,11 +2640,12 @@ fn opt_str(value: &Option<String>) -> Json {
 // completed legacy browse, whose nonempty list is reused without a timestamp.
 fn readable_discography_rows(facts: &Json) -> Option<&[Json]> {
     let rows = facts.get("discography")?.as_arr()?;
+    let mut groups = BTreeSet::new();
     rows.iter()
         .all(|row| {
-            row.get("mbid")
-                .and_then(Json::as_str)
-                .is_some_and(|id| !id.trim().is_empty())
+            row.get("mbid").and_then(Json::as_str).is_some_and(|id| {
+                !id.trim().is_empty() && groups.insert(crate::musicbrainz::id_key(id))
+            }) && KnownRelease::readable_types(row.get("primary_type"), row.get("secondary_types"))
         })
         .then_some(rows)
 }
@@ -2558,12 +2729,40 @@ fn credit_link_from_json(row: &Json) -> Option<CreditLink> {
     })
 }
 
+fn readable_membership_snapshot(facts: &Json) -> bool {
+    facts.get("members").is_none_or(|members| {
+        members.as_arr().is_some_and(|rows| {
+            rows.iter().all(|member| {
+                member.get("mbid").and_then(Json::as_str).is_some()
+                    && matches!(
+                        member.get("side").and_then(Json::as_str),
+                        Some("player" | "group")
+                    )
+                    && member.get("attributes").is_none_or(|attributes| {
+                        attributes.as_arr().is_some_and(|values| {
+                            values.iter().all(|value| value.as_str().is_some())
+                        })
+                    })
+            })
+        })
+    })
+}
+
 fn readable_credit_snapshot(facts: &Json, kind: EntityKind) -> bool {
+    let readable_attributes = |value: &Json| {
+        value.get("attributes").is_none_or(|attributes| {
+            attributes.as_arr().is_some_and(|rows| {
+                rows.iter()
+                    .all(|row| row.get("name").and_then(Json::as_str).is_some())
+            })
+        })
+    };
     let readable_credits = |value: &Json| {
         value.get("credits").is_none_or(|credits| {
-            credits
-                .as_arr()
-                .is_some_and(|rows| rows.iter().all(|row| credit_required_fields(row).is_some()))
+            credits.as_arr().is_some_and(|rows| {
+                rows.iter()
+                    .all(|row| credit_required_fields(row).is_some() && readable_attributes(row))
+            })
         })
     };
     readable_credits(facts)
@@ -2571,7 +2770,17 @@ fn readable_credit_snapshot(facts: &Json, kind: EntityKind) -> bool {
             || facts.get("works").is_none_or(|works| {
                 works.as_arr().is_some_and(|rows| {
                     rows.iter().all(|work| {
-                        work.get("mbid").and_then(Json::as_str).is_some() && readable_credits(work)
+                        work.get("mbid").and_then(Json::as_str).is_some()
+                            && readable_attributes(work)
+                            && readable_credits(work)
+                            && work.get("parents").is_none_or(|parents| {
+                                parents.as_arr().is_some_and(|rows| {
+                                    rows.iter().all(|parent| {
+                                        parent.get("mbid").and_then(Json::as_str).is_some()
+                                            && readable_attributes(parent)
+                                    })
+                                })
+                            })
                     })
                 })
             }))
@@ -2602,6 +2811,7 @@ pub fn to_json(sources: &Sources) -> Json {
             match &r.facts {
                 Facts::Track(t) => {
                     facts.set("recording", opt_str(&t.recording));
+                    facts.set("acoustid_query", opt_str(&t.acoustid_query));
                     facts.set(
                         "score",
                         match t.score {
@@ -2629,6 +2839,9 @@ pub fn to_json(sources: &Sources) -> Json {
                                     let mut row = Json::obj();
                                     row.set("mbid", work.mbid.clone().into());
                                     row.set("title", work.title.clone().into());
+                                    if work.credit_only {
+                                        row.set("credit_only", true.into());
+                                    }
                                     row.set("relation_id", opt_str(&work.relation_id));
                                     row.set("relation_type", opt_str(&work.relation_type));
                                     row.set("relation_type_id", opt_str(&work.relation_type_id));
@@ -2964,7 +3177,35 @@ fn read_summary_languages(facts: Option<&Json>) -> Result<Vec<String>, crate::st
         }
         languages.push(code.to_string());
     }
+    if !languages.is_empty()
+        && let Some(summary) = facts
+            .and_then(|facts| facts.get("summary"))
+            .filter(|summary| !matches!(summary, Json::Null))
+    {
+        // A completed lookup must not turn unreadable prose into a cached
+        // absence, or reuse another language's answer for this preference.
+        if ["text", "url", "licence"].iter().any(|field| {
+            summary
+                .field_str(field)
+                .is_none_or(|value| value.trim().is_empty())
+        }) || !summary
+            .field_str("lang")
+            .is_some_and(|language| languages.contains(&language))
+        {
+            return Err(StoreError::Invalid("inconsistent completed summary"));
+        }
+    }
     Ok(languages)
+}
+
+fn read_source_id(row: &Json) -> Result<Option<String>, crate::store::StoreError> {
+    match row.get("source_id") {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Str(id)) => Ok(Some(id.clone())),
+        _ => Err(crate::store::StoreError::Invalid(
+            "source identity must be a string or null",
+        )),
+    }
 }
 
 /// Reads back what [`to_json`] wrote.
@@ -3020,28 +3261,57 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
         {
             return Err(StoreError::Invalid("source facts must be an object"));
         }
+        let relationships_complete = if matches!(
+            entity.kind,
+            EntityKind::Artist | EntityKind::Track | EntityKind::Release
+        ) {
+            match facts.and_then(|f| f.get("relationships_complete")) {
+                None => false,
+                Some(Json::Bool(value)) => *value,
+                _ => {
+                    return Err(StoreError::Invalid(
+                        "source relationship marker must be boolean",
+                    ));
+                }
+            }
+        } else {
+            false
+        };
+        if entity.kind == EntityKind::Artist
+            && relationships_complete
+            && facts.is_some_and(|facts| !readable_membership_snapshot(facts))
+        {
+            return Err(StoreError::Invalid(
+                "completed membership collections must be readable",
+            ));
+        }
         if matches!(entity.kind, EntityKind::Track | EntityKind::Release)
-            && facts.is_some_and(|facts| {
-                facts.field_optional_bool("relationships_complete") == Some(true)
-                    && !readable_credit_snapshot(facts, entity.kind)
-            })
+            && relationships_complete
+            && facts.is_some_and(|facts| !readable_credit_snapshot(facts, entity.kind))
         {
             return Err(StoreError::Invalid(
                 "completed credit collections must be readable",
             ));
         }
+        if entity.kind == EntityKind::Track
+            && facts
+                .and_then(|facts| facts.get("works"))
+                .and_then(Json::as_arr)
+                .is_some_and(|works| {
+                    works.iter().any(|work| {
+                        work.get("credit_only")
+                            .is_some_and(|value| value.as_bool().is_none())
+                    })
+                })
+        {
+            return Err(StoreError::Invalid(
+                "work credit scope marker must be boolean",
+            ));
+        }
         let facts = match entity.kind {
             EntityKind::Artist => Facts::Artist(ArtistFacts {
                 lookup_mbid: facts.and_then(|f| f.field_str("lookup_mbid")),
-                relationships_complete: match facts.and_then(|f| f.get("relationships_complete")) {
-                    None => false,
-                    Some(Json::Bool(value)) => *value,
-                    _ => {
-                        return Err(StoreError::Invalid(
-                            "artist relationship marker must be boolean",
-                        ));
-                    }
-                },
+                relationships_complete,
                 area: facts.and_then(|f| f.field_str("area")),
                 // Absent from every record written before this field existed,
                 // which is exactly what `Option` is for: those artists keep
@@ -3162,11 +3432,11 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                     .and_then(Json::as_arr)
                     .map(|rows| rows.iter().filter_map(credit_link_from_json).collect())
                     .unwrap_or_default(),
-                relationships_complete: facts
-                    .is_some_and(|f| f.field_bool("relationships_complete")),
+                relationships_complete,
             }),
             EntityKind::Track => Facts::Track(TrackFacts {
                 recording: facts.and_then(|f| f.field_str("recording")),
+                acoustid_query: facts.and_then(|f| f.field_str("acoustid_query")),
                 // Read back as a percentage and clamped, so a hand-edited
                 // file cannot put 4000 % beside somebody's tags.
                 score: facts
@@ -3182,10 +3452,7 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                     .and_then(Json::as_arr)
                     .map(|rows| rows.iter().filter_map(credit_link_from_json).collect())
                     .unwrap_or_default(),
-                relationships_complete: facts
-                    .and_then(|f| f.get("relationships_complete"))
-                    .and_then(Json::as_bool)
-                    .unwrap_or(false),
+                relationships_complete,
                 relationships_for: facts
                     .and_then(|f| f.field_str("relationships_for"))
                     .filter(|id| !id.trim().is_empty()),
@@ -3198,6 +3465,7 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                                 Some(WorkLink {
                                     mbid: work.field_str("mbid")?,
                                     title: work.field_str("title").unwrap_or_default(),
+                                    credit_only: work.field_bool("credit_only"),
                                     relation_id: work.field_str("relation_id"),
                                     relation_type: work.field_str("relation_type"),
                                     relation_type_id: work.field_str("relation_type_id"),
@@ -3293,7 +3561,11 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
             _ => Confidence::matched(0),
         };
 
-        let source = row.field_str("source").unwrap_or_default();
+        let source = match row.get("source") {
+            None => String::new(),
+            Some(Json::Str(source)) => source.clone(),
+            _ => return Err(StoreError::Invalid("source provider must be a string")),
+        };
         if !record_keys.insert((entity.kind, entity.key.clone(), source.clone())) {
             return Err(StoreError::Invalid("duplicate source records"));
         }
@@ -3301,7 +3573,7 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
         sources.records.push(SourceRecord {
             key: entity.key,
             source,
-            source_id: row.field_str("source_id"),
+            source_id: read_source_id(row)?,
             fetched_at: row.field_u64("fetched_at").unwrap_or(0),
             confidence,
             facts,
@@ -3313,17 +3585,25 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                 .field_str("entity")
                 .and_then(|token| EntityRef::parse_token(&token))
             else {
-                continue;
+                return Err(StoreError::Invalid(
+                    "source review must name a readable entity",
+                ));
             };
             let decision = match row.field_str("decision").as_deref() {
                 Some("accepted") => ReviewDecision::Accepted,
                 Some("rejected") => ReviewDecision::Rejected,
-                _ => continue,
+                _ => {
+                    return Err(StoreError::Invalid(
+                        "source review must contain a supported decision",
+                    ));
+                }
             };
             if sources.set_review(SourceReview {
                 entity,
-                source: row.field_str("source").unwrap_or_default(),
-                source_id: row.field_str("source_id"),
+                source: row
+                    .field_str("source")
+                    .ok_or(StoreError::Invalid("source review must name its provider"))?,
+                source_id: read_source_id(row)?,
                 decision,
                 reviewed_at: row.field_u64("reviewed_at").unwrap_or(0),
             }) {
@@ -3343,10 +3623,14 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                     .and_then(|value| EntityRef::parse_token(&value)),
                 row.field_str("provenance"),
             ) else {
-                continue;
+                return Err(StoreError::Invalid(
+                    "source credit exclusions must contain readable relationships",
+                ));
             };
             if !kind.starts_with("credit:") {
-                continue;
+                return Err(StoreError::Invalid(
+                    "source credit exclusions must describe credits",
+                ));
             }
             sources.exclude_credit(
                 RelationRef {
@@ -3354,7 +3638,7 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                     kind,
                     target,
                     provenance,
-                    source_id: row.field_str("source_id"),
+                    source_id: read_source_id(row)?,
                 },
                 row.field_u64("excluded_at").unwrap_or(0),
             );
