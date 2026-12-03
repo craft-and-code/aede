@@ -64,3 +64,37 @@ fn output_keeps_one_process_for_matching_tracks_and_reopens_for_a_new_format() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn preparing_output_refuses_an_observed_exit_with_open_input_for_any_next_format() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = crate::store_lock::test_support::Directory::new("output-early-exit");
+    let initial = OutputFormat::new(44_100, 2).unwrap();
+    let mut failures = Vec::new();
+    for next in [initial, OutputFormat::new(48_000, 2).unwrap()] {
+        for exit in [0, 7] {
+            let program = directory.path().join("sink");
+            std::fs::write(&program, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let mut output = OutputSession::with_program(program);
+            output.prepare(initial).unwrap();
+            // Wait only on this owned child, keeping the PCM input open.
+            output.process.as_mut().unwrap().wait().unwrap();
+            let result = output.prepare(next);
+            let refused = match &result {
+                Err(OutputError::Device(error)) if exit == 0 => {
+                    error.kind() == std::io::ErrorKind::BrokenPipe
+                }
+                Err(OutputError::Exit(status)) if exit != 0 => status.code() == Some(exit),
+                _ => false,
+            };
+            if !refused || output.process_id().is_some() || output.format().is_some() {
+                failures.push(format!("exit={exit}, next={next:?}: {result:?}"));
+            }
+            output.abort().unwrap();
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

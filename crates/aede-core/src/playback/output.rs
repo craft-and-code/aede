@@ -109,8 +109,11 @@ impl OutputSession {
             .layout()
             .ffmpeg_name()
             .ok_or(OutputError::InvalidLayout)?;
-        if self.format == Some(format) && self.input.is_some() && !self.poll_finished()? {
-            return Ok(OutputChange::Reused);
+        if self.input.is_some() {
+            self.poll_finished()?;
+            if self.format == Some(format) {
+                return Ok(OutputChange::Reused);
+            }
         }
         let changed = self.format.is_some_and(|held| held != format);
         self.finish()?;
@@ -155,7 +158,7 @@ impl OutputSession {
         drop(self.input.take());
     }
 
-    /// Return true after a successful child exit, or an error for failure.
+    /// Return true after a successful drain, or an error for a premature/failed exit.
     pub fn poll_finished(&mut self) -> Result<bool, OutputError> {
         let Some(process) = self.process.as_mut() else {
             return Ok(true);
@@ -163,11 +166,17 @@ impl OutputSession {
         let Some(status) = process.try_wait().map_err(OutputError::Device)? else {
             return Ok(false);
         };
-        drop(self.input.take());
+        let input_was_open = self.input.take().is_some();
         drop(self.process.take());
         self.format = None;
         if !status.success() {
             return Err(OutputError::Exit(status));
+        }
+        if input_was_open {
+            return Err(OutputError::Device(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "ffplay stopped before its PCM input was closed",
+            )));
         }
         Ok(true)
     }

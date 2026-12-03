@@ -454,3 +454,114 @@ fn a_required_clock_takes_priority_over_preferred_sample_format_and_channel_widt
             .is_err()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn m3_audit_ffplay_early_success_is_not_reopened_as_a_natural_transition() {
+    use std::ffi::OsStr;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant, SystemTime};
+
+    use super::{BackendChoice, LocalOutput, NativeSelection};
+
+    fn wait_for(mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ready() {
+            assert!(
+                Instant::now() < deadline,
+                "owned output did not reach its test barrier"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    const TEST_BIN: &str = "aede-test-ffplay-exit-bin";
+    let child_bin = std::env::var_os("PATH")
+        .and_then(|path| std::env::split_paths(&path).next())
+        .filter(|path| path.file_name() == Some(OsStr::new(TEST_BIN)));
+    if let Some(bin) = child_bin {
+        let scenario = std::fs::read_to_string(bin.join("scenario")).unwrap();
+        let starts = bin.join("ffplay.starts");
+        let format = aede_core::playback::format::PcmStreamFormat::new(48_000, 2).unwrap();
+        let mut output =
+            LocalOutput::with_selection(BackendChoice::Ffplay, NativeSelection::default()).unwrap();
+        output.prepare(format).unwrap();
+        if scenario == "early" {
+            let mut observed = None;
+            wait_for(|| {
+                let decision = output.needs_reopen(format);
+                let ended =
+                    matches!(&output, LocalOutput::Ffplay(raw) if raw.process_id().is_none());
+                if decision.is_err() || ended {
+                    observed = Some(decision);
+                    true
+                } else {
+                    false
+                }
+            });
+            let refused = observed.unwrap().is_err();
+            if !refused {
+                output.prepare(format).unwrap();
+                wait_for(|| std::fs::read(&starts).is_ok_and(|bytes| bytes.len() == 2));
+            }
+            let count = std::fs::read(&starts).unwrap().len();
+            let _ = output.abort();
+            assert!(
+                refused && count == 1,
+                "successful exit while PCM input remains open must refuse instead of relaunching: refused={refused}, children={count}"
+            );
+        } else {
+            assert_eq!(scenario, "drained");
+            for run in 1..=2 {
+                if run == 2 {
+                    assert!(!output.needs_reopen(format).unwrap());
+                    output.prepare(format).unwrap();
+                }
+                output.write_all(&[0; 16]).unwrap();
+                output.close_input();
+                wait_for(|| output.drain_progress().unwrap().drained);
+                output.finish().unwrap();
+                assert_eq!(std::fs::read(&starts).unwrap().len(), run);
+            }
+            output.abort().unwrap();
+        }
+        return;
+    }
+
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("aede_ffplay_exit_{}_{nonce}", std::process::id()));
+    let mut failures = Vec::new();
+    for scenario in ["early", "drained"] {
+        let bin: PathBuf = root.join(scenario).join(TEST_BIN);
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("ffplay");
+        let script = if scenario == "early" {
+            "#!/bin/sh\nprintf x >> \"$0.starts\"\nexit 0\n"
+        } else {
+            "#!/bin/sh\nprintf x >> \"$0.starts\"\nexec /bin/cat >/dev/null\n"
+        };
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(bin.join("scenario"), scenario).unwrap();
+        // The helper changes PATH only in the owned child; the private basename
+        // also identifies that child branch without process-global environment edits.
+        let result =
+            crate::commands::fetch_test_capture::current_test("PATH", bin.to_str().unwrap());
+        if !result.status.success() {
+            failures.push(format!(
+                "{scenario}: {}\n{}\n{}",
+                result.status,
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            ));
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
