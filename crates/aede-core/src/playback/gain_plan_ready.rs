@@ -142,6 +142,7 @@ pub struct ReadyNormalization<'a> {
     legacy_seed: Option<Arc<Conclusions>>,
     groups: Vec<Vec<usize>>,
     prepared: Vec<bool>,
+    prepared_files: Vec<Option<ProgrammeFile>>,
     learnable_album_starts: Vec<bool>,
     plans: Vec<Option<GainPlan>>,
     capture: Option<Capture>,
@@ -285,6 +286,7 @@ impl<'a> ReadyNormalization<'a> {
                 Vec::new()
             },
             prepared: vec![false; paths.len()],
+            prepared_files: vec![None; paths.len()],
             learnable_album_starts: vec![false; paths.len()],
             plans: vec![None; paths.len()],
             capture: None,
@@ -435,6 +437,27 @@ impl<'a> ReadyNormalization<'a> {
             return Ok(gain.map(metadata_plan));
         }
         if self.mode == NormalizationMode::Album {
+            if self.prepared[index] {
+                // ponytail: the frozen programme needs O(n) identity reads per opening;
+                // batch source stamps if very large programmes need fewer filesystem calls.
+                let indices = self
+                    .groups
+                    .iter()
+                    .find(|group| group.contains(&index))
+                    .ok_or("playback album group is missing")?;
+                for &source in indices {
+                    if let Some(file) = &self.prepared_files[source]
+                        && loudness::identity_with_rate(
+                            &self.paths[source],
+                            self.source_selection(source),
+                            self.decoding,
+                            self.dsd_rate,
+                        )? != *file
+                    {
+                        return Err("audio programme changed after normalization was prepared; restart playback".into());
+                    }
+                }
+            }
             if !self.prepared[index] {
                 self.prepare_album(index)?;
             } else if self.capture.is_none() && self.learnable_album_starts[index] {
@@ -560,6 +583,9 @@ impl<'a> ReadyNormalization<'a> {
                     .map_err(|error| Box::new(error) as Box<dyn Error>)
             })
             .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+        for (&source, file) in indices.iter().zip(&files) {
+            self.prepared_files[source] = Some(file.clone());
+        }
         if metadata
             .iter()
             .all(|gain| gain.is_some_and(|gain| is_requested_scope(gain.source, self.mode)))

@@ -12,6 +12,8 @@ AEDE_AUDIO_BACKEND choisit la sortie locale : absent, essayer native puis ffplay
 
 `--dsp-profile FILE` charge le profil complet partagé Aède : préampli, graves/aigus, égaliseur paramétrique de 1 à 32 bandes, convolution à coefficients intégrés, crossfeed et protection true peak. Le profil sélectionne DSP et ne se combine pas avec `--normalize`, `--bass` ou `--treble`, une route originale DoP/bit-perfect ou `--list-devices`. Un document version 1 contient `version`, `processing`, `normalize`, `bass`, `treble`, `preamp` et les effets facultatifs ; les valeurs et ressources sont validées par le même code que les clients natifs. Les analyses restent faites sur la source originale. Voir le [contrat partagé](../../design/shared-audio.md). Les profils peuvent aussi conserver les preuves d’une correction acoustique guidée et les réglages de routage, gain/polarité, délai, EQ et IR mono des canaux source avant réduction en stéréo. La disposition des canaux doit correspondre exactement. Ces traitements sont refusés dans les modes de restitution des bits originaux. La capture microphone relève du service SDK/client natif explicite ; lancer la lecture CLI ne déclenche aucune mesure.
 
+La normalisation d’album préparée conserve un gain fixe. Chaque réutilisation vérifie l’identité source de tous les membres de l’album, y compris ceux déjà joués. Une source modifiée provoque un refus et demande un nouveau démarrage, plutôt que réutiliser une ancienne mesure ou changer le gain au milieu de l’album.
+
 ## Syntaxe et arguments
 
 ```text

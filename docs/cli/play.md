@@ -12,6 +12,8 @@ AEDE_AUDIO_BACKEND chooses local output: unset tries native then ffplay; native 
 
 `--dsp-profile FILE` loads the complete shared Aède profile: preamp, shelves, 1–32 parametric bands, inline convolution, crossfeed and true-peak protection. It selects DSP and refuses separate `--normalize`, `--bass` or `--treble`, original-bit DoP/bit-perfect routes and `--list-devices`. Version-one documents contain `version`, `processing`, `normalize`, `bass`, `treble`, `preamp` and optional effects, validated by the same code as native clients. Analyses still read original source audio. See the [shared contract](../design/shared-audio.md). Profiles can also retain independent guided room-EQ evidence and source-channel routing/gain/polarity/delay/EQ/mono IR before stereo downmix. Source controls require an exact known speaker mask and are refused on a different layout. Original-bit routes refuse active correction; analyses and source integrity still observe unmodified decoder PCM. Microphone acquisition is an explicit optional SDK/native-client service, not an automatic CLI playback action.
 
+Prepared album normalization retains one fixed gain. Each reuse checks the source identities of every album member, including members already played. A changed source refuses playback and requires a new start instead of applying an old measurement or changing gain midway through the album.
+
 ## Syntax and arguments
 
 ```text

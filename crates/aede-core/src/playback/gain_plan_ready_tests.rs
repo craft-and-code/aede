@@ -439,6 +439,106 @@ fn gain_reuse_only_never_captures_or_publishes_unknown_track_or_album_loudness()
     std::fs::remove_dir_all(directory).expect("cleanup");
 }
 
+#[test]
+fn prepared_album_gain_refuses_a_changed_successor_before_reusing_its_measurement() {
+    let mut failures = Vec::new();
+    for tagged in [false, true] {
+        for changed in [None, Some(0_usize), Some(1)] {
+            let directory = root();
+            let names = ["first.flac", "second.flac"];
+            let paths = vec![fixture(&directory, names[0]), fixture(&directory, names[1])];
+            if tagged {
+                let source = replaygain_fixture(&directory);
+                for path in &paths {
+                    std::fs::copy(&source, path).unwrap();
+                }
+            }
+            for path in &paths {
+                set_subsecond_identity(path, 100_000_000);
+            }
+            let files = paths
+                .iter()
+                .map(|path| loudness::identity(path).unwrap())
+                .collect::<Vec<_>>();
+            let cache_path = conclusions::conclusions_path(&directory);
+            conclusions::save(
+                &Conclusions {
+                    loudness_programmes: vec![CachedProgramme {
+                        listening_stereo: false,
+                        files: files.clone(),
+                        measurement: Some(loudness::Measurement {
+                            integrated_lufs: -24.,
+                            true_peak: Some(0.1),
+                        }),
+                    }],
+                    ..Default::default()
+                },
+                &cache_path,
+            )
+            .unwrap();
+            let original_cache = std::fs::read(&cache_path).unwrap();
+            let original_first = std::fs::read(&paths[0]).unwrap();
+            let mut session =
+                ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album)
+                    .unwrap();
+            let first = session.prepare(0).unwrap().unwrap();
+            assert_eq!(
+                first.label,
+                if tagged {
+                    "ReplayGain album"
+                } else {
+                    "measured album"
+                }
+            );
+            assert_eq!(first.gain_db, if tagged { -6. } else { 6. });
+            assert_eq!(first.source_peak, Some(if tagged { 0.9 } else { 0.1 }));
+            assert!(!session.is_measuring());
+
+            if let Some(index) = changed {
+                let original = std::fs::read(&paths[index]).unwrap();
+                fixture_from(&directory, names[index], "playback-dualmono.flac");
+                set_subsecond_identity(&paths[index], 900_000_000);
+                assert_ne!(std::fs::read(&paths[index]).unwrap(), original);
+                assert_ne!(loudness::identity(&paths[index]).unwrap(), files[index]);
+                // The replacement remains valid audio, so opening the source alone
+                // cannot reject the stale loudness decision prepared for its predecessor.
+                let mut decoder =
+                    crate::playback::decoder::FileDecoder::open(&paths[index]).unwrap();
+                let mut samples = vec![0.; 4096 * usize::from(decoder.channels())];
+                assert!(decoder.read_frames(&mut samples).unwrap() > 0);
+            }
+            let sources_before_prepare = paths
+                .iter()
+                .map(|path| std::fs::read(path).unwrap())
+                .collect::<Vec<_>>();
+
+            let second = session.prepare(1);
+            if changed.is_some() {
+                if let Ok(plan) = second {
+                    failures.push(format!(
+                        "tagged={tagged}, changed={changed:?}: reused a prepared album decision: {:?}",
+                        plan.map(|plan| (plan.label, plan.gain_db, plan.source_peak))
+                    ));
+                }
+            } else {
+                let second = second.unwrap().unwrap();
+                assert_eq!(second.label, first.label);
+                assert_eq!(second.gain_db, first.gain_db);
+                assert_eq!(second.source_peak, first.source_peak);
+            }
+            assert_eq!(std::fs::read(&cache_path).unwrap(), original_cache);
+            if changed != Some(0) {
+                assert_eq!(std::fs::read(&paths[0]).unwrap(), original_first);
+            }
+            for (path, expected) in paths.iter().zip(sources_before_prepare) {
+                assert_eq!(std::fs::read(path).unwrap(), expected);
+            }
+            std::fs::remove_dir_all(directory).unwrap();
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn replaygain_fixture(directory: &Path) -> PathBuf {
     let path = fixture(directory, "tagged.flac");
     let original = std::fs::read(&path).expect("FLAC bytes");
