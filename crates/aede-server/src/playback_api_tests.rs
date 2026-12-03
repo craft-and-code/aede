@@ -1572,3 +1572,180 @@ fn explicit_float64_transport_keeps_double_precision_processed_samples() {
         }
     });
 }
+
+// A protocol-size refusal may close TCP without sending a JSON error first.
+// Preserve Socket's normal framing checks; timeouts and malformed frames still fail.
+fn native_control_frame_or_disconnect(socket: &mut Socket) -> Option<ServerFrame> {
+    if socket.buffered.is_empty() {
+        let mut byte = [0];
+        match socket.stream.read(&mut byte) {
+            Ok(0) => return None,
+            Ok(_) => socket.buffered.push(byte[0]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+                ) =>
+            {
+                return None;
+            }
+            Err(error) => panic!("expected a protocol response or transport refusal: {error}"),
+        }
+    }
+    Some(socket.next())
+}
+
+async fn native_control_slots_released(fixture: &Fixture) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while fixture.0.playback_slots.available_permits() != MAX_PLAYBACKS {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("a closed control test must release its audio admission");
+}
+
+#[test]
+fn native_websocket_controls_enforce_four_kib_before_start_and_acknowledgement() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 400).await;
+        let original = std::fs::read(&installed.path).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let user_path = user::user_path(&fixture.0.data_dir);
+        let padded = |frame: serde_json::Value, bytes: usize| {
+            let mut text = frame.to_string();
+            assert!(text.len() <= bytes);
+            text.push_str(&" ".repeat(bytes - text.len()));
+            assert_eq!(text.len(), bytes);
+            text
+        };
+        let mut failures = Vec::new();
+        for bytes in [4096, 4097] {
+            let before = std::fs::read(&user_path).ok();
+            let mut socket = upgraded_socket(address, &token);
+            socket.send_text(&padded(
+                serde_json::json!({"type":"start","track":installed.reference,"normalize":"off"}),
+                bytes,
+            ));
+            let admitted = match native_control_frame_or_disconnect(&mut socket) {
+                Some(ServerFrame::Text(frame)) if frame["type"] == "format" => true,
+                Some(ServerFrame::Text(frame)) => {
+                    assert_eq!(frame["type"], "error", "{frame}");
+                    false
+                }
+                Some(ServerFrame::Close) | None => false,
+                Some(ServerFrame::Binary(_)) => panic!("PCM preceded its format"),
+            };
+            if admitted != (bytes == 4096) {
+                failures.push(format!("start bytes={bytes}: admitted={admitted}"));
+            }
+            drop(socket);
+            native_control_slots_released(&fixture).await;
+            assert_eq!(
+                std::fs::read(&user_path).ok(),
+                before,
+                "an unacknowledged start creates no private evidence"
+            );
+        }
+        for bytes in [4096, 4097] {
+            let before = std::fs::read(&user_path).ok();
+            let mut socket = upgraded_socket(address, &token);
+            start(&mut socket, &installed.reference);
+            assert!(matches!(socket.next(), ServerFrame::Text(frame) if frame["type"] == "format"));
+            let mut received = 0;
+            while received < 400 {
+                match socket.next() {
+                    ServerFrame::Binary(data) => received += data.len() / 4,
+                    _ => panic!("the admitted ordinary source must send its complete PCM"),
+                }
+            }
+            assert_eq!(received, 400);
+            socket.send_text(&padded(
+                serde_json::json!({"type":"ack","frames":400}),
+                bytes,
+            ));
+            let recorded = loop {
+                match native_control_frame_or_disconnect(&mut socket) {
+                    Some(ServerFrame::Text(frame)) if frame["type"] == "eof" => {
+                        assert_eq!(frame["frames"], 400)
+                    }
+                    Some(ServerFrame::Text(frame)) if frame["type"] == "recorded" => {
+                        assert_eq!(frame["ms_played"], 50);
+                        assert_eq!(frame["completed"], true);
+                        break true;
+                    }
+                    Some(ServerFrame::Text(frame)) => {
+                        assert_eq!(frame["type"], "error", "{frame}");
+                        break false;
+                    }
+                    Some(ServerFrame::Close) | None => break false,
+                    Some(ServerFrame::Binary(_)) => panic!("no audio remains after this ACK"),
+                }
+            };
+            if recorded != (bytes == 4096) {
+                failures.push(format!(
+                    "ACK bytes={bytes}: listening record accepted={recorded}"
+                ));
+            }
+            drop(socket);
+            native_control_slots_released(&fixture).await;
+            if bytes > 4096 && std::fs::read(&user_path).ok() != before {
+                failures.push("oversized ACK rewrote private listening evidence".into());
+            }
+        }
+        server.abort();
+        assert_eq!(std::fs::read(&installed.path).unwrap(), original);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
+
+#[test]
+fn native_websocket_input_limit_keeps_large_album_documents_in_output() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = crate::playback_test_support::install_stereo_wav(&fixture, 400).await;
+        let original = std::fs::read(&installed.path).unwrap();
+        let owner = fixture.accounts().find("alice").unwrap().id.clone();
+        let album = {
+            let catalog = fixture.0.catalog.read().await;
+            let catalog = catalog.as_ref().unwrap();
+            let track = EntityRef::parse_token(&installed.reference).unwrap().resolve(catalog).unwrap();
+            EntityRef::of(catalog, EntityKind::Release, catalog.track(track).unwrap().release_id.unwrap()).unwrap()
+        };
+        let mut profile = aede_audio::playback::PlaybackProfile::neutral();
+        profile.preamp = -3.;
+        profile.effects.equalizer.enabled = true;
+        profile.effects.equalizer.band_count = 32;
+        profile.effects.equalizer.bands = vec![aede_audio::dsp::equalizer::Band::default(); 32];
+        profile.effects.equalizer.right = Some(Box::new(profile.effects.equalizer.clone()));
+        profile.effects.equalizer.channels_linked = false;
+        let correction = user::AlbumProfile::from_profile(&profile).unwrap();
+        let document = correction.document();
+        assert!(document.len() > 4096);
+        assert!(document.len() <= aede_audio::playback::MAX_ALBUM_PROFILE_BYTES);
+        let mut data = UserData::default();
+        data.entry(&owner, &album, 1).album_dsp = Some(Arc::new(correction));
+        let user_path = user::user_path(&fixture.0.data_dir);
+        user::save(&data, &user_path).unwrap();
+        let before = std::fs::read(&user_path).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let mut socket = upgraded_socket(address, &token);
+        let request = serde_json::json!({"type":"start","track":installed.reference,"interactive":true,"normalize":"off","album_dsp":"client"}).to_string();
+        assert!(request.len() < 4096);
+        socket.send_text(&request);
+        assert!(matches!(socket.next(), ServerFrame::Text(frame) if frame["type"] == "queue"));
+        let ServerFrame::Text(format) = socket.next() else { panic!("album format before PCM") };
+        assert_eq!(format["type"], "format");
+        assert_eq!(format["client_dsp"], true);
+        assert_eq!(format["album_dsp"].as_str(), Some(document.as_str()));
+        assert!(format.to_string().len() > 4096);
+        drop(socket);
+        native_control_slots_released(&fixture).await;
+        server.abort();
+        assert_eq!(std::fs::read(&user_path).unwrap(), before);
+        assert_eq!(std::fs::read(&installed.path).unwrap(), original);
+    });
+}

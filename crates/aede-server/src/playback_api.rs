@@ -100,8 +100,8 @@ async fn playback(
     auth::require_mutation(&live)?;
     let shutdown = state.shutdown.subscribe();
     Ok(ws
-        .max_message_size(aede_audio::playback::MAX_PROFILE_BYTES + MAX_CONTROL_MESSAGE_BYTES)
-        .max_frame_size(aede_audio::playback::MAX_PROFILE_BYTES + MAX_CONTROL_MESSAGE_BYTES)
+        .max_message_size(MAX_CONTROL_MESSAGE_BYTES)
+        .max_frame_size(MAX_CONTROL_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
             playback_stream(socket, state, principal, permit, shutdown).await;
         }))
