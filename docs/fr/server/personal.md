@@ -33,6 +33,8 @@ Sélecteur `ref` obligatoire dans l’URL ; patch JSON avec au moins l’un de c
 
 Un champ absent reste inchangé. `{}` est refusé. Les tags de réponse sont triés. Sans favori/étoiles/note/tag restants, l’annotation est supprimée plutôt que conservée vide. Aucun tag/fichier audio ne change.
 
+Une mutation dont le nettoyage supprimerait une première annotation vide et réexposerait une autre annotation non vide conservée pour le même propriétaire et la même référence exacte est refusée avant sauvegarde avec `409 annotation_changed`. Les enregistrements restent intacts et l’annotation suivante n’est pas réexposée. Le message ne révèle ni propriétaire, ni référence, ni note. Les vides isolés et les groupes de doublons entièrement vides restent supprimés normalement.
+
 Utilisez un client séparant paramètres d’URL et corps JSON. Avec curl, placez la référence déjà encodée pour URL dans `AEDE_REF_URL`, puis :
 
 ```sh

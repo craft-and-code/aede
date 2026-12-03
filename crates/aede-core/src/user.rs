@@ -651,9 +651,27 @@ impl UserData {
     ///
     /// Called after every change, so that un-loving the one album somebody ever
     /// loved leaves nothing behind.
-    pub fn forget_empty(&mut self) {
+    /// Refuses cleanup if deleting the first exact legacy record would expose
+    /// another retained annotation. The error leaves both tables untouched.
+    pub fn forget_empty(&mut self) -> Result<(), crate::store::StoreError> {
+        {
+            let mut first = BTreeMap::new();
+            for annotation in &self.annotations {
+                let empty = annotation.is_empty();
+                if *first
+                    .entry((&annotation.owner, &annotation.target))
+                    .or_insert(empty)
+                    && !empty
+                {
+                    return Err(crate::store::StoreError::Invalid(
+                        "clearing annotations would expose retained duplicates",
+                    ));
+                }
+            }
+        }
         self.annotations.retain(|a| !a.is_empty());
         self.relation_annotations.retain(|a| !a.is_empty());
+        Ok(())
     }
 
     /// Personal annotation for one relation, if one exists.

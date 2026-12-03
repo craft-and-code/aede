@@ -36,7 +36,7 @@ fn read(args: &Args, catalog: &Catalog) -> Result<UserData, Box<dyn Error>> {
 
 fn write(args: &Args, data: &mut UserData, catalog: &Catalog) -> Res {
     user::reconcile(data, catalog);
-    data.forget_empty();
+    data.forget_empty()?;
     user::save(data, &user::user_path(&data_dir(args)))?;
     Ok(())
 }

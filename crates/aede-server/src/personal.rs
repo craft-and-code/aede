@@ -749,7 +749,13 @@ fn locked_update<T>(
     ) {
         eprintln!("Private achievement projection retained after failure: {failure}");
     }
-    data.forget_empty();
+    data.forget_empty().map_err(|_| {
+        error(
+            StatusCode::CONFLICT,
+            "annotation_changed",
+            "conflicting retained annotations prevent this change",
+        )
+    })?;
     owner.recheck(state)?;
     user::save(&data, &user::user_path(data_dir)).map_err(|failure| {
         eprintln!("API user data write failed: {failure}");

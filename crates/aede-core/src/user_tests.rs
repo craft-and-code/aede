@@ -629,12 +629,127 @@ fn one_record_holds_every_kind_of_opinion() {
 }
 
 #[test]
+fn annotation_cleanup_preserves_retained_duplicates_before_removing_any_empty_record() {
+    let target = EntityRef::new(EntityKind::Release, "artist|album|/music/album");
+    let empty = Annotation {
+        owner: "alice".into(),
+        target: target.clone(),
+        created_at: 10,
+        updated_at: 20,
+        ..Default::default()
+    };
+    let mut retained = empty.clone();
+    retained.loved = true;
+    retained.rating = Some(4);
+    retained.note = Some("Retained duplicate".into());
+    retained.tags.insert("retained tag".into());
+    retained.created_at = 1;
+    retained.updated_at = 2;
+    let mut other_owner = retained.clone();
+    other_owner.owner = "bob".into();
+    let mut other_target = retained.clone();
+    other_target.target = EntityRef::new(EntityKind::Release, "artist|other|/music/other");
+    let relation = crate::graph::RelationRef {
+        source: EntityRef::new(EntityKind::Artist, "known artist"),
+        kind: "credit:performer".into(),
+        target: EntityRef::new(EntityKind::Recording, "recording-id"),
+        provenance: "musicbrainz".into(),
+        source_id: Some("empty-relation".into()),
+    };
+    let mut relations = UserData::default();
+    relations.relation_entry("alice", &relation, 3);
+    let mut retained_relation = relations.relation_annotations[0].clone();
+    retained_relation.relation.source_id = Some("retained-relation".into());
+    retained_relation.note = Some("Retained relation note".into());
+    relations
+        .relation_annotations
+        .push(retained_relation.clone());
+
+    let cases = [
+        (
+            "first empty before retained content",
+            vec![empty.clone(), retained.clone()],
+            None,
+        ),
+        (
+            "intervening empty duplicate does not hide the conflict",
+            vec![empty.clone(), empty.clone(), retained.clone()],
+            None,
+        ),
+        ("singleton empty", vec![empty.clone()], Some(Vec::new())),
+        (
+            "all duplicates empty",
+            vec![empty.clone(), empty.clone()],
+            Some(Vec::new()),
+        ),
+        (
+            "first populated record keeps precedence",
+            vec![retained.clone(), empty.clone(), retained.clone()],
+            Some(vec![retained.clone(), retained.clone()]),
+        ),
+        (
+            "another owner is independent",
+            vec![empty.clone(), other_owner.clone()],
+            Some(vec![other_owner]),
+        ),
+        (
+            "another target is independent",
+            vec![empty, other_target.clone()],
+            Some(vec![other_target]),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, annotations, expected) in cases {
+        let mut data = UserData {
+            annotations,
+            relation_annotations: relations.relation_annotations.clone(),
+            ..Default::default()
+        };
+        let before = data.clone();
+        let document = to_json(&data).to_string_pretty();
+        let result = data.forget_empty();
+        match expected {
+            None => {
+                if result.is_ok() {
+                    failures.push(format!("{name}: ambiguous cleanup was accepted"));
+                }
+                let annotations_unchanged = data.annotations == before.annotations;
+                let relations_unchanged = data.relation_annotations == before.relation_annotations;
+                let document_unchanged = to_json(&data).to_string_pretty() == document;
+                if !annotations_unchanged || !relations_unchanged || !document_unchanged {
+                    failures.push(format!(
+                        "{name}: annotations unchanged={annotations_unchanged}, relations unchanged={relations_unchanged}, document unchanged={document_unchanged}"
+                    ));
+                }
+            }
+            Some(annotations) => {
+                if result.is_err() {
+                    failures.push(format!("{name}: safe cleanup was refused"));
+                }
+                let expected = UserData {
+                    annotations,
+                    relation_annotations: vec![retained_relation.clone()],
+                    ..Default::default()
+                };
+                if data.annotations != expected.annotations
+                    || data.relation_annotations != expected.relation_annotations
+                    || to_json(&data).to_string_pretty() != to_json(&expected).to_string_pretty()
+                {
+                    failures.push(format!("{name}: safe cleanup changed retained data"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn a_record_that_says_nothing_is_forgotten() {
     let mut data = UserData::default();
     let target = EntityRef::new(EntityKind::Artist, "deicide");
     data.entry(LOCAL_USER, &target, 10).loved = true;
     data.entry(LOCAL_USER, &target, 10).loved = false;
-    data.forget_empty();
+    data.forget_empty().unwrap();
     assert!(data.annotations.is_empty(), "no empty shell left behind");
 }
 
@@ -647,7 +762,7 @@ fn a_note_with_nothing_written_in_it_is_forgotten_too() {
     let mut data = UserData::default();
     let target = EntityRef::new(EntityKind::Artist, "deicide");
     data.entry(LOCAL_USER, &target, 10).note = Some(String::new());
-    data.forget_empty();
+    data.forget_empty().unwrap();
     assert!(
         data.annotations.is_empty(),
         "a blank note is not content to keep the record for"
@@ -657,13 +772,13 @@ fn a_note_with_nothing_written_in_it_is_forgotten_too() {
     // nothing more than one of zero.
     let mut data = UserData::default();
     data.entry(LOCAL_USER, &target, 10).note = Some("  \n\n ".into());
-    data.forget_empty();
+    data.forget_empty().unwrap();
     assert!(data.annotations.is_empty());
 
     // Real text still keeps the record, exactly as before.
     let mut data = UserData::default();
     data.entry(LOCAL_USER, &target, 10).note = Some("the reissue is better".into());
-    data.forget_empty();
+    data.forget_empty().unwrap();
     assert_eq!(data.annotations.len(), 1, "a real note is content");
 }
 

@@ -93,7 +93,8 @@ async fn locked(
         };
         authentication::recheck_blocking(&state, &identity)?;
         if mutation {
-            data.forget_empty();
+            data.forget_empty()
+                .map_err(|_| failure("conflicting retained annotations prevent this change"))?;
             user::save(&data, &user::user_path(&state.data_dir))
                 .map_err(|_| failure("personal data could not be saved"))?;
         }

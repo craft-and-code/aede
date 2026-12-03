@@ -35,6 +35,8 @@ Required `ref` query selector; JSON patch with one or more of these fields:
 
 Omitting a field leaves it unchanged. Empty `{}` is refused. Tag order in the response is sorted. A resulting annotation with no personal value is removed rather than retaining an empty record; track omissions and album DSP bindings also retain it. No audio tags/files are edited.
 
+If a mutation's cleanup would remove an empty first annotation and expose another retained nonempty annotation for the same owner and exact reference, it returns `409 annotation_changed` before saving. The stored records remain intact and the later annotation is not exposed. The error reveals no owner, reference or note. Single empty records and groups containing only empty duplicates are still removed normally.
+
 Keep selector and JSON body separate: curl's `--get` can move data into the query. Use a URL with an already URL-encoded reference plus `-X PUT -d 'JSON'`, or a client that separately specifies query and JSON. After assigning a URL-encoded token from a previous response to `AEDE_REF_URL`:
 
 ```sh

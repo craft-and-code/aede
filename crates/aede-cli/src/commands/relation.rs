@@ -207,7 +207,7 @@ fn change_annotation(
         }
     }
     entry.updated_at = now;
-    data.forget_empty();
+    data.forget_empty()?;
     Ok(())
 }
 

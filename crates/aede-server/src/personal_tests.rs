@@ -1011,6 +1011,117 @@ fn m2_boundaries_audit_annotation_index_keeps_the_first_exact_record() {
 }
 
 #[test]
+fn m2_personal_cleanup_audit_clear_preserves_retained_duplicates_until_resolved() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{encoded, start_server, test_runtime};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let accounts = fixture.accounts();
+    let alice_id = accounts.find("alice").unwrap().id.clone();
+    let bob_id = accounts.find("bob").unwrap().id.clone();
+    let catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let target = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let route = format!("/api/me/v1/annotation?ref={}", encoded(&target.to_token()));
+    let path = user::user_path(&fixture.0.data_dir);
+    let mut initial = UserData::default();
+    initial.entry(&alice_id, &target, 1).note = Some("Current note".into());
+    let first = initial.annotations[0].clone();
+    let mut retained = first.clone();
+    retained.loved = true;
+    retained.note = Some("Retained duplicate".into());
+    initial.annotations.push(retained.clone());
+    initial.entry(&bob_id, &target, 2).note = Some("Other owner's note".into());
+    let bob = initial.annotations.last().unwrap().clone();
+    let seed = |data: &UserData| {
+        let _writer = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+        user::save(data, &path).unwrap();
+        assert_eq!(
+            user::load(&path).unwrap().unwrap().annotations,
+            data.annotations
+        );
+    };
+    seed(&initial);
+    let before = std::fs::read(&path).unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let (status, current, _) = http(address, "GET", &route, Some(&alice), "");
+    assert_eq!(status, 200, "{current}");
+    assert_eq!(current["annotation"]["note"], "Current note");
+    assert_eq!(current["annotation"]["loved"], false);
+
+    let mut differences = Vec::new();
+    for attempt in 0..2 {
+        let (status, reply, _) = http(address, "PUT", &route, Some(&alice), r#"{"note":null}"#);
+        let unchanged = std::fs::read(&path).unwrap() == before;
+        let (read_status, current, _) = http(address, "GET", &route, Some(&alice), "");
+        if status != 409
+            || reply["error"]["code"] != "annotation_changed"
+            || !unchanged
+            || read_status != 200
+            || current["annotation"]["note"] != "Current note"
+            || current["annotation"]["loved"] != false
+            || reply.to_string().contains(&bob_id)
+            || reply.to_string().contains("Other owner's note")
+        {
+            differences.push(format!(
+                "clear attempt {attempt}: status={status}, reply={reply}, unchanged={unchanged}, read={read_status}/{current}"
+            ));
+        }
+    }
+
+    seed(&initial);
+    let (status, reply, _) = http(
+        address,
+        "PUT",
+        &route,
+        Some(&alice),
+        r#"{"note":"Updated note"}"#,
+    );
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["annotation"]["note"], "Updated note");
+    let saved = user::load(&path).unwrap().unwrap();
+    assert_eq!(
+        saved.annotations[1], retained,
+        "the later proof remains intact"
+    );
+    assert_eq!(saved.annotations[2], bob);
+    assert_eq!(
+        http(address, "GET", &route, Some(&alice), "").1["annotation"]["note"],
+        "Updated note"
+    );
+
+    for empty_duplicates in [false, true] {
+        let mut data = UserData::default();
+        data.annotations.push(first.clone());
+        if empty_duplicates {
+            data.annotations[0].note = None;
+            data.annotations.push(data.annotations[0].clone());
+        }
+        // The same exact target under another owner never forms a duplicate.
+        data.annotations.push(bob.clone());
+        seed(&data);
+        for attempt in 0..2 {
+            let (status, reply, _) = http(address, "PUT", &route, Some(&alice), r#"{"note":null}"#);
+            assert_eq!(
+                status, 200,
+                "empty duplicates={empty_duplicates}, attempt={attempt}: {reply}"
+            );
+            assert!(reply["annotation"].is_null(), "{reply}");
+            let (status, current, _) = http(address, "GET", &route, Some(&alice), "");
+            assert_eq!(status, 200, "{current}");
+            assert!(current["annotation"].is_null(), "{current}");
+            assert_eq!(
+                user::load(&path).unwrap().unwrap().annotations,
+                vec![bob.clone()]
+            );
+        }
+    }
+    server.abort();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
 fn annotation_index_is_owner_private_and_keeps_unknown_targets_out_of_results() {
     let state = crate::test_support::sample_state();
     let catalog = state.catalog.blocking_read().clone().unwrap();
