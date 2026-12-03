@@ -20,8 +20,8 @@ use axum::response::Response;
 use hyper::body::{Body as HttpBody, Bytes, Frame, SizeHint};
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 
-use super::ProtocolError;
 use super::authentication::{self, Identity};
+use super::{ProtocolError, transcode};
 use crate::ApiState;
 use crate::playback_api::{TrackSource, source_from_catalog, validate_source};
 
@@ -126,8 +126,14 @@ struct Opened {
     generated: Option<aede_audio::dsd::sacd_export::Reader>,
     rendered_file: Option<File>,
     rendition: Option<aede_core::playback::network::Rendition>,
+    transcoded: Option<transcode::Encoded>,
     source: TrackSource,
     _permit: Arc<OwnedSemaphorePermit>,
+}
+
+struct Processing {
+    profile: aede_core::playback::network::PlaybackProfile,
+    transcode: Option<transcode::Options>,
 }
 
 fn open_source(source: TrackSource, permit: OwnedSemaphorePermit) -> Result<Opened, ProtocolError> {
@@ -199,6 +205,7 @@ fn open_export_source(
         generated,
         rendered_file: None,
         rendition: None,
+        transcoded: None,
         source,
         _permit: Arc::new(permit),
     })
@@ -271,6 +278,27 @@ pub(super) async fn stream_response(
     headers: HeaderMap,
     force_wav: bool,
 ) -> Result<Response, ProtocolError> {
+    stream_response_with(state, identity, track, headers, force_wav, None).await
+}
+
+pub(super) async fn transcode_response(
+    state: ApiState,
+    identity: Identity,
+    track: EntityRef,
+    headers: HeaderMap,
+    options: transcode::Options,
+) -> Result<Response, ProtocolError> {
+    stream_response_with(state, identity, track, headers, true, Some(options)).await
+}
+
+async fn stream_response_with(
+    state: ApiState,
+    identity: Identity,
+    track: EntityRef,
+    headers: HeaderMap,
+    force_wav: bool,
+    transcoding: Option<transcode::Options>,
+) -> Result<Response, ProtocolError> {
     authentication::require_audio(&identity)?;
     let owner = identity.owner.clone();
     let data_dir = state.data_dir.clone();
@@ -315,7 +343,10 @@ pub(super) async fn stream_response(
         headers,
         false,
         None,
-        Some(profile),
+        Some(Processing {
+            profile,
+            transcode: transcoding,
+        }),
     )
     .await
 }
@@ -327,7 +358,7 @@ async fn response_for_mode(
     headers: HeaderMap,
     download: bool,
     expected_stamp: Option<String>,
-    processing: Option<aede_core::playback::network::PlaybackProfile>,
+    processing: Option<Processing>,
 ) -> Result<Response, ProtocolError> {
     // Retain shutdown through admission/catalogue waits, not only file opening.
     let mut shutdown = state.shutdown.subscribe();
@@ -396,7 +427,11 @@ async fn response_for_mode(
             } else {
                 open_source(source, permit)
             }?;
-            if let Some(profile) = processing {
+            if let Some(Processing {
+                profile,
+                transcode: transcoding,
+            }) = processing
+            {
                 if opened.source.image_member.is_some() {
                     return Err(ProtocolError::new(
                         70,
@@ -428,15 +463,34 @@ async fn response_for_mode(
                 .map_err(|_| {
                     ProtocolError::new(70, "network DSP rendition failed or exceeded its budget")
                 })?;
+                if let Some(options) = transcoding {
+                    let encoded = transcode::encode(&rendition, options, || {
+                        if worker_cancelled.load(Ordering::Acquire) {
+                            return Err("audio transcoding was cancelled".into());
+                        }
+                        if checked.elapsed() >= AUTH_INTERVAL {
+                            validate_source(&opened.source)
+                                .map_err(|_| "audio source changed during transcoding")?;
+                            checked = std::time::Instant::now();
+                        }
+                        Ok(())
+                    })
+                    .map_err(|message| ProtocolError::new(0, message))?;
+                    opened.rendered_file =
+                        Some(File::open(encoded.path()).map_err(|_| unavailable())?);
+                    opened.transcoded = Some(encoded);
+                } else {
+                    opened.rendered_file =
+                        Some(File::open(rendition.path()).map_err(|_| unavailable())?);
+                    opened.rendition = Some(rendition);
+                }
+                validate_source(&opened.source).map_err(|_| unavailable())?;
                 if !same_file(
                     &opened.file.metadata().map_err(|_| unavailable())?,
                     &fs::symlink_metadata(&opened.source.path).map_err(|_| unavailable())?,
                 ) {
                     return Err(unavailable());
                 }
-                opened.rendered_file =
-                    Some(File::open(rendition.path()).map_err(|_| unavailable())?);
-                opened.rendition = Some(rendition);
             }
             Ok::<_, ProtocolError>(opened)
         }),
@@ -453,9 +507,10 @@ async fn response_for_mode(
             }
         }
     };
-    let size = match &opened.rendition {
-        Some(r) => r.len(),
-        None => payload_length(&opened.source)?,
+    let size = match (&opened.transcoded, &opened.rendition) {
+        (Some(encoded), _) => encoded.len,
+        (_, Some(r)) => r.len(),
+        _ => payload_length(&opened.source)?,
     };
     let range = requested_range(&headers, size)?;
     // Finish selection checks before the blocking reader can fill its bounded queues.
@@ -467,7 +522,8 @@ async fn response_for_mode(
         }
     }
     // Preparation evidence only; a streamed response cannot establish receiver playback or DAC format.
-    let evidence = opened.rendition.as_ref().map(|r| r.observation.clone()).unwrap_or_else(||
+    let evidence = opened.transcoded.as_ref().map(|encoded| encoded.observation.clone())
+        .or_else(|| opened.rendition.as_ref().map(|r| r.observation.clone())).unwrap_or_else(||
         serde_json::json!({"version":1,"scope":"original_file","precision":null,"receiverOutputMeasured":false}));
     let mut response = Response::builder()
         .header("x-aede-audio-chain", evidence.to_string())
@@ -475,7 +531,9 @@ async fn response_for_mode(
         .header(header::ACCEPT_RANGES, "bytes")
         .header(
             header::CONTENT_TYPE,
-            if processed {
+            if let Some(encoded) = &opened.transcoded {
+                encoded.options.content_type()
+            } else if processed {
                 "audio/wav"
             } else if opened.generated.is_some() {
                 "audio/x-dff"

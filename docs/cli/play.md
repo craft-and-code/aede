@@ -209,7 +209,7 @@ For FLAC sources, Aède compares the decoded audio with the MD5 stored in STREAM
 
 Verification is conclusive only when the complete source reaches EOF. Stopping or skipping to another track before EOF leaves it pending. Seeking progressively decodes the discarded prefix, so reaching EOF after a seek can still verify the whole source; skipped audio remains absent from listening history and loudness capture. An all-zero stored MD5 means that no signature is available: playback is allowed without a verified verdict. A mismatch returns a decode diagnostic, stops the queue and prevents natural completion or saving a newly captured full-track loudness result. Earlier completed listens remain valid, and acknowledged/submitted listening to the failing track is incomplete. No integrity verdict is written to the catalog.
 
-This checks decoded-audio consistency, not mastering quality or authenticity. FLAC file transfers to Subsonic clients do not decode audio on the server, so this playback check applies to local playback and native remote PCM. See [integrity](../integrity.md#flac-audio-md5-during-playback) for the exact scope and codec limits.
+This checks decoded-audio consistency, not mastering quality or authenticity. Original FLAC file transfers to Subsonic clients do not decode audio on the server. Shared WAV and optional MP3/AAC renditions use the complete validated decoder, as do local playback and native remote PCM. See [integrity](../integrity.md#flac-audio-md5-during-playback) for the exact scope and codec limits.
 
 ## Result and errors
 

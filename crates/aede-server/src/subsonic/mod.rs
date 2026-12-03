@@ -18,6 +18,7 @@ mod parameters;
 mod personal;
 mod protocol;
 mod queue;
+mod transcode;
 
 use parameters::Parameters;
 use protocol::{Format, ProtocolError, opaque_id, utc_date};
@@ -178,6 +179,11 @@ async fn execute(
             })
             .await?;
             if processed {
+                if let Some(options) = compressed_options(&parameters)? {
+                    return media::transcode_response(state, identity, track, headers, options)
+                        .await
+                        .map(Answer::Binary);
+                }
                 return media::stream_response(
                     state,
                     identity,
@@ -203,7 +209,7 @@ fn original_only(parameters: &Parameters) -> Result<(), ProtocolError> {
         if parameters.get(name).is_some_and(|value| value != "0") {
             return Err(ProtocolError::new(
                 0,
-                "transcoding and time offsets are not implemented; request the original",
+                "original audio does not accept a bitrate cap or time offset",
             ));
         }
     }
@@ -226,10 +232,14 @@ fn stream_processing(parameters: &Parameters) -> Result<bool, ProtocolError> {
         original_only(parameters)?;
         return Ok(false);
     }
-    if parameters.get("format").is_some_and(|f| f != "wav")
-        || ["maxBitRate", "timeOffset"]
-            .iter()
-            .any(|p| parameters.get(p).is_some_and(|v| v != "0"))
+    let compressed = compressed_options(parameters)?;
+    if parameters
+        .get("format")
+        .is_some_and(|f| !matches!(f, "wav" | "mp3" | "aac"))
+        || ["maxBitRate", "timeOffset"].iter().any(|p| {
+            (*p == "timeOffset" || compressed.is_none())
+                && parameters.get(p).is_some_and(|v| v != "0")
+        })
         || parameters.get("videoSize").is_some()
         || ["converted", "estimateContentLength"].iter().any(|p| {
             parameters
@@ -239,10 +249,21 @@ fn stream_processing(parameters: &Parameters) -> Result<bool, ProtocolError> {
     {
         return Err(ProtocolError::new(
             0,
-            "DSP streaming supports PCM WAV without a bitrate limit or time offset; use format=raw for original audio",
+            "streaming supports raw, WAV or optional MP3/AAC; time offsets and video conversion are unavailable",
         ));
     }
     Ok(true)
+}
+
+fn compressed_options(
+    parameters: &Parameters,
+) -> Result<Option<transcode::Options>, ProtocolError> {
+    let cap = parameters.number("maxBitRate", 0, u32::MAX as usize)? as u32;
+    match parameters.get("format") {
+        Some(format @ ("mp3" | "aac")) => transcode::Options::new(format, cap).map(Some),
+        None if cap > 0 => transcode::Options::new("mp3", cap).map(Some),
+        _ => Ok(None),
+    }
 }
 
 async fn inspect<T: Send + 'static>(
