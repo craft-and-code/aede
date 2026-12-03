@@ -6,7 +6,7 @@ The server provides JSON catalog routes, WebSocket notifications and an [authent
 
 On Unix, same-account store-writing CLI commands delegate to the server through its private socket. Closing that CLI does not stop accepted work; scan/fetch print task IDs for cancel. Ctrl-C or SIGTERM on the server stops new work and waits for accepted work. Setting a private AEDE_ADMIN_TOKEN of at least 32 ASCII characters before startup enables separate authenticated administration; a normal local CLI command does not need it. Read the server guide before configuring HTTP writes or services.
 
-An account administrator can also authorize installation jobs on local HTTP. HTTPS disables the entire `/api/admin` family and the legacy token; use the trusted local CLI for administration. [Account sessions](../server/accounts.md) use a bearer header for catalog reads and `/api/me/v1` personal data. Account CLI commands take the shared writer lock directly rather than delegating.
+A current named administrator session can authorize installation jobs on local HTTP or HTTPS. The legacy administrative token is available only on local HTTP. [Account sessions](../server/accounts.md) use a bearer header for catalog reads and `/api/me/v1` personal data. Account CLI commands take the shared writer lock directly rather than delegating.
 
 ## Syntax and arguments
 

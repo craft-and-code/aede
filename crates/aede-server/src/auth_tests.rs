@@ -207,12 +207,222 @@ fn missing_or_malformed_credentials_fail_closed_until_a_fresh_local_server_start
 }
 
 #[test]
+fn bearer_http_credentials_preserve_scheme_whitespace_roles_and_exact_secrets() {
+    use tower::ServiceExt;
+
+    async fn check(
+        app: &Router,
+        route: &str,
+        credentials: &[String],
+        origin: bool,
+        expected: StatusCode,
+        label: &str,
+        failures: &mut Vec<String>,
+    ) {
+        let mut request = Request::builder()
+            .uri(route)
+            .header(header::HOST, "127.0.0.1:8787")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        for value in credentials {
+            request
+                .headers_mut()
+                .append(header::AUTHORIZATION, value.parse().unwrap());
+        }
+        if origin {
+            request
+                .headers_mut()
+                .insert(header::ORIGIN, "http://127.0.0.1:8787".parse().unwrap());
+        }
+        let actual = app.clone().oneshot(request).await.unwrap().status();
+        if actual != expected {
+            failures.push(format!(
+                "{label}: {route} returned {actual}, expected {expected}"
+            ));
+        }
+    }
+
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let mut data = fixture.accounts();
+        let (operator, _) =
+            start_session(&fixture.0, &data, data.find("operator").unwrap()).unwrap();
+        let (alice, _) = start_session(&fixture.0, &data, data.find("alice").unwrap()).unwrap();
+        let (auditor, _) = start_session(&fixture.0, &data, data.find("auditor").unwrap()).unwrap();
+        let installation = crate::accounts_test_support::ADMIN_TOKEN;
+        let address = "127.0.0.1:8787".parse().unwrap();
+        let app = crate::router(fixture.0.clone(), address);
+        let mut failures = Vec::new();
+        for (name, token, administrator) in [
+            ("operator", operator.token.as_str(), true),
+            ("alice", alice.token.as_str(), false),
+            ("auditor", auditor.token.as_str(), false),
+            ("installation", installation, true),
+        ] {
+            for scheme in ["Bearer", "bearer", "BEARER"] {
+                for spaces in [1, 3] {
+                    let credentials = [format!("{scheme}{}{token}", " ".repeat(spaces))];
+                    let label = format!("{name}, {scheme}, {spaces} spaces");
+                    check(
+                        &app,
+                        "/api/v1/status",
+                        &credentials,
+                        false,
+                        StatusCode::OK,
+                        &label,
+                        &mut failures,
+                    )
+                    .await;
+                    check(
+                        &app,
+                        "/api/admin/v1/accounts",
+                        &credentials,
+                        false,
+                        if administrator {
+                            StatusCode::OK
+                        } else {
+                            StatusCode::FORBIDDEN
+                        },
+                        &label,
+                        &mut failures,
+                    )
+                    .await;
+                }
+            }
+        }
+        for (name, token) in [
+            ("session", operator.token.as_str()),
+            ("installation", installation),
+        ] {
+            for (kind, credentials) in [
+                ("wrong token", vec![format!("Bearer {token}wrong")]),
+                ("other scheme", vec![format!("Basic {token}")]),
+                ("tab separator", vec![format!("Bearer\t{token}")]),
+                ("mixed separator", vec![format!("Bearer \t{token}")]),
+                ("missing separator", vec![format!("Bearer{token}")]),
+                (
+                    "duplicate headers",
+                    vec![format!("Bearer {token}"), format!("bearer   {token}")],
+                ),
+            ] {
+                check(
+                    &app,
+                    "/api/admin/v1/accounts",
+                    &credentials,
+                    false,
+                    StatusCode::UNAUTHORIZED,
+                    &format!("{name}, {kind}"),
+                    &mut failures,
+                )
+                .await;
+            }
+        }
+        check(
+            &app,
+            "/api/admin/v1/accounts",
+            &[format!("Bearer {}", installation.to_ascii_uppercase())],
+            false,
+            StatusCode::UNAUTHORIZED,
+            "secret case remains significant",
+            &mut failures,
+        )
+        .await;
+        check(
+            &app,
+            "/api/admin/v1/accounts",
+            &[format!("Bearer {installation}")],
+            true,
+            StatusCode::UNAUTHORIZED,
+            "installation token refuses even a matching origin",
+            &mut failures,
+        )
+        .await;
+        check(
+            &app,
+            "/api/auth/v1/session",
+            &[format!("Bearer {installation}")],
+            false,
+            StatusCode::UNAUTHORIZED,
+            "installation token is not an account session",
+            &mut failures,
+        )
+        .await;
+
+        // Legacy installation secrets may themselves contain spaces. Only the
+        // scheme and its separator are flexible; the secret stays byte-exact.
+        let spaced_secret = " 0123456789abcdef 0123456789abcdef ";
+        let mut spaced_state = fixture.0.clone();
+        spaced_state.admin.as_mut().unwrap().token = spaced_secret.into();
+        let spaced_app = crate::router(spaced_state, address);
+        for scheme in ["Bearer", "bearer", "BEARER"] {
+            for spaces in [1, 3] {
+                check(
+                    &spaced_app,
+                    "/api/admin/v1/accounts",
+                    &[format!("{scheme}{}{spaced_secret}", " ".repeat(spaces))],
+                    false,
+                    StatusCode::OK,
+                    &format!("exact spaced legacy secret, {scheme}, {spaces} spaces"),
+                    &mut failures,
+                )
+                .await;
+            }
+        }
+        for changed in [
+            spaced_secret.trim().to_owned(),
+            spaced_secret.to_ascii_uppercase(),
+        ] {
+            check(
+                &spaced_app,
+                "/api/admin/v1/accounts",
+                &[format!("Bearer {changed}")],
+                false,
+                StatusCode::UNAUTHORIZED,
+                "changed legacy secret",
+                &mut failures,
+            )
+            .await;
+        }
+
+        data.revoke("alice", 20).unwrap();
+        accounts::save(&data, &accounts::accounts_path(&fixture.0.data_dir)).unwrap();
+        for scheme in ["Bearer", "bearer", "BEARER"] {
+            for spaces in [1, 3] {
+                check(
+                    &app,
+                    "/api/v1/status",
+                    &[format!("{scheme}{}{}", " ".repeat(spaces), alice.token)],
+                    false,
+                    StatusCode::UNAUTHORIZED,
+                    &format!("revoked session, {scheme}, {spaces} spaces"),
+                    &mut failures,
+                )
+                .await;
+            }
+        }
+        for token in [operator.token.as_str(), installation] {
+            check(
+                &app,
+                "/api/admin/v1/accounts",
+                &[format!("Bearer {token}")],
+                false,
+                StatusCode::OK,
+                "revoking alice preserves independent credentials",
+                &mut failures,
+            )
+            .await;
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
+
+#[test]
 fn bearer_credentials_reject_duplicate_headers_and_query_tokens() {
     let mut headers = HeaderMap::new();
     headers.insert(header::AUTHORIZATION, "Bearer first".parse().unwrap());
-    assert_eq!(bearer(&headers), Some("first"));
+    assert_eq!(bearer(&headers, 5), Some("first"));
     headers.append(header::AUTHORIZATION, "Bearer second".parse().unwrap());
-    assert!(bearer(&headers).is_none());
+    assert!(bearer(&headers, 5).is_none());
     assert!(!token_matches(&"a".repeat(64), &"b".repeat(64)));
     assert!(!token_matches("short", "short"));
 }

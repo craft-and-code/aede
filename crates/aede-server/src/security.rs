@@ -121,21 +121,13 @@ pub(super) fn authorized(headers: &HeaderMap, token: &str) -> bool {
     if headers.contains_key(header::ORIGIN) {
         return false;
     }
-    let mut credentials = headers.get_all(header::AUTHORIZATION).iter();
-    let Some(provided) = credentials.next() else {
+    let Some(provided) = auth::bearer(headers, token.len()) else {
         return false;
     };
-    if credentials.next().is_some() {
-        return false;
-    }
-    let expected = format!("Bearer {token}");
     let actual = provided.as_bytes();
-    if actual.len() != expected.len() {
-        return false;
-    }
     let differences = actual
         .iter()
-        .zip(expected.as_bytes())
+        .zip(token.as_bytes())
         .fold(0_u8, |difference, (left, right)| {
             difference | (left ^ right)
         });

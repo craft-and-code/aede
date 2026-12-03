@@ -164,15 +164,22 @@ pub(super) async fn current_accounts(state: &ApiState) -> Result<Option<Accounts
     .map_err(|_| unavailable_accounts())?
 }
 
-pub(super) fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub(super) fn bearer(headers: &HeaderMap, token_bytes: usize) -> Option<&str> {
     let mut values = headers.get_all(header::AUTHORIZATION).iter();
     let first = values.next()?.to_str().ok()?;
     if values.next().is_some() {
         return None;
     }
-    first
-        .strip_prefix("Bearer ")
-        .filter(|token| !token.is_empty())
+    let (scheme, credentials) = first.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("Bearer") {
+        return None;
+    }
+    // Only surplus SP belong to the separator: legacy secrets can themselves
+    // contain spaces, so preserve the exact configured number of token bytes.
+    let padding = credentials.len().checked_sub(token_bytes)?;
+    let token = credentials.get(padding..)?;
+    (!token.is_empty() && credentials.as_bytes()[..padding].iter().all(|b| *b == b' '))
+        .then_some(token)
 }
 
 fn token_matches(left: &str, right: &str) -> bool {
@@ -378,7 +385,7 @@ async fn check_request(state: &ApiState, request: &mut Request) -> Result<(), Ap
         return Ok(());
     }
     if path.starts_with("/api/") {
-        let token = bearer(request.headers()).ok_or_else(unauthorized)?;
+        let token = bearer(request.headers(), 64).ok_or_else(unauthorized)?;
         let captured = principal(state, &accounts, token, true, Instant::now())?;
         request.extensions_mut().insert(captured);
     }
