@@ -527,6 +527,9 @@ pub(super) fn submit_block<'a>(
                     if !block.tail_samples.is_empty()
                         && span.samples.start >= block.tail_samples.start
                     {
+                        if let Some(timeline) = &mut clock.timeline {
+                            timeline.padding(count * 8 / sample_bytes, active_ms)?;
+                        }
                         submitted(Submitted::Padding {
                             count: count * 8 / sample_bytes,
                         })?;

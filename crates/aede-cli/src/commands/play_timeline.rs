@@ -114,6 +114,18 @@ impl PlaybackTimeline {
         Ok(())
     }
 
+    pub(super) fn padding(&mut self, count: usize, active_ms: u64) -> io::Result<()> {
+        // The device consumes filter tails without adding source time to a visit.
+        if count > 0 {
+            self.submitted_bytes = self
+                .submitted_bytes
+                .checked_add(count as u64)
+                .ok_or_else(|| io::Error::other("playback output counter exhausted"))?;
+            self.active_started_ms.get_or_insert(active_ms);
+        }
+        Ok(())
+    }
+
     pub(super) fn submitted_frames(&self) -> u64 {
         self.format.map_or(0, |format| {
             self.submitted_bytes / (u64::from(format.channels()) * 8)
@@ -166,7 +178,13 @@ impl PlaybackTimeline {
             }
         }
         let (visit, completed) = match self.visits.front() {
-            Some(visit) if visit.start_byte.is_some() => (visit, false),
+            Some(visit)
+                if visit
+                    .start_byte
+                    .is_some_and(|start| played_frames >= start / frame_bytes) =>
+            {
+                (visit, false)
+            }
             _ => (self.last_completed.as_ref()?, true),
         };
         let start_frame = visit.start_byte.unwrap_or(visit.end_byte) / frame_bytes;

@@ -613,3 +613,175 @@ fn repeated_tiny_seek_segments_are_rounded_once_when_the_listen_is_saved() {
     assert!(!listen.completed);
     assert!(receive.try_recv().is_err());
 }
+
+struct UnconsumedPresentationOutput {
+    accepted_bytes: usize,
+}
+
+impl Write for UnconsumedPresentationOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.accepted_bytes += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl PlaybackOutput for UnconsumedPresentationOutput {
+    fn consumed_frames(&self) -> Option<u64> {
+        Some(0)
+    }
+
+    fn pause(&self) -> Res {
+        Ok(())
+    }
+
+    fn resume(&self) -> Res {
+        Ok(())
+    }
+}
+
+#[test]
+fn m3_audit_profile_tail_keeps_physical_clock_without_advancing_source_position() {
+    use aede_audio::playback::{PlaybackBlock, PlaybackProfile, PlaybackSession, SourceGain};
+    use aede_dsp::effects::Impulse;
+
+    fn submit(
+        block: PlaybackBlock<'_>,
+        output: &mut UnconsumedPresentationOutput,
+        clock: &mut PlaybackClock,
+    ) -> (usize, usize) {
+        let mut source_frames = 0;
+        let mut padding_frames = 0;
+        let end = submit_block(block, output, None, clock, |event| {
+            match event {
+                Submitted::Bytes { count, .. } => source_frames += count / 16,
+                Submitted::Padding { count } => padding_frames += count / 16,
+                Submitted::Complete { .. } => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(end, PlaybackEnd::Natural);
+        (source_frames, padding_frames)
+    }
+
+    let output_format = PcmFormat::new(48_000, 2).unwrap();
+    let mut taps = vec![0.0; 4801];
+    taps[0] = 0.5;
+    taps[4800] = 0.25;
+    let mut profile = PlaybackProfile::neutral();
+    profile.render.output_rate = Some(48_000);
+    profile.effects.impulse = Some(std::sync::Arc::new(Impulse::new(48_000, 1, &taps).unwrap()));
+    let mut first = PlaybackSession::new(
+        PcmFormat::new(44_100, 2).unwrap(),
+        48_000,
+        profile.clone(),
+        1.0,
+    )
+    .unwrap();
+    let gain = SourceGain::Unprocessed {
+        gain_db: 0.0,
+        peak: Some(0.125),
+    };
+    let mut clock = PlaybackClock::new();
+    clock.timeline = Some(timeline::PlaybackTimeline::new());
+    clock
+        .timeline
+        .as_mut()
+        .unwrap()
+        .begin(1, output_format, 0, Some(100), "first source")
+        .unwrap();
+    let mut output = UnconsumedPresentationOutput { accepted_bytes: 0 };
+    first.begin_track(1, gain).unwrap();
+    let samples = [0.125, -0.125].repeat(4410);
+    let mut source_frames = 0;
+    let mut padding_frames = 0;
+    for step in 0..3 {
+        let block = match step {
+            0 => first.push_source(&samples, 1.0),
+            1 => first.end_track(1.0),
+            _ => first.finish(1.0),
+        }
+        .unwrap();
+        let (source, padding) = submit(block, &mut output, &mut clock);
+        source_frames += source;
+        padding_frames += padding;
+    }
+    assert_eq!(source_frames, 4800);
+    assert_eq!(padding_frames, 4800);
+    let second_start = (output.accepted_bytes / 16) as u64;
+    assert_eq!(second_start, 9600);
+    let submitted_after_first = clock.timeline.as_ref().unwrap().submitted_frames();
+    let during_tail = clock
+        .timeline
+        .as_mut()
+        .unwrap()
+        .position(Some(7200), 0)
+        .unwrap();
+    let during_tail = (
+        during_tail.token,
+        during_tail.position_ms,
+        during_tail.output_frames,
+        during_tail.completed,
+    );
+
+    // The source format changes, while its admitted device clock stays open.
+    let mut second = PlaybackSession::new(output_format, 48_000, profile, 1.0).unwrap();
+    clock
+        .timeline
+        .as_mut()
+        .unwrap()
+        .begin(2, output_format, 0, Some(213), "second source")
+        .unwrap();
+    second.begin_track(2, gain).unwrap();
+    let (source, padding) = submit(
+        second
+            .push_source(&[0.125, -0.125].repeat(10_240), 1.0)
+            .unwrap(),
+        &mut output,
+        &mut clock,
+    );
+    assert_eq!(source, 10_240);
+    assert_eq!(padding, 0);
+    let queued_tail = clock
+        .timeline
+        .as_mut()
+        .unwrap()
+        .position(Some(7200), 0)
+        .map(|position| {
+            (
+                position.token,
+                position.position_ms,
+                position.output_frames,
+                position.completed,
+            )
+        });
+    assert_eq!(
+        queued_tail,
+        Some((1, 100, 7200, true)),
+        "preparing the next source cannot hide the consumed filter tail"
+    );
+    let next = clock
+        .timeline
+        .as_mut()
+        .unwrap()
+        .position(Some(second_start), 0)
+        .unwrap();
+    assert_eq!(next.token, 2);
+    assert_eq!(
+        next.position_ms, 0,
+        "the previous filter tail is not elapsed time in the next source"
+    );
+    assert_eq!(during_tail, (1, 100, 7200, true));
+    assert_eq!(
+        submitted_after_first, second_start,
+        "the spectrum clock includes physical tail frames"
+    );
+    assert_eq!(
+        clock.timeline.as_ref().unwrap().submitted_frames(),
+        (output.accepted_bytes / 16) as u64
+    );
+}
