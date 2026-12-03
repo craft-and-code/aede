@@ -1,6 +1,18 @@
 use super::{Action, KeyParser};
 
 #[test]
+fn interrupt_stops_playback_and_clears_an_incomplete_escape_sequence() {
+    for prefix in [b"\x1b".as_slice(), b"\x1b[", b"\x1bO", b"\x1b[1;5"] {
+        let mut parser = KeyParser::default();
+        for &byte in prefix {
+            assert_eq!(parser.feed(byte), None);
+        }
+        assert_eq!(parser.feed(0x03), Some(Action::Stop), "prefix {prefix:?}");
+        assert_eq!(parser.feed(b'n'), Some(Action::Next));
+    }
+}
+
+#[test]
 fn one_key_controls_playback_without_enter() {
     let mut parser = KeyParser::default();
     assert_eq!(parser.feed(b' '), Some(Action::Pause));

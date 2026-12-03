@@ -35,6 +35,10 @@ class PlaybackTerminalTests(unittest.TestCase):
             self.addCleanup(os.close, master)
             self.addCleanup(os.close, slave)
             original = termios.tcgetattr(slave)
+            if b"\x03" in keys:
+                # Queue Ctrl-C as input, as the player's -isig mode does.
+                original[3] &= ~termios.ISIG
+                termios.tcsetattr(slave, termios.TCSANOW, original)
             os.write(master, keys)
             with subprocess.Popen(
                 [str(BINARY), "play", str(selection), "--dsd-output=dop",
@@ -64,6 +68,11 @@ class PlaybackTerminalTests(unittest.TestCase):
         for key in [b"q", b"s"]:
             with self.subTest(key=key):
                 self.queued(key)
+
+    def test_queued_interrupt_stops_after_an_incomplete_escape_sequence(self):
+        for prefix in [b"\x1b", b"\x1b[", b"\x1bO", b"\x1b[1;5"]:
+            with self.subTest(prefix=prefix):
+                self.queued(prefix + b"\x03")
 
     def test_queued_pause_then_stop_never_opens_the_dop_device(self):
         self.queued(b" q")

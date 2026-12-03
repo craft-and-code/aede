@@ -39,6 +39,10 @@ struct KeyParser {
 impl KeyParser {
     fn feed(&mut self, byte: u8) -> Option<Action> {
         match (self.escape, byte) {
+            (_, 0x03) => {
+                self.escape = 0;
+                Some(Action::Stop)
+            }
             (_, 0x1b) => {
                 self.escape = 1;
                 None

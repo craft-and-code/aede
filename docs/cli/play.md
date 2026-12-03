@@ -115,7 +115,7 @@ Keep the terminal focused; these keys control Aède directly, without Enter. Win
 | `z` | Cycle shuffle: off → random → smart → off. Without a catalog, smart is skipped with an explanation. |
 | `q`, `s` or Ctrl-C | Stop, save listening history and return to the shell. |
 
-During interactive playback, terminal input has no echo. Aède restores the original input mode after a normal stop or an error. Ctrl-C follows the same orderly stop/history path as `q`; on Windows it is read as a console key rather than an immediate process termination. If playback input cannot be read or the input mode cannot be restored, the command reports the error.
+During interactive playback, terminal input has no echo. Aède restores the original input mode after a normal stop or an error. Ctrl-C follows the same orderly stop/history path as `q`; it also clears any incomplete terminal escape sequence before requesting Stop. On Windows it is read as a console key rather than an immediate process termination. If playback input cannot be read or the input mode cannot be restored, the command reports the error.
 
 Windows accepts AltGr brackets on French keyboards. Classic-console mouse selection is disabled during playback to prevent it from freezing console I/O and starving audio; the original setting is restored afterward.
 
