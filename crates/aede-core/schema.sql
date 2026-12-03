@@ -571,6 +571,23 @@ CREATE TABLE user_scrobble (
 
 CREATE INDEX user_scrobble_owner_idx ON user_scrobble (owner, at_ms);
 
+-- Client-declared transport state is separate from native source-bound checkpoints.
+-- One queue per owner, ordered duplicate references retained; saving creates no Play.
+CREATE TABLE user_client_queue (
+    owner TEXT PRIMARY KEY,
+    current_reference TEXT,
+    position_ms INTEGER NOT NULL CHECK (position_ms BETWEEN 0 AND 9007199254740991),
+    changed_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE user_client_queue_entry (
+    owner TEXT NOT NULL REFERENCES user_client_queue (owner),
+    position INTEGER NOT NULL,
+    track_reference TEXT NOT NULL,
+    PRIMARY KEY (owner, position)
+) WITHOUT ROWID;
+
 -- Optional native-player checkpoints in user.json format 2. One profile is one
 -- explicit device/session choice; loading/restoring it never starts audio or
 -- records a listen. Size/timestamp evidence must match before explicit resume.

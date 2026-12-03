@@ -18,6 +18,8 @@ pub struct WaitingReference {
     pub playlists: usize,
     /// Number of retained scrobbles using this reference.
     pub scrobbles: usize,
+    /// Number of retained client queues using this reference.
+    pub client_queues: usize,
 }
 
 pub(super) fn unresolved_references(
@@ -65,6 +67,12 @@ pub(super) fn unresolved_references(
                 .iter()
                 .filter(|report| report.owner == owner && label.is_none())
                 .map(|report| &report.track),
+        )
+        .chain(
+            data.client_queues
+                .iter()
+                .filter(|queue| queue.owner == owner && label.is_none())
+                .flat_map(|queue| &queue.tracks),
         )
         .filter(|reference| reference.resolve(catalog).is_none())
         .cloned()
@@ -116,6 +124,11 @@ pub fn waiting_references(
                 .scrobbles
                 .iter()
                 .filter(|report| report.owner == owner && report.track == reference)
+                .count(),
+            client_queues: data
+                .client_queues
+                .iter()
+                .filter(|queue| queue.owner == owner && queue.tracks.contains(&reference))
                 .count(),
             reference: reference.clone(),
         };

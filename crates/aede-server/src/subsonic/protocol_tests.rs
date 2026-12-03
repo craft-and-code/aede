@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn rich_information_xml_uses_text_children_while_json_keeps_scalar_fields() {
+    let payload = json!({
+        "artistInfo2": {"biography":"Text <&> source", "musicBrainzId":"artist-id", "similarArtist":[]},
+        "albumInfo": {"notes":"Album & source", "musicBrainzId":"album-id"},
+    });
+    let mut xml = String::new();
+    xml_element(&mut xml, "subsonic-response", &payload, true);
+    assert!(xml.contains("<artistInfo2><biography>Text &lt;&amp;&gt; source</biography><musicBrainzId>artist-id</musicBrainzId>"));
+    assert!(xml.contains(
+        "<albumInfo><notes>Album &amp; source</notes><musicBrainzId>album-id</musicBrainzId>"
+    ));
+    assert_eq!(payload["artistInfo2"]["biography"], "Text <&> source");
+}
+
+#[test]
+fn legacy_indexes_xml_keeps_schema_order_when_loose_children_exist() {
+    let payload = json!({"indexes":{"lastModified":12,"index":[{"name":"A","artist":[{"id":"artist-a","name":"A"}]}],"child":[{"id":"release-a","title":"Loose","isDir":true}]}});
+    let mut xml = String::new();
+    xml_element(&mut xml, "subsonic-response", &payload, true);
+    assert!(xml.find("<index ").unwrap() < xml.find("<child ").unwrap());
+}
+
+#[test]
+fn mixed_favourites_and_search_xml_keep_artist_album_song_schema_order() {
+    for name in ["starred", "starred2", "searchResult2", "searchResult3"] {
+        let payload = json!({name:{"artist":[{"id":"artist-a","name":"A"}],"album":[{"id":"album-a","name":"B"}],"song":[{"id":"song-a","title":"C"}]}});
+        let mut xml = String::new();
+        xml_element(&mut xml, "subsonic-response", &payload, true);
+        assert!(
+            xml.find("<artist ").unwrap() < xml.find("<album ").unwrap(),
+            "{xml}"
+        );
+        assert!(
+            xml.find("<album ").unwrap() < xml.find("<song ").unwrap(),
+            "{xml}"
+        );
+    }
+}
+
+#[test]
 fn xml_escapes_attributes_text_and_controls_without_creating_elements() {
     let payload = json!({"artists": {"index": [{"name": "<&\"'\n", "artist": [{"id": "safe", "name": "A\u{0}\u{1}B"}]}]},
         "genres": {"genre": [{"value": "Rock & <Jazz>", "songCount": 2}]}});

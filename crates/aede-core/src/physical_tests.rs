@@ -76,9 +76,20 @@ fn version_four_preserves_physical_data_and_reads_old_personal_stores() {
     let mut data = UserData::default();
     put(&mut data, "alice", &id(1), 0, item(), 1).unwrap();
     let json = crate::user::to_json(&data);
-    assert_eq!(json.field_u32("format_version"), Some(4));
+    assert_eq!(
+        json.field_u32("format_version"),
+        Some(crate::user::USER_FORMAT_VERSION)
+    );
     let restored = crate::user::from_json(&json).unwrap();
     assert_eq!(restored.physical_items, data.physical_items);
+    let mut version_four = json.clone();
+    version_four.set("format_version", 4_u32.into());
+    assert_eq!(
+        crate::user::from_json(&version_four)
+            .unwrap()
+            .physical_items,
+        data.physical_items
+    );
     for version in 1u32..=3 {
         let mut old = Json::obj();
         old.set("format_version", version.into());

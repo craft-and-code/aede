@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn saved_queue_forms_admit_a_complete_bounded_queue_without_relaxing_other_parameters() {
+    crate::test_support::test_runtime().block_on(async {
+        let ids = (0..2000)
+            .map(|id| format!("track-{id:064x}"))
+            .collect::<Vec<_>>();
+        let mut form = ids
+            .iter()
+            .map(|id| format!("id={id}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        form.push_str(&format!(
+            "&current={}&position=0&v=1.16.1&c=queue&apiKey=secret",
+            ids[0]
+        ));
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .uri("/rest/savePlayQueue")
+            .body(axum::body::Body::from(form))
+            .unwrap();
+        let parsed = read(request, "savePlayQueue").await.unwrap();
+        assert_eq!(parsed.values("id"), ids);
+        assert_eq!(parsed.get("current"), Some(ids[0].as_str()));
+        assert!(
+            Parameters::for_method("savePlayQueue")
+                .append("apiKey=a&apiKey=b")
+                .is_err()
+        );
+        assert!(
+            Parameters::for_method("getSong")
+                .append("id=a&id=b")
+                .is_err()
+        );
+    });
+}
+
+#[test]
 fn strict_form_decoding_preserves_utf8_and_rejects_lossy_or_duplicate_inputs() {
     let mut params = Parameters::default();
     params

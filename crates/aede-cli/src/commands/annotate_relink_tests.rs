@@ -2,6 +2,136 @@ use super::super::test_support::NotesStore;
 use super::*;
 
 #[test]
+fn m25_queue_recovery_cli_reports_queue_only_waiting_and_relink_summaries() {
+    let store = NotesStore::new();
+    let mut data = UserData::default();
+    for owner in [LOCAL_USER, "other"] {
+        data.set_client_queue(user::ClientQueue {
+            owner: owner.into(),
+            tracks: vec![store.from.clone(), store.from.clone()],
+            current: Some(store.from.clone()),
+            position_ms: 1234,
+            changed_by: "Example Client".into(),
+            updated_at: 1_700_000_000,
+        })
+        .unwrap();
+    }
+    user::save(&data, &user::user_path(&store.path)).unwrap();
+    let before = store.bytes();
+    let other = data.client_queue("other").unwrap().clone();
+    let mut failures = Vec::new();
+    let mut inspect = |mode: &str, format: &str, output: &std::path::Path| {
+        let text = std::fs::read_to_string(output).unwrap();
+        if format == "json" {
+            let document = aede_core::json::parse(&text).unwrap();
+            let row = if mode == "waiting" {
+                let rows = document.as_arr().unwrap();
+                assert_eq!(rows.len(), 1, "another owner's queue must stay private");
+                assert_eq!(rows[0].field_str("reference"), Some(store.from.to_token()));
+                &rows[0]
+            } else {
+                &document
+            };
+            for name in [
+                "annotations",
+                "plays",
+                "counts",
+                "relations",
+                "playlists",
+                "scrobbles",
+            ] {
+                assert_eq!(row.field_u64(name), Some(0), "queue-only {mode}/{name}");
+            }
+            if row.field_u64("client_queues") != Some(1) {
+                failures.push(format!("{mode}/{format}: missing queue count: {text}"));
+            }
+        } else {
+            let mut lines = text.lines();
+            let header: Vec<_> = lines.next().unwrap().split(',').collect();
+            let row: Vec<_> = lines.next().unwrap().split(',').collect();
+            assert!(lines.next().is_none());
+            let count = header
+                .iter()
+                .position(|name| *name == "client_queues")
+                .and_then(|at| row.get(at))
+                .copied();
+            if count != Some("1") {
+                failures.push(format!("{mode}/{format}: missing queue count: {text}"));
+            }
+        }
+    };
+    for (mode, operation) in [
+        ("waiting", vec!["--waiting".into()]),
+        (
+            "preview",
+            vec![
+                format!("--relink={}", store.from.to_token()),
+                format!("--to={}", store.to.to_token()),
+                "--dry-run".into(),
+            ],
+        ),
+    ] {
+        for format in ["json", "csv"] {
+            let output = store.path.join(format!("{mode}.{format}"));
+            let mut options = operation.clone();
+            options.extend([
+                format!("--{format}"),
+                format!("--output={}", output.display()),
+            ]);
+            if format == "csv" {
+                options.push("--separator=,".into());
+            }
+            notes(&store.args(&options)).unwrap();
+            inspect(mode, format, &output);
+            assert_eq!(
+                store.bytes(),
+                before,
+                "waiting and previews must not rewrite the queue"
+            );
+        }
+    }
+    let output = store.path.join("applied.json");
+    notes(&store.args(&[
+        format!("--relink={}", store.from.to_token()),
+        format!("--to={}", store.to.to_token()),
+        "--json".into(),
+        format!("--output={}", output.display()),
+    ]))
+    .unwrap();
+    inspect("applied", "json", &output);
+    let moved = store.data();
+    let queue = moved.client_queue(LOCAL_USER).unwrap();
+    assert_eq!(queue.tracks, vec![store.to.clone(), store.to.clone()]);
+    assert_eq!(queue.current, Some(store.to.clone()));
+    assert_eq!(queue.position_ms, 1234);
+    assert_eq!(moved.client_queue("other"), Some(&other));
+    assert!(moved.plays.is_empty() && moved.counts.is_empty());
+    let id = moved.relinks[0].id;
+    let applied = store.bytes();
+    let output = store.path.join("undo-preview.csv");
+    notes(&store.args(&[
+        format!("--undo-relink={id}"),
+        "--dry-run".into(),
+        "--csv".into(),
+        "--separator=,".into(),
+        format!("--output={}", output.display()),
+    ]))
+    .unwrap();
+    inspect("undo-preview", "csv", &output);
+    assert_eq!(store.bytes(), applied);
+    let output = store.path.join("undone.json");
+    notes(&store.args(&[
+        format!("--undo-relink={id}"),
+        "--json".into(),
+        format!("--output={}", output.display()),
+    ]))
+    .unwrap();
+    inspect("undone", "json", &output);
+    assert_eq!(store.data().client_queues, data.client_queues);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn notes_relink_preview_apply_and_undo_preserve_user_words() {
     let store = NotesStore::new();
     let options = [

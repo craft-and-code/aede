@@ -190,6 +190,13 @@ fn personal_targets(data: &UserData) -> impl Iterator<Item = (&str, &EntityRef)>
                 .iter()
                 .flat_map(|p| p.tracks.iter().map(|track| (p.owner.as_str(), track))),
         )
+        .chain(data.client_queues.iter().flat_map(|queue| {
+            queue
+                .tracks
+                .iter()
+                .chain(queue.current.iter())
+                .map(|track| (queue.owner.as_str(), track))
+        }))
         .chain(data.relation_annotations.iter().flat_map(|a| {
             [
                 (a.owner.as_str(), &a.relation.source),
@@ -259,6 +266,14 @@ fn apply_moves(
                 .iter_mut()
                 .flat_map(|p| p.tracks.iter_mut().map(|track| (&p.owner, track))),
         )
+        .chain(data.client_queues.iter_mut().flat_map(|queue| {
+            let owner = &queue.owner;
+            queue
+                .tracks
+                .iter_mut()
+                .chain(queue.current.iter_mut())
+                .map(move |track| (owner, track))
+        }))
     {
         let moved = if let Some(next) = moves.get(&(owner.clone(), target.clone())) {
             *target = next.clone();

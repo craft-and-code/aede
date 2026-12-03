@@ -27,7 +27,7 @@ No positional arguments; --import supplies a portable personal JSON file.
 | `--all` | Show every row. Refused with --limit. Some commands also use it to include normally hidden categories, explained below. |
 | `--json / -j` | Write this command’s structured JSON result. With analyze, save report files instead of changing terminal output. |
 | `--separator ";" / --separator tab` | With --csv only: use comma by default, a one-character separator such as ;, or tab for tab-separated text. Quote ; in a shell. |
-| `--waiting` | List unresolved personal references, including listening records and relationship endpoints. |
+| `--waiting` | List unresolved personal references, including listening records, relationship endpoints, playlists and saved client queues. |
 | `--relink REFERENCE --to KIND:NAME` | Explicitly attach a waiting reference to an existing target of the same kind; a unique name or exact destination reference is accepted, with ambiguity/conflicts refused. |
 | `--dry-run` | Preview and validate a relink or undo without writing personal data. |
 | `--relinks` | List relink decisions and their undo identifiers. |
@@ -55,6 +55,8 @@ aede notes --undo-relink 1
 Output describes the selected operation or catalog data. Read any per-item warnings and retained-work summary; a completed process is not an independent integrity or audio-quality guarantee. Invalid command syntax/options normally exit with code 2; handler failures normally exit with code 1. Local interruption differs from a delegated server task, as explained in [cancel](cancel.md).
 
 Copy the exact source reference from --waiting. --to accepts kind:name, such as "album:Legion", or an exact reference; quote values containing spaces. Undo preserves original note text and prevents later automatic relocation of that old track reference. --dry-run requires --relink or --undo-relink; import/export, waiting, history and relinking are distinct modes. Listing filters are refused on writes/exports. Waiting references do not accept --search; reattachment history accepts neither --tag nor --search.
+
+Waiting rows and relink/undo summaries count saved client queues separately as `client_queues` in JSON/CSV and “Client queues” in terminal output. One queue counts once even when the unresolved track appears repeatedly. Reattachment updates its entries and current track together, retaining order, repetitions and the declared position; an undo refuses later queue changes. These operations create no listening event or counter and do not start playback.
 
 ## Related reading
 

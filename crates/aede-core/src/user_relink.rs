@@ -39,6 +39,8 @@ pub struct RelinkSummary {
     pub playlists: usize,
     /// Client-declared listens without duration/completion evidence.
     pub scrobbles: usize,
+    /// Client queues containing an affected entry, including their declared current cursor.
+    pub client_queues: usize,
 }
 
 fn snapshot_matching(
@@ -77,6 +79,12 @@ fn snapshot_matching(
             .filter(|p| p.owner == owner && matches(&p.track))
             .cloned()
             .collect(),
+        client_queues: data
+            .client_queues
+            .iter()
+            .filter(|queue| queue.owner == owner && queue.tracks.iter().any(&matches))
+            .cloned()
+            .collect(),
         relation_annotations: data
             .relation_annotations
             .iter()
@@ -101,6 +109,7 @@ fn summary(data: &UserData) -> RelinkSummary {
         relations: data.relation_annotations.len(),
         playlists: data.playlists.len(),
         scrobbles: data.scrobbles.len(),
+        client_queues: data.client_queues.len(),
     }
 }
 
@@ -143,6 +152,12 @@ fn rewrite(data: &mut UserData, owner: &str, from: &EntityRef, to: &EntityRef) {
                 .iter_mut()
                 .filter(|p| p.owner == owner)
                 .flat_map(|p| &mut p.tracks),
+        )
+        .chain(
+            data.client_queues
+                .iter_mut()
+                .filter(|queue| queue.owner == owner)
+                .flat_map(|queue| queue.tracks.iter_mut().chain(queue.current.iter_mut())),
         )
     {
         if target == from {
@@ -241,6 +256,19 @@ impl UserData {
         for playlist in self.playlists.iter_mut().filter(|row| row.owner == owner) {
             playlist.tracks.retain(|track| !matches(track));
         }
+        for queue in self
+            .client_queues
+            .iter_mut()
+            .filter(|queue| queue.owner == owner)
+        {
+            queue.tracks.retain(|track| !matches(track));
+            if queue.current.as_ref().is_some_and(&matches) {
+                // Explicitly forgetting the selected identity retains every other
+                // queue entry; resetting its cursor neither plays nor records audio.
+                queue.current = queue.tracks.first().cloned();
+                queue.position_ms = 0;
+            }
+        }
     }
 
     /// Validates an explicit reattachment without changing any data.
@@ -305,6 +333,12 @@ impl UserData {
                     .iter()
                     .filter(|p| p.owner == owner)
                     .flat_map(|p| &p.tracks),
+            )
+            .chain(
+                self.client_queues
+                    .iter()
+                    .filter(|queue| queue.owner == owner)
+                    .flat_map(|queue| queue.tracks.iter().chain(queue.current.iter())),
             )
             .any(|reference| {
                 reference.kind == to.kind && reference.resolve(catalog) == destination_id
@@ -383,6 +417,7 @@ impl UserData {
             || current.relation_annotations != expected.relation_annotations
             || current.playlists != expected.playlists
             || current.scrobbles != expected.scrobbles
+            || current.client_queues != expected.client_queues
         {
             return Err(
                 "the reattached records have changed; undo would discard newer personal data"
@@ -464,6 +499,7 @@ impl Relink {
             || selected.relation_annotations != event.before.relation_annotations
             || selected.playlists != event.before.playlists
             || selected.scrobbles != event.before.scrobbles
+            || selected.client_queues != event.before.client_queues
         {
             return None;
         }

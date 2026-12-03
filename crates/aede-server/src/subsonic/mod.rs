@@ -17,6 +17,7 @@ mod now_playing;
 mod parameters;
 mod personal;
 mod protocol;
+mod queue;
 
 use parameters::Parameters;
 use protocol::{Format, ProtocolError, opaque_id, utc_date};
@@ -149,8 +150,9 @@ async fn execute(
             }
             _ => return Err(ProtocolError::new(10, "submission must be true or false")),
         },
-        "getStarred2" | "star" | "unstar" | "setRating" | "getPlaylists" | "getPlaylist"
-        | "createPlaylist" | "updatePlaylist" | "deletePlaylist" => {
+        "getStarred" | "getStarred2" | "star" | "unstar" | "setRating" | "getPlaylists"
+        | "getPlaylist" | "createPlaylist" | "updatePlaylist" | "deletePlaylist"
+        | "getPlayQueue" | "savePlayQueue" => {
             personal::execute(state.clone(), identity.clone(), method, parameters).await?
         }
         "stream" | "download" => {

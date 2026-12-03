@@ -27,7 +27,7 @@ Aucun argument positionnel ; --import fournit un JSON personnel portable.
 | `--all` | Afficher toutes les lignes. Incompatible avec --limit. Certaines commandes incluent aussi des catégories habituellement masquées, précisées ci-dessous. |
 | `--json / -j` | Produire le résultat structuré JSON. Avec analyze, enregistrer des rapports plutôt que changer l’affichage du terminal. |
 | `--separator ";" / --separator tab` | Uniquement avec --csv : virgule par défaut, un caractère comme ;, ou tab pour des tabulations. Entourer ; de guillemets dans le terminal. |
-| `--waiting` | Lister les références personnelles sans cible actuelle, écoutes et relations comprises. |
+| `--waiting` | Lister les références personnelles sans cible actuelle, écoutes, relations, playlists et files client enregistrées comprises. |
 | `--relink REFERENCE --to TYPE:NOM` | Rattacher explicitement une référence en attente à une cible existante de même type ; accepter un nom unique ou une référence exacte, refuser ambiguïtés et conflits. |
 | `--dry-run` | Prévoir un rattachement ou son annulation sans modifier les données. |
 | `--relinks` | Lister les décisions de rattachement et leurs identifiants. |
@@ -55,6 +55,8 @@ aede notes --undo-relink 1
 La sortie décrit l’opération ou les données choisies. Lire avertissements et bilan du travail conservé ; finir le processus ne garantit ni intégrité indépendante ni qualité sonore. Erreurs de syntaxe/options : généralement code 2 ; échecs de traitement : généralement code 1. Une interruption locale diffère d’une tâche serveur déléguée, comme expliqué dans [cancel](cancel.md).
 
 Copier la référence source exacte depuis --waiting. --to accepte type:nom, par exemple "album:Legion", ou une référence exacte ; entourer de guillemets les valeurs contenant des espaces. Une annulation conserve le texte original et empêche le rattachement automatique ultérieur de cette ancienne piste. --dry-run exige --relink ou --undo-relink ; les modes import/export, attente, historique et rattachement sont distincts. Les filtres de liste sont refusés lors des écritures/exports. Les références en attente n’acceptent pas --search ; l’historique des rattachements n’accepte ni --tag ni --search.
+
+Les lignes en attente et les résumés de rattachement/annulation comptent séparément les files client enregistrées : `client_queues` en JSON/CSV et « Client queues » dans le terminal. Une file compte une seule fois même si la piste absente s’y répète. Le rattachement met à jour ses entrées et son morceau courant ensemble, en conservant ordre, répétitions et position déclarée ; son annulation refuse les modifications ultérieures de la file. Ces opérations ne créent ni écoute ni compteur et ne démarrent aucune lecture.
 
 ## Pour continuer
 

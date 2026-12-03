@@ -826,9 +826,7 @@ fn empty_catalog_responses_keep_arrays_and_unknown_ids_fail_cleanly() {
 #[test]
 fn unsupported_options_and_invalid_pages_are_refused() {
     let catalog = catalog();
-    for kind in [
-        "newest", "highest", "frequent", "recent", "starred", "unknown",
-    ] {
+    for kind in ["highest", "frequent", "recent", "starred", "unknown"] {
         assert_eq!(failure(&catalog, "getAlbumList2", &[("type", kind)]), 0);
     }
     for (method, pairs) in [

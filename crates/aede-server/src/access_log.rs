@@ -37,14 +37,16 @@ fn subsonic_operation(path: &str) -> Option<&'static str> {
         "stream" => "stream",
         "download" => "download",
         "getCoverArt" => "artwork",
+        "getPlayQueue" | "savePlayQueue" => "queue",
         "scrobble" | "getNowPlaying" => "playback_report",
         "getPlaylist" | "getPlaylists" | "createPlaylist" | "updatePlaylist" | "deletePlaylist" => {
             "playlist"
         }
-        "star" | "unstar" | "setRating" | "getStarred2" => "annotation",
+        "star" | "unstar" | "setRating" | "getStarred" | "getStarred2" => "annotation",
         "getArtists" | "getArtist" | "getAlbum" | "getAlbumList2" | "getSong" | "search3"
         | "getMusicFolders" | "getGenres" | "getSongsByGenre" | "getRandomSongs"
-        | "getScanStatus" => "catalog",
+        | "getScanStatus" | "getAlbumList" | "getIndexes" | "getMusicDirectory"
+        | "getArtistInfo" | "getArtistInfo2" | "getAlbumInfo" | "getAlbumInfo2" => "catalog",
         _ => "other",
     })
 }

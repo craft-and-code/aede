@@ -20,7 +20,10 @@ fn missing() -> ProtocolError {
 }
 
 fn mutates(method: &str) -> bool {
-    !matches!(method, "getStarred2" | "getPlaylists" | "getPlaylist")
+    !matches!(
+        method,
+        "getStarred" | "getStarred2" | "getPlaylists" | "getPlaylist" | "getPlayQueue"
+    )
 }
 
 /// All personal selection and mutation uses one completed on-disk catalog
@@ -84,9 +87,25 @@ async fn locked(
         let index = Index::new(&catalog)?;
         let now = aede_core::clock::now_seconds();
         let result = if catalog_read {
-            let mut result = super::catalog::dispatch_index(&method, &parameters, &index)?;
-            PrivateView::new(&data, &identity, &parameters)
-                .decorate_payload(&index, &mut result)?;
+            let view = PrivateView::new(&data, &identity, &parameters);
+            let mut result = if matches!(method.as_str(), "getAlbumList" | "getAlbumList2") {
+                let scores = view.album_scores(&index, parameters.required("type")?)?;
+                if method == "getAlbumList" {
+                    super::catalog::legacy::album_list(&parameters, &index, Some(&scores))?
+                } else {
+                    super::catalog::album_list(&parameters, &index, Some(&scores))?
+                }
+            } else if matches!(
+                method.as_str(),
+                "getArtistInfo" | "getArtistInfo2" | "getAlbumInfo" | "getAlbumInfo2"
+            ) {
+                let sources = crate::inspection::held_sources(&state)
+                    .map_err(|_| failure("stored source information is unavailable"))?;
+                super::catalog::info::dispatch(&method, &parameters, &index, &sources)?
+            } else {
+                super::catalog::dispatch_index(&method, &parameters, &index)?
+            };
+            view.decorate_payload(&index, &mut result)?;
             result
         } else {
             dispatch(&method, &parameters, &index, &identity, &mut data, now)?
@@ -116,7 +135,7 @@ fn folder(parameters: &Parameters) -> Result<(), ProtocolError> {
 
 struct PrivateView<'a> {
     annotations: BTreeMap<&'a EntityRef, &'a Annotation>,
-    counts: BTreeMap<&'a EntityRef, u32>,
+    counts: BTreeMap<&'a EntityRef, &'a user::PlayCount>,
     artist_scope: ArtistScope,
     network_dsp: bool,
 }
@@ -134,7 +153,7 @@ impl<'a> PrivateView<'a> {
             annotations.entry(&row.target).or_insert(row);
         }
         for row in data.counts.iter().filter(|row| row.owner == identity.owner) {
-            counts.entry(&row.track).or_insert(row.count);
+            counts.entry(&row.track).or_insert(row);
         }
         Self {
             annotations,
@@ -169,9 +188,55 @@ impl<'a> PrivateView<'a> {
                 value["transcodedContentType"] = json!("audio/wav");
                 value["transcodedSuffix"] = json!("wav");
             }
-            value["playCount"] = self.counts.get(reference).copied().unwrap_or(0).into();
+            value["playCount"] = self.counts.get(reference).map_or(0, |row| row.count).into();
         }
         Ok(())
+    }
+
+    fn album_scores(
+        &self,
+        index: &Index<'_>,
+        kind: &str,
+    ) -> Result<BTreeMap<aede_core::model::Id, u64>, ProtocolError> {
+        let mut scores = BTreeMap::new();
+        if !matches!(kind, "highest" | "starred" | "frequent" | "recent") {
+            return Ok(scores);
+        }
+        for album in &index.catalog.releases {
+            let reference = EntityRef::of(index.catalog, EntityKind::Release, album.id)
+                .ok_or_else(|| failure("catalog album identity is invalid"))?;
+            let score = if matches!(kind, "highest" | "starred") {
+                self.annotations.get(&reference).and_then(|row| {
+                    if kind == "highest" {
+                        row.rating.filter(|rating| *rating > 0).map(u64::from)
+                    } else {
+                        row.loved.then_some(row.updated_at)
+                    }
+                })
+            } else {
+                let mut total = 0_u64;
+                let mut latest = None;
+                for &track in &album.track_ids {
+                    let reference = EntityRef::of(index.catalog, EntityKind::Track, track)
+                        .ok_or_else(|| failure("catalog track identity is invalid"))?;
+                    if let Some(row) = self.counts.get(&reference).filter(|row| row.count > 0) {
+                        total = total.saturating_add(u64::from(row.count));
+                        latest = Some(
+                            latest.map_or(row.last_played, |old: u64| old.max(row.last_played)),
+                        );
+                    }
+                }
+                if kind == "frequent" {
+                    (total > 0).then_some(total)
+                } else {
+                    latest
+                }
+            };
+            if let Some(score) = score {
+                scores.insert(album.id, score);
+            }
+        }
+        Ok(scores)
     }
 
     fn decorate_payload(&self, index: &Index<'_>, value: &mut Value) -> Result<(), ProtocolError> {
@@ -262,7 +327,10 @@ fn dispatch(
     now: u64,
 ) -> Result<Value, ProtocolError> {
     match method {
-        "getStarred2" => {
+        "getPlayQueue" | "savePlayQueue" => {
+            super::queue::dispatch(method, parameters, index, identity, data, now)
+        }
+        "getStarred" | "getStarred2" => {
             parameters.allowed(&["musicFolderId"])?;
             folder(parameters)?;
             let view = PrivateView::new(data, identity, parameters);
@@ -288,18 +356,28 @@ fn dispatch(
                     Err(error) if error.code == 70 => continue,
                     Err(error) => return Err(error),
                 }
-                let value = match view.render(index, &annotation.target) {
+                let mut value = match view.render(index, &annotation.target) {
                     Ok(value) => value,
                     Err(error) if error.code == 70 => continue,
                     Err(error) => return Err(error),
                 };
+                if method == "getStarred" && annotation.target.kind == EntityKind::Release {
+                    value["title"] = value["name"].clone();
+                    value["isDir"] = true.into();
+                    value["parent"] = value.get("artistId").cloned().unwrap_or_else(|| "1".into());
+                }
                 match annotation.target.kind {
                     EntityKind::Artist => artists.push(value),
                     EntityKind::Release => albums.push(value),
                     _ => songs.push(value),
                 }
             }
-            Ok(json!({"starred2": {"artist": artists, "album": albums, "song": songs}}))
+            let key = if method == "getStarred" {
+                "starred"
+            } else {
+                "starred2"
+            };
+            Ok(json!({key: {"artist": artists, "album": albums, "song": songs}}))
         }
         "star" | "unstar" => {
             parameters.allowed(&["id", "albumId", "artistId"])?;
@@ -493,3 +571,7 @@ fn dispatch(
 #[cfg(test)]
 #[path = "personal_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "personal_album_tests.rs"]
+mod album_tests;

@@ -25,6 +25,7 @@ pub(super) fn waiting_notes(args: &Args, catalog: &Catalog, data: &UserData) -> 
                 value.set("relations", row.relations.into());
                 value.set("playlists", row.playlists.into());
                 value.set("scrobbles", row.scrobbles.into());
+                value.set("client_queues", row.client_queues.into());
                 value
             })
             .collect();
@@ -46,6 +47,7 @@ pub(super) fn waiting_notes(args: &Args, catalog: &Catalog, data: &UserData) -> 
                 row.relations.to_string(),
                 row.playlists.to_string(),
                 row.scrobbles.to_string(),
+                row.client_queues.to_string(),
             ]
         })
         .collect::<Vec<_>>();
@@ -61,6 +63,7 @@ pub(super) fn waiting_notes(args: &Args, catalog: &Catalog, data: &UserData) -> 
                 "relations",
                 "playlists",
                 "scrobbles",
+                "client_queues",
             ],
             &table_rows,
             args,
@@ -83,6 +86,7 @@ pub(super) fn waiting_notes(args: &Args, catalog: &Catalog, data: &UserData) -> 
         "Relations",
         "Playlists",
         "Client listens",
+        "Client queues",
     ]);
     for row in &selected {
         table.push(vec![
@@ -94,6 +98,7 @@ pub(super) fn waiting_notes(args: &Args, catalog: &Catalog, data: &UserData) -> 
             row.relations.to_string(),
             row.playlists.to_string(),
             row.scrobbles.to_string(),
+            row.client_queues.to_string(),
         ]);
     }
     print!("{}", table.render());
@@ -264,6 +269,7 @@ pub(super) fn relink_notes(args: &Args, catalog: &Catalog, data: &mut UserData) 
         row.set("relations", summary.relations.into());
         row.set("playlists", summary.playlists.into());
         row.set("scrobbles", summary.scrobbles.into());
+        row.set("client_queues", summary.client_queues.into());
         return super::super::export::emit(args, &row.to_string_pretty());
     }
     if args.has("csv") {
@@ -279,6 +285,7 @@ pub(super) fn relink_notes(args: &Args, catalog: &Catalog, data: &mut UserData) 
                 "relations",
                 "playlists",
                 "scrobbles",
+                "client_queues",
             ],
             &[vec![
                 id.map(|id| id.to_string()).unwrap_or_default(),
@@ -291,12 +298,13 @@ pub(super) fn relink_notes(args: &Args, catalog: &Catalog, data: &mut UserData) 
                 summary.relations.to_string(),
                 summary.playlists.to_string(),
                 summary.scrobbles.to_string(),
+                summary.client_queues.to_string(),
             ]],
             args,
         );
     }
     println!(
-        "{} {} → {}: {} annotations, {} listens, {} counters, {} relation notes, {} playlists, {} client listens{}",
+        "{} {} → {}: {} annotations, {} listens, {} counters, {} relation notes, {} playlists, {} client listens, {} client queues{}",
         if dry_run {
             "Would reattach"
         } else {
@@ -310,6 +318,7 @@ pub(super) fn relink_notes(args: &Args, catalog: &Catalog, data: &mut UserData) 
         summary.relations,
         summary.playlists,
         summary.scrobbles,
+        summary.client_queues,
         id.map(|id| format!(" (reattachment {id})"))
             .unwrap_or_default()
     );

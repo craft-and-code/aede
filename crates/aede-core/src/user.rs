@@ -64,6 +64,8 @@ pub use preferences::{ClientPreference, valid_preference};
 mod playback;
 #[path = "user_playlists.rs"]
 mod playlists;
+#[path = "user_queue.rs"]
+mod queue;
 #[path = "user_relink.rs"]
 mod relink;
 pub use identity::{Attachment, TrackIdentity, reconcile};
@@ -75,6 +77,7 @@ pub use playback::{
 pub use playlists::{
     PLAYLIST_LIMIT, PLAYLIST_OWNER_LIMIT, PLAYLIST_TRACK_LIMIT, Playlist, Scrobble,
 };
+pub use queue::{CLIENT_QUEUE_LIMIT, CLIENT_QUEUE_TRACK_LIMIT, ClientQueue};
 pub use relink::{Relink, RelinkSummary};
 
 /// Version of the user file on disk, independent of the catalog's.
@@ -82,7 +85,7 @@ pub use relink::{Relink, RelinkSummary};
 /// The two change for different reasons and at different times, so they are
 /// counted separately. Reading a newer file must fail loudly rather than lose
 /// what it did not understand.
-pub const USER_FORMAT_VERSION: u32 = 4;
+pub const USER_FORMAT_VERSION: u32 = 5;
 
 /// Name of the user file inside the data folder.
 pub const USER_FILE: &str = "user.json";
@@ -604,6 +607,8 @@ pub struct UserData {
     pub scrobbles: Vec<Scrobble>,
     /// Optional named native-player checkpoints, private to their immutable owner.
     pub playback_states: Vec<PlaybackState>,
+    /// One client-declared queue per owner, independent of native resume and listening evidence.
+    pub client_queues: Vec<ClientQueue>,
     /// Records taken off the `missing` report — see [`SetAside`].
     pub set_aside: Vec<SetAside>,
     /// Spellings the owner says are one artist — see [`SameArtist`].
@@ -1094,6 +1099,7 @@ pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store:
     history::validate(data)?;
     playlists::validate(data)?;
     playback::validate(data)?;
+    queue::validate(&data.client_queues)?;
     external::validate(data)?;
     crate::listen_later::codec::validate(&data.listen_later)?;
     listening_buckets::validate(data)?;
@@ -1274,6 +1280,7 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
     root.set("collections", Json::Arr(collections));
     playlists::write_tables(data, &mut root);
     playback::write_table(data, &mut root);
+    queue::write(&data.client_queues, &mut root);
     preferences::write(data, &mut root);
     crate::physical::write(&data.physical_items, &mut root);
     external::write(data, &mut root);
@@ -1370,6 +1377,7 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
         ("playlists", "user playlists must be an array"),
         ("scrobbles", "user scrobbles must be an array"),
         ("playback_states", "user playback states must be an array"),
+        ("client_queues", "user client queues must be an array"),
         ("set_aside", "user set-aside decisions must be an array"),
         ("same_artist", "user artist decisions must be an array"),
         ("track_identities", "user track identities must be an array"),
@@ -1388,6 +1396,7 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
         playlists: playlists::read_playlists(value)?,
         scrobbles: playlists::read_scrobbles(value)?,
         playback_states: playback::read_states(value)?,
+        client_queues: queue::read(value)?,
         track_identities: value
             .get("track_identities")
             .and_then(crate::json::Json::as_arr)
@@ -1724,6 +1733,7 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
     }
     playlists::merge(into, incoming.playlists, incoming.scrobbles, &mut report);
     playback::merge(into, incoming.playback_states, &mut report);
+    queue::merge(into, incoming.client_queues, &mut report);
     external::merge_history(&mut into.radio_history, incoming.radio_history);
     external::merge_history(&mut into.podcast_history, incoming.podcast_history);
     external::merge_history(&mut into.video_history, incoming.video_history);
@@ -1758,6 +1768,7 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
                 && known.before.relation_annotations == event.before.relation_annotations
                 && known.before.playlists == event.before.playlists
                 && known.before.scrobbles == event.before.scrobbles
+                && known.before.client_queues == event.before.client_queues
         });
         if known {
             continue;

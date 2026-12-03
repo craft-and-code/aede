@@ -113,9 +113,10 @@ fn xml_element(output: &mut String, name: &str, value: &Value, root: bool) {
     if root {
         output.push_str(" xmlns=\"http://subsonic.org/restapi\"");
     }
+    let text_children = matches!(name, "artistInfo" | "artistInfo2" | "albumInfo");
     if let Some(object) = value.as_object() {
         for (key, value) in object {
-            if key == "value" {
+            if key == "value" || text_children {
                 continue;
             }
             if let Some(text) = scalar(value) {
@@ -129,12 +130,45 @@ fn xml_element(output: &mut String, name: &str, value: &Value, root: bool) {
     }
     output.push('>');
     if let Some(object) = value.as_object() {
-        for (key, value) in object {
+        // These schema sequences cannot follow JSON's alphabetical key order.
+        let order: &[&str] = match name {
+            "artistInfo" | "artistInfo2" => &[
+                "biography",
+                "musicBrainzId",
+                "lastFmUrl",
+                "smallImageUrl",
+                "mediumImageUrl",
+                "largeImageUrl",
+                "similarArtist",
+            ],
+            "albumInfo" => &[
+                "notes",
+                "musicBrainzId",
+                "lastFmUrl",
+                "smallImageUrl",
+                "mediumImageUrl",
+                "largeImageUrl",
+            ],
+            "indexes" => &["shortcut", "index", "child"],
+            "starred" | "starred2" | "searchResult2" | "searchResult3" => {
+                &["artist", "album", "song"]
+            }
+            _ => &[],
+        };
+        for key in order {
+            if let Some(value) = object.get(*key) {
+                xml_element(output, key, value, false);
+            }
+        }
+        for (key, value) in object
+            .iter()
+            .filter(|(key, _)| !order.contains(&key.as_str()))
+        {
             if key == "value" {
                 if let Some(text) = scalar(value) {
                     escaped(output, &text);
                 }
-            } else if value.is_object() || value.is_array() {
+            } else if text_children || value.is_object() || value.is_array() {
                 xml_element(output, key, value, false);
             }
         }
@@ -175,7 +209,7 @@ pub(super) fn opaque_id(
     ))
 }
 
-/// UTC snapshot timestamp; the catalog has no independent album-added date.
+/// UTC timestamp for known catalogue or owner evidence.
 pub(super) fn utc_date(seconds: u64) -> Result<String, ProtocolError> {
     // Gregorian civil-date conversion from Unix days. The accepted range
     // limits intermediate arithmetic and yields XML Schema's four-digit year.

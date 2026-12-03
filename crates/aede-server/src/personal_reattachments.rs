@@ -33,7 +33,8 @@ fn allowed(state: &ApiState) -> Result<(), ApiError> {
 }
 fn summary(row: user::RelinkSummary) -> Value {
     json!({"annotations":row.annotations,"plays":row.plays,"counts":row.counts,
-        "relations":row.relations,"playlists":row.playlists,"scrobbles":row.scrobbles})
+        "relations":row.relations,"playlists":row.playlists,"scrobbles":row.scrobbles,
+        "client_queues":row.client_queues})
 }
 async fn list(
     State(state): State<ApiState>,
@@ -73,7 +74,8 @@ async fn list(
             "waiting" => user::waiting_references(&catalog, &data, &owner.id, None).into_iter().map(|row| {
                 json!({"reference":row.reference.to_token(),"title":row.reference.display_name(&catalog),
                     "summary":{"annotations":row.annotations,"plays":row.plays,"counts":row.counts,
-                    "relations":row.relations,"playlists":row.playlists,"scrobbles":row.scrobbles}})
+                    "relations":row.relations,"playlists":row.playlists,"scrobbles":row.scrobbles,
+                    "client_queues":row.client_queues}})
             }).collect(),
             _ => {
                 let from = reference(selection.from.as_deref().ok_or_else(|| invalid_query("from required"))?)?;

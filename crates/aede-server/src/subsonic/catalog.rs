@@ -16,6 +16,11 @@ const SEARCH_LIMIT: usize = 1000;
 const QUERY_LIMIT: usize = 1024;
 const MUSIC_FOLDER_ID: &str = "1";
 
+#[path = "catalog_info.rs"]
+pub(super) mod info;
+#[path = "catalog_legacy.rs"]
+pub(super) mod legacy;
+
 #[derive(Clone, Copy)]
 pub(super) enum ArtistScope {
     Extended,
@@ -51,6 +56,7 @@ struct AlbumRow<'a> {
     genres: Vec<Id>,
     duration_ms: u64,
     cover: Option<String>,
+    created: String,
 }
 
 struct SongRow<'a> {
@@ -64,13 +70,12 @@ struct SongRow<'a> {
 /// One borrowed projection per catalog operation. Resolve opaque IDs and
 /// credits once so listing a page does not repeatedly scan the whole graph.
 pub(super) struct Index<'a> {
-    catalog: &'a Catalog,
+    pub(super) catalog: &'a Catalog,
     artists: Vec<ArtistRow<'a>>,
     albums: Vec<AlbumRow<'a>>,
     songs: Vec<SongRow<'a>>,
     ids: HashMap<String, (EntityKind, Id)>,
     references: BTreeMap<EntityRef, Id>,
-    created: String,
 }
 
 impl<'a> Index<'a> {
@@ -117,6 +122,11 @@ impl<'a> Index<'a> {
                         sort: text::normalize(&release.title),
                         genres: Vec::new(),
                         cover: super::artwork::cover_id(catalog, release)?,
+                        created: utc_date(
+                            catalog
+                                .release_added_at(release.id)
+                                .unwrap_or(catalog.scanned_at),
+                        )?,
                         duration_ms: release
                             .track_ids
                             .iter()
@@ -140,9 +150,6 @@ impl<'a> Index<'a> {
                 .collect::<Result<_, ProtocolError>>()?,
             ids: HashMap::new(),
             references: BTreeMap::new(),
-            // The core stores the last scan time, not a per-album addition
-            // date. Use that explicit proxy for the required legacy field.
-            created: utc_date(catalog.scanned_at)?,
         };
         for (id, kind, entity) in index
             .artists
@@ -462,7 +469,7 @@ impl<'a> Index<'a> {
             "name": row.entity.title,
             "songCount": row.entity.track_ids.len(),
             "duration": row.duration_ms / 1000,
-            "created": self.created,
+            "created": row.created,
         });
         if let Some(artist) = row
             .entity
@@ -538,10 +545,16 @@ impl<'a> Index<'a> {
             value["genre"] = json!(genre);
         }
         if let Some(file) = self.catalog.file(row.entity.file_id) {
-            value["size"] = json!(file.size);
-            value["contentType"] = json!(super::media::content_type(&file.properties));
-            value["suffix"] = json!(super::media::suffix(&file.properties));
-            if let Some(bitrate) = file.properties.bitrate_kbps {
+            let (size, properties) = self
+                .catalog
+                .image_entry(row.entity)
+                .map_or((file.size, &file.properties), |entry| {
+                    (entry.size, &entry.tags.properties)
+                });
+            value["size"] = json!(size);
+            value["contentType"] = json!(super::media::content_type(properties));
+            value["suffix"] = json!(super::media::suffix(properties));
+            if let Some(bitrate) = properties.bitrate_kbps {
                 value["bitRate"] = json!(bitrate);
             }
         }
@@ -611,6 +624,12 @@ fn music_folders() -> Value {
 
 pub(super) fn catalog_parameters(method: &str, params: &Parameters) -> Result<(), ProtocolError> {
     match method {
+        "getArtistInfo" | "getArtistInfo2" | "getAlbumInfo" | "getAlbumInfo2" => {
+            return info::parameters(method, params);
+        }
+        "getIndexes" | "getMusicDirectory" | "getAlbumList" => {
+            return legacy::parameters(method, params);
+        }
         "getMusicFolders" => params.allowed(&[])?,
         "getGenres" => params.allowed(&[])?,
         "getArtists" => params.allowed(&["musicFolderId"])?,
@@ -651,6 +670,8 @@ fn dispatch_validated(
 ) -> Result<Value, ProtocolError> {
     let artist_scope = ArtistScope::for_client(params);
     match method {
+        "getIndexes" | "getMusicDirectory" => legacy::dispatch(method, params, index),
+        "getAlbumList" => legacy::album_list(params, index, None),
         "getMusicFolders" => Ok(music_folders()),
         "getArtists" => {
             let mut rows: Vec<_> = index
@@ -710,7 +731,7 @@ fn dispatch_validated(
             let id = index.resolve(params.required("id")?, EntityKind::Track)?;
             Ok(json!({"song": index.song(&index.songs[id as usize])}))
         }
-        "getAlbumList2" => album_list(params, index),
+        "getAlbumList2" => album_list(params, index, None),
         "getRandomSongs" => random_songs(params, index),
         "getSongsByGenre" => songs_by_genre(params, index),
         "search3" => search(params, index),
@@ -719,7 +740,11 @@ fn dispatch_validated(
     }
 }
 
-fn album_list(params: &Parameters, index: &Index<'_>) -> Result<Value, ProtocolError> {
+pub(super) fn album_list(
+    params: &Parameters,
+    index: &Index<'_>,
+    scores: Option<&BTreeMap<Id, u64>>,
+) -> Result<Value, ProtocolError> {
     if params.get("size").is_some() && params.get("limit").is_some() {
         return Err(ProtocolError::new(10, "specify only one of size or limit"));
     }
@@ -744,6 +769,25 @@ fn album_list(params: &Parameters, index: &Index<'_>) -> Result<Value, ProtocolE
     }
     let mut rows = index.sorted_albums();
     match kind {
+        "newest" => rows.sort_by(|a, b| {
+            index
+                .catalog
+                .release_added_at(b.entity.id)
+                .cmp(&index.catalog.release_added_at(a.entity.id))
+                .then_with(|| (a.sort.as_str(), &a.id).cmp(&(b.sort.as_str(), &b.id)))
+        }),
+        "highest" | "starred" | "frequent" | "recent" => {
+            let scores = scores.ok_or_else(|| {
+                ProtocolError::new(0, "personal album lists require an account view")
+            })?;
+            rows.retain(|row| scores.contains_key(&row.entity.id));
+            rows.sort_by(|a, b| {
+                scores
+                    .get(&b.entity.id)
+                    .cmp(&scores.get(&a.entity.id))
+                    .then_with(|| (a.sort.as_str(), &a.id).cmp(&(b.sort.as_str(), &b.id)))
+            });
+        }
         "alphabeticalByName" | "alphabeticalByArtist" => {
             if kind == "alphabeticalByArtist" {
                 let artist_key = |row: &AlbumRow<'_>| {

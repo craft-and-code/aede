@@ -12,6 +12,7 @@ pub(super) struct Parameters {
     fields: BTreeMap<String, Vec<String>>,
     occurrences: usize,
     repeated: &'static [&'static str],
+    saved_queue: bool,
 }
 
 impl Parameters {
@@ -29,10 +30,12 @@ impl Parameters {
             "createPlaylist" => &["songId"],
             "updatePlaylist" => &["songIdToAdd", "songIndexToRemove"],
             "scrobble" => &["id", "time"],
+            "savePlayQueue" => &["id"],
             _ => &[],
         };
         Self {
             repeated,
+            saved_queue: method == "savePlayQueue",
             ..Self::default()
         }
     }
@@ -130,7 +133,7 @@ impl Parameters {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
                 || value.len() > 2048
-                || self.occurrences >= 256
+                || self.occurrences >= if self.saved_queue { 2016 } else { 256 }
                 || (!self.fields.contains_key(&name) && self.fields.len() >= 32)
                 || (self.fields.contains_key(&name) && !self.repeated.contains(&name.as_str()))
             {
@@ -168,13 +171,15 @@ pub(super) async fn read(request: Request, method: &str) -> Result<Parameters, P
     }
     let mut parameters = Parameters::for_method(method);
     parameters.append(query)?;
-    let bytes = tokio::time::timeout(
-        Duration::from_secs(1),
-        to_bytes(body, MAX_BYTES - query.len()),
-    )
-    .await
-    .map_err(|_| ProtocolError::new(10, "request body timed out"))?
-    .map_err(|_| ProtocolError::new(10, "request body exceeds 16 KiB"))?;
+    let budget = if method == "savePlayQueue" && parts.method == axum::http::Method::POST {
+        256 * 1024
+    } else {
+        MAX_BYTES
+    };
+    let bytes = tokio::time::timeout(Duration::from_secs(1), to_bytes(body, budget - query.len()))
+        .await
+        .map_err(|_| ProtocolError::new(10, "request body timed out"))?
+        .map_err(|_| ProtocolError::new(10, "request body exceeds its parameter byte budget"))?;
     if parts.method == axum::http::Method::POST {
         let mut values = parts.headers.get_all(header::CONTENT_TYPE).iter();
         let media = values

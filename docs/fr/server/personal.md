@@ -138,6 +138,10 @@ La capacité `collection_kind_filter_v1` ajoute le paramètre facultatif `kind=s
 
 Même validation authentifiée de pagination/stockage, sans JSON.
 
+## Files client persistantes
+
+Les clients Subsonic peuvent enregistrer explicitement une file ordonnée par compte immuable, distincte des profils PCM natifs, des playlists statiques et de l’historique d’écoute. Ses références suivent les règles communes de sauvegarde, de déplacement et de récupération explicite. Les publications personnelles utilisent le format 5 ; les formats 1 à 4 restent lisibles, mais les anciens moteurs ne lisent pas les nouvelles publications. Voir [la file client sauvegardée](subsonic.md#file-client-enregistrée) pour les limites et la compatibilité avec les anciennes versions.
+
 ## Erreurs communes et récupération
 
 Toutes ces lectures/écritures prennent le verrou du dossier. Un autre rédacteur produit `409 store_busy` : réessayez après sa fin. Catalogue absent : `503 catalog_unavailable` ; catalogue illisible : `500 store_error` ; données personnelles corrompues/illisibles : `500 user_unavailable` ; échec de travail inattendu : `500 personal_failed`. Ces échecs de chargement/validation ne sauvegardent aucune donnée personnelle. Préservez fichiers abîmés et sauvegardes avant réparation plutôt que réinitialiser. Le [guide de sauvegarde](../../operating.md#backups-and-recovery) décrit la récupération.

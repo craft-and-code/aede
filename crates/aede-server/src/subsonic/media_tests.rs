@@ -1,6 +1,132 @@
 use super::*;
 
 #[test]
+fn image_member_song_properties_match_the_original_bytes_served_to_subsonic_clients() {
+    use crate::subsonic::test_support::{json_request, key, request};
+    use aede_core::{model::EntityKind, user};
+
+    let runtime = crate::test_support::test_runtime();
+    let mut differences = Vec::new();
+    for image in [false, true] {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let path = if image {
+            runtime
+                .block_on(crate::playback_test_support::install_native_fixture(
+                    &fixture,
+                    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("../aede-core/tests/data-images/bridge.iso"),
+                    "album.iso",
+                ))
+                .0
+        } else {
+            runtime
+                .block_on(crate::playback_test_support::install_wav(&fixture, 400))
+                .path
+        };
+        let source_bytes = std::fs::read(&path).unwrap();
+        let rows = runtime.block_on(async {
+            let catalog = fixture.0.catalog.read().await;
+            let catalog = catalog.as_ref().unwrap();
+            assert_eq!(catalog.tracks.len(), if image { 2 } else { 1 });
+            catalog
+                .tracks
+                .iter()
+                .map(|track| {
+                    let file = catalog.file(track.file_id).unwrap();
+                    let (bytes, properties) = if image {
+                        let member = catalog.image_entry(track).unwrap();
+                        let mut reader =
+                            aede_core::data_image::Reader::open(&path, &member.selection())
+                                .unwrap();
+                        let mut bytes = Vec::new();
+                        reader.read_to_end(&mut bytes).unwrap();
+                        assert_eq!(bytes.len() as u64, member.size);
+                        assert_ne!(member.size, file.size);
+                        (bytes, member.tags.properties.clone())
+                    } else {
+                        (source_bytes.clone(), file.properties.clone())
+                    };
+                    let (content_type, suffix) = match properties.container.as_str() {
+                        "flac" => ("audio/flac", "flac"),
+                        "wav" => ("audio/wav", "wav"),
+                        other => panic!("unexpected fixture container: {other}"),
+                    };
+                    (
+                        super::super::opaque_id(catalog, EntityKind::Track, track.id).unwrap(),
+                        user::EntityRef::of(catalog, EntityKind::Track, track.id).unwrap(),
+                        bytes,
+                        content_type,
+                        suffix,
+                        properties.bitrate_kbps,
+                        track.duration_ms.map(|duration| duration / 1000),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        let token = key(&fixture, "alice");
+        let owner = fixture.accounts().find("alice").unwrap().id.clone();
+        let user_path = user::user_path(&fixture.0.data_dir);
+        let mut data = user::UserData::default();
+        data.entry(&owner, &rows[0].1, 1).note = Some("Retained private note".into());
+        user::save(&data, &user_path).unwrap();
+        let original_user = std::fs::read(&user_path).unwrap();
+        let (address, server) =
+            runtime.block_on(crate::test_support::start_server(fixture.0.clone()));
+        for (id, _, bytes, mime, suffix, bitrate, duration) in rows {
+            let value = json_request(
+                address,
+                &format!("/rest/getSong?apiKey={token}&v=1.16.1&c=test&f=json&id={id}"),
+            );
+            assert_eq!(value["subsonic-response"]["status"], "ok");
+            let song = &value["subsonic-response"]["song"];
+            let expected = serde_json::json!({
+                "size":bytes.len(), "contentType":mime, "suffix":suffix,
+                "bitRate":bitrate, "duration":duration,
+            });
+            for field in ["size", "contentType", "suffix", "bitRate", "duration"] {
+                if song[field] != expected[field] {
+                    differences.push(format!(
+                        "image={image}, {suffix}, {field}: expected {}, got {}",
+                        expected[field], song[field]
+                    ));
+                }
+            }
+            for operation in ["stream", "download"] {
+                let (status, headers, body) = request(
+                    address,
+                    "GET",
+                    &format!("/rest/{operation}?apiKey={token}&v=1.16.1&c=test&id={id}&format=raw"),
+                    "",
+                    "",
+                );
+                assert_eq!(status, 200, "{headers}");
+                let headers = headers.to_ascii_lowercase();
+                assert!(
+                    headers
+                        .lines()
+                        .any(|line| line == format!("content-type: {mime}"))
+                );
+                assert!(
+                    headers
+                        .lines()
+                        .any(|line| line == format!("content-length: {}", bytes.len()))
+                );
+                assert!(
+                    headers
+                        .lines()
+                        .any(|line| line == "cache-control: no-store")
+                );
+                assert_eq!(body, bytes);
+            }
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), source_bytes);
+        assert_eq!(std::fs::read(&user_path).unwrap(), original_user);
+        server.abort();
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
 fn shutdown_during_catalogue_preparation_cannot_start_an_original_transfer() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)

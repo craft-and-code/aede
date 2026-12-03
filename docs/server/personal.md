@@ -146,6 +146,10 @@ The `collection_kind_filter_v1` capability adds optional `kind=smart|manual` to 
 
 Same authenticated pagination/store validation, without collection JSON.
 
+## Persistent client queues
+
+Subsonic clients can explicitly save one ordered queue per immutable account, independently of native PCM profiles, static playlists and listening history. Its references share backup, relocation and explicit recovery rules. Personal publications use format 5, while versions 1–4 remain readable; older engines cannot read new publications. See [saved client queues](subsonic.md#private-saved-queue) for limits and downgrade compatibility.
+
 ## Shared failures and recovery
 
 All these reads/writes obtain the data-folder lock. Another writer gives `409 store_busy`; retry once it finishes. Absent catalog: `503 catalog_unavailable`; unreadable catalog: `500 store_error`; corrupt/unreadable user data: `500 user_unavailable`; unexpected worker failure: `500 personal_failed`. No personal save occurs on those load/validation failures. Preserve damaged stores and backups before recovery instead of resetting data. [Backup operation](../operating.md#backups-and-recovery) covers safe recovery.

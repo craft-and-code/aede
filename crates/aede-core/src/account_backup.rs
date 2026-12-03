@@ -51,6 +51,7 @@ fn select(data: &mut UserData, keep: &dyn Fn(&str) -> bool, replacement: Option<
         playlists,
         scrobbles,
         playback_states,
+        client_queues,
         set_aside,
         same_artist,
         track_identities,
@@ -82,6 +83,7 @@ fn select(data: &mut UserData, keep: &dyn Fn(&str) -> bool, replacement: Option<
         playlists,
         scrobbles,
         playback_states,
+        client_queues,
         set_aside,
         listen_later.entries,
         listen_later.completed
@@ -225,6 +227,7 @@ pub fn prepare(
         playlists,
         scrobbles,
         playback_states,
+        client_queues,
         set_aside,
         same_artist: _,
         track_identities: _,
@@ -251,6 +254,7 @@ pub fn prepare(
         playlists,
         scrobbles,
         playback_states,
+        client_queues,
         set_aside,
         relinks
     );
