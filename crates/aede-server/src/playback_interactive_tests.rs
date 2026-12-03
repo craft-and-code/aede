@@ -1057,6 +1057,104 @@ fn invalid_future_edits_leave_queue_identity_and_next_occurrence_counter_unchang
 }
 
 #[test]
+fn exhausted_revision_refuses_queue_edits_without_persisting_the_rejected_tail() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 4_000).await;
+        let reference = EntityRef::parse_token(&installed.reference).unwrap();
+        let (sources, _) = current_sources(&fixture.0, &[reference]).await.unwrap();
+        let alice = owner(&fixture, "alice");
+        let imported = PlaybackState {
+            owner: alice.clone(),
+            profile: "revision_limit".into(),
+            session_id: "imported_session".into(),
+            revision: MAX_EXACT_INTEGER - 1,
+            entries: (1..=2).map(|id| entry(&sources[0], id)).collect(),
+            current_occurrence: Some(1),
+            position_ms: 0,
+            settings: PlaybackSettings {
+                normalize: Mode::Off,
+                sample_rate: Some(8000),
+                ..PlaybackSettings::default()
+            },
+            updated_at: 0,
+        };
+        let mut data = UserData::default();
+        data.set_playback_state(imported.clone()).unwrap();
+        let mut stoppable = imported.clone();
+        stoppable.profile = "revision_stop".into();
+        data.set_playback_state(stoppable.clone()).unwrap();
+        user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
+        assert_eq!(private_data(&fixture).playback_state(&alice, &imported.profile), Some(&imported));
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let mut socket = upgraded_socket(address, &token);
+        send(&mut socket, serde_json::json!({"type":"resume","profile":imported.profile}));
+        let queue = next_text(&mut socket, "queue");
+        assert_eq!(queue["revision"], MAX_EXACT_INTEGER);
+        assert_eq!(queue["items"].as_array().unwrap().len(), 2);
+        next_text(&mut socket, "format");
+        first_audio(&mut socket, 0);
+        assert_eq!(private_data(&fixture).playback_state(&alice, &imported.profile).unwrap().revision, MAX_EXACT_INTEGER);
+        send(&mut socket, serde_json::json!({"type":"edit_queue","epoch":0,"frames":0,"revision":MAX_EXACT_INTEGER,"items":[]}));
+        let failure = loop {
+            match socket.next() {
+                ServerFrame::Text(frame) if frame["type"] == "error" => break frame,
+                ServerFrame::Text(frame) => assert!(matches!(frame["type"].as_str(), Some("track" | "track_end" | "eof")), "rejected edit must not announce a reset: {frame}"),
+                ServerFrame::Binary(_) => {}
+                ServerFrame::Close => panic!("exhausted revision closed without an explicit refusal"),
+            }
+        };
+        assert_eq!(failure["code"], "invalid_control", "{failure}");
+        assert!(matches!(socket.next(), ServerFrame::Close));
+        socket.close();
+        let profile = (alice.clone(), imported.profile.clone());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fixture.0.player_profiles.lock().unwrap().contains(&profile) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a refused edit must release its profile after the close handshake");
+        let data = private_data(&fixture);
+        let saved = data.playback_state(&alice, &imported.profile).unwrap();
+        assert_eq!(saved.entries, imported.entries, "a refused edit must preserve both saved occurrences");
+        assert_eq!(saved.revision, MAX_EXACT_INTEGER);
+        assert_eq!(saved.current_occurrence, Some(1));
+        assert_eq!(saved.position_ms, 0);
+        assert!(data.plays.is_empty() && data.counts.is_empty(), "unacknowledged PCM creates no listening evidence");
+
+        let mut socket = upgraded_socket(address, &token);
+        send(&mut socket, serde_json::json!({"type":"resume","profile":stoppable.profile}));
+        assert_eq!(next_text(&mut socket, "queue")["revision"], MAX_EXACT_INTEGER);
+        next_text(&mut socket, "format");
+        first_audio(&mut socket, 0);
+        send(&mut socket, serde_json::json!({"type":"stop","epoch":0,"frames":0}));
+        let mut confirmed = false;
+        loop {
+            match socket.next() {
+                ServerFrame::Text(frame) if frame["type"] == "saved" => {
+                    assert_eq!(frame["revision"], MAX_EXACT_INTEGER);
+                    assert_eq!(frame["completed"], false);
+                    confirmed = true;
+                }
+                ServerFrame::Text(frame) => assert!(matches!(frame["type"].as_str(), Some("track" | "track_end" | "eof")), "Stop must remain possible without a reset or error at the revision limit: {frame}"),
+                ServerFrame::Binary(_) => {}
+                ServerFrame::Close => break,
+            }
+        }
+        socket.close();
+        server.abort();
+        assert!(confirmed, "Stop must confirm the unchanged revision");
+        let data = private_data(&fixture);
+        let saved = data.playback_state(&alice, &stoppable.profile).unwrap();
+        assert_eq!(saved.entries, stoppable.entries);
+        assert_eq!(saved.revision, MAX_EXACT_INTEGER);
+        assert!(data.plays.is_empty() && data.counts.is_empty());
+    });
+}
+
+#[test]
 fn short_acknowledged_segments_accumulate_before_one_duration_rounding() {
     let source = TrackSource {
         album: None,

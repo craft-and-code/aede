@@ -740,7 +740,20 @@ pub(super) async fn run(
                 failure = Some(StreamFailure::INVALID_CONTROL);
                 break;
             }
+            if matches!(control, Control::Stop) {
+                break;
+            }
             let previous_revision = snapshot.revision;
+            let next_revision = match previous_revision
+                .checked_add(1)
+                .filter(|revision| *revision <= MAX_EXACT_INTEGER)
+            {
+                Some(revision) => revision,
+                None => {
+                    failure = Some(StreamFailure::INVALID_CONTROL);
+                    break;
+                }
+            };
             match control {
                 Control::Stop => break,
                 Control::Seek(position) | Control::SeekSamples { position, .. } => {
@@ -786,17 +799,7 @@ pub(super) async fn run(
                     }
                 }
             }
-            snapshot.revision = match snapshot
-                .revision
-                .checked_add(1)
-                .filter(|revision| *revision <= MAX_EXACT_INTEGER)
-            {
-                Some(revision) => revision,
-                None => {
-                    failure = Some(StreamFailure::INVALID_CONTROL);
-                    break;
-                }
-            };
+            snapshot.revision = next_revision;
             if let Some(writer) = &writer {
                 let mut published = seek_backup
                     .as_ref()
