@@ -881,6 +881,11 @@ pub struct DesktopControl {
 }
 
 impl DesktopControl {
+    /// Whether this owner has requested shutdown, including before listener readiness.
+    pub fn is_shutdown_requested(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
     /// Stop admission and drain accepted work.
     pub fn shutdown(&self) {
         self.closed.store(true, Ordering::Release);
@@ -942,6 +947,12 @@ fn serve_with_owner_transport(
     ),
 ) -> Result<(), Box<dyn Error>> {
     let (owner_closed, desktop_tls, control) = owned;
+    if owner_closed
+        .as_ref()
+        .is_some_and(|closed| closed.load(Ordering::Acquire))
+    {
+        return Ok(());
+    }
     #[cfg(not(unix))]
     let _ = on_command;
     #[cfg(unix)]
@@ -951,7 +962,13 @@ fn serve_with_owner_transport(
     let remote = tls.is_some() || desktop_tls.is_some();
     let path = store::catalog_path(data_dir);
     let (publication, loaded_stamp) = {
-        let _guard = StoreLock::acquire(data_dir)?;
+        let guard = match &owner_closed {
+            Some(closed) => StoreLock::acquire_while(data_dir, || !closed.load(Ordering::Acquire))?,
+            None => Some(StoreLock::acquire(data_dir)?),
+        };
+        let Some(_guard) = guard else {
+            return Ok(());
+        };
         (read_publication(&path)?, storage_stamp(&path))
     };
     if publication.graph.is_none() && publication.sqlite_scan.is_none() {
@@ -1021,6 +1038,12 @@ fn serve_with_owner_transport(
         if remote && accounts.is_none() {
             return Err("an HTTPS listener requires initialized accounts".into());
         }
+        if owner_closed
+            .as_ref()
+            .is_some_and(|closed| closed.load(Ordering::Acquire))
+        {
+            return Ok(());
+        }
         // Do not publish a socket until account-mode validation succeeds.
         let listener = tokio::net::TcpListener::bind(options.bind).await?;
         #[cfg(unix)]
@@ -1030,6 +1053,14 @@ fn serve_with_owner_transport(
             Some(identity) => Some(identity.listener(address)?),
             None => tls,
         };
+        if owner_closed
+            .as_ref()
+            .is_some_and(|closed| closed.load(Ordering::Acquire))
+        {
+            #[cfg(unix)]
+            std::fs::remove_file(&command_socket)?;
+            return Ok(());
+        }
         let force_monitor = control.map(|control| {
             let state = state.clone();
             tokio::spawn(async move {

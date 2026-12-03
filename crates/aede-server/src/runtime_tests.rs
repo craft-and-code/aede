@@ -9,6 +9,99 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[path = "runtime_test_support.rs"]
 mod support;
 
+#[test]
+fn m2_lifecycle_audit_closed_owner_retires_startup_while_another_writer_is_active() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    let mut actual = Vec::new();
+    for (phase, initially_closed, active_owner) in [
+        ("already closed", true, false),
+        ("closed while waiting", false, false),
+        ("active owner", false, true),
+    ] {
+        let fixture = Fixture::new();
+        let directory = fixture.0.data_dir.clone();
+        let stores = [
+            store::catalog_path(&directory),
+            aede_core::conclusions::conclusions_path(&directory),
+            aede_core::accounts::accounts_path(&directory),
+            aede_core::user::user_path(&directory),
+        ];
+        let before = stores.each_ref().map(|path| std::fs::read(path).ok());
+        let writer = StoreLock::acquire(&directory).unwrap();
+        let owner = Arc::new(AtomicBool::new(initially_closed));
+        let readiness = Arc::new(AtomicUsize::new(0));
+        let (entered, entering) = mpsc::channel();
+        let (ready, ready_at) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let closed = owner.clone();
+        let announced = readiness.clone();
+        let worker_directory = directory.clone();
+        let worker = std::thread::spawn(move || {
+            entered.send(()).unwrap();
+            let result = serve_with_owner_lease(
+                &worker_directory,
+                ServerOptions {
+                    bind: "127.0.0.1:0".parse().unwrap(),
+                    tls: None,
+                },
+                None,
+                |_| Ok(()),
+                |_, _| false,
+                |_, _| Ok(JobOutput::default()),
+                move |address| {
+                    announced.fetch_add(1, Ordering::AcqRel);
+                    let _ = ready.send(address);
+                },
+                Some(closed),
+            )
+            .map_err(|error| error.to_string());
+            let _ = done.send(result);
+        });
+        entering.recv_timeout(Duration::from_secs(2)).unwrap();
+        if !initially_closed {
+            // No admitted job is running: only the startup writer is unavailable.
+            assert!(ready_at.recv_timeout(Duration::from_millis(100)).is_err());
+            if !active_owner {
+                owner.store(true, Ordering::Release);
+            }
+        }
+        let early = finished.recv_timeout(if active_owner {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(2)
+        });
+        let retired_under_writer = early.is_ok();
+        let readiness_under_writer = readiness.load(Ordering::Acquire);
+        drop(writer);
+        if active_owner {
+            ready_at.recv_timeout(Duration::from_secs(3)).unwrap();
+            owner.store(true, Ordering::Release);
+        }
+        let result =
+            early.unwrap_or_else(|_| finished.recv_timeout(Duration::from_secs(3)).unwrap());
+        worker.join().unwrap();
+        if active_owner {
+            assert!(result.is_ok(), "{phase}: {result:?}");
+        }
+        actual.push((
+            phase,
+            retired_under_writer,
+            readiness_under_writer,
+            readiness.load(Ordering::Acquire),
+            stores.each_ref().map(|path| std::fs::read(path).ok()) == before,
+        ));
+    }
+    assert_eq!(
+        actual,
+        [
+            ("already closed", true, 0, 0, true),
+            ("closed while waiting", true, 0, 0, true),
+            ("active owner", false, 0, 1, true),
+        ]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn m2_strict_audit_atomic_store_replacements_with_equal_dates_and_sizes_reload_once() {

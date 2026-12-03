@@ -2,6 +2,97 @@
 
 use std::process::Command;
 
+#[test]
+fn m2_lifecycle_audit_desktop_eof_retires_bootstrap_under_an_external_writer() {
+    use aede_core::{accounts, conclusions, sources, store, store_lock::StoreLock, user};
+    use std::io::Write;
+    use std::process::{Child, Stdio};
+    use std::time::{Duration, Instant};
+
+    struct Directory(std::path::PathBuf);
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    struct Process(Option<Child>);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            if let Some(child) = &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let directory = Directory(std::env::temp_dir().join(format!(
+        "aede-desktop-startup-{}",
+        accounts::random_token().unwrap()
+    )));
+    std::fs::create_dir(&directory.0).unwrap();
+    let stores = [
+        store::catalog_path(&directory.0),
+        accounts::accounts_path(&directory.0),
+        conclusions::conclusions_path(&directory.0),
+        sources::sources_path(&directory.0),
+        user::user_path(&directory.0),
+    ];
+    let before = stores.each_ref().map(|path| std::fs::read(path).ok());
+    let writer = StoreLock::acquire(&directory.0).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_aede"))
+        .args(["serve", "--port=0"])
+        .arg(format!("--data={}", directory.0.display()))
+        .env("AEDE_DESKTOP_LEASE", "1")
+        .env("NO_COLOR", "1")
+        .env_remove("AEDE_ADMIN_TOKEN")
+        .env_remove("AEDE_DELEGATED_CHILD")
+        .env_remove("AEDE_DELEGATED_DATA_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut process = Process(Some(child));
+    let child = process.0.as_mut().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input
+        .write_all(b"{\"username\":\"desktop-test\",\"password\":\"desktop-test-password-123\"}\n")
+        .unwrap();
+    drop(input);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let retired_under_writer = child.try_wait().unwrap().is_some();
+    let before_release = stores.each_ref().map(|path| std::fs::read(path).ok());
+    // Release even on the current failure so the subprocess can finish its normal cleanup.
+    drop(writer);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if child.try_wait().unwrap().is_none() {
+        child.kill().unwrap();
+    }
+    let output = process.0.take().unwrap().wait_with_output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(before_release, before, "waiting startup changed stores");
+    assert!(!stderr.contains("invalid desktop bootstrap"), "{stderr}");
+    assert!(
+        retired_under_writer,
+        "EOF startup waited for the other writer: {stdout} {stderr}"
+    );
+    assert!(
+        !stdout.contains("\"desktopProtocol\""),
+        "retired startup announced readiness: {stdout}"
+    );
+    assert_eq!(
+        stores.each_ref().map(|path| std::fs::read(path).ok()),
+        before,
+        "a retired bootstrap published stores"
+    );
+}
+
 fn help(args: &[&str]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_aede"))
         .args(args)

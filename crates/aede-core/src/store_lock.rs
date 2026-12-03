@@ -27,6 +27,23 @@ impl StoreLock {
         Ok(Self { _file: file })
     }
 
+    /// Wait while the owner remains active, without granting a cancelled writer the lock.
+    /// Returns `None` when cancelled; ordinary lock and filesystem errors remain errors.
+    pub fn acquire_while(data_dir: &Path, active: impl Fn() -> bool) -> io::Result<Option<Self>> {
+        loop {
+            if !active() {
+                return Ok(None);
+            }
+            match Self::try_acquire(data_dir) {
+                Ok(lock) => return Ok(active().then_some(lock)),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     /// Pins a coherent read snapshot without excluding other readers.
     pub fn try_read(data_dir: &Path) -> io::Result<Self> {
         let file = open_lock(data_dir)?;

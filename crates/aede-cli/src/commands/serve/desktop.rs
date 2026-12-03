@@ -4,7 +4,11 @@ use std::io::{BufRead, Read};
 use std::path::Path;
 use std::sync::Arc;
 
-fn bootstrap(data: &Path, input: &str) -> Result<(Option<aede_server::DesktopTls>, bool), String> {
+fn bootstrap(
+    data: &Path,
+    input: &str,
+    control: Option<&aede_server::DesktopControl>,
+) -> Result<(Option<aede_server::DesktopTls>, bool), String> {
     let request = json::parse(input).map_err(|_| "invalid desktop bootstrap")?;
     let json::Json::Obj(fields) = &request else {
         return Err("invalid desktop bootstrap".into());
@@ -58,7 +62,14 @@ fn bootstrap(data: &Path, input: &str) -> Result<(Option<aede_server::DesktopTls
     } else {
         None
     };
-    let _guard = StoreLock::acquire(data).map_err(|_| "desktop data is busy")?;
+    let guard = match control {
+        Some(control) => StoreLock::acquire_while(data, || !control.is_shutdown_requested()),
+        None => StoreLock::acquire(data).map(Some),
+    }
+    .map_err(|_| "desktop data is busy")?;
+    let Some(_guard) = guard else {
+        return Ok((tls, false));
+    };
     let account_path = accounts::accounts_path(data);
     let current =
         accounts::load(&account_path).map_err(|_| "desktop credentials are unreadable")?;
@@ -83,10 +94,14 @@ fn bootstrap(data: &Path, input: &str) -> Result<(Option<aede_server::DesktopTls
         }
     }
     let path = store::catalog_path(data);
-    if store::load(&path)
+    let missing = store::load(&path)
         .map_err(|_| "desktop catalog is unreadable")?
-        .is_none()
-    {
+        .is_none();
+    if control.is_some_and(aede_server::DesktopControl::is_shutdown_requested) {
+        return Ok((tls, initialized));
+    }
+    // Once publication starts, finish the bootstrap stores under this writer lock.
+    if missing {
         aede_core::conclusions::load(&aede_core::conclusions::conclusions_path(data))
             .map_err(|_| "desktop conclusions are unreadable")?;
         store::save_catalog_only(
@@ -127,10 +142,7 @@ pub(super) fn prepare(
     if bytes.len() > 32768 || bytes.last() != Some(&b'\n') {
         return Err("desktop bootstrap input is oversized or incomplete".into());
     }
-    let (tls, initialized) = bootstrap(
-        data,
-        std::str::from_utf8(&bytes).map_err(|_| "desktop bootstrap is not UTF-8")?,
-    )?;
+    let input = std::str::from_utf8(&bytes).map_err(|_| "desktop bootstrap is not UTF-8")?;
     let control = Arc::new(aede_server::DesktopControl::default());
     let monitor = control.clone();
     std::thread::spawn(move || {
@@ -145,6 +157,7 @@ pub(super) fn prepare(
             monitor.shutdown();
         }
     });
+    let (tls, initialized) = bootstrap(data, input, Some(&control))?;
     Ok((control, tls, initialized))
 }
 

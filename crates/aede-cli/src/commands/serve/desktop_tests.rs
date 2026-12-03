@@ -1,4 +1,9 @@
 use super::*;
+
+fn bootstrap(data: &Path, input: &str) -> Result<(Option<aede_server::DesktopTls>, bool), String> {
+    super::bootstrap(data, input, None)
+}
+
 struct Data(std::path::PathBuf);
 impl Data {
     fn new(name: &str) -> Self {

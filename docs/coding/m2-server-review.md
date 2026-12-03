@@ -12,6 +12,8 @@ Server shutdown is terminal state retained by a Tokio watch channel, not a trans
 
 Notification upgrades refuse nonempty query parameters before slot reservation or upgrade, retaining authentication and the ordinary no-query snapshot. Unsupported replay/filter selectors are explicit `400 invalid_query` errors.
 
+Owned startup observes parent control/EOF before waiting for the data writer. A closed owner cannot remain blocked behind that writer or announce readiness afterwards; ordinary startup and already admitted work retain their existing wait/drain rules.
+
 Notification upgrades retain shutdown from handshake admission. Waiting for the initial catalogue snapshot remains cancellable by shutdown and peer disconnection, handles control/forbidden frames and periodically rechecks the captured login; publication rechecks that login after the catalogue wait. A disconnected peer releases its notification slot without waiting for a catalogue writer. The initial snapshot has the same revocation boundary as subsequent events.
 
 Initial snapshots and the catalogue date attached to scan/fetch completion use retained publication metadata when the SQLite graph is still cold. They do not materialize the graph merely to recover its scan date, and reconnecting retains the same known publication date.
