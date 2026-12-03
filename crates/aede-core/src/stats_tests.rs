@@ -93,6 +93,87 @@ fn catalog() -> Catalog {
 }
 
 #[test]
+fn m2_storage_bytes_audit_decade_totals_count_shared_physical_sources_once() {
+    let entries = [
+        ("Album A/01.flac", "Album A", "1991", 1000, 111),
+        ("Album A/02.flac", "Album A", "1991", 2000, 222),
+        ("Album B/01.flac", "Album B", "1992", 3000, 333),
+    ]
+    .into_iter()
+    .map(|(path, album, year, duration, size)| {
+        let mut member = track(path, "Ensemble", album, year, "flac", true, 16, 44_100);
+        member.tags.properties.duration_ms = Some(duration);
+        crate::data_image::Entry {
+            path: path.into(),
+            size,
+            tags: member.tags,
+            cue: None,
+        }
+    })
+    .collect();
+    let mut image = track("/music/shared.iso", "Ensemble", "", "", "", false, 0, 0);
+    image.size = 2000;
+    image.tags = RawTags {
+        data_image: Some(crate::data_image::Metadata {
+            filesystem: "iso9660".into(),
+            entries,
+        }),
+        ..Default::default()
+    };
+    image.tags.insert("artist", "Ensemble");
+    image.tags.properties.container = "iso".into();
+    let mut ordinary = track(
+        "/music/standalone.flac",
+        "Ensemble",
+        "",
+        "",
+        "flac",
+        true,
+        16,
+        44_100,
+    );
+    ordinary.size = 1000;
+    ordinary.tags.fields.remove("album");
+    ordinary.tags.fields.remove("date");
+    ordinary.tags.properties.duration_ms = Some(4000);
+    let mut catalog = model::build(vec![image, ordinary], vec!["/music".into()], 7, &[]);
+    // These are normalized catalogue facts; member-date derivation has its own regression.
+    for release in &mut catalog.releases {
+        let year = match release.title.as_str() {
+            "Album A" => 1991,
+            "Album B" => 1992,
+            other => panic!("unexpected fixture album: {other}"),
+        };
+        release.year = Some(year);
+        release.date = Some(year.to_string());
+    }
+    // Use the ordinary persistence boundary: shared member selections and
+    // their inverse recording/release links must survive a valid round trip.
+    let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let stats = compute(&catalog);
+    assert_eq!(
+        (
+            stats.files,
+            stats.tracks,
+            stats.releases,
+            stats.total_duration_ms,
+            stats.total_bytes
+        ),
+        (2, 4, 2, 10_000, 3000)
+    );
+    // The image spans two albums in the same decade: deduplicating only
+    // inside each album would still count its physical bytes twice here.
+    assert_eq!(
+        stats.by_decade,
+        vec![Bucket {
+            label: "1990".into(),
+            count: 2,
+            bytes: 2000
+        }]
+    );
+}
+
+#[test]
 fn basic_counts() {
     let s = compute(&catalog());
     assert_eq!(s.files, 4);

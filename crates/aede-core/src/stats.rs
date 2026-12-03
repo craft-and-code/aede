@@ -3,7 +3,7 @@
 //! Everything is computed on demand from the in-memory catalog: no aggregate
 //! value is stored, so none can drift out of sync.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{self, Catalog, EntityKind, Id};
 
@@ -188,29 +188,32 @@ pub fn compute(catalog: &Catalog) -> Stats {
         .collect();
 
     // --- Breakdown by decade ----------------------------------------------
-    let mut decades: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+    let mut decades: BTreeMap<String, (usize, BTreeSet<Id>)> = BTreeMap::new();
     for release in &catalog.releases {
         let label = match release.year {
             Some(year) => format!("{}", (year / 10) * 10),
             None => "No year".to_string(),
         };
-        let bytes: u64 = release
-            .track_ids
-            .iter()
-            .filter_map(|&id| catalog.track(id))
-            .filter_map(|t| catalog.file(t.file_id))
-            .map(|f| f.size)
-            .fold(0, u64::saturating_add);
         let entry = decades.entry(label).or_default();
         entry.0 += 1;
-        entry.1 = entry.1.saturating_add(bytes);
+        entry.1.extend(
+            release
+                .track_ids
+                .iter()
+                .filter_map(|&id| catalog.track(id))
+                .map(|track| track.file_id),
+        );
     }
     stats.by_decade = decades
         .into_iter()
-        .map(|(label, (count, bytes))| Bucket {
+        .map(|(label, (count, files))| Bucket {
             label,
             count,
-            bytes,
+            bytes: files
+                .into_iter()
+                .filter_map(|id| catalog.file(id))
+                .map(|file| file.size)
+                .fold(0, u64::saturating_add),
         })
         .collect();
 

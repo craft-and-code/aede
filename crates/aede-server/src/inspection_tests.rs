@@ -3,6 +3,271 @@ use crate::test_support::{encoded, json_response, request, sample_state};
 use aede_core::model::{IntegrityRecord, ScannedFile};
 use aede_core::tags::RawTags;
 
+#[test]
+fn m2_storage_bytes_audit_shared_image_sources_are_counted_once_per_http_group() {
+    use crate::accounts_test_support::http;
+    use crate::test_support::{start_server, test_runtime};
+    use aede_core::data_image;
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let asset =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/data-images/bridge.iso");
+    let asset_bytes = std::fs::read(&asset).unwrap();
+    let inspected = data_image::inspect(&asset).unwrap();
+    let template = inspected
+        .entries
+        .iter()
+        .find(|entry| !entry.is_cue())
+        .unwrap();
+    let entries = [1000, 2000, 3000]
+        .into_iter()
+        .enumerate()
+        .map(|(index, duration)| {
+            let mut entry = template.clone();
+            entry.path = format!("0{}.flac", index + 1);
+            entry.size = 100;
+            entry.tags = RawTags::default();
+            entry.tags.insert("title", format!("Tune {}", index + 1));
+            entry.tags.insert("artist", "Ensemble");
+            entry.tags.insert("albumartist", "Ensemble");
+            entry
+                .tags
+                .insert("album", if index < 2 { "Album A" } else { "Album B" });
+            entry
+                .tags
+                .insert("date", if index < 2 { "1991" } else { "1992" });
+            entry.tags.properties.codec = "flac".into();
+            entry.tags.properties.lossless = true;
+            entry.tags.properties.duration_ms = Some(duration);
+            entry
+        })
+        .collect();
+    // Container tags do not invent an album, date or fourth member.
+    let mut image_tags = RawTags::default();
+    image_tags.insert("artist", "Ensemble");
+    image_tags.properties.container = "iso".into();
+    image_tags.data_image = Some(data_image::Metadata {
+        filesystem: inspected.filesystem.clone(),
+        entries,
+    });
+    let mut loose_tags = RawTags::default();
+    loose_tags.insert("artist", "Ensemble");
+    loose_tags.insert("title", "Loose track");
+    loose_tags.properties.codec = "flac".into();
+    loose_tags.properties.lossless = true;
+    loose_tags.properties.duration_ms = Some(4000);
+    let watched = fixture.dir.join("library");
+    let mut catalog = aede_core::model::build(
+        vec![
+            ScannedFile {
+                path: watched.join("album.iso").to_string_lossy().into_owned(),
+                size: 2000,
+                mtime: 1,
+                tags: image_tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            },
+            ScannedFile {
+                path: fixture
+                    .dir
+                    .join("outside/loose.flac")
+                    .to_string_lossy()
+                    .into_owned(),
+                size: 1000,
+                mtime: 1,
+                tags: loose_tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            },
+        ],
+        vec![watched.to_string_lossy().into_owned()],
+        42,
+        &[],
+    );
+    // Keep aggregation independent of member-date derivation.
+    for release in &mut catalog.releases {
+        let year = match release.title.as_str() {
+            "Album A" => 1991,
+            "Album B" => 1992,
+            other => panic!("unexpected fixture album: {other}"),
+        };
+        release.year = Some(year);
+        release.date = Some(year.to_string());
+    }
+    assert_eq!(
+        (
+            catalog.files.len(),
+            catalog.tracks.len(),
+            catalog.releases.len()
+        ),
+        (2, 4, 2)
+    );
+    assert_eq!(
+        catalog
+            .tracks
+            .iter()
+            .filter(|track| track.release_id.is_none())
+            .count(),
+        1
+    );
+    let raw = store::to_json(&catalog);
+    let catalog = store::from_json(&raw).unwrap();
+    assert_eq!(
+        store::to_json(&catalog),
+        raw,
+        "the metadata fixture is a strict persistent graph"
+    );
+    let artist = catalog
+        .artists
+        .iter()
+        .find(|artist| artist.name == "Ensemble")
+        .unwrap();
+    assert_eq!(catalog.artists.len(), 1);
+    let mut evidence = sources::Sources::default();
+    evidence.set(sources::SourceRecord {
+        key: EntityRef::of(&catalog, EntityKind::Artist, artist.id)
+            .unwrap()
+            .key,
+        source: sources::MUSICBRAINZ.into(),
+        source_id: None,
+        fetched_at: 1,
+        confidence: sources::Confidence::Identified,
+        facts: sources::Facts::Artist(sources::ArtistFacts {
+            area: Some("France".into()),
+            country_code: Some("FR".into()),
+            ..Default::default()
+        }),
+    });
+    let state = fixture.state.clone();
+    let path = store::catalog_path(&fixture.dir);
+    let source_path = sources::sources_path(&fixture.dir);
+    {
+        let _writer = StoreLock::acquire(&fixture.dir).unwrap();
+        store::save_catalog_only(&catalog, &path).unwrap();
+        sources::save(&evidence, &source_path).unwrap();
+    }
+    *state.catalog.blocking_write() = Some(catalog);
+    let mut publication = crate::runtime::storage_stamp(&path);
+    *state.loaded_stamp.blocking_write() = publication;
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let read = |route: &str| {
+        let (status, page, _) = http(address, "GET", route, None, "");
+        assert_eq!(status, 200, "{route}: {page}");
+        page
+    };
+    let mut baseline = None;
+    let mut differences = Vec::new();
+    for sqlite in [false, true] {
+        if sqlite {
+            {
+                let _writer = StoreLock::acquire(&fixture.dir).unwrap();
+                assert!(store::sqlite::migrate(&fixture.dir).unwrap());
+            }
+            runtime.block_on(crate::runtime::refresh_catalog(
+                &path,
+                &state,
+                &mut publication,
+                &mut None,
+            ));
+            assert!(publication.is_some_and(|stamp| stamp.sqlite));
+            assert!(state.catalog.blocking_read().is_none());
+            assert_eq!(*state.sqlite_scan.blocking_read(), Some(42));
+        }
+        let active_path = store::catalog_path(&fixture.dir);
+        let bytes = std::fs::read(&active_path).unwrap();
+        let source_bytes = std::fs::read(&source_path).unwrap();
+        let roots = read("/api/v1/roots");
+        let years = read("/api/v1/years");
+        let countries = read("/api/v1/countries");
+        let stats = read("/api/v1/stats");
+        assert_eq!(roots["total"], 2);
+        assert_eq!(roots["totals"]["tracks"], 4);
+        assert_eq!(roots["totals"]["duration_ms"], 10000);
+        assert_eq!(roots["items"][0]["status"], "watched");
+        assert_eq!(roots["items"][0]["tracks"], 3);
+        assert_eq!(roots["items"][0]["duration_ms"], 6000);
+        assert_eq!(roots["items"][1]["status"], "unwatched");
+        assert_eq!(roots["items"][1]["tracks"], 1);
+        assert_eq!(roots["items"][1]["duration_ms"], 4000);
+        assert_eq!(years["total"], 2);
+        assert_eq!(years["albums_total"], 2);
+        assert_eq!(years["albums_without_year"], 0);
+        assert_eq!(years["tracks_without_dated_album"], 1);
+        assert_eq!(countries["total"], 1);
+        assert_eq!(countries["items"][0]["name"], "France");
+        assert_eq!(countries["items"][0]["artists"], 1);
+        assert_eq!(countries["items"][0]["tracks"], 4);
+        assert_eq!(countries["items"][0]["duration_ms"], 10000);
+        assert_eq!(stats["tracks"], 4);
+        assert_eq!(stats["albums"], 2);
+        assert_eq!(stats["duration_ms"], 10000);
+        assert_eq!(stats["tracks_without_album"], 1);
+        assert_eq!(stats["bytes"], 3000);
+        let actual = serde_json::json!({
+            "roots_total":roots["totals"]["bytes"],
+            "roots_rows":roots["items"].as_array().unwrap().iter().map(|row|row["bytes"].clone()).collect::<Vec<_>>(),
+            "years":years["items"],
+            "country_bytes":countries["items"][0]["bytes"],
+            "decades":stats["by_decade"]["items"],
+        });
+        let expected = serde_json::json!({
+            "roots_total":3000, "roots_rows":[2000,1000],
+            "years":[
+                {"year":1991,"albums":1,"tracks":2,"duration_ms":3000,"bytes":2000},
+                {"year":1992,"albums":1,"tracks":1,"duration_ms":3000,"bytes":2000}
+            ],
+            "country_bytes":3000,
+            "decades":[{"label":"1990","count":2,"bytes":2000}],
+        });
+        if actual != expected {
+            differences.push(format!(
+                "sqlite={sqlite}: expected {expected}, got {actual}"
+            ));
+        }
+        if let Some(baseline) = &baseline {
+            assert_eq!(
+                &actual, baseline,
+                "JSON and SQLite use the same physical groups"
+            );
+        } else {
+            baseline = Some(actual);
+        }
+        assert_eq!(
+            read("/api/v1/roots?offset=1&limit=1")["items"][0],
+            roots["items"][1]
+        );
+        assert_eq!(
+            read("/api/v1/years?offset=1&limit=1")["items"][0],
+            years["items"][1]
+        );
+        for (route, page) in [
+            ("/api/v1/roots", roots),
+            ("/api/v1/years", years),
+            ("/api/v1/countries", countries),
+            ("/api/v1/stats", stats),
+        ] {
+            assert_eq!(
+                read(route),
+                page,
+                "stable repeated view, sqlite={sqlite}, {route}"
+            );
+            let (status, body, _) = http(address, "HEAD", route, None, "");
+            assert_eq!(status, 200, "sqlite={sqlite}, {route}");
+            assert!(body.is_null());
+        }
+        assert_eq!(std::fs::read(&active_path).unwrap(), bytes);
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+    }
+    server.abort();
+    assert_eq!(std::fs::read(asset).unwrap(), asset_bytes);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
 struct Fixture {
     dir: PathBuf,
     state: ApiState,

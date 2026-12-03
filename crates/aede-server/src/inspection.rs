@@ -633,6 +633,7 @@ fn root_item(
         duration_ms: 0,
         bytes: 0,
     };
+    let mut files = std::collections::BTreeSet::new();
     for track in tracks.filter_map(|id| catalog.track(id)) {
         item.tracks += 1;
         item.duration_ms = item
@@ -641,6 +642,7 @@ fn root_item(
         item.bytes = item.bytes.saturating_add(
             catalog
                 .file(track.file_id)
+                .filter(|file| files.insert(file.id))
                 .map(|file| file.size)
                 .unwrap_or(0),
         );
