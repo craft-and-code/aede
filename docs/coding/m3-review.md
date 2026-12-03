@@ -18,6 +18,9 @@ Local native/ffplay playback, progressive decoding, remote PCM/ACKs, queue occur
 | Terminal spectrum | Producer-side analysis schedules bounded frame-indexed FFT snapshots; presentation waits for the shared consumed-frame clock. Compatible joins retain partial windows/peaks, while seeking, skipping and output resets discard them. Pause freezes presentation. No FFT, allocation or terminal work was added to the audio callback. |
 | Terminal workload | Playlist reading is capped at 16 MiB before/during loading; Unix key input has a bounded 64-action backlog. Selected labels are indexed once instead of rescanning the catalog on repeats. Width queries run once per second instead of four times per second. |
 | Seek history | Submillisecond submitted segments now accumulate before final millisecond rounding. Eight one-frame segments at 8 kHz retain one millisecond in one incomplete listening record rather than disappearing. |
+| Local DoP history | A stopped visit rounded to zero milliseconds no longer creates a listening event, increments a counter or rewrites retained personal data. Positive visits retain the existing original-bit accounting. |
+| Remote history confirmations | Single-track, finite-queue and interactive streams send `recorded` only for persisted visits of at least one millisecond. Shorter acknowledged source coverage still reaches Listen later without inventing a listening event. |
+| Interactive history cursor | After a seek or queue restart, a visit retains the source cursor of its latest acknowledged segment, including backward movement. Total consumed duration remains cumulative and skipped audio remains excluded. |
 
 ## Scheduling and history
 

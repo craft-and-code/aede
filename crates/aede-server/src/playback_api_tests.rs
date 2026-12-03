@@ -63,6 +63,84 @@ async fn replace_catalog_source(fixture: &Fixture) {
 }
 
 #[test]
+fn m3_audit_submillisecond_streams_preserve_coverage_without_recorded_messages() {
+    test_runtime().block_on(async {
+        let mut failures = Vec::new();
+        for queue in [false, true] {
+            for source_frames in [1_u32, 8] {
+                let fixture = Fixture::new();
+                let installed = install_wav(&fixture, source_frames).await;
+                let original = std::fs::read(&installed.path).unwrap();
+                let reference = EntityRef::parse_token(&installed.reference).unwrap();
+                let owner = fixture.accounts().find("alice").unwrap().id.clone();
+                {
+                    let catalog = fixture.0.catalog.read().await;
+                    let mut data = UserData::default();
+                    aede_core::listen_later::set(catalog.as_ref().unwrap(), &mut data, &owner, &reference, true, 1).unwrap();
+                    let _writer = StoreLock::acquire(&fixture.0.data_dir).unwrap();
+                    user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
+                }
+                let (address, server) = start_server(fixture.0.clone()).await;
+                let token = login(address, "alice");
+                let mut socket = upgraded_socket(address, &token);
+                let request = if queue {
+                    serde_json::json!({"type":"start","tracks":[installed.reference,installed.reference],"normalize":"off"})
+                } else {
+                    serde_json::json!({"type":"start","track":installed.reference,"normalize":"off"})
+                };
+                socket.send_text(&request.to_string());
+                let mut consumed = 0_u64;
+                let mut eof = false;
+                let mut confirmations = Vec::new();
+                loop {
+                    match socket.next() {
+                        ServerFrame::Binary(bytes) => {
+                            assert_eq!(bytes.len() % 4, 0);
+                            consumed += (bytes.len() / 4) as u64;
+                            socket.send_text(&serde_json::json!({"type":"ack","frames":consumed}).to_string());
+                        }
+                        ServerFrame::Text(frame) => match frame["type"].as_str().unwrap() {
+                            "format" => {
+                                assert_eq!(frame["sample_rate"], 8000);
+                                assert_eq!(frame["channels"], 1);
+                            }
+                            "eof" => {
+                                assert_eq!(frame["frames"], consumed);
+                                eof = true;
+                            }
+                            "recorded" => {
+                                assert!(eof);
+                                confirmations.push(frame);
+                            }
+                            "track" | "track_end" => assert!(queue),
+                            _ => panic!("unexpected playback message: {frame}"),
+                        },
+                        ServerFrame::Close => {
+                            socket.close();
+                            break;
+                        }
+                    }
+                }
+                assert!(eof);
+                let occurrences = if queue { 2 } else { 1 };
+                assert_eq!(consumed, u64::from(source_frames) * occurrences);
+                let data = user::load(&user::user_path(&fixture.0.data_dir)).unwrap().unwrap();
+                let expected_records = if source_frames == 1 { 0 } else { occurrences as usize };
+                assert_eq!(data.plays.len(), expected_records);
+                assert_eq!(data.play_count(&owner, &reference), expected_records as u32);
+                assert!(data.listen_later.completed.iter().any(|entry| entry.owner == owner && entry.reference == installed.reference), "acknowledged microsecond coverage must remain persistent");
+                if confirmations.len() != expected_records || confirmations.iter().any(|frame| frame["ms_played"] != 1) {
+                    failures.push(format!("queue={queue}, frames={source_frames}: expected {expected_records} actual-listen confirmations, got {confirmations:?}"));
+                }
+                assert_eq!(std::fs::read(&installed.path).unwrap(), original);
+                server.abort();
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
+
+#[test]
 fn websocket_streams_guarded_pcm_and_records_only_fully_acknowledged_eof() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

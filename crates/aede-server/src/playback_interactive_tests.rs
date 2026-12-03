@@ -251,6 +251,64 @@ fn owner(fixture: &Fixture, name: &str) -> String {
 }
 
 #[test]
+fn interactive_submillisecond_consumption_keeps_coverage_without_recorded_events() {
+    test_runtime().block_on(async {
+        let mut differences = Vec::new();
+        for frames in [1, 8] {
+            let fixture = Fixture::new();
+            let installed = install_wav(&fixture, frames).await;
+            let (address, server) = start_server(fixture.0.clone()).await;
+            let token = login(address, "alice");
+            let alice = owner(&fixture, "alice");
+            let selection = serde_json::json!({"reference":installed.reference,"selected":true});
+            let (status, reply, _) = http(
+                address,
+                "POST",
+                "/api/me/v1/listen-later",
+                Some(&token),
+                &selection.to_string(),
+            );
+            assert_eq!(status, 200, "{reply}");
+            let mut socket = upgraded_socket(address, &token);
+            start(&mut socket, &[&installed.reference], None);
+            next_text(&mut socket, "queue");
+            next_text(&mut socket, "format");
+            let recorded = finish(&mut socket, 0);
+            let data = private_data(&fixture);
+            assert!(
+                data.listen_later.is_empty(),
+                "the acknowledged source is covered"
+            );
+            assert_eq!(data.listen_later.completed.len(), 1);
+            assert_eq!(data.listen_later.completed[0].owner, alice);
+            assert_eq!(
+                data.listen_later.completed[0].reference,
+                installed.reference
+            );
+            if frames == 1 {
+                assert!(data.plays.is_empty());
+                assert!(data.counts.is_empty());
+                if !recorded.is_empty() {
+                    differences.push(format!(
+                        "one frame at 8 kHz is not a recorded millisecond: {recorded:?}"
+                    ));
+                }
+            } else {
+                assert_eq!(recorded.len(), 1);
+                assert_eq!(recorded[0]["ms_played"], 1);
+                assert_eq!(recorded[0]["completed"], true);
+                assert_eq!(data.plays.len(), 1);
+                assert_eq!(data.plays[0].ms_played, 1);
+                assert_eq!(data.plays[0].position_ms, Some(1));
+                assert!(data.plays[0].completed);
+            }
+            server.abort();
+        }
+        assert!(differences.is_empty(), "{}", differences.join("\n"));
+    });
+}
+
+#[test]
 fn seek_resets_buffers_only_after_client_confirmation_and_counts_only_consumed_audio() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
@@ -304,7 +362,47 @@ fn seek_resets_buffers_only_after_client_confirmation_and_counts_only_consumed_a
         assert_eq!(data.plays.len(), 1, "seeks retain one visit");
         assert_eq!(data.plays[0].ms_played, 1760);
         assert!(!data.plays[0].completed);
+        let forward_position = data.plays[0].position_ms;
         server.abort();
+
+        // A backward seek must move the source cursor backwards even though
+        // consumed duration continues to grow across both epochs.
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 24_000).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let mut socket = upgraded_socket(address, &token);
+        start(&mut socket, &[&installed.reference], None);
+        next_text(&mut socket, "queue");
+        next_text(&mut socket, "format");
+        receive_audio(&mut socket, 0, 8000);
+        send(
+            &mut socket,
+            serde_json::json!({"type":"seek","epoch":0,"frames":8000,"position_ms":250}),
+        );
+        let reset = await_reset(&mut socket, 1);
+        assert_eq!(reset["position_ms"], 250);
+        send(
+            &mut socket,
+            serde_json::json!({"type":"reset_ack","epoch":1}),
+        );
+        assert_eq!(next_text(&mut socket, "format")["position_ms"], 250);
+        receive_audio(&mut socket, 1, 80);
+        let records = stopped(&mut socket, 1, 80);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["ms_played"], 1010);
+        assert_eq!(records[0]["completed"], false);
+        let data = private_data(&fixture);
+        assert_eq!(data.plays.len(), 1);
+        assert_eq!(data.plays[0].ms_played, 1010);
+        assert!(!data.plays[0].completed);
+        let backward_position = data.plays[0].position_ms;
+        server.abort();
+        assert_eq!(
+            (forward_position, backward_position),
+            (Some(3000), Some(260)),
+            "history retains the last consumed source cursor, not the first or maximum cursor"
+        );
     });
 }
 

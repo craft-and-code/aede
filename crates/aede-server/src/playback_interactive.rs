@@ -500,6 +500,7 @@ fn accumulate(
                 .checked_add(frames)
                 .ok_or(StreamFailure::STREAM_FAILED)?;
             visit.listen.ms_played = frames_to_milliseconds(visit.frames, sample_rate);
+            visit.listen.position_ms = listen.position_ms;
             visit.listen.heard.extend_from_slice(&listen.heard);
             visit.listen.end_us = listen.end_us.or(visit.listen.end_us);
             visit.moved |= moved.contains(&id);
@@ -903,11 +904,9 @@ pub(super) async fn run(
     };
     match recorded {
         Ok(outcome) => {
-            for (_, visit) in ordered_visits
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| outcome.saved.contains(index))
-            {
+            for (_, visit) in ordered_visits.iter().enumerate().filter(|(index, visit)| {
+                visit.listen.ms_played > 0 && outcome.saved.contains(index)
+            }) {
                 if send_json(&mut socket,serde_json::json!({"type":"recorded","occurrence":visit.occurrence,"track":visit.listen.source.reference.to_token(),"ms_played":visit.listen.ms_played,"completed":visit.listen.completed})).await.is_err(){break}
             }
             if outcome.failed && failure.is_none() {

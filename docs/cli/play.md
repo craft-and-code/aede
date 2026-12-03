@@ -83,7 +83,7 @@ The source must be uncompressed DSF/DFF, DSD64/128, mono/stereo. Mono is copied 
 
 Linux GNU enables ALSA DoP by default. The static musl build requires opting into `dop-alsa` with target libasound support. Windows/Linux native execution and all DAC trials remain pending; local cross checks establish source compilation only.
 
-Pause, seek, order and history are supported; the PCM spectrum and `--lyrics` are unavailable. Track changes/seeks recreate the route and do not promise gaplessness. History counts original bits handed to native output, without physical DAC acknowledgement. Existing Apps and Phémios PCM transport remain unchanged. DAC recognition, restoration and physical bit identity still need hardware qualification. See the [DoP engineering contract](../design/dop-output.md).
+Pause, seek, order and history are supported; the PCM spectrum and `--lyrics` are unavailable. Track changes/seeks recreate the route and do not promise gaplessness. History counts original bits handed to native output, without physical DAC acknowledgement. A visit shorter than one millisecond adds no listening event or counter and does not rewrite personal data. Existing Apps and Phémios PCM transport remain unchanged. DAC recognition, restoration and physical bit identity still need hardware qualification. See the [DoP engineering contract](../design/dop-output.md).
 
 ## Examples
 

@@ -85,7 +85,7 @@ DSF/DFF non compressé, DSD64/128, mono/stéréo. Le mono est copié à l’iden
 
 Linux GNU active DoP ALSA par défaut. Le binaire musl statique demande une compilation avec `dop-alsa` et une libasound cible. L’exécution native Windows/Linux et les essais sur DAC restent à qualifier ; les vérifications croisées locales contrôlent uniquement les sources.
 
-Pause, déplacements, ordre et historique sont disponibles ; le spectre PCM et `--lyrics` ne le sont pas. Les changements de piste/déplacements recréent la route et ne promettent pas une lecture sans coupure. L’historique compte les bits transmis à la sortie native, pas une confirmation physique du DAC. Les Apps existantes et le transport PCM de Phémios restent inchangés. La reconnaissance DoP, la restauration et l’identité physique des bits doivent encore être qualifiées sur le matériel. Voir le [contrat technique DoP](../../design/dop-output.md).
+Pause, déplacements, ordre et historique sont disponibles ; le spectre PCM et `--lyrics` ne le sont pas. Les changements de piste/déplacements recréent la route et ne promettent pas une lecture sans coupure. L’historique compte les bits transmis à la sortie native, pas une confirmation physique du DAC. Une visite de moins d’une milliseconde n’ajoute ni événement d’écoute ni compteur et ne réécrit pas les données personnelles. Les Apps existantes et le transport PCM de Phémios restent inchangés. La reconnaissance DoP, la restauration et l’identité physique des bits doivent encore être qualifiées sur le matériel. Voir le [contrat technique DoP](../../design/dop-output.md).
 
 ## Exemples
 

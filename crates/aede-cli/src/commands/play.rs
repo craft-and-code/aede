@@ -974,6 +974,9 @@ fn record_play_selected(
     played_ms: u64,
     completed: bool,
 ) -> Res {
+    if played_ms == 0 {
+        return Ok(());
+    }
     let key = path
         .to_str()
         .ok_or("audio history requires a UTF-8 source path")?;

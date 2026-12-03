@@ -2497,7 +2497,7 @@ async fn playback_stream(
             Ok(outcome) => {
                 for listen in listens
                     .iter()
-                    .filter(|listen| outcome.saved.contains(&listen.index))
+                    .filter(|listen| listen.ms_played > 0 && outcome.saved.contains(&listen.index))
                 {
                     if send_json(
                         &mut socket,

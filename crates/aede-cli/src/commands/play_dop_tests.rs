@@ -15,6 +15,86 @@ struct Mock(Rc<RefCell<State>>);
 const RATE: u32 = 2_822_400;
 
 #[test]
+fn m3_audit_dop_zero_duration_visits_preserve_local_history_and_counts() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "aede_dop_zero_history_{}_{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let args = Args::parse([
+        "play".to_owned(),
+        "--data".to_owned(),
+        directory.to_str().unwrap().to_owned(),
+    ]);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/tone.dsf")
+        .canonicalize()
+        .unwrap();
+    let reference = EntityRef::new(EntityKind::Track, source.to_str().unwrap());
+    let personal_path = user::user_path(&directory);
+    let mut retained = user::UserData::default();
+    retained.entry(LOCAL_USER, &reference, 10).note = Some("Retained note".into());
+    retained.record_play(Play {
+        owner: "other-owner".into(),
+        track: reference.clone(),
+        at: 11,
+        ms_played: 2000,
+        position_ms: None,
+        completed: true,
+    });
+    user::save(&retained, &personal_path).unwrap();
+
+    let mut played = mock(0, 1);
+    played.0.borrow_mut().advance(u64::from(RATE));
+    let (visit, end) = drive(
+        &mut played,
+        &mut PlaybackClock::new(),
+        0,
+        || Ok(None),
+        || panic!("the completed source must not wait"),
+    );
+    assert_eq!(end.unwrap(), PlaybackEnd::Natural);
+    assert_eq!(visit.played_ms, 1000);
+    assert!(visit.completed);
+    record_play_selected(&args, &source, None, 12, visit.played_ms, visit.completed).unwrap();
+    let before = std::fs::read(&personal_path).unwrap();
+    let data = user::load(&personal_path).unwrap().unwrap();
+    assert_eq!(data.play_count(LOCAL_USER, &reference), 1);
+    assert_eq!(data.play_count("other-owner", &reference), 1);
+    assert_eq!(data.plays.len(), 2);
+
+    let (visit, end) = drive(
+        &mut mock(0, 1),
+        &mut PlaybackClock::new(),
+        0,
+        || Ok(Some(Action::Stop)),
+        || panic!("Stop must not wait for the output"),
+    );
+    assert_eq!(end.unwrap(), PlaybackEnd::Stop);
+    // The final in-flight callback contributes 16 bits, still below one millisecond.
+    assert_eq!(visit.played_ms, 0);
+    assert!(!visit.completed);
+    record_play_selected(&args, &source, None, 13, visit.played_ms, visit.completed).unwrap();
+    let after = std::fs::read(&personal_path).unwrap();
+    let data = user::load(&personal_path).unwrap().unwrap();
+    let counts = (
+        data.play_count(LOCAL_USER, &reference),
+        data.play_count("other-owner", &reference),
+        data.plays.len(),
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+    assert_eq!(counts, (1, 1, 2), "a submillisecond visit is not a listen");
+    assert_eq!(
+        after, before,
+        "a zero-duration visit must not rewrite private data"
+    );
+}
+
+#[test]
 fn dop_stop_and_selection_end_never_authorize_another_native_visit() {
     let paths = [PathBuf::from("original.dsf")];
     for end in [PlaybackEnd::Stop, PlaybackEnd::Next, PlaybackEnd::Natural] {
