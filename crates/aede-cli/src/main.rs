@@ -36,9 +36,12 @@ fn restore_sigpipe() {}
 
 fn main() {
     let args = Args::from_env();
-    // Playback writes to a child process. Keep Rust's ignored SIGPIPE there
-    // so a closed audio pipe becomes a reportable BrokenPipe error.
-    if args.command != "play" {
+    // Playback and delegated server commands write to child pipes. Keep Rust's
+    // ignored SIGPIPE so a closed pipe becomes BrokenPipe instead of stopping
+    // the whole process. Standalone help/version keep normal CLI pipe behavior.
+    if args.command != "play"
+        && (args.command != "serve" || args.has("help") || args.has("version"))
+    {
         restore_sigpipe();
     }
     ui::init_color(args.has("no-color"));

@@ -10,6 +10,8 @@ Native Bearer admission shares the case-insensitive scheme and ASCII-space separ
 
 Browser origin validation, connection/body/frame/time limits, TLS handshake slots and request/decode admission are separate safeguards. Partial Unix command connections cannot indefinitely prevent shutdown. The private Unix socket is a same-OS-user capability with protected permissions; delegated commands reuse typed CLI validation and strip installation secrets from children.
 
+The Unix `serve` executable retains ignored SIGPIPE for delegated child-input pipes. A child finishing or being cancelled while its unused stdin is under backpressure stops that relay without terminating the server; task results and subsequent delegation remain available. Standalone CLI output, including server help/version, retains its existing short-reader behavior.
+
 Server shutdown is terminal state retained by a Tokio watch channel, not a transient notification. Existing and late subscribers observe the same stopped state, including when authentication or policy preparation finishes after shutdown and only then constructs a media worker or upgrades a socket. Consuming or cancelling a wait cannot clear that state. Restart creates a fresh server state; blocking filesystem work still retains its existing admission and cleanup limits.
 
 Notification upgrades refuse nonempty query parameters before slot reservation or upgrade, retaining authentication and the ordinary no-query snapshot. Unsupported replay/filter selectors are explicit `400 invalid_query` errors.

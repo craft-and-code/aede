@@ -209,6 +209,209 @@ fn start_server(sandbox: &Sandbox) -> ServerGuard {
     ServerGuard(server)
 }
 
+#[cfg(unix)]
+#[test]
+fn delegated_input_backpressure_cannot_terminate_the_server_when_its_child_stops() {
+    use std::io::{BufRead, Read, Seek};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    fn wait(child: &mut std::process::Child) -> Result<std::process::ExitStatus, String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                return Err("CLI did not finish within the test deadline".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn command(sandbox: &Sandbox, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+        command
+            .args(args)
+            .env("AEDE_HOME", &sandbox.dir)
+            .env("NO_COLOR", "1")
+            .env_remove("AEDE_DELEGATED_CHILD")
+            .env_remove("AEDE_DELEGATED_DATA_DIR")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    fn cancel(sandbox: &Sandbox, id: &str) -> Result<std::process::ExitStatus, String> {
+        let mut child = ServerGuard(
+            command(sandbox, &["cancel", id])
+                .spawn()
+                .map_err(|error| error.to_string())?,
+        );
+        wait(&mut child.0)
+    }
+
+    let mut failures = Vec::new();
+    for stop in ["cancel", "finish"] {
+        let sandbox = Sandbox::new(&format!("delegated_input_pipe_{stop}"));
+        let (out, err, ok) = sandbox.run(&["scan", library().to_str().unwrap()]);
+        assert!(ok, "initial scan failed: {err}\n{out}");
+        let catalog = aede_core::store::catalog_path(&sandbox.dir);
+        let before = std::fs::read(&catalog).unwrap();
+        let mut server = start_server(&sandbox);
+        let mut held = Some(
+            aede_core::store_lock::StoreLock::acquire(&sandbox.dir).expect("hold store writer"),
+        );
+
+        // A finite sparse file avoids a producer thread or an unbounded input
+        // source. try_clone shares the read cursor with the actual CLI's stdin.
+        let source_path = sandbox.dir.join("redirected-input.bin");
+        let length = 32 * 1024 * 1024;
+        std::fs::File::create(&source_path)
+            .unwrap()
+            .set_len(length)
+            .unwrap();
+        let mut source = std::fs::File::open(&source_path).unwrap();
+        let mut client = ServerGuard(
+            command(&sandbox, &["scan"])
+                .stdin(Stdio::from(source.try_clone().unwrap()))
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("delegated scan client"),
+        );
+        let stderr = client.0.stderr.take().unwrap();
+        let (started, identifier) = mpsc::channel();
+        let diagnostics = std::thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(stderr);
+            let mut first = String::new();
+            let line = reader
+                .read_line(&mut first)
+                .map(|_| first.clone())
+                .map_err(|error| error.to_string());
+            let _ = started.send(line);
+            let mut rest = String::new();
+            let _ = reader.read_to_string(&mut rest);
+            first + &rest
+        });
+        let mut task_id = None;
+        let outcome = (|| -> Result<(), String> {
+            let first = identifier
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|error| format!("delegated task announcement: {error}"))??;
+            let id = first
+                .strip_prefix("Server task ")
+                .and_then(|tail| tail.split_whitespace().next())
+                .ok_or_else(|| format!("missing delegated task ID: {first:?}"))?
+                .to_owned();
+            task_id = Some(id.clone());
+
+            // The child cannot acquire the held writer and scan never reads
+            // stdin. Observe input consumption followed by backpressure while
+            // two independent command round trips prove the server is alive.
+            // No elapsed sleep is used to assume that the pipe has filled.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let consumed = loop {
+                if server.0.try_wait().map_err(|e| e.to_string())?.is_some()
+                    || client.0.try_wait().map_err(|e| e.to_string())?.is_some()
+                {
+                    return Err("server or delegated client stopped before input pressure".into());
+                }
+                let position = source.stream_position().map_err(|e| e.to_string())?;
+                if position > 0 && position < length {
+                    let mut stable = true;
+                    for _ in 0..2 {
+                        if cancel(&sandbox, "18446744073709551615")?.success() {
+                            return Err("a nonexistent task was cancellable".into());
+                        }
+                        stable &= source.stream_position().map_err(|e| e.to_string())? == position;
+                    }
+                    if stable {
+                        break position;
+                    }
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "input pressure was not established: cursor={position}/{length}"
+                    ));
+                }
+                std::thread::yield_now();
+            };
+
+            if stop == "cancel" {
+                if !cancel(&sandbox, &id)?.success() {
+                    return Err("the active scan cancellation was not acknowledged".into());
+                }
+            } else {
+                drop(held.take());
+            }
+            let status = wait(&mut client.0)?;
+            if let Some(server_status) = server.0.try_wait().map_err(|e| e.to_string())? {
+                return Err(format!(
+                    "server stopped after child {stop}: {server_status}; client={status}, input cursor={consumed}/{length}"
+                ));
+            }
+            if (stop == "cancel" && status.code() != Some(130))
+                || (stop == "finish" && !status.success())
+            {
+                return Err(format!("delegated scan returned {status} after {stop}"));
+            }
+            if stop == "cancel" && std::fs::read(&catalog).map_err(|e| e.to_string())? != before {
+                return Err(
+                    "cancelled scan changed the catalogue while its writer was held".into(),
+                );
+            }
+            drop(held.take());
+            let mut next = ServerGuard(
+                command(&sandbox, &["scan"])
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|error| error.to_string())?,
+            );
+            let next_status = wait(&mut next.0)?;
+            let mut trace = String::new();
+            next.0
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut trace)
+                .unwrap();
+            if !next_status.success() || !trace.contains("Server task ") {
+                return Err(format!(
+                    "next scan was not delegated successfully: {next_status}, {trace}"
+                ));
+            }
+            if server.0.try_wait().map_err(|e| e.to_string())?.is_some() {
+                return Err("server stopped after the following delegated command".into());
+            }
+            Ok(())
+        })();
+
+        // Release the writer even if the fixture or assertion failed. If the
+        // server survived, stop any still-owned task before killing its CLI.
+        drop(held.take());
+        if server.0.try_wait().unwrap().is_none()
+            && let Some(id) = task_id.as_deref()
+        {
+            let _ = cancel(&sandbox, id);
+        }
+        if wait(&mut client.0).is_err() {
+            let _ = client.0.kill();
+            let _ = client.0.wait();
+        }
+        let trace = diagnostics.join().expect("drained client diagnostics");
+        let server_status = server.0.try_wait().unwrap();
+        if let Err(failure) = outcome {
+            failures.push(format!(
+                "{stop}: {failure}; server={server_status:?}; diagnostics={trace}"
+            ));
+        }
+        drop(client);
+        drop(server);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn a_second_cli_writer_waits_for_the_first_writer() {
     let sandbox = Sandbox::new("writer_coordination");
