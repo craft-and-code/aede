@@ -6,6 +6,8 @@ Le scan normal réutilise les fichiers inchangés. --full relit les métadonnée
 
 Le résumé indique fichiers, albums, artistes et problèmes de lecture. Un scan réussi produit un index, pas un verdict d’intégrité audio. Les rapports FlacCompagnon présents sont rattachés aux fichiers correspondants ; les fichiers modifiés rendent leurs anciennes conclusions obsolètes. L’audio et ses tags restent intacts.
 
+Les fichiers relus, y compris après leur réintroduction dans un catalogue existant, retrouvent les verdicts d’intégrité natifs et les empreintes acoustiques conservés si leur chemin, leur taille et leur horodatage complet de modification correspondent encore. Les analyses importées gardent les chemins déjà réassociés et la priorité de leurs dates de mesure.
+
 Les paroles voisines acceptent le suffixe `.lrc` sans distinction de casse ASCII et conservent le nom réellement parcouru, même lorsque les métadonnées audio sont réutilisées. Si plusieurs variantes du suffixe coexistent, le nom exactement en minuscules est prioritaire ; sinon l’ordre natif trié des chemins décide.
 
 ## Images APE accompagnées d’un CUE

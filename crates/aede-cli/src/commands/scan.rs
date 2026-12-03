@@ -146,7 +146,7 @@ fn run_scan(args: &Args, watched: Watched, on_progress: &mut (dyn FnMut(Progress
 
     // Freshly read files have no inherited verdicts. The independent store
     // can reattach results when the complete file identity still matches.
-    if options.force_read || previous.is_none() {
+    if options.force_read || previous.is_none() || report.read > 0 {
         let conclusions_file = aede_core::conclusions::conclusions_path(&dir);
         let gathered = aede_core::conclusions::load(&conclusions_file)?.or_else(|| {
             // Reading a legacy catalog is pure. A full scan must carry its

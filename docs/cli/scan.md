@@ -6,6 +6,8 @@ The normal scan reuses unchanged files. --full rereads metadata but keeps the wa
 
 The summary reports scanned files, albums, artists and parse issues. A successful scan is an index, not an audio integrity verdict. Imported FlacCompagnon reports beside the scanned folders are attached to matching files; changed files invalidate stale conclusions. Audio and tags are never rewritten.
 
+Files read again, including files reintroduced into an existing catalogue, recover retained native integrity verdicts and acoustic fingerprints when their recorded path, size and complete modification timestamp still match. Imported analyses retain their reconciled paths and measurement-date priority.
+
 Adjacent lyrics accept `.lrc` suffixes without regard to ASCII case, retaining the actual walked filename even when audio metadata is reused. If several suffix spellings coexist, the exact lowercase filename takes precedence; otherwise native sorted path order decides.
 
 ## APE programmes with CUE sheets

@@ -4147,6 +4147,121 @@ fn m2_catalogue_roots_audit_replace_requires_a_named_folder_and_preserves_retain
 }
 
 #[test]
+fn m2_catalogue_roots_audit_reintroduced_files_retain_native_conclusions() {
+    use aede_core::{
+        analysis::FileAnalysis, audit::integrity::Verdict, conclusions, fingerprint::Fingerprint,
+        model::IntegrityRecord, store, store_lock::StoreLock,
+    };
+
+    let mut results = Vec::new();
+    for sqlite in [false, true] {
+        for full in [false, true] {
+            let sandbox = Sandbox::new(&format!("reintroduced-sqlite-{sqlite}-full-{full}"));
+            let music = sandbox.dir.join("music");
+            std::fs::create_dir(&music).unwrap();
+            let music = music.canonicalize().unwrap();
+            let folder = music.to_str().unwrap();
+            let audio = music.join("track.flac");
+            std::fs::copy(library_flac(), &audio).unwrap();
+            let audio_before = std::fs::read(&audio).unwrap();
+            let modified_before = std::fs::metadata(&audio).unwrap().modified().unwrap();
+            let (out, err, ok) = sandbox.run(&["scan", folder]);
+            assert!(ok, "{out}\n{err}");
+            if sqlite {
+                let (out, err, ok) = sandbox.run(&["migrate-sqlite"]);
+                assert!(ok, "{out}\n{err}");
+            }
+            let catalog_path = store::catalog_path(&sandbox.dir);
+            let conclusions_path = conclusions::conclusions_path(&sandbox.dir);
+            {
+                let _guard = StoreLock::acquire(&sandbox.dir).unwrap();
+                let mut catalog = store::load(&catalog_path).unwrap().unwrap();
+                assert_eq!(catalog.files.len(), 1);
+                catalog.files[0].integrity = Some(IntegrityRecord {
+                    verdict: Verdict::Intact,
+                    method: "retained-native-check".into(),
+                    checked_at: 1_700_000_001,
+                });
+                catalog.files[0].fingerprint = Some(Fingerprint {
+                    data: "AQID".into(),
+                    seconds: 41,
+                });
+                catalog.analyses.push(FileAnalysis {
+                    path: "/waiting/irreplaceable.flac".into(),
+                    source: "flaccompagnon".into(),
+                    imported_at: 41,
+                    result_at_ns: 9_007_199_254_740_993,
+                    ..Default::default()
+                });
+                store::save(&catalog, &catalog_path).unwrap();
+            }
+            let before = conclusions::load(&conclusions_path).unwrap().unwrap();
+            let before_json = conclusions::to_json(&before);
+            let (out, err, ok) = sandbox.run(&["fingerprint", "--list"]);
+            assert!(
+                ok && out.contains("AQID"),
+                "the original native stamp must attach: {out}\n{err}"
+            );
+            let (out, err, ok) = sandbox.run(&["roots", "--remove", folder]);
+            assert!(ok, "{out}\n{err}");
+            assert!(
+                store::load(&catalog_path)
+                    .unwrap()
+                    .unwrap()
+                    .files
+                    .is_empty()
+            );
+            assert_eq!(
+                conclusions::to_json(&conclusions::load(&conclusions_path).unwrap().unwrap()),
+                before_json
+            );
+
+            let mut arguments = vec!["scan", folder, "--json"];
+            if full {
+                arguments.push("--full");
+            }
+            let (out, err, ok) = sandbox.run(&arguments);
+            assert!(ok, "sqlite={sqlite}, full={full}: {out}\n{err}");
+            let report = aede_core::json::parse(&out).unwrap();
+            let counts = report.get("counts").unwrap();
+            assert_eq!(counts.field_u64("read"), Some(1));
+            assert_eq!(counts.field_u64("reused"), Some(0));
+            assert_eq!(report.get("added").unwrap().as_arr().unwrap().len(), 1);
+            let after = conclusions::load(&conclusions_path).unwrap().unwrap();
+            let recovered = store::load(&catalog_path).unwrap().unwrap();
+            assert_eq!(recovered.files.len(), 1);
+            let attached = recovered.files[0].integrity.is_some()
+                && recovered.files[0]
+                    .fingerprint
+                    .as_ref()
+                    .is_some_and(|print| print.data == "AQID" && print.seconds == 41);
+            let (listed, err, ok) = sandbox.run(&["fingerprint", "--list"]);
+            assert!(ok, "{listed}\n{err}");
+            results.push((
+                sqlite,
+                full,
+                conclusions::to_json(&after).get("file") == before_json.get("file"),
+                attached,
+                listed.contains("AQID"),
+                after.analyses == before.analyses,
+                std::fs::read(&audio).unwrap() == audio_before
+                    && std::fs::metadata(&audio).unwrap().modified().unwrap() == modified_before,
+            ));
+        }
+    }
+    assert!(
+        results
+            .iter()
+            .all(|&(_, _, native, attached, listed, analyses, audio)| native
+                && attached
+                && listed
+                && analyses
+                && audio),
+        "{results:?}"
+    );
+}
+
+#[test]
 fn dropping_the_last_folder_lets_the_catalog_be_emptied() {
     // `roots --remove` runs the scan it makes necessary. When the folder
     // removed was the only one, that scan used to fail for want of a folder,
