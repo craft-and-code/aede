@@ -101,6 +101,8 @@ pub(crate) fn sample_state() -> ApiState {
     let (events, _) = broadcast::channel(8);
     let shutdown = crate::shutdown::Sender::default();
     ApiState {
+        #[cfg(all(test, unix))]
+        source_read_pause: Default::default(),
         #[cfg(feature = "fetch")]
         physical_providers: Default::default(),
         artwork_candidates: Default::default(),

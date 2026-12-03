@@ -97,9 +97,13 @@ fn held(state: &ApiState, access: &Access) -> Result<Held, ApiError> {
         personal: user::load(&user::user_path(&state.data_dir))
             .map_err(|_| storage())?
             .unwrap_or_default(),
-        sources: sources::load_all(&sources::sources_path(&state.data_dir))
-            .map_err(|_| storage())?
-            .unwrap_or_default(),
+        sources: {
+            #[cfg(all(test, unix))]
+            state.source_read_pause.before_read();
+            sources::load_all(&sources::sources_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .unwrap_or_default()
+        },
     })
 }
 fn stamp(value: &str) -> String {

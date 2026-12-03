@@ -167,7 +167,7 @@ fn m2_auth_audit_logout_during_forgetting_preparation_keeps_sources_and_analyses
             "POST",
             ROOT,
             body.clone(),
-            &path,
+            &fixture.0,
         );
         let unchanged = preserved
             .each_ref()

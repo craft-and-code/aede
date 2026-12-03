@@ -295,13 +295,31 @@ pub fn load_catalog_only(path: &Path) -> Result<Option<Catalog>, StoreError> {
     if sqlite::is_catalog(path) {
         return sqlite::load(path);
     }
-    let text = match std::fs::read_to_string(path) {
+    let text = match read_text(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let value = json::parse(&text).map_err(StoreError::Parse)?;
     from_json(&value).map(Some)
+}
+
+/// JSON documents may follow a regular-file link, but must not open pipes or devices.
+pub(crate) fn open_document(path: &Path) -> io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "store must be a regular file",
+        ));
+    }
+    std::fs::File::open(path)
+}
+
+pub(crate) fn read_text(path: &Path) -> io::Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    open_document(path)?.read_to_string(&mut text)?;
+    Ok(text)
 }
 
 // --------------------------------------------------------------------------

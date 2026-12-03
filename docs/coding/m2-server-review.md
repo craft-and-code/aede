@@ -52,6 +52,8 @@ Explicit private-search sorts retain catalogue order at equal keys, independentl
 
 ## Shared persistence and private state
 
+Native catalogue, conclusion, source and personal JSON readers refuse non-regular targets before opening them, so a retained FIFO cannot stall startup or exhaust inspection workers. Regular-file JSON symlinks remain readable, initial absence remains distinct from an error, and personal reads retain their byte limit. SQLite applies its existing regular, nonlinked-file admission to the shared connection path, including indexed readers and startup preparation; an absent indexed database remains an error rather than an empty publication.
+
 The unrestricted statistics cache supplements source size/mtime with shared native file-identity evidence. Atomic source replacements retaining both invalidate country aggregates, while unreadable replacement claims remain explicit errors. Supervised views still bypass the shared cache, and unchanged snapshots retain their cached report.
 
 Desktop bootstrap after an explicit catalogue reset validates retained conclusions, then creates the empty catalogue without rewriting independent conclusions. JSON and SQLite retain waiting imported analyses, complete provenance and original conclusion bytes; corrupt retained conclusions still refuse creation.

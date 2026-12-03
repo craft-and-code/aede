@@ -29,6 +29,8 @@ impl Drop for ScanGuard {
 
 #[derive(Clone)]
 pub(super) struct ApiState {
+    #[cfg(all(test, unix))]
+    pub(super) source_read_pause: Arc<crate::source_read_test_support::Pause>,
     #[cfg(feature = "fetch")]
     pub(super) physical_providers: Arc<std::sync::Mutex<crate::personal::physical::Providers>>,
     pub(super) artwork_candidates: Arc<std::sync::Mutex<crate::label_logos::review::Candidates>>,

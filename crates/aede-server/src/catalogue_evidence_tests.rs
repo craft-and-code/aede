@@ -49,7 +49,7 @@ fn m2_auth_audit_logout_during_artist_display_preparation_preserves_retained_sou
         "PUT",
         "/api/admin/v1/artist-display",
         body.clone(),
-        &path,
+        &fixture.0,
     );
     assert_eq!(response.0, 401, "{response:?}");
     assert_eq!(std::fs::read(&path).unwrap(), before);

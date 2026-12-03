@@ -47,6 +47,7 @@ fn exists(path: &Path) -> Result<bool, StoreError> {
 }
 
 fn connection(path: &Path, mode: OpenFlags) -> Result<Connection, StoreError> {
+    exists(path)?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

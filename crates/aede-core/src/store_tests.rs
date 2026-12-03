@@ -7,6 +7,182 @@ use crate::store_lock::test_support as persistence_test_support;
 
 #[cfg(unix)]
 #[test]
+fn m2_storage_paths_audit_native_store_readers_refuse_fifos_without_blocking() {
+    use crate::{sources, user};
+    use std::os::unix::fs::{FileTypeExt, symlink};
+
+    const CHILD_PATH: &str = "AEDE_STORE_FIFO_TEST_PATH";
+    const CHILD_READER: &str = "AEDE_STORE_FIFO_TEST_READER";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let path = Path::new(&path);
+        let _guard = crate::store_lock::StoreLock::acquire(path.parent().unwrap()).unwrap();
+        let reader = std::env::var(CHILD_READER).unwrap();
+        let refused = match reader.as_str() {
+            "json-load" => load(path).is_err(),
+            "json-catalogue-only" => load_catalog_only(path).is_err(),
+            "conclusions" => conclusions::load(path).is_err(),
+            "sources" => sources::load(path).is_err(),
+            "sources-all" => sources::load_all(path).is_err(),
+            "user" => user::load(path).is_err(),
+            "accounts" => crate::accounts::load(path).is_err(),
+            "sqlite-load" => load(path).is_err(),
+            "sqlite-reader" => sqlite::browse::Reader::open(path).is_err(),
+            "sqlite-prepare" => sqlite::browse::prepare(path).is_err(),
+            _ => unreachable!(),
+        };
+        assert!(refused, "{reader} accepted a FIFO as a retained store");
+        return;
+    }
+
+    let directory = persistence_test_support::Directory::new("store-fifo-readers");
+    let data = directory.path();
+    let regular_catalogue = data.join(CATALOG_FILE);
+    let regular_conclusions = conclusions::conclusions_path(data);
+    let regular_sqlite = data.join(sqlite::FILE);
+    let regular_sources = sources::sources_path(data);
+    let regular_user = user::user_path(data);
+    {
+        let _guard = crate::store_lock::StoreLock::acquire(data).unwrap();
+        save_catalog_only(&Catalog::default(), &regular_catalogue).unwrap();
+        conclusions::save(&Default::default(), &regular_conclusions).unwrap();
+        sources::save(&Default::default(), &regular_sources).unwrap();
+        user::save(&Default::default(), &regular_user).unwrap();
+        save_catalog_only(&Catalog::default(), &regular_sqlite).unwrap();
+    }
+    let originals = [
+        &regular_catalogue,
+        &regular_conclusions,
+        &regular_sqlite,
+        &regular_sources,
+        &regular_user,
+    ]
+    .map(|path| std::fs::read(path).unwrap());
+    assert!(load(&regular_catalogue).unwrap().is_some());
+    assert!(conclusions::load(&regular_conclusions).unwrap().is_some());
+    assert!(sources::load(&regular_sources).unwrap().is_some());
+    assert!(sources::load_all(&regular_sources).unwrap().is_some());
+    assert!(user::load(&regular_user).unwrap().is_some());
+    assert!(
+        sqlite::browse::Reader::open(&regular_sqlite)
+            .unwrap()
+            .is_some()
+    );
+    let catalog_link = data.join("catalogue-link.json");
+    let conclusions_link = data.join("conclusions-link.json");
+    symlink(&regular_catalogue, &catalog_link).unwrap();
+    symlink(&regular_conclusions, &conclusions_link).unwrap();
+    assert!(load(&catalog_link).unwrap().is_some());
+    assert!(conclusions::load(&conclusions_link).unwrap().is_some());
+    let sources_link = data.join("sources-link.json");
+    let user_link = data.join("user-link.json");
+    symlink(&regular_sources, &sources_link).unwrap();
+    symlink(&regular_user, &user_link).unwrap();
+    assert!(sources::load_all(&sources_link).unwrap().is_some());
+    assert!(user::load(&user_link).unwrap().is_some());
+    let dangling = data.join("dangling.json");
+    symlink(data.join("missing.json"), &dangling).unwrap();
+    assert!(load(&dangling).unwrap().is_none());
+    assert!(conclusions::load(&dangling).unwrap().is_none());
+    assert!(sources::load_all(&dangling).unwrap().is_none());
+    assert!(user::load(&dangling).unwrap().is_none());
+    let absent_sqlite = data.join("absent").join(sqlite::FILE);
+    std::fs::create_dir(absent_sqlite.parent().unwrap()).unwrap();
+    assert!(load(&absent_sqlite).unwrap().is_none());
+    assert!(sqlite::browse::Reader::open(&absent_sqlite).is_err());
+    let linked = data.join("linked-storage");
+    std::fs::create_dir(&linked).unwrap();
+    std::fs::copy(&regular_catalogue, linked.join(CATALOG_FILE)).unwrap();
+    let sqlite_link = linked.join(sqlite::FILE);
+    symlink(&regular_sqlite, &sqlite_link).unwrap();
+    assert_eq!(catalog_path(&linked), sqlite_link);
+    assert!(load(&sqlite_link).is_err());
+    assert!(sqlite::browse::Reader::open(&sqlite_link).is_err());
+    std::fs::remove_file(&sqlite_link).unwrap();
+    symlink(linked.join("missing.sqlite3"), &sqlite_link).unwrap();
+    assert_eq!(catalog_path(&linked), sqlite_link);
+    assert!(load(&sqlite_link).is_err());
+
+    let mut results = Vec::new();
+    for (reader, name) in [
+        ("json-load", CATALOG_FILE),
+        ("json-catalogue-only", CATALOG_FILE),
+        ("conclusions", conclusions::CONCLUSIONS_FILE),
+        ("sources", "sources.json"),
+        ("sources-all", "sources.json"),
+        ("user", "user.json"),
+        ("accounts", crate::accounts::ACCOUNTS_FILE),
+        ("sqlite-load", sqlite::FILE),
+        ("sqlite-reader", sqlite::FILE),
+        ("sqlite-prepare", sqlite::FILE),
+    ] {
+        let isolated = data.join(reader);
+        std::fs::create_dir(&isolated).unwrap();
+        let fifo = isolated.join(name);
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "store::tests::m2_storage_paths_audit_native_store_readers_refuse_fifos_without_blocking",
+                "--nocapture",
+            ])
+            .env(CHILD_PATH, &fifo)
+            .env(CHILD_READER, reader)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let blocked = loop {
+            if child.try_wait().unwrap().is_some() {
+                break false;
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                break true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let output = child.wait_with_output().unwrap();
+        results.push((
+            reader,
+            blocked,
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+        assert!(
+            std::fs::symlink_metadata(&fifo)
+                .unwrap()
+                .file_type()
+                .is_fifo()
+        );
+    }
+    assert_eq!(
+        [
+            &regular_catalogue,
+            &regular_conclusions,
+            &regular_sqlite,
+            &regular_sources,
+            &regular_user
+        ]
+        .map(|path| std::fs::read(path).unwrap()),
+        originals
+    );
+    assert!(
+        results
+            .iter()
+            .all(|(_, blocked, succeeded, _)| !blocked && *succeeded),
+        "{results:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn unreadable_stores_are_errors_rather_than_missing_personal_or_expensive_data() {
     let directory = persistence_test_support::Directory::new("unreadable_stores");
     let path = directory.path().join("loop.json");

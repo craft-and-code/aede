@@ -104,6 +104,7 @@ fn command_test_state() -> ApiState {
     let (events, _) = tokio::sync::broadcast::channel(8);
     let shutdown = crate::shutdown::Sender::default();
     ApiState {
+        source_read_pause: Default::default(),
         #[cfg(feature = "fetch")]
         physical_providers: Default::default(),
         artwork_candidates: Default::default(),

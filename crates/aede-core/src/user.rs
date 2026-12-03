@@ -1089,7 +1089,7 @@ pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store:
 /// Loads what the user wrote; `Ok(None)` when nothing has been written yet.
 pub fn load(path: &std::path::Path) -> Result<Option<UserData>, crate::store::StoreError> {
     use std::io::Read;
-    let file = match std::fs::File::open(path) {
+    let file = match crate::store::open_document(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),

@@ -2605,7 +2605,7 @@ pub fn load(path: &Path) -> Result<Option<Sources>, crate::store::StoreError> {
 /// Read every stored claim, including Discogs profiles awaiting revalidation.
 /// Only use this for a read/modify/write operation or a backup, not display.
 pub fn load_all(path: &Path) -> Result<Option<Sources>, crate::store::StoreError> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match crate::store::read_text(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),

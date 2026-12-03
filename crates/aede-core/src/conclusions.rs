@@ -476,7 +476,7 @@ pub fn save(conclusions: &Conclusions, path: &Path) -> Result<(), StoreError> {
 
 /// Loads the independent store, or returns `None` when it does not exist.
 pub fn load(path: &Path) -> Result<Option<Conclusions>, StoreError> {
-    let content = match std::fs::read_to_string(path) {
+    let content = match crate::store::read_text(path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),

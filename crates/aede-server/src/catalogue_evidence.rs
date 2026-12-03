@@ -286,6 +286,8 @@ async fn save_artist(
             .filter(|_| reference.kind == EntityKind::Artist)
             .ok_or_else(|| invalid_query("provide an artist reference"))?;
         let path = sources::sources_path(&state.data_dir);
+        #[cfg(all(test, unix))]
+        state.source_read_pause.before_read();
         let mut held = sources::load_all(&path)
             .map_err(|_| unavailable())?
             .unwrap_or_default();

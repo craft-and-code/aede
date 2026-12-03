@@ -995,6 +995,8 @@ fn serve_with_owner_transport(
             job: Arc::new(on_job),
         });
         let state = ApiState {
+            #[cfg(all(test, unix))]
+            source_read_pause: Default::default(),
             #[cfg(feature = "fetch")]
             physical_providers: Default::default(),
             artwork_candidates: Default::default(),
