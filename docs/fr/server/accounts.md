@@ -21,7 +21,7 @@ Les identifiants de connexion contiennent 1–64 lettres ou chiffres ASCII, poin
 
 `expires_at` est l’expiration absolue en secondes Unix. Envoyer exactement un en-tête `Authorization: Bearer <token>` ensuite. Ni paramètre d’URL, cookie ou jeton administratif pour `/api/auth/v1` et `/api/me/v1`. Ne jamais placer de secret dans une URL, argument, journal ou stockage local du navigateur. Un fichier JSON protégé peut fournir le corps de connexion avec `curl --data-binary @/private/path/login.json` ; protéger aussi la sortie contenant le jeton. Cette API vise les clients locaux explicites ; aucune page de connexion ni session par cookie actuellement.
 
-Le schéma Bearer ignore la casse ASCII et accepte un ou plusieurs espaces ASCII avant le jeton.
+Le schéma Bearer ignore la casse ASCII et accepte un ou plusieurs espaces ASCII avant le jeton. Les réponses `401 unauthorized` des ressources protégées incluent `WWW-Authenticate: Bearer realm="aede"`. L’échange JSON `POST /api/auth/v1/session` et les erreurs de mot de passe `401 invalid_credentials` ne portent pas ce challenge Bearer.
 
 Les jetons contiennent 256 bits provenant du générateur aléatoire système et restent en mémoire du processus. Ils expirent après 12 heures ou 30 minutes sans requête authentifiée du client. Les notifications serveur ne prolongent pas l’activité. Déconnexion, redémarrage, changement de mot de passe/rôle/nom/état et révocation invalident les sessions ; restaurer les identifiants renouvelle l’époque du magasin. Les WebSockets vérifient la session avant envoi et chaque seconde, puis ferment les sessions invalides. Maximum 256 sessions et huit par compte ; une neuvième remplace la plus ancienne de ce compte. Capacité globale atteinte : `429 session_limit`.
 

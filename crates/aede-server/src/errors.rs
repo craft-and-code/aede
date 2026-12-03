@@ -38,6 +38,7 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let bearer = self.status == StatusCode::UNAUTHORIZED && self.code == "unauthorized";
         let limited = self.code == "login_limited";
         let busy = matches!(
             self.status,
@@ -57,6 +58,12 @@ impl IntoResponse for ApiError {
             }),
         )
             .into_response();
+        if bearer {
+            response.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                axum::http::HeaderValue::from_static("Bearer realm=\"aede\""),
+            );
+        }
         if limited {
             response.headers_mut().insert(
                 header::RETRY_AFTER,

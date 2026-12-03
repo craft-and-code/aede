@@ -397,10 +397,17 @@ pub(super) async fn enforce_accounts(
     mut request: Request,
     next: Next,
 ) -> Response {
+    let credential_exchange = request.method() == axum::http::Method::POST
+        && request.uri().path() == "/api/auth/v1/session";
     let mut response = match check_request(&state, &mut request).await {
         Ok(()) => next.run(request).await,
         Err(error) => error.into_response(),
     };
+    // Login verifies JSON credentials, including a possible post-password race;
+    // its refusal is distinct from a protected-resource Bearer challenge.
+    if credential_exchange {
+        response.headers_mut().remove(header::WWW_AUTHENTICATE);
+    }
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"),

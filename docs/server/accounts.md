@@ -21,7 +21,7 @@ Login names contain 1–64 ASCII letters, digits, dots, underscores or hyphens, 
 
 `expires_at` is the absolute expiry in Unix seconds. Send exactly one `Authorization: Bearer <token>` header on subsequent requests. Query tokens, cookies and the administrative token cannot authenticate `/api/auth/v1` or `/api/me/v1`. Never put secrets in URLs, command arguments, logs or browser local storage. A protected JSON file can provide the login body with `curl --data-binary @/private/path/login.json`; secure its output because it contains the session token. This API targets explicit local clients; there is no browser login screen or cookie session yet.
 
-The Bearer scheme ignores ASCII case and accepts one or more ASCII spaces before the token.
+The Bearer scheme ignores ASCII case and accepts one or more ASCII spaces before the token. Protected-resource `401 unauthorized` responses include `WWW-Authenticate: Bearer realm="aede"`. The JSON `POST /api/auth/v1/session` exchange and `401 invalid_credentials` password errors do not carry that Bearer challenge.
 
 Session tokens contain 256 bits from the OS random generator and stay in process memory. They expire after 12 hours or 30 minutes without an authenticated client request. Server notifications do not refresh inactivity. Logout, restart, credential/role/name/status changes and revocation invalidate sessions; credential restore rotates the store epoch. WebSockets recheck before sending and every second, then close invalid sessions. There are at most 256 sessions overall and eight per account; opening a ninth replaces that account's oldest session. Overall capacity returns `429 session_limit`.
 
