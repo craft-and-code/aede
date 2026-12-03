@@ -151,3 +151,41 @@ fn file_tag_contract_is_draft_only_bounded_and_excludes_primary_credentials() {
         assert!(serde_json::from_value::<Command>(command).map_or(true, |c| c.validate().is_err()));
     }
 }
+
+#[test]
+fn video_tag_drafts_keep_their_own_reference_vocabulary() {
+    for command in [
+        json!({"type":"file_tags","operation":"add","references":["video:fixture"]}),
+        json!({"type":"file_tags","operation":"discard","references":["video:fixture"]}),
+        json!({"type":"file_tags","operation":"stage","edits":[{"reference":"video:fixture","field":"title","values":["Concert"]}]}),
+    ] {
+        serde_json::from_value::<Command>(command)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+    for reference in [
+        "video:",
+        "video:  ",
+        "video:bad\nkey",
+        "file:/elsewhere",
+        "release:fixture",
+    ] {
+        let command = serde_json::from_value::<Command>(json!({
+            "type":"file_tags", "operation":"add", "references":[reference]
+        }))
+        .unwrap();
+        assert!(command.validate().is_err(), "{reference:?}");
+    }
+    for command in [
+        json!({"type":"annotation","reference":"video:fixture","loved":true}),
+        json!({"type":"queue","operation":"append","reference":"video:fixture"}),
+    ] {
+        assert!(
+            serde_json::from_value::<Command>(command)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+}

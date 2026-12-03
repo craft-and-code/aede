@@ -232,6 +232,12 @@ impl Command {
                         && !key.trim().is_empty()
                 })
         };
+        let file_reference = |value: &str| {
+            text(value, 8192)
+                && value.split_once(':').is_some_and(|(kind, key)| {
+                    matches!(kind, "track" | "video") && !key.trim().is_empty()
+                })
+        };
         let page = |limit: Option<u8>| limit.is_none_or(|value| (1..=50).contains(&value));
         let small = value.to_string().len() <= 12_288;
         let valid = match self {
@@ -250,10 +256,7 @@ impl Command {
                         && references.as_ref().is_some_and(|rows| {
                             !rows.is_empty()
                                 && rows.len() <= 256
-                                && rows.iter().all(|v| {
-                                    (v.starts_with("track:") || v.starts_with("video:"))
-                                        && reference(v)
-                                })
+                                && rows.iter().all(|v| file_reference(v))
                         })
                 }
                 FileTagOperation::Stage => {
@@ -262,9 +265,7 @@ impl Command {
                             !rows.is_empty()
                                 && rows.len() <= 128
                                 && rows.iter().all(|v| {
-                                    (v.reference.starts_with("track:")
-                                        || v.reference.starts_with("video:"))
-                                        && reference(&v.reference)
+                                    file_reference(&v.reference)
                                         && !v.field.is_empty()
                                         && text(&v.field, 128)
                                         && v.values.len() <= 32
