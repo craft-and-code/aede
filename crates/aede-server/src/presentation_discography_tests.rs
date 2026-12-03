@@ -3,6 +3,99 @@ use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{encoded, start_server};
 use aede_core::{model::ScannedFile, store_lock::StoreLock, tags::RawTags};
 
+#[test]
+fn m2_surfaces_audit_discography_groups_only_the_selected_artists_editions() {
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let state = &fixture.0;
+        let path = store::catalog_path(&state.data_dir);
+        let files = [("Alpha", "Edition A"), ("Beta", "Edition B"), ("Alpha", "Edition C")]
+            .into_iter().enumerate().map(|(index, (artist, title))| {
+                let mut tags = RawTags::default();
+                tags.insert("title", "Track");
+                tags.insert("album", title);
+                tags.insert("artist", artist);
+                tags.insert("albumartist", artist);
+                tags.insert("releasetype", "album");
+                tags.insert("date", (2000 + index).to_string());
+                tags.insert("musicbrainz_releasegroupid", "abcdefab-cdef-4abc-8def-abcdefabcdef");
+                ScannedFile {
+                    path: format!("/music/edition-{index}/Track.flac"), size: 100, mtime: 1, tags,
+                    folder_cover: None, sidecar: None, integrity: None, fingerprint: None,
+                }
+            }).collect();
+        let catalog = aede_core::model::build(files, vec!["/music".into()], 42, &[]);
+        assert_eq!(catalog.release_groups.len(), 1);
+        assert_eq!(catalog.release_groups[0].release_ids, [0, 1, 2]);
+        let artists: Vec<_> = ["Alpha", "Beta"].into_iter().map(|name| {
+            let id = catalog.artists.iter().find(|artist| artist.name == name).unwrap().id;
+            reference_of(&catalog, EntityKind::Artist, id).unwrap()
+        }).collect();
+        let editions: Vec<_> = (0..3).map(|id| {
+            EntityRef::of(&catalog, EntityKind::Release, id).unwrap()
+        }).collect();
+        let mut data = aede_core::user::UserData::default();
+        let accounts = fixture.accounts();
+        data.entry(&accounts.find("alice").unwrap().id, &editions[0], 1).preferred_edition = true;
+        data.entry(&accounts.find("bob").unwrap().id, &editions[1], 1).preferred_edition = true;
+        let personal_path = aede_core::user::user_path(&state.data_dir);
+        aede_core::user::save(&data, &personal_path).unwrap();
+        let personal_before = std::fs::read(&personal_path).unwrap();
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let loaded = store::load_catalog_only(&path).unwrap().unwrap();
+        assert_eq!(store::to_json(&loaded), store::to_json(&catalog));
+        *state.catalog.write().await = Some(loaded);
+        let mut publication = crate::runtime::storage_stamp(&path);
+        let (address, server) = start_server(state.clone()).await;
+        let alice = login(address, "alice");
+        let bob = login(address, "bob");
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for sqlite in [false, true] {
+            if sqlite {
+                {
+                    let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+                    assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+                }
+                crate::runtime::refresh_catalog(&path, state, &mut publication, &mut None).await;
+                assert!(state.catalog.read().await.is_none());
+            }
+            let catalog_path = store::catalog_path(&state.data_dir);
+            let catalog_before = std::fs::read(&catalog_path).unwrap();
+            for (owner, token) in [("alice", &alice), ("bob", &bob)] {
+                for (artist, reference) in artists.iter().enumerate() {
+                    for separate in [false, true] {
+                        let selected = if artist == 0 && separate { vec![0, 2] }
+                            else if artist == 0 { vec![0] } else { vec![1] };
+                        for offset in 0..=selected.len() {
+                            let route = format!(
+                                "/api/v1/presentation/albums?discography=true&artist={}&separate_editions={separate}&offset={offset}&contribution_offset=1&limit=1",
+                                encoded(reference)
+                            );
+                            let (status, page, _) = http(address, "GET", &route, Some(token), "");
+                            assert_eq!(status, 200, "sqlite={sqlite}, {owner}: {page}");
+                            let references = page["items"].as_array().unwrap().iter()
+                                .map(|row| row["reference"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+                            actual.push((sqlite, owner, artist, separate, offset,
+                                page["total"].as_u64().unwrap(), references, page["categories"].clone(),
+                                page["contributions"]["total"].as_u64().unwrap(),
+                                page["contributions"]["items"].as_array().unwrap().len(), page["principal"].as_bool().unwrap()));
+                            expected.push((sqlite, owner, artist, separate, offset, selected.len() as u64,
+                                selected.iter().skip(offset).take(1).map(|&id| editions[id].to_token()).collect::<Vec<_>>(),
+                                json!({"album":selected.len()}), 0, 0, true));
+                        }
+                    }
+                }
+            }
+            assert_eq!(std::fs::read(catalog_path).unwrap(), catalog_before);
+            assert_eq!(std::fs::read(&personal_path).unwrap(), personal_before);
+            assert!(!aede_core::sources::sources_path(&state.data_dir).exists());
+        }
+        server.abort();
+        assert_eq!(actual, expected);
+    });
+}
+
 #[tokio::test]
 async fn indexed_discography_applies_types_before_pagination() {
     let fixture = Fixture::new();

@@ -7,6 +7,7 @@ use aede_core::{acoustid, fingerprint};
 enum Input {
     Analyze {
         reference: String,
+        #[serde(default, deserialize_with = "jobs::optional_object")]
         service_keys: Option<FetchServiceKeys>,
     },
     Editions {

@@ -1,5 +1,48 @@
 use super::*;
 
+#[test]
+fn m2_nested_object_audit_job_credentials_and_drawing_require_named_fields() {
+    let mut rejected =
+        vec![decode::<FetchRequest>(br#"{"service_keys":["example-key",null]}"#).is_err()];
+    assert!(decode::<FetchRequest>(br#"{"service_keys":{"fanarttv":"example-key"}}"#).is_ok());
+    assert!(decode::<FetchRequest>(br#"{"service_keys":null}"#).is_ok());
+    assert!(
+        decode::<FetchRequest>(br#"{"service_keys":{"fanarttv":"first","fanarttv":"second"}}"#)
+            .is_err()
+    );
+    assert!(decode::<FetchRequest>(br#"{"service_keys":{"unsupported":true}}"#).is_err());
+    let drawing = serde_json::json!([1200, 627, "custom", [[106, 130, 52]]]);
+    for generation in [false, true] {
+        let mut input = if generation {
+            serde_json::json!({"steps":["spectrum"],"drawing":drawing})
+        } else {
+            serde_json::json!({"release":"release:/music/example","drawing":drawing})
+        };
+        let refusal = if generation {
+            decode::<GenerationInput>(&serde_json::to_vec(&input).unwrap()).is_err()
+        } else {
+            decode::<MediaSelection>(&serde_json::to_vec(&input).unwrap()).is_err()
+        };
+        rejected.push(refusal);
+        input["drawing"] = serde_json::json!({
+            "width":1200,"height":627,"palette":"custom","colors":[[106,130,52]]
+        });
+        let accepted = if generation {
+            decode::<GenerationInput>(&serde_json::to_vec(&input).unwrap()).is_ok()
+        } else {
+            decode::<MediaSelection>(&serde_json::to_vec(&input).unwrap()).is_ok()
+        };
+        assert!(
+            accepted,
+            "named drawing and RGB arrays remain valid: {input}"
+        );
+    }
+    assert!(
+        rejected.iter().all(|refusal| *refusal),
+        "credentials/media/generation positional refusals: {rejected:?}"
+    );
+}
+
 pub(crate) fn mark_running_enrichment(state: &ApiState) {
     state
         .jobs
@@ -393,6 +436,90 @@ fn an_empty_json_scan_object_starts_an_asynchronous_watched_root_scan() {
                 .status,
             Status::Completed
         );
+    });
+}
+
+#[test]
+fn m2_runtime_audit_completed_jobs_report_the_new_cold_sqlite_publication_date() {
+    runtime().block_on(async {
+        for sqlite in [false, true] {
+            let mut fixture = crate::accounts_test_support::Fixture::new();
+            let mut changed = fixture.0.catalog.read().await.as_ref().unwrap().clone();
+            changed.scanned_at += 1;
+            let expected = changed.scanned_at;
+            if sqlite {
+                let _lock = crate::StoreLock::acquire(&fixture.0.data_dir).unwrap();
+                store::sqlite::migrate(&fixture.0.data_dir).unwrap();
+                *fixture.0.sqlite_scan.write().await = Some(expected - 1);
+                *fixture.0.catalog.write().await = None;
+            }
+            let path = store::catalog_path(&fixture.0.data_dir);
+            *fixture.0.loaded_stamp.write().await = crate::runtime::storage_stamp(&path);
+            let data = fixture.0.data_dir.clone();
+            let admin = fixture.0.admin.as_mut().unwrap();
+            admin.token = TOKEN.into();
+            admin.job = Arc::new(move |request, _| {
+                assert!(matches!(request, JobRequest::Fetch(_)));
+                let _lock = crate::StoreLock::acquire(&data).map_err(|error| error.to_string())?;
+                store::save_catalog_only(&changed, &store::catalog_path(&data))
+                    .map_err(|error| error.to_string())?;
+                Ok(JobOutput {
+                    stdout: "published catalogue\n".into(),
+                    ..Default::default()
+                })
+            });
+            let mut events = fixture.0.events.subscribe();
+            let accepted = fetch_route(
+                State(fixture.0.clone()),
+                request("POST", "/api/admin/v1/fetch", "{}"),
+            )
+            .await
+            .unwrap();
+            let task_id = accepted_id(accepted).await;
+            tokio::time::timeout(Duration::from_secs(3), wait_for_jobs(&fixture.0))
+                .await
+                .unwrap();
+            let mut published = false;
+            let completed = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    match events.recv().await.unwrap() {
+                        CatalogEvent::CatalogChanged { scanned_at } => {
+                            assert_eq!(scanned_at, Some(expected));
+                            published = true;
+                        }
+                        CatalogEvent::TaskCompleted {
+                            task_id: id,
+                            scanned_at,
+                            ..
+                        } if id == task_id => break scanned_at,
+                        CatalogEvent::TaskFailed { .. } | CatalogEvent::Error { .. } => {
+                            panic!("a successful publication must not report failure")
+                        }
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert!(
+                published,
+                "the catalogue is published before job completion"
+            );
+            assert_eq!(completed, Some(expected), "sqlite={sqlite}");
+            let task = fixture.0.jobs.get(task_id).unwrap();
+            assert_eq!(task.status, Status::Completed);
+            assert_eq!(task.result.unwrap().stdout, "published catalogue\n");
+            let library = crate::catalog::library(State(fixture.0.clone()))
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(library.0).unwrap()["scanned_at"],
+                expected
+            );
+            if sqlite {
+                assert!(fixture.0.catalog.read().await.is_none());
+            }
+        }
     });
 }
 

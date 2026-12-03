@@ -1,9 +1,357 @@
 use super::*;
 use crate::test_support::{encoded, json_response, start_server, test_runtime};
 use aede_core::sources::{ReviewDecision, SourceRecord, SourceReview};
+use aede_core::user::{LOCAL_USER, UserData};
 
 const RECORDING: &str = "11111111-1111-4111-8111-111111111111";
 const PERFORMER: &str = "22222222-2222-4222-8222-222222222222";
+
+fn m1_credit_identity_fixture(local_mbid: &str, credited_mbid: &str) -> (Catalog, Sources) {
+    let catalog = Catalog {
+        artists: vec![aede_core::model::Artist {
+            name: "Example Producer".into(),
+            key: "example producer".into(),
+            mbid: Some(local_mbid.into()),
+            ..Default::default()
+        }],
+        files: vec![aede_core::model::AudioFile {
+            path: "/music/example.flac".into(),
+            ..Default::default()
+        }],
+        tracks: vec![aede_core::model::Track::default()],
+        recordings: vec![aede_core::model::Recording {
+            track_ids: vec![0],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let scope = EntityRef::of(&catalog, EntityKind::Recording, 0)
+        .unwrap()
+        .to_token();
+    let mut held = Sources::default();
+    aede_core::credit_edit::add(
+        &catalog,
+        &mut held,
+        &scope,
+        "Example Producer",
+        credited_mbid,
+        "producer",
+        None,
+    )
+    .unwrap();
+    (catalog, held)
+}
+
+#[test]
+fn m1_audit_server_credit_uuid_casing_keeps_exact_artist_roles_and_cards() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let (catalog, held) = m1_credit_identity_fixture(&lower.to_ascii_uppercase(), lower);
+    let Facts::Track(facts) = &held.records[0].facts else {
+        panic!("track facts")
+    };
+    assert_eq!(
+        credit_artists::CreditArtists::new(&catalog, &held).credit(&facts.credits[0]),
+        Some(0)
+    );
+    let (tracks, _) = music_links::contribution_roles(&catalog, &held, 0, false);
+    assert!(
+        tracks
+            .get(&0)
+            .is_some_and(|roles| roles.contains("producer"))
+    );
+    let rows = credits::external_rows(
+        &catalog,
+        &held,
+        EntityKind::Track,
+        Some(0),
+        std::iter::once((&facts.credits[0], "manual", 1, None)),
+    );
+    assert_eq!(rows[0]["reference"], "artist:example producer");
+    let mut ambiguous = catalog.clone();
+    ambiguous.artists.push(aede_core::model::Artist {
+        id: 1,
+        name: "Another Producer".into(),
+        key: "another producer".into(),
+        mbid: Some(lower.into()),
+        ..Default::default()
+    });
+    let artists = credit_artists::CreditArtists::new(&ambiguous, &held);
+    assert_eq!(artists.exact(lower), None);
+    assert_eq!(
+        artists.credit(&facts.credits[0]),
+        None,
+        "case variants cannot pick the first local homonym"
+    );
+}
+
+#[test]
+fn m1_audit_verified_artist_redirects_have_the_same_core_and_server_authority() {
+    let alias = "11111111-1111-4111-8111-111111111111";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    for (mode, confidence, decision, trusted) in [
+        ("exact", Confidence::Identified, None, true),
+        (
+            "accepted",
+            Confidence::Matched(90),
+            Some(ReviewDecision::Accepted),
+            true,
+        ),
+        ("pending", Confidence::Matched(90), None, false),
+        (
+            "rejected",
+            Confidence::Identified,
+            Some(ReviewDecision::Rejected),
+            false,
+        ),
+    ] {
+        let (catalog, mut held) = m1_credit_identity_fixture(alias, canonical);
+        let identity = SourceRecord {
+            key: "example producer".into(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(canonical.into()),
+            fetched_at: 2,
+            confidence,
+            facts: Facts::Artist(aede_core::sources::ArtistFacts {
+                lookup_mbid: Some(alias.into()),
+                relationships_complete: true,
+                ..Default::default()
+            }),
+        };
+        held.set(identity.clone());
+        if let Some(decision) = decision {
+            held.set_review(SourceReview {
+                entity: identity.entity(),
+                source: identity.source.clone(),
+                source_id: identity.source_id.clone(),
+                decision,
+                reviewed_at: 3,
+            });
+        }
+        let expected = trusted.then_some(0);
+        assert_eq!(
+            credit_artists::CreditArtists::new(&catalog, &held).exact(canonical),
+            expected,
+            "server baseline: {mode}"
+        );
+        let graph_artist = aede_core::graph::edges(&catalog, &held)
+            .into_iter()
+            .find(|edge| edge.reference.kind == "credit:producer")
+            .unwrap()
+            .reference
+            .source;
+        assert_eq!(
+            graph_artist,
+            EntityRef::new(EntityKind::Artist, format!("mbid:{canonical}")),
+            "credit scope stays explicit: {mode}"
+        );
+        let nonlocal = aede_core::contributors::sourced(&catalog, &held)
+            .iter()
+            .any(|artist| aede_core::musicbrainz::same_id(&artist.mbid, canonical));
+        let data = UserData::default();
+        let context =
+            aede_core::query::Context::new(&catalog, &data, LOCAL_USER).with_sources(&held);
+        let selected = aede_core::query::run(
+            &aede_core::query::parse("member:=\"artist:example producer\"").unwrap(),
+            &context,
+        );
+        assert_eq!(
+            (nonlocal, selected),
+            (!trusted, if trusted { vec![0] } else { vec![] }),
+            "core authority: {mode}"
+        );
+        assert_eq!(
+            aede_core::query::run(
+                &aede_core::query::parse(&format!("producer.mbid:={alias}")).unwrap(),
+                &context
+            ),
+            if trusted { vec![0] } else { vec![] },
+            "verified alias query: {mode}"
+        );
+        assert_eq!(
+            aede_core::query::run(
+                &aede_core::query::parse(&format!("producer.mbid:={canonical}")).unwrap(),
+                &context
+            ),
+            [0],
+            "explicit canonical credit survives the artist review: {mode}"
+        );
+    }
+}
+
+#[test]
+fn m1_audit_artist_proof_changes_preserve_explicit_credit_notes_exclusions_and_undo() {
+    let alias = "11111111-1111-4111-8111-111111111111";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let (catalog, mut retained) = m1_credit_identity_fixture(alias, canonical);
+    let reference = aede_core::graph::edges(&catalog, &retained)
+        .into_iter()
+        .find(|edge| edge.reference.kind == "credit:producer")
+        .unwrap()
+        .reference;
+    let id = reference.id();
+    let mut personal = UserData::default();
+    personal
+        .relation_entry_in(&catalog, LOCAL_USER, &reference, 1)
+        .unwrap()
+        .note = Some("Retained explicit credit note".into());
+    retained.exclude_credit_in(&catalog, reference.clone(), 2);
+    for (mode, confidence, decision, trusted) in [
+        ("exact", Confidence::Identified, None, true),
+        (
+            "accepted",
+            Confidence::Matched(90),
+            Some(ReviewDecision::Accepted),
+            true,
+        ),
+        ("pending", Confidence::Matched(90), None, false),
+        (
+            "rejected",
+            Confidence::Identified,
+            Some(ReviewDecision::Rejected),
+            false,
+        ),
+    ] {
+        let mut held = retained.clone();
+        let identity = SourceRecord {
+            key: "example producer".into(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(canonical.into()),
+            fetched_at: 3,
+            confidence,
+            facts: Facts::Artist(aede_core::sources::ArtistFacts {
+                lookup_mbid: Some(alias.into()),
+                relationships_complete: true,
+                ..Default::default()
+            }),
+        };
+        held.set(identity.clone());
+        if let Some(decision) = decision {
+            held.set_review(SourceReview {
+                entity: identity.entity(),
+                source: identity.source.clone(),
+                source_id: identity.source_id.clone(),
+                decision,
+                reviewed_at: 4,
+            });
+        }
+        let edge =
+            aede_core::graph::select(&aede_core::graph::edges(&catalog, &held), &id).unwrap();
+        assert_eq!(
+            edge.reference, reference,
+            "the explicit credit keeps its selector: {mode}"
+        );
+        assert!(edge.excluded && !edge.trusted, "{mode}");
+        assert_eq!(
+            personal
+                .find_relation_in(&catalog, LOCAL_USER, &edge.reference)
+                .unwrap()
+                .note
+                .as_deref(),
+            Some("Retained explicit credit note")
+        );
+        let query = aede_core::query::parse("member:=\"artist:example producer\"").unwrap();
+        assert!(
+            aede_core::query::run(
+                &query,
+                &aede_core::query::Context::new(&catalog, &personal, LOCAL_USER)
+                    .with_sources(&held)
+            )
+            .is_empty()
+        );
+        assert!(
+            held.restore_credit_in(&catalog, &edge.reference),
+            "undo remains available: {mode}"
+        );
+        assert_eq!(
+            aede_core::query::run(
+                &query,
+                &aede_core::query::Context::new(&catalog, &personal, LOCAL_USER)
+                    .with_sources(&held)
+            ),
+            if trusted { vec![0] } else { vec![] },
+            "derived destination after undo: {mode}"
+        );
+        assert!(
+            personal
+                .find_relation_in(&catalog, "another-owner", &edge.reference)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn m1_audit_named_manual_contributors_reach_the_local_artist_role_projection() {
+    let mut selected = Vec::new();
+    let mut referenced = Vec::new();
+    for mbid in [None, Some("abcdefab-cdef-4abc-8def-abcdefabcdef")] {
+        for kind in [EntityKind::Recording, EntityKind::Release] {
+            let catalog = Catalog {
+                artists: vec![aede_core::model::Artist {
+                    name: "Example Producer".into(),
+                    key: "example producer".into(),
+                    mbid: mbid.map(str::to_string),
+                    ..Default::default()
+                }],
+                files: vec![aede_core::model::AudioFile {
+                    path: "/music/example.flac".into(),
+                    ..Default::default()
+                }],
+                tracks: vec![aede_core::model::Track {
+                    release_id: Some(0),
+                    ..Default::default()
+                }],
+                recordings: vec![aede_core::model::Recording {
+                    track_ids: vec![0],
+                    ..Default::default()
+                }],
+                releases: vec![aede_core::model::Release {
+                    title: "Example Album".into(),
+                    folder: "/music".into(),
+                    track_ids: vec![0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let scope = EntityRef::of(&catalog, kind, 0).unwrap().to_token();
+            let mut held = Sources::default();
+            aede_core::credit_edit::add(
+                &catalog,
+                &mut held,
+                &scope,
+                "Example Producer",
+                "",
+                "producer",
+                None,
+            )
+            .unwrap();
+            let (tracks, editions) = music_links::contribution_roles(&catalog, &held, 0, false);
+            let roles = if kind == EntityKind::Recording {
+                &tracks
+            } else {
+                &editions
+            };
+            selected.push(
+                roles
+                    .get(&0)
+                    .is_some_and(|roles| roles.contains("producer")),
+            );
+            let credit = match &held.records[0].facts {
+                Facts::Track(facts) => &facts.credits[0],
+                Facts::Release(facts) => &facts.credits[0],
+                _ => panic!("a manual musical credit has track or release facts"),
+            };
+            let rows = credits::external_rows(
+                &catalog,
+                &held,
+                kind,
+                Some(0),
+                std::iter::once((credit, "manual", 1, None)),
+            );
+            referenced.push(rows[0]["reference"] == "artist:example producer");
+        }
+    }
+    assert_eq!((selected, referenced), (vec![true; 4], vec![true; 4]));
+}
 
 fn claim(catalog: &Catalog, track: u32, recording: &str, fetched_at: u64) -> SourceRecord {
     let response = aede_core::json::parse(&format!(r#"{{"id":"{recording}","relations":[
@@ -21,6 +369,199 @@ fn claim(catalog: &Catalog, track: u32, recording: &str, fetched_at: u64) -> Sou
         confidence: Confidence::Identified,
         facts: Facts::Track(aede_core::musicbrainz::recording(&response).unwrap().facts),
     }
+}
+
+#[test]
+fn m2_recovery_audit_track_versions_share_work_identity_with_music_cards() {
+    const WORK: &str = "fedcba98-7654-4321-8abc-fedcba987654";
+    const OTHER_WORK: &str = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    const OTHER_RECORDING: &str = "77777777-7777-4777-8777-777777777777";
+    test_runtime().block_on(async {
+        let state = super::tests::fixture().await;
+        let dir = state.data_dir.clone();
+        std::fs::create_dir_all(&dir).unwrap();
+        let (selected, other, retained, title) = {
+            let mut guard = state.catalog.write().await;
+            let catalog = guard.as_mut().unwrap();
+            catalog.recordings[0].mbid = Some(RECORDING.into());
+            catalog.recordings[1].mbid = Some(OTHER_RECORDING.into());
+            catalog.works[0].mbid = WORK.to_ascii_uppercase();
+            catalog.works[0].recording_ids = vec![0];
+            catalog.recordings[0].work_ids = vec![0];
+            catalog.works[1].mbid = "unrelated-local-work".into();
+            catalog.works[1].title = catalog.works[0].title.clone();
+            (
+                EntityRef::of(catalog, EntityKind::Track, 0)
+                    .unwrap()
+                    .to_token(),
+                EntityRef::of(catalog, EntityKind::Track, 1)
+                    .unwrap()
+                    .to_token(),
+                claim(catalog, 1, OTHER_RECORDING, 10),
+                catalog.works[0].title.clone(),
+            )
+        };
+        let path = sources::sources_path(&dir);
+        let (address, server) = start_server(state.clone()).await;
+        let upper = WORK.to_ascii_uppercase();
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for (case, local, sourced, confidence, decision, linked) in [
+            (
+                "local upper",
+                upper.as_str(),
+                WORK,
+                Confidence::Identified,
+                None,
+                true,
+            ),
+            (
+                "source upper",
+                WORK,
+                upper.as_str(),
+                Confidence::Identified,
+                None,
+                true,
+            ),
+            (
+                "accepted",
+                upper.as_str(),
+                WORK,
+                Confidence::Matched(90),
+                Some(ReviewDecision::Accepted),
+                true,
+            ),
+            (
+                "pending",
+                upper.as_str(),
+                WORK,
+                Confidence::Matched(90),
+                None,
+                false,
+            ),
+            (
+                "rejected",
+                upper.as_str(),
+                WORK,
+                Confidence::Identified,
+                Some(ReviewDecision::Rejected),
+                false,
+            ),
+            (
+                "other identity",
+                upper.as_str(),
+                OTHER_WORK,
+                Confidence::Identified,
+                None,
+                false,
+            ),
+            (
+                "legacy case",
+                "Legacy-Work",
+                "legacy-work",
+                Confidence::Identified,
+                None,
+                false,
+            ),
+            (
+                "legacy exact",
+                "Legacy-Work",
+                "Legacy-Work",
+                Confidence::Identified,
+                None,
+                true,
+            ),
+        ] {
+            state.catalog.write().await.as_mut().unwrap().works[0].mbid = local.into();
+            let mut record = retained.clone();
+            record.confidence = confidence;
+            let Facts::Track(facts) = &mut record.facts else {
+                unreachable!()
+            };
+            facts.works[0].mbid = sourced.into();
+            facts.works[0].title = title.clone();
+            let mut held = Sources::default();
+            if let Some(decision) = decision {
+                held.set_review(SourceReview {
+                    entity: record.entity(),
+                    source: record.source.clone(),
+                    source_id: record.source_id.clone(),
+                    decision,
+                    reviewed_at: 20,
+                });
+            }
+            held.set(record);
+            sources::save(&held, &path).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            let work = json_response(
+                address,
+                &format!("/api/v1/music?ref={}", encoded(&format!("work:{local}"))),
+            );
+            let group = work["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|group| group["kind"] == "recordings")
+                .unwrap();
+            for (direction, focus, destination) in [
+                ("local to source", &selected, &other),
+                ("source to local", &other, &selected),
+            ] {
+                let detail =
+                    json_response(address, &format!("/api/v1/track?ref={}", encoded(focus)));
+                let relations = json_response(
+                    address,
+                    &format!("/api/v1/relations?ref={}", encoded(focus)),
+                );
+                let variants = &detail["track_versions"]["same_work"];
+                let references = variants["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["reference"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>();
+                let related = relations["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["reason"] == "same_work")
+                    .map(|row| row["reference"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>();
+                actual.push((
+                    case,
+                    direction,
+                    variants["total"].as_u64().unwrap(),
+                    references,
+                    related,
+                    group["total"].as_u64().unwrap(),
+                ));
+                expected.push((
+                    case,
+                    direction,
+                    u64::from(linked),
+                    if linked {
+                        vec![destination.clone()]
+                    } else {
+                        Vec::new()
+                    },
+                    if linked {
+                        vec![destination.clone()]
+                    } else {
+                        Vec::new()
+                    },
+                    if linked { 2 } else { 1 },
+                ));
+            }
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                before,
+                "{case}: reads preserve source evidence"
+            );
+        }
+        server.abort();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(actual, expected);
+    });
 }
 
 #[test]

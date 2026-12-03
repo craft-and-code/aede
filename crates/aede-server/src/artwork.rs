@@ -63,26 +63,8 @@ pub(super) fn artist_folders(
     data_dir: &Path,
 ) -> Vec<PathBuf> {
     let mut folders: Vec<_> = artist_folder(catalog, id, data_dir).into_iter().collect();
-    let Some(entity) = EntityRef::of(catalog, EntityKind::Artist, id) else {
-        return folders;
-    };
-    let Some(record) = sources
-        .get(&entity, aede_core::sources::MUSICBRAINZ)
-        .filter(|record| sources.is_trusted(catalog, record))
-    else {
-        return folders;
-    };
-    for identifier in [
-        record.source_id.as_deref(),
-        record.musicbrainz_lookup_alias(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|id| aede_core::musicbrainz::valid_id(id))
-    {
-        if let Some(folder) = coverart::asset_destination(data_dir, EntityKind::Artist, identifier)
-            && !folders.contains(&folder)
-        {
+    for folder in coverart::artist_source_folders(catalog, sources, id, data_dir) {
+        if !folders.contains(&folder) {
             folders.push(folder);
         }
     }
@@ -139,14 +121,19 @@ pub(super) fn has_label_logo(
     })
 }
 
-fn select(catalog: &Catalog, data_dir: &Path, parameters: &Parameters) -> Result<Source, ApiError> {
+fn select(
+    catalog: &Catalog,
+    state: &ApiState,
+    parameters: &Parameters,
+) -> Result<Source, ApiError> {
+    let data_dir = &state.data_dir;
     let entity = EntityRef::parse_token(&parameters.reference)
         .ok_or_else(|| invalid_query("invalid artwork reference"))?;
     let id = entity.resolve(catalog).ok_or_else(unavailable)?;
     let selected = match (entity.kind, parameters.kind.as_str()) {
         (EntityKind::Release, "cover") => catalog.release(id).and_then(candidate),
         (EntityKind::Label, "logo") => {
-            let sources = crate::inspection::held_sources(data_dir)?;
+            let sources = crate::inspection::held_sources(state)?;
             label_logo(catalog, &sources, id, data_dir)
         }
         (EntityKind::Artist, "banner" | "background" | "portrait" | "logo") => {
@@ -163,7 +150,7 @@ fn select(catalog: &Catalog, data_dir: &Path, parameters: &Parameters) -> Result
             {
                 Some(source)
             } else {
-                let sources = crate::inspection::held_sources(data_dir)?;
+                let sources = crate::inspection::held_sources(state)?;
                 artist_folders(catalog, &sources, id, data_dir)
                     .into_iter()
                     .find_map(|folder| beside(folder, kind))
@@ -289,7 +276,7 @@ async fn read(
                     )
                     .map_err(|_| ())
                 } else {
-                    let source = select(catalog, &state.data_dir, &parameters)?;
+                    let source = select(catalog, state, &parameters)?;
                     drop(guard);
                     read_image(source, parameters.size).map_err(|_| ())
                 };

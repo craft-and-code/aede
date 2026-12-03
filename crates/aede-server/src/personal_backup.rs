@@ -85,6 +85,7 @@ async fn import(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let owner = PersonalOwner::from_request(&state, &request)?;
     owner.require_mutation()?;
+    no_query(&request)?;
     // Admission precedes the large body, so ordinary accounts cannot buffer unlimited archives.
     let permit = state
         .inspection_slots
@@ -98,7 +99,7 @@ async fn import(
     .await
     .map_err(|_| refused())?
     .map_err(|_| refused())?;
-    let input: Upload = serde_json::from_slice(&bytes).map_err(|_| refused())?;
+    let input: Upload = jobs::decode(&bytes).map_err(|_| refused())?;
     let Kind::Account = input.kind;
     if input.document.len() > account_backup::MAX_BYTES || input.preserve_local_admin {
         return Err(refused());

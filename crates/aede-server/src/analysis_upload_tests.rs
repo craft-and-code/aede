@@ -4,6 +4,46 @@ use crate::test_support::{encoded, start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn m2_http_object_audit_analysis_upload_refuses_positional_arrays_before_writing() {
+    let fixture = Fixture::new();
+    let file = fixture.0.catalog.blocking_read().as_ref().unwrap().files[0].clone();
+    let report = json!({"format":analysis::FLACCOMPAGNON_FORMAT,"version":1,
+        "report":{"files":[{"path":file.path,"size_bytes":file.size,"modified_unix":file.mtime}]}})
+    .to_string();
+    let path = conclusions::conclusions_path(&fixture.0.data_dir);
+    let before = std::fs::read(&path).ok();
+    let runtime = test_runtime();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    let route = "/api/admin/v1/analysis/import";
+    let (status, reply, _) = http(
+        address,
+        "POST",
+        route,
+        Some(&admin),
+        &json!([report, null]).to_string(),
+    );
+    let after_rejected = std::fs::read(&path).ok();
+    let (valid, accepted, _) = http(
+        address,
+        "POST",
+        route,
+        Some(&admin),
+        &json!({"report":report}).to_string(),
+    );
+    server.abort();
+    assert_eq!(valid, 200, "{accepted}");
+    assert_eq!(
+        status, 400,
+        "positional report upload was accepted: {reply}"
+    );
+    assert_eq!(
+        after_rejected, before,
+        "a non-object body changed conclusions"
+    );
+}
+
+#[test]
 fn analysis_upload_is_admin_only_and_visible_without_rescanning() {
     let fixture = Fixture::new();
     let (reference, file) = {

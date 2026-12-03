@@ -1,6 +1,7 @@
 //! Explain a small catalogue selection with existing credits, works and cached tempos.
 use super::*;
 use aede_core::model::{CreditAttribute, Track};
+use aede_core::musicbrainz::id_key;
 use aede_core::sources::Sources;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,20 +144,20 @@ fn evidence(
         .recording(seed.recording_id)
         .into_iter()
         .flat_map(|r| r.work_ids.iter().filter_map(|&id| catalog.work(id)))
-        .map(|work| work.mbid.as_str())
+        .map(|work| id_key(&work.mbid))
         .filter(|id| !id.is_empty())
         .collect();
     seed_works.extend(
         works
             .iter()
             .filter(|link| link.trusted && link.recording_id == seed.recording_id)
-            .map(|link| link.work.mbid.as_str())
+            .map(|link| id_key(&link.work.mbid))
             .filter(|id| !id.is_empty()),
     );
     let local_works = catalog
         .works
         .iter()
-        .filter(|work| seed_works.contains(work.mbid.as_str()))
+        .filter(|work| seed_works.contains(id_key(&work.mbid).as_ref()))
         .flat_map(|work| {
             work.recording_ids
                 .iter()
@@ -164,7 +165,7 @@ fn evidence(
         });
     let external_works = works
         .iter()
-        .filter(|link| link.trusted && seed_works.contains(link.work.mbid.as_str()))
+        .filter(|link| link.trusted && seed_works.contains(id_key(&link.work.mbid).as_ref()))
         .map(|link| (link.recording_id, link.work.title.as_str()));
     for (recording, title) in local_works.chain(external_works) {
         for id in catalog.tracks_of_recording(recording) {
@@ -289,7 +290,7 @@ pub(super) async fn read(
             // Free-form claims can name artists absent from the restricted graph.
             Sources::default()
         } else {
-            inspection::held_sources(&state.data_dir)?
+            inspection::held_sources(&state)?
         };
         drop(guard);
         let policy = user::AlbumSelection::new(&data, &owner.id);

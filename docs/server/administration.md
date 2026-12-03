@@ -29,6 +29,10 @@ For JSON, send `Content-Type: application/json` and an object, not an array/stri
 
 Reads use no body. Task routes accept no query parameters; personal routes only accept their documented selectors/pagination. GET personal/task routes also support HEAD with the same authentication and validation and no response body.
 
+Document, report and image uploads, maintenance confirmations and nonempty session-revocation bodies also require an object with named fields. Positional arrays are refused before changing stores, assets or credentials. These routes retain their documented size limits, deadlines and specific error codes; larger upload envelopes do not relax the object requirement. Bodyless legacy session revocation remains supported.
+
+Nested records documented as objects also require named fields: maintenance filters, relation/video changes, radio snapshots, file-tag changes, physical-copy details, parental days/windows, service keys and drawing settings. Positional arrays are refused before writes or job admission. Lists of records remain arrays of objects; drawing RGB colors remain numeric arrays. Optional fields retain their documented omitted/null behavior.
+
 ## Errors and permissions
 
 `401 unauthorized` means a missing/incorrect/duplicate Bearer header, or an Origin with the legacy token. A `user` or `auditor` account receives `403 forbidden`. Without accounts or a token, administration returns `404 not_found`. Jobs use the server's OS permissions: scan/fetch paths belong to that host and require a trusted administrator.

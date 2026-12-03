@@ -2,6 +2,99 @@ use super::*;
 use crate::accounts_test_support::Fixture;
 use aede_core::store;
 const GROUP: &str = "12345678-1234-1234-1234-123456789abc";
+
+#[test]
+fn m1_audit_archive_thumbnail_fallback_supplies_the_server_cache_before_a_day_long_miss() {
+    struct Thumbnail {
+        width: u32,
+        requested: Vec<String>,
+    }
+    impl Archive for Thumbnail {
+        fn index(&mut self, _: &str) -> Result<Option<Json>, String> {
+            self.requested.push("index".into());
+            Ok(Some(aede_core::json::parse(&format!(r#"{{"images":[{{"front":true,"approved":true,"thumbnails":{{"{}":"https://archive.org/download/front-{}.png"}}}}]}}"#, self.width, self.width)).unwrap()))
+        }
+        fn image(&mut self, url: &str) -> Result<Vec<u8>, String> {
+            self.requested.push(url.into());
+            Ok(include_bytes!("../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    for width in [250, 1200] {
+        let fixture = Fixture::new();
+        let mut archive = Thumbnail {
+            width,
+            requested: Vec::new(),
+        };
+        assert!(
+            obtain(&fixture.0.data_dir, GROUP, &mut archive)
+                .unwrap()
+                .is_some(),
+            "a supported {width}px front is not an absent cover"
+        );
+        assert_eq!(
+            archive.requested,
+            [
+                "index".into(),
+                format!("https://archive.org/download/front-{width}.png")
+            ]
+        );
+        let service = CoverService::default();
+        service.0.lock().unwrap().absent.insert(
+            GROUP.into(),
+            aede_core::clock::now_seconds().saturating_add(86400),
+        );
+        assert!(
+            service.fetch(&fixture.0.data_dir, GROUP).unwrap().is_some(),
+            "persisted artwork is usable even while an earlier miss has a day left"
+        );
+        #[cfg(feature = "fetch")]
+        assert!(
+            service.0.lock().unwrap().client.is_none(),
+            "the validated cache avoids another provider request"
+        );
+    }
+}
+
+#[test]
+fn malformed_artwork_types_are_errors_and_a_corrected_index_remains_retrievable() {
+    struct Index {
+        valid: bool,
+        images: usize,
+    }
+    impl Archive for Index {
+        fn index(&mut self, _: &str) -> Result<Option<Json>, String> {
+            let types = if self.valid { r#"["Front"]"# } else { "null" };
+            Ok(Some(aede_core::json::parse(&format!(
+                r#"{{"images":[{{"types":{types},"image":"https://archive.org/download/cover.png"}}]}}"#
+            )).unwrap()))
+        }
+        fn image(&mut self, _: &str) -> Result<Vec<u8>, String> {
+            assert!(
+                self.valid,
+                "malformed classification cannot start an image transfer"
+            );
+            self.images += 1;
+            Ok(include_bytes!("../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let fixture = Fixture::new();
+    let mut archive = Index {
+        valid: false,
+        images: 0,
+    };
+    assert!(obtain(&fixture.0.data_dir, GROUP, &mut archive).is_err());
+    assert!(cached(&fixture.0.data_dir, GROUP).unwrap().is_none());
+    assert_eq!(archive.images, 0);
+    archive.valid = true;
+    assert!(
+        obtain(&fixture.0.data_dir, GROUP, &mut archive)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(archive.images, 1);
+    assert!(cached(&fixture.0.data_dir, GROUP).unwrap().is_some());
+}
+
 struct Fake {
     calls: usize,
     url: &'static str,

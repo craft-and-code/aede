@@ -505,3 +505,210 @@ fn cancellation_preserves_work_saved_before_the_request() {
         std::fs::remove_file(path).unwrap();
     });
 }
+
+async fn cross_path_fixture() -> crate::accounts_test_support::Fixture {
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let mut guard = fixture.0.catalog.write().await;
+    let catalog = guard.as_mut().unwrap();
+    catalog.roots = vec![
+        fixture
+            .0
+            .data_dir
+            .join("music")
+            .to_string_lossy()
+            .into_owned(),
+    ];
+    store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+    drop(guard);
+    let mut sources = aede_core::sources::Sources::default();
+    sources.set(aede_core::sources::SourceRecord {
+        key: "retained artist".into(),
+        source: "retained-provider".into(),
+        source_id: None,
+        fetched_at: 20,
+        confidence: aede_core::sources::Confidence::Identified,
+        facts: aede_core::sources::Facts::Artist(Default::default()),
+    });
+    aede_core::sources::save(
+        &sources,
+        &aede_core::sources::sources_path(&fixture.0.data_dir),
+    )
+    .unwrap();
+    fixture
+}
+
+fn delegated_fixture_client(
+    path: &Path,
+) -> (std::sync::mpsc::Receiver<i32>, std::thread::JoinHandle<()>) {
+    let mut client = UnixStream::connect(path).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    send_request(&mut client, &test_request("analyze", None)).unwrap();
+    let (finished, result) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let _ = finished.send(read_exit(&mut client));
+    });
+    (result, reader)
+}
+
+async fn delegated_fixture_started_or_refused(
+    data: &Path,
+    result: &std::sync::mpsc::Receiver<i32>,
+) -> Option<i32> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match result.try_recv() {
+                Ok(code) => return Some(code),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => panic!("command reader failed"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+            if data.join("saved").exists() {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the real delegated child must start or the channel must refuse it")
+}
+
+#[test]
+fn m2_lifecycle_audit_generation_and_maintenance_exclude_delegated_commands_until_finished() {
+    use crate::accounts_test_support::{ADMIN_TOKEN, http};
+    crate::test_support::test_runtime().block_on(async {
+      let mut failures = Vec::new();
+      for generation in [true, false] {
+        let mut fixture = cross_path_fixture().await;
+        let (started, received) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let released = std::sync::Mutex::new(released);
+        fixture.0.admin.as_mut().unwrap().job = Arc::new(move |job, _| {
+            assert!(matches!(job, crate::JobRequest::Generate(_)));
+            started.send(()).unwrap();
+            released
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            Ok(crate::JobOutput::default())
+        });
+        let (address, http_server) = crate::test_support::start_server(fixture.0.clone()).await;
+        let (listener, socket) = command_test_listener();
+        let commands = tokio::spawn(accept_commands(
+            listener,
+            fixture.0.clone(),
+            Arc::new(|_, _| true),
+        ));
+        let maintenance = if generation {
+            let accepted = http(address, "POST", "/api/admin/v1/generate", Some(ADMIN_TOKEN), r#"{"steps":["analyze"]}"#);
+            assert_eq!(accepted.0, 202, "{accepted:?}");
+            received.recv_timeout(Duration::from_secs(3)).unwrap();
+            None
+        } else {
+            Some(fixture.0.jobs.reserve_maintenance().unwrap())
+        };
+        let mut cancellation = UnixStream::connect(&socket).unwrap();
+        cancellation.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        send_request(&mut cancellation, &test_request("cancel", Some(u64::MAX))).unwrap();
+        assert_eq!(read_exit(&mut cancellation), 3, "cancellation dispatch must remain available during exclusive work");
+        let (result, reader) = delegated_fixture_client(&socket);
+        let early = delegated_fixture_started_or_refused(&fixture.0.data_dir, &result).await;
+        let spawned_during_exclusion = fixture.0.data_dir.join("saved").exists();
+        // Release all accepted baseline work before asserting the refusal.
+        if generation { release.send(()).unwrap(); }
+        drop(maintenance);
+        std::fs::write(fixture.0.data_dir.join("release"), b"go").unwrap();
+        let code = early.unwrap_or_else(|| result.recv_timeout(Duration::from_secs(3)).unwrap());
+        reader.join().unwrap();
+        crate::jobs::wait_for_jobs(&fixture.0).await;
+        for name in ["saved", "completed", "release"] {
+            let _ = std::fs::remove_file(fixture.0.data_dir.join(name));
+        }
+        let (later, reader) = delegated_fixture_client(&socket);
+        wait_for_saved_work(&fixture.0.data_dir).await;
+        std::fs::write(fixture.0.data_dir.join("release"), b"go").unwrap();
+        assert_eq!(later.recv_timeout(Duration::from_secs(3)).unwrap(), 0);
+        reader.join().unwrap();
+        let tasks = http(address, "GET", "/api/admin/v1/tasks", Some(ADMIN_TOKEN), "");
+        fixture.0.shutdown.send(()).unwrap();
+        commands.await.unwrap();
+        http_server.abort();
+        std::fs::remove_file(socket).unwrap();
+        if code != 2 || spawned_during_exclusion {
+            failures.push(format!("generation={generation}: command exit={code}, spawned during exclusive work={spawned_during_exclusion}"));
+        }
+        assert_eq!(tasks.0, 200);
+        assert_eq!(
+            tasks.1.as_array().unwrap().len(),
+            usize::from(generation),
+            "delegated commands do not become HTTP task records"
+        );
+      }
+      assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
+
+#[test]
+fn m2_lifecycle_audit_delegated_work_excludes_generation_forgetting_and_restore() {
+    use crate::accounts_test_support::{ADMIN_TOKEN, http};
+    use serde_json::json;
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = cross_path_fixture().await;
+        let (address, http_server) = crate::test_support::start_server(fixture.0.clone()).await;
+        let (listener, socket) = command_test_listener();
+        let commands = tokio::spawn(accept_commands(
+            listener, fixture.0.clone(), Arc::new(|_, _| true),
+        ));
+        let (result, reader) = delegated_fixture_client(&socket);
+        wait_for_saved_work(&fixture.0.data_dir).await;
+        let generation = http(address, "POST", "/api/admin/v1/generate", Some(ADMIN_TOKEN), r#"{"steps":["analyze"]}"#);
+        if generation.0 == 202 {
+            crate::jobs::wait_for_jobs(&fixture.0).await;
+        }
+        let ordinary = http(address, "POST", "/api/admin/v1/fetch", Some(ADMIN_TOKEN), r#"{"dry_run":true}"#);
+        assert_eq!(ordinary.0, 202, "ordinary work retains its independent HTTP admission: {ordinary:?}");
+        crate::jobs::wait_for_jobs(&fixture.0).await;
+        let root = "/api/admin/v1/library-tools/forget";
+        let preview = http(address, "GET", &format!("{root}?kind=sources&source=retained-provider"), Some(ADMIN_TOKEN), "");
+        assert_eq!(preview.0, 200, "{preview:?}");
+        assert_eq!(preview.1["total"], 1);
+        let forget = json!({"filter":{"kind":"sources","source":"retained-provider","pending":false},"revision":preview.1["revision"]}).to_string();
+        let forgotten = http(address, "POST", root, Some(ADMIN_TOKEN), &forget);
+        let documents = "/api/admin/v1/library-tools/documents";
+        let export = http(address, "GET", &format!("{documents}?kind=backup"), Some(ADMIN_TOKEN), "");
+        assert_eq!(export.0, 200, "{export:?}");
+        let mut restore = json!({"kind":"backup","document":export.1["document"]});
+        let preview = http(address, "POST", documents, Some(ADMIN_TOKEN), &restore.to_string());
+        assert_eq!(preview.0, 200, "{preview:?}");
+        restore["apply"] = json!(true);
+        restore["revision"] = preview.1["revision"].clone();
+        restore["document_revision"] = preview.1["document_revision"].clone();
+        let restored = http(address, "POST", documents, Some(ADMIN_TOKEN), &restore.to_string());
+        let during = http(address, "GET", "/api/admin/v1/tasks", Some(ADMIN_TOKEN), "");
+        std::fs::write(fixture.0.data_dir.join("release"), b"go").unwrap();
+        assert_eq!(result.recv_timeout(Duration::from_secs(3)).unwrap(), 0);
+        reader.join().unwrap();
+        crate::jobs::wait_for_jobs(&fixture.0).await;
+        let after = http(address, "POST", "/api/admin/v1/generate", Some(ADMIN_TOKEN), r#"{"steps":["analyze"]}"#);
+        crate::jobs::wait_for_jobs(&fixture.0).await;
+        // A successful post-command apply also proves the reservations were released.
+        let after_forget = if forgotten.0 == 409 {
+            Some(http(address, "POST", root, Some(ADMIN_TOKEN), &forget))
+        } else { None };
+        fixture.0.shutdown.send(()).unwrap();
+        commands.await.unwrap();
+        http_server.abort();
+        std::fs::remove_file(socket).unwrap();
+        assert!(
+            generation.0 == 409 && forgotten.0 == 409 && restored.0 == 409,
+            "a live delegated worker must exclude all three routes: generation={generation:?}, forget={forgotten:?}, restore={restored:?}"
+        );
+        assert_eq!(generation.1["error"]["code"], "generation_task_active");
+        assert_eq!(forgotten.0, 409, "forget: {forgotten:?}");
+        assert_eq!(restored.0, 409, "restore: {restored:?}");
+        assert_eq!(during.1.as_array().unwrap().len(), 1, "only the ordinary HTTP fetch is retained; Unix task IDs are not HTTP task IDs");
+        assert_eq!(after.0, 202, "{after:?}");
+        assert_eq!(after_forget.unwrap().0, 200);
+    });
+}

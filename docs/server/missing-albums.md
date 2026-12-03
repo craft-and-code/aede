@@ -8,6 +8,8 @@ The authenticated owner's response accepts only `offset`, `limit` (1–200) and 
 
 A user or administrator can hide current missing studio-album suggestions, or restore decisions; auditors are refused. The shared locked personal writer retains the current owner and preserves corrupt stores. Repeated identical writes are idempotent; at most 4096 decisions per owner are accepted. UUID selection cannot hide a different same-name album. No source record, audio file, tag or catalog release is removed. Source discography refresh and ordinary additions recompute missing status without stale stored missing flags.
 
+MusicBrainz UUID identity ignores ASCII case for decisions and cover selectors. Equivalent writes preserve an existing decision's spelling, title and date; removal retires every retained spelling for that owner. Case variants of one UUID are duplicates within a batch and refuse the entire batch.
+
 The route is owner-private on both HTTP and authenticated HTTPS, advertised as `missing_studio_albums` in status. It never accepts an owner, path or external URL. Busy, corrupt, revoked and unavailable states follow the existing personal-route failures. A client should explain an absent capability before offering writes to an older server.
 
 ## Cached cover art

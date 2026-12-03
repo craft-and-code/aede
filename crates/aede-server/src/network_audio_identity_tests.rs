@@ -11,6 +11,13 @@ fn upnp_delivery_preserves_native_multichannel_clock_and_wide_pcm_precision() {
     for (name, floating) in [("pcm32.wav", false), ("float64.wav", true)] {
         let observed = fixtures::observe_file(root.join(name));
         assert!(observed.accepted && !observed.catalog_changed);
+        let chain = observed.chain.as_ref().unwrap();
+        assert_eq!(chain["precision"], 64);
+        assert_eq!(chain["scope"], "prepared_pcm");
+        assert_eq!(chain["output"]["bits"], if floating { 53 } else { 32 });
+        assert_eq!(chain["output"]["channels"], 6);
+        assert_eq!(chain["output"]["rate"], 48_000);
+        assert!(chain["bytesSent"].as_u64().unwrap() > 0);
         let output = observed.served.unwrap();
         let depth = if floating { 64 } else { 32 };
         assert_eq!(
@@ -66,6 +73,7 @@ fn changed_catalog_original_is_refused_before_network_acceptance() {
     assert!(!observed.accepted);
     assert!(observed.catalog_changed);
     assert!(observed.served.is_none());
+    assert!(observed.chain.is_none());
     assert_eq!(observed.status, None);
 }
 
@@ -97,4 +105,29 @@ fn network_api_renders_the_requested_dsp_profile_before_upnp_delivery() {
     let sample =
         i32::from_le_bytes([0, bytes[at], bytes[at + 1], bytes[at + 2]]) as f64 / 2147483648.;
     assert!((sample - original * 10f64.powf(-6. / 20.)).abs() < 2e-7);
+}
+
+#[test]
+fn network_dsd_observation_matches_the_float64_multichannel_wav_received() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/dst/surround6-64.dff");
+    let observed = fixtures::observe_file(source);
+    assert!(observed.accepted && !observed.catalog_changed);
+    let bytes = observed.served.unwrap();
+    let chain = observed.chain.unwrap();
+    assert_eq!(chain["source"]["codec"], "dsd");
+    assert_eq!(chain["source"]["bits"], 1);
+    assert_eq!(chain["input"]["bits"], serde_json::Value::Null);
+    assert_eq!(chain["output"]["bits"], 53);
+    assert_eq!(chain["output"]["storageBits"], 64);
+    assert_eq!(u16::from_le_bytes(bytes[34..36].try_into().unwrap()), 64);
+    assert_eq!(u16::from_le_bytes(bytes[22..24].try_into().unwrap()), 6);
+    assert_eq!(
+        chain["output"]["rate"],
+        u32::from_le_bytes(bytes[24..28].try_into().unwrap())
+    );
+    assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 0x60f);
+    assert_eq!(u32::from_le_bytes(bytes[44..48].try_into().unwrap()), 3);
+    let payload = bytes.windows(4).position(|part| part == b"data").unwrap() + 8;
+    assert_eq!(chain["renderedFrames"], (bytes.len() - payload) / (6 * 8));
 }

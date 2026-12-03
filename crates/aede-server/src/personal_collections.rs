@@ -12,7 +12,7 @@ struct Content {
     revision: String,
     #[serde(default)]
     references: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "jobs::objects")]
     radios: Vec<aede_core::collections::CollectionRadio>,
 }
 #[derive(Deserialize)]
@@ -157,7 +157,7 @@ pub(super) async fn rename(
                         "The collection changed; refresh before editing.",
                     ));
                 }
-                let sources = inspection::held_sources(&data_dir)?;
+                let sources = inspection::held_sources(&state)?;
                 let context =
                     aede_core::query::Context::new(catalog, data, &owner.id).with_sources(&sources);
                 let expression = if edit.radios.is_empty() {
@@ -187,14 +187,16 @@ pub(super) async fn rename(
                             .and_then(|m| m.encode())
                             .map_err(invalid_query)?
                     } else {
-                        // Validation is shared with insertion, even when the snapshot only selects a removal.
-                        let checked = manual.add_radios(&edit.radios).map_err(invalid_query)?;
+                        // Validate snapshots without adding them to retained membership.
+                        aede_core::collections::ManualCollection::default()
+                            .add_radios(&edit.radios)
+                            .map_err(invalid_query)?;
                         let references = edit
                             .radios
                             .iter()
                             .map(|station| format!("radio:{}", station.uuid))
                             .collect::<Vec<_>>();
-                        checked
+                        manual
                             .edit(catalog, false, &references)
                             .and_then(|m| m.encode())
                             .map_err(invalid_query)?

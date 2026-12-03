@@ -116,6 +116,7 @@ fn network_sessions_are_visible_only_to_the_exact_login() {
         status: "running",
         failure: None,
         last_seen: Instant::now(),
+        telemetry: Arc::default(),
     });
     assert_eq!(registry.snapshot("first-login").unwrap()["id"], 7);
     assert_eq!(
@@ -150,6 +151,7 @@ fn stopping_requires_the_exact_session_and_waits_for_worker_confirmation() {
         status: "running",
         failure: None,
         last_seen: Instant::now(),
+        telemetry: Arc::default(),
     });
     assert!(registry.stop("another-login", 7).is_err());
     assert!(registry.stop("first-login", 8).is_err());
@@ -174,6 +176,7 @@ fn only_the_owner_heartbeat_renews_the_bounded_playback_lease() {
         status: "running",
         failure: None,
         last_seen: Instant::now() - Duration::from_secs(6),
+        telemetry: Arc::default(),
     });
     assert!(registry.expired(7));
     registry.snapshot("other-login").unwrap();
@@ -260,6 +263,7 @@ fn queued_network_authentication_cannot_delay_shutdown_or_lease_expiry() {
                 status: "running",
                 failure: None,
                 last_seen: Instant::now(),
+                telemetry: Arc::default(),
             });
             let options = aede_devices::CastOptions {
                 bind: Ipv4Addr::LOCALHOST,
@@ -345,6 +349,7 @@ fn shutdown_before_network_supervision_first_poll_cancels_accepted_playback() {
             status: "running",
             failure: None,
             last_seen: Instant::now(),
+            telemetry: Arc::default(),
         });
         let options = aede_devices::CastOptions {
             bind: Ipv4Addr::LOCALHOST,
@@ -412,6 +417,7 @@ fn logout_during_network_status_cannot_publish_or_extend_a_playback_lease() {
             status: "running",
             failure: None,
             last_seen: seen,
+            telemetry: Arc::default(),
         });
         let result = status(State(fixture.0.clone()), request).await;
         assert_eq!(
@@ -441,6 +447,7 @@ fn logout_during_network_stop_cannot_change_a_playback_run() {
             status: "running",
             failure: None,
             last_seen: Instant::now(),
+            telemetry: Arc::default(),
         });
         let result = stop(State(fixture.0.clone()), request).await;
         assert_eq!(
@@ -500,6 +507,7 @@ fn receiver_failure_reports_the_stage_without_peer_or_media_identifiers() {
         status: "failed",
         failure: None,
         last_seen: Instant::now(),
+        telemetry: Arc::default(),
     };
     for (input, expected) in [
         ("Cast TLS: private/certificate", "tls_failed"),

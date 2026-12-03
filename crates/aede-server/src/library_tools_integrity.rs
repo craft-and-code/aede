@@ -123,8 +123,9 @@ async fn start(State(state): State<ApiState>, request: Request) -> Result<Respon
     personal::no_query(&request)?;
     let (parts, bytes) = jobs::administrative_body(&state, request, 16384).await?;
     let options: Check = jobs::decode(&bytes)?;
-    let (catalog, revision) = inspection::inspect(state.clone(), move |state| {
-        if let Some(principal) = parts.extensions.get::<auth::Principal>() {
+    let (catalog, revision, principal) = inspection::inspect(state.clone(), move |state| {
+        let principal = parts.extensions.get::<auth::Principal>().cloned();
+        if let Some(principal) = principal.as_ref() {
             auth::recheck(state, principal)?;
         }
         if parental::filters_catalogue(state) {
@@ -142,10 +143,14 @@ async fn start(State(state): State<ApiState>, request: Request) -> Result<Respon
                 .ok_or_else(unavailable)?
                 .clone(),
             state.parental.catalog_revision(),
+            principal,
         ))
     })
     .await?
     .0;
+    if let Some(principal) = principal.as_ref() {
+        auth::recheck(&state, principal)?;
+    }
     jobs::enqueue_named_background(state, "integrity_check", None, move |state, cancel, id| {
         let cancelled =
             || cancel.load(Ordering::Acquire) || revision != state.parental.catalog_revision();

@@ -2,6 +2,118 @@
 
 use super::*;
 
+#[test]
+fn m2_nested_object_audit_personal_mutations_refuse_positional_records_before_writing() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{encoded, start_server, test_runtime};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let (artist, album, relation) = {
+        let mut held = fixture.0.catalog.blocking_write();
+        let catalog = held.as_mut().unwrap();
+        catalog.relations.push(aede_core::model::Relation {
+            source_kind: EntityKind::Artist,
+            source_id: 0,
+            target_kind: EntityKind::Release,
+            target_id: 0,
+            kind: "credit:producer".into(),
+            weight: 1,
+            source: "tags".into(),
+        });
+        store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        let artist = EntityRef::of(catalog, EntityKind::Artist, 0).unwrap();
+        let album = EntityRef::of(catalog, EntityKind::Release, 0).unwrap();
+        let relation = aede_core::graph::edges(catalog, &aede_core::sources::Sources::default())
+            .into_iter()
+            .find(|edge| {
+                edge.reference.kind == "credit:producer"
+                    && edge.reference.source == artist
+                    && edge.reference.target == album
+            })
+            .unwrap()
+            .reference
+            .id();
+        (artist.to_token(), album.to_token(), relation)
+    };
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let (status, collection, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=NestedRecords",
+        Some(&alice),
+        r#"{"kind":"manual","create_only":true}"#,
+    );
+    assert_eq!(status, 200, "{collection}");
+    let relation_route = format!(
+        "/api/me/v1/relation-annotations?ref={}&id={relation}",
+        encoded(&artist)
+    );
+    let text = serde_json::json!({"note":null,"tags":[]});
+    let changed = serde_json::json!({"note":"Reviewed context","tags":[]});
+    let radio = serde_json::json!({
+        "uuid":"12345678-1234-4234-8234-123456789abc",
+        "name":"Example Radio","country":"France","tags":"rock","codec":"MP3","bitrate":128
+    });
+    let cases = [
+        (
+            "relation expected",
+            "PUT",
+            relation_route.clone(),
+            serde_json::json!({"expected":[null,[]],"value":changed}),
+            serde_json::json!({"expected":text,"value":changed}),
+        ),
+        (
+            "relation value",
+            "PUT",
+            relation_route,
+            serde_json::json!({"expected":text,"value":["Reviewed context",[]]}),
+            serde_json::json!({"expected":text,"value":changed}),
+        ),
+        (
+            "video exclusion",
+            "PUT",
+            format!("/api/me/v1/annotation?ref={}", encoded(&album)),
+            serde_json::json!({"video_exclusion":["0000000000000001",true]}),
+            serde_json::json!({"video_exclusion":{"id":"0000000000000001","hidden":true}}),
+        ),
+        (
+            "radio snapshot",
+            "PATCH",
+            format!(
+                "/api/me/v1/collection?id={}",
+                collection["id"].as_str().unwrap()
+            ),
+            serde_json::json!({
+                "action":"add","revision":collection["revision"],
+                "radios":[["12345678-1234-4234-8234-123456789abc","Example Radio","France",null,"rock","MP3",128,null]]
+            }),
+            serde_json::json!({"action":"add","revision":collection["revision"],"radios":[radio]}),
+        ),
+    ];
+    let path = user::user_path(&fixture.0.data_dir);
+    let before = std::fs::read(&path).unwrap();
+    let mut failures = Vec::new();
+    for (name, method, route, invalid, valid) in cases {
+        let (status, reply, _) = http(address, method, &route, Some(&alice), &invalid.to_string());
+        let after = std::fs::read(&path).unwrap();
+        // Reset only the private fixture between independent protocol cases.
+        std::fs::write(&path, &before).unwrap();
+        let (accepted, positive, _) =
+            http(address, method, &route, Some(&alice), &valid.to_string());
+        if status != 400 || after != before || accepted != 200 {
+            failures.push(format!(
+                "{name}: positional status={status}, unchanged={}, reply={reply}; object status={accepted}, reply={positive}",
+                after == before
+            ));
+        }
+        std::fs::write(&path, &before).unwrap();
+    }
+    server.abort();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[tokio::test]
 async fn personal_read_can_outlast_a_brief_burst_without_adding_workers() {
     let slots = Arc::new(Semaphore::new(1));
@@ -879,6 +991,23 @@ fn personal_routes_enforce_authentication_and_strict_query_contracts() {
         server.abort();
         let _ = std::fs::remove_dir_all(data_dir);
     });
+}
+
+#[test]
+fn m2_boundaries_audit_annotation_index_keeps_the_first_exact_record() {
+    let state = crate::test_support::sample_state();
+    let catalog = state.catalog.blocking_read().clone().unwrap();
+    let target = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let mut data = UserData::default();
+    data.entry("alice", &target, 1).note = Some("Current note".into());
+    let mut duplicate = data.annotations[0].clone();
+    duplicate.loved = true;
+    duplicate.note = Some("Retained duplicate".into());
+    data.annotations.push(duplicate);
+    let rows = own_annotations(&data, &catalog, "alice");
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].loved);
+    assert_eq!(rows[0].note.as_deref(), Some("Current note"));
 }
 
 #[test]

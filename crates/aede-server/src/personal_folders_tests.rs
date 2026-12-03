@@ -7,6 +7,165 @@ impl Drop for Music {
     }
 }
 
+#[tokio::test]
+async fn m2_edges_audit_relative_data_paths_keep_folder_and_export_admission() {
+    let fixture = Fixture::new();
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let music = Music(
+        cwd.join(fixture.0.data_dir.file_name().unwrap())
+            .with_extension("music"),
+    );
+    let album = music.0.join("Album");
+    std::fs::create_dir_all(&album).unwrap();
+    let root = music.0.canonicalize().unwrap();
+    let private = root.join("private-data");
+    std::fs::create_dir(&private).unwrap();
+    aede_core::accounts::save(
+        &fixture.accounts(),
+        &aede_core::accounts::accounts_path(&private),
+    )
+    .unwrap();
+    let audio = root.join("Album/opening.flac");
+    let booklet = root.join("Album/booklet.txt");
+    std::fs::write(
+        &audio,
+        include_bytes!("../../aede-core/tests/fixtures/track.flac"),
+    )
+    .unwrap();
+    std::fs::write(&booklet, b"public booklet").unwrap();
+    std::fs::write(private.join("private.txt"), b"private bytes").unwrap();
+    std::fs::create_dir_all(private.join("playlists")).unwrap();
+    std::fs::write(private.join("playlists/private.m3u"), b"private.flac\n").unwrap();
+    std::fs::write(root.join("Album/public.m3u"), b"opening.flac\n").unwrap();
+    let metadata = std::fs::metadata(&audio).unwrap();
+    let mut tags = aede_core::tags::RawTags::default();
+    tags.insert("title", "Opening");
+    tags.insert("album", "Album");
+    tags.insert("artist", "Example Player");
+    tags.properties.codec = "flac".into();
+    let mut catalog = aede_core::model::build(
+        vec![aede_core::model::ScannedFile {
+            path: audio.to_str().unwrap().into(),
+            size: metadata.len(),
+            mtime: aede_core::clock::mtime_seconds(&metadata),
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![root.to_str().unwrap().into()],
+        42,
+        &[],
+    );
+    catalog.file_mtime_subseconds.insert(
+        audio.to_str().unwrap().into(),
+        aede_core::clock::mtime_subseconds(&metadata),
+    );
+    let track = EntityRef::of(&catalog, EntityKind::Track, 0)
+        .unwrap()
+        .to_token();
+    store::save_catalog_only(&catalog, &store::catalog_path(&private)).unwrap();
+    *fixture.0.catalog.write().await = Some(catalog.clone());
+    let relative = private.strip_prefix(&cwd).unwrap().to_path_buf();
+    assert!(relative.is_relative());
+    assert_eq!(relative.canonicalize().unwrap(), private);
+    let scope = aede_core::folders::Scope::new(&catalog.roots, &[]).unwrap();
+    let booklet_id = scope.selector_for_path(&booklet).unwrap().unwrap().0;
+    let private_id = scope
+        .selector_for_path(&private.join("private.txt"))
+        .unwrap()
+        .unwrap()
+        .0;
+    let original = std::fs::read(&audio).unwrap();
+    for data_dir in [private.clone(), relative] {
+        let relative_profile = data_dir.is_relative();
+        let mut state = fixture.0.clone();
+        state.data_dir = data_dir.clone();
+        state.admin.as_mut().unwrap().data_dir = data_dir;
+        let (address, server) = crate::test_support::start_server(state).await;
+        let booklet_id = booklet_id.clone();
+        let private_id = private_id.clone();
+        let track = track.clone();
+        tokio::task::spawn_blocking(move || {
+            let token = login(address, "alice");
+            let content = format!("/api/me/v1/folders/content?id={booklet_id}");
+            let (roots_status, roots, _) =
+                http(address, "GET", "/api/me/v1/folders", Some(&token), "");
+            let (head_status, head, _) =
+                http(address, "HEAD", "/api/me/v1/folders", Some(&token), "");
+            let (content_status, bytes, _) = http(address, "GET", &content, Some(&token), "");
+            let (content_head_status, content_head, _) =
+                http(address, "HEAD", &content, Some(&token), "");
+            let payload = json!({"references":[track],"extras":"all"}).to_string();
+            let (plan_status, plan, _) = http(
+                address,
+                "POST",
+                "/api/me/v1/exports/plan",
+                Some(&token),
+                &payload,
+            );
+            assert_eq!(
+                (
+                    roots_status,
+                    head_status,
+                    content_status,
+                    content_head_status,
+                    plan_status
+                ),
+                (200, 200, 200, 200, 200),
+                "relative={relative_profile}, folders={roots}, content={bytes}, extras={plan}"
+            );
+            assert!(head.is_null());
+            assert!(content_head.is_null());
+            assert_eq!(bytes["bytes"], json!(b"public booklet"));
+            let read = |method: &str, path: &str, expected| {
+                let (status, value, _) = http(address, method, path, Some(&token), "");
+                assert_eq!(
+                    status, expected,
+                    "relative={relative_profile}, {method} {path}: {value}"
+                );
+                if method == "HEAD" {
+                    assert!(value.is_null());
+                }
+                value
+            };
+            let root_id = roots["roots"][0]["id"].as_str().unwrap();
+            let listed = read("GET", &format!("/api/me/v1/folders?id={root_id}"), 200);
+            assert_eq!(listed["entries"].as_array().unwrap().len(), 1);
+            assert_eq!(listed["entries"][0]["name"], "Album");
+            read("HEAD", &format!("/api/me/v1/folders?id={root_id}"), 200);
+            for method in ["GET", "HEAD"] {
+                read(
+                    method,
+                    &format!("/api/me/v1/folders?id={private_id}&resolve=true"),
+                    503,
+                );
+                read(
+                    method,
+                    &format!("/api/me/v1/folders/content?id={private_id}"),
+                    503,
+                );
+            }
+            let shared = read("GET", "/api/me/v1/m3u-files", 200);
+            assert_eq!(shared["total"], 1);
+            assert_eq!(shared["items"][0]["filename"], "public.m3u");
+            assert_eq!(plan["extras"].as_array().unwrap().len(), 1);
+            assert_eq!(plan["extras"][0]["id"], booklet_id);
+            assert!(!plan.to_string().contains("private.txt"));
+        })
+        .await
+        .unwrap();
+        server.abort();
+    }
+    assert_eq!(std::fs::read(&audio).unwrap(), original);
+    assert_eq!(std::fs::read(&booklet).unwrap(), b"public booklet");
+    assert_eq!(
+        std::fs::read(private.join("private.txt")).unwrap(),
+        b"private bytes"
+    );
+}
+
 #[test]
 fn sqlite_folder_metadata_and_contents_leave_the_catalogue_cold() {
     let runtime = crate::test_support::test_runtime();

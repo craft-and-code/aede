@@ -23,11 +23,14 @@ fn select(
     }
     let (_lock, catalog, data) = locked_personal(state)?;
     owner.recheck(state)?;
-    let sources = crate::inspection::held_sources(&state.data_dir)?;
+    let sources = crate::inspection::held_sources(state)?;
     if !rows(&catalog, &sources, &data, &owner.id, true)?
         .iter()
         .any(|row| {
-            row["artist"] == parameters.artist && row["release_group"] == parameters.release_group
+            row["artist"] == parameters.artist
+                && row["release_group"]
+                    .as_str()
+                    .is_some_and(|group| musicbrainz::same_id(group, &parameters.release_group))
         })
     {
         return Err(error(

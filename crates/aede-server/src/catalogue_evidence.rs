@@ -64,7 +64,7 @@ async fn provenance(
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let (reference, id) = resolve(catalog, &query.reference)?;
-        let held = inspection::held_sources(&state.data_dir)?;
+        let held = inspection::held_sources(state)?;
         let mut records: Vec<_> = held
             .records
             .iter()
@@ -308,6 +308,9 @@ async fn save_artist(
                 ..ArtistFacts::default()
             }),
         });
+        if let Some(principal) = &principal {
+            auth::recheck(state, principal)?;
+        }
         sources::save(&held, &path).map_err(|_| unavailable())?;
         Ok(input.value)
     })

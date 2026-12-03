@@ -21,6 +21,55 @@ fn secondary(f: &Fixture) {
 }
 
 #[test]
+fn m2_nested_object_audit_file_tag_changes_refuse_positional_records_before_writing() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = crate::playback_test_support::install_stereo_wav(&fixture, 100).await;
+        let path = track.path.canonicalize().unwrap();
+        let reference = {
+            let mut held = fixture.0.catalog.write().await;
+            let catalog = held.as_mut().unwrap();
+            catalog.files[0].path = path.to_str().unwrap().into();
+            catalog.roots = vec![path.parent().unwrap().to_str().unwrap().into()];
+            let reference = EntityRef::of(catalog, EntityKind::Track, 0).unwrap().to_token();
+            store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+            reference
+        };
+        let original = std::fs::read(&path).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let admin = login(address, "operator");
+        let (status, read) = send(address, "read", &admin, json!({"references":[reference]}));
+        assert_eq!(status, 200, "{read}");
+        let revision = read["items"][0]["snapshot"]["revision"].clone();
+        let (status, reply) = send(
+            address,
+            "write",
+            &admin,
+            json!({
+                "confirmed":true,
+                "changes":[[reference,revision,{"title":["Reviewed song"]}]]
+            }),
+        );
+        let after_rejected = std::fs::read(&path).unwrap();
+        // Restore only the synthetic WAV before the valid named-field control.
+        std::fs::write(&path, &original).unwrap();
+        let (valid, accepted) = send(
+            address,
+            "write",
+            &admin,
+            json!({
+                "confirmed":true,
+                "changes":[{"reference":reference,"revision":revision,"fields":{"title":["Reviewed song"]}}]
+            }),
+        );
+        server.abort();
+        assert_eq!(valid, 200, "{accepted}");
+        assert_eq!(status, 400, "positional file change was accepted: {reply}");
+        assert_eq!(after_rejected, original, "a non-object change rewrote the WAV");
+    });
+}
+
+#[test]
 fn file_mutation_requires_a_named_administrator_and_secondary_primary_approval() {
     test_runtime().block_on(async {
         let f = Fixture::new();

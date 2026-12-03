@@ -1,13 +1,15 @@
 //! Server-owned parental admission, independent of editable personal preferences.
 use crate::*;
 use aede_core::parental::{Media, ParentalStore, PolicySnapshot};
-use std::sync::Mutex as BlockingMutex;
+use std::sync::{Mutex as BlockingMutex, OnceLock};
 
 mod catalog;
 pub(super) mod http;
 pub(super) mod pcm;
+mod source_view;
 pub(super) use catalog::{ViewState, scoped};
 pub(super) use catalog::{finish, route_allowed, visible};
+pub(super) use source_view::project as visible_sources;
 
 #[derive(Clone)]
 pub(super) struct Scope {
@@ -18,6 +20,9 @@ pub(super) struct Scope {
     // Shared original-audio facts use this graph, never the account projection.
     // Account-visible responses must continue to use ApiState::catalog.
     pub(super) shared_catalog: Arc<RwLock<Option<Catalog>>>,
+    // Identity resolution only: never render this full-visibility artist base
+    // or use it for track selection. Sources themselves stay fresh per read.
+    source_artists: Arc<OnceLock<source_view::ArtistIdentities>>,
 }
 
 pub(super) fn unavailable() -> ApiError {
@@ -117,6 +122,7 @@ pub(super) fn confirm(state: &ApiState) -> Result<(), ApiError> {
 }
 pub(super) fn view_owned(state: &ApiState, catalog: Catalog) -> Result<Catalog, ApiError> {
     confirm(state)?;
+    source_view::capture(state, &catalog)?;
     match &state.parental_scope {
         Some(scope) if scope.policy.filters_catalogue() => {
             aede_core::parental::filtered_catalog_with_tracks(

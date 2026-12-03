@@ -12,6 +12,8 @@ Run this once with the updated Aède executable. It validates the legacy catalog
 
 ## Storage and track reads
 
+The current catalogue storage is hybrid: `catalog_header.payload` and `catalog_row.payload` contain versioned JSON documents, while SQL indexes and derived association tables serve bounded searches and pages. There is no separate normalized SQL table with typed columns for each graph entity. Accounts, personal data, sources and conclusions remain independent stores; JSON also remains the portable import/export and HTTP representation.
+
 Aède writes versioned catalogue rows and search and association indexes into a private staging file. A single SQLite transaction commits the graph and indexes together before publication. Current graph writes replace the complete database. Allow room for the original JSON and a second SQLite file during publication. Existing SQLite catalogues install the additional association indexes once, through `migrate-sqlite` or at startup.
 
 The server opens the catalogue header and starts without decoding the full graph. The library summary, presentation pages for artists, albums and global tracks, and label reads select their rows from SQLite. They use the existing presentation rules, including live artwork availability and source evidence. Other routes still load the graph on demand where required, including supervised-account projections.

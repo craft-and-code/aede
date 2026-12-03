@@ -159,6 +159,9 @@ mod accounts_test_support;
 #[cfg(test)]
 mod admin_session_test_support;
 
+#[cfg(all(test, unix))]
+mod source_read_test_support;
+
 #[cfg(test)]
 mod playback_test_support;
 

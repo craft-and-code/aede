@@ -15,6 +15,8 @@ Une page d’un autre site est refusée ; ce code ne permet pas au site public d
 
 Le premier message est `{"type":"snapshot","scanned_at":1234567890}`. Un remplacement réussi ou retrait du catalogue produit `{"type":"catalog_changed","scanned_at":1234567890}`. Cette date est illustrative ; les deux messages peuvent avoir `scanned_at:null` sans catalogue chargé. Après un changement, relisez les pages HTTP : la notification n’est pas une mise à jour partielle du graphe. Ce flux historique contient **seulement** ces messages de catalogue, sans types de tâches ajoutés.
 
+Un catalogue SQLite indexé conserve sa date de scan connue même lorsque son graphe complet n’est pas chargé. Les snapshots initiaux des deux flux, les reconnexions et les dates de fin de scan/enrichissement réutilisent ces métadonnées publiées sans charger le graphe.
+
 ## GET /api/v1/activity — ouverture WebSocket
 
 Connectez-vous à `ws://127.0.0.1:8787/api/v1/activity` pour suivre aussi les tâches. Le flux commence avec le même snapshot, annonce les changements du catalogue, puis ajoute :

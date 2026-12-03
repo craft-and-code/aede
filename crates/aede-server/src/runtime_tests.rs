@@ -9,6 +9,71 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[path = "runtime_test_support.rs"]
 mod support;
 
+#[cfg(unix)]
+#[test]
+fn m2_strict_audit_atomic_store_replacements_with_equal_dates_and_sizes_reload_once() {
+    use aede_core::{
+        conclusions::{self, Conclusions},
+        fingerprint::Fingerprint,
+    };
+
+    test_runtime().block_on(async {
+        for replace_conclusions in [false, true] {
+            let fixture = Fixture::new();
+            let state = &fixture.0;
+            let path = store::catalog_path(&state.data_dir);
+            let conclusion_path = conclusions::conclusions_path(&state.data_dir);
+            let mut catalog = state.catalog.read().await.clone().unwrap();
+            catalog.scanned_at = 100;
+            catalog.files[0].mtime = 1;
+            catalog.files[0].fingerprint = Some(Fingerprint { data: "old".into(), seconds: 60 });
+            store::save_catalog_only(&catalog, &path).unwrap();
+            conclusions::save(&Conclusions::from_catalog(&catalog), &conclusion_path).unwrap();
+            *state.catalog.write().await = store::load(&path).unwrap();
+            let mut known = storage_stamp(&path);
+            *state.loaded_stamp.write().await = known;
+            assert_eq!(state.catalog.read().await.as_ref().unwrap().files[0].fingerprint.as_ref().unwrap().data, "old");
+            let mut events = state.events.subscribe();
+            let target = if replace_conclusions { &conclusion_path } else { &path };
+            let retained = if replace_conclusions { &path } else { &conclusion_path };
+            let retained_before = std::fs::read(retained).unwrap();
+            let previous = std::fs::metadata(target).unwrap();
+            let staging = state.data_dir.join("staged-publication.json");
+            {
+                let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+                if replace_conclusions {
+                    catalog.files[0].fingerprint.as_mut().unwrap().data = "new".into();
+                    conclusions::save(&Conclusions::from_catalog(&catalog), &staging).unwrap();
+                } else {
+                    catalog.scanned_at = 101;
+                    store::save_catalog_only(&catalog, &staging).unwrap();
+                }
+                std::fs::File::options().write(true).open(&staging).unwrap()
+                    .set_times(std::fs::FileTimes::new().set_modified(previous.modified().unwrap())).unwrap();
+                assert_eq!(std::fs::metadata(&staging).unwrap().len(), previous.len());
+                std::fs::rename(&staging, target).unwrap();
+            }
+            assert_eq!(stamp(target), Some((previous.modified().unwrap(), previous.len())));
+            let replacement = std::fs::read(target).unwrap();
+            let expected_date = catalog.scanned_at;
+            let expected_fingerprint = if replace_conclusions { "new" } else { "old" };
+            let mut failure = None;
+            refresh_catalog(&path, state, &mut known, &mut failure).await;
+            {
+                let published = state.catalog.read().await;
+                let published = published.as_ref().unwrap();
+                assert_eq!((published.scanned_at, published.files[0].fingerprint.as_ref().unwrap().data.as_str()),
+                    (expected_date, expected_fingerprint), "replace conclusions={replace_conclusions}");
+            }
+            assert!(matches!(events.try_recv().unwrap(), CatalogEvent::CatalogChanged { scanned_at: Some(date) } if date == expected_date));
+            refresh_catalog(&path, state, &mut known, &mut failure).await;
+            assert!(events.try_recv().is_err(), "one external publication must produce one event");
+            assert_eq!(std::fs::read(target).unwrap(), replacement);
+            assert_eq!(std::fs::read(retained).unwrap(), retained_before);
+        }
+    });
+}
+
 #[test]
 fn local_http_shutdown_waits_for_the_upgraded_socket_to_release_its_slot() {
     test_runtime().block_on(async {

@@ -11,6 +11,216 @@ use aede_core::{
 };
 
 #[test]
+fn m2_continuity_audit_pending_editions_keep_relocated_omissions_in_both_stores() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let directory = &state.data_dir;
+    let path = store::catalog_path(directory);
+    let mut catalog = aede_core::model::build(
+        (0..2)
+            .map(|index| {
+                let mut tags = aede_core::tags::RawTags::default();
+                tags.insert("title", format!("Track {index}"));
+                tags.insert("album", "Album");
+                tags.insert("artist", "Ensemble");
+                aede_core::model::ScannedFile {
+                    path: format!("/music/album/{index}.flac"),
+                    size: 100,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let release = catalog
+        .releases
+        .iter()
+        .find(|row| row.track_ids.len() >= 2)
+        .unwrap();
+    let track_id = release.track_ids[0];
+    let count = release.track_ids.len();
+    let album = EntityRef::of(&catalog, EntityKind::Release, release.id).unwrap();
+    let omitted = EntityRef::of(&catalog, EntityKind::Track, track_id).unwrap();
+    let accounts = fixture.accounts();
+    let alice_id = &accounts.find("alice").unwrap().id;
+    let bob_id = &accounts.find("bob").unwrap().id;
+    let mut data = UserData::default();
+    data.entry(alice_id, &omitted, 1).album_hidden = true;
+    user::reconcile(&mut data, &catalog);
+    for owner in [alice_id, bob_id] {
+        listen_later::set(&catalog, &mut data, owner, &album, true, 1).unwrap();
+    }
+    let file_id = catalog.track(track_id).unwrap().file_id;
+    let file = &mut catalog.files[file_id as usize];
+    let old = file.path.clone();
+    file.path = std::path::Path::new(&old)
+        .parent()
+        .unwrap()
+        .join("Moved")
+        .join(file.file_name())
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let moved = file.path.clone();
+    if let Some(value) = catalog.file_mtime_subseconds.remove(&old) {
+        catalog.file_mtime_subseconds.insert(moved.clone(), value);
+    }
+    if let Some(value) = catalog.file_metadata_revisions.remove(&old) {
+        catalog.file_metadata_revisions.insert(moved, value);
+    }
+    let mut expected = data.clone();
+    user::reconcile(&mut expected, &catalog);
+    assert!(
+        expected
+            .find(
+                alice_id,
+                &EntityRef::of(&catalog, EntityKind::Track, track_id).unwrap()
+            )
+            .unwrap()
+            .album_hidden
+    );
+    let personal = user::user_path(directory);
+    {
+        let _writer = StoreLock::try_acquire(directory).unwrap();
+        store::save_catalog_only(&catalog, &path).unwrap();
+        user::save(&data, &personal).unwrap();
+    }
+    *state.catalog.blocking_write() = Some(catalog.clone());
+    let mut publication = runtime::storage_stamp(&path);
+    *state.loaded_stamp.blocking_write() = publication;
+    let before = std::fs::read(&personal).unwrap();
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let route = "/api/me/v1/listen-later";
+    let (status, json, _) = http(address, "GET", route, Some(&alice), "");
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["items"][0]["reference"], album.to_token());
+    assert_eq!(json["items"][0]["track_count"], count - 1);
+    {
+        let _writer = StoreLock::try_acquire(directory).unwrap();
+        store::sqlite::migrate(directory).unwrap();
+    }
+    runtime.block_on(runtime::refresh_catalog(
+        &path,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    assert!(state.catalog.blocking_read().is_none());
+    let (status, bob_page, _) = http(address, "GET", route, Some(&bob), "");
+    assert_eq!(status, 200, "{bob_page}");
+    assert_eq!(bob_page["items"][0]["track_count"], count);
+    assert!(
+        state.catalog.blocking_read().is_none(),
+        "another owner's omission forced reconciliation"
+    );
+    let (status, sqlite, _) = http(address, "GET", route, Some(&alice), "");
+    assert_eq!(status, 200, "{sqlite}");
+    assert_eq!(
+        sqlite, json,
+        "the storage profile changed the eligible pending edition"
+    );
+    assert_eq!(std::fs::read(personal).unwrap(), before);
+    server.abort();
+}
+
+#[test]
+fn m2_continuity_audit_clear_works_with_a_cold_or_unreadable_catalogue() {
+    let runtime = test_runtime();
+    for damaged in [false, true] {
+        let fixture = Fixture::new();
+        let state = &fixture.0;
+        let directory = &state.data_dir;
+        let legacy = store::catalog_path(directory);
+        let mut publication = runtime::storage_stamp(&legacy);
+        *state.loaded_stamp.blocking_write() = publication;
+        let accounts = fixture.accounts();
+        let alice_id = &accounts.find("alice").unwrap().id;
+        let bob_id = &accounts.find("bob").unwrap().id;
+        let mut data = UserData::default();
+        {
+            let graph = state.catalog.blocking_read();
+            let catalog = graph.as_ref().unwrap();
+            let track = EntityRef::of(catalog, EntityKind::Track, 0).unwrap();
+            for owner in [alice_id, bob_id] {
+                listen_later::set(catalog, &mut data, owner, &track, true, 1).unwrap();
+            }
+            data.listen_later.completed.push(listen_later::Completion {
+                owner: alice_id.clone(),
+                reference: track.to_token(),
+                revision: data.listen_later.entries[0].tracks[0].revision.clone(),
+                at: 1,
+            });
+        }
+        let path = user::user_path(directory);
+        {
+            let _writer = StoreLock::try_acquire(directory).unwrap();
+            user::save(&data, &path).unwrap();
+            store::sqlite::migrate(directory).unwrap();
+        }
+        runtime.block_on(runtime::refresh_catalog(
+            &legacy,
+            state,
+            &mut publication,
+            &mut None,
+        ));
+        assert!(state.catalog.blocking_read().is_none());
+        let catalog_path = store::catalog_path(directory);
+        if damaged {
+            std::fs::write(&catalog_path, "unreadable catalogue").unwrap();
+        }
+        let conclusions = aede_core::conclusions::conclusions_path(directory);
+        std::fs::write(&conclusions, "unreadable conclusions").unwrap();
+        let catalog_before = std::fs::read(&catalog_path).unwrap();
+        let conclusions_before = std::fs::read(&conclusions).unwrap();
+        let (address, server) = runtime.block_on(start_server(state.clone()));
+        let alice = login(address, "alice");
+        let auditor = login(address, "auditor");
+        let route = "/api/me/v1/listen-later";
+        assert_eq!(
+            http(address, "POST", route, Some(&auditor), r#"{"clear":true}"#).0,
+            403
+        );
+        assert_eq!(
+            http(address, "POST", route, Some(&alice), r#"{"clear":false}"#).0,
+            400
+        );
+        assert_eq!(
+            user::load(&path).unwrap().unwrap().listen_later,
+            data.listen_later
+        );
+        for _ in 0..2 {
+            let (status, response, _) =
+                http(address, "POST", route, Some(&alice), r#"{"clear":true}"#);
+            assert_eq!(status, 200, "damaged={damaged}: {response}");
+            assert_eq!(
+                response,
+                serde_json::json!({"version":1,"items":[],"artists":[]})
+            );
+            assert!(
+                state.catalog.blocking_read().is_none(),
+                "clearing a pending list loaded the graph"
+            );
+        }
+        let saved = user::load(&path).unwrap().unwrap();
+        assert_eq!(saved.listen_later.entries, data.listen_later.entries[1..]);
+        assert_eq!(saved.listen_later.completed, data.listen_later.completed);
+        assert_eq!(std::fs::read(catalog_path).unwrap(), catalog_before);
+        assert_eq!(std::fs::read(conclusions).unwrap(), conclusions_before);
+        server.abort();
+    }
+}
+
+#[test]
 fn clear_retires_only_the_current_owners_pending_list_without_a_catalogue() {
     let runtime = test_runtime();
     let fixture = Fixture::new();

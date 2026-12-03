@@ -1,5 +1,73 @@
 use super::*;
 use serde_json::json;
+
+#[test]
+fn m2_continuity_audit_physical_release_response_retains_the_confirmed_uuid_identity() {
+    let lower = "abcdef01-2345-4678-9abc-abcdef012345";
+    let upper = lower.to_ascii_uppercase();
+    let other = "abcdef02-2345-4678-9abc-abcdef012345";
+    let group = "fedcba01-2345-4678-9abc-abcdef012345";
+    let mut failures = Vec::new();
+    for (queried, returned, accepted) in [
+        (lower, Some(lower), true),
+        (upper.as_str(), Some(upper.as_str()), true),
+        (upper.as_str(), Some(lower), true),
+        (lower, Some(upper.as_str()), true),
+        (lower, Some(other), false),
+        (upper.as_str(), Some(other), false),
+        (lower, None, false),
+    ] {
+        let mut inventory = aede_core::user::UserData::default();
+        let row = physical::put(
+            &mut inventory,
+            "listener",
+            &"1".repeat(64),
+            0,
+            physical::Item {
+                title: "Confirmed physical edition".into(),
+                format: "cd".into(),
+                status: "owned".into(),
+                musicbrainz: Some(queried.into()),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let before = aede_core::user::to_json(&inventory);
+        let mut document = json!({
+            "title":"Confirmed physical edition",
+            "release-group":{"id":group},
+            "relations":[{"type":"discogs","url":{"resource":"https://www.discogs.com/release/123-Example"}}]
+        });
+        if let Some(id) = returned {
+            document["id"] = json!(id);
+        }
+        let response = aede_core::json::parse(&document.to_string()).unwrap();
+        let original_response = response.to_string_compact();
+        let result = release_metadata_response(&response, row.item.musicbrainz.as_deref().unwrap());
+        match result {
+            Ok(value) if accepted => {
+                assert_eq!(value, document, "response identity must not be rewritten");
+                assert_eq!(value["release-group"]["id"], group);
+                #[cfg(feature = "fetch")]
+                assert_eq!(discogs_release(&value), Some(123));
+            }
+            Err(error) if !accepted => {
+                assert_eq!(error.status, StatusCode::BAD_GATEWAY);
+                assert_eq!(error.code, "physical_provider_failed");
+            }
+            result => failures.push(format!(
+                "queried={queried}, returned={returned:?}: expected accepted={accepted}, actual accepted={}",
+                result.is_ok()
+            )),
+        }
+        assert_eq!(aede_core::user::to_json(&inventory), before);
+        assert_eq!(response.to_string_compact(), original_response);
+        assert_eq!(row.item.musicbrainz.as_deref(), Some(queried));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[cfg(feature = "fetch")]
 #[test]
 fn discogs_resolution_uses_only_one_exact_release_relationship() {

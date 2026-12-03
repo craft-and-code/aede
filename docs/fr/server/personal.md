@@ -47,6 +47,8 @@ Copiez la référence d’une réponse précédente et encodez-la avant de défi
 
 Liste les annotations visibles du compte connecté par référence exacte, avec `offset` et `limit` (maximum 200). Chaque page contient `annotation_revision`, une empreinte opaque de la sélection visible entière et de ses valeurs. En réunissant plusieurs pages, le client vérifie que cette révision, le total et la date du scan concordent avant d’afficher la sélection complète. Les anciens serveurs omettent cette empreinte.
 
+Pour d’anciens doublons exacts, la première annotation conservée fait foi, comme dans la lecture singulière. Les alias conflictuels d’artiste ou d’édition restent stockés sans créer de cartes séparées ni remplacer l’annotation canonique.
+
 ## GET /api/admin/v1/history
 
 Paramètres : `offset`, `limit`, sans corps. Liste les événements récents du plus récent au plus ancien.
@@ -142,13 +144,13 @@ Le journal natif `Play` et le journal séparé `Scrobble` de Subsonic conservent
 
 Les playlists statiques n’ont pas encore de route native `/api/me/v1`, mais l’[adaptateur Subsonic/OpenSubsonic](subsonic.md) lit et écrit des playlists privées ordonnées dans le même fichier personnel. Il sert également les pochettes JPEG/PNG cataloguées à côté des fichiers et les fichiers audio originaux, et enregistre les scrobbles déclarés séparément des événements `Play` : aucune durée écoutée ni fin de lecture n’est inventée. Les deux types alimentent les compteurs historiques par piste de leur propriétaire ; la page native d’historique liste uniquement les événements `Play`. Une déclaration temporaire de lecture en cours, privée à son propriétaire, n’ajoute ni compteur ni historique.
 
-Annotations de relations, review des sources, check/analyze/fingerprint, copy, backup/restore, reset, merge, inspection arbitraire de fichiers et commandes shell n’ont pas de routes HTTP actuelles. Paroles/textes restent hors des contrats HTTP. Leur existence en CLI ne les rend pas disponibles par API.
+Les autres routes privées sont documentées ci-dessous. Les opérations administratives ont leurs contrats de [tâches](jobs.md) et d’[administration de la bibliothèque](library-tools.md). La disponibilité d’une commande CLI ne suffit pas à établir l’existence d’une route HTTP.
 
 ## Enregistrements M3U répétés
 
 La liste M3U regroupe les anciens enregistrements uniquement si le compte, le nom exact et les références de pistes dans leur ordre sont identiques. Elle fournit l’identifiant du plus récent et le nombre `duplicates`. Les autres noms, ordres et comptes restent distincts. Les fichiers et les enregistrements existants sont conservés. Un nouvel enregistrement identique réutilise déjà la sélection et recrée un export absent. La capacité `grouped_m3u_exports` annonce ce comportement.
 
-`GET /api/me/v1/m3u` accepte `offset`, `limit` et le paramètre facultatif `q`. La recherche utilise la normalisation existante, sans distinction de casse ni d’accents, sur les noms de tous les exports regroupés du compte authentifié, avant pagination. `q` doit contenir du texte recherchable et respecter 2048 octets UTF-8. La capacité `library_m3u_files` annonce ce nouveau paramètre ; les clients qui parlent à un ancien serveur doivent l’omettre. Les identifiants privés, la publication et les téléchargements gardent leur contrat existant.
+`GET /api/me/v1/m3u` accepte `offset`, `limit` et le paramètre facultatif `q`. La recherche utilise la normalisation existante, sans distinction de casse ni d’accents, sur les noms de tous les exports regroupés du compte authentifié, avant pagination. `q` doit contenir du texte recherchable et respecter 2048 octets UTF-8. La capacité `library_m3u_files` annonce ce nouveau paramètre ; les clients qui parlent à un ancien serveur doivent l’omettre. Les identifiants privés, la publication et les téléchargements gardent leur contrat existant. Le sélecteur d’album `ref` appartient uniquement à `/api/me/v1/m3u-files` ; les requêtes GET/HEAD de résumés privés le refusent, même vide.
 
 Les lectures explicites de sélection `GET /api/me/v1/m3u/{id}/playback` et `GET /api/me/v1/m3u-files/{id}/playback` suivent aussi l’[admission de lecture bornée](playback.md) : attente FIFO d’au plus deux secondes d’un travailleur réservé à la préparation audio, annulation de la demande en attente et vérification des droits courants avant publication. Elles ne lancent pas de lecture audio et ne réécrivent aucune liste.
 
@@ -193,9 +195,11 @@ Le crate autonome `aede-moods`, indépendant du décodage, du réseau et du syst
 
 `POST /api/me/v1/m3u` accepte aussi `{name,tracks:["track:…",…]}` au lieu de `release`. Un seul sélecteur est permis. La liste doit être non vide, contient au maximum 4096 occurrences et respecte la limite existante de 16 Kio du corps. L’ordre et les pistes répétées sont conservés. Une piste absente ou des sélecteurs mélangés sont refusés. La publication dans les dossiers musicaux exige toujours un album et un administrateur. La capacité `queue_m3u` annonce cette extension. Une collection conserve ses critères ou les identités choisies ; le M3U conserve également l’ordre et les répétitions.
 
+`personal_selection_sort_v1` ajoute `sort=title`, `title-`, `annotation_created` et `annotation_created-` aux recherches par expression. Les dates proviennent de la première annotation de piste du compte ; les dates absentes restent à la fin. Les égalités suivent l’ordre du catalogue, même si la règle de navigation demande un ordre inversé. Sans tri explicite, la règle conserve son propre ordre. Un tri explicite ne peut pas accompagner un identifiant de collection sauvegardée.
+
 ## Trophées masqués
 
-`GET /api/me/v1/achievements` présente la progression du compte courant. `POST` avec `{}` conserve les nouveaux déblocages ; `{ "advanced_search": true }` déclare une recherche avancée réussie côté client. Les auditeurs ne peuvent que lire. La capacité `private_achievements` annonce ce contrat. Les entrées verrouillées exposent uniquement un emplacement anonyme et une date nulle ; leurs définitions restent dans le moteur. Les dates de déblocage sont conservées, à partir des données privées disponibles, dont les écoutes terminées et confirmées. Les données internes réservées sont exclues de `/api/me/v1/preferences`. Un stockage illisible est conservé ; un échec de cette projection facultative ne peut pas refuser une annotation ou une écriture d’historique valide. Les comptes locaux et distants ont leur propre progression.
+`GET /api/me/v1/achievements` présente la progression du compte courant. `POST` avec `{}` conserve les nouveaux déblocages ; `{ "advanced_search": true }` déclare une recherche avancée réussie côté client. Les auditeurs ne peuvent que lire. La capacité `private_achievements` annonce ce contrat. Les entrées verrouillées exposent uniquement un emplacement anonyme et une date nulle ; leurs définitions restent dans le moteur. Les dates de déblocage sont conservées, à partir des données privées disponibles, dont les écoutes terminées et confirmées. Les données internes réservées sont exclues de `/api/me/v1/preferences` et ne consomment pas ses 64 clés applicatives. Les projections GET/HEAD des succès n’exigent aucun emplacement libre de préférence. La persistance d’un nouvel enregistrement interne reste soumise à la limite partagée de 8192 préférences et à la taille maximale du stockage personnel. Une actualisation qui dépasse la taille ou le nombre maximal d’entrées de cet enregistrement est refusée en conservant l’état lisible. Un stockage illisible est conservé ; un échec de cette projection facultative ne peut pas refuser une annotation ou une écriture d’historique valide. Les comptes locaux et distants ont leur propre progression.
 
 
 Les pages de collections comprennent aussi `duration_ms` lorsque toutes les pistes correspondant à la règle ont une durée connue. Le calcul utilise le propriétaire authentifié et le même catalogue verrouillé, uniquement pour la page demandée. Une durée inconnue, une ancienne règle invalide ou un dépassement arithmétique omet cette valeur ; une sélection vide connue vaut zéro. Aucun fichier source ni aucune annotation ne change.
@@ -241,6 +245,8 @@ La capacité `collection_rule_edit_v1` ajoute `freeze: true` au PUT avec une rè
 
 Les nœuds conservent les groupes `and`/`or`, l’exclusion `not`, les conditions `term` avec champ/opérateur et valeur textuelle (ou bornes low/high), ainsi que tous les filtres d’un nœud racine `browse`. Les durées numériques sont exprimées en secondes comme dans la grammaire. Le codec refuse le contenu manuel, les champs inconnus, versions non prises en charge, changements ambigus et règles de navigation imbriquées sans supprimer de conditions. Limites : 64 Kio, 256 conditions et 32 niveaux ; la règle compilée reste limitée à 8192 octets et les limites HTTP ordinaires s’appliquent. Le client met à jour la même collection avec le PATCH nom/règle lié à sa révision. Inspecter ou compiler ne crée, ne fige et ne remplace aucune collection.
 
+Le codec de l’éditeur ne lit ni catalogue, ni conclusions, ni affirmations de sources, ni données utilisateur. Il reste disponible avant le premier scan et conserve le graphe SQLite non chargé, même si ces magasins indépendants sont illisibles. Les contrôles courants du compte et de la politique parentale restent applicables.
+
 <a id="track-visibility-during-album-playback"></a>
 ## Masquage des pistes pendant la lecture d’un album
 
@@ -258,6 +264,8 @@ La capacité additive `album_disc_playback` permet le paramètre entier non sign
 
 <a id="library-folder-browser"></a>
 ## Navigation dans les dossiers de bibliothèque
+
+Un répertoire de données configuré par un chemin relatif, comme `--data=./data`, conserve le même comportement de navigation et d’export des fichiers annexes que son chemin absolu. Les exclusions des données et playlists privées restent appliquées.
 
 La capacité `library_folders_v1` annonce `GET /api/me/v1/folders` : racines surveillées, puis métadonnées des enfants avec `id` et pagination `cursor` liée à une révision. `id` avec `resolve=true` permet de demander explicitement le chemin courant pour la copie ou une action système locale validée séparément. Les identifiants sont opaques ; ils ne constituent pas une autorisation.
 
@@ -299,7 +307,7 @@ Les classements `home_statistics_v2` acceptent tous 5, 10, 25, 50 et 100 résult
 
 ## Recherche globale et collections
 
-`GET /api/me/v1/global-search` propose la recherche texte et accepte une règle Aède explicite sous la forme `q=browse-v1:{…}` ou `q=aede:<expression>` avec `kind=albums|tracks`. La capacité `global_search_browse_v1` signale cette extension. Une recherche texte renvoie les règles pour Tout, Albums, Artistes ou Pistes. Tout combine les titres correspondants et les albums complets associés, sans doublonner les pistes. La règle reste liée au compte de la bibliothèque sélectionnée. Avec `music=true`, la règle Tout conserve également les résultats reconnus uniquement par une identité d’œuvre, d’enregistrement ou de groupe d’éditions (`result=music`). Les recherches de noms de collections ne proposent pas de règle musicale sans rapport avec leur contenu.
+`GET /api/me/v1/global-search` propose la recherche texte et accepte une règle Aède explicite sous la forme `q=browse-v1:{…}` ou `q=aede:<expression>` avec `kind=albums|tracks`. La capacité `global_search_browse_v1` signale cette extension. Une recherche texte renvoie les règles pour Tout, Albums, Artistes ou Pistes. Les noms, noms de tri et alias locaux des artistes restent recherchables à côté des noms d’affichage fournis par l’administrateur. La règle Artistes reprend les mêmes correspondances et tous les albums principaux de ces artistes. Tout combine les titres correspondants et les albums complets associés, sans doublonner les pistes. La règle reste liée au compte de la bibliothèque sélectionnée. Avec `music=true`, la règle Tout conserve également les résultats reconnus uniquement par une identité d’œuvre, d’enregistrement ou de groupe d’éditions (`result=music`). Les recherches de noms de collections ne proposent pas de règle musicale sans rapport avec leur contenu.
 
 Les recherches individuelles d’œuvres, d’enregistrements et de groupes d’éditions renvoient aussi une règle opaque dans `collection_expressions.tracks`. Le moteur partagé développe les pistes locales liées aux identités trouvées, sur tous les résultats et indépendamment de la pagination. Les œuvres incluent leurs liens et mouvements explicitement fiables, les enregistrements leurs occurrences et les groupes leurs éditions locales. Les pochettes réutilisent une édition visible déjà liée ; aucune image ni donnée externe n’est téléchargée par la recherche. Voir le [modèle de recherche partagé](../../design/transverse-search.md).
 
@@ -316,6 +324,8 @@ Le propriétaire d’un compte non supervisé peut omettre `ref` pour modifier o
 ## Images des dossiers d’un artiste
 
 `GET /api/me/v1/folders/artist-images?ref=ARTISTE` (`artist_folder_images_v1`) part des dossiers des éditions principales de l’artiste. Le dossier parent commun est utilisé s’il se trouve sous une racine surveillée et ne contient pas d’édition cataloguée d’un autre artiste. La réponse `{reference,entries,partial}` contient au plus 200 sélecteurs d’images. Les exclusions, les liens symboliques et les restrictions de compte suivent les règles de la vue Dossiers. Les images de plus de 8 Mio et les dossiers inaccessibles peuvent rendre la liste partielle. Seul le contenu des images sélectionnées est lu par l’API des dossiers.
+
+Avec `listen_later_clear_v1`, la remise à zéro de la liste « À écouter plus tard » avec `{"clear":true}` ne charge pas le catalogue et reste disponible si le catalogue ou les conclusions sont illisibles. Les lectures indexées utilisent la réconciliation complète lorsque les exclusions de pistes du compte exigent une réassociation, en conservant les règles d’ambiguïté et de conflit. Les sélections en attente gardent leur identité exacte et ces lectures ne réécrivent pas les données personnelles.
 
 ## GET /api/me/v1/reattachments
 
@@ -352,7 +362,7 @@ Les plans de copie originale acceptent `extras: "all"` (défaut `none`) avec la 
 
 ## Radios dans les collections manuelles
 
-La capacité `manual_collection_radios_v1` admet un tableau optionnel `radios` dans le PATCH explicite d’ajout/retrait. Les instantanés publics (UUID Radio Browser, nom, pays, genres, codec, débit et logo éventuel) sont enregistrés avec les pistes sous le même contrôle de compte et de révision. Aucun flux ni identifiant secret n’est conservé. La limite commune reste 4096 membres et 512 Kio ; un nouvel ajout du même UUID est sans doublon.
+La capacité `manual_collection_radios_v1` admet un tableau optionnel `radios` dans le PATCH explicite d’ajout/retrait. Les instantanés publics (UUID Radio Browser, nom, pays, genres, codec, débit et logo éventuel) sont enregistrés avec les pistes sous le même contrôle de compte et de révision. Aucun flux ni identifiant secret n’est conservé. La limite commune reste 4096 membres et 512 Kio ; un nouvel ajout du même UUID est sans doublon. L’identité UUID ignore la casse ASCII. Un ajout équivalent et inchangé conserve la graphie enregistrée et la révision. Les anciens documents contenant plusieurs variantes restent lisibles sans fusion automatique ; ajouter cette identité ambiguë est refusé, tandis qu’un retrait explicite par instantané ou `radio:UUID` supprime toutes ses variantes conservées.
 
 Les pages de membres ajoutent le champ `release` aux pistes pour leurs pochettes et un instantané `radio` aux stations. `kind=radio` filtre avant pagination. La recherche privée reste une projection musicale : une lecture mixte doit également lire les pages de radios avec la même révision. Les copies, les M3U et la lecture CLI d’une collection mixte sont refusés explicitement. La restauration des règles retire les ajouts manuels, radios comprises. Les anciens documents sans radio restent identiques ; un ancien moteur refuse le champ inconnu. Voir le [contrat complet](../../server/personal.md#radio-snapshots-in-manual-collections).
 
@@ -395,6 +405,8 @@ Corps `{barcode}`, aucun paramètre d’URL. Contrôle de clé EAN-8/UPC-A/EAN-1
 
 Corps `{id,expected}`. Télécharge explicitement la pochette de l’édition MusicBrainz confirmée via Cover Art Archive. Si l’image de cette édition manque (HTTP 404 uniquement), le groupe MusicBrainz peut fournir une illustration explicitement signalée comme générique, avec pressage à vérifier. Une autre erreur fournisseur ne déclenche pas de substitution. Le moteur contrôle les pixels et la révision avant de publier une photo principale privée avec source/crédit. Ne change jamais les visuels scannés d’un album. Rôle de modification obligatoire. Un échec ne change pas la fiche.
 
+Les réponses exactes MusicBrainz acceptent les variantes de casse ASCII du même UUID confirmé, pour le repli de pochette et la résolution Discogs. Une autre édition reste refusée même dans le même groupe de parution ; la confirmation enregistrée et les identifiants du fournisseur ne sont pas réécrits.
+
 ### POST /api/me/v1/physical-price
 
 Corps `{id,currency}` ; EUR/USD/GBP/CHF/JPY/CAD/AUD. Un ID d’édition Discogs positif doit être confirmé sur la fiche, ou résolu depuis un unique lien exact d’édition conservé par MusicBrainz. Les liens de master, les liens contradictoires et les ressemblances de titre sont refusés ; cette consultation ne réécrit pas l’édition enregistrée. La réponse conserve `source,fetched_at,expires_at,kind:"lowest_asking_price",lowest_price:{value,currency}|null,num_for_sale,attribution`. Il s’agit du prix d’annonce le plus bas, pas d’une vente constatée ; l’observation temporaire expire en cinq heures au maximum et ne devient jamais automatiquement une estimation personnelle. Les valeurs fournisseur invalides sont refusées. Les routes fournisseurs renvoient 501 sans la fonctionnalité moteur `fetch`, et une erreur bornée quand le service ne répond pas.
@@ -403,11 +415,15 @@ Le format personnel 4 lit les versions 1 à 4. La sauvegarde complète 6 lit les
 
 ## Sauvegardes personnelles
 
-La capacité `account_backup_v1` ajoute `GET /api/me/v1/backup?kind=account` et `POST /api/me/v1/backup`. Chaque compte exporte uniquement ses données ; un auditeur ne peut pas importer. Aucun paramètre ne permet de choisir un autre propriétaire. Le catalogue n’est pas chargé : les vérificateurs de mots de passe, règles parentales, sources communes et données des autres comptes sont exclus.
+La capacité `account_backup_v1` ajoute `GET /api/me/v1/backup?kind=account` et `POST /api/me/v1/backup`. Chaque compte exporte uniquement ses données ; un auditeur ne peut pas importer. Aucun paramètre ne permet de choisir un autre propriétaire. L’archive contient uniquement les données personnelles et photos originales gérées : les accès, règles parentales, sources communes et données des autres comptes sont exclus. Les transferts ne nécessitent aucun instantané du catalogue ou des conclusions ; les contrôles habituels de session et d’admission parentale restent appliqués.
 
 Le fichier `aede-account.json`, au format `aede-account-backup` version 1, contient favoris, annotations, notes, étoiles, historiques, listes de lecture, collections, éditions préférées, exclusions, préférences et objets physiques du compte, avec leurs photos originales. Les choix communs de classement et les identités de fichiers restent propres à l’installation. Un magasin illisible ou une photo originale manquante empêche un export incomplet. Le document est limité à 64 Mio et les originaux ont une borne inférieure avant encodage.
 
+Les décisions de rattachement conservent leurs instantanés d’annulation. Le changement de propriétaire portable s’applique aussi à ces instantanés : une décision importée reste réversible pour le compte destinataire tant que ses données sont inchangées. Un enregistrement d’annulation illisible refuse l’archive au lieu de disparaître silencieusement, y compris dans les anciens exports dont les propriétaires imbriqués sont incohérents. Réexporter les données conservées à la source produit une archive cohérente.
+
 Le POST reçoit `{kind:"account",document,apply:false}` pour préparer un aperçu sans écriture. L’application explicite du même document utilise `apply:true`, `revision` et `document_revision` renvoyées par cet aperçu. Une modification des données du compte ou un changement de destination invalide l’aperçu avec 409 ; l’activité d’un autre compte ne l’invalide pas. Une archive globale, un propriétaire portable étranger ou `preserve_local_admin:true` est refusé. La capacité de traitement est réservée avant la lecture du corps, bornée à trente secondes.
+
+Le POST d’import n’accepte aucun paramètre d’URL. Son enveloppe doit être un objet : les paramètres non pris en charge sont refusés avant réception ou analyse du corps, et un tableau positionnel ne remplace pas les champs nommés.
 
 La restauration remplace seulement les données du compte connecté. Les autres comptes, leurs accès et les compteurs parentaux sont conservés. Les limites et les collisions de photos sont vérifiées avant publication ; les originaux immuables précèdent leurs métadonnées. Une interruption peut laisser des originaux non référencés et permet une reprise, sans écraser de photo existante. Il faut arrêter la lecture avant l’application. Les sessions restent actives. Le fichier personnel n’est pas chiffré : son emplacement de sauvegarde doit rester privé. Phémios propose séparément l’export des préférences, podcasts et articles de ce même compte.
 

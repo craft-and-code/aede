@@ -4,11 +4,20 @@ use super::*;
 const GROUP_LIMIT: usize = 50;
 const COLLABORATORS: usize = 16;
 
+#[cfg(test)]
+#[path = "catalog_relation_identity_tests.rs"]
+mod identity_tests;
+
 pub(in crate::catalog_commands) async fn detail(
     State(state): State<ApiState>,
     query: Result<Query<SelectionQuery>, QueryRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query.map_err(|rejection| invalid_query(rejection.body_text()))?;
+    if query.metadata_only.is_some() || query.full_relations.is_some() {
+        return Err(invalid_query(
+            "metadata_only and full_relations are not supported for relations",
+        ));
+    }
     let token = query
         .reference
         .as_deref()
@@ -20,7 +29,7 @@ pub(in crate::catalog_commands) async fn detail(
     crate::inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        let sources = crate::inspection::held_sources(&state.data_dir)?;
+        let sources = crate::inspection::held_sources(state)?;
         project(catalog, &sources, &requested)
     })
     .await
@@ -368,7 +377,11 @@ fn sourced_artist_links(catalog: &Catalog, sources: &Sources, mbid: &str, links:
     let editions: BTreeSet<_> = sources
         .edition_credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && !link.excluded && link.credit.artist_mbid == mbid)
+        .filter(|link| {
+            link.trusted
+                && !link.excluded
+                && aede_core::musicbrainz::same_id(&link.credit.artist_mbid, mbid)
+        })
         .map(|link| (link.release_id, link.credit.role, link.source))
         .collect();
     links.truncated |= editions.len() > GROUP_LIMIT;
@@ -385,7 +398,7 @@ fn sourced_artist_links(catalog: &Catalog, sources: &Sources, mbid: &str, links:
             link.trusted
                 && link.source == sources::MUSICBRAINZ
                 && link.membership.side == sources::Side::Player
-                && link.membership.mbid == mbid
+                && aede_core::musicbrainz::same_id(&link.membership.mbid, mbid)
         })
         .map(|link| {
             let row = link.membership;

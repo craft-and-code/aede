@@ -117,14 +117,14 @@ pub(super) async fn event_stream(
         if !notification_live(&state, &identity).await {
             return None;
         }
-        let catalog = state.catalog.read();
-        tokio::pin!(catalog);
+        let publication = crate::runtime::catalog_scanned_at(&state);
+        tokio::pin!(publication);
         let scanned_at = loop {
             tokio::select! {
                 _ = authorization.tick() => {
                     if !notification_live(&state, &identity).await { return None; }
                 }
-                catalog = &mut catalog => break catalog.as_ref().map(|c| c.scanned_at),
+                scanned_at = &mut publication => break scanned_at,
             }
         };
         if !notification_live(&state, &identity).await {

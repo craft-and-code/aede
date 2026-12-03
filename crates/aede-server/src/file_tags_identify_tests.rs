@@ -1,4 +1,11 @@
 use super::*;
+
+#[test]
+fn m2_nested_object_audit_acoustic_credentials_require_an_object() {
+    assert!(jobs::decode::<Input>(br#"{"operation":"analyze","reference":"track:/music/example.wav","service_keys":[null,"example-key"]}"#).is_err());
+    assert!(jobs::decode::<Input>(br#"{"operation":"analyze","reference":"track:/music/example.wav","service_keys":{"acoustid":"example-key"}}"#).is_ok());
+    assert!(jobs::decode::<Input>(br#"{"operation":"analyze","reference":"track:/music/example.wav","service_keys":null}"#).is_ok());
+}
 const A: &str = "00000000-0000-4000-8000-000000000001";
 const B: &str = "00000000-0000-4000-8000-000000000002";
 

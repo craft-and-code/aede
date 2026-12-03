@@ -103,3 +103,24 @@ fn discogs_preview_reports_access_refusal_separately_from_missing_and_failed_ima
     assert_eq!(preview.mime, "image/png");
     assert_eq!(preview.ttl_seconds, 3600);
 }
+#[test]
+fn m2_nested_object_audit_label_credentials_require_an_object() {
+    assert!(
+        super::jobs::decode::<super::Update>(
+            br#"{"reference":"label:example","service_keys":["example-key",null]}"#
+        )
+        .is_err()
+    );
+    assert!(
+        super::jobs::decode::<super::Update>(
+            br#"{"reference":"label:example","service_keys":{"fanarttv":"example-key"}}"#
+        )
+        .is_ok()
+    );
+    assert!(
+        super::jobs::decode::<super::Update>(
+            br#"{"reference":"label:example","service_keys":null}"#
+        )
+        .is_ok()
+    );
+}

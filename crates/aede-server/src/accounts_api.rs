@@ -594,7 +594,7 @@ async fn revoke_sessions(
         None
     } else {
         Some(
-            serde_json::from_slice::<AccountDeletion>(&body)
+            jobs::decode::<AccountDeletion>(&body)
                 .map_err(|_| refused("provide only the expected account owner"))?
                 .expected_owner,
         )

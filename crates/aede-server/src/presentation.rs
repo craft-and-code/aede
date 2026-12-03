@@ -143,7 +143,9 @@ impl CataloguePaging {
     }
 
     fn references(&self, kind: EntityKind) -> Result<Option<Vec<String>>, ApiError> {
-        if self.refs.is_some() && self.has_filters() {
+        if self.refs.is_some()
+            && (self.has_filters() || self.alphabet.is_some() || self.histogram.is_some())
+        {
             return Err(invalid_query("invalid catalogue reference selection"));
         }
         parse_references(self.refs.as_deref(), kind)
@@ -323,7 +325,7 @@ async fn facets(
     inspection::inspect(state, move |state| {
         runtime::sqlite_page(state, |reader| {
             let rows: Vec<_> = if query.kind == "countries" {
-                let sources = inspection::held_sources(&state.data_dir)?;
+                let sources = inspection::held_sources(state)?;
                 reader
                     .origin_groups(&sources)
                     .map_err(runtime::sqlite_read_failed)?
@@ -580,7 +582,7 @@ async fn artists(
         selection.references = references.as_deref();
         let facets = query.facet_filters(false)?;
         selection.genres = &facets.genres;
-        let sources = inspection::held_sources(&state.data_dir)?;
+        let sources = inspection::held_sources(state)?;
         if let Some(page) = runtime::sqlite_page(state, |reader| {
             let eligible = if facets.countries.is_empty() {
                 None
@@ -733,6 +735,7 @@ async fn albums(
             }
             Ok(page)
         };
+        let references = query.references(EntityKind::Release)?;
         let grouped = query.separate_editions == Some(false)
             || query.discography == Some(true) && query.separate_editions != Some(true);
         let preferred = if grouped {
@@ -750,7 +753,6 @@ async fn albums(
                 .and_then(admit);
         }
         query.separate_editions.take();
-        let references = query.references(EntityKind::Release)?;
         let facets = query.facet_filters(true)?;
         let selection = store::sqlite::browse::Selection {
             references: references.as_deref(),
@@ -758,7 +760,7 @@ async fn albums(
             genres: &facets.genres,
             ..query.selection(true)?
         };
-        let sources = inspection::held_sources(&state.data_dir)?;
+        let sources = inspection::held_sources(state)?;
         if let Some(page) = runtime::sqlite_page(state, |reader| {
             let edition_ids = grouped
                 .then(|| reader.album_edition_representatives(&preferred))

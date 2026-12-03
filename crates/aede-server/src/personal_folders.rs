@@ -38,7 +38,8 @@ fn failure(e: folders::Error) -> ApiError {
 fn capture(state: &ApiState) -> Result<(m3u::files::Scope, folders::Scope), ApiError> {
     let scope = m3u::files::Scope::capture(state)?;
     let mut excluded = scope.excluded.clone();
-    excluded.push(state.data_dir.to_str().ok_or_else(unavailable)?.to_owned());
+    let private = std::path::absolute(&state.data_dir).map_err(|_| unavailable())?;
+    excluded.push(private.to_str().ok_or_else(unavailable)?.to_owned());
     let folders = folders::Scope::new(&scope.roots, &excluded).map_err(failure)?;
     Ok((scope, folders))
 }

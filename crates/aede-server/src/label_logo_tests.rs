@@ -42,21 +42,100 @@ fn params() -> Parameters {
 }
 
 #[test]
+fn m2_body_audit_label_image_upload_requires_an_object_without_writing_assets() {
+    use crate::accounts_test_support::{http, login};
+    use serde_json::json;
+
+    let runtime = crate::test_support::test_runtime();
+    for positional in [false, true] {
+        let fixture = fixture(Some(MBID));
+        runtime.block_on(async {
+            {
+                let catalog = fixture.0.catalog.read().await;
+                store::save_catalog_only(
+                    catalog.as_ref().unwrap(),
+                    &store::catalog_path(&fixture.0.data_dir),
+                )
+                .unwrap();
+            }
+            let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+            tokio::task::spawn_blocking(move || {
+                let token = login(address, "operator");
+                let stores = [
+                    store::catalog_path(&fixture.0.data_dir),
+                    aede_core::conclusions::conclusions_path(&fixture.0.data_dir),
+                    aede_core::user::user_path(&fixture.0.data_dir),
+                    aede_core::sources::sources_path(&fixture.0.data_dir),
+                    aede_core::accounts::accounts_path(&fixture.0.data_dir),
+                ];
+                let before = stores.each_ref().map(|path| std::fs::read(path).ok());
+                let revision = fixture.0.artwork_revision.load(Ordering::Acquire);
+                let png = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+                let body = if positional {
+                    let mut fields = vec![
+                        json!("label:example-label"),
+                        json!(png.as_slice()),
+                        json!(false),
+                        json!(null),
+                        json!(null),
+                        json!(null),
+                        json!(false),
+                        json!(false),
+                    ];
+                    if cfg!(feature = "fetch") {
+                        fields.extend([json!(null), json!(null)]);
+                    }
+                    serde_json::Value::Array(fields)
+                } else {
+                    json!({"reference":"label:example-label","bytes":png.as_slice()})
+                };
+                let (status, reply, _) = http(
+                    address,
+                    "POST",
+                    "/api/admin/v1/label-logo",
+                    Some(&token),
+                    &body.to_string(),
+                );
+                assert_eq!(status, if positional { 400 } else { 200 }, "{reply}");
+                if positional {
+                    assert!(!store::assets_dir(&fixture.0.data_dir).exists());
+                    assert!(
+                        aede_core::label_logo::origin(&fixture.0.data_dir, "example-label")
+                            .is_none()
+                    );
+                    assert_eq!(fixture.0.artwork_revision.load(Ordering::Acquire), revision);
+                } else {
+                    assert_eq!(reply["provider"], "manual");
+                    assert_eq!(
+                        aede_core::label_logo::image(&fixture.0.data_dir, "example-label", None)
+                            .unwrap()
+                            .bytes,
+                        png
+                    );
+                }
+                assert_eq!(
+                    stores.each_ref().map(|path| std::fs::read(path).ok()),
+                    before
+                );
+            })
+            .await
+            .unwrap();
+            server.abort();
+        });
+    }
+}
+
+#[test]
 fn label_logo_reads_the_same_existing_cache_as_explicit_enrichment() {
     let fixture = fixture(Some(MBID));
     let path = write_logo(&fixture);
     let catalog = fixture.0.catalog.blocking_read();
     let catalog = catalog.as_ref().unwrap();
-    assert_eq!(
-        select(catalog, &fixture.0.data_dir, &params())
-            .unwrap()
-            .path,
-        path
-    );
+    assert_eq!(select(catalog, &fixture.0, &params()).unwrap().path, path);
     assert!(
         select(
             catalog,
-            &fixture.0.data_dir,
+            &fixture.0,
             &Parameters {
                 kind: "cover".into(),
                 ..params()
@@ -65,7 +144,7 @@ fn label_logo_reads_the_same_existing_cache_as_explicit_enrichment() {
         .is_err()
     );
     std::fs::remove_file(path).unwrap();
-    assert!(select(catalog, &fixture.0.data_dir, &params()).is_err());
+    assert!(select(catalog, &fixture.0, &params()).is_err());
 }
 
 #[test]
@@ -127,7 +206,7 @@ fn label_logo_refuses_path_shaped_identifiers() {
     let fixture = fixture(Some("../outside"));
     write_logo(&fixture);
     let guard = fixture.0.catalog.blocking_read();
-    assert!(select(guard.as_ref().unwrap(), &fixture.0.data_dir, &params()).is_err());
+    assert!(select(guard.as_ref().unwrap(), &fixture.0, &params()).is_err());
 }
 
 #[cfg(unix)]
@@ -140,7 +219,7 @@ fn label_logo_refuses_symlinked_images_and_asset_directories() {
     std::os::unix::fs::symlink(&outside, &path).unwrap();
     let guard = fixture.0.catalog.blocking_read();
     let catalog = guard.as_ref().unwrap();
-    assert!(select(catalog, &fixture.0.data_dir, &params()).is_err());
+    assert!(select(catalog, &fixture.0, &params()).is_err());
     std::fs::remove_file(&path).unwrap();
     let folder = path.parent().unwrap();
     std::fs::remove_dir(folder).unwrap();
@@ -148,7 +227,7 @@ fn label_logo_refuses_symlinked_images_and_asset_directories() {
     std::fs::create_dir(&other).unwrap();
     std::fs::rename(outside, other.join("logo.png")).unwrap();
     std::os::unix::fs::symlink(other, folder).unwrap();
-    assert!(select(catalog, &fixture.0.data_dir, &params()).is_err());
+    assert!(select(catalog, &fixture.0, &params()).is_err());
 }
 
 #[test]

@@ -1,6 +1,72 @@
 use super::*;
 use crate::test_support::sample_state;
 
+#[tokio::test]
+async fn m2_body_audit_artist_image_upload_requires_an_object_without_writing_assets() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use serde_json::json;
+
+    for positional in [false, true] {
+        let fixture = Fixture::new();
+        let library = fixture.0.data_dir.join("library");
+        let artist = library.join("Artist");
+        let album = artist.join("Album");
+        std::fs::create_dir_all(&album).unwrap();
+        let reference = {
+            let mut held = fixture.0.catalog.write().await;
+            let catalog = held.as_mut().unwrap();
+            catalog.roots = vec![library.to_str().unwrap().into()];
+            catalog.releases[0].folder = album.to_str().unwrap().into();
+            store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+            EntityRef::of(catalog, EntityKind::Artist, 0)
+                .unwrap()
+                .to_token()
+        };
+        let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+        tokio::task::spawn_blocking(move || {
+            let token = login(address, "operator");
+            let stores = [
+                store::catalog_path(&fixture.0.data_dir),
+                aede_core::conclusions::conclusions_path(&fixture.0.data_dir),
+                aede_core::user::user_path(&fixture.0.data_dir),
+                aede_core::sources::sources_path(&fixture.0.data_dir),
+                aede_core::accounts::accounts_path(&fixture.0.data_dir),
+            ];
+            let before = stores.each_ref().map(|path| std::fs::read(path).ok());
+            let png = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+            let body = if positional {
+                json!([reference, "portrait", png.as_slice()])
+            } else {
+                json!({"reference":reference,"kind":"portrait","bytes":png.as_slice()})
+            };
+            let (status, reply, _) = http(
+                address,
+                "POST",
+                "/api/admin/v1/artist-artwork",
+                Some(&token),
+                &body.to_string(),
+            );
+            assert_eq!(status, if positional { 400 } else { 200 }, "{reply}");
+            let image = artist.join("artist.png");
+            if positional {
+                assert!(!image.exists());
+                assert!(!store::assets_dir(&fixture.0.data_dir).exists());
+                assert_eq!(std::fs::read_dir(&artist).unwrap().count(), 1);
+            } else {
+                assert_eq!(reply["saved"], true);
+                assert_eq!(std::fs::read(image).unwrap(), png);
+            }
+            assert_eq!(
+                stores.each_ref().map(|path| std::fs::read(path).ok()),
+                before
+            );
+        })
+        .await
+        .unwrap();
+        server.abort();
+    }
+}
+
 #[test]
 fn pending_cover_bodies_do_not_refuse_a_playback_handshake() {
     crate::test_support::test_runtime().block_on(async {
@@ -364,7 +430,7 @@ fn artwork_selection_rejects_paths_and_wrong_entity_kinds() {
         assert!(
             select(
                 catalog,
-                &state.data_dir,
+                &state,
                 &Parameters {
                     reference,
                     kind: kind.into(),
@@ -410,10 +476,10 @@ fn artist_logo_uses_the_same_confined_asset_and_presence_contract_as_portraits()
         kind: "logo".into(),
         size: Some(512),
     };
-    let source = select(&catalog, &state.data_dir, &params).expect("catalogue artist logo");
+    let source = select(&catalog, &state, &params).expect("catalogue artist logo");
     assert_eq!(source.path, logo);
     std::fs::remove_file(logo).unwrap();
-    assert!(select(&catalog, &state.data_dir, &params).is_err());
+    assert!(select(&catalog, &state, &params).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
 

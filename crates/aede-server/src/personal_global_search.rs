@@ -94,7 +94,7 @@ async fn search(
     spawn_personal(state.inspection_slots.clone(), move || {
         let (_guard, catalog, data) = locked_personal(&state)?;
         owner.recheck(&state)?;
-        let sources = inspection::held_sources(&state.data_dir)?;
+        let sources = inspection::held_sources(&state)?;
         let context =
             aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
         let matches = if let Some(rule) = structured {

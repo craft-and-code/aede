@@ -6,9 +6,7 @@ mod artist_report_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use aede_core::query as catalog_query;
 use aede_core::sources::{self, Confidence, Facts, Sources};
-use aede_core::user::{LOCAL_USER, UserData};
 use axum::routing::MethodRouter;
 
 use super::*;
@@ -293,7 +291,8 @@ fn named_ids(catalog: &Catalog, kind: EntityKind, name: &str) -> Vec<Id> {
         .iter()
         .copied()
         .filter(|&id| {
-            entity_mbid(catalog, kind, id) == Some(name)
+            entity_mbid(catalog, kind, id)
+                .is_some_and(|mbid| aede_core::musicbrainz::same_id(mbid, name))
                 || entity_name(catalog, kind, id)
                     .is_some_and(|name| text::normalize(name) == normalized)
                 || (kind == EntityKind::Artist
@@ -310,6 +309,31 @@ fn named_ids(catalog: &Catalog, kind: EntityKind, name: &str) -> Vec<Id> {
     found
 }
 
+fn ambiguous_musicbrainz_identity(catalog: &Catalog, reference: &EntityRef) -> Option<ApiError> {
+    let matching = match reference.kind {
+        EntityKind::Work => catalog
+            .works
+            .iter()
+            .filter(|work| aede_core::musicbrainz::same_id(&work.mbid, &reference.key))
+            .take(2)
+            .count(),
+        EntityKind::ReleaseGroup => catalog
+            .release_groups
+            .iter()
+            .filter(|group| aede_core::musicbrainz::same_id(&group.mbid, &reference.key))
+            .take(2)
+            .count(),
+        _ => return None,
+    };
+    (matching > 1).then(|| {
+        error(
+            StatusCode::CONFLICT,
+            "ambiguous_entity",
+            "this identity matches several local catalogue rows; run aede scan to rebuild the catalogue",
+        )
+    })
+}
+
 fn resolve_selection(
     catalog: &Catalog,
     query: &SelectionQuery,
@@ -317,6 +341,9 @@ fn resolve_selection(
 ) -> Result<EntityRef, ApiError> {
     if let Some(token) = &query.reference {
         let requested = selected_reference(token, kind)?;
+        if let Some(error) = ambiguous_musicbrainz_identity(catalog, &requested) {
+            return Err(error);
+        }
         let id = requested.resolve(catalog).ok_or_else(|| {
             error(
                 StatusCode::NOT_FOUND,
@@ -339,14 +366,24 @@ fn resolve_selection(
             "entity_not_found",
             format!("no {} matches this name", kind.as_str()),
         )),
-        [id] => EntityRef::of(catalog, kind, *id).ok_or_else(unavailable),
+        [id] => {
+            let reference = EntityRef::of(catalog, kind, *id).ok_or_else(unavailable)?;
+            if let Some(error) = ambiguous_musicbrainz_identity(catalog, &reference) {
+                return Err(error);
+            }
+            Ok(reference)
+        }
         _ => {
             let candidates = found
                 .iter()
                 .take(MAX_LIMIT)
                 .map(|&id| {
+                    let reference = EntityRef::of(catalog, kind, id).ok_or_else(unavailable)?;
+                    if let Some(error) = ambiguous_musicbrainz_identity(catalog, &reference) {
+                        return Err(error);
+                    }
                     Ok(EntityCandidate {
-                        reference: reference(catalog, kind, id).ok_or_else(unavailable)?,
+                        reference: reference.to_token(),
                         name: entity_name(catalog, kind, id)
                             .ok_or_else(unavailable)?
                             .to_string(),
@@ -534,7 +571,7 @@ async fn detail(
             EntityKind::Artist | EntityKind::Label | EntityKind::Release
         ) || (kind == EntityKind::Track && !prepare)
         {
-            Some(crate::inspection::held_sources(&state.data_dir)?)
+            Some(crate::inspection::held_sources(state)?)
         } else {
             None
         };
@@ -693,7 +730,7 @@ async fn artist_from(
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let requested = resolve_selection(catalog, &query, EntityKind::Artist)?;
         let id = requested.resolve(catalog).ok_or_else(unavailable)?;
-        let sources = crate::inspection::held_sources(&state.data_dir)?;
+        let sources = crate::inspection::held_sources(state)?;
         Ok(FromResponse {
             reference: requested.to_token(),
             name: catalog.artist(id).ok_or_else(unavailable)?.name.clone(),
@@ -785,88 +822,97 @@ fn browse_options(query: &BrowseQuery, kind: EntityKind) -> Result<BrowseOptions
 }
 
 fn album_filter(catalog: &Catalog, query: &BrowseQuery) -> Result<Option<BTreeSet<Id>>, ApiError> {
-    let mut terms = Vec::new();
-    let mut exact_tracks: Option<BTreeSet<Id>> = None;
-    for (value, field, kind) in [
-        (
-            &query.artist,
-            catalog_query::Field::AlbumArtist,
-            EntityKind::Artist,
-        ),
-        (&query.genre, catalog_query::Field::Genre, EntityKind::Genre),
-        (&query.label, catalog_query::Field::Label, EntityKind::Label),
+    let mut filtered: Option<BTreeSet<Id>> = None;
+    for (value, kind, name) in [
+        (&query.artist, EntityKind::Artist, "artist"),
+        (&query.genre, EntityKind::Genre, "genre"),
+        (&query.label, EntityKind::Label, "label"),
     ] {
-        if let Some(value) = value {
-            if EntityRef::parse_token(value).is_some() {
-                let id = filter_reference(catalog, value, kind)?;
-                // A stable reference selects identity, including homonyms;
-                // translating it to a name would widen the requested scope.
-                let tracks: BTreeSet<_> = match kind {
-                    EntityKind::Artist => catalog
-                        .releases
-                        .iter()
-                        .filter(|release| release.album_artist_id == Some(id))
-                        .flat_map(|release| release.track_ids.iter().copied())
-                        .collect(),
-                    EntityKind::Genre => catalog.tracks_of_genre(id).into_iter().collect(),
-                    EntityKind::Label => catalog.tracks_of_label(id).into_iter().collect(),
-                    _ => return Err(invalid_query("unsupported album filter kind")),
-                };
-                match &mut exact_tracks {
-                    Some(selected) => selected.retain(|id| tracks.contains(id)),
-                    None => exact_tracks = Some(tracks),
-                }
-                continue;
-            }
+        let Some(value) = value else { continue };
+        let entities: BTreeSet<Id> = if EntityRef::parse_token(value).is_some() {
+            BTreeSet::from([filter_reference(catalog, value, kind)?])
+        } else {
             let value = text::normalize(value);
             if value.is_empty() {
                 return Err(invalid_query("filter values cannot be empty"));
             }
-            terms.push(catalog_query::Query::Term(catalog_query::Term {
-                field,
-                test: catalog_query::Test::Contains(value),
-            }));
+            let matches = |candidate: &str| text::normalize(candidate).contains(&value);
+            let ids: BTreeSet<_> = match kind {
+                EntityKind::Artist => catalog
+                    .artists
+                    .iter()
+                    .filter(|artist| {
+                        matches(&artist.name) || artist.aliases.iter().any(|alias| matches(alias))
+                    })
+                    .map(|artist| artist.id)
+                    .collect(),
+                EntityKind::Genre => catalog
+                    .genres
+                    .iter()
+                    .filter(|genre| matches(&genre.name))
+                    .map(|genre| genre.id)
+                    .collect(),
+                EntityKind::Label => catalog
+                    .labels
+                    .iter()
+                    .filter(|label| matches(&label.name))
+                    .map(|label| label.id)
+                    .collect(),
+                _ => return Err(invalid_query("unsupported album filter kind")),
+            };
+            if ids.is_empty() {
+                return Err(error(
+                    StatusCode::NOT_FOUND,
+                    "entity_not_found",
+                    format!("no {name} matches {value}"),
+                ));
+            }
+            ids
+        };
+        // Edition filters must retain valid empty releases without inventing track rows.
+        let releases: BTreeSet<_> = match kind {
+            EntityKind::Artist => catalog
+                .releases
+                .iter()
+                .filter(|release| {
+                    release
+                        .album_artist_id
+                        .is_some_and(|id| entities.contains(&id))
+                })
+                .map(|release| release.id)
+                .collect(),
+            EntityKind::Label => catalog
+                .releases
+                .iter()
+                .filter(|release| release.label_ids.iter().any(|id| entities.contains(id)))
+                .map(|release| release.id)
+                .collect(),
+            EntityKind::Genre => entities
+                .into_iter()
+                .flat_map(|id| catalog.releases_of_genre(id))
+                .collect(),
+            _ => return Err(invalid_query("unsupported album filter kind")),
+        };
+        match &mut filtered {
+            Some(selected) => selected.retain(|id| releases.contains(id)),
+            None => filtered = Some(releases),
         }
     }
     if let Some(year) = &query.year {
         let year = u32::try_from(decimal(year, "year", false)?)
             .map_err(|_| invalid_query("year is too large"))?;
-        terms.push(catalog_query::Query::Term(catalog_query::Term {
-            field: catalog_query::Field::Year,
-            test: catalog_query::Test::Compare(catalog_query::Compare::Equal, f64::from(year)),
-        }));
+        let releases: BTreeSet<_> = catalog
+            .releases
+            .iter()
+            .filter(|release| release.year == Some(year))
+            .map(|release| release.id)
+            .collect();
+        match &mut filtered {
+            Some(selected) => selected.retain(|id| releases.contains(id)),
+            None => filtered = Some(releases),
+        }
     }
-    if terms.is_empty() {
-        return Ok(exact_tracks.map(|tracks| {
-            tracks
-                .into_iter()
-                .filter_map(|id| catalog.track(id).and_then(|track| track.release_id))
-                .collect()
-        }));
-    }
-    let expression = catalog_query::Query::And(terms);
-    // Only public catalog fields are constructed above. User predicates and
-    // private annotations are deliberately absent from this read-only context.
-    let empty_user = UserData::default();
-    let context = catalog_query::Context::new(catalog, &empty_user, LOCAL_USER);
-    if let Some((kind, value)) = catalog_query::unknown_values(&expression, &context).first() {
-        return Err(error(
-            StatusCode::NOT_FOUND,
-            "entity_not_found",
-            format!("no {kind} matches {value}"),
-        ));
-    }
-    Ok(Some(
-        catalog_query::run(&expression, &context)
-            .into_iter()
-            .filter(|id| {
-                exact_tracks
-                    .as_ref()
-                    .is_none_or(|tracks| tracks.contains(id))
-            })
-            .filter_map(|id| catalog.track(id).and_then(|track| track.release_id))
-            .collect(),
-    ))
+    Ok(filtered)
 }
 
 async fn albums(
@@ -1068,7 +1114,7 @@ fn browse_catalog(
     }
     let total = rows.len();
     let sources = if kind == EntityKind::Label {
-        Some(crate::inspection::held_sources(&state.data_dir)?)
+        Some(crate::inspection::held_sources(state)?)
     } else {
         None
     };

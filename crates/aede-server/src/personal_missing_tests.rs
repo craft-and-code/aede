@@ -2,6 +2,124 @@ use super::*;
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
 use aede_core::sources::{ArtistFacts, Confidence, Facts, KnownRelease, SourceRecord, Sources};
+
+#[test]
+fn m2_transitions_audit_missing_decisions_share_uuid_identity_without_rewriting_retained_rows() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let mut catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    catalog.artists[0].mbid = Some("artist-id".into());
+    let catalog_path = store::catalog_path(&fixture.0.data_dir);
+    store::save_catalog_only(&catalog, &catalog_path).unwrap();
+    let group = "abcdef01-2345-6789-abcd-ef0123456789";
+    let upper = group.to_ascii_uppercase();
+    let mut sources = Sources::default();
+    sources.set(SourceRecord {
+        key: catalog.artists[0].key.clone(),
+        source: aede_core::sources::MUSICBRAINZ.into(),
+        source_id: Some("artist-id".into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            discography: vec![KnownRelease {
+                mbid: group.into(),
+                title: "Unowned studio album".into(),
+                primary_type: Some("Album".into()),
+                first_released: None,
+                secondary_types: vec![],
+            }],
+            ..Default::default()
+        }),
+    });
+    let sources_path = aede_core::sources::sources_path(&fixture.0.data_dir);
+    aede_core::sources::save(&sources, &sources_path).unwrap();
+    let catalog_before = std::fs::read(&catalog_path).unwrap();
+    let sources_before = std::fs::read(&sources_path).unwrap();
+    let accounts = fixture.accounts();
+    let alice_id = accounts.find("alice").unwrap().id.clone();
+    let bob_id = accounts.find("bob").unwrap().id.clone();
+    let retained = user::SetAside {
+        owner: alice_id.clone(),
+        release_group: upper.clone(),
+        title: "Retained suggestion".into(),
+        created_at: 7,
+    };
+    let foreign = user::SetAside {
+        owner: bob_id,
+        ..retained.clone()
+    };
+    let user_path = user::user_path(&fixture.0.data_dir);
+    user::save(
+        &UserData {
+            set_aside: vec![retained.clone(), foreign.clone()],
+            ..Default::default()
+        },
+        &user_path,
+    )
+    .unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let artist = EntityRef::of(&catalog, EntityKind::Artist, 0)
+        .unwrap()
+        .to_token();
+    for selected in [group, upper.as_str()] {
+        let query = format!(
+            "/api/me/v1/missing/cover?artist={}&release_group={selected}",
+            crate::test_support::encoded(&artist),
+        );
+        assert_eq!(http(address, "GET", &query, Some(&alice), "").0, 204);
+    }
+    let decide = |groups: serde_json::Value, selected| {
+        http(
+            address,
+            "PUT",
+            "/api/me/v1/missing",
+            Some(&alice),
+            &json!({"release_groups":groups,"set_aside":selected}).to_string(),
+        )
+    };
+    let (status, response, _) = decide(json!([group]), true);
+    assert_eq!(status, 200, "{response}");
+    let data = user::load(&user_path).unwrap().unwrap();
+    assert_eq!(data.set_aside, vec![retained.clone(), foreign.clone()]);
+    let before = std::fs::read(&user_path).unwrap();
+    let (status, response, _) = decide(json!([group, upper]), false);
+    assert_eq!(
+        status, 400,
+        "case variants are one batch identity: {response}"
+    );
+    assert_eq!(std::fs::read(&user_path).unwrap(), before);
+    let (status, response, _) = decide(json!([group]), false);
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(
+        user::load(&user_path).unwrap().unwrap().set_aside,
+        vec![foreign.clone()]
+    );
+    assert_eq!(
+        http(address, "GET", "/api/me/v1/missing", Some(&alice), "").1["total"],
+        1
+    );
+    let (status, response, _) = decide(json!([upper]), true);
+    assert_eq!(status, 200, "{response}");
+    let saved = user::load(&user_path).unwrap().unwrap();
+    assert_eq!(saved.set_aside.len(), 2);
+    assert_eq!(saved.set_aside[0], foreign);
+    assert_eq!(saved.set_aside[1].owner, alice_id);
+    assert!(aede_core::musicbrainz::same_id(
+        &saved.set_aside[1].release_group,
+        group
+    ));
+    let (status, response, _) = decide(json!([group]), true);
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(
+        user::load(&user_path).unwrap().unwrap().set_aside,
+        saved.set_aside
+    );
+    assert_eq!(std::fs::read(catalog_path).unwrap(), catalog_before);
+    assert_eq!(std::fs::read(sources_path).unwrap(), sources_before);
+    server.abort();
+}
+
 #[test]
 fn missing_routes_keep_owner_decisions_reversible_without_changing_sources() {
     let runtime = test_runtime();

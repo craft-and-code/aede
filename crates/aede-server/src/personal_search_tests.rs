@@ -4,6 +4,131 @@ use crate::test_support::{start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn m2_continuity_audit_explicit_search_sorts_keep_catalogue_ties_after_reverse() {
+    use aede_core::{model::ScannedFile, tags::RawTags};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let catalog = aede_core::model::build(
+        (0..4)
+            .map(|index| {
+                let mut tags = RawTags::default();
+                tags.insert("title", "Shared tune");
+                tags.insert("album", "Album");
+                tags.insert("artist", "Ensemble");
+                tags.insert("tracknumber", (index + 1).to_string());
+                ScannedFile {
+                    path: format!("/music/album/{index}.flac"),
+                    size: 100,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let catalog_path = store::catalog_path(&fixture.0.data_dir);
+    store::save_catalog_only(&catalog, &catalog_path).unwrap();
+    let catalog = store::load_catalog_only(&catalog_path).unwrap().unwrap();
+    assert_eq!(catalog.tracks.len(), 4);
+    let references: Vec<_> = catalog
+        .tracks
+        .iter()
+        .map(|track| EntityRef::of(&catalog, EntityKind::Track, track.id).unwrap())
+        .collect();
+    let owner = fixture.accounts().find("alice").unwrap().id.clone();
+    let mut data = UserData::default();
+    for reference in references.iter().take(2) {
+        data.entry(&owner, reference, 10).loved = true;
+    }
+    // Capture ordinary relocation evidence up front: these reads must not need a migration.
+    user::reconcile(&mut data, &catalog);
+    let personal_path = user::user_path(&fixture.0.data_dir);
+    user::save(&data, &personal_path).unwrap();
+    let expression = format!(
+        "browse-v1:{}",
+        json!({
+            "view":"tracks", "mode":"none", "query":"", "years":[0,9999],
+            "alphabet":[0,26], "includeUnknownYear":true, "reverse":true
+        })
+    );
+    let parsed = aede_core::query::parse(&expression).unwrap();
+    {
+        let context = aede_core::query::Context::new(&catalog, &data, &owner);
+        assert_eq!(aede_core::query::run(&parsed, &context), [3, 2, 1, 0]);
+    }
+    *fixture.0.catalog.blocking_write() = Some(catalog);
+    let catalog_before = std::fs::read(&catalog_path).unwrap();
+    let personal_before = std::fs::read(&personal_path).unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (account, token) in [("alice", &alice), ("bob", &bob)] {
+        for sort in [
+            None,
+            Some("title"),
+            Some("title-"),
+            Some("annotation_created"),
+            Some("annotation_created-"),
+        ] {
+            let order = if sort.is_none() {
+                vec![3, 2, 1, 0]
+            } else {
+                vec![0, 1, 2, 3]
+            };
+            for offset in 0..=order.len() {
+                let route = format!(
+                    "/api/me/v1/search?expression={}&limit=1&offset={offset}{}",
+                    crate::test_support::encoded(&expression),
+                    sort.map(|value| format!("&sort={value}"))
+                        .unwrap_or_default()
+                );
+                let (status, page, _) = http(address, "GET", &route, Some(token), "");
+                assert_eq!(status, 200, "{account}, {sort:?}: {page}");
+                let items = page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["reference"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>();
+                actual.push((
+                    account,
+                    sort,
+                    offset,
+                    page["total"].as_u64().unwrap(),
+                    items,
+                ));
+                expected.push((
+                    account,
+                    sort,
+                    offset,
+                    4,
+                    order
+                        .iter()
+                        .skip(offset)
+                        .take(1)
+                        .map(|&id| references[id].to_token())
+                        .collect::<Vec<_>>(),
+                ));
+            }
+        }
+    }
+    server.abort();
+    assert_eq!(std::fs::read(catalog_path).unwrap(), catalog_before);
+    assert_eq!(std::fs::read(personal_path).unwrap(), personal_before);
+    assert!(!aede_core::sources::sources_path(&fixture.0.data_dir).exists());
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn private_annotations_and_unfiltered_personal_search_keep_sqlite_cold() {
     use aede_core::store_lock::StoreLock;
 

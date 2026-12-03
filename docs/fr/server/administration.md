@@ -29,6 +29,10 @@ Pour JSON, envoyez `Content-Type: application/json` et un objet, pas un tableau/
 
 Les lectures n’ont pas de corps. Les routes de tâches refusent les paramètres ; les routes personnelles n’acceptent que les sélecteurs/pagination documentés. Les GET personnels/de tâches acceptent aussi HEAD avec les mêmes authentification/validation, sans corps de réponse.
 
+Les imports de documents, rapports et images, les confirmations de maintenance et les révocations de sessions avec corps exigent aussi un objet à champs nommés. Les tableaux positionnels sont refusés avant toute modification des magasins, visuels ou accès. Ces routes gardent leurs limites de taille, délais et codes d’erreur propres ; une enveloppe plus grande ne change pas la forme exigée. La révocation historique sans corps reste acceptée.
+
+Les structures imbriquées documentées comme objets exigent également des champs nommés : filtres de maintenance, modifications de relations/vidéos, instantanés radio, modifications de tags de fichiers, détails des copies physiques, jours/créneaux parentaux, clés de services et paramètres de dessin. Les tableaux positionnels sont refusés avant toute écriture ou admission de tâche. Les listes de structures restent des tableaux d’objets ; les couleurs RVB restent des tableaux numériques. Les champs facultatifs conservent leur comportement documenté en cas d’absence ou de valeur nulle.
+
 ## Erreurs et permissions
 
 `401 unauthorized` signale un Bearer absent/incorrect/répété, ou une Origin avec le jeton historique. Un compte `user` ou `auditor` reçoit `403 forbidden`. Sans comptes ni jeton, l’administration répond `404 not_found`. Les tâches utilisent les permissions du compte système serveur : dossiers scan/fetch sont des chemins de cet hôte et exigent un administrateur de confiance.

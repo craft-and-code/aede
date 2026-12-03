@@ -5,6 +5,74 @@ use crate::test_support::{encoded, start_server, test_runtime};
 use aede_core::model::Artist;
 use aede_core::sources::TrackFacts;
 
+#[cfg(unix)]
+use crate::source_read_test_support as source_read;
+
+#[cfg(unix)]
+#[test]
+fn m2_auth_audit_logout_during_artist_display_preparation_preserves_retained_sources() {
+    let fixture = Fixture::new();
+    let (artist, expected) = {
+        let guard = fixture.0.catalog.blocking_read();
+        let catalog = guard.as_ref().unwrap();
+        let artist = EntityRef::of(catalog, EntityKind::Artist, 0).unwrap();
+        (
+            artist.clone(),
+            artist_display(catalog.artist(0).unwrap(), &artist, &Sources::default()),
+        )
+    };
+    let mut held = Sources::default();
+    held.set(SourceRecord {
+        key: artist.key.clone(),
+        source: "retained-provider".into(),
+        source_id: Some("retained-identity".into()),
+        fetched_at: 20,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts::default()),
+    });
+    let path = sources::sources_path(&fixture.0.data_dir);
+    sources::save(&held, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let catalog_before = std::fs::read(store::catalog_path(&fixture.0.data_dir)).unwrap();
+    let runtime = test_runtime();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    let body = json!({
+        "reference":artist.to_token(),
+        "expected":expected,
+        "value":{"sort_name":"Reviewed filing name","aliases":["Reviewed alias"]}
+    })
+    .to_string();
+    let response = source_read::logout_during_source_read(
+        address,
+        &admin,
+        "PUT",
+        "/api/admin/v1/artist-display",
+        body.clone(),
+        &path,
+    );
+    assert_eq!(response.0, 401, "{response:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(
+        std::fs::read(store::catalog_path(&fixture.0.data_dir)).unwrap(),
+        catalog_before
+    );
+    let fresh = login(address, "operator");
+    assert_eq!(
+        http(
+            address,
+            "PUT",
+            "/api/admin/v1/artist-display",
+            Some(&fresh),
+            &body
+        )
+        .0,
+        200,
+        "a new authorized request can still apply the unchanged optimistic edit"
+    );
+    server.abort();
+}
+
 #[test]
 fn catalogue_evidence_keeps_acoustic_claims_separate_and_edits_names_as_admin() {
     let fixture = Fixture::new();

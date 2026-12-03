@@ -1,7 +1,9 @@
 //! Read-only cards for canonical recordings, works, release groups and sourced people.
 use super::*;
+use aede_core::musicbrainz::{id_key, same_id};
 use aede_core::sources::{SourcedWorkLink, SourcedWorkParentLink};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 const PREVIEW: usize = 100;
 
@@ -11,6 +13,13 @@ mod member_participations;
 pub(super) mod relations;
 #[path = "catalog_music_search.rs"]
 pub(crate) mod search;
+
+#[cfg(test)]
+#[path = "catalog_music_identity_test_support.rs"]
+mod identity_test_support;
+#[cfg(test)]
+#[path = "catalog_music_identity_tests.rs"]
+mod identity_tests;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +62,7 @@ pub(super) async fn detail(
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         if let Some(offset) = query.offset.filter(|_| query.group.is_none()) {
-            let sources = crate::inspection::held_sources(&state.data_dir)?;
+            let sources = crate::inspection::held_sources(state)?;
             let mut value = member_participations::page(catalog, &sources, &requested, offset)?;
             contributor_portraits::attach(state, &requested, &mut value);
             return Ok(value);
@@ -61,7 +70,7 @@ pub(super) async fn detail(
         if requested.kind == EntityKind::ReleaseGroup {
             return page_groups(release_group(catalog, &requested)?, &query);
         }
-        let sources = crate::inspection::held_sources(&state.data_dir)?;
+        let sources = crate::inspection::held_sources(state)?;
         let value = match requested.kind {
             EntityKind::Recording => recording(catalog, &sources, &requested),
             EntityKind::Work => work(catalog, &sources, &requested),
@@ -188,17 +197,24 @@ fn work_row(mbid: &str, title: &str) -> Value {
 fn work_titles<'a>(
     catalog: &'a Catalog,
     links: &'a [SourcedWorkLink],
-) -> BTreeMap<&'a str, &'a str> {
+) -> BTreeMap<Cow<'a, str>, &'a str> {
     let mut titles: BTreeMap<_, _> = links
         .iter()
         .filter(|link| link.trusted)
-        .map(|link| (link.work.mbid.as_str(), link.work.title.as_str()))
+        .map(|link| (id_key(&link.work.mbid), link.work.title.as_str()))
         .collect();
+    // A duplicated legacy identity cannot choose one local row's wording.
+    let mut local = BTreeMap::<Cow<'a, str>, Option<&'a str>>::new();
+    for work in &catalog.works {
+        local
+            .entry(id_key(&work.mbid))
+            .and_modify(|title| *title = None)
+            .or_insert(Some(work.title.as_str()));
+    }
     titles.extend(
-        catalog
-            .works
-            .iter()
-            .map(|work| (work.mbid.as_str(), work.title.as_str())),
+        local
+            .into_iter()
+            .filter_map(|(id, title)| title.map(|title| (id, title))),
     );
     titles
 }
@@ -212,18 +228,36 @@ fn recordings(catalog: &Catalog, ids: impl Iterator<Item = Id>) -> Vec<Value> {
 
 fn work(catalog: &Catalog, sources: &Sources, requested: &EntityRef) -> Result<Value, ApiError> {
     let links = sources.work_links(catalog);
+    if let Some(ambiguous) = super::ambiguous_musicbrainz_identity(catalog, requested) {
+        let local: BTreeSet<_> = catalog
+            .works
+            .iter()
+            .filter(|work| same_id(&work.mbid, &requested.key))
+            .flat_map(|work| work.recording_ids.iter().copied())
+            .collect();
+        let confirmed: BTreeSet<_> = links
+            .iter()
+            .filter(|link| link.trusted && same_id(&link.work.mbid, &requested.key))
+            .map(|link| link.recording_id)
+            .collect();
+        // A source-only view must account for every ambiguous local row;
+        // otherwise it would silently present a partial or empty result.
+        if confirmed.is_empty() || !local.is_subset(&confirmed) {
+            return Err(ambiguous);
+        }
+    }
     let family = sources.work_parent_links(catalog);
     let titles = work_titles(catalog, &links);
     let direct = requested.resolve(catalog).and_then(|id| catalog.work(id));
     let identity = requested.key.as_str();
     let parents = family
         .iter()
-        .filter(|link| link.trusted && link.child_mbid == identity);
+        .filter(|link| link.trusted && same_id(&link.child_mbid, identity));
     let children = family
         .iter()
-        .filter(|link| link.trusted && link.parent.mbid == identity);
+        .filter(|link| link.trusted && same_id(&link.parent.mbid, identity));
     let title = titles
-        .get(identity)
+        .get(id_key(identity).as_ref())
         .copied()
         .or_else(|| parents.clone().next().map(|link| link.child_title.as_str()))
         .or_else(|| {
@@ -234,7 +268,12 @@ fn work(catalog: &Catalog, sources: &Sources, requested: &EntityRef) -> Result<V
         })
         .ok_or_else(missing)?;
     let parent_rows: BTreeMap<_, _> = parents
-        .map(|link| (&link.parent.mbid, &link.parent.title))
+        .map(|link| {
+            (
+                id_key(&link.parent.mbid),
+                (&link.parent.mbid, &link.parent.title),
+            )
+        })
         .collect();
     let movement_rows = movements(children);
     let recordings = recordings(
@@ -245,7 +284,7 @@ fn work(catalog: &Catalog, sources: &Sources, requested: &EntityRef) -> Result<V
             .chain(
                 links
                     .iter()
-                    .filter(|link| link.trusted && link.work.mbid == identity)
+                    .filter(|link| link.trusted && same_id(&link.work.mbid, identity))
                     .map(|link| link.recording_id),
             ),
     );
@@ -257,7 +296,7 @@ fn work(catalog: &Catalog, sources: &Sources, requested: &EntityRef) -> Result<V
             group(
                 "parents",
                 parent_rows
-                    .into_iter()
+                    .into_values()
                     .map(|(id, title)| work_row(id, title))
                     .collect(),
             ),
@@ -270,7 +309,10 @@ fn work(catalog: &Catalog, sources: &Sources, requested: &EntityRef) -> Result<V
         sources,
         requested.kind,
         direct.map(|work| work.id),
-        |link| link.work.as_ref().is_some_and(|work| work.mbid == identity)
+        |link| link
+            .work
+            .as_ref()
+            .is_some_and(|work| same_id(&work.mbid, identity))
     ));
     Ok(value)
 }
@@ -279,18 +321,20 @@ fn movements<'a>(links: impl Iterator<Item = &'a SourcedWorkParentLink>) -> Vec<
     let mut children = BTreeMap::new();
     for link in links {
         let key = link.parent.order.unwrap_or(u32::MAX);
-        let entry = children
-            .entry(&link.child_mbid)
-            .or_insert((key, &link.child_title));
+        let entry = children.entry(id_key(&link.child_mbid)).or_insert((
+            key,
+            &link.child_title,
+            &link.child_mbid,
+        ));
         if key < entry.0 {
-            *entry = (key, &link.child_title);
+            *entry = (key, &link.child_title, &link.child_mbid);
         }
     }
     let mut children: Vec<_> = children.into_iter().collect();
-    children.sort_by_key(|(id, (order, title))| (*order, *title, *id));
+    children.sort_by(|a, b| (a.1.0, a.1.1, &a.0).cmp(&(b.1.0, b.1.1, &b.0)));
     children
         .into_iter()
-        .map(|(id, (_, title))| work_row(id, title))
+        .map(|(_, (_, title, id))| work_row(id, title))
         .collect()
 }
 
@@ -307,14 +351,24 @@ fn recording(
     let mut works: BTreeMap<_, _> = links
         .iter()
         .filter(|link| link.trusted && link.recording_id == recording.id)
-        .map(|link| (link.work.mbid.as_str(), link.work.title.as_str()))
+        .map(|link| {
+            (
+                id_key(&link.work.mbid),
+                (link.work.mbid.as_str(), link.work.title.as_str()),
+            )
+        })
         .collect();
     works.extend(
         recording
             .work_ids
             .iter()
             .filter_map(|&id| catalog.work(id))
-            .map(|work| (work.mbid.as_str(), work.title.as_str())),
+            .map(|work| {
+                (
+                    id_key(&work.mbid),
+                    (work.mbid.as_str(), work.title.as_str()),
+                )
+            }),
     );
     let mut value = card(
         requested,
@@ -332,7 +386,7 @@ fn recording(
             group(
                 "works",
                 works
-                    .into_iter()
+                    .into_values()
                     .map(|(id, title)| work_row(id, title))
                     .collect(),
             ),
@@ -439,7 +493,11 @@ fn contributor(
                 artist
                     .work_mbids
                     .iter()
-                    .filter_map(|id| works.get(id.as_str()).map(|title| work_row(id, title)))
+                    .filter_map(|id| {
+                        works
+                            .get(id_key(id).as_ref())
+                            .map(|title| work_row(id, title))
+                    })
                     .collect(),
             ),
             group(
@@ -454,14 +512,16 @@ fn contributor(
     let mut roles: BTreeSet<_> = sources
         .credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && !link.excluded && link.credit.artist_mbid == mbid)
+        .filter(|link| link.trusted && !link.excluded && same_id(&link.credit.artist_mbid, mbid))
         .map(|link| link.credit.role)
         .collect();
     roles.extend(
         sources
             .edition_credit_links(catalog)
             .into_iter()
-            .filter(|link| link.trusted && !link.excluded && link.credit.artist_mbid == mbid)
+            .filter(|link| {
+                link.trusted && !link.excluded && same_id(&link.credit.artist_mbid, mbid)
+            })
             .map(|link| link.credit.role),
     );
     value["roles"] = json!(roles);
@@ -473,7 +533,9 @@ fn member_name(catalog: &Catalog, sources: &Sources, mbid: &str) -> Option<Strin
         .membership_links(catalog)
         .into_iter()
         .filter(|link| {
-            link.trusted && link.source == sources::MUSICBRAINZ && link.membership.mbid == mbid
+            link.trusted
+                && link.source == sources::MUSICBRAINZ
+                && same_id(&link.membership.mbid, mbid)
         })
         .max_by_key(|link| link.fetched_at)
         .map(|link| link.membership.name)

@@ -77,8 +77,7 @@ pub(super) async fn update(
     .await
     .map_err(|_| invalid_query("image upload timed out"))?
     .map_err(|_| invalid_query("image upload too large"))?;
-    let upload: Upload =
-        serde_json::from_slice(&body).map_err(|_| invalid_query("invalid image upload"))?;
+    let upload: Upload = jobs::decode(&body).map_err(|_| invalid_query("invalid image upload"))?;
     bounded_text(&upload.reference, "ref", MAX_REFERENCE_BYTES)?;
     let reference = EntityRef::parse_token(&upload.reference)
         .filter(|row| row.kind == EntityKind::Artist)

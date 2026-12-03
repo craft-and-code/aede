@@ -69,6 +69,7 @@ pub struct FetchRequest {
     #[serde(skip)]
     pub credit_progress: CreditProgressSink,
     /// Optional client-owned keys, confined to the existing trusted admin endpoint.
+    #[serde(default, deserialize_with = "optional_object")]
     pub service_keys: Option<super::FetchServiceKeys>,
     /// Up to 64 nonempty names or server-folder paths, 4096 bytes each, no NUL.
     /// Empty selects the CLI's ordinary all-catalog scope for the chosen passes.
@@ -157,6 +158,7 @@ pub struct MediaJobRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MediaSelection {
+    #[serde(default, deserialize_with = "optional_object")]
     drawing: Option<aede_core::spectrum::settings::Settings>,
     release: Option<String>,
     track: Option<String>,
@@ -194,6 +196,7 @@ pub struct GenerationRequest {
 #[serde(deny_unknown_fields)]
 struct GenerationInput {
     m3u_scope: Option<aede_core::playlist::folders::PublicationScope>,
+    #[serde(default, deserialize_with = "optional_object")]
     drawing: Option<aede_core::spectrum::settings::Settings>,
     steps: Vec<GenerationStep>,
 }
@@ -512,11 +515,12 @@ struct Task {
 struct RegistryData {
     tasks: BTreeMap<u64, Task>,
     active: usize,
+    delegated_active: usize,
     maintenance: bool,
 }
 
 impl RegistryData {
-    fn admit(&mut self, task_kind: &'static str) -> Result<(), ApiError> {
+    fn check_exclusivity(&self, generation: bool) -> Result<(), ApiError> {
         if self.maintenance {
             return Err(error(
                 StatusCode::CONFLICT,
@@ -525,7 +529,7 @@ impl RegistryData {
             ));
         }
 
-        if (task_kind.starts_with("library_generation") && self.active > 0)
+        if (generation && (self.active > 0 || self.delegated_active > 0))
             || self.tasks.values().any(|task| {
                 task.task_kind.starts_with("library_generation") && !task.status.is_terminal()
             })
@@ -536,6 +540,11 @@ impl RegistryData {
                 "whole-library generation excludes concurrent administrative work",
             ));
         }
+        Ok(())
+    }
+
+    fn admit(&mut self, task_kind: &'static str) -> Result<(), ApiError> {
+        self.check_exclusivity(task_kind.starts_with("library_generation"))?;
         if matches!(
             task_kind,
             "mood_features" | "fingerprint" | "eac_verify" | "integrity_check"
@@ -589,6 +598,18 @@ impl Drop for SynchronousScanReservation {
     }
 }
 
+#[cfg(unix)]
+pub(super) struct DelegatedCommandReservation(Arc<JobRegistry>);
+#[cfg(unix)]
+impl Drop for DelegatedCommandReservation {
+    fn drop(&mut self) {
+        match self.0.data.lock() {
+            Ok(mut data) => data.delegated_active -= 1,
+            Err(_) => eprintln!("Aède could not release delegated command admission"),
+        }
+    }
+}
+
 pub(super) struct MaintenanceReservation(Arc<JobRegistry>);
 impl Drop for MaintenanceReservation {
     fn drop(&mut self) {
@@ -598,11 +619,22 @@ impl Drop for MaintenanceReservation {
     }
 }
 impl JobRegistry {
+    /// Share exclusivity without consuming HTTP slots, task IDs or HTTP drain state.
+    #[cfg(unix)]
+    pub(super) fn reserve_delegated(
+        self: &Arc<Self>,
+    ) -> Result<DelegatedCommandReservation, ApiError> {
+        let mut data = self.data.lock().map_err(|_| registry_error())?;
+        data.check_exclusivity(false)?;
+        data.delegated_active += 1;
+        Ok(DelegatedCommandReservation(self.clone()))
+    }
+
     pub(super) fn reserve_maintenance(
         self: &Arc<Self>,
     ) -> Result<MaintenanceReservation, ApiError> {
         let mut data = self.data.lock().map_err(|_| registry_error())?;
-        if data.active != 0 || data.maintenance {
+        if data.active != 0 || data.delegated_active != 0 || data.maintenance {
             return Err(error(
                 StatusCode::CONFLICT,
                 "library_restore_busy",
@@ -901,6 +933,48 @@ pub(super) fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, 
             "expected a JSON object with supported fields and types",
         )
     })
+}
+
+/// Named HTTP records must be maps, including when nested in a tagged request.
+/// Delegate the original map so Serde still rejects duplicate and unknown fields.
+pub(super) struct Object<T>(pub(super) T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct Visitor<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<T> {
+            type Value = Object<T>;
+            fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                out.write_str("a JSON object with named fields")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Self::Value, A::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        input.deserialize_map(Visitor(std::marker::PhantomData))
+    }
+}
+
+pub(super) fn object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<T, D::Error> {
+    Object::<T>::deserialize(input).map(|value| value.0)
+}
+
+pub(super) fn optional_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    Option::<Object<T>>::deserialize(input).map(|value| value.map(|value| value.0))
+}
+
+pub(super) fn objects<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<Vec<T>, D::Error> {
+    Vec::<Object<T>>::deserialize(input)
+        .map(|values| values.into_iter().map(|value| value.0).collect())
 }
 
 pub(super) async fn scan_route(
@@ -1240,12 +1314,7 @@ async fn run_job(
     }
     match state.jobs.finish(task_id, outcome) {
         Ok(task) if task.status == Status::Completed => {
-            let scanned_at = state
-                .catalog
-                .read()
-                .await
-                .as_ref()
-                .map(|catalog| catalog.scanned_at);
+            let scanned_at = crate::runtime::catalog_scanned_at(&state).await;
             let _ = state.events.send(CatalogEvent::TaskCompleted {
                 task_id,
                 task_kind: kind,

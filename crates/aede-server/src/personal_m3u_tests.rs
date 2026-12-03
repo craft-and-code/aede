@@ -1,4 +1,59 @@
 use super::*;
+
+#[test]
+fn m2_transfer_audit_private_m3u_refuses_library_only_selectors() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{encoded, start_server, test_runtime};
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let track = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let album = EntityRef::of(&catalog, EntityKind::Release, 0)
+        .unwrap()
+        .to_token();
+    let accounts = fixture.accounts();
+    let mut data = UserData::default();
+    for (owner, name) in [("alice", "Private selection"), ("bob", "Other selection")] {
+        data.create_playlist(
+            &accounts.find(owner).unwrap().id,
+            name,
+            vec![track.clone()],
+            1,
+        )
+        .unwrap();
+    }
+    let path = user::user_path(&fixture.0.data_dir);
+    user::save(&data, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let token = login(address, "alice");
+    let (status, page, _) = http(
+        address,
+        "GET",
+        "/api/me/v1/m3u?q=private&limit=1",
+        Some(&token),
+        "",
+    );
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1);
+    let mut failures = Vec::new();
+    for reference in [album.as_str(), "release:unknown", "artist:unknown", ""] {
+        let route = format!(
+            "/api/me/v1/m3u?ref={}&q=private&limit=1",
+            encoded(reference)
+        );
+        for method in ["GET", "HEAD"] {
+            let (status, answer, _) = http(address, method, &route, Some(&token), "");
+            if status != 400 {
+                failures.push(format!("{method} {route}: status={status}, reply={answer}"));
+            }
+        }
+    }
+    server.abort();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn publish_library(
     catalog: &Catalog,
     release: aede_core::model::Id,

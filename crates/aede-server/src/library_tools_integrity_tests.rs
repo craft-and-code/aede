@@ -1,6 +1,97 @@
 use super::*;
 use crate::accounts_test_support::{ADMIN_TOKEN, Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
+
+#[test]
+fn m2_jobs_audit_integrity_and_eac_refuse_a_logout_while_preparing_catalogue_work() {
+    test_runtime().block_on(async {
+        let mut failures = Vec::new();
+        for eac in [false, true] {
+            let fixture = Fixture::new();
+            crate::playback_test_support::install_wav(&fixture, 44100).await;
+            let reference = {
+                let mut held = fixture.0.catalog.write().await;
+                let catalog = held.as_mut().unwrap();
+                catalog.roots = vec![fixture.0.data_dir.to_string_lossy().into_owned()];
+                catalog.releases[0].folder = fixture.0.data_dir.to_string_lossy().into_owned();
+                EntityRef::of(catalog, EntityKind::Release, 0)
+                    .unwrap()
+                    .to_token()
+            };
+            let (route, body) = if eac {
+                (
+                    "/api/admin/v1/analysis/eac",
+                    value!({"ref":reference}).to_string(),
+                )
+            } else {
+                (ROOT, r#"{"mode":"missing","audio":false}"#.to_owned())
+            };
+            let (address, server) = start_server(fixture.0.clone()).await;
+            let admin = login(address, "operator");
+            let slots = fixture.0.inspection_slots.clone();
+            let capacity = slots.available_permits();
+            let mut events = fixture.0.events.subscribe();
+            let held = fixture.0.catalog.write().await;
+            let pending_body = body.clone();
+            let pending_admin = admin.clone();
+            let pending = std::thread::spawn(move || {
+                http(address, "POST", route, Some(&pending_admin), &pending_body)
+            });
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while slots.available_permits() == capacity {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            // Admission alone does not prove that the first auth check has
+            // finished. Give this isolated worker a bounded preparation window
+            // before revoking its login while the catalogue remains blocked.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(
+                !pending.is_finished(),
+                "the request must still await the catalogue"
+            );
+            assert_eq!(
+                http(address, "DELETE", "/api/auth/v1/session", Some(&admin), "").0,
+                204
+            );
+            drop(held);
+            let (status, reply, _) = tokio::task::spawn_blocking(move || pending.join().unwrap())
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), jobs::wait_for_jobs(&fixture.0))
+                .await
+                .unwrap();
+            let (task_status, tasks, _) =
+                http(address, "GET", "/api/admin/v1/tasks", Some(ADMIN_TOKEN), "");
+            assert_eq!(task_status, 200, "{tasks}");
+            let mut started = false;
+            while let Ok(event) = events.try_recv() {
+                started |= matches!(event, CatalogEvent::TaskStarted { .. });
+            }
+            if status != 401 || !tasks.as_array().unwrap().is_empty() || started {
+                failures.push(format!(
+                    "{route}: {status}, reply={reply}, tasks={tasks}, started={started}"
+                ));
+            }
+
+            // The installation operator retains its independent authority.
+            let (status, accepted, _) = http(address, "POST", route, Some(ADMIN_TOKEN), &body);
+            assert_eq!(status, 202, "{route}: {accepted}");
+            tokio::time::timeout(Duration::from_secs(5), jobs::wait_for_jobs(&fixture.0))
+                .await
+                .unwrap();
+            server.abort();
+        }
+        assert!(
+            failures.is_empty(),
+            "revoked preparation created administrative work: {}",
+            failures.join("; ")
+        );
+    });
+}
+
 #[test]
 fn full_backup_export_refuses_unreadable_stores_instead_of_exporting_empty_parts() {
     test_runtime().block_on(async {

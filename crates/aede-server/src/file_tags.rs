@@ -35,6 +35,7 @@ struct Change {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Write {
+    #[serde(deserialize_with = "jobs::objects")]
     changes: Vec<Change>,
     confirmed: bool,
     approval_password: Option<String>,

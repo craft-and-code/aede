@@ -42,7 +42,7 @@ pub(super) async fn import(
     let Upload {
         report,
         archive_for,
-    } = serde_json::from_slice(&bytes)
+    } = jobs::decode(&bytes)
         .map_err(|_| invalid_query("expected a FlacCompagnon report document"))?;
     if report.len() > MAX_REPORT {
         return Err(invalid_query("analysis report exceeds 16 MiB"));

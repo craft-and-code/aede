@@ -29,12 +29,20 @@ pub(super) struct Run {
     status: &'static str,
     failure: Option<&'static str>,
     last_seen: Instant,
+    telemetry: Arc<aede_devices::NetworkTelemetry>,
 }
 impl Run {
     fn summary(&self) -> serde_json::Value {
         let mut value = serde_json::json!({"id": self.id, "status": self.status});
         if let Some(code) = self.failure {
             value["failure"] = code.into();
+        }
+        if self.status == "running"
+            && !self.cancelled.load(Ordering::Acquire)
+            && let Some(mut chain) = self.telemetry.snapshot()
+        {
+            chain["id"] = serde_json::json!(format!("network/{}/{}", self.id, chain["occurrence"]));
+            value["audio_chain"] = chain;
         }
         value
     }
@@ -386,6 +394,7 @@ async fn play(
             status: "running",
             failure: None,
             last_seen: Instant::now(),
+            telemetry: Arc::default(),
         });
     }
     tokio::spawn(supervise(
@@ -424,11 +433,16 @@ fn supervise(
         }
         let (options, processing) = output;
         let flag = cancelled.clone();
-        let mut worker = tokio::task::spawn_blocking(move || match processing {
-            Some(profile) => {
-                aede_devices::cast_selected_dsp_controlled(options, sources, profile, flag)
-            }
-            None => aede_devices::cast_selected_controlled(options, sources, flag),
+        let telemetry = state.network_audio.run.lock().ok().and_then(|held| {
+            held.as_ref()
+                .filter(|run| run.id == id)
+                .map(|run| run.telemetry.clone())
+        });
+        let Some(telemetry) = telemetry else {
+            return;
+        };
+        let mut worker = tokio::task::spawn_blocking(move || {
+            aede_devices::cast_selected_observed(options, sources, processing, flag, telemetry)
         });
         let identity = auth::SocketIdentity {
             session: Some(principal),

@@ -1,7 +1,7 @@
 //! Owner-private missing-album decisions reuse the CLI's derived core report.
 use super::*;
-use aede_core::missing;
 use aede_core::sources::Sources;
+use aede_core::{missing, musicbrainz};
 use serde_json::{Value, json};
 #[path = "personal_missing_cover.rs"]
 mod cover;
@@ -54,11 +54,10 @@ async fn list(
     empty_body(&body(request).await?)?;
     let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
     let (offset, limit) = page_bounds(query.offset.as_deref(), query.limit.as_deref())?;
-    let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         inspect_personal(&state, |catalog, data| {
             owner.recheck(&state)?;
-            let sources = crate::inspection::held_sources(&data_dir)?;
+            let sources = crate::inspection::held_sources(&state)?;
             let all = rows(
                 catalog,
                 &sources,
@@ -100,7 +99,12 @@ async fn update(State(state): State<ApiState>, request: Request) -> Result<Json<
     if groups
         .iter()
         .any(|group| !crate::missing_cover_cache::valid_group(group))
-        || groups.iter().collect::<BTreeSet<_>>().len() != groups.len()
+        || groups
+            .iter()
+            .map(|group| musicbrainz::id_key(group))
+            .collect::<BTreeSet<_>>()
+            .len()
+            != groups.len()
     {
         return Err(invalid_query(
             "release groups must be distinct MusicBrainz UUIDs",
@@ -110,20 +114,23 @@ async fn update(State(state): State<ApiState>, request: Request) -> Result<Json<
     spawn_personal(state.inspection_slots.clone(), move || {
         locked_update(&data_dir, &state, &owner, |catalog, data| {
             if input.set_aside {
-                let sources = crate::inspection::held_sources(&data_dir)?;
+                let sources = crate::inspection::held_sources(&state)?;
                 let known = rows(catalog, &sources, data, &owner.id, true)?
                     .into_iter()
                     .map(|row| {
                         Ok((
-                            row["release_group"]
-                                .as_str()
-                                .ok_or_else(unavailable)?
-                                .to_owned(),
+                            musicbrainz::id_key(
+                                row["release_group"].as_str().ok_or_else(unavailable)?,
+                            )
+                            .into_owned(),
                             row["title"].as_str().ok_or_else(unavailable)?.to_owned(),
                         ))
                     })
                     .collect::<Result<BTreeMap<_, _>, ApiError>>()?;
-                if groups.iter().any(|group| !known.contains_key(group)) {
+                if groups
+                    .iter()
+                    .any(|group| !known.contains_key(musicbrainz::id_key(group).as_ref()))
+                {
                     return Err(error(
                         StatusCode::NOT_FOUND,
                         "missing_not_found",
@@ -134,11 +141,11 @@ async fn update(State(state): State<ApiState>, request: Request) -> Result<Json<
                     .set_aside
                     .iter()
                     .filter(|row| row.owner == owner.id)
-                    .map(|row| row.release_group.as_str())
+                    .map(|row| musicbrainz::id_key(&row.release_group))
                     .collect();
                 let additions = groups
                     .iter()
-                    .filter(|group| !existing.contains(group.as_str()))
+                    .filter(|group| !existing.contains(&musicbrainz::id_key(group)))
                     .count();
                 if data
                     .set_aside
@@ -152,20 +159,27 @@ async fn update(State(state): State<ApiState>, request: Request) -> Result<Json<
                 }
                 let additions: Vec<_> = groups
                     .iter()
-                    .filter(|group| !existing.contains(group.as_str()))
+                    .filter(|group| !existing.contains(&musicbrainz::id_key(group)))
                     .collect();
                 let now = clock::now_seconds();
                 for group in additions {
                     data.set_aside.push(user::SetAside {
                         owner: owner.id.clone(),
                         release_group: group.clone(),
-                        title: known.get(group).ok_or_else(unavailable)?.clone(),
+                        title: known
+                            .get(musicbrainz::id_key(group).as_ref())
+                            .ok_or_else(unavailable)?
+                            .clone(),
                         created_at: now,
                     });
                 }
             } else {
-                data.set_aside
-                    .retain(|row| row.owner != owner.id || !groups.contains(&row.release_group));
+                data.set_aside.retain(|row| {
+                    row.owner != owner.id
+                        || !groups
+                            .iter()
+                            .any(|group| musicbrainz::same_id(group, &row.release_group))
+                });
             }
             Ok(Json(if batch {
                 json!({"release_groups":groups,"set_aside":input.set_aside})

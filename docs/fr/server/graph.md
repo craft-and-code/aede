@@ -10,7 +10,7 @@ Paramètres : `q` ou `name` (fragment normalisé de nom), `sort=catalog|name`, `
 curl --get 'http://127.0.0.1:8787/api/v1/genres' --data-urlencode 'q=jazz'
 ```
 
-Chaque élément contient `kind:"genre",reference,name,release_count,track_count`. Les nombres décrivent les liens du graphe, pas la présence d’un tag explicite dans chaque fichier. Sans résultat, la page est vide. Deux sélecteurs textuels, un paramètre répété ou un tri non pris en charge produisent 400.
+Chaque élément contient `kind:"genre",reference,name,release_count,track_count`. Les nombres décrivent les liens du graphe, pas la présence d’un tag explicite dans chaque fichier. Un lien de genre direct vers une édition vide contribue à `release_count` et aux `releases` du détail du genre, avec zéro piste. Sans résultat, la page est vide. Deux sélecteurs textuels, un paramètre répété ou un tri non pris en charge produisent 400.
 
 ### HEAD /api/v1/genres
 

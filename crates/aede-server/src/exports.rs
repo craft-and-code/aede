@@ -21,6 +21,27 @@ pub(super) fn admit(state: &ApiState, principal: &auth::Principal) -> Result<(),
     Ok(())
 }
 
+pub(crate) fn admit_selected(
+    state: &ApiState,
+    principal: &auth::Principal,
+    selected: &EntityRef,
+) -> Result<(), ApiError> {
+    admit(state, principal)?;
+    let (_guard, catalog, data) = personal::locked_personal(state)?;
+    let canonical = selected
+        .resolve(&catalog)
+        .and_then(|id| EntityRef::of(&catalog, EntityKind::Track, id))
+        .ok_or_else(unavailable)?;
+    if !user::AlbumSelection::new(&data, &principal.owner).includes(&canonical, None) {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "export_selection_changed",
+            "the track is now unchecked; refresh the export preview",
+        ));
+    }
+    admit(state, principal)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Selection {
@@ -210,7 +231,8 @@ fn companion_plan(
     anchors: &[(String, std::path::PathBuf, std::path::PathBuf)],
 ) -> Result<Value, ApiError> {
     let mut excluded = catalog.excluded.clone();
-    excluded.push(data_dir.to_string_lossy().into_owned());
+    let private = std::path::absolute(data_dir).map_err(|_| unavailable())?;
+    excluded.push(private.to_string_lossy().into_owned());
     let scope =
         aede_core::folders::Scope::new(&catalog.roots, &excluded).map_err(|_| unavailable())?;
     let mut rows = Vec::new();
@@ -283,40 +305,30 @@ async fn original(State(state): State<ApiState>, request: Request) -> Result<Res
     let captured = principal.clone();
     let selected = reference.clone();
     parental::blocking(&state, move || {
-        admit(&to_check, &captured)?;
         if query.omit_hidden {
-            let (_guard, catalog, data) = personal::locked_personal(&to_check)?;
-            let canonical = selected
-                .resolve(&catalog)
-                .and_then(|id| EntityRef::of(&catalog, EntityKind::Track, id))
-                .ok_or_else(unavailable)?;
-            if !user::AlbumSelection::new(&data, &captured.owner).includes(&canonical, None) {
-                return Err(error(
-                    StatusCode::CONFLICT,
-                    "export_selection_changed",
-                    "the track is now unchecked; refresh the export preview",
-                ));
-            }
+            admit_selected(&to_check, &captured, &selected)
+        } else {
+            admit(&to_check, &captured)
         }
-        Ok(())
     })
     .await?;
-    subsonic::media::response_for(
-        state,
-        subsonic::media::MediaIdentity::Session(principal),
-        reference,
-        headers,
-        true,
-        Some(query.stamp),
-    )
-    .await
-    .map_err(|_| {
-        error(
-            StatusCode::CONFLICT,
-            "export_unavailable",
-            "original audio is unavailable or authorization changed; refresh and retry",
-        )
-    })
+    let identity = if query.omit_hidden {
+        subsonic::media::MediaIdentity::SelectedExport {
+            principal,
+            track: reference.clone(),
+        }
+    } else {
+        subsonic::media::MediaIdentity::Session(principal)
+    };
+    subsonic::media::response_for(state, identity, reference, headers, true, Some(query.stamp))
+        .await
+        .map_err(|_| {
+            error(
+                StatusCode::CONFLICT,
+                "export_unavailable",
+                "original audio is unavailable or authorization changed; refresh and retry",
+            )
+        })
 }
 
 #[cfg(test)]

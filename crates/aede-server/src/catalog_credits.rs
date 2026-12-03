@@ -80,8 +80,12 @@ pub(super) fn external_rows<'a>(
     let mut unique = BTreeMap::<String, (u64, Value)>::new();
     for (credit, source, fetched_at, work) in credits {
         let reference = artists
-            .exact(&credit.artist_mbid)
-            .or_else(|| contextual.get(&credit.artist_mbid).copied())
+            .credit(credit)
+            .or_else(|| {
+                contextual
+                    .get(aede_core::musicbrainz::id_key(&credit.artist_mbid).as_ref())
+                    .copied()
+            })
             .and_then(|id| crate::catalog::reference(catalog, EntityKind::Artist, id));
         let contributor = (reference.is_none()
             && aede_core::musicbrainz::valid_id(&credit.artist_mbid))

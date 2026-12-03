@@ -146,15 +146,30 @@ pub(super) fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
 pub(super) struct StoreStamp {
     pub(super) catalog: (SystemTime, u64),
     pub(super) conclusions: Option<(SystemTime, u64)>,
+    pub(super) catalog_change: Option<u64>,
+    pub(super) conclusions_change: Option<u64>,
     pub(super) sqlite: bool,
+}
+
+fn change_stamp(path: &Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    // Follow the same target as metadata(), retaining the shared native identity evidence.
+    let path = path.canonicalize().ok()?;
+    let token = aede_core::integrity_sources::stamp(&path).ok()?;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    token.hash(&mut hash);
+    Some(hash.finish())
 }
 
 pub(super) fn storage_stamp(path: &Path) -> Option<StoreStamp> {
     let data_dir = path.parent().unwrap_or(Path::new("."));
     let path = store::catalog_path(data_dir);
+    let conclusions = aede_core::conclusions::conclusions_path(data_dir);
     Some(StoreStamp {
         catalog: stamp(&path)?,
-        conclusions: stamp(&aede_core::conclusions::conclusions_path(data_dir)),
+        conclusions: stamp(&conclusions),
+        catalog_change: change_stamp(&path),
+        conclusions_change: change_stamp(&conclusions),
         sqlite: store::sqlite::is_catalog(&path),
     })
 }
@@ -188,6 +203,15 @@ fn read_publication(path: &Path) -> Result<Publication, store::StoreError> {
             graph: store::load(path)?,
             sqlite_scan: None,
         })
+    }
+}
+
+/// Read the loaded publication date without materializing an indexed catalogue's graph.
+pub(crate) async fn catalog_scanned_at(state: &ApiState) -> Option<u64> {
+    let catalog = state.catalog.read().await;
+    match catalog.as_ref() {
+        Some(catalog) => Some(catalog.scanned_at),
+        None => *state.sqlite_scan.read().await,
     }
 }
 

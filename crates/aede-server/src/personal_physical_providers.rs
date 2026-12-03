@@ -332,9 +332,19 @@ fn release_metadata(
         || std::thread::sleep(std::time::Duration::from_secs(2)),
     )
     .map_err(identification_failure)?;
+    release_metadata_response(&response, mbid)
+}
+#[cfg(any(feature = "fetch", test))]
+fn release_metadata_response(
+    response: &aede_core::json::Json,
+    mbid: &str,
+) -> Result<serde_json::Value, ApiError> {
     let value: serde_json::Value =
         serde_json::from_str(&response.to_string_compact()).map_err(|_| provider_failure())?;
-    if value["id"].as_str() != Some(mbid) {
+    if !value["id"]
+        .as_str()
+        .is_some_and(|id| aede_core::musicbrainz::same_id(id, mbid))
+    {
         return Err(provider_failure());
     }
     Ok(value)

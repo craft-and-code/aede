@@ -6,6 +6,10 @@ La réponse du propriétaire authentifié accepte uniquement `offset`, `limit` (
 
 `PUT /api/me/v1/missing` accepte exactement `{release_group:"UUID",set_aside:true|false}`, sans paramètre d’URL. Un utilisateur ou administrateur peut masquer une suggestion actuelle d’album studio manquant, ou restaurer une décision ; les auditeurs sont refusés. L’écriture personnelle sous verrou conserve le propriétaire courant et préserve les magasins illisibles. Les écritures identiques répétées sont idempotentes ; au plus 4096 décisions par propriétaire. L’UUID évite de masquer un autre album homonyme. Aucun enregistrement de source, fichier audio, tag ou album du catalogue n’est supprimé. L’actualisation des discographies et les ajouts ordinaires recalculent les manquants sans indicateur persistant devenu obsolète.
 
+Avec `missing_decision_batch_v1`, la route accepte aussi `{release_groups:["UUID",...],set_aside:true|false}` pour 1 à 200 UUID distincts, avec exactement un des deux sélecteurs. Tous les identifiants et la capacité restante sont validés avant une seule sauvegarde ; un élément invalide refuse tout le lot. La réponse contient `release_groups` et `set_aside`, dans l’enveloppe habituelle de 16 Kio.
+
+L’identité des UUID MusicBrainz ignore la casse ASCII pour les décisions et les sélecteurs de pochette. Une écriture équivalente préserve la graphie, le titre et la date d’une décision existante ; sa suppression retire toutes les graphies conservées pour ce propriétaire. Deux variantes de casse du même UUID sont des doublons et refusent le lot entier.
+
 Cette route personnelle existe en HTTP et HTTPS authentifié, annoncée par `missing_studio_albums` dans le statut. Aucun propriétaire, chemin ou URL externe n’est accepté. Les états occupés, corrompus, révoqués ou indisponibles suivent les erreurs des autres routes personnelles. Le client doit expliquer l’absence de cette capacité avant de proposer une modification sur un ancien serveur.
 
 ## Pochettes en cache

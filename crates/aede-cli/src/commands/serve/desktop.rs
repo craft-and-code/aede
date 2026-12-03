@@ -87,7 +87,9 @@ fn bootstrap(data: &Path, input: &str) -> Result<(Option<aede_server::DesktopTls
         .map_err(|_| "desktop catalog is unreadable")?
         .is_none()
     {
-        store::save(
+        aede_core::conclusions::load(&aede_core::conclusions::conclusions_path(data))
+            .map_err(|_| "desktop conclusions are unreadable")?;
+        store::save_catalog_only(
             &model::build(Vec::new(), Vec::new(), clock::now_seconds(), &[]),
             &path,
         )

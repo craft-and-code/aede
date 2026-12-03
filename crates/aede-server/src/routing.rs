@@ -68,6 +68,10 @@ fn application_routes(admin_enabled: bool) -> Router<ApiState> {
         }
     }
     routes
+}
+
+fn route_errors(routes: Router<ApiState>) -> Router<ApiState> {
+    routes
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)
 }
@@ -76,14 +80,31 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
     use tower::ServiceExt;
     let remote = matches!(policy, OriginPolicy::Remote(_));
     let access_log = access_log::AccessLog::from_environment();
-    let mut template = application_routes(state.admin.is_some());
+    let application = application_routes(state.admin.is_some());
+    // Probe the same dispatch table without running handlers or reading the request body.
+    // Install refusals after the terminal layer so unsupported methods still reach 405.
+    let mut probe = route_errors(application.clone().layer(middleware::from_fn(
+        |_: Request, _: Next| async { StatusCode::NO_CONTENT },
+    )));
+    let mut template = route_errors(application);
     if access_log.is_some() {
         template = template.layer(middleware::from_fn(access_log::label));
+        probe = probe.layer(middleware::from_fn(access_log::label));
     }
+    let probe: Router = probe.with_state(state.clone());
     let mut routes =
         Router::new().fallback(move |State(state): State<ApiState>, request: Request| {
             let template = template.clone();
+            let probe = probe.clone();
             async move {
+                let mut dispatch = Request::new(axum::body::Body::empty());
+                *dispatch.method_mut() = request.method().clone();
+                *dispatch.uri_mut() = request.uri().clone();
+                let refusal = match probe.oneshot(dispatch).await {
+                    Ok(response) if response.status() == StatusCode::NO_CONTENT => None,
+                    Ok(response) => Some(response),
+                    Err(never) => match never {},
+                };
                 let principal = request.extensions().get::<auth::Principal>().cloned();
                 let path = request.uri().path();
                 let private_read = matches!(
@@ -111,21 +132,30 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                 );
                 // These routes never project catalogue contents. A catalogue refresh must
                 // not invalidate their replies or force a projection for supervised users.
-                let catalog_independent = matches!(
+                let catalog_independent = refusal.is_some() || matches!(
                     path,
                     "/api/v1/status"
                         | "/api/me/v1/parental"
                         | "/api/me/v1/parental/lease"
                         | "/api/me/v1/preferences"
+                        | "/api/me/v1/search/editor"
                         | "/api/me/v1/radio-note"
                         | "/api/me/v1/external-listening"
+                        | "/api/me/v1/backup"
+                        | "/api/me/v1/physical-items"
+                        | "/api/me/v1/physical-photo"
+                        | "/api/me/v1/physical-identify"
+                        | "/api/me/v1/physical-price"
+                        | "/api/me/v1/physical-cover"
                 );
                 let export = matches!(
                     path,
                     "/api/me/v1/exports/plan" | "/api/me/v1/exports/original"
                 );
                 let defer_graph =
-                    private_read || catalog_independent || export || path == "/api/me/v1/playback";
+                    private_read || catalog_independent || export || path == "/api/me/v1/playback"
+                        // Listen-later updates load their own snapshot only for a selection.
+                        || (request.method() == axum::http::Method::POST && path == "/api/me/v1/listen-later");
                 let api_read = request.uri().path().starts_with("/api/")
                     && (matches!(
                         *request.method(),
@@ -168,9 +198,12 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                 {
                     return error.into_response();
                 }
-                let response = match template.with_state(scoped.clone()).oneshot(request).await {
-                    Ok(response) => response,
-                    Err(never) => match never {},
+                let response = match refusal {
+                    Some(response) => response,
+                    None => match template.with_state(scoped.clone()).oneshot(request).await {
+                        Ok(response) => response,
+                        Err(never) => match never {},
+                    },
                 };
                 // Reads can outlive logout or account activation, including
                 // administrator/anonymous reads with no parental projection.
@@ -230,6 +263,7 @@ fn requires_graph(path: &str) -> bool {
                 | "/api/v1/labels"
                 | "/api/v1/label-logos/missing"
                 | "/api/admin/v1/label-logo"
+                | "/api/admin/v1/library-tools/documents"
                 | "/api/v1/label"
                 | "/api/v1/artwork"
                 | "/api/v1/artwork/missing"

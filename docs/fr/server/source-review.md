@@ -4,7 +4,7 @@ Cette opération administrateur utilise les mêmes décisions persistantes que `
 
 ## GET /api/admin/v1/source-review
 
-Consulte les propositions MusicBrainz et AcoustID stockées et rattachées au catalogue courant, sans requête externe. Paramètres : `offset`, `limit` (bornes habituelles du catalogue), `q` (recherche normalisée dans le nom local, 1024 octets maximum) et `all` (booléen, false par défaut). Les paramètres inconnus sont refusés. `all=true` inclut les décisions déjà acceptées/refusées. Les propositions orphelines et les fournisseurs non pris en charge restent conservés mais ne figurent pas ici. La capacité `source_review_acoustid` annonce la prise en charge des propositions AcoustID.
+Consulte les propositions MusicBrainz et AcoustID stockées et rattachées au catalogue courant, sans requête externe. Paramètres : `offset`, `limit` (bornes habituelles du catalogue), `q` (recherche normalisée dans le nom local, 1024 octets maximum) et `all` (booléen, false par défaut). Les paramètres inconnus sont refusés. `all=true` inclut les décisions déjà acceptées/refusées. Les propositions orphelines et les fournisseurs non pris en charge restent conservés mais ne figurent pas ici. Les propositions AcoustID concernant un artiste, un label ou un album restent également conservées hors de cette route de validation des pistes et ne peuvent pas y être modifiées. La capacité `source_review_acoustid` annonce la prise en charge des propositions AcoustID.
 
 La réponse contient `items,total,offset,limit`. Chaque élément expose :
 
@@ -42,6 +42,8 @@ Un client demandant les résumés transmet la langue de son interface dans `lang
 Les faits Wikipédia d’un artiste ou d’un label peuvent conserver `summary_languages`, la préférence ordonnée d’une recherche terminée, y compris lorsqu’elle aboutit à un repli ou à une absence réelle. Un ancien texte déjà dans la langue préférée reste réutilisable sans requête. Un texte dans une autre langue, ou une ancienne absence sans ce contexte, ne bloque plus un enrichissement explicite dans la langue préférée. Un repli ou une absence confirmé est réutilisé pour la même préférence ; `full` permet toujours de réessayer explicitement. Le champ est facultatif et compatible avec les anciens magasins de sources. Un contexte présent mais illisible est refusé sans réécriture du magasin.
 
 Une erreur réseau, une réponse malformée ou un résumé renvoyé dans une langue différente de celle de l’article demandé conserve la biographie précédente et permet une nouvelle tentative. Les rejets explicites restent applicables. Les biographies de labels privilégient le texte Wikipédia de confiance ; le profil Discogs reste conservé comme repli dans sa langue d’origine.
+
+Les imports de sources suivent le même contrat : en présence de préférences de langues conservées, un résumé non nul doit garder un texte, une URL et une licence non vides, avec une langue figurant dans ces préférences. Une entrée d’artiste ou de label incohérente est refusée avant la fusion ; texte et décisions précédents sont préservés. Un résumé absent ou nul reste une absence terminée valide ; les anciennes biographies sans ce contexte conservent leurs règles de compatibilité.
 
 La navigation et le changement de langue du client ne déclenchent aucune requête fournisseur. Le texte conservé reste visible avec sa langue réelle jusqu’à la fin d’un enrichissement explicite et de la synchronisation. La couche commune conserve une seule réponse Wikipédia courante par entité, et non un magasin de traductions simultanées par client.
 

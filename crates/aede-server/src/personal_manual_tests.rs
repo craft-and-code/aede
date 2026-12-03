@@ -395,6 +395,15 @@ fn manual_collection_radios_are_private_revision_bound_and_survive_store_reload(
     assert_eq!(updated["member_count"], 2);
     assert_eq!(updated["radio_count"], 1);
     assert_eq!(http(address, "PATCH", &path, Some(&alice), &edit).0, 409);
+    let mut uppercase = station.clone();
+    uppercase["uuid"] = json!(station["uuid"].as_str().unwrap().to_ascii_uppercase());
+    let duplicate =
+        json!({"action":"add","revision":updated["revision"],"radios":[uppercase]}).to_string();
+    let (status, repeated, _) = http(address, "PATCH", &path, Some(&alice), &duplicate);
+    assert_eq!(status, 200, "{repeated}");
+    assert_eq!(repeated["member_count"], 2);
+    assert_eq!(repeated["radio_count"], 1);
+    assert_eq!(repeated["revision"], updated["revision"]);
     let members = format!(
         "/api/me/v1/collection/members?id={}&limit=50",
         empty["id"].as_str().unwrap()
@@ -443,5 +452,71 @@ fn manual_collection_radios_are_private_revision_bound_and_survive_store_reload(
     let (status, removed, _) = http(address, "PATCH", &path, Some(&alice), &remove_all);
     assert_eq!(status, 200, "{removed}");
     assert_eq!(removed["member_count"], 0);
+    let mut current = removed;
+    for snapshot in [true, false] {
+        let add =
+            json!({"action":"add","revision":current["revision"],"radios":[station]}).to_string();
+        let (status, added, _) = http(address, "PATCH", &path, Some(&alice), &add);
+        assert_eq!(status, 200, "{added}");
+        assert_eq!(added["member_count"], 1);
+        let mut removal = json!({"action":"remove","revision":added["revision"]});
+        if snapshot {
+            removal["radios"] = json!([uppercase]);
+        } else {
+            removal["references"] =
+                json!([format!("radio:{}", uppercase["uuid"].as_str().unwrap())]);
+        }
+        let (status, removed, _) =
+            http(address, "PATCH", &path, Some(&alice), &removal.to_string());
+        assert_eq!(status, 200, "{removed}");
+        assert_eq!(removed["member_count"], 0, "snapshot selector={snapshot}");
+        current = removed;
+    }
+
+    let mut legacy = aede_core::collections::ManualCollection::default();
+    let lower: aede_core::collections::CollectionRadio =
+        serde_json::from_value(station.clone()).unwrap();
+    let mut upper: aede_core::collections::CollectionRadio =
+        serde_json::from_value(uppercase.clone()).unwrap();
+    upper.name = "Other retained snapshot".into();
+    legacy.radios.insert(lower.uuid.clone(), lower);
+    legacy.radios.insert(upper.uuid.clone(), upper);
+    let legacy_expression = legacy.encode().unwrap();
+    let user_path = user::user_path(&fixture.0.data_dir);
+    for snapshot in [true, false] {
+        {
+            let _lock = aede_core::store_lock::StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+            let mut data = user::load(&user_path).unwrap().unwrap();
+            let row = data
+                .collections
+                .iter_mut()
+                .find(|row| row.id == empty["id"].as_str().unwrap())
+                .unwrap();
+            row.expression = legacy_expression.clone();
+            user::save(&data, &user_path).unwrap();
+        }
+        let (status, retained, _) = http(address, "GET", &path, Some(&alice), "");
+        assert_eq!(status, 200, "{retained}");
+        assert_eq!(retained["member_count"], 2);
+        let before = std::fs::read(&user_path).unwrap();
+        let add =
+            json!({"action":"add","revision":retained["revision"],"radios":[station]}).to_string();
+        assert_eq!(http(address, "PATCH", &path, Some(&alice), &add).0, 400);
+        assert_eq!(std::fs::read(&user_path).unwrap(), before);
+        let mut removal = json!({"action":"remove","revision":retained["revision"]});
+        if snapshot {
+            removal["radios"] = json!([uppercase]);
+        } else {
+            removal["references"] =
+                json!([format!("radio:{}", uppercase["uuid"].as_str().unwrap())]);
+        }
+        let (status, removed, _) =
+            http(address, "PATCH", &path, Some(&alice), &removal.to_string());
+        assert_eq!(status, 200, "{removed}");
+        assert_eq!(
+            removed["member_count"], 0,
+            "legacy snapshot selector={snapshot}"
+        );
+    }
     server.abort();
 }

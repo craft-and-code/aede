@@ -336,6 +336,13 @@ fn handle_command(
         send_error(&output, "server is shutting down")?;
         return Ok(());
     }
+    let _admission = match state.jobs.reserve_delegated() {
+        Ok(reservation) => reservation,
+        Err(error) => {
+            send_error(&output, &error.message)?;
+            return Ok(());
+        }
+    };
     let data_dir = std::fs::canonicalize(&state.data_dir)?;
     let kind = match request.command.as_str() {
         "fetch" => "identification",
@@ -455,10 +462,8 @@ fn handle_command(
         &mut known,
         &mut reported_failure,
     ));
-    let scanned_at = tokio::runtime::Handle::current()
-        .block_on(state.catalog.read())
-        .as_ref()
-        .map(|catalog| catalog.scanned_at);
+    let scanned_at =
+        tokio::runtime::Handle::current().block_on(crate::runtime::catalog_scanned_at(&state));
     if cancelled {
         let _ = state.events.send(CatalogEvent::TaskFailed {
             task_id,

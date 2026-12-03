@@ -262,6 +262,153 @@ fn movement_queries_are_public_catalog_data() {
     assert!(public_query("movement:Allegro").is_ok());
 }
 
+#[tokio::test]
+async fn m2_query_audit_literal_hyphens_do_not_consume_negation_budget() {
+    use tower::ServiceExt;
+    let fixture = Fixture::new();
+    let ids: Vec<_> = (0..8)
+        .map(|index| format!("0000000{index}-1111-4111-8111-111111111111"))
+        .collect();
+    let files = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let mut tags = RawTags::default();
+            for (key, value) in [
+                ("artist", "Example Player"),
+                ("album", "Example Album"),
+                ("musicbrainz_recordingid", id.as_str()),
+            ] {
+                tags.insert(key, value);
+            }
+            tags.insert("title", format!("Track {index:02}"));
+            ScannedFile {
+                path: format!("/music/query/{index:02}.flac"),
+                size: 1,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let catalog = aede_core::model::build(files, vec!["/music".into()], 1, &[]);
+    store::save_catalog_only(&catalog, &store::catalog_path(&fixture.dir)).unwrap();
+    *fixture.state.catalog.write().await = Some(catalog);
+    let expression = ids
+        .iter()
+        .map(|id| format!("recording.mbid:={id}"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let quoted = ids
+        .iter()
+        .map(|id| format!("recording.mbid:=\"{id}\""))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    assert_eq!(
+        query::parse(&expression).unwrap(),
+        query::parse(&quoted).unwrap()
+    );
+    assert!(public_query(&format!("{}title:Track", "-".repeat(MAX_QUERY_PARTS - 1))).is_ok());
+    assert!(public_query(&format!("{}title:Track", "-".repeat(MAX_QUERY_PARTS))).is_err());
+    let negations = format!("{}title:Track", "-".repeat(MAX_QUERY_PARTS));
+    let quoted_negations = format!("\"{negations}\"");
+    assert_eq!(
+        query::parse(&quoted_negations).unwrap(),
+        query::parse(&negations).unwrap()
+    );
+    assert!(
+        public_query(&quoted_negations).is_err(),
+        "quoted leading negations still consume the public complexity budget"
+    );
+    assert!(public_query(&format!("\"\"{quoted_negations}")).is_err());
+    assert!(public_query(&format!("\"{}\"title:Track", "-".repeat(MAX_QUERY_PARTS))).is_err());
+    assert_eq!(
+        public_query("\"\"title:Track").unwrap(),
+        public_query("title:Track").unwrap()
+    );
+    for (count, allowed) in [(31, true), (32, false)] {
+        assert_eq!(
+            public_query(&format!(
+                "{}title:Track{}",
+                "(".repeat(count),
+                ")".repeat(count)
+            ))
+            .is_ok(),
+            allowed
+        );
+    }
+    for (count, allowed) in [(MAX_QUERY_PARTS, true), (MAX_QUERY_PARTS + 1, false)] {
+        assert_eq!(
+            public_query(&vec!["title:Track"; count].join(" ")).is_ok(),
+            allowed
+        );
+    }
+    let app = routes().with_state(fixture.state.clone());
+    let mut baseline = None;
+    let mut failures = Vec::new();
+    for (spelling, expression) in [("quoted", &quoted), ("unquoted", &expression)] {
+        for method in ["GET", "HEAD"] {
+            let uri = format!("/api/v1/query?q={}&offset=2&limit=3", encoded(expression));
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), 100_000)
+                .await
+                .unwrap();
+            if status != StatusCode::OK {
+                failures.push((
+                    spelling,
+                    method,
+                    status,
+                    String::from_utf8_lossy(&body).into_owned(),
+                ));
+                continue;
+            }
+            if method == "HEAD" {
+                assert!(body.is_empty());
+            } else {
+                let page: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(page["total"], 8);
+                assert_eq!(page["offset"], 2);
+                assert_eq!(page["limit"], 3);
+                assert_eq!(
+                    page["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| row["title"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    ["Track 02", "Track 03", "Track 04"]
+                );
+                if let Some(baseline) = &baseline {
+                    assert_eq!(
+                        &page, baseline,
+                        "quoting a literal identifier must not change its selection"
+                    );
+                } else {
+                    baseline = Some(page);
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "literal identifier hyphens were rejected as query operators: {failures:?}"
+    );
+}
+
 #[test]
 fn inspection_query_uses_public_core_semantics_and_refuses_personal_fields() {
     with_server(|address, fixture| {

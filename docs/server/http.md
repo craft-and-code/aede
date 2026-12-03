@@ -55,6 +55,8 @@ Catalog lists and entity details, including the original `/artists`, `/releases`
 
 The HTTP status gives the broad outcome; `error.code` is the stable value software should inspect. The human explanation in `message` may change.
 
+After transport, authentication and policy admission, an unknown native route returns `404 not_found` and an unsupported method returns `405 method_not_allowed` without loading the catalogue. A cold SQLite graph or a catalogue writer cannot turn those refusals into catalogue-busy errors. Native GET/HEAD responses retain their final access check.
+
 | Status / code | What to do |
 | --- | --- |
 | 400 `invalid_query`, `invalid_parameters`, `invalid_reference` | Check the route's parameter names, selector and value types. |

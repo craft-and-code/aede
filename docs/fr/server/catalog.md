@@ -16,6 +16,8 @@ curl --get 'http://127.0.0.1:8787/api/v1/albums' \
 
 Les `items` contiennent `reference,title,year,album_artist,track_count,cover_path`. Suivez `album_artist` avec la route artiste. `cover_path` est un chemin local, pas une adresse de téléchargement d’image. `null` indique une valeur inconnue. Deux éditions peuvent partager un titre : utilisez leurs références pour le détail. Les paramètres invalides/répétés renvoient `400 invalid_query` ou une erreur de pagination ; une recherche sans album renvoie normalement une page vide.
 
+Les filtres sélectionnent directement les éditions, y compris celles qui ne contiennent aucune piste. Les filtres d’artiste, de label, de genre d’édition et d’année conservent donc les éditions vides correspondantes ; leurs pages de pistes restent vides. Les noms recherchent tous les fragments normalisés correspondants, même si un nom est aussi une correspondance exacte ; les noms inconnus sont refusés.
+
 ### HEAD /api/v1/albums
 
 Même validation des filtres. `curl -I 'http://127.0.0.1:8787/api/v1/albums?limit=10'` vérifie la réponse sans télécharger le JSON.

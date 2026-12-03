@@ -1,6 +1,535 @@
 use super::*;
 use crate::test_support::sample_state;
 
+#[test]
+fn m2_selectors_audit_image_member_tag_search_matches_json_and_sqlite_pages() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{encoded, start_server, test_runtime};
+    use aede_core::{
+        json::Json as CoreJson,
+        model::{self, ScannedFile},
+        tags::RawTags,
+    };
+
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let state = fixture.0.clone();
+        let catalog = model::build(
+            (0..3)
+                .map(|index| {
+                    let mut tags = RawTags::default();
+                    tags.insert("title", format!("Tune {index}"));
+                    tags.insert("album", "Album");
+                    tags.insert("artist", "Player");
+                    if index < 2 {
+                        tags.insert("comment", format!("MemberNeedle{index}"));
+                        tags.insert(&format!("memberfield{index}"), "Custom value");
+                    } else {
+                        tags.insert("ordinaryfield", "OrdinaryNeedle");
+                    }
+                    ScannedFile {
+                        path: format!("/music/{index}/track.flac"),
+                        size: 100,
+                        mtime: 1,
+                        tags,
+                        folder_cover: None,
+                        sidecar: None,
+                        integrity: None,
+                        fingerprint: None,
+                    }
+                })
+                .collect(),
+            vec!["/music".into()],
+            42,
+            &[],
+        );
+        // Build only retained metadata: no physical image or decoder is needed.
+        let mut raw = store::to_json(&catalog);
+        let files = raw.get("file").unwrap().as_arr().unwrap().to_vec();
+        let entries = files
+            .iter()
+            .take(2)
+            .enumerate()
+            .map(|(index, file)| {
+                let mut member = file.clone();
+                member.set("path", format!("Album/0{index}.flac").into());
+                member
+            })
+            .collect();
+        let mut image = files[0].clone();
+        image.set("path", "/music/disc.iso".into());
+        image.set("container", "iso".into());
+        image.set("size", 4096u64.into());
+        let mut container_tags = CoreJson::obj();
+        container_tags.set(
+            "containerfield",
+            CoreJson::Arr(vec!["ContainerNeedle".into()]),
+        );
+        image.set("tags", container_tags);
+        let mut metadata = CoreJson::obj();
+        metadata.set("filesystem", "iso9660".into());
+        metadata.set("entries", CoreJson::Arr(entries));
+        image.set("data_image", metadata);
+        let mut ordinary = files[2].clone();
+        ordinary.set("id", 1u32.into());
+        raw.set("file", CoreJson::Arr(vec![image, ordinary]));
+        let CoreJson::Obj(root) = &mut raw else {
+            unreachable!()
+        };
+        let Some(CoreJson::Arr(tracks)) = root.get_mut("track") else {
+            unreachable!()
+        };
+        for (index, track) in tracks.iter_mut().enumerate() {
+            track.set("file_id", (if index < 2 { 0u32 } else { 1u32 }).into());
+            if index < 2 {
+                track.set("image_member", format!("Album/0{index}.flac").into());
+            }
+        }
+        let catalog = store::from_json(&raw).unwrap();
+        let canonical = store::to_json(&catalog);
+        assert_eq!(catalog.files.len(), 2);
+        assert_eq!(catalog.tracks.len(), 3);
+        let references: Vec<_> = catalog
+            .tracks
+            .iter()
+            .map(|track| {
+                EntityRef::of(&catalog, EntityKind::Track, track.id)
+                    .unwrap()
+                    .to_token()
+            })
+            .collect();
+        let path = store::catalog_path(&state.data_dir);
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let loaded = store::load_catalog_only(&path).unwrap().unwrap();
+        assert_eq!(store::to_json(&loaded), canonical);
+        *state.catalog.write().await = Some(loaded);
+        let mut publication = crate::runtime::storage_stamp(&path);
+        let (address, server) = start_server(state.clone()).await;
+        let token = login(address, "alice");
+        let read = |path: &str| {
+            let (status, value, _) = http(address, "GET", path, Some(&token), "");
+            assert_eq!(status, 200, "{path}: {value}");
+            value
+        };
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for sqlite in [false, true] {
+            if sqlite {
+                {
+                    let _lock = aede_core::store_lock::StoreLock::acquire(&state.data_dir).unwrap();
+                    assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+                }
+                crate::runtime::refresh_catalog(&path, &state, &mut publication, &mut None).await;
+                assert!(state.catalog.read().await.is_none());
+            }
+            for (query, ids) in [
+                ("MemberNeedle0", vec![0]),
+                ("memberfield0", vec![0]),
+                ("MemberNeedle1", vec![1]),
+                ("memberfield1", vec![1]),
+                ("MemberNeedle", vec![0, 1]),
+                ("ContainerNeedle", vec![]),
+                ("containerfield", vec![]),
+                ("ordinaryfield", vec![2]),
+                ("OrdinaryNeedle", vec![2]),
+            ] {
+                for offset in 0..=ids.len() {
+                    let page = read(&format!(
+                        "/api/v1/presentation/tracks?q={}&offset={offset}&limit=1",
+                        encoded(query)
+                    ));
+                    let items = page["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| row["reference"].as_str().unwrap().to_owned())
+                        .collect::<Vec<_>>();
+                    actual.push((
+                        sqlite,
+                        query,
+                        offset,
+                        page["total"].as_u64().unwrap(),
+                        items,
+                    ));
+                    expected.push((
+                        sqlite,
+                        query,
+                        offset,
+                        ids.len() as u64,
+                        ids.iter()
+                            .skip(offset)
+                            .take(1)
+                            .map(|&id| references[id].clone())
+                            .collect::<Vec<_>>(),
+                    ));
+                }
+            }
+            let browse = json!({
+                "view":"tracks", "mode":"none", "query":"MemberNeedle0",
+                "years":[0,9999], "alphabet":[0,26], "includeUnknownYear":true
+            });
+            let page = read(&format!(
+                "/api/v1/presentation/tracks?browse={}&histogram=true",
+                encoded(&browse.to_string())
+            ));
+            assert_eq!(
+                page["total"], 1,
+                "sqlite={sqlite}: browse reads member tags"
+            );
+            assert_eq!(page["items"][0]["reference"], references[0]);
+            let detail = read(&format!("/api/v1/track?ref={}", encoded(&references[0])));
+            assert_eq!(detail["tags"]["comment"], json!(["MemberNeedle0"]));
+            assert!(detail["tags"].get("containerfield").is_none());
+        }
+        server.abort();
+        assert_eq!(actual, expected);
+    });
+}
+
+#[tokio::test]
+async fn m2_contracts_audit_album_artist_filters_resolve_the_same_identity_as_artist_pages() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{encoded, start_server};
+    use aede_core::{model::ScannedFile, store_lock::StoreLock, tags::RawTags};
+
+    const AMBIGUOUS: &str = "11111111-2222-4333-8444-55555555555a";
+    const PRIORITY: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const UNIQUE: &str = "12345678-9abc-4def-8123-456789abcdef";
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let path = store::catalog_path(&state.data_dir);
+    let files = (0..6)
+        .map(|index| {
+            let mut tags = RawTags::default();
+            tags.insert("title", "Opening");
+            tags.insert("album", format!("Album {index}"));
+            tags.insert("artist", format!("Player {index}"));
+            ScannedFile {
+                path: format!("/music/{index}/opening.flac"),
+                size: 100,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let mut catalog = aede_core::model::build(files, vec!["/music".into()], 42, &[]);
+    assert_eq!(catalog.artists.len(), 6);
+    assert_eq!(catalog.releases.len(), 6);
+    // Retained catalogues can contain conflicting tags or a legacy exact key.
+    catalog.artists[0].mbid = Some(AMBIGUOUS.into());
+    catalog.artists[1].mbid = Some(AMBIGUOUS.to_ascii_uppercase());
+    catalog.artists[2].key = format!("mbid:{PRIORITY}");
+    catalog.artists[3].mbid = Some(PRIORITY.into());
+    catalog.artists[4].mbid = Some(UNIQUE.into());
+    catalog.artists[5].mbid = Some("Legacy-Artist".into());
+    let composers: Vec<_> = catalog
+        .credits
+        .iter()
+        .filter(|credit| credit.entity_kind == EntityKind::Track)
+        .cloned()
+        .map(|mut credit| {
+            credit.role = "composer".into();
+            credit
+        })
+        .collect();
+    assert_eq!(composers.len(), 6);
+    catalog.credits.extend(composers);
+    let artist_refs: Vec<_> = catalog
+        .artists
+        .iter()
+        .map(|row| reference_of(&catalog, EntityKind::Artist, row.id).unwrap())
+        .collect();
+    let album_refs: Vec<_> = catalog
+        .artists
+        .iter()
+        .map(|artist| {
+            let release = catalog
+                .releases
+                .iter()
+                .find(|release| release.album_artist_id == Some(artist.id))
+                .unwrap();
+            reference_of(&catalog, EntityKind::Release, release.id).unwrap()
+        })
+        .collect();
+    let mut cases: Vec<_> = artist_refs
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(index, token)| (token, Some(index)))
+        .collect();
+    cases.extend([
+        (format!("artist:mbid:{UNIQUE}"), Some(4)),
+        (
+            format!("artist:mbid:{}", UNIQUE.to_ascii_uppercase()),
+            Some(4),
+        ),
+        (format!("artist:mbid:{PRIORITY}"), Some(2)),
+        (
+            format!("artist:mbid:{}", PRIORITY.to_ascii_uppercase()),
+            Some(3),
+        ),
+        (format!("artist:mbid:{AMBIGUOUS}"), None),
+        (
+            format!("artist:mbid:{}", AMBIGUOUS.to_ascii_uppercase()),
+            None,
+        ),
+        ("artist:mbid:Legacy-Artist".into(), Some(5)),
+        ("artist:mbid:legacy-artist".into(), None),
+        ("artist:unknown".into(), None),
+    ]);
+    let data = aede_core::user::UserData::default();
+    let context = aede_core::query::Context::new(&catalog, &data, "alice");
+    for (token, expected) in &cases {
+        assert_eq!(
+            EntityRef::parse_token(token).unwrap().resolve(&catalog),
+            expected.map(|id| id as Id),
+            "Core identity baseline for {token}"
+        );
+        let rule = json!({
+            "view":"composers", "composers":[token], "mode":"none",
+            "years":[0,9999], "alphabet":[0,26], "includeUnknownYear":true, "query":""
+        });
+        let query = aede_core::query::parse(&format!("browse-v1:{rule}")).unwrap();
+        let expected_tracks = expected
+            .map(|artist| {
+                catalog
+                    .releases
+                    .iter()
+                    .find(|release| release.album_artist_id == Some(artist as Id))
+                    .unwrap()
+                    .track_ids
+                    .clone()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            aede_core::query::run(&query, &context),
+            expected_tracks,
+            "Core composer collection for {token}"
+        );
+    }
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let mut known = crate::runtime::storage_stamp(&path);
+    {
+        let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+    }
+    crate::runtime::refresh_catalog(&path, state, &mut known, &mut None).await;
+    assert!(state.catalog.read().await.is_none());
+    let stored_path = store::catalog_path(&state.data_dir);
+    let before = std::fs::read(&stored_path).unwrap();
+    let (address, server) = start_server(state.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let token = login(address, "alice");
+        let (_, all, _) = http(
+            address,
+            "GET",
+            "/api/v1/presentation/albums",
+            Some(&token),
+            "",
+        );
+        assert_eq!(all["total"], 6);
+        let (_, all_composers, _) = http(
+            address, "GET", "/api/v1/presentation/albums?view=composers&composers=%5B%5D&limit=1",
+            Some(&token), "",
+        );
+        assert_eq!(all_composers["total"], 6);
+        for (reference, expected) in cases {
+            for offset in [0, 1] {
+                for (route, selector, references) in [
+                    ("artists", "ref", &artist_refs),
+                    ("albums", "artist", &album_refs),
+                    ("albums", "composers", &album_refs),
+                ] {
+                    let selector = if selector == "composers" {
+                        format!("view=composers&composers={}", encoded(&json!([reference]).to_string()))
+                    } else {
+                        format!("{selector}={}", encoded(&reference))
+                    };
+                    let url = format!(
+                        "/api/v1/presentation/{route}?{selector}&offset={offset}&limit=1"
+                    );
+                    for method in ["GET", "HEAD"] {
+                        let (status, page, _) = http(address, method, &url, Some(&token), "");
+                        assert_eq!(status, 200, "{method} {url}: {page}");
+                        if method == "HEAD" {
+                            assert!(page.is_null());
+                            continue;
+                        }
+                        assert_eq!(
+                            page["total"],
+                            usize::from(expected.is_some()),
+                            "{url}: {page}"
+                        );
+                        assert_eq!(page["offset"], offset);
+                        let actual: Vec<_> = page["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|row| row["reference"].as_str().unwrap())
+                            .collect();
+                        let expected: Vec<_> = expected
+                            .into_iter()
+                            .skip(offset)
+                            .map(|index| references[index].as_str())
+                            .collect();
+                        assert_eq!(actual, expected, "{url}");
+                    }
+                }
+            }
+        }
+        for reference in [
+            "artist:unknown".to_owned(),
+            format!("artist:mbid:{AMBIGUOUS}"),
+            "artist:mbid:legacy-artist".to_owned(),
+        ] {
+            let url = format!(
+                "/api/v1/presentation/albums?artist={}&sort=name&histogram=true&alphabet=true&limit=1",
+                encoded(&reference)
+            );
+            let (status, page, _) = http(address, "GET", &url, Some(&token), "");
+            assert_eq!(status, 200, "{url}: {page}");
+            assert_eq!(page["total"], 0);
+            assert_eq!(page["items"], json!([]));
+            assert_eq!(page["alphabet"], json!([]));
+            assert_eq!(page["histogram"], json!({"years":[],"alphabet":[]}));
+        }
+    })
+    .await
+    .unwrap();
+    assert!(state.catalog.read().await.is_none());
+    assert!(
+        std::fs::read(stored_path).unwrap() == before,
+        "reference reads rewrote the catalogue"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn m2_sqlite_audit_indexed_name_ties_keep_catalogue_order_through_pagination() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::start_server;
+    use aede_core::{model::ScannedFile, store_lock::StoreLock, tags::RawTags};
+
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let path = store::catalog_path(&state.data_dir);
+    let mut known = crate::runtime::storage_stamp(&path);
+    let files = ["Same Album", "Same Album", "Zebra Album"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, album)| {
+            let mut tags = RawTags::default();
+            tags.insert("title", "Opening");
+            tags.insert("album", album);
+            tags.insert("artist", format!("Artist {index}"));
+            ScannedFile {
+                path: format!("/music/{index}/opening.flac"),
+                size: 100,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let mut catalog = aede_core::model::build(files, vec!["/music".into()], 42, &[]);
+    assert_eq!(catalog.artists.len(), 3);
+    assert_eq!(catalog.releases.len(), 3);
+    for (index, artist) in catalog.artists.iter_mut().enumerate() {
+        artist.sort_name = if index < 2 {
+            "Same Artist"
+        } else {
+            "Zebra Artist"
+        }
+        .into();
+    }
+    let artist_refs: Vec<_> = catalog
+        .artists
+        .iter()
+        .map(|row| reference_of(&catalog, EntityKind::Artist, row.id).unwrap())
+        .collect();
+    let album_refs: Vec<_> = catalog
+        .releases
+        .iter()
+        .map(|row| reference_of(&catalog, EntityKind::Release, row.id).unwrap())
+        .collect();
+    store::save_catalog_only(&catalog, &path).unwrap();
+    crate::runtime::refresh_catalog(&path, state, &mut known, &mut None).await;
+    let (address, server) = start_server(state.clone()).await;
+    let expected_artists = artist_refs.clone();
+    let expected_albums = album_refs.clone();
+    tokio::task::spawn_blocking(move || {
+        let token = login(address, "alice");
+        for (route, sort, references) in [
+            ("artists", "name", expected_artists),
+            ("albums", "title", expected_albums),
+        ] {
+            for order in ["asc", "desc"] {
+                let expected = if order == "asc" { [0, 1, 2] } else { [2, 0, 1] };
+                let (status, page, _) = http(
+                    address,
+                    "GET",
+                    &format!("/api/v1/{route}?sort={sort}&order={order}"),
+                    Some(&token),
+                    "",
+                );
+                assert_eq!(status, 200, "{page}");
+                let actual: Vec<_> = page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["reference"].as_str().unwrap())
+                    .collect();
+                assert_eq!(
+                    actual,
+                    expected
+                        .iter()
+                        .map(|index| references[*index].as_str())
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    })
+    .await
+    .unwrap();
+    {
+        let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+    }
+    crate::runtime::refresh_catalog(&path, state, &mut known, &mut None).await;
+    assert!(state.catalog.read().await.is_none());
+    tokio::task::spawn_blocking(move || {
+        let token = login(address, "alice");
+        for (route, references) in [("artists", artist_refs), ("albums", album_refs)] {
+            for order in ["asc", "desc"] {
+                let expected = if order == "asc" { [0, 1, 2] } else { [2, 0, 1] };
+                for offset in 0..=3 {
+                    let url = format!("/api/v1/presentation/{route}?sort=name&order={order}&limit=1&offset={offset}");
+                    let (status, page, _) = http(address, "GET", &url, Some(&token), "");
+                    assert_eq!(status, 200, "{url}: {page}");
+                    assert_eq!(page["total"], 3);
+                    assert_eq!(page["offset"], offset);
+                    assert_eq!(page["limit"], 1);
+                    let actual: Vec<_> = page["items"].as_array().unwrap().iter().map(|row| row["reference"].as_str().unwrap()).collect();
+                    assert_eq!(actual, expected.iter().skip(offset).take(1).map(|index| references[*index].as_str()).collect::<Vec<_>>(), "{url}");
+                }
+            }
+            let (status, page, _) = http(address, "GET", &format!("/api/v1/presentation/{route}?sort=catalog&order=desc"), Some(&token), "");
+            assert_eq!(status, 200, "{page}");
+            let actual: Vec<_> = page["items"].as_array().unwrap().iter().map(|row| row["reference"].as_str().unwrap()).collect();
+            assert_eq!(actual, [2, 1, 0].iter().map(|index| references[*index].as_str()).collect::<Vec<_>>());
+        }
+    }).await.unwrap();
+    assert!(state.catalog.read().await.is_none());
+    server.abort();
+}
+
 #[tokio::test]
 async fn queued_public_play_waits_for_preparation_capacity_without_changing_rows() {
     let state = sample_state();
@@ -255,6 +784,152 @@ async fn personal_catalogue_pages_resolve_requested_references_without_listing_t
         )
         .await
         .is_err()
+    );
+
+    use aede_core::{model::ScannedFile, tags::RawTags};
+    use tower::ServiceExt;
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let state = &fixture.0;
+    let files = [
+        ("Edition A", "11111111-1111-4111-8111-111111111111"),
+        ("Edition B", "22222222-2222-4222-8222-222222222222"),
+    ]
+    .into_iter()
+    .map(|(edition, mbid)| {
+        let mut tags = RawTags::default();
+        for (key, value) in [
+            ("artist", "Example Artist"),
+            ("albumartist", "Example Artist"),
+            ("album", edition),
+            ("title", "Example Song"),
+            ("musicbrainz_albumid", mbid),
+            (
+                "musicbrainz_releasegroupid",
+                "33333333-3333-4333-8333-333333333333",
+            ),
+        ] {
+            tags.insert(key, value);
+        }
+        ScannedFile {
+            path: format!("/music/{edition}/01.flac"),
+            size: 1,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }
+    })
+    .collect();
+    let catalog = aede_core::model::build(files, vec!["/music".into()], 1, &[]);
+    let representatives = aede_core::user::preferred_editions::representatives(&catalog, &[]);
+    assert_eq!(representatives.len(), 1);
+    let second = catalog
+        .releases
+        .iter()
+        .find(|release| !representatives.contains(&release.id))
+        .unwrap();
+    assert_eq!(second.title, "Edition B");
+    let second = reference_of(&catalog, EntityKind::Release, second.id).unwrap();
+    let batch_artist = reference_of(&catalog, EntityKind::Artist, catalog.artists[0].id).unwrap();
+    let representative = reference_of(&catalog, EntityKind::Release, representatives[0]).unwrap();
+    let path = store::catalog_path(&state.data_dir);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    *state.catalog.write().await = Some(catalog);
+    let mut known = crate::runtime::storage_stamp(&path);
+    let batch = format!(
+        "/api/v1/presentation/albums?refs={}",
+        crate::test_support::encoded(&json!([second]).to_string())
+    );
+    let artist_batch = format!(
+        "/api/v1/presentation/artists?refs={}",
+        crate::test_support::encoded(&json!([batch_artist]).to_string())
+    );
+    let mut accepted = Vec::new();
+    for sqlite in [false, true] {
+        if sqlite {
+            let lock = StoreLock::acquire(&state.data_dir).unwrap();
+            assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+            drop(lock);
+            crate::runtime::refresh_catalog(&path, state, &mut known, &mut None).await;
+        }
+        let app = routes().with_state(state.clone());
+        for (uri, expected) in [
+            (batch.as_str(), second.as_str()),
+            (artist_batch.as_str(), batch_artist.as_str()),
+            (
+                "/api/v1/presentation/albums?separate_editions=false",
+                representative.as_str(),
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "sqlite={sqlite}, {uri}");
+            let value: Value = serde_json::from_slice(
+                &axum::body::to_bytes(response.into_body(), 100_000)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(value["total"], 1, "sqlite={sqlite}: {value}");
+            assert_eq!(
+                value["items"][0]["reference"], expected,
+                "sqlite={sqlite}: {value}"
+            );
+        }
+        for (kind, selector, options) in [
+            (
+                "album",
+                &batch,
+                &["separate_editions", "alphabet", "histogram"][..],
+            ),
+            ("artist", &artist_batch, &["alphabet", "histogram"][..]),
+        ] {
+            for method in ["GET", "HEAD"] {
+                for &option in options {
+                    for enabled in [false, true] {
+                        let uri = format!("{selector}&{option}={enabled}");
+                        let response = app
+                            .clone()
+                            .oneshot(
+                                Request::builder()
+                                    .method(method)
+                                    .uri(&uri)
+                                    .body(axum::body::Body::empty())
+                                    .unwrap(),
+                            )
+                            .await
+                            .unwrap();
+                        let status = response.status();
+                        let bytes = axum::body::to_bytes(response.into_body(), 100_000)
+                            .await
+                            .unwrap();
+                        if method == "HEAD" {
+                            assert!(bytes.is_empty(), "HEAD must not return a catalogue body");
+                        }
+                        if status != StatusCode::BAD_REQUEST {
+                            accepted.push((sqlite, kind, method, option, enabled, status));
+                        } else if method == "GET" {
+                            let value: Value = serde_json::from_slice(&bytes).unwrap();
+                            assert_eq!(value["error"]["code"], "invalid_query");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "reference batches accepted an incompatible option (sqlite, kind, method, option, enabled, status): {accepted:?}"
     );
 }
 
@@ -1173,12 +1848,14 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
         assert_eq!(ancient["items"][0]["title"], "...Zeppelin");
         assert_eq!(ancient["items"][0]["browse_initial"], "A");
         let first = read(&format!("{base}&alphabet=true"));
-        let histogram = read(&format!("{base}&initial_min=5&initial_max=5&histogram=true"));
+        // Title filters retain the article, independently of the E sort landmark.
+        assert_eq!(read(&format!("{base}&initial_min=5&initial_max=5"))["total"], 0);
+        let histogram = read(&format!("{base}&initial_min=20&initial_max=20&histogram=true"));
         assert_eq!(histogram["total"], 1);
         assert_eq!(histogram["histogram"]["years"], json!([{"value":2000,"count":1}]));
         assert_eq!(
             histogram["histogram"]["alphabet"],
-            json!([{"value":0,"count":2},{"value":5,"count":1},{"value":26,"count":1}])
+            json!([{"value":0,"count":2},{"value":20,"count":1},{"value":26,"count":1}])
         );
         let histogram = read("/api/v1/presentation/artists?view=artists&sort=name&limit=1&year_min=2010&year_max=2010&histogram=true");
         assert_eq!(histogram["histogram"]["years"], json!([{"value":2000,"count":4},{"value":2010,"count":1}]));

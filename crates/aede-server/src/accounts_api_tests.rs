@@ -77,6 +77,25 @@ fn session_revocation_confirms_the_stable_owner_before_revoking_a_reused_login()
                 200
             );
         }
+        let account_path = aede_core::accounts::accounts_path(&fixture.0.data_dir);
+        let before_array = std::fs::read(&account_path).unwrap();
+        let positional = serde_json::json!([&replacement]).to_string();
+        let (status, result, _) = http(
+            address,
+            "DELETE",
+            "/api/admin/v1/accounts/alice/sessions",
+            Some(&administrator),
+            &positional,
+        );
+        assert_eq!(
+            (
+                status,
+                std::fs::read(&account_path).unwrap() == before_array,
+                http(address, "GET", "/api/auth/v1/session", Some(&active), "").0
+            ),
+            (400, true, 200),
+            "a positional body must neither revoke a session nor replace credentials: {result}"
+        );
         let confirmed = serde_json::json!({"expected_owner":replacement}).to_string();
         assert_eq!(
             http(

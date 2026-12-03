@@ -90,8 +90,8 @@ fn required_text(params: &Parameters) -> Result<&str, ApiError> {
     Ok(value)
 }
 
-pub(super) fn held_sources(data_dir: &Path) -> Result<sources::Sources, ApiError> {
-    sources::load(&sources::sources_path(data_dir))
+pub(super) fn held_sources(state: &ApiState) -> Result<sources::Sources, ApiError> {
+    let held = sources::load(&sources::sources_path(&state.data_dir))
         .map(|held| held.unwrap_or_default())
         .map_err(|failure| {
             eprintln!("API source inspection failed: {failure}");
@@ -100,7 +100,8 @@ pub(super) fn held_sources(data_dir: &Path) -> Result<sources::Sources, ApiError
                 "sources_unavailable",
                 "stored source claims could not be read",
             )
-        })
+        })?;
+    parental::visible_sources(state, held)
 }
 
 pub(super) enum PlaybackReadFailure {
@@ -316,7 +317,7 @@ async fn diagnose(
             })?
             .ok_or_else(unavailable)?;
         let catalog = crate::parental::view_owned(state, catalog)?;
-        let held = held_sources(&state.data_dir)?;
+        let held = held_sources(state)?;
         Ok(diagnosis(
             &catalog,
             &held,
@@ -566,7 +567,7 @@ async fn statistics(
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let publication = state.parental.catalog_revision();
         let build = || {
-            held_sources(&state.data_dir)
+            held_sources(state)
                 .map(|sources| StatisticsReport::build(catalog, &sources, publication))
         };
         // The shared slot holds only the unrestricted projection. Supervised catalogues
@@ -790,32 +791,28 @@ async fn search(
 
 fn public_query(expression: &str) -> Result<query::Query, ApiError> {
     // Bound tokens/parentheses/unary negations before the recursive core parser.
-    // Quoted values remain intact, using the parser's single/double quote rules.
+    // Core removes quotes before interpreting leading minus signs. Quotes
+    // protect delimiters, but do not turn those signs into a token body.
     let mut quote = None;
-    let mut in_word = false;
+    let mut body_started = false;
     let mut parts = 0;
     for ch in expression.chars() {
         match quote {
             Some(current) if current == ch => quote = None,
-            Some(_) => {}
             None if ch == '\'' || ch == '"' => {
                 quote = Some(ch);
-                if !in_word {
-                    parts += 1;
-                }
-                in_word = true;
             }
-            None if ch == '(' || ch == ')' || ch == '-' => {
+            None if ch == '(' || ch == ')' => {
                 parts += 1;
-                in_word = false;
+                body_started = false;
             }
-            None if ch.is_whitespace() => in_word = false,
-            None => {
-                if !in_word {
-                    parts += 1;
-                }
-                in_word = true;
+            None if ch.is_whitespace() => body_started = false,
+            _ if ch == '-' && !body_started => parts += 1,
+            _ if !body_started => {
+                parts += 1;
+                body_started = true;
             }
+            _ => {}
         }
         if parts > MAX_QUERY_PARTS {
             return Err(invalid_query(
@@ -950,13 +947,7 @@ async fn run_query(
     inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        query_items(
-            catalog,
-            &held_sources(&state.data_dir)?,
-            &parsed,
-            sort,
-            window,
-        )
+        query_items(catalog, &held_sources(state)?, &parsed, sort, window)
     })
     .await
 }
@@ -1059,12 +1050,7 @@ async fn countries(
     inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        country_rows(
-            catalog,
-            &held_sources(&state.data_dir)?,
-            wanted.as_deref(),
-            window,
-        )
+        country_rows(catalog, &held_sources(state)?, wanted.as_deref(), window)
     })
     .await
 }

@@ -38,7 +38,7 @@ pub(super) async fn read(
     let Query(input) = input.map_err(|failure| invalid_query(failure.body_text()))?;
     let (offset, limit) = page_bounds(input.offset.as_deref(), input.limit.as_deref())?;
     inspection::inspect(state, move |state| {
-        let sources = inspection::held_sources(&state.data_dir)?;
+        let sources = inspection::held_sources(state)?;
         let mut counts = [0usize; 4];
         let mut items = Vec::new();
         let selected = input.kind as usize;

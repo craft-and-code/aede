@@ -321,6 +321,15 @@ struct VideoExclusion {
     hidden: bool,
 }
 
+fn video_exclusion_object<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Field<VideoExclusion>, D::Error> {
+    Field::<jobs::Object<VideoExclusion>>::deserialize(deserializer).map(|field| match field {
+        Field::Missing => Field::Missing,
+        Field::Value(value) => Field::Value(value.map(|jobs::Object(value)| value)),
+    })
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnnotationPatch {
@@ -328,7 +337,7 @@ struct AnnotationPatch {
     loved: Field<bool>,
     #[serde(default)]
     album_hidden: Field<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "video_exclusion_object")]
     video_exclusion: Field<VideoExclusion>,
     #[serde(default)]
     album_dsp: Field<String>,
@@ -1596,7 +1605,7 @@ async fn save_collection(
                 ));
             }
             let expression = if input.freeze {
-                let sources = inspection::held_sources(&data_dir)?;
+                let sources = inspection::held_sources(&state)?;
                 let context =
                     aede_core::query::Context::new(catalog, data, &owner.id).with_sources(&sources);
                 aede_core::collections::ManualCollection::freeze(&expression, &context)
@@ -1707,7 +1716,6 @@ async fn collection_albums(
         return Ok(reply);
     }
     runtime::ensure_graph(&state).await?;
-    let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         inspect_personal(&state, |catalog, data| {
             owner.recheck(&state)?;
@@ -1716,7 +1724,7 @@ async fn collection_albums(
                 .ok_or_else(collection_unavailable)?;
             let parsed = aede_core::query::parse(&saved.expression)
                 .map_err(|failure| invalid_query(failure.to_string()))?;
-            let sources = inspection::held_sources(&data_dir)?;
+            let sources = inspection::held_sources(&state)?;
             let context =
                 aede_core::query::Context::new(catalog, &data, &owner.id).with_sources(&sources);
             owner.admit(&state, collection_album_projection(&context, &parsed)?)
@@ -1877,7 +1885,6 @@ async fn collections(
         }
     }
     runtime::ensure_graph(&state).await?;
-    let data_dir = state.data_dir.clone();
     let permit = read_personal_slot(&state.inspection_slots).await?;
     spawn_personal_admitted(permit, move || {
         inspect_personal(&state, |catalog, data| {
@@ -1898,7 +1905,7 @@ async fn collections(
             }
             let rows = ordered_collections(&data, &owner.id, favourites, kind);
             let total = rows.len();
-            let sources = inspection::held_sources(&data_dir)?;
+            let sources = inspection::held_sources(&state)?;
             let context =
                 aede_core::query::Context::new(catalog, &data, &owner.id).with_sources(&sources);
             let listen_later_selection = user::AlbumSelection::new(&data, &owner.id);
@@ -1950,10 +1957,12 @@ async fn collections(
 }
 
 fn own_annotations(data: &UserData, catalog: &Catalog, owner: &str) -> Vec<AnnotationView> {
+    let mut seen = BTreeSet::new();
     let mut rows: Vec<_> = data
         .annotations
         .iter()
         .filter(|annotation| annotation.owner == owner)
+        .filter(|annotation| seen.insert(&annotation.target))
         .filter_map(|annotation| {
             let id = annotation.target.resolve(catalog)?;
             // Unique legacy references were reconciled before this read. Keep conflicts

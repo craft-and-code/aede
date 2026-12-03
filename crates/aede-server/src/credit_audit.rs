@@ -28,7 +28,7 @@ pub(super) async fn read(
     inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        let sources = inspection::held_sources(&state.data_dir)?;
+        let sources = inspection::held_sources(state)?;
         let recordings = credit_coverage::recordings(catalog, &sources);
         let editions = credit_coverage::editions(catalog, &sources);
         let mut recording_summary = CreditCounts::default();

@@ -3,6 +3,95 @@ use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
 
 #[test]
+fn m2_strict_audit_route_and_method_refusals_precede_catalogue_work() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let path = store::catalog_path(&state.data_dir);
+    let mut publication = runtime::storage_stamp(&path);
+    {
+        let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+    }
+    runtime.block_on(runtime::refresh_catalog(
+        &path,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    assert!(state.sqlite_scan.blocking_read().is_some());
+    assert!(state.catalog.blocking_read().is_none());
+    let path = store::catalog_path(&state.data_dir);
+    let before = std::fs::read(&path).unwrap();
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let token = login(address, "alice");
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for contention in [true, false] {
+        let writer = contention.then(|| StoreLock::try_acquire(&state.data_dir).unwrap());
+        for credential in [None, Some("invalid-session")] {
+            let (status, _, _) = http(address, "POST", "/api/v1/artists", credential, "");
+            assert_eq!(status, 401, "authentication still precedes route admission");
+            assert!(state.catalog.blocking_read().is_none());
+        }
+        let (status, _, _) = http(address, "GET", "/api/v1/status", Some(&token), "");
+        assert_eq!(status, 200);
+        assert!(state.catalog.blocking_read().is_none());
+        for (method, route, wanted, code) in [
+            ("POST", "/api/v1/artists", 405, "method_not_allowed"),
+            ("PATCH", "/api/v1/tracks", 405, "method_not_allowed"),
+            ("GET", "/api/v1/unknown-strict-audit", 404, "not_found"),
+            ("HEAD", "/api/v1/unknown-strict-audit", 404, "not_found"),
+        ] {
+            *state.catalog.blocking_write() = None;
+            let (status, body, headers) = http(address, method, route, Some(&token), "");
+            if wanted == 405 {
+                assert!(
+                    headers.to_ascii_lowercase().contains("allow: get,head\r\n"),
+                    "{headers}"
+                );
+            }
+            if method == "HEAD" {
+                assert!(body.is_null());
+            }
+            actual.push((
+                contention,
+                method,
+                route,
+                status,
+                body["error"]["code"].as_str().map(str::to_owned),
+                state.catalog.blocking_read().is_none(),
+            ));
+            expected.push((
+                contention,
+                method,
+                route,
+                wanted,
+                (method != "HEAD").then(|| code.to_owned()),
+                true,
+            ));
+        }
+        *state.catalog.blocking_write() = None;
+        if contention {
+            let (status, body, _) = http(address, "GET", "/api/v1/artists", Some(&token), "");
+            assert_eq!(
+                status, 429,
+                "a supported catalogue read still needs its snapshot: {body}"
+            );
+            assert!(state.catalog.blocking_read().is_none());
+        }
+        drop(writer);
+    }
+    let (status, page, _) = http(address, "GET", "/api/v1/artists", Some(&token), "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1);
+    assert!(state.catalog.blocking_read().is_some());
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    server.abort();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn account_writes_independent_of_the_catalogue_survive_its_publication() {
     use std::io::{Read, Write};
     use std::net::TcpStream;

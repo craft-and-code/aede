@@ -29,6 +29,11 @@ pub(super) struct Parameters {
 }
 
 pub(super) fn parameters(query: Parameters) -> Result<(usize, usize, Option<String>), ApiError> {
+    if query.reference.is_some() {
+        return Err(invalid_query(
+            "ref is supported only by library M3U file lookup",
+        ));
+    }
     let (offset, limit) = page_bounds(query.offset.as_deref(), query.limit.as_deref())?;
     let q = query
         .q
@@ -81,7 +86,8 @@ impl Scope {
         };
         // An encompassing watched root must never turn any account's retained
         // private exports into shared library files, even with a computable ID.
-        let private_exports = state.data_dir.join("playlists");
+        let private_exports = std::path::absolute(state.data_dir.join("playlists"))
+            .map_err(|_| failure(library_files::Error::InvalidPath))?;
         scope.excluded.push(
             private_exports
                 .to_str()
@@ -223,8 +229,8 @@ async fn list(
 ) -> Result<Response, ApiError> {
     let owner = PersonalOwner::from_request(&state, &request)?;
     empty_body(&body(request).await?)?;
-    let query = parsed_query(input)?;
-    let reference = query.reference.clone();
+    let mut query = parsed_query(input)?;
+    let reference = query.reference.take();
     let include_artwork = query.artwork.unwrap_or(false);
     let (offset, limit, q) = parameters(query)?;
     if include_artwork && limit > 50 {

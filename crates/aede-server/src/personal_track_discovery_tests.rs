@@ -1,6 +1,113 @@
 use super::*;
 use aede_core::model::{Artist, AudioFile, Credit, CreditAttribute, Recording, Release, Work};
 
+#[test]
+fn m2_continuity_audit_discovery_matches_work_uuid_variants_without_folding_legacy_ids() {
+    use aede_core::sources::{Confidence, Facts, SourceRecord, TrackFacts, WorkLink};
+
+    let work = "abcdef01-2345-4678-8abc-def012345678";
+    let upper = work.to_ascii_uppercase();
+    for (left, right, matched) in [
+        (work, upper.as_str(), true),
+        (work, work, true),
+        ("legacy-work", "LEGACY-WORK", false),
+        ("legacy-work", "legacy-work", true),
+        (work, "abcdef02-2345-4678-8abc-def012345678", false),
+    ] {
+        for sourced in [[false, false], [true, true], [false, true], [true, false]] {
+            let mut catalog = Catalog {
+                files: (0..2)
+                    .map(|id| AudioFile {
+                        id,
+                        path: format!("/music/{id}.flac"),
+                        ..Default::default()
+                    })
+                    .collect(),
+                tracks: (0..2)
+                    .map(|id| Track {
+                        id,
+                        file_id: id,
+                        recording_id: id,
+                        title: "Same title".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                recordings: (0..2)
+                    .map(|id| Recording {
+                        id,
+                        mbid: Some(format!("{id:08x}-1111-4111-8111-111111111111")),
+                        track_ids: vec![id],
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let mut sources = Sources::default();
+            for (index, mbid) in [left, right].into_iter().enumerate() {
+                if sourced[index] {
+                    let recording = catalog.recordings[index].mbid.clone().unwrap();
+                    sources.set(SourceRecord {
+                        key: EntityRef::of(&catalog, EntityKind::Track, index as Id)
+                            .unwrap()
+                            .key,
+                        source: aede_core::sources::MUSICBRAINZ.into(),
+                        source_id: Some(recording.clone()),
+                        fetched_at: 7,
+                        confidence: Confidence::Identified,
+                        facts: Facts::Track(TrackFacts {
+                            recording: Some(recording.clone()),
+                            relationships_for: Some(recording),
+                            relationships_complete: true,
+                            works: vec![WorkLink {
+                                mbid: mbid.into(),
+                                title: "Same composition title".into(),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        }),
+                    });
+                } else {
+                    let id = catalog.works.len() as Id;
+                    catalog.works.push(Work {
+                        id,
+                        mbid: mbid.into(),
+                        title: "Same composition title".into(),
+                        key: format!("work {id}"),
+                        recording_ids: vec![index as Id],
+                    });
+                    catalog.recordings[index].work_ids.push(id);
+                }
+            }
+            assert!(sources.work_links(&catalog).iter().all(|link| link.trusted));
+            let catalog_before = aede_core::store::to_json(&catalog);
+            let sources_before = aede_core::sources::to_json(&sources);
+            let data = UserData::default();
+            let policy = user::AlbumSelection::new(&data, "alice");
+            for seed in 0..2 {
+                let rows =
+                    suggestions(&catalog, &sources, &catalog.tracks[seed], &policy, |_| None)
+                        .unwrap();
+                assert_eq!(
+                    rows.len(),
+                    usize::from(matched),
+                    "{left}/{right}, source selection {sourced:?}, seed {seed}"
+                );
+                if matched {
+                    assert_eq!(
+                        rows[0]["reference"],
+                        EntityRef::of(&catalog, EntityKind::Track, (1 - seed) as Id)
+                            .unwrap()
+                            .to_token()
+                    );
+                    assert_eq!(rows[0]["reasons"][0]["kind"], "work");
+                }
+            }
+            assert_eq!(aede_core::store::to_json(&catalog), catalog_before);
+            assert_eq!(aede_core::sources::to_json(&sources), sources_before);
+        }
+    }
+}
+
 #[tokio::test]
 async fn discovery_requires_a_named_account_and_an_exact_track() {
     use crate::accounts_test_support::{Fixture, http, login};

@@ -955,6 +955,8 @@ fn replacing_or_removing_the_catalog_updates_the_snapshot_and_announces_it() {
         let mut known = Some(runtime::StoreStamp {
             catalog: (SystemTime::UNIX_EPOCH, 0),
             conclusions: None,
+            catalog_change: None,
+            conclusions_change: None,
             sqlite: false,
         });
         let mut reported_failure = None;
@@ -984,6 +986,8 @@ fn replacing_or_removing_the_catalog_updates_the_snapshot_and_announces_it() {
         let mut second_watcher = Some(runtime::StoreStamp {
             catalog: (SystemTime::UNIX_EPOCH, 0),
             conclusions: None,
+            catalog_change: None,
+            conclusions_change: None,
             sqlite: false,
         });
         refresh_catalog(&path, &state, &mut second_watcher, &mut reported_failure).await;

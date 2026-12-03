@@ -38,7 +38,9 @@ impl From<&user::RelationAnnotation> for Text {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
+    #[serde(deserialize_with = "jobs::object")]
     expected: Text,
+    #[serde(deserialize_with = "jobs::object")]
     value: Text,
 }
 
@@ -168,7 +170,7 @@ async fn list(
     spawn_personal(state.inspection_slots.clone(), move || {
         let (guard, catalog, data) = locked_personal(&state)?;
         owner.recheck(&state)?;
-        let sources = inspection::held_sources(&state.data_dir)?;
+        let sources = inspection::held_sources(&state)?;
         drop(guard);
         let (total, items) = if let Some(focus) = &focus {
             let edges = incident(&catalog, &sources, focus);
@@ -224,7 +226,7 @@ async fn save(
                 )
             };
             let reference = if let Some(focus) = &focus {
-                let sources = inspection::held_sources(&state.data_dir)?;
+                let sources = inspection::held_sources(&state)?;
                 graph::select(&incident(catalog, &sources, focus), &id)
                     .map_err(|_| unavailable_relation())?
                     .reference

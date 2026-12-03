@@ -55,6 +55,8 @@ Les listes et détails du catalogue, y compris les routes d’origine `/artists`
 
 Le statut HTTP décrit la catégorie de résultat. `error.code` est la valeur stable destinée aux logiciels ; le texte humain `message` peut changer.
 
+Après admission du transport, de l’authentification et des règles d’accès, une route native inconnue renvoie `404 not_found` et une méthode non prise en charge renvoie `405 method_not_allowed` sans charger le catalogue. Un graphe SQLite non encore chargé ou un verrou de rédaction du catalogue ne transforme pas ces refus en erreurs de catalogue occupé. Les réponses natives GET/HEAD conservent leur vérification finale des accès.
+
 | Statut / code | Réaction utile |
 | --- | --- |
 | 400 `invalid_query`, `invalid_parameters`, `invalid_reference` | Vérifiez noms des paramètres, sélecteur et types des valeurs. |

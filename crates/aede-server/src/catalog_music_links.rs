@@ -1,5 +1,6 @@
 //! Bounded navigation over retained catalogue relationships; no provider reads.
 use super::*;
+use aede_core::musicbrainz::id_key;
 use aede_core::sources::Side;
 use serde_json::{Value, json};
 
@@ -121,7 +122,7 @@ pub(super) fn contribution_roles(
     let sourced = sources.credit_links(catalog);
     let mut by_recording = BTreeMap::<Id, Vec<_>>::new();
     for link in sourced.iter().filter(|link| link.trusted && !link.excluded) {
-        let exact = artists.exact(&link.credit.artist_mbid) == Some(artist);
+        let exact = artists.credit(&link.credit) == Some(artist);
         for &recording in &*link.applicable_recording_ids {
             if exact {
                 for id in catalog.tracks_of_recording(recording) {
@@ -158,15 +159,16 @@ pub(super) fn contribution_roles(
                 links.iter().copied(),
             );
             for link in &links {
-                if context.get(&link.artist_mbid) == Some(&artist) {
+                if context.get(aede_core::musicbrainz::id_key(&link.artist_mbid).as_ref())
+                    == Some(&artist)
+                {
                     add_track(*id, &link.role);
                 }
             }
         }
     }
     for link in sources.edition_credit_links(catalog) {
-        if link.trusted && !link.excluded && artists.exact(&link.credit.artist_mbid) == Some(artist)
-        {
+        if link.trusted && !link.excluded && artists.credit(&link.credit) == Some(artist) {
             editions
                 .entry(link.release_id)
                 .or_default()
@@ -221,20 +223,20 @@ pub(super) fn versions(catalog: &Catalog, sources: &Sources, track: Id) -> Resul
         .work_ids
         .iter()
         .filter_map(|&id| catalog.work(id))
-        .map(|work| work.mbid.as_str());
+        .map(|work| id_key(&work.mbid));
     let works: BTreeSet<_> = canonical
         .chain(
             source_links
                 .iter()
                 .filter(|link| link.trusted && link.recording_id == current.id)
-                .map(|link| link.work.mbid.as_str()),
+                .map(|link| id_key(&link.work.mbid)),
         )
         .collect();
     let mut others = BTreeMap::<Id, BTreeSet<&str>>::new();
     for work in catalog
         .works
         .iter()
-        .filter(|work| works.contains(work.mbid.as_str()))
+        .filter(|work| works.contains(id_key(&work.mbid).as_ref()))
     {
         for &id in &work.recording_ids {
             others.entry(id).or_default();
@@ -242,7 +244,7 @@ pub(super) fn versions(catalog: &Catalog, sources: &Sources, track: Id) -> Resul
     }
     for link in source_links
         .iter()
-        .filter(|link| link.trusted && works.contains(link.work.mbid.as_str()))
+        .filter(|link| link.trusted && works.contains(id_key(&link.work.mbid).as_ref()))
     {
         others.entry(link.recording_id).or_default().extend(
             link.work

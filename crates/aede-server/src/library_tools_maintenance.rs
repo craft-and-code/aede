@@ -30,6 +30,7 @@ struct Preview {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Apply {
+    #[serde(deserialize_with = "jobs::object")]
     filter: Filter,
     revision: String,
 }
@@ -105,7 +106,7 @@ async fn preview(State(state): State<ApiState>, request: Request) -> Result<Json
 async fn apply(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
     let access = access(&state, &request)?;
     personal::no_query(&request)?;
-    let input: Apply = serde_json::from_slice(&personal::body(request).await?)
+    let input: Apply = jobs::decode(&personal::body(request).await?)
         .map_err(|_| refused("invalid forgetting confirmation"))?;
     checked(&input.filter)?;
     let reload = state.reload_gate.clone().lock_owned().await;
@@ -121,18 +122,22 @@ async fn apply(State(state): State<ApiState>, request: Request) -> Result<Json<V
         match input.filter.kind {
             Kind::Sources=>{
                 maintenance::forget_sources(&mut held.sources,input.filter.source.as_deref());
+                admission(state,&access)?;
                 sources::save(&held.sources,&sources::sources_path(&state.data_dir)).map_err(|_|storage())?;
+                state.parental.invalidate();
             },
             Kind::Analyses=>{
                 maintenance::forget_analyses(&mut held.catalog,input.filter.source.as_deref(),input.filter.pending,&[]);
+                admission(state,&access)?;
                 store::save(&held.catalog,&store::catalog_path(&state.data_dir)).map_err(|_|storage())?;
                 // Independent conclusions are written first by store::save. Refresh memory before another read can retain the removed analyses.
-                *state.catalog.blocking_write()=Some(held.catalog.clone());
+                let mut published=state.catalog.blocking_write();
+                *published=Some(held.catalog.clone());
                 *state.loaded_stamp.blocking_write()=runtime::storage_stamp(&store::catalog_path(&state.data_dir));
+                state.parental.invalidate();
                 let _=state.events.send(CatalogEvent::CatalogChanged{scanned_at:Some(held.catalog.scanned_at)});
             }
         }
-        state.parental.invalidate();
         Ok(value!({"applied":true,"removed":count,"scan_required":matches!(input.filter.kind,Kind::Sources)}))
     }).await
 }

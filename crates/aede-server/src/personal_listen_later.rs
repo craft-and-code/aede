@@ -74,13 +74,38 @@ async fn read(
                 &owner_id,
             )));
         }
-        runtime::sqlite_page(&for_read, |reader| {
+        Ok(runtime::sqlite_page(&for_read, |reader| {
             // The transaction pins the matching catalogue publication.
             drop(guard);
+            let omissions = UserData {
+                annotations: data
+                    .annotations
+                    .iter()
+                    .filter(|row| {
+                        row.owner == owner_id
+                            && row.target.kind == EntityKind::Track
+                            && row.album_hidden
+                    })
+                    .cloned()
+                    .collect(),
+                track_identities: data.track_identities.clone(),
+                ..Default::default()
+            };
+            // Legacy omissions require the full catalogue's ambiguity and conflict checks.
+            if !omissions.annotations.is_empty()
+                && reader
+                    .annotation_evidence(&omissions, &owner_id, None)
+                    .map_err(runtime::sqlite_read_failed)?
+                    .is_none()
+            {
+                return Ok(None);
+            }
             reader
                 .listen_later_projection(&references, &data, &owner_id)
+                .map(Some)
                 .map_err(runtime::sqlite_read_failed)
-        })
+        })?
+        .flatten())
     })?
     .await
     .map_err(|_| unavailable())??;
@@ -176,7 +201,7 @@ async fn write(
                 }
                 let query = aede_core::query::parse(&row.expression)
                     .map_err(|failure| invalid_query(failure.to_string()))?;
-                let sources = inspection::held_sources(&directory)?;
+                let sources = inspection::held_sources(&state)?;
                 let context =
                     aede_core::query::Context::new(catalog, data, &owner.id).with_sources(&sources);
                 let tracks = aede_core::query::run(&query, &context);

@@ -102,6 +102,7 @@ pub(crate) fn visible(
     full: &Catalog,
 ) -> Result<Option<Arc<RwLock<Option<Catalog>>>>, ApiError> {
     confirm(state)?;
+    super::source_view::capture(state, full)?;
     match state
         .parental_scope
         .as_ref()
@@ -136,6 +137,7 @@ pub(crate) async fn scoped(
         policy: snapshot.policy,
         publication,
         shared_catalog,
+        source_artists: Arc::new(OnceLock::new()),
     };
     state.parental_scope = Some(scope);
     if project && supervised(&state) {

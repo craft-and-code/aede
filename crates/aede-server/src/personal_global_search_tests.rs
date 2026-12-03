@@ -1,6 +1,172 @@
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{encoded, start_server, test_runtime};
 use crate::{EntityKind, EntityRef};
+
+#[test]
+fn m2_collections_audit_global_artist_pages_keep_local_names_and_complete_rules() {
+    use aede_core::{
+        model::{self, ScannedFile},
+        sources::{self, ArtistFacts, Confidence, Facts, SourceRecord, Sources},
+        store,
+        tags::RawTags,
+        text,
+    };
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let mut catalog = model::build(
+        [
+            ("Blue Album", "The Blue Players"),
+            ("Alias Album", "Blue Ensemble"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (album, artist))| {
+            let mut tags = RawTags::default();
+            tags.insert("title", "Opening");
+            tags.insert("album", album);
+            tags.insert("artist", artist);
+            ScannedFile {
+                path: format!("/music/{index}/opening.flac"),
+                size: 100,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect(),
+        vec!["/music".into()],
+        42,
+        &[model::identity::Chosen {
+            spelling: text::normalize("Blue Ensemble"),
+            filed_as: text::normalize("The Blue Players"),
+        }],
+    );
+    assert_eq!(catalog.artists.len(), 1);
+    assert_eq!(catalog.releases.len(), 2);
+    catalog.artists[0].sort_name = "Catalogue Filing".into();
+    assert_eq!(catalog.artists[0].aliases, ["blue ensemble"]);
+    assert!(
+        catalog
+            .releases
+            .iter()
+            .all(|release| release.album_artist_id == Some(0))
+    );
+    let expected_artist = EntityRef::of(&catalog, EntityKind::Artist, 0)
+        .unwrap()
+        .to_token();
+    let expected_tracks: Vec<_> = catalog
+        .tracks
+        .iter()
+        .map(|track| {
+            EntityRef::of(&catalog, EntityKind::Track, track.id)
+                .unwrap()
+                .to_token()
+        })
+        .collect();
+    let path = store::catalog_path(&fixture.0.data_dir);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let loaded = store::load_catalog_only(&path).unwrap().unwrap();
+    assert_eq!(loaded.artists[0].sort_name, "Catalogue Filing");
+    assert_eq!(loaded.artists[0].aliases, ["blue ensemble"]);
+    *fixture.0.catalog.blocking_write() = Some(catalog.clone());
+    let mut sources = Sources::default();
+    sources.set(SourceRecord {
+        key: catalog.artists[0].key.clone(),
+        source: sources::ARTIST_DISPLAY.into(),
+        source_id: None,
+        confidence: Confidence::Identified,
+        fetched_at: 1,
+        facts: Facts::Artist(ArtistFacts {
+            sort_name: Some("Zed Players".into()),
+            aliases: vec!["Quiet Stage".into()],
+            ..Default::default()
+        }),
+    });
+    let sources_path = sources::sources_path(&fixture.0.data_dir);
+    sources::save(&sources, &sources_path).unwrap();
+    let before_catalog = std::fs::read(&path).unwrap();
+    let before_sources = std::fs::read(&sources_path).unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for value in [
+        "The Blue Players",
+        "Catalogue Filing",
+        "Blue Ensemble",
+        "Zed Players",
+        "Quiet Stage",
+        "Unrelated",
+    ] {
+        for offset in [0, 1] {
+            let (status, page, _) = http(
+                address,
+                "GET",
+                &format!(
+                    "/api/me/v1/global-search?q={}&kind=artists&offset={offset}&limit=1",
+                    encoded(value)
+                ),
+                Some(&alice),
+                "",
+            );
+            assert_eq!(status, 200, "{page}");
+            let expression = page["collection_expressions"]["artists"].as_str().unwrap();
+            let (status, complete, _) = http(
+                address,
+                "GET",
+                &format!(
+                    "/api/me/v1/global-search?q={}&kind=tracks&limit=50",
+                    encoded(expression)
+                ),
+                Some(&alice),
+                "",
+            );
+            assert_eq!(status, 200, "{complete}");
+            let references = |page: &serde_json::Value, group: &str| {
+                page["groups"][group]["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["reference"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            };
+            actual.push((
+                value,
+                offset,
+                page["groups"]["artists"]["total"].as_u64().unwrap(),
+                references(&page, "artists"),
+                complete["groups"]["tracks"]["total"].as_u64().unwrap(),
+                references(&complete, "tracks"),
+            ));
+            let found = value != "Unrelated";
+            expected.push((
+                value,
+                offset,
+                u64::from(found),
+                if found && offset == 0 {
+                    vec![expected_artist.clone()]
+                } else {
+                    Vec::new()
+                },
+                if found { 2 } else { 0 },
+                if found {
+                    expected_tracks.clone()
+                } else {
+                    Vec::new()
+                },
+            ));
+        }
+    }
+    server.abort();
+    assert_eq!(std::fs::read(path).unwrap(), before_catalog);
+    assert_eq!(std::fs::read(sources_path).unwrap(), before_sources);
+    assert_eq!(actual, expected);
+}
+
 #[test]
 fn global_search_is_literal_owner_scoped_paged_and_read_only() {
     let runtime = test_runtime();

@@ -55,8 +55,7 @@ async fn upload(request: Request) -> Result<Upload, ApiError> {
     .await
     .map_err(|_| refused("document upload timed out"))?
     .map_err(|_| refused("document upload exceeds 64 MiB"))?;
-    let input: Upload =
-        serde_json::from_slice(&bytes).map_err(|_| refused("invalid document upload"))?;
+    let input: Upload = jobs::decode(&bytes).map_err(|_| refused("invalid document upload"))?;
     if input.document.len() > MAX_DOCUMENT {
         return Err(refused("document exceeds 64 MiB"));
     }
@@ -92,22 +91,52 @@ fn export_document(
             "aede-backup.aede",
         ));
     }
-    let held = held(state, access)?;
+    let _guard = lock(state)?;
+    confirm(state, access)?;
     let (document, name) = match kind {
-        Kind::Catalog => (
-            store::to_json(&held.catalog).to_string_pretty(),
-            "aede-catalog.json",
-        ),
+        Kind::Sources => {
+            let evidence = sources::load_all(&sources::sources_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .unwrap_or_default();
+            (
+                sources::to_json(&evidence).to_string_pretty(),
+                "aede-sources.json",
+            )
+        }
+        Kind::Rules => {
+            let personal = user::load(&user::user_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .unwrap_or_default();
+            let evidence = sources::load_all(&sources::sources_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .unwrap_or_default();
+            (
+                portable_rules::to_json(
+                    &portable_rules::for_owner(&personal, &access.owner),
+                    &evidence,
+                )
+                .to_string_pretty(),
+                "aede-rules.json",
+            )
+        }
         Kind::Graph => {
+            let catalog = store::load(&store::catalog_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .ok_or_else(unavailable)?;
+            let personal = user::load(&user::user_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .unwrap_or_default();
+            let evidence = sources::load_all(&sources::sources_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .unwrap_or_default();
             let gathered = conclusions::load(&conclusions::conclusions_path(&state.data_dir))
                 .map_err(|_| storage())?
-                .unwrap_or_else(|| conclusions::Conclusions::from_catalog(&held.catalog));
-            let personal =
-                aede_core::catalog_export::personal_for_owner(&held.personal, &access.owner);
+                .unwrap_or_else(|| conclusions::Conclusions::from_catalog(&catalog));
+            let personal = aede_core::catalog_export::personal_for_owner(&personal, &access.owner);
             (
                 aede_core::catalog_export::graph_document(
-                    &held.catalog,
-                    &held.sources,
+                    &catalog,
+                    &evidence,
                     &personal,
                     &gathered,
                     &access.owner,
@@ -116,48 +145,39 @@ fn export_document(
                 "aede-graph.json",
             )
         }
-        Kind::Albums => {
-            let ids = held
-                .catalog
-                .releases
-                .iter()
-                .map(|r| r.id)
-                .collect::<Vec<_>>();
-            let (header, rows) = aede_core::catalog_export::album_rows(&held.catalog, &ids);
-            (
-                aede_core::catalog_export::csv(&header, &rows, ','),
-                "aede-albums.csv",
-            )
+        Kind::Catalog | Kind::Albums | Kind::Tracks | Kind::SourceTemplate => {
+            let catalog = store::load(&store::catalog_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .ok_or_else(unavailable)?;
+            match kind {
+                Kind::Catalog => (
+                    store::to_json(&catalog).to_string_pretty(),
+                    "aede-catalog.json",
+                ),
+                Kind::Albums => {
+                    let ids = catalog.releases.iter().map(|r| r.id).collect::<Vec<_>>();
+                    let (header, rows) = aede_core::catalog_export::album_rows(&catalog, &ids);
+                    (
+                        aede_core::catalog_export::csv(&header, &rows, ','),
+                        "aede-albums.csv",
+                    )
+                }
+                Kind::Tracks => {
+                    let ids = catalog.tracks.iter().map(|r| r.id).collect::<Vec<_>>();
+                    let (header, rows) = aede_core::catalog_export::track_rows(&catalog, &ids);
+                    (
+                        aede_core::catalog_export::csv(&header, &rows, ','),
+                        "aede-tracks.csv",
+                    )
+                }
+                Kind::SourceTemplate => (
+                    sources::to_json(&portable_rules::source_template(&catalog, "manual", &[]))
+                        .to_string_pretty(),
+                    "aede-manual-sources.json",
+                ),
+                _ => return Err(storage()),
+            }
         }
-        Kind::Tracks => {
-            let ids = held.catalog.tracks.iter().map(|r| r.id).collect::<Vec<_>>();
-            let (header, rows) = aede_core::catalog_export::track_rows(&held.catalog, &ids);
-            (
-                aede_core::catalog_export::csv(&header, &rows, ','),
-                "aede-tracks.csv",
-            )
-        }
-        Kind::Sources => (
-            sources::to_json(&held.sources).to_string_pretty(),
-            "aede-sources.json",
-        ),
-        Kind::Rules => (
-            portable_rules::to_json(
-                &portable_rules::for_owner(&held.personal, &access.owner),
-                &held.sources,
-            )
-            .to_string_pretty(),
-            "aede-rules.json",
-        ),
-        Kind::SourceTemplate => (
-            sources::to_json(&portable_rules::source_template(
-                &held.catalog,
-                "manual",
-                &[],
-            ))
-            .to_string_pretty(),
-            "aede-manual-sources.json",
-        ),
         Kind::Backup => return Err(storage()),
     };
     confirm(state, access)?;
@@ -209,6 +229,15 @@ fn preview_revision(
             choices.set(
                 "sources",
                 stable.get("sources").cloned().unwrap_or(json::Json::Null),
+            );
+            let collection_ids = personal
+                .collections
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            choices.set(
+                "collection_ids",
+                json::Json::Arr(collection_ids.into_iter().map(Into::into).collect()),
             );
             choices
         }
@@ -277,17 +306,54 @@ fn restore(
     let _network = state.network_audio.maintenance_ready()?;
     confirm(state, access)?;
     backup::restore_to(&incoming, &state.data_dir).map_err(|_| storage())?;
+    let catalog_target = incoming.catalog.held().is_some();
+    let conclusions_target = incoming.conclusions.held().is_some();
+    if !catalog_target && !conclusions_target {
+        summary["catalog_reload"] = value!("not_needed");
+        return Ok((summary, incoming.accounts.held().is_some()));
+    }
+    if conclusions_target {
+        // A missing catalogue must not bypass readback of restored conclusions.
+        conclusions::load(&conclusions::conclusions_path(&state.data_dir))
+            .map_err(|_| storage())?
+            .ok_or_else(storage)?;
+    }
+    if (!catalog_target && matches!(current.catalog, backup::Part::Unreadable(_)))
+        || (!conclusions_target && matches!(current.conclusions, backup::Part::Unreadable(_)))
+    {
+        // A preserved unreadable part cannot turn successful independent
+        // recovery into failure. Targeted parts still require a valid readback.
+        if catalog_target {
+            store::load_catalog_only(&store::catalog_path(&state.data_dir))
+                .map_err(|_| storage())?
+                .ok_or_else(storage)?;
+        }
+        summary["catalog_reload"] = value!("unavailable");
+        let _ = state.events.send(CatalogEvent::Error {
+            operation: "catalog_reload",
+            code: "catalog_reload_failed",
+            message: "backup parts were restored; a preserved unreadable catalogue or conclusions store prevents reloading the catalogue".into(),
+        });
+        return Ok((summary, incoming.accounts.held().is_some()));
+    }
     let restored = store::load(&store::catalog_path(&state.data_dir)).map_err(|_| storage())?;
+    if catalog_target && restored.is_none() {
+        return Err(storage());
+    }
     let scanned_at = restored.as_ref().map(|c| c.scanned_at);
-    *state.catalog.blocking_write() = restored;
-    state.parental.invalidate();
-    let stamp = runtime::storage_stamp(&store::catalog_path(&state.data_dir));
-    *state.sqlite_scan.blocking_write() =
-        scanned_at.filter(|_| stamp.is_some_and(|stamp| stamp.sqlite));
-    *state.loaded_stamp.blocking_write() = stamp;
+    {
+        let mut published = state.catalog.blocking_write();
+        *published = restored;
+        state.parental.invalidate();
+        let stamp = runtime::storage_stamp(&store::catalog_path(&state.data_dir));
+        *state.sqlite_scan.blocking_write() =
+            scanned_at.filter(|_| stamp.is_some_and(|stamp| stamp.sqlite));
+        *state.loaded_stamp.blocking_write() = stamp;
+    }
     let _ = state
         .events
         .send(CatalogEvent::CatalogChanged { scanned_at });
+    summary["catalog_reload"] = value!("reloaded");
     Ok((summary, incoming.accounts.held().is_some()))
 }
 fn import_sources(
@@ -338,18 +404,24 @@ fn import_rules(
         sources::save(&evidence, &sources::sources_path(&state.data_dir)).map_err(|_| storage())?;
     }
     Ok(
-        value!({"added":report.added,"updated":report.updated,"kept":report.kept,"source_changes":added+updated+decisions,"scan_required":true}),
+        value!({"added":report.added,"updated":report.updated,"kept":report.kept,"collections":report.collections,"source_changes":added+updated+decisions,"scan_required":true}),
     )
 }
 async fn import(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
     let access = access(&state, &request)?;
     personal::no_query(&request)?;
+    // Reserve capacity before buffering the large document envelope.
+    let permit = state
+        .inspection_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| inspection::busy())?;
     let input = upload(request).await?;
     if matches!(input.kind, Kind::Backup) {
         require_installation_backup(&access)?;
     }
     let reload = state.reload_gate.clone().lock_owned().await;
-    inspection::inspect(state, move |state| {
+    inspection::inspect_admitted(state, permit, move |state| {
         let _reload = reload;
         let _guard = lock(state)?;
         confirm(state, &access)?;
@@ -357,6 +429,9 @@ async fn import(State(state): State<ApiState>, request: Request) -> Result<Json<
         let revision = preview_revision(&current, &input, state, &access)?;
         let document_revision = stamp(&input.document);
         if input.apply && (input.revision.as_deref() != Some(&revision) || input.document_revision.as_deref() != Some(&document_revision)) { return Err(changed()); }
+        if input.preserve_local_admin && !matches!(input.kind, Kind::Backup) {
+            return Err(refused("administrator preservation applies to backup restoration only"));
+        }
         let parsed = parse(&input.document)?;
         let (summary, reconnect_required) = match input.kind {
             Kind::Backup => restore(state, &access, &input, &parsed, &current)?,

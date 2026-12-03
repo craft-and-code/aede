@@ -1,5 +1,6 @@
 //! Album windows and whole-discography publication counts share the same classification.
 use super::*;
+use aede_core::model::Release;
 use aede_core::release_types::{ReleaseCategory, categories_for_releases};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,7 +58,7 @@ pub(super) fn read_preferred(
         return Err(invalid());
     }
 
-    let sources = inspection::held_sources(&state.data_dir)?;
+    let sources = inspection::held_sources(state)?;
     let not_found = || {
         error(
             StatusCode::NOT_FOUND,
@@ -127,14 +128,26 @@ impl Browse {
         let mut categories = BTreeMap::new();
         let mut editions = Vec::new();
         let mut appearances = Vec::new();
+        let is_main = |release: &Release| {
+            !release.is_compilation
+                && classified[&release.id] != ReleaseCategory::Compilation
+                && (!principal || release.album_artist_id == Some(artist))
+        };
         let representatives: BTreeSet<_> =
-            aede_core::user::preferred_editions::representatives(catalog, preferred)
-                .into_iter()
-                .collect();
+            aede_core::user::preferred_editions::representatives_for(
+                catalog,
+                preferred,
+                releases
+                    .iter()
+                    .copied()
+                    .filter(|row| is_main(row))
+                    .map(|row| row.id),
+            )
+            .into_iter()
+            .collect();
         for release in releases {
             let category = classified[&release.id];
-            let compilation = release.is_compilation || category == ReleaseCategory::Compilation;
-            if !compilation && (!principal || release.album_artist_id == Some(artist)) {
+            if is_main(release) {
                 if !self.separate_editions && !representatives.contains(&release.id) {
                     continue;
                 }

@@ -3,6 +3,62 @@ use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
 use aede_core::sources::{ArtistFacts, SourceReview};
 
+#[test]
+fn m1_audit_acoustid_review_refuses_non_recording_claims_without_changing_the_store() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let catalog = fixture.0.catalog.read().await.as_ref().unwrap().clone();
+        let mut held = Sources::default();
+        for (kind, facts) in [
+            (EntityKind::Artist, Facts::Artist(Default::default())),
+            (EntityKind::Release, Facts::Release(Default::default())),
+            (EntityKind::Label, Facts::Label(Default::default())),
+        ] {
+            held.set(SourceRecord {
+                key: EntityRef::of(&catalog, kind, 0).unwrap().key,
+                source: "acoustid".into(),
+                source_id: Some("11111111-1111-4111-8111-111111111111".into()),
+                fetched_at: 1,
+                confidence: Confidence::Matched(95),
+                facts,
+            });
+        }
+        let path = sources::sources_path(&fixture.0.data_dir);
+        sources::save(&held, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let admin = login(address, "operator");
+        let (status, page, _) = http(
+            address,
+            "GET",
+            "/api/admin/v1/source-review?all=true",
+            Some(&admin),
+            "",
+        );
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["total"], 0, "AcoustID identifies recordings: {page}");
+        for item in held.review_items(&catalog) {
+            let current = view(&catalog, &held, &item).unwrap();
+            let body = serde_json::json!({
+                "id": current.id,
+                "revision": current.revision,
+                "decision": "accept"
+            })
+            .to_string();
+            let (status, response, _) = http(
+                address,
+                "PATCH",
+                "/api/admin/v1/source-review",
+                Some(&admin),
+                &body,
+            );
+            assert_eq!(status, 409, "{response}");
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        server.abort();
+    });
+}
+
 fn seed(fixture: &Fixture) -> Sources {
     let mut held = Sources::default();
     held.set(SourceRecord {

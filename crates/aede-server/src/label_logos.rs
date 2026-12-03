@@ -29,7 +29,7 @@ fn with_catalog<T>(
         Option<&store::sqlite::browse::Reader>,
     ) -> Result<T, ApiError>,
 ) -> Result<T, ApiError> {
-    let sources = inspection::held_sources(&state.data_dir)?;
+    let sources = inspection::held_sources(state)?;
     let projected = runtime::sqlite_page(state, |reader| {
         let catalog = match kind {
             EntityKind::Artist => reader
@@ -141,6 +141,7 @@ struct Update {
     #[cfg(feature = "fetch")]
     discogs_token: Option<String>,
     #[cfg(feature = "fetch")]
+    #[serde(default, deserialize_with = "jobs::optional_object")]
     service_keys: Option<FetchServiceKeys>,
 }
 
@@ -292,7 +293,7 @@ async fn update(
         )
     })?
     .map_err(|_| invalid_image())?;
-    let update: Update = serde_json::from_slice(&body).map_err(|_| invalid_image())?;
+    let update: Update = jobs::decode(&body).map_err(|_| invalid_image())?;
     bounded_text(&update.reference, "ref", MAX_REFERENCE_BYTES)?;
     let reference = EntityRef::parse_token(&update.reference)
         .filter(|reference| matches!(reference.kind, EntityKind::Label | EntityKind::Artist))

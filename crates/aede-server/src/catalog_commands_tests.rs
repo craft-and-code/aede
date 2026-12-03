@@ -7,6 +7,334 @@ use aede_core::model::{
 };
 use aede_core::sources::{ArtistFacts, ReviewDecision, SourceRecord, SourceReview};
 
+#[test]
+fn m2_boundaries_audit_album_filters_retain_empty_editions_without_inventing_tracks() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use aede_core::{model::ScannedFile, store_lock::StoreLock, tags::RawTags};
+    use serde_json::json;
+
+    runtime().block_on(async {
+        let fixture = Fixture::new();
+        let state = &fixture.0;
+        let mut tags = RawTags::default();
+        for (key, value) in [
+            ("title", "Opening"),
+            ("album", "B Full Edition"),
+            ("artist", "Main Artist"),
+            ("albumartist", "Main Artist"),
+            ("label", "Archive Records"),
+            ("genre", "Ambient Rock"),
+            ("date", "2000"),
+        ] {
+            tags.insert(key, value);
+        }
+        let mut catalog = aede_core::model::build(
+            vec![ScannedFile {
+                path: "/music/full/Opening.flac".into(),
+                size: 100,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }],
+            vec!["/music".into()],
+            42,
+            &[],
+        );
+        let mut empty = catalog.releases[0].clone();
+        empty.id = 1;
+        empty.title = "A Empty Edition".into();
+        empty.key = text::normalize(&empty.title);
+        empty.folder = "/music/empty".into();
+        empty.track_ids.clear();
+        empty.year = Some(2001);
+        empty.date = Some("2001".into());
+        empty.label_ids = vec![1];
+        catalog.releases.push(empty);
+        catalog.labels.push(Label {
+            id: 1,
+            key: "archive".into(),
+            name: "Archive".into(),
+            ..Default::default()
+        });
+        catalog.genres.push(Genre {
+            id: 1,
+            key: "ambient".into(),
+            name: "Ambient".into(),
+        });
+        catalog.genre_links.push(GenreLink {
+            entity_kind: EntityKind::Release,
+            entity_id: 1,
+            genre_id: 1,
+        });
+        aede_core::model::rebuild_relations(&mut catalog);
+        let path = store::catalog_path(&state.data_dir);
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let loaded = store::load_catalog_only(&path).unwrap().unwrap();
+        assert_eq!(store::to_json(&loaded), store::to_json(&catalog));
+        assert!(loaded.releases[1].track_ids.is_empty());
+        assert!(loaded.tracks_of_genre(1).is_empty());
+        let artist = reference(&loaded, EntityKind::Artist, 0).unwrap();
+        let label = reference(&loaded, EntityKind::Label, 1).unwrap();
+        let other_label = reference(&loaded, EntityKind::Label, 0).unwrap();
+        let genre = reference(&loaded, EntityKind::Genre, 1).unwrap();
+        let editions: Vec<_> = (0..2)
+            .map(|id| reference(&loaded, EntityKind::Release, id).unwrap())
+            .collect();
+        *state.catalog.write().await = Some(loaded);
+        let mut publication = crate::runtime::storage_stamp(&path);
+        let (address, server) = start(state.clone()).await;
+        let token = login(address, "alice");
+        let cases = [
+            (
+                "unfiltered title",
+                "sort=title&order=asc".into(),
+                vec![1, 0],
+            ),
+            ("unfiltered year", "sort=year&order=asc".into(), vec![0, 1]),
+            (
+                "artist reference",
+                format!("artist={}&sort=title&order=asc", encoded(&artist)),
+                vec![1, 0],
+            ),
+            (
+                "artist name",
+                "artist=Main&sort=title&order=desc".into(),
+                vec![0, 1],
+            ),
+            (
+                "label reference",
+                format!("label={}", encoded(&label)),
+                vec![1],
+            ),
+            ("label partial", "label=Arch".into(), vec![0, 1]),
+            (
+                "label exact is also substring",
+                "label=Archive".into(),
+                vec![0, 1],
+            ),
+            ("year", "year=2001".into(), vec![1]),
+            (
+                "genre reference",
+                format!("genre={}", encoded(&genre)),
+                vec![1],
+            ),
+            ("genre partial", "genre=Amb".into(), vec![0, 1]),
+            (
+                "genre exact is also substring",
+                "genre=Ambient".into(),
+                vec![0, 1],
+            ),
+            (
+                "AND references",
+                format!(
+                    "artist={}&label={}&genre={}&year=2001",
+                    encoded(&artist),
+                    encoded(&label),
+                    encoded(&genre)
+                ),
+                vec![1],
+            ),
+            (
+                "AND names",
+                "artist=Main&label=Arch&genre=Amb&year=2001".into(),
+                vec![1],
+            ),
+            (
+                "AND disjoint year",
+                format!("label={}&year=2000", encoded(&label)),
+                vec![],
+            ),
+            (
+                "AND disjoint identities",
+                format!("genre={}&label={}", encoded(&genre), encoded(&other_label)),
+                vec![],
+            ),
+        ];
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for sqlite in [false, true] {
+            if sqlite {
+                {
+                    let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+                    assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+                }
+                crate::runtime::refresh_catalog(&path, state, &mut publication, &mut None).await;
+                assert!(state.catalog.read().await.is_none());
+            }
+            let catalog_path = store::catalog_path(&state.data_dir);
+            let before = std::fs::read(&catalog_path).unwrap();
+            for (route, field, value) in [
+                (
+                    format!("/api/v1/releases?artist={}&year=2001", encoded(&artist)),
+                    "total",
+                    json!(1),
+                ),
+                (
+                    format!("/api/v1/album?ref={}", encoded(&editions[1])),
+                    "tracks",
+                    json!([]),
+                ),
+                (
+                    format!("/api/v1/tracks?release={}", encoded(&editions[1])),
+                    "total",
+                    json!(0),
+                ),
+            ] {
+                let (status, page, _) = http(address, "GET", &route, Some(&token), "");
+                assert_eq!(status, 200, "{route}: {page}");
+                assert_eq!(page[field], value, "{route}");
+            }
+            for (name, query, ids) in &cases {
+                for offset in 0..=ids.len() {
+                    let route = format!("/api/v1/albums?{query}&offset={offset}&limit=1");
+                    let (status, page, _) = http(address, "GET", &route, Some(&token), "");
+                    let (head_status, head, _) = http(address, "HEAD", &route, Some(&token), "");
+                    assert!(head.is_null());
+                    let items = page["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|row| row["reference"].as_str().unwrap().to_owned())
+                        .collect::<Vec<_>>();
+                    actual.push((
+                        sqlite,
+                        *name,
+                        offset,
+                        status,
+                        head_status,
+                        page["total"].as_u64(),
+                        items,
+                    ));
+                    expected.push((
+                        sqlite,
+                        *name,
+                        offset,
+                        200,
+                        200,
+                        Some(ids.len() as u64),
+                        ids.iter()
+                            .skip(offset)
+                            .take(1)
+                            .map(|&id| editions[id].clone())
+                            .collect::<Vec<_>>(),
+                    ));
+                }
+            }
+            for (query, expected_status) in [
+                ("artist=Unknown".to_owned(), 404),
+                ("label=Unknown".into(), 404),
+                ("genre=Unknown".into(), 404),
+                (format!("artist={}", encoded(&label)), 400),
+                ("year=-1".into(), 400),
+            ] {
+                for method in ["GET", "HEAD"] {
+                    let (status, body, _) = http(
+                        address,
+                        method,
+                        &format!("/api/v1/albums?{query}"),
+                        Some(&token),
+                        "",
+                    );
+                    assert_eq!(status, expected_status, "{method} {query}: {body}");
+                }
+            }
+            assert_eq!(std::fs::read(catalog_path).unwrap(), before);
+            assert!(!aede_core::sources::sources_path(&state.data_dir).exists());
+            assert!(!aede_core::user::user_path(&state.data_dir).exists());
+        }
+        server.abort();
+        assert_eq!(actual, expected);
+    });
+}
+
+#[tokio::test]
+async fn m2_transfer_audit_genre_navigation_retains_direct_empty_editions_in_both_stores() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use aede_core::store_lock::StoreLock;
+
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let catalog = Catalog {
+        roots: vec!["/library".into()],
+        scanned_at: 42,
+        artists: vec![Artist {
+            id: 0,
+            name: "Example Player".into(),
+            sort_name: "Example Player".into(),
+            key: "example player".into(),
+            ..Default::default()
+        }],
+        releases: vec![Release {
+            id: 0,
+            title: "Empty Edition".into(),
+            key: "empty edition".into(),
+            folder: "/library/Empty Edition".into(),
+            album_artist_id: Some(0),
+            ..Default::default()
+        }],
+        genres: vec![Genre {
+            id: 0,
+            name: "Ambient".into(),
+            key: "ambient".into(),
+        }],
+        genre_links: vec![GenreLink {
+            entity_kind: EntityKind::Release,
+            entity_id: 0,
+            genre_id: 0,
+        }],
+        ..Default::default()
+    };
+    let path = store::catalog_path(&state.data_dir);
+    let mut known = crate::runtime::storage_stamp(&path);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let restored = store::load_catalog_only(&path).unwrap().unwrap();
+    assert_eq!(restored.releases.len(), 1);
+    assert_eq!(restored.genres_of(EntityKind::Release, 0).len(), 1);
+    let release = reference(&restored, EntityKind::Release, 0).unwrap();
+    let genre = reference(&restored, EntityKind::Genre, 0).unwrap();
+    crate::runtime::refresh_catalog(&path, state, &mut known, &mut None).await;
+    for sqlite in [false, true] {
+        if sqlite {
+            let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+            assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+            drop(_lock);
+            crate::runtime::refresh_catalog(&path, state, &mut known, &mut None).await;
+        }
+        let (address, server) = start(state.clone()).await;
+        let release = release.clone();
+        let genre = genre.clone();
+        tokio::task::spawn_blocking(move || {
+            let token = login(address, "alice");
+            let read = |method: &str, path: &str| {
+                let (status, value, _) = http(address, method, path, Some(&token), "");
+                assert_eq!(status, 200, "sqlite={sqlite}, {method} {path}: {value}");
+                value
+            };
+            let albums = read("GET", "/api/v1/albums");
+            assert_eq!(albums["total"], 1);
+            assert_eq!(albums["items"][0]["reference"], release);
+            assert_eq!(albums["items"][0]["track_count"], 0);
+            let url = format!("/api/v1/genre?ref={}", encoded(&genre));
+            let listed = read("GET", "/api/v1/genres");
+            let detail = read("GET", &url);
+            assert_eq!(listed["total"], 1);
+            assert_eq!(listed["items"][0]["track_count"], 0);
+            assert_eq!(detail["tracks"], serde_json::json!([]));
+            assert_eq!(
+                serde_json::json!({"release_count":listed["items"][0]["release_count"],"releases":detail["releases"]}),
+                serde_json::json!({"release_count":1,"releases":[release]}),
+                "sqlite={sqlite}: a direct edition genre must not depend on playable tracks"
+            );
+            assert!(read("HEAD", "/api/v1/genres").is_null());
+            assert!(read("HEAD", &url).is_null());
+        }).await.unwrap();
+        server.abort();
+    }
+}
+
 #[tokio::test]
 async fn playback_clock_preparation_rejects_ambiguous_headers_and_non_track_selectors() {
     use tower::ServiceExt;
@@ -402,6 +730,232 @@ fn singular_navigation_prefers_exact_names_and_returns_usable_ambiguity_candidat
 }
 
 #[test]
+fn m1_audit_legacy_case_split_work_and_group_names_refuse_identity_ambiguity_explicitly() {
+    runtime().block_on(async {
+        let state = fixture().await;
+        {
+            let mut guard = state.catalog.write().await;
+            let catalog = guard.as_mut().unwrap();
+            let work = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+            catalog.works[0].mbid = work.to_ascii_uppercase();
+            catalog.works[1].mbid = work.into();
+            let group = "12345678-1234-4234-8234-123456789abc";
+            catalog.release_groups[0].mbid = group.to_ascii_uppercase();
+            catalog.release_groups[1].mbid = group.into();
+        }
+        let (address, server) = start(state.clone()).await;
+        for (route, name, reference) in [
+            (
+                "work",
+                "Hells Bells",
+                "work:abcdefab-cdef-4abc-8def-abcdefabcdef",
+            ),
+            (
+                "release-group",
+                "Back in Black",
+                "release_group:12345678-1234-4234-8234-123456789abc",
+            ),
+        ] {
+            for query in [
+                format!("name={}", encoded(name)),
+                format!("ref={}", encoded(reference)),
+            ] {
+                let response = request(address, &format!("/api/v1/{route}?{query}"));
+                assert!(response.starts_with("HTTP/1.1 409"), "{route}: {response}");
+                let body = response_json(&response);
+                assert_eq!(body["error"]["code"], "ambiguous_entity");
+                assert!(
+                    body["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("aede scan")
+                );
+            }
+        }
+        let guard = state.catalog.read().await;
+        assert_ne!(
+            guard.as_ref().unwrap().works[0].mbid,
+            guard.as_ref().unwrap().works[1].mbid,
+            "the compatibility refusal cannot rewrite the retained catalogue"
+        );
+        server.abort();
+    });
+}
+
+#[tokio::test]
+async fn m2_navigation_audit_identifier_casing_cannot_select_an_exact_title_homonym() {
+    use aede_core::{model::ScannedFile, tags::RawTags};
+    use tower::ServiceExt;
+    let recording = "abcdefab-1111-4111-8111-111111111111";
+    let work = "abcdefab-2222-4222-8222-222222222222";
+    let group = "abcdefab-3333-4333-8333-333333333333";
+    let files = [
+        (
+            "a",
+            "First performance",
+            recording,
+            "First composition",
+            work,
+            "First album",
+            group,
+        ),
+        (
+            "b",
+            recording,
+            "bbbbbbbb-1111-4111-8111-111111111111",
+            work,
+            "bbbbbbbb-2222-4222-8222-222222222222",
+            group,
+            "bbbbbbbb-3333-4333-8333-333333333333",
+        ),
+    ]
+    .into_iter()
+    .map(
+        |(folder, title, recording, work_title, work, album, group)| {
+            let mut tags = RawTags::default();
+            for (key, value) in [
+                ("artist", "Example Player"),
+                ("albumartist", "Example Player"),
+                ("title", title),
+                ("musicbrainz_recordingid", recording),
+                ("work", work_title),
+                ("musicbrainz_workid", work),
+                ("album", album),
+                ("musicbrainz_releasegroupid", group),
+            ] {
+                tags.insert(key, value);
+            }
+            ScannedFile {
+                path: format!("/music/{folder}/01.flac"),
+                size: 1,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        },
+    )
+    .collect();
+    let catalog = aede_core::model::build(files, vec!["/music".into()], 1, &[]);
+    let selections: Vec<_> = [
+        ("recording", EntityKind::Recording, recording),
+        ("work", EntityKind::Work, work),
+        ("release-group", EntityKind::ReleaseGroup, group),
+    ]
+    .into_iter()
+    .map(|(route, kind, mbid)| {
+        assert_eq!(entity_mbid(&catalog, kind, 0), Some(mbid));
+        assert_eq!(entity_name(&catalog, kind, 1), Some(mbid));
+        let references = [0, 1].map(|id| EntityRef::of(&catalog, kind, id).unwrap().to_token());
+        (route, mbid, references)
+    })
+    .collect();
+    let state = sample_state();
+    *state.catalog.write().await = Some(catalog);
+    let app = routes().with_state(state);
+    let mut selected_homonyms = Vec::new();
+    for (route, mbid, references) in &selections {
+        for method in ["GET", "HEAD"] {
+            for name in [mbid.to_string(), mbid.to_ascii_uppercase()] {
+                let path = format!("/api/v1/{route}?name={}", encoded(&name));
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(method)
+                            .uri(path)
+                            .body(axum::body::Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = response.status();
+                let body = axum::body::to_bytes(response.into_body(), 100_000)
+                    .await
+                    .unwrap();
+                if method == "HEAD" {
+                    assert!(body.is_empty());
+                }
+                if status != StatusCode::CONFLICT {
+                    selected_homonyms.push((
+                        route,
+                        method,
+                        name,
+                        status,
+                        String::from_utf8_lossy(&body).into_owned(),
+                    ));
+                } else if method == "GET" {
+                    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(value["error"]["code"], "ambiguous_entity");
+                    let candidates: BTreeSet<_> = value["error"]["candidates"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|candidate| candidate["reference"].as_str().unwrap())
+                        .collect();
+                    assert_eq!(candidates, references.iter().map(String::as_str).collect());
+                }
+            }
+            for reference in references {
+                let path = format!("/api/v1/{route}?ref={}", encoded(reference));
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(method)
+                            .uri(path)
+                            .body(axum::body::Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = axum::body::to_bytes(response.into_body(), 100_000)
+                    .await
+                    .unwrap();
+                if method == "HEAD" {
+                    assert!(body.is_empty());
+                } else {
+                    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(value["reference"], *reference);
+                }
+            }
+        }
+    }
+    for (route, mbid) in [("works", work), ("release-groups", group)] {
+        for (selector, total) in [(mbid.to_string(), 1), (mbid.to_ascii_uppercase(), 0)] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/v1/{route}?mbid={selector}"))
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let value: serde_json::Value = serde_json::from_slice(
+                &axum::body::to_bytes(response.into_body(), 100_000)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                value["total"], total,
+                "exact mbid list filters retain their case-sensitive contract"
+            );
+        }
+    }
+    assert!(
+        selected_homonyms.is_empty(),
+        "identifier spelling selected a different exact-title identity (route, method, name, status, body): {selected_homonyms:?}"
+    );
+}
+
+#[test]
 fn album_reference_filters_do_not_expand_to_homonymous_artists_or_labels() {
     runtime().block_on(async {
         let state = fixture().await;
@@ -479,7 +1033,15 @@ fn catalog_lists_compose_cli_filters_before_sorting_and_pagination() {
 #[test]
 fn navigation_rejects_unsupported_duplicate_and_incompatible_options() {
     runtime().block_on(async {
-        let (address, server) = start(fixture().await).await;
+        let state = fixture().await;
+        let track = {
+            let guard = state.catalog.read().await;
+            EntityRef::of(guard.as_ref().unwrap(), EntityKind::Track, 0)
+                .unwrap()
+                .to_token()
+        };
+        let relations = format!("/api/v1/relations?ref={}", encoded(&track));
+        let (address, server) = start(state).await;
         for path in [
             "/api/v1/album",
             "/api/v1/album?name=",
@@ -502,6 +1064,28 @@ fn navigation_rejects_unsupported_duplicate_and_incompatible_options() {
         ] {
             let response = request(address, path);
             assert!(response.starts_with("HTTP/1.1 400"), "{path}: {response}");
+        }
+        for method in ["GET", "HEAD"] {
+            let valid = crate::test_support::request_method(address, method, &relations);
+            assert!(valid.starts_with("HTTP/1.1 200"), "{method}: {valid}");
+            if method == "HEAD" {
+                assert_eq!(valid.split_once("\r\n\r\n").unwrap().1, "");
+            }
+            for flag in ["metadata_only", "full_relations"] {
+                for value in ["true", "false"] {
+                    let path = format!("{relations}&{flag}={value}");
+                    let response = crate::test_support::request_method(address, method, &path);
+                    assert!(
+                        response.starts_with("HTTP/1.1 400"),
+                        "{method} {path}: {response}"
+                    );
+                    if method == "GET" {
+                        assert_eq!(response_json(&response)["error"]["code"], "invalid_query");
+                    } else {
+                        assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+                    }
+                }
+            }
         }
         let missing = request(address, "/api/v1/albums?genre=not-a-genre");
         assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");

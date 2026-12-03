@@ -16,6 +16,8 @@ curl --get 'http://127.0.0.1:8787/api/v1/albums' \
 
 The page's `items` contain `reference,title,year,album_artist,track_count,cover_path`. Follow `album_artist` through the artist route. `cover_path` is a local path, not an image-download URL. `null` means unavailable. Two editions can have the same title; use their references for detail. Invalid/duplicate parameters return `400 invalid_query` (or pagination errors); no matching albums normally means an empty page.
 
+Filters select editions directly, including valid editions with no tracks. Artist, label, release-genre and year filters therefore retain matching empty editions, while their track pages remain empty. Named artist/genre/label filters match all normalized substrings, even when one name is also an exact match; unknown names are refused.
+
 ### HEAD /api/v1/albums
 
 Uses the same filters/validation. `curl -I 'http://127.0.0.1:8787/api/v1/albums?limit=10'` checks the response without downloading JSON.

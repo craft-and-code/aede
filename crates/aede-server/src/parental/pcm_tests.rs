@@ -41,6 +41,7 @@ impl Controlled {
             policy: snapshot.policy,
             publication: state.parental.publication.load(Ordering::Acquire),
             shared_catalog: state.catalog.clone(),
+            source_artists: Arc::new(OnceLock::new()),
         });
         let session = Session {
             owner: account.id.clone(),

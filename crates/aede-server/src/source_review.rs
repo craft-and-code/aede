@@ -37,6 +37,10 @@ fn decision_name(value: ReviewDecision) -> &'static str {
         ReviewDecision::Rejected => "rejected",
     }
 }
+fn supported_claim(item: &ReviewItem) -> bool {
+    item.source == sources::MUSICBRAINZ
+        || (item.source == "acoustid" && item.entity.kind == EntityKind::Track)
+}
 fn record<'a>(held: &'a Sources, item: &ReviewItem) -> Result<&'a SourceRecord, ApiError> {
     held.get(&item.entity, &item.source).ok_or_else(|| {
         error(
@@ -150,7 +154,7 @@ async fn list(
             .review_items(catalog)
             .into_iter()
             .filter(|item| {
-                matches!(item.source.as_str(), sources::MUSICBRAINZ | "acoustid")
+                supported_claim(item)
                     && item.entity.resolve(catalog).is_some()
                     && (params.all || item.decision.is_none())
                     && (wanted.is_empty()
@@ -217,7 +221,7 @@ async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<
             .into_iter()
             .find(|item| {
                 item.id == input.id
-                    && matches!(item.source.as_str(), sources::MUSICBRAINZ | "acoustid")
+                    && supported_claim(item)
                     && item.entity.resolve(&catalog).is_some()
             })
             .ok_or_else(|| {

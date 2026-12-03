@@ -23,6 +23,7 @@ enum Edit {
     Save {
         id: String,
         expected: u64,
+        #[serde(deserialize_with = "jobs::object")]
         item: Box<Item>,
     },
     Delete {
@@ -32,6 +33,7 @@ enum Edit {
     Lend {
         id: String,
         expected: u64,
+        #[serde(deserialize_with = "jobs::object")]
         loan: Loan,
     },
     Return {
@@ -42,6 +44,7 @@ enum Edit {
     Photo {
         id: String,
         expected: u64,
+        #[serde(deserialize_with = "jobs::object")]
         photo: Photo,
         hex: String,
     },
@@ -55,6 +58,42 @@ enum Edit {
         expected: u64,
         photo: String,
     },
+}
+
+type ObjectFields = BTreeMap<String, serde::de::IgnoredAny>;
+
+// Check nested object shapes at the HTTP boundary without changing Core's
+// persisted deserializers. Ignored values avoid copying the metadata again.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AcquisitionObjects {
+    #[serde(rename = "paid")]
+    _paid: Option<ObjectFields>,
+    #[serde(rename = "shipping")]
+    _shipping: Option<ObjectFields>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ItemObjects {
+    #[serde(rename = "condition")]
+    _condition: ObjectFields,
+    #[serde(rename = "wear")]
+    _wear: ObjectFields,
+    #[serde(rename = "acquisition", deserialize_with = "jobs::object")]
+    _acquisition: AcquisitionObjects,
+    #[serde(rename = "expected")]
+    _expected: Vec<ObjectFields>,
+    #[serde(rename = "estimated")]
+    _estimated: Option<ObjectFields>,
+    #[serde(rename = "asking")]
+    _asking: Option<ObjectFields>,
+    #[serde(rename = "sold")]
+    _sold: Option<ObjectFields>,
+}
+#[derive(Deserialize)]
+struct SaveObjects {
+    #[serde(rename = "item", deserialize_with = "jobs::object")]
+    _item: ItemObjects,
 }
 pub(super) fn routes() -> Router<ApiState> {
     Router::new()
@@ -230,8 +269,12 @@ async fn write(
     }
     let owner = admit_owner(&state, &request)?;
     owner.require_mutation()?;
-    let edit: Edit =
-        json_body_with_limit(request, physical::assets::MAX_PHOTO_BYTES * 2 + 256 * 1024).await?;
+    let bytes =
+        body_with_limit(request, physical::assets::MAX_PHOTO_BYTES * 2 + 256 * 1024).await?;
+    let edit: Edit = jobs::decode(&bytes)?;
+    if matches!(&edit, Edit::Save { .. }) {
+        let _: SaveObjects = jobs::decode(&bytes)?;
+    }
     spawn_personal(state.inspection_slots.clone(), move || {
         let _guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
         owner.recheck(&state)?;

@@ -220,6 +220,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("network_audio_upnp");
         capabilities.push("network_audio_profiles");
         capabilities.push("network_audio_dsp_f64_v1");
+        capabilities.push("network_audio_telemetry_v1");
         capabilities.push("library_generations");
         capabilities.push("generation_m3u_scope");
         capabilities.push("album_decode_test");
@@ -255,11 +256,13 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
 }
 
 pub(super) async fn library(State(state): State<ApiState>) -> Result<Json<Library>, ApiError> {
-    let catalog_revision = state.parental.catalog_revision().to_string();
     let artwork_revision = state.artwork_revision.load(Ordering::Acquire).to_string();
     let sqlite = state.sqlite_scan.read().await.is_some();
     if sqlite && !crate::parental::supervised(&state) {
         return inspection::inspect(state, move |state| {
+            // Keep the process marker and indexed snapshot in one publication.
+            let _publication = state.catalog.blocking_read();
+            let catalog_revision = state.parental.catalog_revision().to_string();
             runtime::sqlite_page(state, |reader| {
                 let count = |kind| reader.count(kind).map_err(runtime::sqlite_read_failed);
                 Ok(Library {
@@ -281,7 +284,7 @@ pub(super) async fn library(State(state): State<ApiState>) -> Result<Json<Librar
     let guard = state.catalog.read().await;
     let catalog = guard.as_ref().ok_or_else(unavailable)?;
     Ok(Json(Library {
-        catalog_revision,
+        catalog_revision: state.parental.catalog_revision().to_string(),
         indexed_catalogue_revision: None,
         artwork_revision,
         scanned_at: catalog.scanned_at,

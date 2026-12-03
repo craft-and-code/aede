@@ -16,6 +16,7 @@ pub(super) struct Observation {
     pub original: Vec<u8>,
     pub served: Option<Vec<u8>>,
     pub status: Option<&'static str>,
+    pub chain: Option<serde_json::Value>,
 }
 
 pub(super) fn observe(change: Change) -> Observation {
@@ -119,6 +120,7 @@ async fn observe_async(
             original,
             served: None,
             status: None,
+            chain: None,
         };
     }
     assert_eq!(result.unwrap().into_response().status(), StatusCode::OK);
@@ -135,6 +137,31 @@ async fn observe_async(
         }
     })
     .await;
+    let chain = if matches!(&served, Ok(Some(_))) {
+        Some(
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let value = fixture
+                        .0
+                        .network_audio
+                        .run
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .summary();
+                    if value.get("audio_chain").is_some() {
+                        break value["audio_chain"].clone();
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("delivered audio never acquired protocol-owned telemetry"),
+        )
+    } else {
+        None
+    };
     // Always release the real controller before checking the regression.
     fixture
         .0
@@ -159,6 +186,7 @@ async fn observe_async(
         original,
         served,
         status: Some(status.expect("network controller did not finish cancellation")),
+        chain,
     }
 }
 

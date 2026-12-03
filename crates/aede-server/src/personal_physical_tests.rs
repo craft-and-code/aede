@@ -1,6 +1,133 @@
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{start_server, test_runtime};
 use serde_json::json;
+
+#[test]
+fn m2_nested_object_audit_physical_edits_reject_positional_objects_without_writing() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let (addr, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(addr, "alice");
+    let endpoint = "/api/me/v1/physical-items";
+    let path = aede_core::user::user_path(&fixture.0.data_dir);
+    let item = serde_json::to_value(aede_core::physical::Item {
+        title: "Physical copy".into(),
+        format: "cd".into(),
+        status: "owned".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let fields = [
+        "artist",
+        "title",
+        "format",
+        "edition",
+        "barcode",
+        "year",
+        "label",
+        "catalogue_number",
+        "country",
+        "matrix",
+        "location",
+        "notes",
+        "tags",
+        "status",
+        "parent",
+        "condition",
+        "wear",
+        "acquisition",
+        "expected",
+        "details",
+        "musicbrainz",
+        "discogs",
+        "digital_reference",
+        "estimated",
+        "asking",
+        "sold",
+        "sold_at",
+    ];
+    let positional = fields
+        .iter()
+        .map(|field| item[*field].clone())
+        .collect::<Vec<_>>();
+    let mut failures = Vec::new();
+    for (index, (pointer, value)) in [
+        ("", json!(positional)),
+        ("/condition", json!([])),
+        ("/wear", json!([])),
+        ("/acquisition", json!([])),
+        ("/acquisition/paid", json!([123, "EUR"])),
+        ("/acquisition/shipping", json!([123, "EUR"])),
+        ("/estimated", json!([123, "EUR"])),
+        ("/asking", json!([123, "EUR"])),
+        ("/sold", json!([123, "EUR"])),
+        ("/expected", json!([["Disc", 1, 1]])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("{:064x}", index + 10);
+        let mut malformed = item.clone();
+        *malformed.pointer_mut(pointer).unwrap() = value;
+        let before = std::fs::read(&path).ok();
+        let (status, reply, _) = http(
+            addr,
+            "POST",
+            endpoint,
+            Some(&alice),
+            &json!({"action":"save","id":id,"expected":0,"item":malformed}).to_string(),
+        );
+        if status != 400 || std::fs::read(&path).ok() != before {
+            failures.push(format!("{pointer:?}: status={status}, reply={reply}"));
+        }
+    }
+    let id = "f".repeat(64);
+    let (status, reply, _) = http(
+        addr,
+        "POST",
+        endpoint,
+        Some(&alice),
+        &json!({"action":"save","id":id,"expected":0,"item":item}).to_string(),
+    );
+    assert_eq!(status, 200, "object item remains valid: {reply}");
+    for (action, field, value) in [
+        (
+            "lend",
+            "loan",
+            json!(["", "Morgan", "", "2026-11-26", "", null, ""]),
+        ),
+        (
+            "photo",
+            "photo",
+            json!(["e".repeat(64), "cover", "Original", "png", null, ""]),
+        ),
+    ] {
+        let revision = http(
+            addr,
+            "GET",
+            &format!("{endpoint}?id={id}"),
+            Some(&alice),
+            "",
+        )
+        .1["item"]["revision"]
+            .clone();
+        let mut body = json!({"action":action,"id":id,"expected":revision});
+        body[field] = value;
+        if action == "photo" {
+            body["hex"] = json!(aede_core::physical::assets::encode(include_bytes!(
+                "../../aede-core/tests/fixtures/images/rgba.png"
+            )));
+        }
+        let before = std::fs::read(&path).unwrap();
+        let (status, reply, _) = http(addr, "POST", endpoint, Some(&alice), &body.to_string());
+        if status != 400 || std::fs::read(&path).unwrap() != before {
+            failures.push(format!("{field}: status={status}, reply={reply}"));
+        }
+    }
+    server.abort();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn inventory_values_keep_currencies_separate_and_count_a_box_only_once() {
     use aede_core::physical::{self, Item, Money};

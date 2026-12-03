@@ -12,7 +12,7 @@ pub(super) fn mbid(reference: &EntityRef) -> Option<&str> {
 }
 
 fn require_contributor(state: &ApiState, catalog: &Catalog, mbid: &str) -> Result<(), ApiError> {
-    let sources = inspection::held_sources(&state.data_dir)?;
+    let sources = inspection::held_sources(state)?;
     if catalog_commands::music_entities::known_contributor(catalog, &sources, mbid) {
         Ok(())
     } else {

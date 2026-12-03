@@ -15,6 +15,8 @@ A page on an unrelated website is refused; do not run this expecting the public 
 
 The first message is `{"type":"snapshot","scanned_at":1234567890}`. Later successful catalog replacements or removal emit `{"type":"catalog_changed","scanned_at":1234567890}`. The example timestamp is illustrative; either message can have `scanned_at:null` when no catalog is loaded. After a change, re-read the relevant HTTP pages: the message is not a partial graph update. This original stream has **only** these catalog messages; it does not gain task types.
 
+An indexed SQLite catalogue retains its known scan date even before its full graph is loaded. Initial snapshots on both streams, reconnections and scan/fetch completion dates reuse that published metadata without loading the graph.
+
 ## GET /api/v1/activity — WebSocket upgrade
 
 Connect to `ws://127.0.0.1:8787/api/v1/activity` when your client also needs background-task lifecycle. It starts with the same snapshot and includes catalog changes, plus:

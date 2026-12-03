@@ -10,7 +10,7 @@ Parameters: `q` or `name` (normalized name substring), `sort=catalog|name`, `ord
 curl --get 'http://127.0.0.1:8787/api/v1/genres' --data-urlencode 'q=jazz'
 ```
 
-Each page item contains `kind:"genre",reference,name,release_count,track_count`. The counts describe graph links, not whether every file has an explicit genre tag. No match is an empty page. Passing both text selectors, duplicate parameters or an unsupported sort gives 400.
+Each page item contains `kind:"genre",reference,name,release_count,track_count`. The counts describe graph links, not whether every file has an explicit genre tag. A direct genre link to an empty edition contributes to `release_count` and the genre detail’s `releases`, with zero tracks. No match is an empty page. Passing both text selectors, duplicate parameters or an unsupported sort gives 400.
 
 ### HEAD /api/v1/genres
 

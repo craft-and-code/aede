@@ -73,11 +73,10 @@ async fn search(
         }
     }
     runtime::ensure_graph(&state).await?;
-    let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
         let (_guard, catalog, data) = locked_personal(&state)?;
         owner.recheck(&state)?;
-        let sources = inspection::held_sources(&data_dir)?;
+        let sources = inspection::held_sources(&state)?;
         let context =
             aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
         let parsed = match parsed {
@@ -140,6 +139,8 @@ fn search_page(
 ) -> Result<serde_json::Value, ApiError> {
     let mut rows = aede_core::query::run(expression, context);
     if let Some(sort) = sort {
+        // Explicit HTTP sorts retain catalogue ties independently of a rule's own order.
+        rows.sort_unstable();
         aede_core::query::sort(&mut rows, sort, context);
     }
     crate::presentation::track_pages::render_rows(catalog, &rows, offset, limit, None)
