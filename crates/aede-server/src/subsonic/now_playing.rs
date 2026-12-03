@@ -90,49 +90,57 @@ pub(super) async fn list(
     parameters: &Parameters,
 ) -> Result<Value, ProtocolError> {
     parameters.allowed(&[])?;
-    let accounts = auth::current_accounts(state)
-        .await
-        .map_err(|_| ProtocolError::new(0, "accounts unavailable"))?
-        .ok_or_else(|| ProtocolError::new(44, "invalid API key"))?;
     let now = Instant::now();
-    let now_ms = aede_core::clock::now_seconds().saturating_mul(1000);
     let selected = {
         let mut reports = state
             .subsonic
             .now_playing
             .lock()
             .map_err(|_| ProtocolError::new(0, "now-playing state unavailable"))?;
-        reports.retain(|report| {
-            report.expires > now
-                && accounts
-                    .api_key_account(
-                        &report.identity.key_id,
-                        &report.identity.owner,
-                        &report.identity.epoch,
-                        report.identity.revision,
-                    )
-                    .is_some()
-        });
+        reports.retain(|report| report.expires > now);
         reports
             .iter()
             .filter(|report| report.identity.owner == identity.owner)
             .cloned()
             .collect::<Vec<_>>()
     };
-    inspect(state.clone(), move |catalog| {
+    let prepared = inspect(state.clone(), move |catalog| {
         let index = catalog::Index::new(catalog)?;
         let mut entries = Vec::new();
         for report in selected {
             if let Ok(mut value) = index.render_reference(&report.track) {
                 value["username"] = json!(report.identity.username);
-                value["minutesAgo"] = json!(now_ms.saturating_sub(report.at_ms) / 60_000);
                 value["playerName"] = json!(report.client);
-                entries.push(value);
+                entries.push((report, value));
             }
         }
-        Ok(json!({"nowPlaying": {"entry": entries}}))
+        Ok(entries)
     })
-    .await
+    .await?;
+    // Validate report keys after catalogue preparation, independently of the reader's key.
+    let accounts = authentication::recheck_accounts(state, identity).await?;
+    let now = Instant::now();
+    let now_ms = aede_core::clock::now_seconds().saturating_mul(1000);
+    let entries: Vec<_> = prepared
+        .into_iter()
+        .filter_map(|(report, mut value)| {
+            if report.expires <= now
+                || accounts
+                    .api_key_account(
+                        &report.identity.key_id,
+                        &report.identity.owner,
+                        &report.identity.epoch,
+                        report.identity.revision,
+                    )
+                    .is_none()
+            {
+                return None;
+            }
+            value["minutesAgo"] = json!(now_ms.saturating_sub(report.at_ms) / 60_000);
+            Some(value)
+        })
+        .collect();
+    Ok(json!({"nowPlaying": {"entry": entries}}))
 }
 
 #[cfg(test)]

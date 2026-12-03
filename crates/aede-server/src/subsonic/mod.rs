@@ -136,7 +136,12 @@ async fn execute(
             })
             .await?
         }
-        "getNowPlaying" => now_playing::list(&state, &identity, &parameters).await?,
+        "getNowPlaying" => {
+            // The list confirms reader, report keys and policy together after preparation.
+            return now_playing::list(&state, &identity, &parameters)
+                .await
+                .map(Answer::Protocol);
+        }
         "scrobble" => match parameters.get("submission") {
             Some("false") => now_playing::report(&state, &identity, &parameters).await?,
             None | Some("true") => {

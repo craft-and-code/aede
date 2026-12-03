@@ -29,6 +29,10 @@ use crate::playback_api::{TrackSource, source_from_catalog, validate_source};
 pub(crate) enum MediaIdentity {
     Key(Identity),
     Session(crate::auth::Principal),
+    SelectedExport {
+        principal: crate::auth::Principal,
+        track: EntityRef,
+    },
 }
 impl From<Identity> for MediaIdentity {
     fn from(identity: Identity) -> Self {
@@ -39,7 +43,11 @@ impl MediaIdentity {
     async fn recheck(&self, state: &ApiState) -> Result<(), ProtocolError> {
         match self {
             Self::Key(identity) => authentication::recheck(state, identity).await,
-            Self::Session(identity) => {
+            Self::Session(identity)
+            | Self::SelectedExport {
+                principal: identity,
+                ..
+            } => {
                 let for_check = state.clone();
                 let identity = identity.clone();
                 // A cancelled HTTP waiter cannot release queued credential and
@@ -50,6 +58,21 @@ impl MediaIdentity {
                 .await
                 .map_err(|_| ProtocolError::new(40, "export authorization could not be confirmed"))
             }
+        }
+    }
+
+    async fn confirm_response(&self, state: &ApiState) -> Result<(), ProtocolError> {
+        if let Self::SelectedExport { principal, track } = self {
+            let for_check = state.clone();
+            let principal = principal.clone();
+            let track = track.clone();
+            crate::parental::blocking(state, move || {
+                crate::exports::admit_selected(&for_check, &principal, &track)
+            })
+            .await
+            .map_err(|_| ProtocolError::new(40, "export selection could not be confirmed"))
+        } else {
+            self.recheck(state).await
         }
     }
 }
@@ -313,7 +336,11 @@ async fn response_for_mode(
         _ = shutdown.recv() => return Err(shutting_down()),
         confirmed = identity.recheck(&state) => confirmed?,
     }
-    let selected_export = download && matches!(&identity, MediaIdentity::Session(_));
+    let selected_export = download
+        && matches!(
+            &identity,
+            MediaIdentity::Session(_) | MediaIdentity::SelectedExport { .. }
+        );
     let source = if selected_export {
         let source_state = state.clone();
         tokio::select! {
@@ -431,14 +458,19 @@ async fn response_for_mode(
         None => payload_length(&opened.source)?,
     };
     let range = requested_range(&headers, size)?;
+    // Finish selection checks before the blocking reader can fill its bounded queues.
     tokio::select! {
         biased;
         _ = shutdown.recv() => return Err(shutting_down()),
-        confirmation = tokio::time::timeout(AUTH_TIMEOUT, identity.recheck(&state)) => {
+        confirmation = tokio::time::timeout(AUTH_TIMEOUT, identity.confirm_response(&state)) => {
             confirmation.map_err(|_| ProtocolError::new(40, "API key could not be confirmed"))??;
         }
     }
+    // Preparation evidence only; a streamed response cannot establish receiver playback or DAC format.
+    let evidence = opened.rendition.as_ref().map(|r| r.observation.clone()).unwrap_or_else(||
+        serde_json::json!({"version":1,"scope":"original_file","precision":null,"receiverOutputMeasured":false}));
     let mut response = Response::builder()
+        .header("x-aede-audio-chain", evidence.to_string())
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::ACCEPT_RANGES, "bytes")
         .header(

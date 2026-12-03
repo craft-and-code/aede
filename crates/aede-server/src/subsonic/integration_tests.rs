@@ -358,6 +358,23 @@ fn default_subsonic_stream_uses_only_its_accounts_dsp_and_ranges_the_rendered_wa
     let (address, server) = runtime.block_on(crate::test_support::start_server(fixture.0.clone()));
     let path = format!("/rest/stream?apiKey={token}&v=1.16.1&c=test&id={id}");
     let (status, headers, bytes) = request(address, "GET", &path, "", "");
+    let encoded = headers
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case("x-aede-audio-chain")
+                .then(|| value.trim())
+        })
+        .expect("stream must expose actual preparation evidence");
+    let evidence: serde_json::Value = serde_json::from_str(encoded).unwrap();
+    assert_eq!(evidence["precision"], 64);
+    assert_eq!(evidence["scope"], "prepared_pcm");
+    assert_eq!(evidence["input"]["rate"], 44100);
+    assert_eq!(
+        evidence["effects"],
+        serde_json::json!(["gain", "channel_mapping"])
+    );
+    assert!(evidence.get("live").is_none());
     assert_eq!(
         status,
         200,

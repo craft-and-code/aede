@@ -53,6 +53,144 @@ fn persisted(fixture: &Fixture) -> UserData {
         .unwrap_or_default()
 }
 
+#[test]
+fn m2_boundaries_audit_starred_uses_canonical_annotation_precedence_without_rewriting_aliases() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let alice = identity(&fixture, "alice");
+    let bob = identity(&fixture, "bob");
+    let mut local = fixture.0.catalog.blocking_read().clone().unwrap();
+    let mbid = "abcdef01-2345-4678-9abc-abcdef012345";
+    local.artists[0].mbid = Some(mbid.into());
+    store::save_catalog_only(&local, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+    *fixture.0.catalog.blocking_write() = Some(local.clone());
+    let path = user::user_path(&fixture.0.data_dir);
+    let mut failures = Vec::new();
+    for (kind, method, field) in [
+        (EntityKind::Artist, "getArtist", "artist"),
+        (EntityKind::Release, "getAlbum", "album"),
+    ] {
+        let canonical = EntityRef::of(&local, kind, 0).unwrap();
+        let alias = EntityRef::new(
+            kind,
+            if kind == EntityKind::Artist {
+                format!("mbid:{mbid}")
+            } else {
+                format!("{}/CD1", canonical.key)
+            },
+        );
+        assert_eq!(alias.resolve(&local), Some(0));
+        let opaque = opaque_id(&local, kind, 0).unwrap();
+        for (case, loved, alias_first, exact_duplicate) in [
+            ("canonical false first", Some(false), false, false),
+            ("canonical false last", Some(false), true, false),
+            ("canonical true first", Some(true), false, false),
+            ("canonical true last", Some(true), true, false),
+            ("alias alone", None, false, false),
+            ("exact first false", Some(false), false, true),
+            ("exact first true", Some(true), false, true),
+        ] {
+            let mut data = UserData::default();
+            let legacy = Annotation {
+                owner: alice.owner.clone(),
+                target: if exact_duplicate {
+                    canonical.clone()
+                } else {
+                    alias.clone()
+                },
+                loved: true,
+                rating: Some(1),
+                note: Some("Retained legacy note".into()),
+                created_at: 1_700_000_001,
+                updated_at: 1_700_000_001,
+                ..Default::default()
+            };
+            if alias_first {
+                data.annotations.push(legacy.clone());
+            }
+            if let Some(loved) = loved {
+                data.annotations.push(Annotation {
+                    owner: alice.owner.clone(),
+                    target: canonical.clone(),
+                    loved,
+                    rating: Some(4),
+                    note: Some("Retain the canonical decision".into()),
+                    created_at: 1_700_000_010,
+                    updated_at: 1_700_000_010,
+                    ..Default::default()
+                });
+            }
+            if !alias_first {
+                data.annotations.push(legacy);
+            }
+            data.annotations.push(Annotation {
+                owner: bob.owner.clone(),
+                target: canonical.clone(),
+                loved: true,
+                rating: Some(5),
+                created_at: 1_700_000_020,
+                updated_at: 1_700_000_020,
+                ..Default::default()
+            });
+            user::save(&data, &path).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            for (owner, expected_loved, rating, at) in [
+                (
+                    &alice,
+                    loved.unwrap_or(true),
+                    if loved.is_some() { 4 } else { 1 },
+                    if loved.is_some() {
+                        1_700_000_010
+                    } else {
+                        1_700_000_001
+                    },
+                ),
+                (&bob, true, 5, 1_700_000_020),
+            ] {
+                let detail = runtime
+                    .block_on(catalog(
+                        fixture.0.clone(),
+                        owner.clone(),
+                        method,
+                        Parameters::from_pairs(&[("id", &opaque)]),
+                    ))
+                    .unwrap();
+                assert_eq!(detail[field]["userRating"], rating, "{kind:?}/{case}");
+                let date = utc_date(at).unwrap();
+                let expected_star = expected_loved.then_some(date.clone());
+                assert_eq!(
+                    detail[field]["starred"].as_str(),
+                    expected_star.as_deref(),
+                    "{kind:?}/{case}"
+                );
+                let starred = run(&runtime, &fixture, owner, "getStarred2", &[]).unwrap();
+                let actual: Vec<_> = starred["starred2"][field].as_array().unwrap().iter()
+                    .map(|row| json!({"id":row["id"],"rating":row["userRating"],"starred":row["starred"]}))
+                    .collect();
+                let expected = if expected_loved {
+                    vec![json!({"id":opaque,"rating":rating,"starred":date})]
+                } else {
+                    Vec::new()
+                };
+                if actual != expected {
+                    failures.push(format!(
+                        "{kind:?}/{case}/{}: {actual:?} != {expected:?}",
+                        owner.username
+                    ));
+                }
+                assert!(starred["starred2"]["song"].as_array().unwrap().is_empty());
+            }
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                before,
+                "{kind:?}/{case}: read rewrote user data"
+            );
+            assert_eq!(user::to_json(&persisted(&fixture)), user::to_json(&data));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn compilation_catalog() -> Catalog {
     let files = [
         (

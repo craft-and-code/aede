@@ -403,6 +403,14 @@ impl<'a> Index<'a> {
         Ok(id)
     }
 
+    pub(super) fn canonical_reference(
+        &self,
+        reference: &EntityRef,
+    ) -> Result<EntityRef, ProtocolError> {
+        EntityRef::of(self.catalog, reference.kind, self.reference_id(reference)?)
+            .ok_or_else(|| ProtocolError::new(0, "catalog identity is invalid"))
+    }
+
     /// Known song duration in whole seconds without constructing a JSON item.
     /// A missing song is an error; an unmeasured duration stays unknown.
     pub(super) fn track_duration(

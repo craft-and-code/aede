@@ -268,16 +268,24 @@ fn dispatch(
             let mut artists = Vec::new();
             let mut albums = Vec::new();
             let mut songs = Vec::new();
+            let mut seen = BTreeSet::new();
             for annotation in data
                 .annotations
                 .iter()
-                .filter(|a| a.owner == identity.owner && a.loved)
+                .filter(|a| a.owner == identity.owner)
+                .filter(|a| seen.insert(&a.target) && a.loved)
             {
                 if !matches!(
                     annotation.target.kind,
                     EntityKind::Artist | EntityKind::Release | EntityKind::Track
                 ) {
                     continue;
+                }
+                match index.canonical_reference(&annotation.target) {
+                    Ok(reference) if reference == annotation.target => {}
+                    Ok(_) => continue,
+                    Err(error) if error.code == 70 => continue,
+                    Err(error) => return Err(error),
                 }
                 let value = match view.render(index, &annotation.target) {
                     Ok(value) => value,
