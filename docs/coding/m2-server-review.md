@@ -52,6 +52,8 @@ Explicit private-search sorts retain catalogue order at equal keys, independentl
 
 ## Shared persistence and private state
 
+The unrestricted statistics cache supplements source size/mtime with shared native file-identity evidence. Atomic source replacements retaining both invalidate country aggregates, while unreadable replacement claims remain explicit errors. Supervised views still bypass the shared cache, and unchanged snapshots retain their cached report.
+
 Desktop bootstrap after an explicit catalogue reset validates retained conclusions, then creates the empty catalogue without rewriting independent conclusions. JSON and SQLite retain waiting imported analyses, complete provenance and original conclusion bytes; corrupt retained conclusions still refuse creation.
 
 Interrupted SQLite index transactions are recovered under the data writer lock before index preparation or catalogue replacement. Only `SQLITE_READONLY_ROLLBACK` permits the targeted writable recovery, followed by strict validation/readback. An explicit restore cannot swallow a recovery failure or retain a journal belonging to the former main file. Pure reads and unrelated corrupt/future-format checks preserve their existing boundaries.

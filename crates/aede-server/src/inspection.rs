@@ -538,6 +538,7 @@ struct StatisticsKey {
     publication: u64,
     // A separately published country claim may change without a catalogue scan.
     source_file: Option<(std::time::SystemTime, u64)>,
+    source_change: Option<u64>,
 }
 
 #[derive(Default)]
@@ -546,7 +547,8 @@ pub(super) struct StatisticsCache {
 }
 
 fn statistics_key(data_dir: &Path, publication: u64) -> std::io::Result<StatisticsKey> {
-    let source_file = match std::fs::metadata(sources::sources_path(data_dir)) {
+    let path = sources::sources_path(data_dir);
+    let source_file = match std::fs::metadata(&path) {
         Ok(metadata) => Some((metadata.modified()?, metadata.len())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
@@ -554,6 +556,7 @@ fn statistics_key(data_dir: &Path, publication: u64) -> std::io::Result<Statisti
     Ok(StatisticsKey {
         publication,
         source_file,
+        source_change: runtime::change_stamp(&path),
     })
 }
 

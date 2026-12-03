@@ -151,7 +151,7 @@ pub(super) struct StoreStamp {
     pub(super) sqlite: bool,
 }
 
-fn change_stamp(path: &Path) -> Option<u64> {
+pub(super) fn change_stamp(path: &Path) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     // Follow the same target as metadata(), retaining the shared native identity evidence.
     let path = path.canonicalize().ok()?;

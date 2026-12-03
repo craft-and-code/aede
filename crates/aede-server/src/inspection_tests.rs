@@ -214,6 +214,62 @@ fn inspection_statistics_revision_covers_updated_country_buckets() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn inspection_statistics_reloads_equal_date_and_size_source_replacements() {
+    with_server(|address, fixture| {
+        let path = sources::sources_path(&fixture.dir);
+        let mut held = sources::Sources::default();
+        held.set(sources::SourceRecord {
+            key: text::normalize("Écho"),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: None,
+            fetched_at: 1,
+            confidence: sources::Confidence::Identified,
+            facts: sources::Facts::Artist(sources::ArtistFacts {
+                area: Some("France".into()),
+                ..Default::default()
+            }),
+        });
+        sources::save(&held, &path).unwrap();
+        let first = json_response(address, "/api/v1/stats");
+        assert_eq!(first["by_country"]["items"][0]["label"], "France");
+        let previous = std::fs::metadata(&path).unwrap();
+        let original = std::fs::read_to_string(&path).unwrap();
+        let replacement = original.replace("France", "Poland");
+        assert_ne!(replacement, original);
+        let staging = fixture.dir.join("sources-replacement.json");
+        let replace = |bytes: &[u8]| {
+            let _writer = StoreLock::try_acquire(&fixture.dir).unwrap();
+            std::fs::write(&staging, bytes).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&staging)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(previous.modified().unwrap()))
+                .unwrap();
+            assert_eq!(std::fs::metadata(&staging).unwrap().len(), previous.len());
+            std::fs::rename(&staging, &path).unwrap();
+            assert_eq!(
+                crate::runtime::stamp(&path),
+                Some((previous.modified().unwrap(), previous.len()))
+            );
+        };
+        replace(replacement.as_bytes());
+        let changed = json_response(address, "/api/v1/stats");
+        assert_eq!(changed["by_country"]["items"][0]["label"], "Poland");
+        assert_eq!(changed["scanned_at"], first["scanned_at"]);
+        assert_ne!(changed["catalog_revision"], first["catalog_revision"]);
+        assert_eq!(json_response(address, "/api/v1/stats"), changed);
+
+        replace(&vec![b'!'; original.len()]);
+        error_response(address, "/api/v1/stats", 500, "sources_unavailable");
+        assert_eq!(std::fs::read(&path).unwrap(), vec![b'!'; original.len()]);
+        replace(original.as_bytes());
+        assert_eq!(json_response(address, "/api/v1/stats"), first);
+    });
+}
+
 #[test]
 fn inspection_search_preserves_core_ranking_and_separate_comment_provenance() {
     with_server(|address, fixture| {
