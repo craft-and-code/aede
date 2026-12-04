@@ -11,7 +11,7 @@ The primary readers handle these containers:
 | FLAC | FLAC | Vorbis Comment, leading ID3v2 | STREAMINFO |
 | MP3 | MPEG 1/2/2.5 layers I–III | ID3v2.2/2.3/2.4, ID3v1 | Xing / VBRI / constant bitrate |
 | MP4 | ALAC, AAC | iTunes atoms, freeform `----` | `mvhd` |
-| Ogg | Vorbis, Opus, FLAC | Vorbis Comment, FLAC picture indication | FLAC STREAMINFO or final matching granule |
+| Ogg | Vorbis, Opus, FLAC | Vorbis Comment, FLAC picture indication | FLAC STREAMINFO or codec-specific granule timing |
 | DSF / DFF | Raw DSD, DST in DFF | Bounded ID3 | Source bits or counted DST frames |
 | SACD ISO | Raw DSD or DST | Declared album/track text | Timed track list |
 | WAV | PCM | `LIST/INFO`, `id3 ` chunk | `fmt ` + `data` |
@@ -62,6 +62,8 @@ MP4 stream properties are read from audio tracks, so a video track cannot replac
 For AAC in MP4, the approved scalar Rust decoder covers qualified LC and explicit HE-AAC v1/v2 configurations. Rates above 65535 Hz use the bounded `esds` decoder configuration because they cannot fit the sample entry's 16.16 field. Ordinary-rate entries retain their existing interpretation; the output rate/channel configuration is resolved before decoding. Unsupported or ambiguous configurations remain explicit failures. Truncated or unsupported configurations do not replace the entry's rate. Reread existing cached metadata with `scan --full` to apply the corrected high rate.
 
 Ogg duration lookup follows complete page boundaries. Its end window uses the existing page CRC to recognise a page while resynchronising at an unknown byte boundary; this bounded lookup is not a whole-file integrity check and does not decode the audio.
+
+Opus duration uses the shared header-only inspector's programme length, excluding the initial granule origin and pre-skip. Timing follows the same logical stream as its tags, including multiplexed files. The [RFC 7845 §4.5 origin offset](https://www.rfc-editor.org/rfc/rfc7845.html#section-4.5) adds no audio duration. Playback admission is separate. Use `scan --full` to refresh previously cached durations.
 
 ## Dependencies and playback
 

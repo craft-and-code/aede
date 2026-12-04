@@ -1,8 +1,8 @@
 //! Ogg container: Vorbis, Opus and FLAC streams.
 //!
-//! The duration is read from the granule position of the last page, which
-//! requires seeking back to the end of the file — this is the only format here
-//! where reading is not purely sequential.
+//! Duration follows the selected codec's programme clock. Native granule
+//! lookup seeks to the end; shared inspectors qualify Opus origins/pre-skip
+//! and complete Vorbis chains without constructing an audio decoder.
 //!
 //! References: RFC 3533 (Ogg), RFC 7845 (Opus in Ogg).
 
@@ -22,9 +22,9 @@ const TAIL_WINDOW: usize = 64 * 1024;
 
 /// Reads the tags and the audio properties of an open Ogg file.
 ///
-/// `file_size` positions the tail window in which the last page is looked for,
-/// the granule position of which gives the duration. A file with no readable
-/// page in its first window fails with [`TagError::UnrecognizedFormat`].
+/// `file_size` positions the native granule tail window. Codec-specific
+/// inspectors qualify programme timing. A file with no readable page in its
+/// first window fails with [`TagError::UnrecognizedFormat`].
 pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     let mut tags = RawTags::default();
     tags.properties.container = "ogg".into();
@@ -70,8 +70,35 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         }
     }
 
-    // Duration: the final granule position converted to seconds.
-    if let Some(rate) = rate_for_granule.filter(|_| !known_flac_duration) {
+    // An Opus granule may start at a nonzero origin. The shared header-only
+    // inspector subtracts that origin without constructing an audio decoder.
+    if tags.properties.codec == "opus" {
+        let timing = aede_audio::decode::probe_file(
+            file.try_clone()?,
+            &symphonia::core::probe::Hint::new(),
+            &symphonia::core::formats::FormatOptions {
+                enable_gapless: true,
+                ..Default::default()
+            },
+        )
+        .map_err(|_| TagError::Malformed("invalid Ogg/Opus stream"))?;
+        // A multiplexed file's default probe track can differ from its first
+        // physical stream, whose identification and tags were selected above.
+        let parameters = &timing
+            .format
+            .tracks()
+            .iter()
+            .find(|track| track.id == serial)
+            .ok_or(TagError::Malformed("Opus stream timing not found"))?
+            .codec_params;
+        if parameters.codec != symphonia::core::codecs::CODEC_TYPE_OPUS {
+            return Err(TagError::Malformed("selected Ogg stream is not Opus"));
+        }
+        tags.properties.duration_ms = parameters
+            .n_frames
+            .and_then(|frames| frames.checked_sub(tags.pre_skip()))
+            .and_then(|frames| duration_ms(frames, 48_000));
+    } else if let Some(rate) = rate_for_granule.filter(|_| !known_flac_duration) {
         let tail_start = file_size.saturating_sub(TAIL_WINDOW as u64);
         let tail = read_at_most(file, tail_start, TAIL_WINDOW)?;
         if let Some(granule) = last_granule(&tail, serial) {

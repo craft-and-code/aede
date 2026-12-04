@@ -118,9 +118,9 @@ fn a_large_ogg_granule_does_not_overflow_duration_conversion() {
     identification.extend_from_slice(&[0; 3]);
     let samples = i64::MAX as u64;
     let bytes = page(7, samples, false, &[&identification]);
-    let fixture = super::super::test_support::BinaryFile::new("opus", &bytes);
-    let tags = fixture.read().unwrap();
-    assert_eq!(tags.properties.duration_ms, Some(samples / 48));
+    let granule = last_granule(&bytes, 7).unwrap();
+    assert_eq!(granule, samples);
+    assert_eq!(duration_ms(granule, 48_000), Some(samples / 48));
 }
 
 #[test]
@@ -136,8 +136,7 @@ fn capture_patterns_inside_a_page_payload_do_not_replace_its_duration() {
         page(7, 48_000, false, &[&embedded]),
     ]
     .concat();
-    let fixture = super::super::test_support::BinaryFile::new("opus", &bytes);
-    assert_eq!(fixture.read().unwrap().properties.duration_ms, Some(1000));
+    assert_eq!(last_granule(&bytes, 7), Some(48_000));
 }
 
 #[test]
@@ -165,8 +164,8 @@ fn an_unaligned_tail_resumes_after_an_incomplete_embedded_capture_pattern() {
     ]
     .concat();
     assert!(bytes.len() > TAIL_WINDOW);
-    let fixture = super::super::test_support::BinaryFile::new("opus", &bytes);
-    assert_eq!(fixture.read().unwrap().properties.duration_ms, Some(1000));
+    let tail_start = bytes.len().saturating_sub(TAIL_WINDOW);
+    assert_eq!(last_granule(&bytes[tail_start..], 7), Some(48_000));
 }
 
 #[test]
@@ -194,8 +193,8 @@ fn an_unaligned_tail_does_not_admit_a_complete_capture_spanning_the_final_page()
     ]
     .concat();
     assert!(bytes.len() > TAIL_WINDOW);
-    let fixture = super::super::test_support::BinaryFile::new("opus", &bytes);
-    assert_eq!(fixture.read().unwrap().properties.duration_ms, Some(1000));
+    let tail_start = bytes.len().saturating_sub(TAIL_WINDOW);
+    assert_eq!(last_granule(&bytes[tail_start..], 7), Some(48_000));
 }
 
 #[test]
@@ -239,4 +238,193 @@ fn ogg_flac_mapping_rejects_inconsistent_identification_without_invented_propert
         packet[at] = value;
         assert!(flac_mapping::header_packets(&packet).is_err());
     }
+}
+
+#[test]
+fn m0_audit_opus_absolute_granule_origins_do_not_become_extra_programme_duration() {
+    use symphonia::core::{formats::FormatOptions, probe::Hint};
+
+    let mut failures = Vec::new();
+    for (name, original) in [
+        (
+            "mono",
+            include_bytes!("../../tests/fixtures/track.opus").as_slice(),
+        ),
+        (
+            "stereo",
+            include_bytes!("../../../aede-audio/tests/fixtures/opus-stereo.opus").as_slice(),
+        ),
+    ] {
+        let pages = parse_pages(original);
+        let head = reassemble_packets(&pages, pages[0].serial, 1).remove(0);
+        assert!(head.starts_with(b"OpusHead"));
+        let channels = u16::from(head[9]);
+        let pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
+        let mut baseline_frames = None;
+        for origin in [0_u64, 480_000] {
+            let mut bytes = original.to_vec();
+            let mut at = 0;
+            let mut page_index = 0;
+            while at < bytes.len() {
+                assert_eq!(&bytes[at..at + 4], b"OggS");
+                let segments = usize::from(bytes[at + 26]);
+                let table_end = at + 27 + segments;
+                let end = table_end
+                    + bytes[at + 27..table_end]
+                        .iter()
+                        .map(|n| usize::from(*n))
+                        .sum::<usize>();
+                assert!(end <= bytes.len());
+                if page_index >= 2 {
+                    let granule = u64::from_le_bytes(bytes[at + 6..at + 14].try_into().unwrap());
+                    assert_ne!(granule, u64::MAX);
+                    bytes[at + 6..at + 14]
+                        .copy_from_slice(&granule.checked_add(origin).unwrap().to_le_bytes());
+                } else {
+                    assert_eq!(&bytes[at + 6..at + 14], &[0; 8]);
+                }
+                let crc = crate::audit::crc::crc32_ogg_page(&bytes[at..end]);
+                bytes[at + 22..at + 26].copy_from_slice(&crc.to_le_bytes());
+                assert_eq!(crate::audit::crc::crc32_ogg_page(&bytes[at..end]), crc);
+                // Only absolute timestamps and their CRCs change. Preserve the
+                // entire lacing table and every actual compressed audio word.
+                assert_eq!(&bytes[at + 27..end], &original[at + 27..end]);
+                at = end;
+                page_index += 1;
+            }
+            assert_eq!(page_index, 4);
+            let fixture = super::super::test_support::BinaryFile::new("opus", &bytes);
+            // Reuse the existing container inspector, without constructing a
+            // decoder or admitting the native player's nonzero-start profile.
+            let probe = aede_audio::decode::probe_file(
+                File::open(fixture.path()).unwrap(),
+                &Hint::new(),
+                &FormatOptions {
+                    enable_gapless: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(probe.params.start_ts, origin, "{name}");
+            assert_eq!(probe.params.sample_rate, Some(48_000));
+            let programme_frames = probe
+                .params
+                .n_frames
+                .unwrap()
+                .checked_sub(pre_skip)
+                .unwrap();
+            if origin == 0 {
+                baseline_frames = Some(programme_frames);
+                assert_eq!(duration_ms(programme_frames, 48_000), Some(1_000));
+            }
+            assert_eq!(
+                Some(programme_frames),
+                baseline_frames,
+                "{name}: unchanged encoded programme"
+            );
+            drop(probe);
+            let mut file = File::open(fixture.path()).unwrap();
+            for (reader, result) in [
+                ("path", fixture.read()),
+                ("descriptor", fixture.read_from_file()),
+                ("native", read(&mut file, bytes.len() as u64)),
+            ] {
+                let tags = result
+                    .unwrap_or_else(|error| panic!("{name} origin={origin}/{reader}: {error}"));
+                assert_eq!(tags.properties.codec, "opus");
+                assert_eq!(tags.properties.sample_rate, Some(48_000));
+                assert_eq!(tags.properties.channels, Some(channels));
+                assert_eq!(tags.properties.bit_depth, None);
+                assert!(!tags.properties.lossless);
+                if tags.properties.duration_ms != Some(1_000) {
+                    failures.push(format!("{name} origin={origin}/{reader}: duration {:?}, expected the unchanged one-second programme", tags.properties.duration_ms));
+                }
+                let catalog = crate::model::build(
+                    vec![crate::model::ScannedFile {
+                        path: fixture.path().to_str().unwrap().into(),
+                        size: bytes.len() as u64,
+                        mtime: 1,
+                        tags,
+                        folder_cover: None,
+                        sidecar: None,
+                        integrity: None,
+                        fingerprint: None,
+                    }],
+                    Vec::new(),
+                    1,
+                    &[],
+                );
+                if catalog.tracks[0].duration_ms != Some(1_000) {
+                    failures.push(format!(
+                        "{name} origin={origin}/{reader}: absolute origin leaked into the catalogue"
+                    ));
+                }
+            }
+            assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m0_audit_opus_duration_belongs_to_the_identified_logical_stream() {
+    let original = include_bytes!("../../tests/fixtures/track.opus");
+    let mut failures = Vec::new();
+    for (first_serial, second_serial) in [(1_u32, 9_u32), (9, 1)] {
+        let mut bytes = Vec::new();
+        let mut at = 0;
+        while at < original.len() {
+            let segments = usize::from(original[at + 26]);
+            let table_end = at + 27 + segments;
+            let end = table_end
+                + original[at + 27..table_end]
+                    .iter()
+                    .map(|&n| usize::from(n))
+                    .sum::<usize>();
+            for serial in [first_serial, second_serial] {
+                let mut page = original[at..end].to_vec();
+                page[14..18].copy_from_slice(&serial.to_le_bytes());
+                if serial == second_serial && page[5] & 4 != 0 {
+                    let granule = u64::from_le_bytes(page[6..14].try_into().unwrap());
+                    // Trim one more millisecond from the second stream's last
+                    // packet, retaining its original encoded bytes.
+                    page[6..14].copy_from_slice(&(granule - 48).to_le_bytes());
+                }
+                let crc = crate::audit::crc::crc32_ogg_page(&page);
+                page[22..26].copy_from_slice(&crc.to_le_bytes());
+                assert_eq!(&page[27..], &original[at + 27..end]);
+                bytes.extend(page);
+            }
+            at = end;
+        }
+        let fixture = super::super::test_support::BinaryFile::new("opus", &bytes);
+        let probe = aede_audio::decode::probe_file(
+            File::open(fixture.path()).unwrap(),
+            &symphonia::core::probe::Hint::new(),
+            &symphonia::core::formats::FormatOptions {
+                enable_gapless: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for (serial, expected) in [(first_serial, 1_000), (second_serial, 999)] {
+            let params = &probe
+                .format
+                .tracks()
+                .iter()
+                .find(|t| t.id == serial)
+                .unwrap()
+                .codec_params;
+            let frames = params.n_frames.unwrap() - u64::from(params.delay.unwrap());
+            assert_eq!(duration_ms(frames, 48_000), Some(expected));
+        }
+        drop(probe);
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            if tags.properties.duration_ms != Some(1_000) {
+                failures.push(format!("first serial={first_serial}, second={second_serial}: {:?}, expected the first stream's one second", tags.properties.duration_ms));
+            }
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

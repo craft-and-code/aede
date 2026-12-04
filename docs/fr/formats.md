@@ -16,7 +16,7 @@ Les lecteurs principaux prennent en charge :
 | FLAC | FLAC | Vorbis Comment, ID3v2 initial | STREAMINFO |
 | MP3 | MPEG 1/2/2.5 couches I–III | ID3v2.2/2.3/2.4, ID3v1 | Xing / VBRI / débit constant |
 | MP4 | ALAC, AAC | Atomes iTunes, champs libres `----` | `mvhd` |
-| Ogg | Vorbis, Opus, FLAC | Vorbis Comment, indication de pochette FLAC | STREAMINFO FLAC ou granule final |
+| Ogg | Vorbis, Opus, FLAC | Vorbis Comment, indication de pochette FLAC | STREAMINFO FLAC ou chronologie des granules selon le codec |
 | DSF / DFF | DSD brut, DST dans DFF | ID3 borné | Bits source ou nombre de trames DST |
 | ISO SACD | DSD brut ou DST | Texte déclaré du disque et des pistes | Table des durées |
 | WAV | PCM | `LIST/INFO`, bloc `id3 ` | `fmt ` + `data` |
@@ -69,6 +69,8 @@ Les propriétés MP4 proviennent des pistes audio, sans remplacement par une pis
 Pour AAC dans MP4, les fréquences supérieures à 65535 Hz proviennent de la configuration du décodeur `esds`, lue avec des limites strictes, car elles ne tiennent pas dans le champ 16.16 de l’entrée audio. Les fréquences ordinaires conservent leur interprétation existante ; il ne s’agit pas d’un validateur complet des extensions HE-AAC ni d’un décodeur. Une configuration tronquée ou non prise en charge ne remplace pas la fréquence de l’entrée. Utiliser `scan --full` pour appliquer la fréquence corrigée aux métadonnées déjà en cache.
 
 La recherche de durée Ogg suit les limites des pages complètes. Dans la fenêtre de fin, le CRC existant sert à reconnaître une page lors de la resynchronisation depuis une position inconnue ; cette lecture bornée n’est pas un contrôle d’intégrité du fichier entier et ne décode pas l’audio.
+
+La durée Opus vient de l’inspecteur partagé sans décodage, après retrait de l’origine des granules et du pre-skip. Elle suit le même flux logique que les tags, y compris dans un fichier multiplexé. Le [décalage d’origine du RFC 7845 §4.5](https://www.rfc-editor.org/rfc/rfc7845.html#section-4.5) n’ajoute aucune durée audio. L’admission en lecture reste distincte. `scan --full` actualise les anciennes durées en cache.
 
 <div id="dependencies-and-playback" data-legacy-anchor></div>
 
