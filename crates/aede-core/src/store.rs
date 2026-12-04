@@ -1037,7 +1037,7 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
                 .ok_or(StoreError::Invalid("release without identifier"))?,
             title: item.field_str("title").unwrap_or_default(),
             key: item.field_str("key").unwrap_or_default(),
-            album_artist_id: item.field_u32("album_artist_id"),
+            album_artist_id: optional_id(item.get("album_artist_id"))?,
             date: item.field_str("date"),
             year: item.field_u32("year"),
             label_ids: id_list(item.get("label_ids"))?,
@@ -1046,7 +1046,7 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
             media: item.field_str("media"),
             mbid: item.field_str("mbid"),
             release_group_mbid: item.field_str("release_group_mbid"),
-            release_group_id: item.field_u32("release_group_id"),
+            release_group_id: optional_id(item.get("release_group_id"))?,
             is_compilation: item.field_bool("is_compilation"),
             folder: item.field_str("folder").unwrap_or_default(),
             cover_path: item.field_str("cover_path"),
@@ -1089,12 +1089,11 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
             file_id: item
                 .field_u32("file_id")
                 .ok_or(StoreError::Invalid("track without file"))?,
-            release_id: item.field_u32("release_id"),
+            release_id: optional_id(item.get("release_id"))?,
             // Catalogs written before recordings existed gain their canonical
             // rows below. Their track ids were dense already, so each one is
             // a valid temporary local recording id during that migration.
-            recording_id: item
-                .field_u32("recording_id")
+            recording_id: optional_id(item.get("recording_id"))?
                 .unwrap_or_else(|| item.field_u32("id").unwrap_or(0)),
             title: item.field_str("title").unwrap_or_default(),
             disc_no: item.field_u32("disc_no"),
@@ -1824,6 +1823,17 @@ fn string_list(value: Option<&Json>) -> Result<Vec<String>, StoreError> {
                 .ok_or(StoreError::Invalid("string list contains a non-string"))
         })
         .collect()
+}
+
+// A malformed supplied reference is not an absent relationship.
+fn optional_id(value: Option<&Json>) -> Result<Option<Id>, StoreError> {
+    match value {
+        None | Some(Json::Null) => Ok(None),
+        Some(value) => value
+            .as_u32()
+            .map(Some)
+            .ok_or(StoreError::Invalid("invalid optional identifier")),
+    }
 }
 
 fn id_list(value: Option<&Json>) -> Result<Vec<Id>, StoreError> {

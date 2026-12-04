@@ -5,6 +5,179 @@ use crate::tags::RawTags;
 #[cfg(unix)]
 use crate::store_lock::test_support as persistence_test_support;
 
+#[test]
+fn m0_audit_supplied_graph_references_cannot_become_absence_or_legacy_defaults() {
+    fn set_reference(document: &mut Json, table: &str, field: &str, value: Option<Json>) {
+        let mut entries = rows(document, table).to_vec();
+        let Json::Obj(fields) = &mut entries[0] else {
+            panic!("the fixture row is an object");
+        };
+        match value {
+            Some(value) => {
+                fields.insert(field.into(), value);
+            }
+            None => {
+                fields.remove(field);
+            }
+        }
+        document.set(table, Json::Arr(entries));
+    }
+
+    let catalog = example_catalog();
+    let standalone = model::build(
+        vec![model::tests::track(
+            "/music/standalone.flac",
+            &[("title", "Standalone"), ("artist", "Artist")],
+            1000,
+        )],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let grouped = model::build(
+        vec![model::tests::track(
+            "/music/Album/01.flac",
+            &[
+                ("title", "Song"),
+                ("artist", "Artist"),
+                ("album", "Album"),
+                (
+                    "musicbrainz_releasegroupid",
+                    "12345678-1234-4234-8234-123456789abc",
+                ),
+            ],
+            1000,
+        )],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    assert_eq!(catalog.releases[0].album_artist_id, Some(0));
+    assert_eq!(catalog.tracks[0].recording_id, 0);
+    assert!(standalone.releases.is_empty());
+    assert!(catalog.release_groups.is_empty());
+    assert_eq!(grouped.releases[0].release_group_id, Some(0));
+    // The base without a parent exposes malformed IDs that have no inverse
+    // membership to reject them. The connected base supplies a valid ID zero.
+    let references = [
+        ("release", "album_artist_id", &catalog, &catalog),
+        ("track", "recording_id", &catalog, &catalog),
+        ("release", "release_group_id", &catalog, &grouped),
+        ("track", "release_id", &standalone, &catalog),
+    ];
+    let mut accepted = Vec::new();
+    for (table, field, base, connected) in references {
+        for invalid in [
+            Json::from("invalid"),
+            Json::Bool(true),
+            Json::from(-1i64),
+            Json::from(0.5f64),
+            Json::from(u64::from(u32::MAX) + 1),
+            Json::Arr(Vec::new()),
+            Json::obj(),
+        ] {
+            let mut document = to_json(base);
+            set_reference(&mut document, table, field, Some(invalid.clone()));
+            if from_json(&document).is_ok() {
+                accepted.push(format!("{table}.{field} accepted {invalid:?}"));
+            }
+        }
+        if matches!(field, "release_group_id" | "release_id") {
+            let mut document = to_json(connected);
+            set_reference(&mut document, table, field, Some("invalid".into()));
+            assert!(
+                from_json(&document).is_err(),
+                "existing inverse memberships already protect {table}.{field}"
+            );
+        }
+        // A real zero is a reference. Missing/null retain their legacy meaning,
+        // including pre-canonical documents without recording/group rows yet.
+        for version in 1..=FORMAT_VERSION {
+            for value in [Some(0u32.into()), Some(Json::Null), None] {
+                let mut document = to_json(if value == Some(0u32.into()) {
+                    connected
+                } else {
+                    base
+                });
+                document.set("format_version", version.into());
+                set_reference(&mut document, table, field, value.clone());
+                let restored = from_json(&document).unwrap();
+                let encoded = to_json(&restored);
+                assert_eq!(
+                    rows(&encoded, table)[0].field_u32(field),
+                    if field == "recording_id" || value == Some(0u32.into()) {
+                        Some(0)
+                    } else {
+                        None
+                    }
+                );
+                if field == "recording_id" && value != Some(0u32.into()) {
+                    document.set("recording", Json::Arr(Vec::new()));
+                    let legacy = from_json(&document).unwrap();
+                    assert_eq!(legacy.recordings.len(), 1);
+                    assert_eq!(legacy.recordings[0].track_ids, vec![0]);
+                    assert_eq!(legacy.tracks[0].recording_id, 0);
+                }
+                if field == "release_group_id" && value != Some(0u32.into()) {
+                    let mut legacy = to_json(connected);
+                    legacy.set("format_version", version.into());
+                    legacy.set("release_group", Json::Arr(Vec::new()));
+                    set_reference(&mut legacy, table, field, value.clone());
+                    let legacy = from_json(&legacy).unwrap();
+                    assert_eq!(legacy.release_groups[0].release_ids, vec![0]);
+                    assert_eq!(legacy.releases[0].release_group_id, Some(0));
+                }
+            }
+        }
+    }
+
+    let directory = crate::store_lock::test_support::Directory::new("supplied_graph_refs");
+    for sqlite in [false, true] {
+        let path = directory.path().join(if sqlite {
+            "catalog.sqlite3"
+        } else {
+            "catalog.json"
+        });
+        for (table, field, base, _) in references {
+            let mut document = to_json(base);
+            set_reference(&mut document, table, field, Some("invalid".into()));
+            if sqlite {
+                save_catalog_only(base, &path).unwrap();
+                let connection = rusqlite::Connection::open(&path).unwrap();
+                connection
+                    .execute(
+                        "UPDATE catalog_row SET payload=? WHERE kind=? AND ordinal=0",
+                        rusqlite::params![rows(&document, table)[0].to_string_compact(), table],
+                    )
+                    .unwrap();
+                connection.close().unwrap();
+            } else {
+                std::fs::write(&path, document.to_string_compact()).unwrap();
+            }
+            let before = std::fs::read(&path).unwrap();
+            let loaded = load(&path);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                before,
+                "loading is read-only"
+            );
+            match loaded {
+                Err(_) => {}
+                Ok(Some(_)) => {
+                    accepted.push(format!("sqlite={sqlite} loaded malformed {table}.{field}"))
+                }
+                Ok(None) => accepted.push(format!(
+                    "sqlite={sqlite} treated malformed {table}.{field} as a missing store"
+                )),
+            }
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "malformed supplied references must refuse admission before a later save: {accepted:#?}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn m2_storage_paths_audit_native_store_readers_refuse_fifos_without_blocking() {
