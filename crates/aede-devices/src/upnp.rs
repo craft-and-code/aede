@@ -1027,7 +1027,11 @@ async fn openhome_play(
         .value("Token")?
         .parse::<u32>()
         .map_err(|_| "invalid OpenHome playlist token")?;
-    soap(service, "SeekIndex", &[("Value", "0")]).await?;
+    let first = ids
+        .first()
+        .ok_or("OpenHome playlist has no selected track")?
+        .to_string();
+    soap(service, "SeekId", &[("Value", &first)]).await?;
     soap(service, "Play", &[]).await?;
     let start_deadline = Instant::now() + START_TIMEOUT;
     let mut playing = false;

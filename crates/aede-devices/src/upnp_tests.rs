@@ -483,7 +483,7 @@ fn openhome_loads_ordered_ids_and_retains_completed_queue() {
                 "IdArray".into(),
                 reply(oh, "IdArray", "<Token>3</Token><Array>AAAAKgAAAGM=</Array>"),
             ),
-            ("SeekIndex".into(), reply(oh, "SeekIndex", "")),
+            ("SeekId".into(), reply(oh, "SeekId", "")),
             ("Play".into(), reply(oh, "Play", "")),
             (
                 "IdArrayChanged".into(),
@@ -633,4 +633,142 @@ fn mime_negotiation_retains_codec_protocol_and_wildcard_controls() {
         ),
         Some("Audio/FLAC")
     );
+}
+
+#[test]
+fn m4_audit_openhome_start_never_selects_an_inserted_foreign_head() {
+    runtime().block_on(async {
+        let mut edited_starts = Vec::new();
+        for edit in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let mut mock = tokio::spawn(async move {
+                let mut queue = Vec::<u32>::new();
+                let mut current = 0;
+                let mut edited = false;
+                let mut started = Vec::new();
+                let mut polls = 0;
+                let mut forbidden = Vec::new();
+                for _ in 0..32 {
+                    let (socket, _) = timeout(Duration::from_secs(3), listener.accept())
+                        .await.unwrap().unwrap();
+                    let mut socket = BufReader::new(socket);
+                    let request = String::from_utf8(line(&mut socket, 8192).await.unwrap()).unwrap();
+                    let mut length = 0;
+                    loop {
+                        let header = String::from_utf8(line(&mut socket, 8192).await.unwrap()).unwrap();
+                        if header.is_empty() {
+                            break;
+                        }
+                        let (name, value) = header.split_once(':').unwrap();
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse::<usize>().unwrap();
+                        }
+                    }
+                    let mut bytes = vec![0; length];
+                    socket.read_exact(&mut bytes).await.unwrap();
+                    let payload = String::from_utf8(bytes).unwrap();
+                    let document = (!request.starts_with("GET "))
+                        .then(|| xml::parse(&payload).unwrap());
+                    let action = document.as_ref().map(|root| &root.child("Body").unwrap().children[0]);
+                    let name = action.map_or("GET", |node| node.name.as_str());
+                    let was_edited = edited;
+                    let body = if name == "GET" {
+                        device_description(port, true)
+                    } else {
+                        let fields = match name {
+                            "ProtocolInfo" => "<Value>http-get:*:audio/flac:*</Value>".into(),
+                            "TracksMax" => "<Value>1000</Value>".into(),
+                            "Repeat" | "Shuffle" => "<Value>false</Value>".into(),
+                            "IdArray" => format!("<Token>{}</Token><Array>{}</Array>", if edited { 3 } else if queue.is_empty() { 1 } else { 2 }, encoded_ids(&queue)),
+                            "Insert" => {
+                                queue.push(42);
+                                current = 42;
+                                "<NewId>42</NewId>".into()
+                            }
+                            "SeekIndex" => {
+                                let index = action.unwrap().value("Value").unwrap().parse::<usize>().unwrap();
+                                current = queue[index];
+                                String::new()
+                            }
+                            "SeekId" => {
+                                let id = action.unwrap().value("Value").unwrap().parse::<u32>().unwrap();
+                                assert!(queue.contains(&id));
+                                current = id;
+                                String::new()
+                            }
+                            "Play" => {
+                                started.push(current);
+                                String::new()
+                            }
+                            "IdArrayChanged" => format!("<Value>{edited}</Value>"),
+                            "TransportState" => {
+                                let state = if started.is_empty() {
+                                    "Stopped"
+                                } else {
+                                    polls += 1;
+                                    if polls == 1 { "Playing" } else { "Stopped" }
+                                };
+                                format!("<Value>{state}</Value>")
+                            }
+                            "Id" => format!("<Value>{current}</Value>"),
+                            "Stop" | "DeleteAll" => {
+                                forbidden.push(name.to_owned());
+                                String::new()
+                            }
+                            other => panic!("unexpected renderer action: {other}"),
+                        };
+                        reply(OPENHOME_PLAYLIST, name, &fields)
+                    };
+                    socket.get_mut().write_all(format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+                    ).as_bytes()).await.unwrap();
+                    // Insert another controller's track immediately after returning
+                    // the validated one-track array. Its stable ID remains 42;
+                    // only index zero now belongs to the foreign track.
+                    if edit && name == "IdArray" && !queue.is_empty() && !edited {
+                        queue.insert(0, 7);
+                        edited = true;
+                    }
+                    if (name == "IdArrayChanged" && edited)
+                        || (name == "IdArray" && was_edited)
+                        || (name == "Id" && polls >= 2)
+                        || name == "Stop"
+                    {
+                        return (started, forbidden);
+                    }
+                }
+                panic!("renderer request budget exhausted");
+            });
+            let (_keep, signal) = watch::channel(false);
+            let result = timeout(Duration::from_secs(6), run(
+                DeviceProtocol::Openhome,
+                &format!("http://127.0.0.1:{port}/description.xml"),
+                &[track("Owned track")],
+                &["http://127.0.0.1:9876/capability/0".into()],
+                false,
+                signal,
+            )).await;
+            // Retire the owned mock even if the controller does not finish.
+            let observed = match timeout(Duration::from_secs(4), &mut mock).await {
+                Ok(result) => result.unwrap(),
+                Err(_) => {
+                    mock.abort();
+                    let _ = mock.await;
+                    panic!("renderer did not finish within its test deadline");
+                }
+            };
+            let result = result.expect("controller finishes within its test deadline");
+            assert!(observed.1.is_empty(), "replacement was not authorized: {:?}", observed.1);
+            if edit {
+                let error = result.unwrap_err();
+                assert!(error.contains("playlist changed"), "{error}");
+                edited_starts = observed.0;
+            } else {
+                result.unwrap();
+                assert_eq!(observed.0, [42], "ordinary casting still starts the selected track");
+            }
+        }
+        assert!(!edited_starts.contains(&7), "Aède started another controller's track before noticing the queue edit: {edited_starts:?}");
+    });
 }
