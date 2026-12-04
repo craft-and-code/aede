@@ -196,6 +196,8 @@ pub fn audit(path: &Path, limits: Limits) -> Result<FlacAudit, TagError> {
 pub(crate) struct StreamInfo {
     pub(crate) bits_per_sample: u16,
     pub(crate) channels: u16,
+    /// Declared interchannel sample count; zero means unknown.
+    pub(crate) total_samples: u64,
     // Older structural readers accepted the first 18 bytes. Missing decoder
     // metadata must not change their checksum behavior or support a claim.
     raw: Option<[u8; 34]>,
@@ -232,6 +234,7 @@ pub(crate) fn read_stream_info(file: &mut std::fs::File) -> Result<(StreamInfo, 
             info = Some(StreamInfo {
                 channels: (((packed >> 41) & 0x07) as u16) + 1,
                 bits_per_sample: (((packed >> 36) & 0x1F) as u16) + 1,
+                total_samples: packed & 0x0f_ffff_ffff,
                 raw: body.as_slice().try_into().ok(),
             });
         }
@@ -250,7 +253,7 @@ pub(crate) fn read_stream_info(file: &mut std::fs::File) -> Result<(StreamInfo, 
 /// What one frame contributes to the audit.
 pub(crate) struct FrameAudit {
     min_wasted: u32,
-    block_size: u32,
+    pub(crate) block_size: u32,
     all_constant: bool,
     is_stereo: bool,
     channels_identical: bool,

@@ -10,6 +10,8 @@
 
 An unsupported checksum result does not mean that the format can never contain a checksum, nor that the file has been proved healthy. The distinction is what this Aède implementation checks.
 
+FLAC checks also compare verified frame samples with a known STREAMINFO total, catching loss of whole frames whose surviving CRCs still match. A zero total remains unknown, as defined in [RFC 9639 §8.2](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.2); this adds no decoded-audio MD5 verdict. Use `check --full` to refresh earlier stored verdicts under the stronger check.
+
 The report distinguishes:
 
 - **Not verified:** no current verdict has been established.

@@ -128,6 +128,7 @@ fn check_flac(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagE
     let data = read_complete(file, audio_start, max_bytes)?;
     let mut reader = BitReader::new(&data);
     let mut frames = 0usize;
+    let mut verified_samples = 0u64;
     let mut verified_to = 0usize;
 
     while let Some(frame) = super::flac::read_frame(&mut reader, &stream_info) {
@@ -152,6 +153,7 @@ fn check_flac(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagE
         }
 
         frames += 1;
+        verified_samples = verified_samples.saturating_add(u64::from(frame.block_size));
         verified_to = span.end;
         reader.align_to_byte();
         if reader.is_exhausted() {
@@ -172,6 +174,17 @@ fn check_flac(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagE
     }
     if frames == 0 {
         return Ok(damaged(0, "no readable audio frame".to_string()));
+    }
+    // Removing whole frames leaves their surviving CRCs intact. A known
+    // STREAMINFO total still has to describe the complete verified programme.
+    if stream_info.total_samples != 0 && verified_samples != stream_info.total_samples {
+        return Ok(damaged(
+            frames,
+            format!(
+                "sample count mismatch: STREAMINFO announces {}, frames contain {verified_samples}",
+                stream_info.total_samples
+            ),
+        ));
     }
 
     Ok(Report {

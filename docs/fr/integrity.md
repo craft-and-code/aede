@@ -13,6 +13,8 @@
 
 L’absence de contrôle ne dit pas qu’un format ne peut jamais contenir de somme ni que le fichier est prouvé sain. Elle décrit ce qu’Aède vérifie actuellement.
 
+Le contrôle FLAC compare aussi les échantillons des trames vérifiées au total STREAMINFO connu : perdre des trames entières est ainsi détecté malgré les CRC valides des trames restantes. Un total nul reste inconnu selon le [RFC 9639 §8.2](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.2), sans verdict MD5 audio décodé ajouté. `check --full` actualise les anciens verdicts conservés.
+
 Le rapport distingue :
 
 - **Non vérifié** : aucun verdict actuel établi.
