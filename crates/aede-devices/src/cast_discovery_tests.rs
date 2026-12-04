@@ -76,3 +76,62 @@ fn airplay_retains_unicode_display_names_and_stable_service_identity_without_loo
             .is_empty()
     );
 }
+
+#[test]
+fn m4_audit_discovery_keeps_cast_records_when_other_services_share_the_packet() {
+    let peer = "192.168.1.20:5353".parse().unwrap();
+    let shape = |devices: Vec<DeviceDescription>| {
+        devices
+            .into_iter()
+            .map(|device| (device.name, device.location, device.protocols))
+            .collect::<Vec<_>>()
+    };
+    let expected = shape(parse(&fixtures::packet([192, 168, 1, 20]), peer).unwrap());
+    assert_eq!(
+        expected,
+        [(
+            "Speaker".into(),
+            "192.168.1.20:8009".into(),
+            vec!["googlecast".into()]
+        )]
+    );
+    let mut actual = Vec::new();
+    let mut wanted = Vec::new();
+    // Foreign TXT values are opaque binary data; foreign SRV priority need not
+    // satisfy the Cast profile. Neither is part of the selected PTR->SRV chain.
+    for (case, priority, txt) in [
+        ("foreign binary TXT", 0, b"\x04fn=\xff".as_slice()),
+        ("foreign SRV priority", 10, b"\x04note".as_slice()),
+        ("both", 10, b"\x04fn=\xff".as_slice()),
+    ] {
+        for reverse in [false, true] {
+            let packet = fixtures::mixed_service_packet([192, 168, 1, 20], priority, txt, reverse);
+            let label = format!("{case}/reverse={reverse}");
+            actual.push((label.clone(), parse(&packet, peer).map(&shape)));
+            wanted.push((label, Ok(expected.clone())));
+        }
+    }
+    // A foreign service's A record matching the peer cannot stand in for the
+    // selected Cast target's mismatched A record.
+    let packet = fixtures::mixed_service_packet([192, 168, 1, 21], 10, b"\x04fn=\xff", true);
+    actual.push((
+        "foreign address is not Cast evidence".into(),
+        parse(&packet, peer).map(&shape),
+    ));
+    wanted.push((
+        "foreign address is not Cast evidence".into(),
+        Ok(Vec::new()),
+    ));
+    // Keep the existing Cast-friendly-name validation on its own TXT owner.
+    let mut invalid_cast = fixtures::packet([192, 168, 1, 20]);
+    let original = b"\x0afn=Speaker";
+    let at = invalid_cast
+        .windows(original.len())
+        .position(|bytes| bytes == original)
+        .unwrap();
+    let invalid = b"\x04fn=\xff";
+    invalid_cast[at - 2..at].copy_from_slice(&(invalid.len() as u16).to_be_bytes());
+    invalid_cast.splice(at..at + original.len(), invalid.iter().copied());
+    assert!(parse(&invalid_cast, peer).is_err());
+    assert_eq!(actual, wanted);
+}

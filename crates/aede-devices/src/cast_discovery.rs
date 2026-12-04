@@ -152,6 +152,7 @@ fn parse_service(
     let mut addresses = BTreeSet::new();
     let mut names = BTreeMap::new();
     let mut display_names = BTreeMap::new();
+    let instance_suffix = format!(".{service}");
     for _ in 0..records {
         let owner = name(packet, &mut offset)?.to_ascii_lowercase();
         let kind = word(packet, &mut offset)?;
@@ -169,7 +170,7 @@ fn parse_service(
                     let mut at = offset;
                     let display = name(packet, &mut at)?;
                     let instance = display.to_ascii_lowercase();
-                    if at != end || !instance.ends_with(&format!(".{service}")) {
+                    if at != end || !instance.ends_with(&instance_suffix) {
                         return Err("invalid Cast PTR".into());
                     }
                     display_names.insert(
@@ -178,7 +179,8 @@ fn parse_service(
                     );
                     instances.insert(instance);
                 }
-                33 => {
+                // Aggregated DNS-SD services have independent SRV/TXT policies.
+                33 if owner.ends_with(&instance_suffix) => {
                     let mut at = offset;
                     let priority = word(packet, &mut at)?;
                     word(packet, &mut at)?;
@@ -194,7 +196,7 @@ fn parse_service(
                 1 if data == peer.ip().octets() => {
                     addresses.insert(owner.clone());
                 }
-                16 if service == SERVICE => {
+                16 if service == SERVICE && owner.ends_with(&instance_suffix) => {
                     if let Some(value) = friendly(data)?
                         && names.insert(owner.clone(), value).is_some()
                     {

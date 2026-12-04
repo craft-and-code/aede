@@ -14,6 +14,8 @@ Credential confirmation runs independently of shutdown and heartbeat expiry. A q
 
 ## Ownership and input admission
 
+DNS-SD applies profile-specific SRV/TXT validation only to instance owners under the selected service. Unrelated aggregated services may carry opaque binary TXT values and other SRV priorities without hiding a complete Cast association. Record order remains irrelevant and the selected SRV target still needs its own A record matching the responding peer; foreign address records cannot supply that evidence. See [DNS-SD TXT values](https://www.rfc-editor.org/rfc/rfc6763.html#section-6.5).
+
 Initial and subsequent Cast replies relinquish ownership if media identity differs from the requested content. In particular, a foreign initial LOAD response must not receive STOP during error cleanup. LOAD refusal, foreign takeover and failed Stop confirmation remain distinct from stopping an owned session.
 
 UPnP URI ownership, OpenHome playlist token/ID checks and SlimProto framing preserve their protocol-specific rules. Private IPv4 endpoints, same-authority URLs, redirect/traversal refusal, bounded HTTP/XML/DNS/Cast/SlimProto frames, certificate pins/handshake signatures, transfer slots and selected-original source identity checks remain separate admission boundaries. No arbitrary filesystem path or silent external-session replacement is admitted.

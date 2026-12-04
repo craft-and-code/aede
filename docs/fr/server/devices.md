@@ -69,7 +69,7 @@ Découvrir explicitement les appareils :
 aede devices --bind 192.168.1.10 --protocol googlecast
 ```
 
-Cette recherche DNS-SD interroge `_googlecast._tcp.local` avec réponse mDNS unicast. Elle accepte les associations PTR/SRV/TXT/A complètes dont l'adresse correspond à l'émetteur local, pendant trois secondes au maximum, avec une limite de 256 paquets et 32 appareils. Elle ne contacte pas de nom DNS annoncé. Annonces fragmentées entre plusieurs paquets, IPv6, groupes Cast, réseaux routés et authentification du récepteur restent hors de ce premier profil. Une adresse IPv4 connue peut être donnée directement si la découverte ne trouve rien ; route multicast du système et pare-feu doivent permettre d'atteindre ce réseau.
+Cette recherche DNS-SD interroge `_googlecast._tcp.local` avec réponse mDNS unicast. Elle accepte les associations PTR/SRV/TXT/A complètes dont l'adresse correspond à l'émetteur local, pendant trois secondes au maximum, avec une limite de 256 paquets et 32 appareils. Les autres services présents dans un paquet agrégé ne sont pas soumis aux règles TXT/SRV de Cast ; l’association retenue doit toujours avoir sa propre adresse liée au répondant. Elle ne contacte pas de nom DNS annoncé. Annonces fragmentées entre plusieurs paquets, IPv6, groupes Cast, réseaux routés et authentification du récepteur restent hors de ce premier profil. Une adresse IPv4 connue peut être donnée directement si la découverte ne trouve rien ; route multicast du système et pare-feu doivent permettre d'atteindre ce réseau.
 
 Les certificats Cast ne sont pas des certificats HTTPS publics ordinaires. Observer celui de l'appareil choisi, sans lecture ni connexion TLS déclarée de confiance :
 
