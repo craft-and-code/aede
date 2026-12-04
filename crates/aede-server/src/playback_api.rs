@@ -513,10 +513,14 @@ pub(super) fn source_from_catalog(
 }
 
 type CatalogSnapshot = tokio::sync::OwnedRwLockReadGuard<Option<Catalog>>;
+type SelectionSnapshot = (
+    CatalogSnapshot,
+    Option<Arc<tokio::sync::OwnedSemaphorePermit>>,
+);
 
 /// Reclaim a snapshot if cancellation happens before the blocking worker starts.
 /// Once selection is running, the worker owns the guard until that work finishes.
-struct PendingCatalog(Arc<std::sync::Mutex<Option<CatalogSnapshot>>>);
+struct PendingCatalog(Arc<std::sync::Mutex<Option<SelectionSnapshot>>>);
 
 impl Drop for PendingCatalog {
     fn drop(&mut self) {
@@ -530,13 +534,14 @@ async fn current_sources(
     state: &ApiState,
     requested: &[EntityRef],
 ) -> Result<(Vec<TrackSource>, Catalog), StreamFailure> {
-    current_sources_with_album(state, requested, false).await
+    current_sources_with_album(state, requested, false, None).await
 }
 
 async fn current_sources_with_album(
     state: &ApiState,
     requested: &[EntityRef],
     album: bool,
+    preparation: Option<Arc<tokio::sync::OwnedSemaphorePermit>>,
 ) -> Result<(Vec<TrackSource>, Catalog), StreamFailure> {
     // A catalog publisher may still own the write lock. Wait asynchronously
     // so shutdown/deadlines do not depend on that writer, and cancellation
@@ -603,10 +608,14 @@ async fn current_sources_with_album(
     let requested = requested.to_vec();
     // A queued task must not keep a read lock after its caller is cancelled:
     // catalogue publication must not depend on blocking-pool availability.
-    let pending = PendingCatalog(Arc::new(std::sync::Mutex::new(Some(catalog))));
+    // Album admission follows the same handoff until a running selector exits.
+    let pending = PendingCatalog(Arc::new(std::sync::Mutex::new(Some((
+        catalog,
+        preparation,
+    )))));
     let for_worker = pending.0.clone();
     let mut worker = tokio::task::spawn_blocking(move || {
-        let catalog = for_worker
+        let (catalog, _preparation) = for_worker
             .lock()
             .map_err(|_| StreamFailure::STREAM_FAILED)?
             .take()

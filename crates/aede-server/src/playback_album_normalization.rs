@@ -134,15 +134,16 @@ pub(super) fn spawn(
             if cancelled.load(AtomicOrdering::Acquire) {
                 return Ok(());
             }
-            let (programme, catalog) = current_sources_with_album(
-                &state,
-                &sources
-                    .iter()
-                    .map(|source| source.reference.clone())
-                    .collect::<Vec<_>>(),
-                true,
-            )
-            .await?;
+            let permit = Arc::new(permit);
+            let requested = sources
+                .iter()
+                .map(|source| source.reference.clone())
+                .collect::<Vec<_>>();
+            let (programme, catalog) = tokio::select! {
+                biased;
+                _ = cancellation(&cancelled) => return Ok(()),
+                result = current_sources_with_album(&state, &requested, true, Some(permit.clone())) => result?,
+            };
             if programme.iter().any(|source| {
                 source.image_member.as_ref().is_some_and(|member| !member.is_cue())
             }) {
