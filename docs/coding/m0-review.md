@@ -24,6 +24,8 @@ Plural artist/original-date diagnostics follow the builder's actual fallback rul
 
 Cache reuse requires usable source identity. Unknown/pre-epoch modification precision cannot collapse into a reusable zero stamp. Retained unavailable roots are not evidence of deletion or permission to recreate their folders. Inverse graph memberships must agree with forward references. Duplicate/edition inference requires positive known duration and compatible channels/properties, not matching display labels alone; unknown evidence never advertises recoverable bytes.
 
+Filename-derived track and recording titles only drop prefixes that the existing track-number inference admits. A rejected numeric prefix or ordinary initial punctuation remains title text; explicit title tags and admitted numbering retain their priority. Normal catalogue rebuilding applies the correction even when raw metadata is reused.
+
 Supplied optional graph identifiers must be valid unsigned 32-bit references. Album-artist, release-group, track-release and recording references cannot silently become absence or a legacy default when their supplied value is malformed, including when no inverse membership exists. Missing/null fields retain their legacy behavior. JSON and SQLite loads refuse malformed references without rewriting the store.
 
 Artist identity evidence follows the metadata records actually consumed by graph construction: ordinary files and non-CUE container records retain their own evidence, and every image member contributes its own unambiguous artist/identifier pairs. Physical CUE artist tags that do not create entities cannot merge unrelated artists. The existing homonym and contradictory-identifier guards remain unchanged; rebuilding the catalogue applies the corrected alias evidence without rewriting original tags.
@@ -37,6 +39,8 @@ Cover completeness and missing-cover diagnostics share retained per-edition pres
 CLI windows/options are validated before empty-result returns or cached fast paths. JSON/CSV/M3U selections apply the requested window exactly once, and empty machine output stays machine-readable. Valueless flags reject inline values (`--yes=false` is not confirmation); incompatible actions/formats and extra positional arguments are refused. `--output` without a usable format cannot silently succeed.
 
 Literal filters preserve punctuation and quote semantics. Runnable continuation commands remain complete, shell-quoted and untruncated; terminal display width/control escaping stays separate from machine exports. Aggregate totals saturate rather than wrapping. Album integrity summaries distinguish partial/no-check evidence from verified intact results.
+
+Exact `ref:=` selection compares the full stable track token literally, including case, punctuation and image-member coordinates, as `EntityRef::resolve` does. Textual `ref:` searches and normalized title/name comparisons retain their existing semantics. Boolean composition, sorting and pagination cannot widen an exact reference into a neighboring source.
 
 Explicit country sorting shares the other listings' ascending/descending rules and alphabetical tie breaking before pagination. The default largest-artist-count-first order remains unchanged.
 
@@ -59,6 +63,8 @@ Import and analysis-cache reuse read raw report text and its fallback date from 
 ## Copy and conversion
 
 Planning protects originals, detects source/destination aliases and portable collisions, and preserves intentional selected M3U order. Playlist parsing retains legitimate native whitespace/colon filenames without reinterpreting external URI entries as selected local files. Shared-library entry counts, catalogue resolution and CLI playback use the same line separation: initial filename whitespace is preserved, and only a first-column `#` starts a comment. Reading or remapping strips at most one initial encoding BOM; subsequent BOM characters belong to the first filename. Generated and remapped relative paths beginning with a literal BOM character use an explicit `./` prefix, so a simple playlist's first filename cannot lose that character as an encoding mark. Reserved Windows names and trailing dot/space rules are rechecked after Unicode shortening.
+
+Directory placements are keyed by actual source ancestry rather than generated output names. Image-member placement uses a virtual hierarchy with the physical image pathname, never an opaque public source token. Different images and a real `<image>.files` directory stay separate while sharing their genuine parent directories. Output paths retain portable separators, including for conversions; Windows verbatim source spelling and public selection identities remain unchanged. These catalogue/plan tests cover native path spellings without claiming native Windows filesystem acceptance.
 
 Direct CLI playback and copy companion remapping share a regular-file UTF-8 reader capped at 16 MiB, checked both before and during reading. Oversized input is refused explicitly rather than loaded without a bound or silently omitted; playlist entry paths never trigger network access during remapping.
 
