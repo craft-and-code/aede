@@ -30,6 +30,10 @@ Plural artist/original-date diagnostics follow the builder's actual fallback rul
 
 Cache reuse requires usable source identity. Unknown/pre-epoch modification precision cannot collapse into a reusable zero stamp. Retained unavailable roots are not evidence of deletion or permission to recreate their folders. Inverse graph memberships must agree with forward references. Duplicate/edition inference requires positive known duration and compatible channels/properties, not matching display labels alone; unknown evidence never advertises recoverable bytes.
 
+CLI conclusion attachment shares Core's programme-duration/member-identity guard. A retained prefix fingerprint rejected by a metadata refresh cannot reappear through `conclusions.json`, in normal or full scans. Same-programme recovery, reintroduced paths and unchanged-byte integrity retain their prior rules; publication removes the obsolete fingerprint before the next cached scan. Real chained Vorbis exercises JSON and SQLite orchestration.
+
+Release barcodes and media descriptions follow the other optional edition facts: later track metadata fills an absent field while the first known value remains authoritative. Ordinary files and image-member metadata share this behavior. Graph rebuilding applies it from retained tags, with JSON/SQLite persistence and input-order controls.
+
 Filename-derived track and recording titles only drop prefixes that the existing track-number inference admits. A rejected numeric prefix or ordinary initial punctuation remains title text; explicit title tags and admitted numbering retain their priority. Normal catalogue rebuilding applies the correction even when raw metadata is reused.
 
 Supplied optional graph identifiers must be valid unsigned 32-bit references. Album-artist, release-group, track-release and recording references cannot silently become absence or a legacy default when their supplied value is malformed, including when no inverse membership exists. Missing/null fields retain their legacy behavior. JSON and SQLite loads refuse malformed references without rewriting the store.
@@ -51,6 +55,8 @@ CLI windows/options are validated before empty-result returns or cached fast pat
 The shared CLI CSV separator parser refuses quote, CR and LF before report publication or notes relinking. Cell text, quoting and valid comma/semicolon/tab/custom separators remain unchanged. Genre album pages use the catalogue's direct-edition/track union, retaining valid empty editions while track exports keep their actual track-only selection.
 
 Literal filters preserve punctuation and quote semantics. Runnable continuation commands remain complete, shell-quoted and untruncated; terminal display width/control escaping stays separate from machine exports. Aggregate totals saturate rather than wrapping. Album integrity summaries distinguish partial/no-check evidence from verified intact results.
+
+Human inspection, detail/list pages and statistics literalize external text before applying trusted application styles, including metadata that contains otherwise supported SGR sequences. The style-aware table/color renderer keeps its internal contract; source text cannot become application colour or disappear under `NO_COLOR`. Human shared formatters retain the unplayed marker's colour, while JSON/CSV and stored values keep their original bytes.
 
 Exact `ref:=` selection compares the full stable track token literally, including case, punctuation and image-member coordinates, as `EntityRef::resolve` does. Textual `ref:` searches and normalized title/name comparisons retain their existing semantics. Boolean composition, sorting and pagination cannot widen an exact reference into a neighboring source.
 
