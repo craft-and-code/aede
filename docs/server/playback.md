@@ -188,7 +188,7 @@ Fetch once per current track, then follow the position of audio actually consume
 
 Group equal timestamps in source order and sort the groups chronologically. Select the latest group whose `at_ms` does not exceed the track position; display nothing before the first timed group. A timed empty group clears the preceding words, and the final group remains active through track end unless an empty cue clears it. LRC offset is already applied; do not apply it again. Pause freezes the clock. A client that can seek through another audio transport recalculates the current group after every move rather than replaying intervening lines. For interactive PCM, add the returned source offset to the new epoch’s consumed track position and recalculate after each reset; discarded old PCM never advances lyrics.
 
-Mixed timed/untimed lyrics keep their complete source text: only timed lines drive highlighting, while plain text stays available for reading. `lyrics: null` means no nonempty local lyrics; an unavailable, stale or excessive source is an explicit error. These optional client rules also appear in [Compatible Aède](compatible-aede.md#optional-synchronized-lyrics).
+Mixed timed/untimed lyrics keep their complete source text: only timed lines drive highlighting, while plain text stays available for reading. `lyrics: null` means no nonempty local lyrics; an unavailable, stale or excessive source is an explicit error. For image members, presence hints depend exclusively on the member’s own nonempty cached lyric tags; adjacent LRC discovery belongs to ordinary sources. These optional client rules also appear in [Compatible Aède](compatible-aede.md#optional-synchronized-lyrics).
 
 ## Listening history
 

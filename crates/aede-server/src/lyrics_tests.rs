@@ -459,3 +459,184 @@ fn album_and_track_report_current_lyric_timing_before_opening_words() {
         server.abort();
     });
 }
+
+#[test]
+fn m3_audit_image_member_lyric_hints_never_discover_the_containers_sidecar() {
+    test_runtime().block_on(async {
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for (case, tag) in [
+            ("absent", None),
+            ("metadata", Some("[ar:Metadata only]\n[ti:No words]")),
+            ("blank", Some("\n \t\n")),
+        ] {
+            let fixture = Fixture::new();
+            let state = fixture.0.clone();
+            let root = state.data_dir.join("native-fixture");
+            std::fs::create_dir_all(&root).unwrap();
+            let ordinary = root.join("ordinary.wav");
+            std::fs::write(&ordinary, crate::playback_test_support::wav_bytes(8000)).unwrap();
+            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../aede-core/tests/data-images/bridge.iso");
+            let (image, _) =
+                crate::playback_test_support::install_native_fixture(&fixture, source, "disc.iso")
+                    .await;
+            let (references, album) = {
+                let mut held = state.catalog.write().await;
+                let catalog = held.as_mut().unwrap();
+                assert_eq!(catalog.tracks.len(), 3);
+                let image_file = catalog
+                    .files
+                    .iter_mut()
+                    .find(|f| f.data_image.is_some())
+                    .unwrap();
+                let members = &mut image_file.data_image.as_mut().unwrap().entries;
+                assert_eq!(members.len(), 2);
+                let mut selected = None;
+                let mut with_words = None;
+                for member in members {
+                    member.tags.fields.remove("lyrics");
+                    if member.path.to_ascii_lowercase().ends_with(".flac") {
+                        selected = Some(member.path.clone());
+                        if let Some(tag) = tag {
+                            member.tags.insert("lyrics", tag);
+                        }
+                    } else {
+                        with_words = Some(member.path.clone());
+                        member.tags.insert("lyrics", "[00:00.25]Member words");
+                    }
+                }
+                let selected = selected.unwrap();
+                let with_words = with_words.unwrap();
+                let first = catalog
+                    .tracks
+                    .iter()
+                    .find(|t| t.image_member.as_deref() == Some(selected.as_str()))
+                    .unwrap();
+                let second = catalog
+                    .tracks
+                    .iter()
+                    .find(|t| t.image_member.as_deref() == Some(with_words.as_str()))
+                    .unwrap();
+                let ordinary = catalog
+                    .tracks
+                    .iter()
+                    .find(|t| t.image_member.is_none())
+                    .unwrap();
+                let references = [first, second, ordinary].map(|track| {
+                    EntityRef::of(catalog, EntityKind::Track, track.id)
+                        .unwrap()
+                        .to_token()
+                });
+                // The real FLAC member supplies the fixture's Kind of Blue release.
+                let album = EntityRef::of(catalog, EntityKind::Release, first.release_id.unwrap())
+                    .unwrap()
+                    .to_token();
+                store::save_catalog_only(catalog, &store::catalog_path(&state.data_dir)).unwrap();
+                (references, album)
+            };
+            // Neither sidecar was present at scan time: ordinary lookup may discover
+            // its own words, while member lookup must never discover disc.lrc.
+            let container_words = image.with_extension("lrc");
+            let ordinary_words = ordinary.with_extension("lrc");
+            std::fs::write(&container_words, "[00:00.25]Container words must not leak").unwrap();
+            std::fs::write(&ordinary_words, "[00:00.25]Ordinary words").unwrap();
+            let sources = [&image, &ordinary, &container_words, &ordinary_words]
+                .map(|path| (path.clone(), std::fs::read(path).unwrap()));
+            let legacy = store::catalog_path(&state.data_dir);
+            let mut known = crate::runtime::storage_stamp(&legacy);
+            let (address, server) = start_server(state.clone()).await;
+            let token = login(address, "alice");
+            let read = |request: &str| {
+                let (status, answer, _) = http(address, "GET", request, Some(&token), "");
+                assert_eq!(status, 200, "{case} {request}: {answer}");
+                answer
+            };
+            for sqlite in [false, true] {
+                if sqlite {
+                    {
+                        let _lock =
+                            aede_core::store_lock::StoreLock::acquire(&state.data_dir).unwrap();
+                        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+                    }
+                    crate::runtime::refresh_catalog(&legacy, &state, &mut known, &mut None).await;
+                    assert!(state.catalog.read().await.is_none());
+                }
+                let retained = [
+                    store::catalog_path(&state.data_dir),
+                    aede_core::conclusions::conclusions_path(&state.data_dir),
+                    aede_core::user::user_path(&state.data_dir),
+                ]
+                .map(|path| {
+                    let bytes = std::fs::read(&path).ok();
+                    (path, bytes)
+                });
+                let page = read("/api/v1/presentation/tracks?limit=200");
+                for (index, available) in [false, true, true].into_iter().enumerate() {
+                    let row = page["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|row| row["reference"] == references[index])
+                        .unwrap();
+                    actual.push((
+                        format!("{case}/sqlite={sqlite}/general/{index}"),
+                        row["lyrics_available"].clone(),
+                    ));
+                    expected.push((
+                        format!("{case}/sqlite={sqlite}/general/{index}"),
+                        serde_json::json!(available),
+                    ));
+                    let answer = read(&path(&references[index]));
+                    assert_eq!(
+                        !answer["lyrics"].is_null(),
+                        available,
+                        "{case} sqlite={sqlite}: {answer}"
+                    );
+                    if available {
+                        let (source, words) = if index == 1 {
+                            ("tag", "Member words")
+                        } else {
+                            ("sidecar", "Ordinary words")
+                        };
+                        assert_eq!(answer["lyrics"]["source"], source);
+                        assert_eq!(answer["lyrics"]["lines"][0]["text"], words);
+                    }
+                }
+                let page = read(&format!(
+                    "/api/v1/presentation/tracks?ref={}",
+                    encoded(&album)
+                ));
+                let row = page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["reference"] == references[0])
+                    .unwrap();
+                assert_eq!(
+                    row["lyrics_available"], false,
+                    "{case} sqlite={sqlite}: {row}"
+                );
+                assert!(row["lyrics_synced"].is_null());
+                if sqlite {
+                    assert!(
+                        state.catalog.read().await.is_none(),
+                        "indexed reads stay cold"
+                    );
+                }
+                for (path, bytes) in retained {
+                    assert_eq!(
+                        std::fs::read(path).ok(),
+                        bytes,
+                        "read-only lyric hints preserve stores"
+                    );
+                }
+            }
+            server.abort();
+            for (path, bytes) in sources {
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+        }
+        assert_eq!(actual, expected);
+    });
+}

@@ -72,10 +72,15 @@ pub(crate) fn presentation_state(
             return (synced.is_some(), synced);
         }
     }
-    (
-        lyrics::has_source(path, tag, file.lyrics_path.as_deref().map(Path::new)),
-        None,
-    )
+    let available = if track.image_member.is_some() {
+        // A selected member cannot borrow the container's adjacent LRC.
+        tag.is_some_and(|text| {
+            text.len() <= MAX_INPUT_BYTES && lyrics::from_tag(&file.path, text).is_some()
+        })
+    } else {
+        lyrics::has_source(path, tag, file.lyrics_path.as_deref().map(Path::new))
+    };
+    (available, None)
 }
 
 fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError> {
