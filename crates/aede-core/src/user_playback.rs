@@ -124,7 +124,8 @@ pub struct PlaybackSettings {
     pub assume_alac_layout: bool,
     /// Loudness scope; these settings never modify encoded source files.
     pub normalize: Mode,
-    /// Requested PCM output rate (8–384 kHz), or the source-selected default.
+    /// Requested PCM output rate (8–384 kHz) or the retained positive source
+    /// clock, capped at 384 kHz. None selects the source clock.
     pub sample_rate: Option<u32>,
     /// Broad bass shelf in decibels, -12 through +12.
     pub bass_db: f32,
@@ -217,7 +218,7 @@ fn state_valid(state: &PlaybackState) -> bool {
         && state
             .settings
             .sample_rate
-            .is_none_or(|rate| (8000..=384_000).contains(&rate))
+            .is_none_or(|rate| (1..=384_000).contains(&rate))
         && state.settings.bass_db.is_finite()
         && (-12.0..=12.0).contains(&state.settings.bass_db)
         && state.settings.treble_db.is_finite()

@@ -604,7 +604,7 @@ CREATE TABLE user_playback_state (
     normalize TEXT NOT NULL CHECK (normalize IN ('off', 'track', 'album')),
     assume_alac_layout INTEGER NOT NULL DEFAULT 0 CHECK (assume_alac_layout IN (0, 1)),
     dsd_pcm_rate INTEGER NOT NULL DEFAULT 88200 CHECK (dsd_pcm_rate IN (88200, 176400, 352800)),
-    sample_rate INTEGER CHECK (sample_rate BETWEEN 8000 AND 384000),
+    sample_rate INTEGER CHECK (sample_rate BETWEEN 1 AND 384000),
     bass_db REAL NOT NULL,
     treble_db REAL NOT NULL,
     updated_at INTEGER NOT NULL,

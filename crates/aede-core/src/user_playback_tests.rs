@@ -80,6 +80,25 @@ fn checkpoints_roundtrip_duplicate_tracks_owner_profiles_and_processing_settings
             .current_occurrence,
         None
     );
+    for rate in [1, 4_000, 7_999] {
+        let mut captured = state("source-owner", "source-clock");
+        captured.settings.sample_rate = Some(rate);
+        data.set_playback_state(captured.clone())
+            .expect("an admitted source-selected clock must persist");
+        let loaded = crate::user::from_json(&crate::user::to_json(&data)).unwrap();
+        assert_eq!(
+            loaded.playback_state("source-owner", "source-clock"),
+            Some(&captured)
+        );
+        assert!(loaded.plays.is_empty() && loaded.counts.is_empty());
+    }
+    let before = data.playback_states.clone();
+    for rate in [0, 384_001] {
+        let mut invalid = state("source-owner", "source-clock");
+        invalid.settings.sample_rate = Some(rate);
+        assert!(data.set_playback_state(invalid).is_err());
+        assert_eq!(data.playback_states, before);
+    }
 }
 
 #[test]

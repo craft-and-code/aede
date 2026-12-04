@@ -1368,3 +1368,141 @@ fn separate_partial_sessions_complete_listen_later_without_inventing_a_complete_
         server.abort();
     });
 }
+
+#[test]
+fn source_selected_sub8k_clock_checkpoints_survive_stop_and_resume() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let mut wav = crate::playback_test_support::wav_bytes(4_000);
+        wav[24..28].copy_from_slice(&4_000_u32.to_le_bytes());
+        wav[28..32].copy_from_slice(&8_000_u32.to_le_bytes());
+        let input = fixture.0.data_dir.join("source-clock.wav");
+        std::fs::write(&input, &wav).unwrap();
+        let (source, references) =
+            crate::playback_test_support::install_native_fixture(&fixture, input, "source.wav")
+                .await;
+        assert_eq!(references.len(), 1);
+        let catalog_path = store::catalog_path(&fixture.0.data_dir);
+        let unchanged =
+            [&source, &catalog_path].map(|path| (path.clone(), std::fs::read(path).unwrap()));
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let alice = owner(&fixture, "alice");
+        let retire = |socket: &mut Socket, frames| {
+            send(
+                socket,
+                serde_json::json!({"type":"stop","epoch":0,"frames":frames}),
+            );
+            let mut replies = Vec::new();
+            loop {
+                match socket.next() {
+                    ServerFrame::Text(frame) => replies.push(frame),
+                    ServerFrame::Binary(_) => {}
+                    ServerFrame::Close => {
+                        socket.close();
+                        return replies;
+                    }
+                }
+            }
+        };
+        let mut failures = Vec::new();
+        for (profile, output_rate) in [(None, 4_000_u32), (Some("source-clock"), 4_000)] {
+            let mut request = serde_json::json!({
+                "type":"start", "tracks":references, "interactive":true, "normalize":"off",
+            });
+            if let Some(profile) = profile {
+                request["profile"] = profile.into();
+            }
+            // Captured source clocks do not expand the explicit Start option.
+            for invalid in [0_u32, 4_000, 7_999, 384_001] {
+                let mut explicit = request.clone();
+                explicit["sample_rate"] = invalid.into();
+                if Start::parse(&explicit.to_string()).is_ok() {
+                    failures.push(format!("explicit clock {invalid} must remain refused"));
+                }
+            }
+            let mut socket = upgraded_socket(address, &token);
+            send(&mut socket, request);
+            next_text(&mut socket, "queue");
+            let format = next_text(&mut socket, "format");
+            if format["sample_rate"] != output_rate {
+                failures.push(format!(
+                    "profile={profile:?}: wrong initial format {format}"
+                ));
+            }
+            let frames = u64::from(output_rate) / 10;
+            receive_audio(&mut socket, 0, frames as usize);
+            let replies = retire(&mut socket, frames);
+            drop(socket);
+            if replies.iter().any(|frame| frame["type"] == "error")
+                || !replies.iter().any(|frame| frame["type"] == "saved")
+                || !replies
+                    .iter()
+                    .any(|frame| frame["type"] == "recorded" && frame["ms_played"] == 100)
+            {
+                failures.push(format!(
+                    "profile={profile:?}: Stop must save 100 ms: {replies:?}"
+                ));
+            }
+            let data = private_data(&fixture);
+            let Some(profile) = profile else {
+                if !data.playback_states.is_empty() {
+                    failures.push("transient playback must not create a named checkpoint".into());
+                }
+                continue;
+            };
+            let saved = data.playback_state(&alice, profile);
+            if saved.is_none_or(|saved| {
+                saved.position_ms != 100 || saved.settings.sample_rate != Some(output_rate)
+            }) {
+                failures.push(format!(
+                    "profile={profile}: lost source clock or cursor: {saved:?}"
+                ));
+            }
+            let listens = data.plays.len();
+            let mut resumed = upgraded_socket(address, &token);
+            send(
+                &mut resumed,
+                serde_json::json!({"type":"resume","profile":profile}),
+            );
+            let queue = next_text(&mut resumed, "queue");
+            let format = next_text(&mut resumed, "format");
+            if queue["position_ms"] != 100
+                || format["position_ms"] != 100
+                || format["sample_rate"] != output_rate
+            {
+                failures.push(format!(
+                    "profile={profile}: wrong resumed cursor/clock: {queue}; {format}"
+                ));
+            }
+            receive_audio(&mut resumed, 0, 1);
+            let replies = retire(&mut resumed, 0);
+            drop(resumed);
+            if replies
+                .iter()
+                .any(|frame| frame["type"] == "error" || frame["type"] == "recorded")
+                || !replies.iter().any(|frame| frame["type"] == "saved")
+            {
+                failures.push(format!(
+                    "profile={profile}: unconsumed resume must preserve its checkpoint: {replies:?}"
+                ));
+            }
+            let after = private_data(&fixture);
+            if after.plays.len() != listens
+                || after
+                    .playback_state(&alice, profile)
+                    .is_none_or(|saved| saved.position_ms != 100)
+            {
+                failures.push(format!(
+                    "profile={profile}: resume replayed history or lost the confirmed cursor"
+                ));
+            }
+        }
+        server.abort();
+        let _ = server.await;
+        for (path, before) in unchanged {
+            assert_eq!(std::fs::read(path).unwrap(), before);
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
