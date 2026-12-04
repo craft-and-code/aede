@@ -731,3 +731,64 @@ fn interactive_original_bit_seeks_refuse_ambiguity_and_never_widen_pcm_controls(
         }
     });
 }
+
+#[test]
+fn native_dsd_refuses_explicit_pcm_encoding_instead_of_ignoring_the_negotiation() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let original = include_bytes!("../../aede-audio/tests/fixtures/tone.dsf");
+        let installed = install_dsd(&fixture, "negotiated.dsf", original, false).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let user_path = user::user_path(&fixture.0.data_dir);
+        let before = fs::read(&user_path).ok();
+        let mut failures = Vec::new();
+        for (encoding, queue, interactive) in [
+            (None, false, false),
+            (Some("s32le_v1"), false, false),
+            (Some("f32le"), false, false),
+            (Some("f64le"), false, false),
+            (Some("f64le"), true, false),
+            (Some("f64le"), false, true),
+        ] {
+            let mut socket = upgraded_socket(address, &token);
+            let mut request = serde_json::json!({"type":"start","normalize":"off","dsd_output":"dop"});
+            if queue {
+                request["tracks"] = serde_json::json!([installed.reference]);
+            } else {
+                request["track"] = installed.reference.clone().into();
+            }
+            if interactive {
+                request["interactive"] = true.into();
+            }
+            if let Some(encoding) = encoding {
+                request["pcm_encoding"] = encoding.into();
+            }
+            socket.send_text(&request.to_string());
+            let ServerFrame::Text(first) = socket.next() else {
+                panic!("a negotiated start must announce its format or its refusal before PCM")
+            };
+            if encoding.is_none() {
+                assert_eq!(first["type"], "format", "{first}");
+                assert_eq!(first["encoding"], "dsd16le");
+            } else if first["type"] != "error" || first["code"] != "invalid_start" {
+                failures.push(format!(
+                    "encoding={encoding:?} queue={queue} interactive={interactive}: got type={} encoding={}, expected invalid_start before queue/format",
+                    first["type"], first["encoding"],
+                ));
+            }
+            drop(socket);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while fixture.0.playback_slots.available_permits() != MAX_PLAYBACKS {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("a closed negotiation must release its audio admission");
+            assert_eq!(fs::read(&user_path).ok(), before, "a refused/unacknowledged negotiation cannot publish private evidence");
+        }
+        server.abort();
+        assert_eq!(fs::read(&installed.path).unwrap(), original);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}

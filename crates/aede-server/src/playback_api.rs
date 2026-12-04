@@ -357,6 +357,7 @@ impl Start {
                 || sample_rate.is_some()
                 || bass != 0.0
                 || treble != 0.0
+                || pcm_encoding.is_some()
                 || album_dsp != AlbumDelivery::Off
                 || profile.is_some())
         {
