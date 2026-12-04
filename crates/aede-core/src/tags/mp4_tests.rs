@@ -432,3 +432,81 @@ fn explicit_lc_channels_replace_the_generic_stereo_sample_entry() {
     assert_eq!(tags.properties.channels, Some(1));
     assert_eq!(tags.properties.sample_rate, Some(48000));
 }
+
+#[test]
+fn m0_audit_mp4_sound_description_versions_do_not_promote_compatibility_constants_to_audio_properties()
+ {
+    // QuickTime SoundDescription v2 names these fields always3/always16/
+    // always65536. They are not the v0/v1 channel count, precision and clock.
+    // The pinned ISO-MP4 demuxer likewise reads v2's extended fields separately.
+    let mut failures = Vec::new();
+    for format in [*b"mp4a", *b"alac"] {
+        for (version, extent) in [(0_u16, 28), (1, 44), (2, 64), (2, 28), (2, 63), (3, 64)] {
+            let known = version <= 1;
+            let mut entry = vec![0; if known { 28 } else { 64 }];
+            entry[6..8].copy_from_slice(&1_u16.to_be_bytes());
+            entry[8..10].copy_from_slice(&version.to_be_bytes());
+            if known {
+                entry[16..18].copy_from_slice(&2_u16.to_be_bytes());
+                entry[18..20].copy_from_slice(&24_u16.to_be_bytes());
+                entry[24..28].copy_from_slice(&(48_000_u32 << 16).to_be_bytes());
+                if version == 1 {
+                    entry.extend_from_slice(&[0; 16]);
+                }
+            } else {
+                entry[16..18].copy_from_slice(&3_u16.to_be_bytes());
+                entry[18..20].copy_from_slice(&16_u16.to_be_bytes());
+                entry[20..22].copy_from_slice(&(-2_i16).to_be_bytes());
+                entry[24..28].copy_from_slice(&65_536_u32.to_be_bytes());
+                entry[28..32].copy_from_slice(&72_u32.to_be_bytes());
+                entry[32..40].copy_from_slice(&96_000_f64.to_be_bytes());
+                entry[40..44].copy_from_slice(&6_u32.to_be_bytes());
+                entry[44..48].copy_from_slice(&0x7f00_0000_u32.to_be_bytes());
+                // The remaining const fields are zero for this compressed entry.
+            }
+            entry.truncate(extent);
+            let mut bytes = box_with(b"ftyp", b"M4A \0\0\0\0");
+            bytes.extend(box_with(
+                b"moov",
+                &track_with_handler(b"soun", &format, &entry),
+            ));
+            let fixture = super::super::test_support::BinaryFile::new("m4a", &bytes);
+            let mut file = File::open(fixture.path()).unwrap();
+            for (reader, result) in [
+                ("path", fixture.read()),
+                ("descriptor", fixture.read_from_file()),
+                ("native", read(&mut file, bytes.len() as u64)),
+            ] {
+                let tags = match result {
+                    Ok(tags) => tags,
+                    Err(_) if !known => continue,
+                    Err(error) => panic!("{format:?} v{version}/{extent}/{reader}: {error}"),
+                };
+                let properties = &tags.properties;
+                if known {
+                    assert_eq!(properties.sample_rate, Some(48_000));
+                    assert_eq!(properties.channels, Some(2));
+                    assert_eq!(properties.bit_depth, (format == *b"alac").then_some(24));
+                } else {
+                    // This is a conservative admission check, not a request for
+                    // a new v2 profile. Refusal or unknown fields are sufficient.
+                    let complete = version == 2 && extent == 64;
+                    let bad_rate = properties
+                        .sample_rate
+                        .is_some_and(|rate| !complete || rate != 96_000);
+                    let bad_channels = properties
+                        .channels
+                        .is_some_and(|channels| !complete || channels != 6);
+                    if bad_rate || bad_channels || properties.bit_depth.is_some() {
+                        failures.push(format!(
+                            "{format:?} v{version}/{extent}/{reader}: rate={:?} channels={:?} bits={:?}",
+                            properties.sample_rate, properties.channels, properties.bit_depth
+                        ));
+                    }
+                }
+            }
+            assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

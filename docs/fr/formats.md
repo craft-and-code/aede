@@ -48,6 +48,10 @@ Les lecteurs dédiés gardent les détails utiles aux étapes suivantes : délai
 
 Pour l’audio MPEG, le codec annoncé suit la couche lue dans le flux (`mp1`, `mp2` ou `mp3`), au lieu de supposer la couche III à partir du nom `.mp3`. Cela n’ajoute aucune extension et ne garantit pas un nouveau décodeur de lecture.
 
+Le lecteur de métadonnées MP4 traite les descriptions audio de versions 0 et 1. Les extensions QuickTime emploient d’autres champs : les versions plus récentes conservent des canaux/fréquences/précisions inconnus plutôt que d’interpréter leurs constantes de compatibilité comme des faits audio ; voir [la structure de version 2 documentée par Apple](https://developer.apple.com/documentation/quicktime-file-format/sound_sample_description_version_2). Les profils du décodeur de lecture restent distincts.
+
+Le scan incrémental actualise les anciennes métadonnées des fichiers ordinaires et des morceaux à l’intérieur des images. La révision requise est le maximum de celles de leurs lecteurs. Les preuves d’intégrité des octets inchangés sont conservées ; une empreinte retenue exige des durées de programme inchangées, y compris pour chaque membre d’image.
+
 Les métadonnées Xing, VBRI et LAME doivent tenir dans la première trame MPEG : une trame suivante ne peut pas compléter un compteur de durée ou un champ gapless. Un en-tête complet reste lisible si l’audio suivant est tronqué ; les contrôles d’intégrité restent distincts. Les entrées MPEG déjà cataloguées actualisent ces faits dérivés une fois au prochain scan incrémental. Les preuves d’intégrité des octets inchangés sont conservées ; une durée de programme corrigée invalide son ancienne empreinte partielle.
 
 La désynchronisation ID3v2.3 est annulée sur le tag entier ; en ID3v2.4, elle l’est sur chaque trame après consommation de sa taille encodée, pour conserver la frontière des trames suivantes. L’identité de groupe et l’éventuel indicateur de longueur sont retirés avant le décodage du texte. Les jours/mois ID3 historiques `TDAT`/`TDA` sont conservés dans `recordingdaymonth`, séparément des valeurs `date` contenant une année.

@@ -822,3 +822,328 @@ fn m0_audit_incremental_scan_refreshes_legacy_mpeg_metadata_without_discarding_u
     assert_eq!(std::fs::read(path).unwrap(), bytes);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_incremental_scan_refreshes_legacy_mp4_metadata_without_discarding_unchanged_evidence() {
+    let mut failures = Vec::new();
+    for changed_duration in [false, true] {
+        let sandbox = Sandbox::new();
+        let path = sandbox.0.join("track.m4a");
+        let bytes = include_bytes!("../tests/fixtures/track.m4a");
+        std::fs::write(&path, bytes).unwrap();
+        let options = ScanOptions::default();
+        let (mut old, _) = scan(std::slice::from_ref(&sandbox.0), None, &options, |_| {}).unwrap();
+        assert_eq!(old.files.len(), 1);
+        assert_eq!(old.files[0].properties.container, "mp4");
+        let expected_properties = old.files[0].properties.clone();
+        let expected_duration = expected_properties.duration_ms;
+        assert!(expected_duration.is_some_and(|ms| ms > 0));
+        let expected_tags = old.files[0].tags.clone();
+        if changed_duration {
+            old.files[0].properties.duration_ms = expected_duration.map(|ms| ms + 5_000);
+        }
+        old.files[0].properties.sample_rate = Some(1);
+        old.files[0].properties.channels = Some(3);
+        old.files[0].properties.bit_depth = Some(16);
+        old.file_metadata_revisions
+            .insert(old.files[0].path.clone(), 2);
+        old.files[0].integrity = Some(model::IntegrityRecord {
+            verdict: crate::audit::integrity::Verdict::Intact,
+            method: "original-file-check".into(),
+            checked_at: 1,
+        });
+        old.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+            data: "unchanged-source-fingerprint".into(),
+            seconds: 1,
+        });
+        let conclusions = crate::conclusions::Conclusions::from_catalog(&old);
+        let mut old = crate::store::from_json(&crate::store::to_json(&old)).unwrap();
+        conclusions.attach(&mut old);
+        assert!(old.files[0].integrity.is_some());
+        assert!(old.files[0].fingerprint.is_some());
+        let (fresh, report) = scan(
+            std::slice::from_ref(&sandbox.0),
+            Some(&old),
+            &options,
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.failures.is_empty());
+        assert_eq!(fresh.files.len(), 1);
+        if report.read != 1 || report.reused != 0 {
+            failures.push(format!(
+                "duration_changed={changed_duration}: read={} reused={}",
+                report.read, report.reused
+            ));
+        }
+        if fresh.files[0].properties != expected_properties || fresh.files[0].tags != expected_tags
+        {
+            failures.push(format!(
+                "duration_changed={changed_duration}: legacy duration or sound-description properties survived"
+            ));
+        }
+        if fresh.files[0].integrity != old.files[0].integrity {
+            failures.push(format!(
+                "duration_changed={changed_duration}: unchanged physical integrity was discarded"
+            ));
+        }
+        let expected_fingerprint = old.files[0]
+            .fingerprint
+            .as_ref()
+            .filter(|_| !changed_duration);
+        if fresh.files[0].fingerprint.as_ref() != expected_fingerprint {
+            failures.push(format!(
+                "duration_changed={changed_duration}: fingerprint did not follow programme duration"
+            ));
+        }
+        let (cached, report) = scan(
+            std::slice::from_ref(&sandbox.0),
+            Some(&fresh),
+            &options,
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.failures.is_empty());
+        if report.read != 0 || report.reused != 1 {
+            failures.push(format!(
+                "duration_changed={changed_duration}: corrected metadata was not reused"
+            ));
+        }
+        assert_eq!(cached.files[0].tags, fresh.files[0].tags);
+        assert_eq!(cached.files[0].properties, fresh.files[0].properties);
+        assert_eq!(cached.files[0].integrity, fresh.files[0].integrity);
+        assert_eq!(cached.files[0].fingerprint, fresh.files[0].fingerprint);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+
+    // MPEG revision 2 and Vorbis revision 1 already satisfy their own reader
+    // thresholds. A MP4-only refresh must not reread either format.
+    let sandbox = Sandbox::new();
+    let mp3 = include_bytes!("../tests/fixtures/track.mp3").to_vec();
+    let ogg = vorbis_chain_fixtures::original();
+    for (name, bytes) in [("current.mp3", &mp3), ("current.ogg", &ogg)] {
+        std::fs::write(sandbox.0.join(name), bytes).unwrap();
+    }
+    let options = ScanOptions::default();
+    let (mut old, _) = scan(std::slice::from_ref(&sandbox.0), None, &options, |_| {}).unwrap();
+    assert_eq!(old.files.len(), 2);
+    for file in &old.files {
+        let revision = match file.properties.codec.as_str() {
+            "mp3" => 2,
+            "vorbis" => 1,
+            codec => panic!("unexpected control codec {codec}"),
+        };
+        old.file_metadata_revisions
+            .insert(file.path.clone(), revision);
+    }
+    let (fresh, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        Some(&old),
+        &options,
+        |_| {},
+    )
+    .unwrap();
+    assert!(report.failures.is_empty());
+    if report.read != 0 || report.reused != 2 {
+        failures.push("current MPEG/Vorbis metadata was unnecessarily reread".into());
+    }
+    for (fresh, old) in fresh.files.iter().zip(&old.files) {
+        assert_eq!(fresh.properties, old.properties);
+        assert_eq!(fresh.tags, old.tags);
+    }
+    assert_eq!(fresh.file_metadata_revisions, old.file_metadata_revisions);
+    for (name, bytes) in [("current.mp3", &mp3), ("current.ogg", &ogg)] {
+        assert_eq!(std::fs::read(sandbox.0.join(name)).unwrap(), *bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m0_audit_incremental_scan_refreshes_reader_revisions_inside_images_without_borrowing_physical_duration()
+ {
+    fn directory_record(image: &[u8], block: usize, name: &[u8]) -> usize {
+        let mut at = block * 2048;
+        let end = at + 2048;
+        while at < end && image[at] != 0 {
+            let length = usize::from(image[at]);
+            assert!(at + length <= end);
+            let count = usize::from(image[at + 32]);
+            if &image[at + 33..at + 33 + count] == name {
+                return at;
+            }
+            at += length;
+        }
+        panic!("fixture directory member is missing");
+    }
+    fn image_with_member(payload: &[u8]) -> Vec<u8> {
+        // Reuse the independently generated ISO corpus and the directory-record
+        // mutation used by its generator. The existing volume ends in zeroes.
+        let mut image = include_bytes!("../tests/data-images/iso9660.iso").to_vec();
+        let root = u32::from_le_bytes(image[16 * 2048 + 158..16 * 2048 + 162].try_into().unwrap());
+        let album = directory_record(&image, root as usize, b"ALBUM");
+        let block = u32::from_le_bytes(image[album + 2..album + 6].try_into().unwrap());
+        let member = directory_record(&image, block as usize, b"01 FIRST.FLAC");
+        let destination = image.len() - payload.len().div_ceil(2048) * 2048;
+        assert!(image[destination..].iter().all(|byte| *byte == 0));
+        image[destination..destination + payload.len()].copy_from_slice(payload);
+        let block = (destination / 2048) as u32;
+        let length = payload.len() as u32;
+        image[member + 2..member + 6].copy_from_slice(&block.to_le_bytes());
+        image[member + 6..member + 10].copy_from_slice(&block.to_be_bytes());
+        image[member + 10..member + 14].copy_from_slice(&length.to_le_bytes());
+        image[member + 14..member + 18].copy_from_slice(&length.to_be_bytes());
+        // A misleading suffix is deliberate: native metadata dispatch follows
+        // the actual encoded signature, including inside the image.
+        image
+    }
+    type MemberFacts = (
+        String,
+        u64,
+        tags::AudioProperties,
+        BTreeMap<String, Vec<String>>,
+    );
+    fn member_facts(file: &model::AudioFile) -> Vec<MemberFacts> {
+        file.data_image
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|member| {
+                (
+                    member.path.clone(),
+                    member.size,
+                    member.tags.properties.clone(),
+                    member.tags.fields.clone(),
+                )
+            })
+            .collect()
+    }
+    let mut failures = Vec::new();
+    for (container, codec, historical_revision, payload) in [
+        (
+            "mp4",
+            "aac",
+            2,
+            include_bytes!("../tests/fixtures/aac96.m4a.bin").as_slice(),
+        ),
+        (
+            "mp3",
+            "mp3",
+            1,
+            include_bytes!("../tests/fixtures/track.mp3").as_slice(),
+        ),
+    ] {
+        for changed_duration in [false, true] {
+            let sandbox = Sandbox::new();
+            let path = sandbox.0.join("album.iso");
+            let bytes = image_with_member(payload);
+            std::fs::write(&path, &bytes).unwrap();
+            let options = ScanOptions::default();
+            let (mut old, _) =
+                scan(std::slice::from_ref(&sandbox.0), None, &options, |_| {}).unwrap();
+            assert_eq!(old.files.len(), 1);
+            assert_eq!(old.tracks.len(), 2);
+            assert_eq!(old.files[0].properties.container, "iso");
+            assert_eq!(old.files[0].properties.duration_ms, None);
+            let expected = member_facts(&old.files[0]);
+            let member = old.files[0]
+                .data_image
+                .as_mut()
+                .unwrap()
+                .entries
+                .iter_mut()
+                .find(|member| member.tags.properties.container == container)
+                .unwrap();
+            assert_eq!(member.tags.properties.codec, codec);
+            assert!(member.tags.properties.duration_ms.is_some_and(|ms| ms > 0));
+            member.tags.properties.sample_rate = Some(1);
+            member.tags.properties.channels = Some(3);
+            if changed_duration {
+                member.tags.properties.duration_ms =
+                    member.tags.properties.duration_ms.map(|ms| ms + 5_000);
+            }
+            if codec == "mp3" {
+                member
+                    .tags
+                    .fields
+                    .insert("encoder_delay".into(), vec!["4095".into()]);
+                member
+                    .tags
+                    .fields
+                    .insert("encoder_padding".into(), vec!["4094".into()]);
+            }
+            // A legacy cache must remain internally consistent before loading:
+            // each placement carries the same old duration as its member.
+            let member_path = member.path.clone();
+            let member_duration = member.tags.properties.duration_ms;
+            for track in &mut old.tracks {
+                if track.image_member.as_deref() == Some(member_path.as_str()) {
+                    track.duration_ms = member_duration;
+                }
+            }
+            old.file_metadata_revisions
+                .insert(old.files[0].path.clone(), historical_revision);
+            old.files[0].integrity = Some(model::IntegrityRecord {
+                verdict: crate::audit::integrity::Verdict::Intact,
+                method: "original-image-check".into(),
+                checked_at: 1,
+            });
+            old.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+                data: "retained-physical-image-fingerprint".into(),
+                seconds: 1,
+            });
+            let conclusions = crate::conclusions::Conclusions::from_catalog(&old);
+            let mut old = crate::store::from_json(&crate::store::to_json(&old)).unwrap();
+            conclusions.attach(&mut old);
+            assert!(old.files[0].integrity.is_some());
+            assert!(old.files[0].fingerprint.is_some());
+            let (fresh, report) = scan(
+                std::slice::from_ref(&sandbox.0),
+                Some(&old),
+                &options,
+                |_| {},
+            )
+            .unwrap();
+            assert!(report.failures.is_empty(), "{:?}", report.failures);
+            assert_eq!(fresh.files.len(), 1);
+            assert_eq!(fresh.tracks.len(), 2);
+            if report.read != 1 || report.reused != 0 || member_facts(&fresh.files[0]) != expected {
+                failures.push(format!("{container} duration_changed={changed_duration}: read={} reused={} or stale member facts", report.read, report.reused));
+            }
+            assert_eq!(fresh.files[0].properties.duration_ms, None);
+            if fresh.files[0].integrity != old.files[0].integrity {
+                failures.push(format!(
+                    "{container}: unchanged image integrity was discarded"
+                ));
+            }
+            let expected_fingerprint = old.files[0]
+                .fingerprint
+                .as_ref()
+                .filter(|_| !changed_duration);
+            if fresh.files[0].fingerprint.as_ref() != expected_fingerprint {
+                failures.push(format!("{container} duration_changed={changed_duration}: fingerprint followed physical None rather than member programme"));
+            }
+            let (cached, report) = scan(
+                std::slice::from_ref(&sandbox.0),
+                Some(&fresh),
+                &options,
+                |_| {},
+            )
+            .unwrap();
+            assert!(report.failures.is_empty());
+            if report.read != 0 || report.reused != 1 {
+                failures.push(format!(
+                    "{container}: current member metadata was not reused"
+                ));
+            }
+            assert_eq!(
+                member_facts(&cached.files[0]),
+                member_facts(&fresh.files[0])
+            );
+            assert_eq!(cached.files[0].integrity, fresh.files[0].integrity);
+            assert_eq!(cached.files[0].fingerprint, fresh.files[0].fingerprint);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

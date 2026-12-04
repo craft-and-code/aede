@@ -267,6 +267,11 @@ fn read_stsd(data: &[u8], tags: &mut RawTags) {
     c.skip(6); // reserved
     c.skip(2); // data reference index
     let Some(version) = c.u16_be() else { return };
+    // Extended QuickTime descriptions use a different layout; their legacy
+    // words are compatibility constants, not channel/rate/precision facts.
+    if version > 1 {
+        return;
+    }
     c.skip(2 + 4); // revision, vendor
     let channels = c.u16_be();
     let sample_size = c.u16_be();

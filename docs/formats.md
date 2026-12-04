@@ -41,6 +41,10 @@ The dedicated readers retain details needed by later operations, including LAME 
 
 For MPEG audio, the reported codec follows the parsed layer (`mp1`, `mp2` or `mp3`), rather than assuming Layer III from the `.mp3` filename. This does not add file extensions or guarantee a new playback decoder.
 
+The MP4 metadata reader handles sound-description layouts 0 and 1. Extended QuickTime layouts use different fields, so newer descriptions retain unknown channel/rate/precision properties instead of treating compatibility constants as audio facts; see [Apple's version 2 layout](https://developer.apple.com/documentation/quicktime-file-format/sound_sample_description_version_2). Playback-decoder support remains a separate profile.
+
+Incremental scans refresh outdated reader metadata for ordinary files and audio members inside images. The required revision is the highest one among their readers. Unchanged-byte integrity survives this refresh; a retained fingerprint requires unchanged programme durations, including every image member.
+
 Xing, VBRI and LAME metadata must fit inside the first MPEG frame: a following frame cannot complete a duration count or gapless field. A complete header remains readable when later audio is truncated; integrity checks remain separate. Existing MPEG catalogue entries refresh these derived facts once on the next incremental scan. Unchanged-byte integrity evidence survives; a changed programme duration invalidates its old prefix fingerprint.
 
 ID3v2.3 unsynchronisation is undone at tag scope; ID3v2.4 is undone at frame scope after consuming the encoded frame size, so following frames keep their boundaries. Group identity and optional data-length headers are removed before decoding text. Legacy ID3 `TDAT`/`TDA` day/month values are retained as `recordingdaymonth`, separately from year-bearing `date` values.

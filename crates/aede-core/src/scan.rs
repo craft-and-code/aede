@@ -210,8 +210,8 @@ pub fn scan(
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
-    // Revision 2 confines MPEG duration/gapless headers to their first frame.
-    const METADATA_REVISION: u32 = 2;
+    // Revision 3 rejects unsupported QuickTime sound-description layouts.
+    const METADATA_REVISION: u32 = 3;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -232,7 +232,7 @@ pub fn scan(
                 if !options.force_read
                     && (old.properties.container != "sacd" || old.sacd.is_some())
                     && metadata_revisions.get(&path_str).copied().unwrap_or(0)
-                        >= required_metadata_revision(&old.properties)
+                        >= required_metadata_revision(old)
                     && old.size == size
                     && old.mtime == mtime
                     && previous
@@ -296,7 +296,7 @@ pub fn scan(
                             let fraction = cache_modification_fraction(&metadata);
                             let metadata_only = cache.get(path_str.as_str()).copied().filter(|old| {
                                 !options.force_read
-                                    && required_metadata_revision(&old.properties) > 0
+                                    && required_metadata_revision(old) > 0
                                     && old.size == metadata.len()
                                     && old.mtime == mtime_seconds(&metadata)
                                     && fraction.is_some()
@@ -304,7 +304,7 @@ pub fn scan(
                             });
                             let integrity = metadata_only.and_then(|old| old.integrity.clone());
                             let fingerprint = metadata_only
-                                .filter(|old| old.properties.duration_ms == tags.properties.duration_ms)
+                                .filter(|old| same_programme_durations(old, &tags))
                                 .and_then(|old| old.fingerprint.clone());
                             let file = ScannedFile {
                                 path: path_str,
@@ -476,11 +476,42 @@ pub fn scan(
 }
 
 // Reader-specific thresholds avoid invalidating unrelated current metadata.
-fn required_metadata_revision(properties: &tags::AudioProperties) -> u32 {
-    match (properties.container.as_str(), properties.codec.as_str()) {
-        ("mp3", _) => 2,
-        (_, "vorbis") => 1,
-        _ => 0,
+fn required_metadata_revision(file: &model::AudioFile) -> u32 {
+    std::iter::once(&file.properties)
+        .chain(
+            file.data_image
+                .iter()
+                .flat_map(|image| image.entries.iter().map(|entry| &entry.tags.properties)),
+        )
+        .map(
+            |properties| match (properties.container.as_str(), properties.codec.as_str()) {
+                ("mp4", _) => 3,
+                ("mp3", _) => 2,
+                (_, "vorbis") => 1,
+                _ => 0,
+            },
+        )
+        .max()
+        .unwrap_or(0)
+}
+
+fn same_programme_durations(old: &model::AudioFile, tags: &RawTags) -> bool {
+    if old.properties.duration_ms != tags.properties.duration_ms {
+        return false;
+    }
+    // A physical image has no programme duration of its own. Each selected
+    // member must retain its identity and duration before keeping a fingerprint.
+    match (&old.data_image, &tags.data_image) {
+        (None, None) => true,
+        (Some(old), Some(new)) => {
+            old.entries.len() == new.entries.len()
+                && old.entries.iter().zip(&new.entries).all(|(old, new)| {
+                    old.path == new.path
+                        && old.size == new.size
+                        && old.tags.properties.duration_ms == new.tags.properties.duration_ms
+                })
+        }
+        _ => false,
     }
 }
 
