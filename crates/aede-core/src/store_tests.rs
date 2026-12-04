@@ -1328,3 +1328,384 @@ fn per_file_metadata_revisions_round_trip_without_inventing_legacy_admission() {
         assert!(from_json(&crate::json::parse(&invalid).unwrap()).is_err());
     }
 }
+
+#[test]
+fn m0_audit_supplied_catalogue_properties_cannot_silently_change_on_load() {
+    fn set(document: &mut Json, table: &str, field: &str, value: Option<Json>) {
+        if table == "catalog" {
+            let Json::Obj(fields) = document else {
+                panic!("a catalogue is an object")
+            };
+            match value {
+                Some(value) => {
+                    fields.insert(field.into(), value);
+                }
+                None => {
+                    fields.remove(field);
+                }
+            }
+        } else {
+            let mut table_rows = rows(document, table).to_vec();
+            let Json::Obj(fields) = &mut table_rows[0] else {
+                panic!("a stored row is an object")
+            };
+            match value {
+                Some(value) => {
+                    fields.insert(field.into(), value);
+                }
+                None => {
+                    fields.remove(field);
+                }
+            }
+            document.set(table, Json::Arr(table_rows));
+        }
+    }
+    fn get<'a>(document: &'a Json, table: &str, field: &str) -> Option<&'a Json> {
+        if table == "catalog" {
+            document.get(field)
+        } else {
+            rows(document, table)[0].get(field)
+        }
+    }
+
+    let mut catalog = example_catalog();
+    catalog.releases[0].is_compilation = true;
+    catalog.releases[0].album_artist_id = None;
+    catalog.releases[0].release_group_id = Some(0);
+    catalog.releases[0].release_group_mbid = Some("11111111-1111-4111-8111-111111111111".into());
+    catalog.release_groups.push(model::ReleaseGroup {
+        id: 0,
+        title: "Kind of Blue".into(),
+        key: "kind of blue".into(),
+        mbid: catalog.releases[0].release_group_mbid.clone().unwrap(),
+        release_ids: vec![0],
+    });
+    catalog.works.push(model::Work {
+        id: 0,
+        title: "So What".into(),
+        key: "so what".into(),
+        mbid: "22222222-2222-4222-8222-222222222222".into(),
+        recording_ids: vec![0],
+    });
+    catalog.recordings[0].work_ids.push(0);
+    catalog.credits[0].attributes.push(model::CreditAttribute {
+        id: Some("instrument".into()),
+        name: "guitar".into(),
+        value: Some("electric".into()),
+        credited_as: Some("lead guitar".into()),
+    });
+    model::rebuild_relations(&mut catalog);
+    let original = to_json(&catalog);
+    let restored = from_json(&original).expect("the control catalogue is valid");
+    assert_eq!(to_json(&restored), original);
+    let data = crate::user::UserData::default();
+    let context = crate::query::Context::new(&restored, &data, crate::user::LOCAL_USER);
+    for expression in ["compilation:true", "year:1959", "duration:545"] {
+        assert_eq!(
+            crate::query::run(&crate::query::parse(expression).unwrap(), &context),
+            [0],
+            "{expression}"
+        );
+    }
+
+    // (table, field, scalar type, historical encoded default). Required IDs/kinds,
+    // strict file properties and required work MBIDs already have their own guards.
+    let mut fields = Vec::new();
+    for (table, names) in [
+        ("artist", &["name", "sort_name", "key"][..]),
+        ("release", &["title", "key", "folder"][..]),
+        ("release_group", &["title", "key", "mbid"][..]),
+        ("track", &["title"][..]),
+        ("recording", &["title", "key"][..]),
+        ("work", &["title", "key"][..]),
+        ("label", &["name", "key"][..]),
+        ("genre", &["name", "key"][..]),
+        ("credit", &["role"][..]),
+        ("relation", &["kind", "source"][..]),
+    ] {
+        fields.extend(
+            names
+                .iter()
+                .map(|&field| (table, field, 's', Json::from(""))),
+        );
+    }
+    for (table, names) in [
+        ("artist", &["mbid"][..]),
+        (
+            "release",
+            &[
+                "date",
+                "catalog_number",
+                "barcode",
+                "media",
+                "mbid",
+                "release_group_mbid",
+                "cover_path",
+            ][..],
+        ),
+        ("track", &["isrc", "mbid"][..]),
+        ("recording", &["isrc", "mbid"][..]),
+        ("label", &["mbid"][..]),
+        (
+            "credit",
+            &["credited_as", "began", "ended", "source_id"][..],
+        ),
+    ] {
+        fields.extend(names.iter().map(|&field| (table, field, 's', Json::Null)));
+    }
+    for (table, field) in [
+        ("release", "year"),
+        ("track", "disc_no"),
+        ("track", "track_no"),
+        ("credit", "order"),
+    ] {
+        fields.push((table, field, 'u', Json::Null));
+    }
+    fields.extend([
+        ("track", "duration_ms", 'l', Json::Null),
+        ("release", "is_compilation", 'b', Json::Bool(false)),
+        ("credit", "source", 's', Json::from("tags")),
+        ("relation", "weight", 'u', Json::from(1u32)),
+        ("catalog", "scanned_at", 'l', Json::from(0u64)),
+        (
+            "catalog",
+            "relation_rules",
+            'u',
+            Json::from(model::RELATION_RULES),
+        ),
+    ]);
+    let mut invalid = Vec::new();
+    for (table, field, kind, _) in &fields {
+        let values = match kind {
+            's' => vec![
+                42u32.into(),
+                Json::Bool(false),
+                Json::Arr(vec![]),
+                Json::obj(),
+            ],
+            'b' => vec!["true".into(), 1u32.into(), Json::Arr(vec![]), Json::obj()],
+            _ => vec![
+                "1959".into(),
+                (-1i64).into(),
+                1.5f64.into(),
+                Json::Bool(true),
+                Json::Arr(vec![]),
+                Json::obj(),
+                if *kind == 'l' {
+                    Json::Num(u64::MAX as f64)
+                } else {
+                    (u64::from(u32::MAX) + 1).into()
+                },
+            ],
+        };
+        invalid.extend(values.into_iter().map(|value| (*table, *field, value)));
+    }
+    // Attribute arrays and their known scalar fields cannot silently lose rows or values.
+    let attribute = rows(&original, "credit")[0]
+        .get("attributes")
+        .unwrap()
+        .as_arr()
+        .unwrap()[0]
+        .clone();
+    let mut malformed_attributes = vec![
+        Json::Bool(false),
+        42u32.into(),
+        "attributes".into(),
+        Json::obj(),
+    ];
+    for value in [
+        Json::Null,
+        Json::Bool(true),
+        42u32.into(),
+        "row".into(),
+        Json::Arr(vec![]),
+        Json::obj(),
+    ] {
+        malformed_attributes.push(Json::Arr(vec![value]));
+    }
+    for field in ["id", "name", "value", "credited_as"] {
+        for value in [
+            Json::Bool(true),
+            42u32.into(),
+            Json::Arr(vec![]),
+            Json::obj(),
+        ] {
+            let mut row = attribute.clone();
+            row.set(field, value);
+            malformed_attributes.push(Json::Arr(vec![row]));
+        }
+    }
+    let mut unnamed = attribute.clone();
+    unnamed.set("name", Json::Null);
+    malformed_attributes.push(Json::Arr(vec![unnamed]));
+    invalid.extend(
+        malformed_attributes
+            .into_iter()
+            .map(|value| ("credit", "attributes", value)),
+    );
+
+    let mut accepted = 0;
+    let mut samples = Vec::new();
+    for version in 1..=FORMAT_VERSION {
+        for (table, field, value) in &invalid {
+            let mut document = original.clone();
+            document.set("format_version", version.into());
+            set(&mut document, table, field, Some(value.clone()));
+            if let Ok(loaded) = from_json(&document) {
+                accepted += 1;
+                if samples.len() < 12 {
+                    samples.push(format!(
+                        "v{version} accepted {table}.{field}={value:?}, rewritten as {:?}",
+                        get(&to_json(&loaded), table, field)
+                    ));
+                }
+            }
+        }
+        for (table, field, _, default) in &fields {
+            for value in [None, Some(Json::Null)] {
+                let mut document = original.clone();
+                document.set("format_version", version.into());
+                set(&mut document, table, field, value);
+                let encoded = to_json(&from_json(&document).unwrap());
+                assert_eq!(
+                    get(&encoded, table, field),
+                    Some(default),
+                    "v{version} {table}.{field} historical default"
+                );
+            }
+        }
+    }
+    for (table, field, kind, _) in &fields {
+        for upper in [false, true] {
+            let value = match kind {
+                's' => Json::from(if upper { "retained literal text" } else { "" }),
+                'b' => Json::Bool(upper),
+                'l' => Json::from(if upper { 1u64 << 53 } else { 0 }),
+                _ => Json::from(if upper { u32::MAX } else { 0 }),
+            };
+            let mut document = original.clone();
+            set(&mut document, table, field, Some(value.clone()));
+            let encoded = to_json(&from_json(&document).unwrap());
+            let expected = if *field == "relation_rules" {
+                Json::from(model::RELATION_RULES)
+            } else {
+                value
+            };
+            assert_eq!(
+                get(&encoded, table, field),
+                Some(&expected),
+                "valid {table}.{field}"
+            );
+        }
+    }
+    for value in [None, Some(Json::Null), Some(Json::Arr(vec![]))] {
+        let mut document = original.clone();
+        set(&mut document, "credit", "attributes", value);
+        assert!(
+            from_json(&document).unwrap().credits[0]
+                .attributes
+                .is_empty()
+        );
+    }
+    for field in ["id", "value", "credited_as"] {
+        for value in [None, Some(Json::Null)] {
+            let mut row = attribute.clone();
+            let Json::Obj(map) = &mut row else {
+                unreachable!()
+            };
+            match value {
+                Some(value) => {
+                    map.insert(field.into(), value);
+                }
+                None => {
+                    map.remove(field);
+                }
+            }
+            let mut document = original.clone();
+            set(
+                &mut document,
+                "credit",
+                "attributes",
+                Some(Json::Arr(vec![row])),
+            );
+            assert_eq!(
+                to_json(&from_json(&document).unwrap())
+                    .get("credit")
+                    .unwrap()
+                    .as_arr()
+                    .unwrap()[0]
+                    .get("attributes")
+                    .unwrap()
+                    .as_arr()
+                    .unwrap()[0]
+                    .get(field),
+                Some(&Json::Null)
+            );
+        }
+    }
+
+    let directory =
+        crate::store_lock::test_support::Directory::new("supplied_catalogue_properties");
+    let mut persisted: Vec<_> = fields
+        .iter()
+        .map(|(table, field, _, _)| (*table, *field, Json::obj()))
+        .collect();
+    persisted.push(("credit", "attributes", Json::Bool(false)));
+    for sqlite in [false, true] {
+        let path = directory
+            .path()
+            .join(if sqlite { sqlite::FILE } else { CATALOG_FILE });
+        for (table, field, value) in &persisted {
+            let mut document = original.clone();
+            set(&mut document, table, field, Some(value.clone()));
+            if sqlite {
+                save_catalog_only(&catalog, &path).unwrap();
+                let connection = rusqlite::Connection::open(&path).unwrap();
+                if *table == "catalog" {
+                    let payload: String = connection
+                        .query_row("SELECT payload FROM catalog_header", [], |row| row.get(0))
+                        .unwrap();
+                    let mut header = crate::json::parse(&payload).unwrap();
+                    header.set(field, value.clone());
+                    connection
+                        .execute(
+                            "UPDATE catalog_header SET payload=?",
+                            [header.to_string_compact()],
+                        )
+                        .unwrap();
+                } else {
+                    connection
+                        .execute(
+                            "UPDATE catalog_row SET payload=? WHERE kind=? AND ordinal=0",
+                            rusqlite::params![rows(&document, table)[0].to_string_compact(), table],
+                        )
+                        .unwrap();
+                }
+                connection.close().unwrap();
+            } else {
+                std::fs::write(&path, document.to_string_compact()).unwrap();
+            }
+            let before = std::fs::read(&path).unwrap();
+            let loaded = load(&path);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                before,
+                "admission is read-only"
+            );
+            if !matches!(loaded, Err(StoreError::Invalid(_))) {
+                accepted += 1;
+                if samples.len() < 16 {
+                    samples.push(format!(
+                        "sqlite={sqlite} did not refuse malformed {table}.{field}"
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        accepted,
+        0,
+        "malformed known properties changed on admission:\n{}",
+        samples.join("\n")
+    );
+}

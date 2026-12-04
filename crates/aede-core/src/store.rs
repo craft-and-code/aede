@@ -690,6 +690,33 @@ fn stored_fields(
     Ok(())
 }
 
+fn credit_attributes(value: Option<&Json>) -> Result<Vec<model::CreditAttribute>, StoreError> {
+    let rows = match value {
+        None | Some(Json::Null) => return Ok(Vec::new()),
+        Some(value) => value
+            .as_arr()
+            .ok_or(StoreError::Invalid("invalid stored credit attributes"))?,
+    };
+    rows.iter()
+        .map(|row| {
+            stored_fields(
+                row,
+                &["id", "value", "credited_as"],
+                |value| value.as_str().is_some(),
+                "invalid stored credit attribute",
+            )?;
+            Ok(model::CreditAttribute {
+                id: row.field_str("id"),
+                name: row
+                    .field_str("name")
+                    .ok_or(StoreError::Invalid("credit attribute without name"))?,
+                value: row.field_str("value"),
+                credited_as: row.field_str("credited_as"),
+            })
+        })
+        .collect()
+}
+
 fn analysis_result_date(item: &Json) -> Result<u64, StoreError> {
     let invalid = || StoreError::Invalid("invalid analysis result date");
     if let Some(exact) = item.get("result_at_ns_exact") {
@@ -938,8 +965,8 @@ fn genre_link_to_json(g: &GenreLink) -> Json {
 /// well formed; absent optional legacy fields retain their migration defaults.
 /// Optional audio precision/channel counts accept absence or `null`, but
 /// present values must be integral `u16` values rather than truncated numbers.
-/// Known file scalars and tag tables must have their declared JSON types;
-/// malformed values cannot be rewritten as empty/default file metadata.
+/// Known scalars, tag tables and credit attributes must have their declared
+/// JSON types; malformed values cannot be rewritten as empty/default metadata.
 pub fn from_json(value: &Json) -> Result<Catalog, StoreError> {
     decode_catalog(value, false)
 }
@@ -952,6 +979,18 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
             expected: FORMAT_VERSION,
         });
     }
+    stored_fields(
+        value,
+        &["scanned_at"],
+        |value| value.as_u64().is_some(),
+        "invalid catalog date",
+    )?;
+    stored_fields(
+        value,
+        &["relation_rules"],
+        |value| value.as_u32().is_some(),
+        "invalid catalog relation rules",
+    )?;
 
     for table in [
         "roots",
@@ -1019,6 +1058,12 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         catalog.files.push(file);
     }
     for item in rows(value, "artist") {
+        stored_fields(
+            item,
+            &["name", "sort_name", "key", "mbid"],
+            |value| value.as_str().is_some(),
+            "invalid stored artist field",
+        )?;
         catalog.artists.push(Artist {
             id: item
                 .field_u32("id")
@@ -1031,6 +1076,35 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         });
     }
     for item in rows(value, "release") {
+        stored_fields(
+            item,
+            &[
+                "title",
+                "key",
+                "date",
+                "catalog_number",
+                "barcode",
+                "media",
+                "mbid",
+                "release_group_mbid",
+                "folder",
+                "cover_path",
+            ],
+            |value| value.as_str().is_some(),
+            "invalid stored release field",
+        )?;
+        stored_fields(
+            item,
+            &["year"],
+            |value| value.as_u32().is_some(),
+            "invalid stored release field",
+        )?;
+        stored_fields(
+            item,
+            &["is_compilation"],
+            |value| value.as_bool().is_some(),
+            "invalid stored release field",
+        )?;
         catalog.releases.push(Release {
             id: item
                 .field_u32("id")
@@ -1054,6 +1128,12 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         });
     }
     for item in rows(value, "release_group") {
+        stored_fields(
+            item,
+            &["title", "key", "mbid"],
+            |value| value.as_str().is_some(),
+            "invalid stored release group field",
+        )?;
         catalog.release_groups.push(ReleaseGroup {
             id: item
                 .field_u32("id")
@@ -1068,6 +1148,24 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         rebuild_legacy_release_groups(&mut catalog);
     }
     for item in rows(value, "track") {
+        stored_fields(
+            item,
+            &["title", "isrc", "mbid"],
+            |value| value.as_str().is_some(),
+            "invalid stored track field",
+        )?;
+        stored_fields(
+            item,
+            &["disc_no", "track_no"],
+            |value| value.as_u32().is_some(),
+            "invalid stored track field",
+        )?;
+        stored_fields(
+            item,
+            &["duration_ms"],
+            |value| value.as_u64().is_some(),
+            "invalid stored track field",
+        )?;
         catalog.tracks.push(Track {
             image_member: match item.get("image_member") {
                 None => None,
@@ -1104,6 +1202,12 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         });
     }
     for item in rows(value, "recording") {
+        stored_fields(
+            item,
+            &["title", "key", "isrc", "mbid"],
+            |value| value.as_str().is_some(),
+            "invalid stored recording field",
+        )?;
         catalog.recordings.push(Recording {
             id: item
                 .field_u32("id")
@@ -1120,6 +1224,12 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         rebuild_legacy_recordings(&mut catalog);
     }
     for item in rows(value, "work") {
+        stored_fields(
+            item,
+            &["title", "key"],
+            |value| value.as_str().is_some(),
+            "invalid stored work field",
+        )?;
         catalog.works.push(Work {
             id: item
                 .field_u32("id")
@@ -1133,6 +1243,12 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         });
     }
     for item in rows(value, "label") {
+        stored_fields(
+            item,
+            &["name", "key", "mbid"],
+            |value| value.as_str().is_some(),
+            "invalid stored label field",
+        )?;
         catalog.labels.push(Label {
             id: item
                 .field_u32("id")
@@ -1143,6 +1259,12 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         });
     }
     for item in rows(value, "genre") {
+        stored_fields(
+            item,
+            &["name", "key"],
+            |value| value.as_str().is_some(),
+            "invalid stored genre field",
+        )?;
         catalog.genres.push(Genre {
             id: item
                 .field_u32("id")
@@ -1152,6 +1274,25 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         });
     }
     for item in rows(value, "credit") {
+        stored_fields(
+            item,
+            &[
+                "role",
+                "credited_as",
+                "began",
+                "ended",
+                "source",
+                "source_id",
+            ],
+            |value| value.as_str().is_some(),
+            "invalid stored credit field",
+        )?;
+        stored_fields(
+            item,
+            &["order"],
+            |value| value.as_u32().is_some(),
+            "invalid stored credit field",
+        )?;
         let kind = item
             .field_str("entity_kind")
             .and_then(|s| EntityKind::parse_kind(&s))
@@ -1166,22 +1307,7 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
                 .ok_or(StoreError::Invalid("credit without entity identifier"))?,
             role: item.field_str("role").unwrap_or_default(),
             credited_as: item.field_str("credited_as"),
-            attributes: item
-                .get("attributes")
-                .and_then(Json::as_arr)
-                .map(|rows| {
-                    rows.iter()
-                        .filter_map(|row| {
-                            Some(model::CreditAttribute {
-                                id: row.field_str("id"),
-                                name: row.field_str("name")?,
-                                value: row.field_str("value"),
-                                credited_as: row.field_str("credited_as"),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            attributes: credit_attributes(item.get("attributes"))?,
             began: item.field_str("began"),
             ended: item.field_str("ended"),
             order: item.field_u32("order"),
@@ -1192,6 +1318,18 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         });
     }
     for item in rows(value, "relation") {
+        stored_fields(
+            item,
+            &["kind", "source"],
+            |value| value.as_str().is_some(),
+            "invalid stored relation field",
+        )?;
+        stored_fields(
+            item,
+            &["weight"],
+            |value| value.as_u32().is_some(),
+            "invalid stored relation field",
+        )?;
         let source_kind = item
             .field_str("source_kind")
             .and_then(|s| EntityKind::parse_kind(&s))

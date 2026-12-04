@@ -32,6 +32,8 @@ Un titre ne suffit pas à créer une identité commune. Identifiants MusicBrainz
 
 [`migrate-sqlite`](../cli/migrate-sqlite.md) sélectionne le catalogue SQLite intégré. Le `catalog.json` conservé avant migration devient un instantané historique, pas le catalogue actif. Les photographies physiques gérées sont des originaux privés séparés ; la sauvegarde actuelle inclut celles qui restent référencées, tandis que les images partagées de la bibliothèque restent hors archive.
 
+Les deux formats de catalogue refusent les propriétés connues dont le type est invalide, notamment les années, durées, indicateurs de compilation et attributs de crédit, au lieu de les remplacer ou de les supprimer silencieusement. Les champs optionnels historiques absents ou nuls conservent leurs valeurs par défaut. Charger un catalogue mal formé ne réécrit pas ses octets stockés.
+
 Les faits externes restent à côté des tags avec provenance/confiance. Une identité proposée/en conflit exige review avant de devenir un lien de confiance. Le Markdown personnel reste intact ; son rendu relève du client, pas d’une réécriture du stockage.
 
 ## Droits et cohérence

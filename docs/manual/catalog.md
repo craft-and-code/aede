@@ -31,6 +31,8 @@ Titles alone do not establish shared identities. MusicBrainz IDs and explicit re
 
 [`migrate-sqlite`](../cli/migrate-sqlite.md) selects the embedded SQLite catalogue. A retained pre-migration `catalog.json` is then a historical snapshot, not the active catalogue. Managed physical photographs are separate private originals; the current backup includes referenced photographs, while shared library artwork remains outside that archive.
 
+Both catalogue formats reject known properties with invalid types, including years, durations, compilation flags and credit attributes, instead of silently replacing or discarding them. Missing or null optional legacy fields keep their existing defaults. Loading a malformed catalogue does not rewrite its stored bytes.
+
 External facts stay beside local tags and carry provenance/confidence. A proposed or conflicting identity requires review before it becomes a trusted graph link. Your notes preserve their Markdown text; rendering belongs to a client, not a storage rewrite.
 
 ## Folder access and consistency
