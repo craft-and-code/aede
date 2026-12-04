@@ -90,6 +90,7 @@ struct Controller {
     sender: String,
     request: u32,
     application: Option<String>,
+    media_identity: Option<String>,
     session: Option<u64>,
     owns_application: bool,
     live_load: Option<LoadProgress>,
@@ -156,6 +157,7 @@ impl Controller {
             sender,
             request: 0,
             application: None,
+            media_identity: None,
             session: None,
             owns_application: false,
             live_load: None,
@@ -261,12 +263,26 @@ impl Controller {
         namespace: &str,
         kind: &str,
         deadline: Instant,
+        expected_content: Option<&str>,
     ) -> Result<Value, String> {
         for _ in 0..256 {
             let message = self.next(deadline).await?.ok_or("Cast status timed out")?;
-            if message.namespace != namespace
-                || message.payload["requestId"].as_u64() != Some(u64::from(id))
+            let correlated = message.payload["requestId"].as_u64() == Some(u64::from(id));
+            if message.namespace == MEDIA
+                && message.payload["type"] == "MEDIA_STATUS"
+                && (message.destination == "*" || correlated)
             {
+                // Broadcast IDs can belong to another sender. Retain explicit content
+                // across unchanged repeats, but never let an old unicast poll replace it.
+                if let Ok(status) = media_status(&message.payload) {
+                    if let Some(media) = media_field(status, "media") {
+                        self.media_identity = media["contentId"].as_str().map(str::to_owned);
+                    }
+                } else {
+                    self.media_identity = None;
+                }
+            }
+            if message.namespace != namespace || !correlated {
                 continue;
             }
             if message.payload["type"] != kind {
@@ -274,6 +290,15 @@ impl Controller {
                     &message.payload,
                     "Cast receiver rejected the requested operation",
                 ));
+            }
+            if expected_content.is_some_and(|url| self.media_identity.as_deref() != Some(url)) {
+                let status = media_status(&message.payload)?;
+                if media_field(status, "media").is_some() {
+                    self.owns_application = false;
+                    return Err("Cast media identity changed".into());
+                }
+                // An identity-free broadcast cannot assign a session to this LOAD.
+                continue;
             }
             return Ok(message.payload);
         }
@@ -288,6 +313,7 @@ impl Controller {
 
     async fn connect_application(&mut self, transport: &str) -> Result<(), String> {
         self.application = Some(transport.to_owned());
+        self.media_identity = None;
         self.send(
             transport,
             CONNECTION,
@@ -319,6 +345,7 @@ impl Controller {
                 RECEIVER,
                 "RECEIVER_STATUS",
                 Instant::now() + REQUEST_TIMEOUT,
+                None,
             )
             .await?;
         let apps = applications(&status)?;
@@ -333,7 +360,13 @@ impl Controller {
                 .request(&transport, MEDIA, json!({"type":"GET_STATUS"}))
                 .await?;
             let status = self
-                .reply(id, MEDIA, "MEDIA_STATUS", Instant::now() + REQUEST_TIMEOUT)
+                .reply(
+                    id,
+                    MEDIA,
+                    "MEDIA_STATUS",
+                    Instant::now() + REQUEST_TIMEOUT,
+                    None,
+                )
                 .await?;
             if !idle_receiver(&status) {
                 return Err(occupied.into());
@@ -357,6 +390,7 @@ impl Controller {
                     RECEIVER,
                     "RECEIVER_STATUS",
                     Instant::now() + Duration::from_secs(30),
+                    None,
                 )
                 .await?;
             let app = applications(&status)?
@@ -405,6 +439,7 @@ impl Controller {
                     MEDIA,
                     "MEDIA_STATUS",
                     Instant::now() + Duration::from_secs(30),
+                    Some(url),
                 )
                 .await?;
             let first = media_status(&status)?;
@@ -412,11 +447,11 @@ impl Controller {
                 .and_then(Value::as_u64)
                 .filter(|id| *id > 0)
                 .ok_or("Cast media session ID is missing")?;
-            self.session = Some(session);
             if let Err(error) = check_content(first, url) {
                 self.owns_application = false;
                 return Err(error);
             }
+            self.session = Some(session);
             if let Some(progress) = &mut self.live_load {
                 progress.observe(first);
             }
@@ -532,6 +567,7 @@ impl Controller {
                     MEDIA,
                     "MEDIA_STATUS",
                     Instant::now() + Duration::from_secs(2),
+                    None,
                 )
                 .await?;
             let status = media_status(&reply)?;

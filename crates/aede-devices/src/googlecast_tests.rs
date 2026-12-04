@@ -735,3 +735,63 @@ async fn replacing_active_default_receiver_playback_still_requires_the_explicit_
         assert!(task.await.unwrap().iter().any(|event| event == "LAUNCH"));
     }
 }
+
+#[path = "cast_load_test_support.rs"]
+mod load_fixtures;
+
+#[tokio::test]
+async fn m4_audit_load_broadcasts_cannot_acquire_a_foreign_session_without_content_evidence() {
+    use load_fixtures::Case;
+    let mut failures = Vec::new();
+    for live in [false, true] {
+        for case in [
+            Case::AmbiguousThenOwn,
+            Case::AmbiguousThenLoading,
+            Case::BroadcastOwn,
+        ] {
+            let (result, observed) = load_fixtures::exercise(case, live).await;
+            if matches!(case, Case::AmbiguousThenOwn | Case::AmbiguousThenLoading)
+                && observed.before_identity != Some((false, false))
+            {
+                failures.push(format!(
+                    "{case:?} live={live}: unproved started/telemetry: {observed:?}"
+                ));
+            }
+            if observed.after_identity != Some((live, true))
+                || result.is_err()
+                || observed.stops != if live { vec![] } else { vec![1] }
+            {
+                failures.push(format!("{case:?} live={live}: proper identity must remain playable/stoppable: {result:?}; {observed:?}"));
+            }
+        }
+    }
+    let (result, observed) = load_fixtures::exercise(Case::AmbiguousCancelled, false).await;
+    if observed.before_identity != Some((false, false)) || !observed.stops.is_empty() {
+        failures.push(format!("cancellation before identity stopped foreign media or exposed telemetry: {result:?}; {observed:?}"));
+    }
+    for case in [
+        Case::RepeatBroadcastWithoutMedia,
+        Case::RepeatUnicastWithoutMedia,
+        Case::RepeatBroadcastOwn,
+        Case::RepeatForeignInterleaving,
+    ] {
+        let (result, observed) = load_fixtures::exercise(case, false).await;
+        if case == Case::RepeatForeignInterleaving
+            && observed.before_identity != Some((false, false))
+        {
+            failures.push(format!("{case:?}: a foreign broadcast must invalidate cached identity before request correlation: {observed:?}"));
+        }
+        if result.is_err()
+            || observed.loads
+                != [
+                    "http://127.0.0.1:8123/cap/original",
+                    "http://127.0.0.1:8123/cap/original",
+                ]
+            || observed.after_identity != Some((false, true))
+            || observed.stops != [2]
+        {
+            failures.push(format!("{case:?}: a repeated URL must preserve its new occurrence/session: {result:?}; {observed:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
