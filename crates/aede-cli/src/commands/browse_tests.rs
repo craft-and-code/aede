@@ -123,3 +123,140 @@ fn album_filter_values_keep_quotes_apostrophes_and_brackets_literal() {
         }
     }
 }
+
+#[test]
+fn m0_audit_country_sort_directions_and_ties_apply_before_json_pagination() {
+    use aede_core::{model, sources, store, tags::RawTags, user::EntityRef};
+    let temporary = aede_core::copy::TemporaryOutput::new(
+        &std::env::temp_dir().join("aede-country-sort-audit.json"),
+    )
+    .unwrap();
+    let directory = temporary.path().parent().unwrap();
+    let catalog = model::build(
+        (0..5)
+            .map(|index| {
+                let mut tags = RawTags::default();
+                tags.insert("artist", format!("Artist {index}"));
+                tags.insert("album", format!("Album {index}"));
+                tags.insert("title", "Song");
+                tags.properties.duration_ms = Some(1000);
+                model::ScannedFile {
+                    path: format!("/music/{index}/01.flac"),
+                    size: 100,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        100,
+        &[],
+    );
+    assert_eq!((catalog.artists.len(), catalog.tracks.len()), (5, 5));
+    let mut held = sources::Sources::default();
+    for (index, artist) in catalog.artists.iter().enumerate() {
+        let country = if index == 0 {
+            "France"
+        } else if index < 3 {
+            "Norway"
+        } else {
+            "Spain"
+        };
+        let entity = EntityRef::of(&catalog, model::EntityKind::Artist, artist.id).unwrap();
+        held.set(sources::SourceRecord {
+            key: entity.key,
+            source: sources::MUSICBRAINZ.into(),
+            source_id: None,
+            fetched_at: 1,
+            confidence: sources::Confidence::Identified,
+            facts: sources::Facts::Artist(sources::ArtistFacts {
+                area: Some(country.into()),
+                ..Default::default()
+            }),
+        });
+    }
+    assert_eq!(aede_core::places::countries(&catalog, &held).len(), 3);
+    let catalog_path = directory.join(store::CATALOG_FILE);
+    let sources_path = sources::sources_path(directory);
+    store::save_catalog_only(&catalog, &catalog_path).unwrap();
+    sources::save(&held, &sources_path).unwrap();
+    let catalog_before = std::fs::read(&catalog_path).unwrap();
+    let sources_before = std::fs::read(&sources_path).unwrap();
+    let mut failures = Vec::new();
+    let mut cases = vec![(None, vec!["Norway", "Spain", "France"])];
+    for key in [
+        "name", "title", "albums", "tracks", "duration", "length", "size",
+    ] {
+        for descending in [false, true] {
+            let expected = if matches!(key, "name" | "title") && descending {
+                vec!["Spain", "Norway", "France"]
+            } else if !matches!(key, "name" | "title") && descending {
+                // Equal measures retain alphabetical country order in both directions.
+                vec!["Norway", "Spain", "France"]
+            } else {
+                vec!["France", "Norway", "Spain"]
+            };
+            cases.push((
+                Some(format!("{key}{}", if descending { "-" } else { "" })),
+                expected,
+            ));
+        }
+    }
+    for (sort, expected) in cases {
+        for (offset, limit) in [(0, None), (1, Some(1)), (9, Some(1))] {
+            let output = temporary.path();
+            let mut words = vec![
+                "countries".into(),
+                "--json".into(),
+                format!("--data={}", directory.display()),
+                format!("--output={}", output.display()),
+                format!("--offset={offset}"),
+            ];
+            if let Some(limit) = limit {
+                words.push(format!("--limit={limit}"));
+            } else {
+                words.push("--all".into());
+            }
+            if let Some(sort) = &sort {
+                words.push(format!("--sort={sort}"));
+            }
+            list_countries(&Args::parse(words)).unwrap();
+            let document =
+                aede_core::json::parse(&std::fs::read_to_string(output).unwrap()).unwrap();
+            let actual: Vec<_> = document
+                .as_arr()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row.field_str("country").unwrap(),
+                        row.field_u64("artists").unwrap(),
+                        row.field_u64("tracks").unwrap(),
+                        row.field_u64("duration_ms").unwrap(),
+                        row.field_u64("size_bytes").unwrap(),
+                    )
+                })
+                .collect();
+            let wanted: Vec<_> = expected
+                .iter()
+                .skip(offset)
+                .take(limit.unwrap_or(usize::MAX))
+                .map(|&country| {
+                    let count = if country == "France" { 1_u64 } else { 2 };
+                    (country.to_string(), count, count, count * 1000, count * 100)
+                })
+                .collect();
+            if actual != wanted {
+                failures.push(format!("sort={sort:?}, offset={offset}, limit={limit:?}: {actual:?}, expected {wanted:?}"));
+            }
+        }
+    }
+    assert_eq!(std::fs::read(catalog_path).unwrap(), catalog_before);
+    assert_eq!(std::fs::read(sources_path).unwrap(), sources_before);
+    assert!(!directory.join("user.json").exists());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

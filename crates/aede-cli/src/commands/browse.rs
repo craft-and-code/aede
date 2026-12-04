@@ -853,29 +853,20 @@ pub fn list_countries(args: &Args) -> Res {
         Order::Duration,
         Order::Size,
     ];
-    if let Some((by, descending)) = order(args, COUNTRY_ORDERS)? {
-        places.sort_by(|a, b| {
-            let weigh = |p: &aede_core::places::Place| {
-                let tracks = tracks_of_artists(&catalog, &p.artists);
-                let (duration, size) = totals(&catalog, &tracks);
-                (tracks.len(), duration, size)
-            };
-            let (at, ad, az) = weigh(a);
-            let (bt, bd, bz) = weigh(b);
-            match by {
-                Order::Name => a.key.cmp(&b.key),
-                Order::Albums => b.artists.len().cmp(&a.artists.len()),
-                Order::Tracks => bt.cmp(&at),
-                Order::Duration => bd.cmp(&ad),
-                Order::Size => bz.cmp(&az),
-                _ => std::cmp::Ordering::Equal,
-            }
-            // Ties by name, so that two runs over one library answer alike.
-            .then(a.key.cmp(&b.key))
+    if let Some(ordering) = order(args, COUNTRY_ORDERS)? {
+        put_in_order(&mut places, ordering, |place| {
+            let tracks = tracks_of_artists(&catalog, &place.artists);
+            let (duration, size) = totals(&catalog, &tracks);
+            (
+                place.key.clone(),
+                String::new(),
+                tracks.len(),
+                place.artists.len(),
+                duration,
+                size,
+                0,
+            )
         });
-        if descending {
-            places.reverse();
-        }
     }
 
     if args.has("csv") || args.has("json") {

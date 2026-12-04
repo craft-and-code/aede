@@ -416,14 +416,14 @@ fn sourced_country_exports_keep_sorted_windows_and_numeric_totals() {
     for (sort, expected) in [
         ("name", ["France", "United Kingdom"]),
         ("name-", ["United Kingdom", "France"]),
-        ("albums", ["France", "United Kingdom"]),
-        ("albums-", ["United Kingdom", "France"]),
-        ("tracks", ["France", "United Kingdom"]),
-        ("tracks-", ["United Kingdom", "France"]),
-        ("duration", ["United Kingdom", "France"]),
-        ("duration-", ["France", "United Kingdom"]),
-        ("size", ["France", "United Kingdom"]),
-        ("size-", ["United Kingdom", "France"]),
+        ("albums", ["United Kingdom", "France"]),
+        ("albums-", ["France", "United Kingdom"]),
+        ("tracks", ["United Kingdom", "France"]),
+        ("tracks-", ["France", "United Kingdom"]),
+        ("duration", ["France", "United Kingdom"]),
+        ("duration-", ["United Kingdom", "France"]),
+        ("size", ["United Kingdom", "France"]),
+        ("size-", ["France", "United Kingdom"]),
     ] {
         let option = format!("--sort={sort}");
         let all = json::parse(&text(&["--json", &option, "--all"])).unwrap();
