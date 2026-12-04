@@ -138,16 +138,29 @@ fn cached_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 fn valid(view: &View) -> bool {
-    view.duration_ms > 0
-        && view.duration_ms <= 86400000
-        && (8000..=768000).contains(&view.sample_rate)
-        && view.bucket_frames > 0
-        && !view.peaks.is_empty()
-        && view.peaks.len() <= 2048
-        && view
+    if view.duration_ms > 86_400_000
+        || !(8000..=768000).contains(&view.sample_rate)
+        || view.bucket_frames == 0
+        || view.peaks.is_empty()
+        || view.peaks.len() > 2048
+        || !view
             .peaks
             .iter()
             .all(|peak| peak.is_finite() && (0.0..=1.0).contains(peak))
+    {
+        return false;
+    }
+    let rate = u128::from(view.sample_rate);
+    let duration = u128::from(view.duration_ms);
+    let width = u128::from(view.bucket_frames);
+    let count = view.peaks.len() as u128;
+    // The final bucket may be partial, and duration is rounded down to milliseconds.
+    // Both intervals must describe the same positive frame count within 24 hours.
+    let bucket_min = (count - 1) * width + 1;
+    let bucket_max = count * width;
+    let duration_min = (duration * rate).div_ceil(1000);
+    let duration_max = ((duration + 1) * rate).div_ceil(1000) - 1;
+    bucket_min.max(duration_min) <= bucket_max.min(duration_max).min(rate * 86_400)
 }
 #[cfg(test)]
 #[path = "waveform_tests.rs"]
