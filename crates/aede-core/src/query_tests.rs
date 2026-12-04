@@ -1885,3 +1885,86 @@ fn m0_audit_exact_track_reference_queries_preserve_punctuation_case_and_member_i
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_fractional_second_boundaries_select_the_exact_stored_millisecond() {
+    let files = [Some(0), Some(1000), Some(1001), Some(1002), None]
+        .into_iter()
+        .enumerate()
+        .map(|(index, duration)| {
+            let mut tags = crate::tags::RawTags::default();
+            tags.insert("title", format!("Duration {index}"));
+            tags.insert("artist", "Example Player");
+            tags.insert("album", "Boundary");
+            tags.properties.duration_ms = duration;
+            model::ScannedFile {
+                path: format!("/music/{index:02}.flac"),
+                size: 1000,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let built = model::build(files, vec!["/music".into()], 42, &[]);
+    let json = crate::store::from_json(&crate::store::to_json(&built)).unwrap();
+    let directory = crate::store_lock::test_support::Directory::new("fractional_query_duration");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let cases: &[(&str, &[Id])] = &[
+        ("duration:1.001", &[2]),
+        ("duration:=1.001", &[2]),
+        ("length:0:01.001", &[2]),
+        ("duration:1.001e0", &[2]),
+        ("duration:1001e-3", &[2]),
+        ("length:0:1.001e0", &[2]),
+        ("duration:>=1.001", &[2, 3]),
+        ("duration:>1.001", &[3]),
+        ("duration:<=1.001", &[0, 1, 2]),
+        ("duration:<1.001", &[0, 1]),
+        ("duration:1.001..", &[2, 3]),
+        ("duration:..0:01.001", &[0, 1, 2]),
+        ("duration:1.001..1.001", &[2]),
+        ("duration:0:01.001..0:01.001", &[2]),
+        ("-duration:1.001", &[0, 1, 3, 4]),
+        ("duration:1.001 OR duration:1.002", &[2, 3]),
+        // Genuine sub-millisecond bounds stay between their neighboring integer values.
+        ("duration:1.0005..1.0015", &[2]),
+        ("duration:<1.0015", &[0, 1, 2]),
+        ("duration:>1.0005", &[2, 3]),
+        ("duration:0", &[0]),
+        ("duration:1e-9999", &[0]),
+        ("duration:0e9999", &[0]),
+        ("duration:1", &[1]),
+        ("duration:>=0", &[0, 1, 2, 3]),
+    ];
+    let mut failures = Vec::new();
+    for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+        let data = UserData::default();
+        let context = Context::new(catalog, &data, LOCAL_USER);
+        assert_eq!(
+            catalog
+                .tracks
+                .iter()
+                .map(|track| track.duration_ms)
+                .collect::<Vec<_>>(),
+            [Some(0), Some(1000), Some(1001), Some(1002), None]
+        );
+        for (expression, expected) in cases {
+            let actual = run(
+                &parse(expression).expect("fractional seconds are valid syntax"),
+                &context,
+            );
+            if actual != *expected {
+                failures.push(format!(
+                    "{phase}: {expression}: {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

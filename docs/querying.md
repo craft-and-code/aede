@@ -195,4 +195,6 @@ Syntax validation occurs at definition time: passing an invalid query expression
 
 Numeric comparisons use finite, nonnegative numbers. `bitrate` is in kbps (`bitrate:>=320`); `samplerate` is in Hz. Durations accept seconds or `minutes:seconds`, with whole minutes and possibly fractional seconds below 60 (`1:59.5`). A range needs at least one bound and its lower bound cannot exceed its upper bound. Incomplete/repeated boolean operators and more than 128 nested brackets or negations are refused.
 
+Decimal duration boundaries are converted directly to milliseconds: `duration:1.001` selects a stored duration of 1001 ms, and inclusive comparisons/ranges retain that endpoint. Sub-millisecond bounds stay fractional rather than being rounded to whole milliseconds. The query editor preserves these boundaries when inspecting and recompiling a rule.
+
 Use `played:0` for tracks never played; a bare word such as `played` is a text search. An empty selection succeeds with `[]` in JSON or a header-only CSV.

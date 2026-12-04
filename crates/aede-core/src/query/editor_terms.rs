@@ -39,10 +39,22 @@ fn name(field: &Field) -> Result<&'static str, String> {
 }
 pub(super) fn project(term: &Term) -> Result<Value, String> {
     let display = |n: f64| {
+        let number = n.to_string();
         if term.field == Field::Duration {
-            (n / 1000.0).to_string()
+            // Shift the displayed decimal point rather than rounding again
+            // through float division; compile must recover the same ms bound.
+            let (sign, number) = number
+                .strip_prefix('-')
+                .map_or(("", number.as_str()), |number| ("-", number));
+            let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+            let whole = format!("{whole:0>4}");
+            let point = whole.len() - 3;
+            format!("{sign}{}.{}{}", &whole[..point], &whole[point..], fraction)
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_owned()
         } else {
-            n.to_string()
+            number
         }
     };
     let mut result = json!({"kind":"term","field":name(&term.field)?});

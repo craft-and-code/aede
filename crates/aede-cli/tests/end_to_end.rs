@@ -9469,3 +9469,99 @@ fn m0_audit_genre_album_pages_retain_direct_empty_editions_without_inventing_tra
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_fractional_second_query_exports_keep_the_correct_tracks_and_window() {
+    use aede_core::{json, model, store, tags::RawTags};
+
+    let catalog = model::build(
+        [Some(0), Some(1000), Some(1001), Some(1002), None]
+            .into_iter()
+            .enumerate()
+            .map(|(index, duration)| {
+                let mut tags = RawTags::default();
+                tags.insert("title", format!("Duration {index}"));
+                tags.insert("artist", "Example Player");
+                tags.insert("album", "Boundary");
+                tags.properties.duration_ms = duration;
+                model::ScannedFile {
+                    path: format!("/music/{index:02}.flac"),
+                    size: 1000,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+    let cases: &[(&str, &[u32])] = &[
+        ("duration:1.001", &[2]),
+        ("duration:<=0:01.001", &[0, 1, 2]),
+        ("duration:>1.001", &[3]),
+        ("duration:1.001..1.001", &[2]),
+        ("duration:1.0005..1.0015", &[2]),
+        ("duration:0", &[0]),
+    ];
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "fractional-duration-sqlite"
+        } else {
+            "fractional-duration-json"
+        });
+        let path = sandbox.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        for (expression, expected) in cases {
+            for (window, offset, limit) in [
+                (&["--all"][..], 0, usize::MAX),
+                (&["--offset=1", "--limit=1"][..], 1, 1),
+            ] {
+                let mut arguments = vec!["query", expression, "--json", "--sort=duration-"];
+                arguments.extend_from_slice(window);
+                let (out, err, success) = sandbox.run(&arguments);
+                assert!(success, "{arguments:?}: {err}");
+                let document = json::parse(&out).unwrap();
+                let actual: Vec<_> = document
+                    .as_arr()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row.field_str("path").unwrap())
+                    .collect();
+                let expected: Vec<_> = expected
+                    .iter()
+                    .rev()
+                    .skip(offset)
+                    .take(limit)
+                    .map(|&id| {
+                        catalog
+                            .file(catalog.track(id).unwrap().file_id)
+                            .unwrap()
+                            .path
+                            .clone()
+                    })
+                    .collect();
+                if actual != expected {
+                    failures.push(format!(
+                        "sqlite={sqlite}, {arguments:?}: {actual:?}, expected {expected:?}"
+                    ));
+                }
+            }
+        }
+        assert_eq!(std::fs::read(path).unwrap(), before);
+        assert!(!sandbox.dir.join("sources.json").exists());
+        assert!(!sandbox.dir.join("user.json").exists());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

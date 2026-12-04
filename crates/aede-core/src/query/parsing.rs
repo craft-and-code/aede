@@ -306,6 +306,24 @@ fn parse_test(field: &Field, value: &str) -> Result<Test, QueryError> {
 
 /// Reads a number, accepting `3:45` wherever a duration is expected.
 fn parse_number(field: &Field, raw: &str) -> Result<Option<f64>, QueryError> {
+    // Shift the decimal unit before rounding the comparison bound. Multiplying an
+    // already rounded seconds value can move an exact millisecond boundary.
+    fn milliseconds(raw: &str) -> Result<f64, QueryError> {
+        let (coefficient, exponent) = raw.split_once(['e', 'E']).unwrap_or((raw, "0"));
+        // Syntax is already checked by the seconds parser. Exponents outside
+        // i64 can only overflow/underflow even after changing this unit.
+        let exponent = exponent.parse::<i64>().unwrap_or_else(|_| {
+            if exponent.starts_with('-') {
+                i64::MIN
+            } else {
+                i64::MAX
+            }
+        });
+        format!("{coefficient}e{}", exponent.saturating_add(3))
+            .parse()
+            .map_err(|_| error(format!("\"{raw}\" is not a number")))
+    }
+
     let raw = raw.trim();
     if raw.is_empty() {
         return Ok(None);
@@ -316,27 +334,28 @@ fn parse_number(field: &Field, raw: &str) -> Result<Option<f64>, QueryError> {
         let minutes: f64 = minutes
             .parse()
             .map_err(|_| error(format!("\"{raw}\" is not a length")))?;
-        let seconds: f64 = seconds
+        let second_value: f64 = seconds
             .parse()
             .map_err(|_| error(format!("\"{raw}\" is not a length")))?;
         if !minutes.is_finite()
             || minutes < 0.0
             || minutes.fract() != 0.0
-            || !seconds.is_finite()
-            || !(0.0..60.0).contains(&seconds)
+            || !second_value.is_finite()
+            || !(0.0..60.0).contains(&second_value)
         {
             return Err(error(format!(
                 "\"{raw}\" needs whole minutes and seconds below 60"
             )));
         }
-        return finite_number((minutes * 60.0 + seconds) * 1000.0, raw).map(Some);
+        return finite_number(minutes * 60_000.0 + milliseconds(seconds)?, raw).map(Some);
     }
     let number: f64 = raw
         .parse()
         .map_err(|_| error(format!("\"{raw}\" is not a number")))?;
     // Durations are stored in milliseconds and typed in seconds.
     let number = if *field == Field::Duration {
-        number * 1000.0
+        finite_number(number, raw)?;
+        milliseconds(raw)?
     } else {
         number
     };

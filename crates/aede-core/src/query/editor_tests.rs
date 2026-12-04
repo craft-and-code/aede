@@ -17,6 +17,13 @@ fn visual_documents_round_trip_every_condition_without_losing_scope_or_grouping(
         "samplerate:>=44100 bitrate:320 channels:2 duration:=0.001",
         "duration:3:45.123456789",
         "duration:=0.1234567890123456",
+        "duration:1.001",
+        "duration:1:00.001",
+        "duration:0.00003",
+        "duration:5e-324",
+        "duration:=1.0000000000000001",
+        "duration:1.001e0..1.0015e0",
+        "duration:1e-9999 OR duration:0e9999",
         "(container:=flac OR container:=wav) rating:..5",
     ] {
         let inspected = inspect(rule).unwrap();
@@ -26,6 +33,14 @@ fn visual_documents_round_trip_every_condition_without_losing_scope_or_grouping(
             parse(compiled["expression"].as_str().unwrap()).unwrap(),
             "{rule}"
         );
+    }
+    for (expression, seconds) in [
+        ("duration:1.001", "1.001"),
+        ("duration:1:00.001", "60.001"),
+        ("duration:0.00003", "0.00003"),
+    ] {
+        let inspected = inspect(expression).unwrap();
+        assert_eq!(inspected["document"]["root"]["value"], seconds);
     }
 }
 #[test]
