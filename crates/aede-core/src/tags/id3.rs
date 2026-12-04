@@ -97,7 +97,11 @@ pub fn read_id3v1(file: &mut File, file_size: u64, tags: &mut RawTags) -> Result
         return Ok(());
     }
     let field = |start: usize, len: usize| -> String {
-        String::from_utf8_lossy(&block[start..start + len])
+        let bytes = &block[start..start + len];
+        // Retain legacy UTF-8 taggers while decoding other v1 bytes as Latin-1.
+        std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .unwrap_or_else(|_| bytes.iter().map(|&byte| char::from(byte)).collect())
             .trim_end_matches('\0')
             .trim()
             .to_string()

@@ -263,3 +263,101 @@ fn grouped_frames_keep_the_text_encoding_and_following_frames() {
     assert!(tags.all("title").is_empty());
     assert_eq!(tags.first("artist"), Some("Example Artist"));
 }
+
+fn mp3_audio_without_tags() -> Vec<u8> {
+    let original = include_bytes!("../../tests/fixtures/track.mp3");
+    let start =
+        10 + syncsafe(&original[6..10]) as usize + if original[5] & 0x10 != 0 { 10 } else { 0 };
+    let mut audio = original[start..].to_vec();
+    if audio.len() >= 128 && &audio[audio.len() - 128..audio.len() - 125] == b"TAG" {
+        audio.truncate(audio.len() - 128);
+    }
+    audio
+}
+
+#[test]
+fn m0_audit_id3v1_text_keeps_latin1_names_utf8_compatibility_and_primary_tag_precedence() {
+    let audio = mp3_audio_without_tags();
+    let mut failures = Vec::new();
+    for (encoding, title, artist, album) in [
+        (
+            "Latin-1",
+            b"S\xf3ng".as_slice(),
+            b"Bj\xf6rk".as_slice(),
+            b"D\xe9but".as_slice(),
+        ),
+        (
+            "UTF-8 compatibility",
+            "Sóng".as_bytes(),
+            "Björk".as_bytes(),
+            "Début".as_bytes(),
+        ),
+    ] {
+        for primary_title in [false, true] {
+            let mut bytes = Vec::new();
+            if primary_title {
+                let body = text_frame("TIT2", 3, b"Preferred title");
+                assert!(body.len() < 128);
+                bytes.extend_from_slice(&[b'I', b'D', b'3', 4, 0, 0, 0, 0, 0, body.len() as u8]);
+                bytes.extend(body);
+            }
+            bytes.extend_from_slice(&audio);
+            let mut tag = [0; 128];
+            tag[..3].copy_from_slice(b"TAG");
+            for (at, field) in [(3, title), (33, artist), (63, album)] {
+                tag[at..at + field.len()].copy_from_slice(field);
+            }
+            tag[93..97].copy_from_slice(b"1993");
+            tag[126] = 7; // v1.1 track number; preceding comment byte is zero.
+            tag[127] = 17; // Rock
+            bytes.extend(tag);
+            let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+            let expected_title = if primary_title {
+                "Preferred title"
+            } else {
+                "Sóng"
+            };
+            for (reader, tags) in [
+                ("path", fixture.read().unwrap()),
+                ("descriptor", fixture.read_from_file().unwrap()),
+            ] {
+                if tags.first("title") != Some(expected_title)
+                    || tags.first("artist") != Some("Björk")
+                    || tags.first("album") != Some("Début")
+                {
+                    failures.push(format!(
+                        "{encoding} primary={primary_title}/{reader}: {:?}",
+                        tags.fields
+                    ));
+                }
+                assert_eq!(tags.first("date"), Some("1993"));
+                assert_eq!(tags.first("tracknumber"), Some("7"));
+                assert_eq!(tags.first("genre"), Some("Rock"));
+                let catalog = crate::model::build(
+                    vec![crate::model::ScannedFile {
+                        path: fixture.path().to_str().unwrap().into(),
+                        size: bytes.len() as u64,
+                        mtime: 1,
+                        tags,
+                        folder_cover: None,
+                        sidecar: None,
+                        integrity: None,
+                        fingerprint: None,
+                    }],
+                    Vec::new(),
+                    1,
+                    &[],
+                );
+                assert_eq!(catalog.tracks[0].track_no, Some(7));
+                if catalog.artists[0].name != "Björk"
+                    || catalog.releases[0].title != "Début"
+                    || catalog.tracks[0].title != expected_title
+                {
+                    failures.push(format!("{encoding} primary={primary_title}/{reader}: names changed in the catalogue"));
+                }
+            }
+            assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
