@@ -20,7 +20,7 @@ Send one text JSON object within ten seconds of the upgrade:
 {"type":"start","track":"track:…","normalize":"track","bass":0,"treble":0}
 ```
 
-Copy `track` from a catalog response's stable reference. Unknown fields, duplicate fields, undocumented message types and binary control messages are refused. The interactive extension below additionally defines initial `resume` and runtime controls. Optional settings are:
+Copy `track` from a catalog response's stable reference. Unknown fields, duplicate fields (including nested objects in source-channel corrections), undocumented message types and binary control messages are refused. The interactive extension below additionally defines initial `resume` and runtime controls. Optional settings are:
 
 | Field | Accepted values and default |
 | --- | --- |

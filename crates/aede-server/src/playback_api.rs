@@ -37,6 +37,8 @@ use super::*;
 mod album_normalization;
 #[path = "playback_album_profiles.rs"]
 mod album_profiles;
+#[path = "playback_profile_input.rs"]
+mod source_profile_input;
 
 const MAX_CONTROL_MESSAGE_BYTES: usize = 4 * 1024;
 const MAX_QUEUE_TRACKS: usize = 64;
@@ -153,7 +155,7 @@ enum InitialFrame {
         target_lufs: Option<f64>,
         #[serde(default, deserialize_with = "non_null_field")]
         pcm_encoding: Option<String>,
-        #[serde(default, deserialize_with = "non_null_field")]
+        #[serde(default, deserialize_with = "source_profile_input::deserialize")]
         pre_downmix: Option<serde_json::Value>,
         #[serde(default)]
         native_channels: bool,

@@ -1749,3 +1749,87 @@ fn native_websocket_input_limit_keeps_large_album_documents_in_output() {
         assert_eq!(std::fs::read(&installed.path).unwrap(), original);
     });
 }
+#[test]
+fn native_source_channel_profile_duplicates_are_refused_before_queue_or_pcm() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = crate::playback_test_support::install_stereo_wav(&fixture, 400).await;
+        let original = std::fs::read(&installed.path).unwrap();
+        let mut profile = aede_dsp::multichannel::Profile::identity(aede_dsp::ChannelLayout::STEREO).unwrap();
+        profile.enabled = true;
+        let profile = aede_audio::playback::pre_downmix_value(&profile).unwrap();
+        // Complete portable profiles retain real arrays and neutral zero/false/null values.
+        assert_eq!(profile["matrix"][0][1], 0.);
+        assert_eq!(profile["channels"][0]["gain_db"], 0.);
+        assert_eq!(profile["channels"][0]["inverted"], false);
+        assert!(profile["channels"][0]["impulse"].is_null());
+        assert!(profile["channels"][0]["equalizer"]["right"].is_null());
+        let canonical = serde_json::json!({"type":"start","track":installed.reference,"interactive":true,"client_dsp":true,"normalize":"off","pre_downmix":profile}).to_string();
+        let duplicate = |input: &str, key: &str, first: &str| {
+            let needle = format!("\"{key}\":");
+            assert!(input.contains(&needle));
+            input.replacen(&needle, &format!("{needle}{first},{needle}"), 1)
+        };
+        // A unique scalar selects the channel gain independently of JSON map ordering.
+        let mut channel_request: serde_json::Value = serde_json::from_str(&canonical).unwrap();
+        channel_request["pre_downmix"]["channels"][0]["gain_db"] = serde_json::json!(-0.25);
+        let channel_request = channel_request.to_string();
+        assert!(channel_request.contains("\"gain_db\":-0.25"));
+        let channel_duplicate = channel_request.replacen("\"gain_db\":-0.25", "\"gain_db\":0.0,\"gain_db\":-0.25", 1);
+        let escaped_duplicate = canonical.replacen("\"version\":", r#""vers\u0069on":2,"version":"#, 1);
+        let mut integer_gain: serde_json::Value = serde_json::from_str(&canonical).unwrap();
+        integer_gain["pre_downmix"]["channels"][0]["gain_db"] = serde_json::json!(-3);
+        assert_eq!(integer_gain["pre_downmix"]["channels"][0]["gain_db"].as_i64(), Some(-3));
+        let mut no_profile: serde_json::Value = serde_json::from_str(&canonical).unwrap();
+        no_profile["pre_downmix"] = serde_json::Value::Null;
+        let cases = [
+            ("complete source profile", canonical.clone(), false),
+            ("signed integer gain", integer_gain.to_string(), false),
+            ("whole null source profile", no_profile.to_string(), false),
+            ("outer field", duplicate(&canonical, "client_dsp", "true"), true),
+            ("profile version", duplicate(&canonical, "version", "2"), true),
+            ("escaped equivalent key", escaped_duplicate, true),
+            ("channel gain", channel_duplicate, true),
+            ("equalizer band", duplicate(&canonical, "q", "2.0"), true),
+            ("null impulse", duplicate(&canonical, "impulse", "null"), true),
+            ("false polarity", duplicate(&canonical, "inverted", "false"), true),
+        ];
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let user_path = user::user_path(&fixture.0.data_dir);
+        let before = std::fs::read(&user_path).ok();
+        let mut failures = Vec::new();
+        for (name, request, must_refuse) in cases {
+            assert!(request.len() <= MAX_CONTROL_MESSAGE_BYTES, "{name}: unrelated control-size boundary");
+            let mut socket = upgraded_socket(address, &token);
+            socket.send_text(&request);
+            let ServerFrame::Text(first) = socket.next() else {
+                panic!("a source profile must produce its admission or refusal before PCM")
+            };
+            if must_refuse {
+                if first["type"] != "error" || first["code"] != "invalid_start" {
+                    failures.push(format!("{name}: got type={} code={}, expected invalid_start before queue/format", first["type"], first["code"]));
+                }
+            } else {
+                assert_eq!(first["type"], "queue", "{first}");
+                let ServerFrame::Text(format) = socket.next() else { panic!("source format before PCM") };
+                assert_eq!(format["type"], "format", "{format}");
+                assert_eq!(format["client_dsp"], true);
+                assert_eq!(format["channels"], 2);
+            }
+            socket.close();
+            drop(socket);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while fixture.0.playback_slots.available_permits() != MAX_PLAYBACKS {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("a closed source-profile request must release its audio admission");
+            assert_eq!(std::fs::read(&user_path).ok(), before, "{name}: rejected/unacknowledged input creates no private evidence");
+        }
+        server.abort();
+        assert_eq!(std::fs::read(&installed.path).unwrap(), original);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}

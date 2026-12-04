@@ -22,7 +22,7 @@ Envoyez un objet JSON texte dans les dix secondes suivant le passage en WebSocke
 {"type":"start","track":"track:…","normalize":"track","bass":0,"treble":0}
 ```
 
-Copiez `track` depuis la référence stable d’une réponse du catalogue. Champs inconnus, champs répétés, types de messages non documentés et commandes binaires sont refusés. L’extension interactive ci-dessous définit aussi un `resume` initial et des commandes pendant la lecture. Réglages facultatifs :
+Copiez `track` depuis la référence stable d’une réponse du catalogue. Champs inconnus, champs répétés (y compris dans les objets imbriqués des corrections de canaux source), types de messages non documentés et commandes binaires sont refusés. L’extension interactive ci-dessous définit aussi un `resume` initial et des commandes pendant la lecture. Réglages facultatifs :
 
 | Champ | Valeurs et défaut |
 | --- | --- |
