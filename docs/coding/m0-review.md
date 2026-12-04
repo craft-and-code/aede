@@ -20,6 +20,8 @@ Cache reuse requires usable source identity. Unknown/pre-epoch modification prec
 
 Artist identity evidence follows the metadata records actually consumed by graph construction: ordinary files and non-CUE container records retain their own evidence, and every image member contributes its own unambiguous artist/identifier pairs. Physical CUE artist tags that do not create entities cannot merge unrelated artists. The existing homonym and contradictory-identifier guards remain unchanged; rebuilding the catalogue applies the corrected alias evidence without rewriting original tags.
 
+Edition classification and diagnosis use each selected member’s codec, precision and channels rather than its shared container properties. Relation rule 6 rebuilds older inferred edition links on load without rescanning or changing the storage format. Track duplicate diagnostics use member artist/title metadata without container fallback. Recoverable-byte estimates exclude shared image/native selections, including album-level estimates; identifying a repeated member never makes its entire physical image disposable.
+
 ## Queries, private interchange and presentation
 
 CLI windows/options are validated before empty-result returns or cached fast paths. JSON/CSV/M3U selections apply the requested window exactly once, and empty machine output stays machine-readable. Valueless flags reject inline values (`--yes=false` is not confirmation); incompatible actions/formats and extra positional arguments are refused. `--output` without a usable format cannot silently succeed.

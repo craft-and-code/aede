@@ -1131,3 +1131,223 @@ fn a_pair_the_scan_already_merged_is_never_suggested() {
     assert_eq!(catalog.artists.len(), 1, "the scan merged them");
     assert!(suggestions(&catalog).is_empty());
 }
+
+#[test]
+fn m0_audit_duplicate_diagnostics_use_selected_member_tags_without_container_fallback() {
+    let image = |container_tags: bool| {
+        let fields = if container_tags {
+            vec![("title", "Container song"), ("artist", "Container artist")]
+        } else {
+            Vec::new()
+        };
+        let mut physical = file("/music/z-disc.iso", &fields, None, "data-image");
+        physical.size = 20_000_000;
+        physical.tags.properties.container = "iso".into();
+        physical.tags.data_image = Some(crate::data_image::Metadata {
+            filesystem: "iso9660".into(),
+            entries: [
+                ("A/01.flac", "First song", "First artist", "Album A", 1000),
+                ("B/01.flac", "Second song", "Second artist", "Album B", 1100),
+            ]
+            .into_iter()
+            .map(|(path, title, artist, album, duration)| {
+                let mut tags = file(
+                    path,
+                    &[
+                        ("title", title),
+                        ("artist", artist),
+                        ("album", album),
+                        ("tracknumber", "1"),
+                    ],
+                    Some(duration),
+                    "flac",
+                )
+                .tags;
+                tags.properties.container = "flac".into();
+                tags.properties.channels = Some(2);
+                tags.properties.bit_depth = Some(16);
+                crate::data_image::Entry {
+                    path: path.into(),
+                    size: 1000,
+                    tags,
+                    cue: None,
+                }
+            })
+            .collect(),
+        });
+        physical
+    };
+    let directory = crate::store_lock::test_support::Directory::new("doctor_member_duplicates");
+    let mut failures = Vec::new();
+    for with_copy in [false, true] {
+        let mut scanned = vec![image(!with_copy)];
+        if with_copy {
+            let mut copy = file(
+                "/music/a-copy.flac",
+                &[
+                    ("title", "First song"),
+                    ("artist", "First artist"),
+                    ("album", "Separate edition"),
+                ],
+                Some(1000),
+                "flac",
+            );
+            copy.size = 1_000_000;
+            scanned.push(copy);
+        }
+        let catalog = model::build(scanned, vec!["/music".into()], 100, &[]);
+        assert_eq!(catalog.files.len(), if with_copy { 2 } else { 1 });
+        assert_eq!(catalog.tracks.len(), if with_copy { 3 } else { 2 });
+        assert_eq!(catalog.releases.len(), if with_copy { 3 } else { 2 });
+        let json = crate::store::from_json(&crate::store::to_json(&catalog))
+            .expect("the member selections and their inverse links must be valid");
+        let folder = directory
+            .path()
+            .join(if with_copy { "copy" } else { "distinct" });
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(crate::store::sqlite::FILE);
+        crate::store::save_catalog_only(&catalog, &path).unwrap();
+        let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+        for (phase, catalog) in [("built", &catalog), ("JSON", &json), ("SQLite", &sqlite)] {
+            let issues = diagnose(catalog, &crate::sources::Sources::default());
+            let duplicates: Vec<_> = issues
+                .iter()
+                .filter(|row| row.kind == IssueKind::DuplicateTrack)
+                .collect();
+            if !with_copy {
+                if !duplicates.is_empty() {
+                    failures.push(format!("{phase}: different members inherited a duplicate from their container: {duplicates:?}"));
+                }
+            } else if duplicates.len() != 1 {
+                failures.push(format!(
+                    "{phase}: a member's real ordinary copy was not found: {duplicates:?}"
+                ));
+            } else {
+                let row = duplicates[0];
+                if row.files != ["/music/a-copy.flac", "/music/z-disc.iso"]
+                    || !row.detail.contains("\"first song\" by \"first artist\"")
+                    || !(row.detail.ends_with("(0 B recoverable)")
+                        || row.detail.ends_with("(1.0 MB recoverable)"))
+                {
+                    failures.push(format!("{phase}: the selected programme must retain its identity without claiming the shared ISO is disposable: {row:?}"));
+                }
+            }
+        }
+    }
+    for mixed_codecs in [false, true] {
+        let mut physical = image(false);
+        let entries = &mut physical.tags.data_image.as_mut().unwrap().entries;
+        entries.clear();
+        for folder in ["A", "B"] {
+            let codec = if mixed_codecs && folder == "B" {
+                "mp3"
+            } else {
+                "flac"
+            };
+            for number in [1_u32, 2] {
+                let mut tags = file(
+                    "member",
+                    &[
+                        ("title", &format!("Shared song {number}")),
+                        ("artist", "Shared artist"),
+                        ("albumartist", "Shared artist"),
+                        ("album", "Shared album"),
+                        ("tracknumber", &number.to_string()),
+                    ],
+                    Some(1000 + u64::from(number) * 100),
+                    codec,
+                )
+                .tags;
+                tags.properties.container = codec.into();
+                tags.properties.channels = Some(2);
+                tags.properties.bit_depth = (codec == "flac").then_some(16);
+                tags.properties.bitrate_kbps = (codec == "mp3").then_some(320);
+                entries.push(crate::data_image::Entry {
+                    path: format!("{folder}/0{number}.{codec}"),
+                    size: 1000,
+                    tags,
+                    cue: None,
+                });
+            }
+        }
+        // This unrelated member prevents deleting the physical ISO to retire either edition.
+        let unique = image(false).tags.data_image.unwrap().entries.pop().unwrap();
+        entries.push(crate::data_image::Entry {
+            path: "C/unique.flac".into(),
+            ..unique
+        });
+        let catalog = model::build(vec![physical], vec!["/music".into()], 100, &[]);
+        assert_eq!(catalog.files.len(), 1);
+        assert_eq!(catalog.tracks.len(), 5);
+        assert_eq!(catalog.releases.len(), 3);
+        let json = crate::store::from_json(&crate::store::to_json(&catalog))
+            .expect("both member editions and the unrelated programme must remain valid");
+        let folder = directory.path().join(if mixed_codecs {
+            "other_editions"
+        } else {
+            "duplicate_editions"
+        });
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(crate::store::sqlite::FILE);
+        crate::store::save_catalog_only(&catalog, &path).unwrap();
+        let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+        let legacy = mixed_codecs.then(|| {
+            let mut document = crate::store::to_json(&catalog);
+            document.set("relation_rules", 5_u32.into());
+            let mut relations = document.get("relation").unwrap().as_arr().unwrap().to_vec();
+            for relation in &mut relations {
+                if relation.field_str("kind").as_deref() == Some(model::OTHER_EDITION) {
+                    relation.set("kind", model::DUPLICATE.into());
+                }
+            }
+            assert_eq!(
+                relations
+                    .iter()
+                    .filter(|row| row.field_str("kind").as_deref() == Some(model::DUPLICATE))
+                    .count(),
+                2,
+                "the retained version-5 snapshot contains the old symmetric misclassification"
+            );
+            document.set("relation", crate::json::Json::Arr(relations));
+            crate::store::from_json(&document)
+                .expect("an old inferred relation must remain rebuildable without rescanning")
+        });
+        let mut profiles = vec![("built", &catalog), ("JSON", &json), ("SQLite", &sqlite)];
+        if let Some(legacy) = &legacy {
+            profiles.push(("legacy JSON relation rules 5", legacy));
+        }
+        for (phase, catalog) in profiles {
+            let issues = diagnose(catalog, &crate::sources::Sources::default());
+            let duplicate: Vec<_> = issues
+                .iter()
+                .filter(|row| row.kind == IssueKind::DuplicateAlbum)
+                .collect();
+            let other: Vec<_> = issues
+                .iter()
+                .filter(|row| row.kind == IssueKind::OtherEdition)
+                .collect();
+            if mixed_codecs {
+                if !duplicate.is_empty() || other.len() != 1 {
+                    failures.push(format!("{phase}: FLAC/MP3 member editions must remain distinct qualities: {issues:?}"));
+                } else if !other[0].detail.contains("FLAC 16/44.1")
+                    || !other[0].detail.contains("MP3 320")
+                    || other[0].detail.contains("DATA-IMAGE")
+                {
+                    failures.push(format!(
+                        "{phase}: edition qualities must describe their selected members: {:?}",
+                        other[0]
+                    ));
+                }
+            } else if duplicate.len() != 1
+                || !other.is_empty()
+                || !duplicate[0].detail.ends_with("(0 B recoverable)")
+            {
+                failures.push(format!("{phase}: repeated member editions cannot make their shared physical ISO disposable: {issues:?}"));
+            }
+            if count(&issues, IssueKind::DuplicateTrack) != 0 {
+                failures.push(format!("{phase}: the edition-level diagnosis must still cover its track duplicates: {issues:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

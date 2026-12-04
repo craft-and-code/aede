@@ -25,7 +25,7 @@ use super::{Catalog, EntityKind, Id, Relation, is_performing_role};
 /// `store::FORMAT_VERSION` — refusing to load would be out of proportion, and
 /// would throw away integrity verdicts that cost hours to obtain. Bump this
 /// instead, and every catalog rebuilds its relations on the next load.
-pub const RELATION_RULES: u32 = 5;
+pub const RELATION_RULES: u32 = 6;
 
 /// Recomputes every inferred relation from the entities already in place.
 ///
@@ -416,7 +416,7 @@ fn quality_fingerprint(
         .track_ids
         .iter()
         .filter_map(|&id| catalog.track(id))
-        .filter_map(|track| catalog.file(track.file_id).map(|file| (track, file)))
+        .filter_map(|track| catalog.file_of_track(track).map(|file| (track, file)))
         .map(|(track, file)| {
             (
                 track.disc_no.unwrap_or(1),

@@ -887,7 +887,7 @@ fn quality_summary(catalog: &Catalog, release_id: Id) -> String {
             r.track_ids
                 .iter()
                 .filter_map(|&id| catalog.track(id))
-                .filter_map(|t| catalog.file(t.file_id))
+                .filter_map(|t| catalog.file_of_track(t))
                 .map(|f| f.properties.quality_label())
                 .collect()
         })
@@ -902,6 +902,7 @@ fn release_size(catalog: &Catalog, release_id: Id) -> u64 {
             r.track_ids
                 .iter()
                 .filter_map(|&id| catalog.track(id))
+                .filter(|track| track.image_member.is_none() && track.sacd.is_none())
                 .filter_map(|t| catalog.file(t.file_id))
                 .map(|f| f.size)
                 .fold(0u64, u64::saturating_add)
@@ -968,7 +969,7 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
     let mut groups: BTreeMap<(String, String), Vec<(Id, u64)>> = BTreeMap::new();
 
     for track in &catalog.tracks {
-        let Some(file) = catalog.file(track.file_id) else {
+        let Some(file) = catalog.file_of_track(track) else {
             continue;
         };
         let Some(duration) = track.duration_ms.filter(|duration| *duration > 0) else {
@@ -1021,6 +1022,8 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 .iter()
                 .skip(1)
                 .filter_map(|&(id, _)| catalog.track(id))
+                // A selected programme does not make its shared container disposable.
+                .filter(|track| track.image_member.is_none() && track.sacd.is_none())
                 .filter_map(|t| catalog.file(t.file_id))
                 .map(|f| f.size)
                 .fold(0u64, u64::saturating_add);
