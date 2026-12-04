@@ -109,9 +109,9 @@ pub fn show_track(args: &Args) -> Res {
     if kind == TitleMatch::Partial {
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "no track is titled \"{title}\"; showing the titles containing it"
-            ))
+            )))
         );
     }
     let words = args.has("lyrics");
@@ -181,16 +181,16 @@ fn print_graph_links(
     navigation.entity(catalog, "Recording", EntityKind::Recording, recording.id);
     rows.push(vec![
         "recording".into(),
-        recording.title.clone(),
-        recording.mbid.clone().unwrap_or_else(|| "local".into()),
+        ui::literal(&recording.title),
+        ui::literal(&recording.mbid.clone().unwrap_or_else(|| "local".into())),
         format!("{} local placement(s)", recording.track_ids.len()),
     ]);
     for &work_id in &recording.work_ids {
         if let Some(work) = catalog.work(work_id) {
             rows.push(vec![
                 "work".into(),
-                work.title.clone(),
-                work.mbid.clone(),
+                ui::literal(&work.title),
+                ui::literal(&work.mbid),
                 "tags".into(),
             ]);
             navigation.entity(catalog, "Work", EntityKind::Work, work.id);
@@ -210,14 +210,14 @@ fn print_graph_links(
     {
         rows.push(vec![
             "source work".into(),
-            link.work.title,
-            link.work.mbid.clone(),
-            format!(
+            ui::literal(&link.work.title),
+            ui::literal(&link.work.mbid),
+            ui::literal(&format!(
                 "{} · {} · {}",
                 link.source,
                 super::source_status(link.confidence, link.review, link.trusted),
                 ui::since(link.fetched_at)
-            ),
+            )),
         ]);
         if link.trusted {
             navigation.source_work("Source work", &link.work.mbid);
@@ -250,13 +250,13 @@ fn print_graph_links(
     for link in parents {
         rows.push(vec![
             "parent work".into(),
-            link.parent.title.clone(),
-            link.parent.mbid.clone(),
-            format!(
+            ui::literal(&link.parent.title),
+            ui::literal(&link.parent.mbid),
+            ui::literal(&format!(
                 "{} · {}",
                 link.source,
                 super::source_status(link.confidence, link.review, link.trusted)
-            ),
+            )),
         ]);
         if link.trusted {
             navigation.source_work("Parent work", &link.parent.mbid);
@@ -275,8 +275,8 @@ fn print_graph_links(
         {
             rows.push(vec![
                 "release group".into(),
-                group.title.clone(),
-                group.mbid.clone(),
+                ui::literal(&group.title),
+                ui::literal(&group.mbid),
                 format!("{} local edition(s)", group.release_ids.len()),
             ]);
             navigation.entity(catalog, "Release group", EntityKind::ReleaseGroup, group.id);
@@ -349,7 +349,7 @@ fn track_query(args: &Args) -> String {
 }
 
 fn print_track(catalog: &Catalog, track: &Track) {
-    println!("{}", ui::section(&track.title));
+    println!("{}", ui::section(&ui::literal(&track.title)));
 
     let release = track.release_id.and_then(|id| catalog.release(id));
     let mut context = Table::plain(2);
@@ -358,13 +358,13 @@ fn print_track(catalog: &Catalog, track: &Track) {
             Some(year) => format!("{} ({year})", release.title),
             None => release.title.clone(),
         };
-        context.push(vec!["Album".into(), album]);
+        context.push(vec!["Album".into(), ui::literal(&album)]);
         let artist = release
             .album_artist_id
             .and_then(|id| catalog.artist(id))
             .map(|a| a.name.clone())
             .unwrap_or_else(|| "Various Artists".into());
-        context.push(vec!["Album artist".into(), artist]);
+        context.push(vec!["Album artist".into(), ui::literal(&artist)]);
     }
     if let Some(position) = position(track) {
         context.push(vec!["Position".into(), position]);
@@ -380,23 +380,29 @@ fn print_track(catalog: &Catalog, track: &Track) {
         .map(|g| g.name.clone())
         .collect();
     if !genres.is_empty() {
-        context.push(vec!["Genres".into(), dedupe(genres).join(", ")]);
+        context.push(vec![
+            "Genres".into(),
+            ui::literal(&dedupe(genres).join(", ")),
+        ]);
     }
     if let Some(isrc) = &track.isrc {
-        context.push(vec!["ISRC".into(), isrc.clone()]);
+        context.push(vec!["ISRC".into(), ui::literal(isrc)]);
     }
     let file_view = catalog.file_of_track(track);
     let file = file_view.as_deref();
     if let Some(file) = file {
         if let Some(work) = file.first_tag("grouping") {
-            context.push(vec!["Work/grouping tag".into(), work.into()]);
+            context.push(vec!["Work/grouping tag".into(), ui::literal(work)]);
         }
         if let Some(movement) = movement_tag(file) {
-            context.push(vec!["Movement tag".into(), movement]);
+            context.push(vec!["Movement tag".into(), ui::literal(&movement)]);
         }
-        context.push(vec!["Path".into(), file.path.clone()]);
+        context.push(vec!["Path".into(), ui::literal(&file.path)]);
     }
-    context.push(vec!["Integrity".into(), integrity_line(track, catalog)]);
+    context.push(vec![
+        "Integrity".into(),
+        ui::literal(&integrity_line(track, catalog)),
+    ]);
     print!("{}", context.render());
 
     if let Some(file) = file {
@@ -445,11 +451,11 @@ fn print_track(catalog: &Catalog, track: &Track) {
                     .collect::<Vec<_>>()
                     .join(", ");
                 table.push(vec![
-                    artist,
-                    role_label(&credit.role),
-                    credit.credited_as.clone().unwrap_or_default(),
-                    details,
-                    credit.source.clone(),
+                    ui::literal(&artist),
+                    ui::literal(&role_label(&credit.role)),
+                    ui::literal(&credit.credited_as.clone().unwrap_or_default()),
+                    ui::literal(&details),
+                    ui::literal(&credit.source),
                 ]);
             }
             print!("{}", table.render());
@@ -465,7 +471,10 @@ fn print_track(catalog: &Catalog, track: &Track) {
             }
             let mut table = Table::new(&["Role", "Artists"]).limit(1, 60);
             for (role, names) in by_role {
-                table.push(vec![role, dedupe(names).join(", ")]);
+                table.push(vec![
+                    ui::literal(&role),
+                    ui::literal(&dedupe(names).join(", ")),
+                ]);
             }
             print!("{}", table.render());
         }
@@ -506,10 +515,10 @@ fn print_lyrics(catalog: &Catalog, track: &Track) {
         // getting them is a decision this program leaves to the reader.
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "aede fetch {} --lyrics asks LRCLIB for them",
                 super::navigation::shell_arg(&track.title)
-            ))
+            )))
         );
         return;
     };
@@ -525,7 +534,10 @@ fn print_lyrics(catalog: &Catalog, track: &Track) {
         true => ", timed",
         false => "",
     };
-    println!("{}", ui::section(&format!("Lyrics ({origin}{timing})")));
+    println!(
+        "{}",
+        ui::section(&ui::literal(&format!("Lyrics ({origin}{timing})")))
+    );
     for line in &found.lines {
         match line.at_ms {
             // Floored to the second rather than rounded: the line *starts*
@@ -870,7 +882,10 @@ fn print_analyses(catalog: &Catalog, file: &aede_core::model::AudioFile) {
         };
         println!(
             "{}",
-            ui::section(&format!("Analysed by {}{stale}", record.source))
+            ui::section(&ui::literal(&format!(
+                "Analysed by {}{stale}",
+                record.source
+            )))
         );
         print!("{}", analysis_table(record).render());
     }
@@ -882,7 +897,7 @@ fn analysis_table(record: &aede_core::analysis::FileAnalysis) -> Table {
     let mut table = Table::plain(2);
     let mut row = |label: &str, value: Option<String>| {
         if let Some(value) = value {
-            table.push(vec![label.into(), value]);
+            table.push(vec![label.into(), ui::literal(&value)]);
         }
     };
     row("FLAC audio MD5", record.md5_state.clone());

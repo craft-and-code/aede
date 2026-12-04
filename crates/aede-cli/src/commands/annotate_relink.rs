@@ -91,7 +91,7 @@ pub(super) fn waiting_notes(args: &Args, catalog: &Catalog, data: &UserData) -> 
     for row in &selected {
         table.push(vec![
             row.reference.kind.as_str().into(),
-            row.reference.display_name(catalog),
+            ui::literal(&row.reference.display_name(catalog)),
             row.annotations.to_string(),
             row.plays.to_string(),
             row.counts.to_string(),
@@ -212,7 +212,7 @@ pub(super) fn relink_notes(args: &Args, catalog: &Catalog, data: &mut UserData) 
         }
         let mut table = Table::new(&["ID", "From", "To", "At", "Undone at"]);
         for row in rows {
-            table.push(row);
+            table.push(row.into_iter().map(|value| ui::literal(&value)).collect());
         }
         print!("{}", table.render());
         super::super::announce_window(window, total, "decision");

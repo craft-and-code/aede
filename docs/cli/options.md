@@ -42,6 +42,8 @@ A CSV separator is one character, or `tab`. Double quote, carriage return and ne
 
 Export destinations are checked before a command changes personal data. Active Aède stores and writer locks, including JSON and SQLite catalogues and SQLite journal/shared-memory files, existing audio files, symbolic links and non-regular targets are refused. An ordinary report is replaced atomically after its full content is written; missing report folders may be created. Human terminal output escapes control instructions in notes, paths and metadata. JSON/CSV exports preserve original values; treat CSV text as untrusted data when opening it in a spreadsheet.
 
+Control sequences in source text stay literal even when they resemble Aède's own ANSI colour codes. Disabling colour removes application styling rather than characters from a filename or tag. Application markers retain their colours when enabled; machine exports keep the original source values.
+
 Confirmation: `--yes` exists for reset, history, fetch, backup, restore, protected preset replacement/deletion, and the `--forget` modes of import/sources. It skips that command’s actual confirmation; it is not a universal “ignore errors” option. Without a terminal, a needed confirmation refuses unless deliberately accepted.
 
 Work reuse: `--full` belongs to scan/check/spectrum/fetch/fingerprint with different meanings; analyze uses `--force`. Never infer behavior from the name alone.

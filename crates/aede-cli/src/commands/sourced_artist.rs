@@ -99,10 +99,13 @@ pub fn show(args: &Args, catalog: &Catalog, sources: &Sources, artist: &SourcedC
     }
     super::refuse_output_without_a_format(args)?;
 
-    println!("{}", ui::section(&artist.name));
+    println!("{}", ui::section(&ui::literal(&artist.name)));
     println!(
         "  {}",
-        ui::dim(&format!("MusicBrainz artist: {}", artist.mbid))
+        ui::dim(&ui::literal(&format!(
+            "MusicBrainz artist: {}",
+            artist.mbid
+        )))
     );
     println!(
         "  {}",
@@ -111,7 +114,10 @@ pub fn show(args: &Args, catalog: &Catalog, sources: &Sources, artist: &SourcedC
     if artist.names.len() > 1 {
         println!(
             "  {}",
-            ui::dim(&format!("source spellings: {}", artist.names.join(" · ")))
+            ui::dim(&ui::literal(&format!(
+                "source spellings: {}",
+                artist.names.join(" · ")
+            )))
         );
     }
     println!(
@@ -148,7 +154,7 @@ pub fn show(args: &Args, catalog: &Catalog, sources: &Sources, artist: &SourcedC
                     release
                         .year
                         .map_or_else(|| "—".into(), |year| year.to_string()),
-                    super::album_booklet_title(catalog, release, &release.title),
+                    super::album_booklet_title(catalog, release, &ui::literal(&release.title)),
                     recordings.len().to_string(),
                     if edition_links
                         .iter()

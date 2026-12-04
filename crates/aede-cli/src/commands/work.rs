@@ -52,8 +52,11 @@ pub fn show_work(args: &Args) -> Res {
     }
 
     if let Some(work) = found.first() {
-        println!("{}", ui::section(&work.title));
-        println!("  {}", ui::dim(&format!("MusicBrainz work: {}", work.mbid)));
+        println!("{}", ui::section(&ui::literal(&work.title)));
+        println!(
+            "  {}",
+            ui::dim(&ui::literal(&format!("MusicBrainz work: {}", work.mbid)))
+        );
         let work_links = held.work_links(&catalog);
         let recording_ids = recordings_of_work(work, &work_links);
         print_recordings(&catalog, &recording_ids);
@@ -69,12 +72,12 @@ pub fn show_work(args: &Args) -> Res {
             let confidence = super::source_status(link.confidence, link.review, link.trusted);
             println!(
                 "  {}",
-                ui::dim(&format!(
+                ui::dim(&ui::literal(&format!(
                     "source evidence: {} · {} · {}",
                     link.source,
                     confidence,
                     ui::since(link.fetched_at)
-                ))
+                )))
             );
         }
         let credits: Vec<_> = held
@@ -101,9 +104,12 @@ pub fn show_work(args: &Args) -> Res {
     if let Some((mbid, title)) = parent_only.into_values().next() {
         println!(
             "{}",
-            ui::section(if title.is_empty() { &mbid } else { &title })
+            ui::section(&ui::literal(if title.is_empty() { &mbid } else { &title }))
         );
-        println!("  {}", ui::dim(&format!("MusicBrainz work: {mbid}")));
+        println!(
+            "  {}",
+            ui::dim(&ui::literal(&format!("MusicBrainz work: {mbid}")))
+        );
         println!(
             "  {}",
             ui::dim("external part-of-work evidence; local tags are unchanged")
@@ -120,8 +126,11 @@ pub fn show_work(args: &Args) -> Res {
     } else {
         &work.title
     };
-    println!("{}", ui::section(title));
-    println!("  {}", ui::dim(&format!("MusicBrainz work: {}", work.mbid)));
+    println!("{}", ui::section(&ui::literal(title)));
+    println!(
+        "  {}",
+        ui::dim(&ui::literal(&format!("MusicBrainz work: {}", work.mbid)))
+    );
     println!(
         "  {}",
         ui::dim("external evidence; local tags are unchanged")
@@ -157,12 +166,12 @@ pub fn show_work(args: &Args) -> Res {
         };
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "{} · {} · {}{qualified}",
                 link.source,
                 super::source_status(link.confidence, link.review, link.trusted),
                 ui::since(link.fetched_at)
-            ))
+            )))
         );
     }
     let credits: Vec<_> = held
@@ -233,13 +242,13 @@ fn print_family(
                 &link.parent.title
             };
             rows.push(vec![
-                title.clone(),
-                part_position(&link.parent),
-                format!(
+                ui::literal(title),
+                ui::literal(&part_position(&link.parent)),
+                ui::literal(&format!(
                     "{} · {}",
                     link.source,
                     super::source_status(link.confidence, link.review, link.trusted)
-                ),
+                )),
             ]);
             if link.trusted {
                 navigation.source_work("Parent work", &link.parent.mbid);
@@ -276,17 +285,17 @@ fn print_family(
         let mut rows = Table::new(&["Part", "Position", "Evidence"]);
         for link in children {
             rows.push(vec![
-                if link.child_title.is_empty() {
+                ui::literal(&if link.child_title.is_empty() {
                     link.child_mbid.clone()
                 } else {
                     link.child_title.clone()
-                },
-                part_position(&link.parent),
-                format!(
+                }),
+                ui::literal(&part_position(&link.parent)),
+                ui::literal(&format!(
                     "{} · {}",
                     link.source,
                     super::source_status(link.confidence, link.review, link.trusted)
-                ),
+                )),
             ]);
             if link.trusted {
                 navigation.source_work("Part", &link.child_mbid);
@@ -317,8 +326,8 @@ fn print_recordings(catalog: &aede_core::model::Catalog, recording_ids: &BTreeSe
     for &recording_id in recording_ids {
         if let Some(recording) = catalog.recording(recording_id) {
             rows.push(vec![
-                recording.title.clone(),
-                recording.mbid.clone().unwrap_or_else(|| "—".into()),
+                ui::literal(&recording.title),
+                ui::literal(&recording.mbid.clone().unwrap_or_else(|| "—".into())),
                 recording.track_ids.len().to_string(),
             ]);
         }

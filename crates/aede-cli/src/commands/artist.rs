@@ -265,12 +265,18 @@ pub fn show_artist(args: &Args) -> Res {
     // without knowing which of its several shapes was actually asked for.
     super::refuse_output_without_a_format(args)?;
 
-    println!("{}", ui::section(&artist.name));
+    println!("{}", ui::section(&ui::literal(&artist.name)));
     if artist.sort_name != artist.name {
-        println!("  {}", ui::dim(&format!("sort: {}", artist.sort_name)));
+        println!(
+            "  {}",
+            ui::dim(&ui::literal(&format!("sort: {}", artist.sort_name)))
+        );
     }
     if let Some(mbid) = &artist.mbid {
-        println!("  {}", ui::dim(&format!("MusicBrainz: {mbid}")));
+        println!(
+            "  {}",
+            ui::dim(&ui::literal(&format!("MusicBrainz: {mbid}")))
+        );
     }
     // **A merge the reader cannot see is a merge they cannot check.** Two rows
     // became one because the files carrying them carried the same MusicBrainz
@@ -282,10 +288,10 @@ pub fn show_artist(args: &Args) -> Res {
     if !artist.aliases.is_empty() {
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "also spelled {} in your tags, merged by that identifier",
                 artist.aliases.join(", ")
-            ))
+            )))
         );
     }
 
@@ -302,10 +308,10 @@ pub fn show_artist(args: &Args) -> Res {
     {
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "separate source credit identity with this name: {} (not linked to local tags)",
                 sourced.mbid
-            ))
+            )))
         );
         navigation.source_artist(&sourced.mbid);
     }
@@ -391,7 +397,7 @@ pub fn show_artist(args: &Args) -> Res {
             .skip(neighbours_window.offset)
             .take(neighbours_window.limit)
         {
-            t.push(vec![other.name.clone(), weight.to_string()]);
+            t.push(vec![ui::literal(&other.name), weight.to_string()]);
         }
         print!("{}", t.render());
         announce_window(neighbours_window, neighbours.len(), "collaborator");
@@ -416,7 +422,7 @@ pub fn show_artist(args: &Args) -> Res {
         println!("{}", ui::section("Roles"));
         let mut t = Table::new(&["Role", "Occurrences"]).align(1, Align::Right);
         for (role, count) in roles {
-            t.push(vec![role_label(&role), count.to_string()]);
+            t.push(vec![ui::literal(&role_label(&role)), count.to_string()]);
         }
         print!("{}", t.render());
     }
@@ -518,11 +524,11 @@ fn say_what_is_missing(args: &Args, catalog: &aede_core::model::Catalog, artist:
     let quoted_name = super::navigation::shell_arg(&name);
     println!(
         "  {}",
-        ui::dim(&format!(
+        ui::dim(&ui::literal(&format!(
             "{} MusicBrainz credits to them and this shelf does not hold: \
              aede missing {quoted_name}",
             ui::plural(count, "studio album")
-        ))
+        )))
     );
 }
 
@@ -555,9 +561,9 @@ fn say_who_played(args: &Args, catalog: &Catalog, artist: Id, name: &str) {
     let quoted_name = super::navigation::shell_arg(name);
     println!(
         "  {}",
-        ui::dim(&format!(
+        ui::dim(&ui::literal(&format!(
             "{said}, with dates: aede artist {quoted_name} --members"
-        ))
+        )))
     );
 }
 
@@ -612,30 +618,34 @@ fn print_members(args: &Args, catalog: &Catalog, artist: &Artist) -> Res {
                     .is_some_and(|id| aede_core::musicbrainz::same_id(id, &row.mbid))
             });
             table.push(vec![
-                row.name.clone(),
-                row.kind.clone(),
-                row.attributes.join(", "),
-                row.years(),
-                format!("{}{}", row.mbid, if local { " · local" } else { "" }),
+                ui::literal(&row.name),
+                ui::literal(&row.kind),
+                ui::literal(&row.attributes.join(", ")),
+                ui::literal(&row.years()),
+                ui::literal(&format!(
+                    "{}{}",
+                    row.mbid,
+                    if local { " · local" } else { "" }
+                )),
             ]);
         }
         println!("{}", table.render());
     }
 
     if !printed {
-        println!("{}", ui::section(&artist.name));
+        println!("{}", ui::section(&ui::literal(&artist.name)));
         // Said rather than left blank, because the two cases look identical on
         // an empty screen and only one of them is worth acting on: MusicBrainz
         // holds no membership for a solo artist who never joined anything, and
         // holds plenty for a band nobody has fetched again.
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "MusicBrainz lists nobody playing with them. Somebody who never \
                  joined a group and never hired a band has nobody; if you \
                  expected somebody, aede fetch {} --full asks again",
                 super::navigation::shell_arg(&artist.name)
-            ))
+            )))
         );
     }
     Ok(())
@@ -717,7 +727,7 @@ fn print_release_table(
             super::year_label(release.year),
             format!(
                 "{}{}",
-                super::album_booklet_title(catalog, release, &release.title),
+                super::album_booklet_title(catalog, release, &ui::literal(&release.title)),
                 copy_marker(catalog, release.id)
             ),
             album_artist,
@@ -966,7 +976,7 @@ fn tracks_in_page_order(catalog: &Catalog, tracks: &[Id]) -> Vec<Id> {
 /// One ordered track table, with totals for the complete matching selection.
 fn print_track_table(catalog: &Catalog, heading: &str, tracks: &[Id], args: &Args) -> Res {
     let window = args.window(50)?;
-    println!("{}", ui::section(heading));
+    println!("{}", ui::section(&ui::literal(heading)));
     let mut t = Table::new(&["Year", "Album", "Track", "Duration", "Size", "Format"])
         .align(3, Align::Right)
         .align(4, Align::Right)
@@ -999,11 +1009,11 @@ fn print_track_table(catalog: &Catalog, heading: &str, tracks: &[Id], args: &Arg
     {
         t.push(vec![
             year.map(|y| y.to_string()).unwrap_or_else(|| "—".into()),
-            album,
-            title,
+            ui::literal(&album),
+            ui::literal(&title),
             text::format_duration(track_ms),
             text::format_size(bytes),
-            format,
+            ui::literal(&format),
         ]);
     }
     print!("{}", t.render());

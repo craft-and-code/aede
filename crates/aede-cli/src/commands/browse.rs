@@ -329,9 +329,9 @@ pub fn list_artists(args: &Args) -> Res {
         (None, true) => format!("Artists ({} matching)", rows.len()),
         (None, false) => format!("Artists ({} in total)", catalog.artists.len()),
     };
-    println!("{}", ui::section(&heading));
+    println!("{}", ui::section(&ui::literal(&heading)));
     if let Some(note) = &widened {
-        println!("  {}", ui::dim(note));
+        println!("  {}", ui::dim(&ui::literal(note)));
     }
     let mut t = Table::new(&["Artist", "Tracks", "Albums", "Duration", "Size"])
         .align(1, Align::Right)
@@ -345,7 +345,7 @@ pub fn list_artists(args: &Args) -> Res {
     {
         let a = &catalog.artists[id as usize];
         t.push(vec![
-            a.name.clone(),
+            ui::literal(&a.name),
             tracks.to_string(),
             albums.to_string(),
             text::format_duration(duration),
@@ -520,7 +520,7 @@ pub fn list_albums(args: &Args) -> Res {
     if !applied.is_empty() {
         println!(
             "  {}",
-            ui::dim(&format!("filtered on {}", applied.join(", ")))
+            ui::dim(&ui::literal(&format!("filtered on {}", applied.join(", "))))
         );
     }
     let completed =
@@ -614,7 +614,7 @@ pub fn list_genres(args: &Args) -> Res {
             .unwrap_or_default();
         let (duration, size) = totals(&catalog, &catalog.tracks_of_genre(id));
         t.push(vec![
-            name,
+            ui::literal(&name),
             count.to_string(),
             text::format_duration(duration),
             text::format_size(size),
@@ -700,7 +700,7 @@ pub fn list_labels(args: &Args) -> Res {
         let tracks = tracks_of_label(&catalog, id);
         let (duration, size) = totals(&catalog, &tracks);
         t.push(vec![
-            name,
+            ui::literal(&name),
             count.to_string(),
             tracks.len().to_string(),
             text::format_duration(duration),
@@ -921,9 +921,9 @@ pub fn list_countries(args: &Args) -> Res {
         let tracks = tracks_of_artists(&catalog, &place.artists);
         let (duration, size) = totals(&catalog, &tracks);
         t.push(vec![
-            place.name.clone(),
-            place.code.clone().unwrap_or_default().to_uppercase(),
-            place.initials.clone().unwrap_or_default().to_uppercase(),
+            ui::literal(&place.name),
+            ui::literal(&place.code.clone().unwrap_or_default().to_uppercase()),
+            ui::literal(&place.initials.clone().unwrap_or_default().to_uppercase()),
             place.artists.len().to_string(),
             tracks.len().to_string(),
             text::format_duration(duration),

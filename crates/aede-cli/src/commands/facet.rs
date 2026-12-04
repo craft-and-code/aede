@@ -51,7 +51,7 @@ pub fn show_genre(args: &Args) -> Res {
         return result;
     }
 
-    println!("{}", ui::section(&names.join(", ")));
+    println!("{}", ui::section(&ui::literal(&names.join(", "))));
     announce_match(kind, &name, &names, "genre");
     super::print_track_totals(&catalog, &tracks);
 
@@ -110,7 +110,7 @@ pub fn show_label(args: &Args) -> Res {
         return result;
     }
 
-    println!("{}", ui::section(&names.join(", ")));
+    println!("{}", ui::section(&ui::literal(&names.join(", "))));
     announce_match(kind, &name, &names, "label");
     let path = sources::sources_path(&data_dir(args));
     let mut held = sources::load_all(&path)?.unwrap_or_default();
@@ -256,7 +256,7 @@ fn print_label_identity(identity: &LabelIdentityResolution) {
             )
         }
     };
-    println!("  {}", ui::dim(&line));
+    println!("  {}", ui::dim(&ui::literal(&line)));
 }
 
 /// Says what the page ended up covering, when the heading does not say it
@@ -273,7 +273,7 @@ fn print_label_identity(identity: &LabelIdentityResolution) {
 /// heading then joins them with a comma and reads as a single name.
 fn announce_match(kind: TitleMatch, typed: &str, names: &[String], what: &str) {
     if let Some(line) = match_note(kind, typed, names, what) {
-        println!("  {}", ui::dim(&line));
+        println!("  {}", ui::dim(&ui::literal(&line)));
     }
 }
 
@@ -320,7 +320,7 @@ fn print_albums(catalog: &Catalog, releases: &[Id], args: &Args) -> Res {
         let artist = super::album_artist_name(catalog, release);
         t.push(vec![
             super::year_label(release.year),
-            super::album_booklet_title(catalog, release, &release.title),
+            super::album_booklet_title(catalog, release, &ui::literal(&release.title)),
             artist,
             release.track_ids.len().to_string(),
             text::format_duration(duration),
@@ -383,7 +383,7 @@ fn print_artists(catalog: &Catalog, tracks: &[Id], args: &Args) -> Res {
         let Some(artist) = catalog.artist(id) else {
             continue;
         };
-        t.push(vec![artist.name.clone(), count.to_string()]);
+        t.push(vec![ui::literal(&artist.name), count.to_string()]);
     }
     print!("{}", t.render());
     announce_window(window, total, "artist");

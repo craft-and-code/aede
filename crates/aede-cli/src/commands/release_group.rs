@@ -31,10 +31,13 @@ pub fn show_release_group(args: &Args) -> Res {
         .into());
     }
     let group = found[0];
-    println!("{}", ui::section(&group.title));
+    println!("{}", ui::section(&ui::literal(&group.title)));
     println!(
         "  {}",
-        ui::dim(&format!("MusicBrainz release group: {}", group.mbid))
+        ui::dim(&ui::literal(&format!(
+            "MusicBrainz release group: {}",
+            group.mbid
+        )))
     );
 
     let mut edition_ids = catalog.related_entities(
@@ -93,9 +96,9 @@ pub fn show_release_group(args: &Args) -> Res {
                 .year
                 .map(|year| year.to_string())
                 .unwrap_or_else(|| "—".into()),
-            super::album_booklet_title(&catalog, release, &release.title),
-            release.mbid.clone().unwrap_or_else(|| "local".into()),
-            artist,
+            super::album_booklet_title(&catalog, release, &ui::literal(&release.title)),
+            ui::literal(&release.mbid.clone().unwrap_or_else(|| "local".into())),
+            ui::literal(&artist),
             release.track_ids.len().to_string(),
             text::format_duration(duration),
             text::format_size(size),

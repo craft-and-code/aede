@@ -188,7 +188,10 @@ pub fn search(args: &Args) -> Res {
     }
     super::refuse_output_without_a_format(args)?;
 
-    println!("{}", ui::section(&format!("Results for \"{query}\"")));
+    println!(
+        "{}",
+        ui::section(&ui::literal(&format!("Results for \"{query}\"")))
+    );
     if hits.is_empty() && sourced_contributors.is_empty() && sourced_parents.is_empty() {
         // Symmetric with the three sections below it, each of which says what
         // it did not find rather than falling back to the generic "(no
@@ -215,9 +218,12 @@ pub fn search(args: &Args) -> Res {
             };
             t.push(vec![
                 kind.to_string(),
-                hit.name.clone(),
-                hit.detail.clone(),
-                super::navigation::open_command(&catalog, hit.kind, hit.id).unwrap_or_default(),
+                ui::literal(&hit.name),
+                ui::literal(&hit.detail),
+                ui::literal(
+                    &super::navigation::open_command(&catalog, hit.kind, hit.id)
+                        .unwrap_or_default(),
+                ),
             ]);
         }
         print!("{}", t.render());
@@ -239,10 +245,13 @@ pub fn search(args: &Args) -> Res {
             .take(window.limit)
         {
             table.push(vec![
-                person.name.clone(),
-                person.mbid.clone(),
+                ui::literal(&person.name),
+                ui::literal(&person.mbid),
                 person.recording_ids.len().to_string(),
-                format!("aede artist {}", super::navigation::shell_arg(&person.mbid)),
+                ui::literal(&format!(
+                    "aede artist {}",
+                    super::navigation::shell_arg(&person.mbid)
+                )),
             ]);
         }
         print!("{}", table.render());
@@ -264,10 +273,13 @@ pub fn search(args: &Args) -> Res {
             .take(window.limit)
         {
             table.push(vec![
-                work.title.clone(),
-                work.mbid.clone(),
+                ui::literal(&work.title),
+                ui::literal(&work.mbid),
                 work.part_ids.len().to_string(),
-                format!("aede work {}", super::navigation::shell_arg(&work.mbid)),
+                ui::literal(&format!(
+                    "aede work {}",
+                    super::navigation::shell_arg(&work.mbid)
+                )),
             ]);
         }
         print!("{}", table.render());
@@ -330,8 +342,8 @@ fn print_note_hits(
                 EntityKind::Release => "album".to_string(),
                 other => other.as_str().to_string(),
             },
-            reference.display_name(catalog),
-            note.replace('\n', " "),
+            ui::literal(&reference.display_name(catalog)),
+            ui::literal(&note.replace('\n', " ")),
         ]);
     }
     print!("{}", t.render());
@@ -485,7 +497,11 @@ fn print_lyric_hits(catalog: &Catalog, found: &[(Id, String)], window: Window) {
             .and_then(|r| catalog.release(r))
             .map(|r| r.title.clone())
             .unwrap_or_default();
-        t.push(vec![track.title.clone(), album, line.clone()]);
+        t.push(vec![
+            ui::literal(&track.title),
+            ui::literal(&album),
+            ui::literal(line),
+        ]);
     }
     print!("{}", t.render());
     announce_window(window, found.len(), "line");
@@ -511,9 +527,9 @@ fn print_comment_hits(catalog: &Catalog, tracks: &[Id], window: Window) {
             .map(|r| r.title.clone())
             .unwrap_or_default();
         t.push(vec![
-            track.title.clone(),
-            album,
-            catalog.comment_of_track(id).unwrap_or_default().to_string(),
+            ui::literal(&track.title),
+            ui::literal(&album),
+            ui::literal(catalog.comment_of_track(id).unwrap_or_default()),
         ]);
     }
     print!("{}", t.render());

@@ -104,7 +104,11 @@ pub fn show_stats(args: &Args) -> Res {
             .artist(*id)
             .map(|a| a.name.clone())
             .unwrap_or_default();
-        t.push(vec![name, count.to_string(), ui::bar(*count, max, 20)]);
+        t.push(vec![
+            ui::literal(&name),
+            count.to_string(),
+            ui::bar(*count, max, 20),
+        ]);
     }
     print!("{}", t.render());
 
@@ -121,7 +125,11 @@ pub fn show_stats(args: &Args) -> Res {
                 .artist(*id)
                 .map(|a| a.name.clone())
                 .unwrap_or_default();
-            t.push(vec![name, count.to_string(), ui::bar(*count, max, 20)]);
+            t.push(vec![
+                ui::literal(&name),
+                count.to_string(),
+                ui::bar(*count, max, 20),
+            ]);
         }
         print!("{}", t.render());
     }
@@ -139,7 +147,11 @@ pub fn show_stats(args: &Args) -> Res {
                 .genre(*id)
                 .map(|g| g.name.clone())
                 .unwrap_or_default();
-            t.push(vec![name, count.to_string(), ui::bar(*count, max, 20)]);
+            t.push(vec![
+                ui::literal(&name),
+                count.to_string(),
+                ui::bar(*count, max, 20),
+            ]);
         }
         print!("{}", t.render());
     }
@@ -185,7 +197,10 @@ fn where_it_lives(args: &Args, catalog: &Catalog) {
 
     println!("{}", ui::section("This catalog"));
     let mut t = Table::plain(2);
-    t.push(vec!["Kept in".into(), dir.display().to_string()]);
+    t.push(vec![
+        "Kept in".into(),
+        ui::literal(&dir.display().to_string()),
+    ]);
     t.push(vec!["Weighs".into(), text::format_size(weight)]);
     t.push(vec![
         "Last scanned".into(),
@@ -245,7 +260,7 @@ fn print_buckets(
     }
     let max = buckets.iter().map(|b| b.count).max().unwrap_or(0);
     for bucket in page(buckets, window) {
-        let mut row = vec![bucket.label.clone(), bucket.count.to_string()];
+        let mut row = vec![ui::literal(&bucket.label), bucket.count.to_string()];
         if with_size {
             row.push(text::format_size(bucket.bytes));
         }
@@ -295,7 +310,7 @@ fn print_roles(catalog: &Catalog, window: Window) {
         .align(2, Align::Right);
     for (role, artists, credits) in page(&rows, window) {
         t.push(vec![
-            super::role_label(role),
+            ui::literal(&super::role_label(role)),
             artists.to_string(),
             credits.to_string(),
         ]);

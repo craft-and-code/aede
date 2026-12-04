@@ -466,9 +466,12 @@ fn roles_offered(catalog: &Catalog) -> String {
 fn properties_table(properties: &AudioProperties, has_embedded_art: bool, size: u64) -> Table {
     let mut t = Table::plain(2);
     let dash = || "—".to_string();
-    t.push(vec!["Container".into(), properties.container.clone()]);
-    t.push(vec!["Codec".into(), properties.codec.clone()]);
-    t.push(vec!["Quality".into(), properties.quality_label()]);
+    t.push(vec!["Container".into(), ui::literal(&properties.container)]);
+    t.push(vec!["Codec".into(), ui::literal(&properties.codec)]);
+    t.push(vec![
+        "Quality".into(),
+        ui::literal(&properties.quality_label()),
+    ]);
     t.push(vec![
         "Sample rate".into(),
         properties
@@ -522,7 +525,7 @@ fn properties_table(properties: &AudioProperties, has_embedded_art: bool, size: 
 fn tags_table(fields: &BTreeMap<String, Vec<String>>) -> Table {
     let mut t = Table::new(&["Field", "Value"]).limit(1, 70);
     for (key, values) in fields {
-        t.push(vec![key.clone(), values.join(" / ")]);
+        t.push(vec![ui::literal(key), ui::literal(&values.join(" / "))]);
     }
     t
 }
@@ -607,17 +610,17 @@ fn print_sourced_credits(catalog: &Catalog, mut credits: Vec<core_sources::Sourc
             .map(|id| format!(" · {id}"))
             .unwrap_or_default();
         table.push(vec![
-            link.credit.artist_name,
-            role_label(&link.credit.role),
-            link.credit.credited_as.unwrap_or_default(),
-            details,
-            scope,
-            dates,
-            format!(
+            ui::literal(&link.credit.artist_name),
+            ui::literal(&role_label(&link.credit.role)),
+            ui::literal(&link.credit.credited_as.unwrap_or_default()),
+            ui::literal(&details),
+            ui::literal(&scope),
+            ui::literal(&dates),
+            ui::literal(&format!(
                 "{} · {confidence} · {}{relation}",
                 link.source,
                 ui::since(link.fetched_at)
-            ),
+            )),
         ]);
     }
     print!("{}", table.render());
@@ -668,12 +671,12 @@ fn print_sourced_edition_credits(
             .map(|release| release.title.as_str())
             .unwrap_or("unknown edition");
         table.push(vec![
-            link.credit.artist_name,
-            role_label(&link.credit.role),
-            link.credit.credited_as.unwrap_or_default(),
-            details,
-            edition.to_string(),
-            format!(
+            ui::literal(&link.credit.artist_name),
+            ui::literal(&role_label(&link.credit.role)),
+            ui::literal(&link.credit.credited_as.unwrap_or_default()),
+            ui::literal(&details),
+            ui::literal(edition),
+            ui::literal(&format!(
                 "{} · {} · {}",
                 link.source,
                 if link.excluded {
@@ -682,7 +685,7 @@ fn print_sourced_edition_credits(
                     source_status(link.confidence, link.review, link.trusted)
                 },
                 ui::since(link.fetched_at)
-            ),
+            )),
         ]);
     }
     print!("{}", table.render());
@@ -753,7 +756,7 @@ fn album_artist_name(catalog: &Catalog, release: &Release) -> String {
     release
         .album_artist_id
         .and_then(|id| catalog.artist(id))
-        .map(|artist| artist.name.clone())
+        .map(|artist| ui::literal(&artist.name))
         .unwrap_or_else(|| "Various Artists".into())
 }
 
@@ -762,7 +765,7 @@ fn track_formats(catalog: &Catalog, tracks: &[Id]) -> String {
         .iter()
         .filter_map(|&id| catalog.track(id))
         .filter_map(|track| catalog.file_of_track(track))
-        .map(|file| file.properties.quality_label())
+        .map(|file| ui::literal(&file.properties.quality_label()))
         .collect();
     formats.into_iter().collect::<Vec<_>>().join(", ")
 }
@@ -978,8 +981,9 @@ mod tests;
 
 /// The native CLI owner shares the account-private complete-album rule; machine exports stay unchanged.
 fn album_listening_title(title: &str, completed: bool) -> String {
+    let title = ui::literal(title);
     if completed {
-        title.to_owned()
+        title
     } else {
         format!("{} {title}", ui::red("◷"))
     }

@@ -22,12 +22,12 @@ pub fn inspect(args: &Args) -> Res {
     let tags = tags::read(path)?;
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
 
-    println!("{}", ui::section(raw));
+    println!("{}", ui::section(&ui::literal(raw)));
     let p = &tags.properties;
     let mut t = Table::plain(2);
-    t.push(vec!["Container".into(), p.container.clone()]);
-    t.push(vec!["Codec".into(), p.codec.clone()]);
-    t.push(vec!["Quality".into(), p.quality_label()]);
+    t.push(vec!["Container".into(), ui::literal(&p.container)]);
+    t.push(vec!["Codec".into(), ui::literal(&p.codec)]);
+    t.push(vec!["Quality".into(), ui::literal(&p.quality_label())]);
     t.push(vec![
         "Sample rate".into(),
         p.sample_rate
@@ -75,7 +75,7 @@ pub fn inspect(args: &Args) -> Res {
     } else {
         let mut t = Table::new(&["Field", "Value"]).limit(1, 70);
         for (key, values) in &tags.fields {
-            t.push(vec![key.clone(), values.join(" / ")]);
+            t.push(vec![ui::literal(key), ui::literal(&values.join(" / "))]);
         }
         print!("{}", t.render());
     }

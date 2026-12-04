@@ -865,7 +865,10 @@ fn run_query(args: &Args, expression: &str, shown: &str) -> Res {
         return Ok(());
     }
 
-    println!("{}", ui::section(&format!("{shown} ({})", tracks.len())));
+    println!(
+        "{}",
+        ui::section(&ui::literal(&format!("{shown} ({})", tracks.len())))
+    );
     let mut t = Table::new(&["Track", "Artist", "Album", "Year", "Length"])
         .align(3, Align::Right)
         .align(4, Align::Right)
@@ -885,9 +888,9 @@ fn run_query(args: &Args, expression: &str, shown: &str) -> Res {
         let release = track.release_id.and_then(|r| catalog.release(r));
         let artist = super::main_track_artist(&catalog, id).unwrap_or_default();
         t.push(vec![
-            track.title.clone(),
-            artist,
-            release.map(|r| r.title.clone()).unwrap_or_default(),
+            ui::literal(&track.title),
+            ui::literal(&artist),
+            ui::literal(&release.map(|r| r.title.clone()).unwrap_or_default()),
             release
                 .and_then(|r| r.year)
                 .map(|y| y.to_string())
@@ -1041,7 +1044,11 @@ pub fn collections(args: &Args) -> Res {
         } else {
             saved.expression.clone()
         };
-        t.push(vec![saved.name.clone(), count, definition]);
+        t.push(vec![
+            ui::literal(&saved.name),
+            count,
+            ui::literal(&definition),
+        ]);
     }
     print!("{}", t.render());
     Ok(())
@@ -1203,8 +1210,8 @@ pub fn history(args: &Args) -> Res {
             .unwrap_or_default();
         t.push(vec![
             ui::since(play.at),
-            play.track.display_name(&catalog),
-            artist,
+            ui::literal(&play.track.display_name(&catalog)),
+            ui::literal(&artist),
             if play.completed {
                 text::format_duration(play.ms_played)
             } else {
@@ -1285,11 +1292,11 @@ fn print_annotations(catalog: &Catalog, rows: &[&Annotation], args: &Args, headi
     for a in sorted.into_iter().skip(window.offset).take(window.limit) {
         t.push(vec![
             a.target.kind.as_str().to_string(),
-            a.target.display_name(catalog),
+            ui::literal(&a.target.display_name(catalog)),
             if a.loved { "❤".into() } else { String::new() },
             a.rating.map(stars_of).unwrap_or_default(),
-            a.tags.iter().cloned().collect::<Vec<_>>().join(", "),
-            a.note.clone().unwrap_or_default().replace('\n', " "),
+            ui::literal(&a.tags.iter().cloned().collect::<Vec<_>>().join(", ")),
+            ui::literal(&a.note.clone().unwrap_or_default().replace('\n', " ")),
         ]);
     }
     print!("{}", t.render());

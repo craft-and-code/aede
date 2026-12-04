@@ -25,9 +25,12 @@ pub fn show_recording(args: &Args) -> Res {
         .into());
     }
     let recording = found[0];
-    println!("{}", ui::section(&recording.title));
+    println!("{}", ui::section(&ui::literal(&recording.title)));
     if let Some(mbid) = &recording.mbid {
-        println!("  {}", ui::dim(&format!("MusicBrainz recording: {mbid}")));
+        println!(
+            "  {}",
+            ui::dim(&ui::literal(&format!("MusicBrainz recording: {mbid}")))
+        );
     }
     let mut navigation = Navigation::default();
     let mut placements = Table::new(&["Album", "Track", "File"]);
@@ -49,9 +52,9 @@ pub fn show_recording(args: &Args) -> Res {
             .map(|f| f.path.as_str())
             .unwrap_or("—");
         placements.push(vec![
-            album.to_string(),
-            track.title.clone(),
-            file.to_string(),
+            ui::literal(album),
+            ui::literal(&track.title),
+            ui::literal(file),
         ]);
     }
     println!("{}", placements.render());

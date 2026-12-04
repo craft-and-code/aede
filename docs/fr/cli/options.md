@@ -42,6 +42,8 @@ Le séparateur CSV est un caractère, ou `tab`. Le guillemet double, le retour c
 
 La destination d’export est contrôlée avant toute modification des données personnelles. Les stores actifs et verrous d’Aède, dont les catalogues JSON et SQLite et les fichiers de journal/mémoire partagée SQLite, ainsi que les fichiers audio existants, liens symboliques et cibles non ordinaires sont refusés. Un rapport ordinaire est remplacé atomiquement après écriture complète ; ses dossiers manquants peuvent être créés. L’affichage humain échappe les instructions de contrôle des notes, chemins et métadonnées. Les exports JSON/CSV gardent les valeurs originales ; traiter le texte CSV comme une donnée non fiable à l’ouverture dans un tableur.
 
+Les séquences de contrôle des textes sources restent littérales même si elles ressemblent aux codes de couleur ANSI d’Aède. Désactiver les couleurs retire les styles de l’application, sans supprimer des caractères du nom d’un fichier ou d’un tag. Les marqueurs d’Aède gardent leurs couleurs lorsqu’elles sont activées ; les exports machine conservent les valeurs sources originales.
+
 Confirmation : `--yes` existe pour reset, history, fetch, backup, restore, le remplacement/la suppression protégés de préréglages et les modes `--forget` d’import/sources. Il accepte leur confirmation réelle, sans ignorer les erreurs. Sans terminal, une confirmation nécessaire refuse sauf acceptation volontaire.
 
 Réutilisation : `--full` concerne scan/check/spectrum/fetch/fingerprint avec des effets différents ; analyze utilise `--force`. Ne pas déduire l’effet du nom seul.

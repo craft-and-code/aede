@@ -746,3 +746,184 @@ fn m0_audit_human_navigation_reports_the_selected_programme_quality() {
     assert_eq!(std::fs::read(source).unwrap(), source_before);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_local_inspection_and_listings_preserve_literal_sgr_metadata() {
+    fn contains_text(value: &json::Json, expected: &str) -> bool {
+        match value {
+            json::Json::Str(text) => text == expected,
+            json::Json::Arr(rows) => rows.iter().any(|row| contains_text(row, expected)),
+            json::Json::Obj(fields) => fields.values().any(|field| contains_text(field, expected)),
+            _ => false,
+        }
+    }
+
+    let library = Library::new();
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/track.flac");
+    let original = std::fs::read(&fixture).unwrap();
+    // Windows disallows C0 controls in a filename; retained metadata is portable.
+    let name = if cfg!(unix) {
+        "a\x1b[31mb.flac"
+    } else {
+        "ab.flac"
+    };
+    let source = library.0.join(name);
+    std::fs::write(&source, &original).unwrap();
+    let path = source.to_str().unwrap();
+    let (artist, shown_artist) = ("A\x1b[31mB", "A\\u{1b}[31mB");
+    let (album, shown_album) = ("L\x1b[31mP", "L\\u{1b}[31mP");
+    let (title, shown_title) = ("T\x1b[31mS", "T\\u{1b}[31mS");
+    let mut native = tags::read(&source).unwrap();
+    native.fields.clear();
+    for (field, value) in [
+        ("artist", artist),
+        ("albumartist", artist),
+        ("album", album),
+        ("title", title),
+        ("date", "2020"),
+        ("tracknumber", "1"),
+    ] {
+        native.insert(field, value);
+    }
+    let catalog = model::build(
+        vec![ScannedFile {
+            path: path.into(),
+            size: original.len() as u64,
+            mtime: 1,
+            tags: native,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![library.0.to_str().unwrap().into()],
+        100,
+        &[],
+    );
+    let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+    assert_eq!(catalog.artists[0].name, artist);
+    assert_eq!(catalog.releases[0].title, album);
+    assert_eq!(catalog.tracks[0].title, title);
+    store::save(&catalog, &store::catalog_path(&library.0)).unwrap();
+    let snapshots: Vec<_> = [
+        store::CATALOG_FILE,
+        store::sqlite::FILE,
+        conclusions::CONCLUSIONS_FILE,
+        "user.json",
+        "sources.json",
+    ]
+    .into_iter()
+    .map(|name| (name, std::fs::read(library.0.join(name)).ok()))
+    .collect();
+    let run = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(arguments)
+            .arg("--data")
+            .arg(&library.0)
+            .env("NO_COLOR", "1")
+            .env("AEDE_DELEGATED_DATA_DIR", &library.0)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let shown_path = path.replace('\x1b', "\\u{1b}");
+    let query = format!("title:\"{title}\"");
+    let shown_query = format!("title:\"{shown_title}\"");
+    let mut failures = Vec::new();
+    for (arguments, expected) in [
+        (vec!["file", path], vec![shown_path.as_str()]),
+        (
+            vec!["track", title, "--all"],
+            vec![shown_title, shown_album, shown_artist, shown_path.as_str()],
+        ),
+        (
+            vec!["album", album, "--all"],
+            vec![shown_album, shown_artist, shown_title],
+        ),
+        (vec!["albums", "--all"], vec![shown_album, shown_artist]),
+        (vec!["artists", "--all"], vec![shown_artist]),
+        (
+            vec!["query", query.as_str(), "--all"],
+            vec![shown_query.as_str(), shown_title, shown_artist, shown_album],
+        ),
+        (vec!["stats", "--all"], vec![shown_artist]),
+    ] {
+        let shown = run(&arguments);
+        assert!(
+            !shown.contains('\x1b'),
+            "{arguments:?}: redirected output contains a terminal instruction"
+        );
+        for wanted in expected {
+            if !shown.contains(wanted) {
+                failures.push(format!(
+                    "{arguments:?}: expected literal {wanted:?}, got {shown:?}"
+                ));
+            }
+        }
+    }
+    let colored = Command::new(env!("CARGO_BIN_EXE_aede"))
+        .args(["albums", "--all", "--data"])
+        .arg(&library.0)
+        .env_remove("NO_COLOR")
+        .env("AEDE_DELEGATED_CHILD", "1")
+        .env("AEDE_DELEGATED_STDOUT_TTY", "1")
+        .env("AEDE_DELEGATED_DATA_DIR", &library.0)
+        .output()
+        .unwrap();
+    assert!(colored.status.success(), "{colored:?}");
+    let colored = String::from_utf8(colored.stdout).unwrap();
+    assert!(
+        colored.contains("\x1b[31m◷\x1b[0m"),
+        "Aède's own unplayed marker must retain its style: {colored:?}"
+    );
+    if !colored.contains(shown_album) || !colored.contains(shown_artist) {
+        failures.push(format!(
+            "colored albums must keep external metadata literal: {colored:?}"
+        ));
+    }
+    for (arguments, expected) in [
+        (
+            vec!["track", title, "--json", "--all"],
+            vec![title, album, artist, path],
+        ),
+        (vec!["albums", "--json", "--all"], vec![album, artist]),
+        (vec!["artists", "--json", "--all"], vec![artist]),
+        (vec!["stats", "--json", "--all"], vec![artist]),
+    ] {
+        let report = json::parse(&run(&arguments)).unwrap();
+        for wanted in expected {
+            assert!(
+                contains_text(&report, wanted),
+                "{arguments:?}: original metadata {wanted:?} was changed in JSON"
+            );
+        }
+    }
+    for (arguments, expected) in [
+        (vec!["albums", "--csv", "--all"], vec![album, artist]),
+        (vec!["artists", "--csv", "--all"], vec![artist]),
+    ] {
+        let csv = run(&arguments);
+        for wanted in expected {
+            assert!(
+                csv.contains(wanted),
+                "{arguments:?}: original metadata {wanted:?} was changed in CSV"
+            );
+        }
+    }
+    for (name, before) in snapshots {
+        assert_eq!(
+            std::fs::read(library.0.join(name)).ok(),
+            before,
+            "read-only command changed {name}"
+        );
+    }
+    assert_eq!(std::fs::read(source).unwrap(), original);
+    assert_eq!(std::fs::read(fixture).unwrap(), original);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

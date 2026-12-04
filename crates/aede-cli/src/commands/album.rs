@@ -65,9 +65,9 @@ pub fn show_album(args: &Args) -> Res {
     if kind == TitleMatch::Partial {
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "no album is titled \"{title}\"; showing the titles containing it"
-            ))
+            )))
         );
     }
     let personal = super::user_data(args, &catalog)?;
@@ -183,7 +183,7 @@ fn print_album(
             &super::album_listening_title(&release.title, listening_completed)
         ))
     );
-    println!("  {}", ui::bold(&artist));
+    println!("  {}", ui::bold(&ui::literal(&artist)));
     if let Some(year) = release.year {
         println!("  {year}");
     }
@@ -201,7 +201,7 @@ fn print_album(
         if let Some(cat) = &release.catalog_number {
             line.push_str(&format!(" — {cat}"));
         }
-        println!("  {}", ui::dim(&line));
+        println!("  {}", ui::dim(&ui::literal(&line)));
     }
     let genres: Vec<String> = catalog
         .genres_of(EntityKind::Release, release.id)
@@ -209,7 +209,7 @@ fn print_album(
         .map(|g| g.name.clone())
         .collect();
     if !genres.is_empty() {
-        println!("  {}", ui::dim(&genres.join(", ")));
+        println!("  {}", ui::dim(&ui::literal(&genres.join(", "))));
     }
     println!("  {}", ui::dim(&ui::literal(&release.folder)));
     if let Some(group_id) = release.release_group_id
@@ -218,11 +218,11 @@ fn print_album(
         navigation.entity(catalog, "Release group", EntityKind::ReleaseGroup, group.id);
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "release group: {} · {}",
                 group.mbid,
                 ui::plural(group.release_ids.len(), "local edition")
-            ))
+            )))
         );
         for &edition_id in &group.release_ids {
             if edition_id == release.id {
@@ -257,7 +257,7 @@ fn print_album(
     // done nothing at all. An album page that says nothing about integrity
     // reads as an album about which nothing is known.
     if let Some(line) = verification(catalog, release) {
-        println!("  {}", ui::dim(&line));
+        println!("  {}", ui::dim(&ui::literal(&line)));
     }
 
     // The same album elsewhere on disk: a copy to remove, or another encoding
@@ -312,16 +312,19 @@ fn print_album(
             .collect();
         t.push(vec![
             track_number(track, discs),
-            track.title.clone(),
+            ui::literal(&track.title),
             track
                 .duration_ms
                 .map(text::format_duration)
                 .unwrap_or_else(|| "—".into()),
             file.map(|f| text::format_size(catalog.image_entry(track).map_or(f.size, |e| e.size)))
                 .unwrap_or_default(),
-            file.map(|f| f.properties.quality_label())
-                .unwrap_or_default(),
-            performers.join(", "),
+            ui::literal(
+                &file
+                    .map(|f| f.properties.quality_label())
+                    .unwrap_or_default(),
+            ),
+            ui::literal(&performers.join(", ")),
         ]);
     }
     print!("{}", t.render());
@@ -393,9 +396,9 @@ fn print_album(
             .collect();
         movements.push(vec![
             track_number(track, discs),
-            tagged_work.into(),
-            tagged_movement,
-            parent_names.join(" / "),
+            ui::literal(tagged_work),
+            ui::literal(&tagged_movement),
+            ui::literal(&parent_names.join(" / ")),
         ]);
         movement_count += 1;
     }
@@ -419,9 +422,9 @@ fn print_album(
         for credit in edition_personnel {
             if let Some(artist) = catalog.artist(credit.artist_id) {
                 people.push(vec![
-                    artist.name.clone(),
-                    role_label(&credit.role),
-                    credit.source.clone(),
+                    ui::literal(&artist.name),
+                    ui::literal(&role_label(&credit.role)),
+                    ui::literal(&credit.source),
                 ]);
                 navigation.entity(catalog, "Credited artist", EntityKind::Artist, artist.id);
             }
@@ -464,8 +467,8 @@ fn print_album(
         let mut t = Table::new(&["Role", "Artists"]).limit(1, 60);
         for (role, names) in others {
             t.push(vec![
-                role_label(&role),
-                names.into_iter().collect::<Vec<_>>().join(", "),
+                ui::literal(&role_label(&role)),
+                ui::literal(&names.into_iter().collect::<Vec<_>>().join(", ")),
             ]);
         }
         print!("{}", t.render());
