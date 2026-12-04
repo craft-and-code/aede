@@ -59,6 +59,8 @@ The additive login capability `native_album_normalization_reuse: true` admits `m
 
 Each binary message contains complete interleaved IEEE 754 little-endian frames, at most 32 KiB. Servers advertise `pcm_f64_v1`; a start or resume with `pcm_encoding: "f64le"` receives `format.encoding: "f64le"`, with `channels × 8` bytes per frame. Ordinary source decode and DSP stay float64 through this transport. An omitted encoding retains the legacy `f32le` format (`channels × 4` bytes per frame), converted at the wire boundary for existing clients. Original integer and DoP encodings remain separate. Preserve message order and channel alignment. Binary message boundaries have no musical meaning.
 
+Floating-point samples must remain finite in the negotiated encoding. A float64 value that becomes infinite when converted to legacy float32 ends the stream with `processing_failed` before publication of the affected block or a successful EOF. Finite headroom above 1 remains available under `client_dsp`; requesting `f64le` retains wider finite source values without silently clipping or changing the requested encoding.
+
 The client sends cumulative text acknowledgements only after its output consumes those frames:
 
 ```json

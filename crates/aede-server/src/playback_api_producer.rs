@@ -99,6 +99,14 @@ impl Output<'_> {
     fn block(&mut self, block: SessionBlock<'_>, format: PcmFormat) -> Result<(), ProducerStop> {
         let channels = usize::from(format.channels());
         let sample_bytes = if self.float64 { 8 } else { 4 };
+        if !self.float64
+            && block
+                .samples
+                .iter()
+                .any(|sample| !(*sample as f32).is_finite())
+        {
+            return Err(ProducerStop::Failed(StreamFailure::PROCESSING_FAILED));
+        }
         let legacy: Vec<u8> = if self.float64 {
             Vec::new()
         } else {

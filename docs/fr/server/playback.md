@@ -27,7 +27,7 @@ Copiez `track` depuis la référence stable d’une réponse du catalogue. Champ
 | Champ | Valeurs et défaut |
 | --- | --- |
 | `normalize` | `off`, `track` ou `album` ; défaut `track`. |
-| `sample_rate` | Entier 8000–192000 Hz. Omettre utilise la première fréquence décodée, plafonnée à 192000 Hz. La fréquence choisie reste fixe pour toute la file. |
+| `sample_rate` | Entier 8000–384000 Hz. Omettre utilise la première fréquence décodée, plafonnée à 384000 Hz. La fréquence choisie reste fixe pour toute la file. |
 | `bass`, `treble` | Nombres finis de −12 à +12 dB ; zéro par défaut, avec bypass à plat. |
 
 Le serveur ouvre le fichier ordinaire du catalogue actuel et vérifie taille/date précise autour du décodage et avant publication de l’historique. Source modifiée et ancien catalogue sans date précise demandent un nouveau scan. Les chemins de source du catalogue doivent être absolus et sans remontée vers un dossier parent (`..`) ; les chemins mal formés sont refusés plutôt que résolus depuis le dossier de travail du serveur. Liens de source et dispositions multicanaux inconnues sont refusés. Fichiers audio et tags ne sont jamais réécrits.
@@ -56,7 +56,9 @@ La capacité additive `native_album_normalization_reuse: true` autorise `measure
 
 ## Audio et confirmations
 
-Chaque message binaire contient des trames complètes entrelacées en `f32` IEEE 754 petit-boutiste, au plus 32 Kio. Une trame contient un échantillon par canal, soit `channels × 4` octets. Conservez ordre et alignement des canaux. Les frontières de messages n’ont aucun sens musical.
+Chaque message binaire contient des trames complètes entrelacées en IEEE 754 petit-boutiste, au plus 32 Kio. Le serveur annonce `pcm_f64_v1` ; un démarrage ou une reprise avec `pcm_encoding: "f64le"` reçoit `format.encoding: "f64le"`, soit `channels × 8` octets par trame. Le décodage ordinaire et le DSP restent en float64 jusqu’à ce transport. Sans encodage explicite, le format historique reste `f32le` (`channels × 4` octets par trame), converti à la frontière réseau pour les anciens clients. Les encodages entiers originaux et DoP restent distincts. Conservez ordre et alignement des canaux. Les frontières de messages n’ont aucun sens musical.
+
+Les échantillons flottants doivent rester finis dans l’encodage négocié. Une valeur float64 qui devient infinie à la conversion en float32 arrête le flux avec `processing_failed` avant l’envoi du bloc concerné ou une fin réussie. La marge finie au-delà de 1 reste disponible avec `client_dsp` ; demander `f64le` conserve les valeurs finies plus larges, sans écrêtage silencieux ni changement de l’encodage demandé.
 
 Le client confirme cumulativement les trames seulement après leur consommation par sa sortie :
 
@@ -253,6 +255,14 @@ En mode interactif, `{"type":"seek","epoch":0,"frames":0,"position_samples":1968
 
 Un déplacement DoP reste lié au dernier format de source annoncé au client. Signaler son dernier mot consommé pendant ce déplacement n’active pas à lui seul l’occurrence suivante : la piste courante peut encore être rembobinée pendant la vidange native. Une fois le format suivant annoncé, le déplacement cible cette nouvelle occurrence. L’historique conserve le compte final réellement consommé.
 
+## Marge explicite pour le DSP client
+
+Un démarrage PCM d’une seule piste peut ajouter `"client_dsp":true`. Il conserve la fréquence décodée d’origine (sans `sample_rate`), une tonalité serveur plate, sans file finie, DoP ni profil sauvegardé. Le déplacement interactif reste possible ; l’édition de file est refusée pour cette source finie. La normalisation existante reste disponible. Ce contrat désactive l’écrêtage serveur pour permettre au client de protéger le signal après son propre mélange ; il n’active aucun effet côté serveur.
+
+Le message de format confirme `"client_dsp":true` et peut inclure `"pcm_peak":1.1220185`, une crête linéaire finie et positive ou nulle issue de preuves FlacCompagnon actuelles, gain de normalisation serveur inclus. Une preuve absente omet `pcm_peak` et ne signifie pas silence. En mode album, l’édition complète doit avoir des crêtes actuelles. Un client demandant ce contrat refuse une confirmation absente ou différente. Sans cette demande, le PCM garde sa protection habituelle.
+
+Ces valeurs peuvent dépasser le plein niveau dans les limites numériques finies du client. Le client applique sa protection finale avant conversion vers le périphérique. Les contrôles d’identité de source, d’admission et d’historique fondé sur la consommation restent applicables.
+
 ## Ordre ALAC facultatif
 
 La capacité `alac_layout_assumption` permet `assume_alac_layout: true` dans une demande PCM. Absent/false conserve le contrôle strict. True suppose les rôles Apple de 3 à 8 canaux seulement quand chan est absent ; une disposition déclarée invalide ou contradictoire reste refusée. Incompatible avec DoP. Chaque message `format` confirme explicitement `assume_alac_layout: true` ; le client demandeur doit refuser une absence de confirmation. Ce choix vaut pour la session, reste enregistré dans les points de reprise nommés et sépare les identités de sonie. Les anciens points de reprise restent stricts ; une valeur présente non booléenne est une erreur. Les métadonnées et l’analyse par défaut restent inchangées.
@@ -271,4 +281,4 @@ Quand la liste indique `chunk_encoding: "hex"`, le client peut demander `encodin
 
 Un lancement PCM interactif d’une seule piste accepte `pcm_window_ms` (1000–5000, 1000 par défaut). Un client DSP peut aussi demander `target_lufs` (−30 à −9, −18 par défaut). Les demandes pour une file/du DoP/un flux non interactif, les valeurs nulles et les dépassements sont refusés. Une cible personnalisée exige également `client_dsp`. Le SDK partagé adapte un gain source résolu à la référence demandée avant plafonnement de crête. Un gain indisponible reste unitaire ; il n’est pas interprété comme une mesure implicite.
 
-`format.normalization_reference_lufs` confirme la référence configurée, pas un loudness effectivement atteint ; une mesure absente peut laisser le niveau inchangé. La source possède cette décision. `format.max_unacknowledged_frames` confirme la fenêtre bornée ; les ACK restent fondés sur les trames sources consommées. Un flux PCM unique annonce `pcm_integrity: "sha256"`. La fin fournit `pcm_sha256` des octets f32le transmis et éventuellement `source_integrity` par périmètre ; les fins de pistes d’une file peuvent fournir leurs preuves source. Aucune empreinte SHA n’est annoncée pour les files et le DoP. La comparaison exige une fin complète à époque et nombre de trames identiques. Ces champs ne certifient ni les bits entiers originaux après conversion ni la sortie du DAC.
+`format.normalization_reference_lufs` confirme la référence configurée, pas un loudness effectivement atteint ; une mesure absente peut laisser le niveau inchangé. La source possède cette décision. `format.max_unacknowledged_frames` confirme la fenêtre bornée ; les ACK restent fondés sur les trames sources consommées. Un flux PCM unique annonce `pcm_integrity: "sha256"`. La fin fournit `pcm_sha256` des octets PCM transmis dans l’encodage négocié et éventuellement `source_integrity` par périmètre ; les fins de pistes d’une file peuvent fournir leurs preuves source. Aucune empreinte SHA n’est annoncée pour les files et le DoP. La comparaison exige une fin complète à époque et nombre de trames identiques. Ces champs ne certifient ni les bits entiers originaux après conversion ni la sortie du DAC.

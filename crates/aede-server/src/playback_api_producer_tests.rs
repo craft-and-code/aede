@@ -553,3 +553,103 @@ fn interactive_native_flac_seek_keeps_a_suffix_md5_partial_instead_of_comparing_
         assert!(ended);
     });
 }
+
+#[test]
+fn legacy_pcm_refuses_float32_overflow_without_clipping_client_headroom_or_float64() {
+    test_runtime().block_on(async {
+        let mut failures = Vec::new();
+        for (name, value, float64, refused) in [
+            ("f32 overflow", f64::from(f32::MAX) * 2., false, true),
+            ("f64 wide source", f64::from(f32::MAX) * 2., true, false),
+            ("f32 finite headroom", 2., false, false),
+        ] {
+            let fixture = Fixture::new();
+            let samples = [value, -value].repeat(4);
+            let mut wav = b"RIFF".to_vec();
+            let data_bytes = (samples.len() * 8) as u32;
+            wav.extend((36 + data_bytes).to_le_bytes());
+            wav.extend(b"WAVEfmt ");
+            wav.extend(16_u32.to_le_bytes());
+            wav.extend(3_u16.to_le_bytes()); // IEEE float, mono, source clock unchanged.
+            wav.extend(1_u16.to_le_bytes());
+            wav.extend(8_000_u32.to_le_bytes());
+            wav.extend(64_000_u32.to_le_bytes());
+            wav.extend(8_u16.to_le_bytes());
+            wav.extend(64_u16.to_le_bytes());
+            wav.extend(b"data");
+            wav.extend(data_bytes.to_le_bytes());
+            wav.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+            let original = fixture.0.data_dir.join("original-float64.wav");
+            std::fs::write(&original, &wav).unwrap();
+            let (path, references) = crate::playback_test_support::install_native_fixture(
+                &fixture, original, "float64.wav",
+            ).await;
+            let cache_path = aede_core::conclusions::conclusions_path(&fixture.0.data_dir);
+            aede_core::conclusions::save(&Default::default(), &cache_path).unwrap();
+            let private_path = aede_core::user::user_path(&fixture.0.data_dir);
+            aede_core::user::save(&Default::default(), &private_path).unwrap();
+            let catalog_path = aede_core::store::catalog_path(&fixture.0.data_dir);
+            let untouched = [&path, &cache_path, &private_path, &catalog_path]
+                .map(|path| (path.clone(), std::fs::read(path).unwrap()));
+            let mut request = serde_json::json!({
+                "type":"start", "track":references[0], "interactive":true,
+                "client_dsp":true, "normalize":"off",
+            });
+            if float64 {
+                request["pcm_encoding"] = "f64le".into();
+            }
+            let start = Start::parse(&request.to_string()).unwrap();
+            let (sources, catalog) = current_sources(&fixture.0, &start.references).await.unwrap();
+            let (mut receiver, worker) = spawn_producer(
+                sources, settings(catalog, fixture.0.data_dir.clone(), &start),
+                std::sync::Arc::new(AtomicBool::new(false)),
+            );
+            let mut audio = Vec::new();
+            let mut ended = None;
+            let mut errors = Vec::new();
+            let mut formatted = false;
+            while let Some(event) = receiver.recv().await {
+                match event {
+                    ProducerEvent::Format(format) => {
+                        assert_eq!(format.encoding, if float64 { "f64le" } else { "f32le" });
+                        assert_eq!(format.sample_rate, 8_000);
+                        assert_eq!(format.channels, 1);
+                        assert_eq!(format.client_dsp, Some(true));
+                        formatted = true;
+                    }
+                    ProducerEvent::Audio { bytes, frames } => {
+                        assert!(bytes.len() <= MAX_AUDIO_BYTES);
+                        assert_eq!(bytes.len() as u64, frames * if float64 { 8 } else { 4 });
+                        audio.extend(bytes);
+                    }
+                    ProducerEvent::Eof { frames, .. } => ended = Some(frames),
+                    ProducerEvent::Error(error) => errors.push(error.code),
+                    _ => {}
+                }
+            }
+            worker.await.unwrap();
+            assert!(formatted, "{name}: the real source must pass format admission");
+            if refused {
+                if !audio.is_empty() || ended.is_some() || errors != ["processing_failed"] {
+                    failures.push(format!(
+                        "{name}: {} audio bytes, EOF {ended:?}, errors {errors:?}; expected refusal before audio/EOF",
+                        audio.len(),
+                    ));
+                }
+            } else {
+                let expected: Vec<u8> = if float64 {
+                    samples.iter().flat_map(|sample| sample.to_le_bytes()).collect()
+                } else {
+                    samples.iter().flat_map(|sample| (*sample as f32).to_le_bytes()).collect()
+                };
+                if audio != expected || ended != Some(samples.len() as u64) || !errors.is_empty() {
+                    failures.push(format!("{name}: source words/headroom or completion changed"));
+                }
+            }
+            for (path, before) in untouched {
+                assert_eq!(std::fs::read(path).unwrap(), before, "{name}: source and retained stores remain unchanged");
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
