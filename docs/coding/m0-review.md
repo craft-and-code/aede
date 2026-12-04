@@ -28,11 +28,15 @@ CLI windows/options are validated before empty-result returns or cached fast pat
 
 Literal filters preserve punctuation and quote semantics. Runnable continuation commands remain complete, shell-quoted and untruncated; terminal display width/control escaping stays separate from machine exports. Aggregate totals saturate rather than wrapping. Album integrity summaries distinguish partial/no-check evidence from verified intact results.
 
+Raw track and album tables use the selected programme's codec, sample rate, precision and channels, including image members. Physical paths, byte counts and integrity remain attached to their source files; album byte totals count each shared container once. JSON and CSV consume the same rows.
+
 Personal listing/removal/relink/merge/exclusion operations retain their owner namespace, including through accepted aliases. Notes preserve trailing newlines and explicit append/source semantics; rules imports reject unrelated media/preference tables. Raw personal imports use the same bounded loader as ordinary stores. Backup parts remain independently recoverable when conclusions or optional stores are unreadable. See [account isolation](account-isolation.md).
 
 ## Retained analyses
 
 Attachment and convergence preserve exact source/date identity, prefer applicable current-byte evidence over stale exact paths and keep the newest valid dated result. Incremental/full scanning must not duplicate waiting and attached rows. Unknown source fields and original timestamps survive reuse/export. Imported numeric fields are range-checked rather than narrowed with wrapping casts; malformed supplied fields are refused rather than replaced by defaults. See [M2 analysis/publication](m2-server-review.md#analysis-and-derived-file-publication).
+
+Import and analysis-cache reuse read raw report text and its fallback date from the same open regular-file descriptor. Atomic pathname replacement cannot attach a newer file's date to an older payload; in-place size/date changes during the bounded read are refused. Upstream parsing retains exact numbers and unknown fields.
 
 ## Copy and conversion
 
@@ -41,6 +45,8 @@ Planning protects originals, detects source/destination aliases and portable col
 Direct CLI playback and copy companion remapping share a regular-file UTF-8 reader capped at 16 MiB, checked both before and during reading. Oversized input is refused explicitly rather than loaded without a bound or silently omitted; playlist entry paths never trigger network access during remapping.
 
 Resume probes FFmpeg only when an encode is required; verification/replacement/new outputs retain their stricter tool admission. Ogg stream tags remain mapped and unsupported precision loss is refused rather than silently turning 32-bit or floating audio into lower-depth integer output. Encoder stdout is discarded and stderr fully drained with a 4,096-byte retained tail; interrupted reads retry, failed readers terminate/reap children, and failed outputs never replace the prior destination. [Copy documentation](../copying.md) retains operation-level rules.
+
+Verification accepts valid integer or floating PCM programmes shorter than one millisecond only after bounded native decoding finds real frames. A rounded zero duration cannot admit an empty or inconsistent file.
 
 ## Resource measurements
 
