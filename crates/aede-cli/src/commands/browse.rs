@@ -562,7 +562,7 @@ pub fn list_genres(args: &Args) -> Res {
     const GENRE_ORDERS: &[Order] = &[Order::Name, Order::Tracks, Order::Duration, Order::Size];
     if let Some(ordering) = order(args, GENRE_ORDERS)? {
         put_in_order(&mut top, ordering, |&(id, count)| {
-            let (duration, size) = totals(&catalog, &tracks_of_genre(&catalog, id));
+            let (duration, size) = totals(&catalog, &catalog.tracks_of_genre(id));
             let name = catalog
                 .genre(id)
                 .map(|g| g.name.clone())
@@ -576,7 +576,7 @@ pub fn list_genres(args: &Args) -> Res {
             .skip(window.offset)
             .take(window.limit)
             .map(|&(id, count)| {
-                let tracks = tracks_of_genre(&catalog, id);
+                let tracks = catalog.tracks_of_genre(id);
                 let (duration, size) = totals(&catalog, &tracks);
                 vec![
                     catalog
@@ -612,7 +612,7 @@ pub fn list_genres(args: &Args) -> Res {
             .genre(id)
             .map(|g| g.name.clone())
             .unwrap_or_default();
-        let (duration, size) = totals(&catalog, &tracks_of_genre(&catalog, id));
+        let (duration, size) = totals(&catalog, &catalog.tracks_of_genre(id));
         t.push(vec![
             name,
             count.to_string(),
@@ -790,28 +790,6 @@ pub fn list_years(args: &Args) -> Res {
     }
     print!("{}", t.render());
     Ok(())
-}
-
-fn tracks_of_genre(catalog: &aede_core::model::Catalog, genre_id: Id) -> Vec<Id> {
-    use aede_core::model::EntityKind;
-    let mut tracks: std::collections::BTreeSet<Id> = Default::default();
-    for link in &catalog.genre_links {
-        if link.genre_id != genre_id {
-            continue;
-        }
-        match link.entity_kind {
-            EntityKind::Track => {
-                tracks.insert(link.entity_id);
-            }
-            EntityKind::Release => {
-                if let Some(release) = catalog.release(link.entity_id) {
-                    tracks.extend(release.track_ids.iter().copied());
-                }
-            }
-            _ => {}
-        }
-    }
-    tracks.into_iter().collect()
 }
 
 /// Tracks issued on a label, through the releases carrying it.

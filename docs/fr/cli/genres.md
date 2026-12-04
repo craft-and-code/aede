@@ -4,6 +4,8 @@ genres regroupe les genres des tags et leurs totaux de pistes/durée/taille. Il 
 
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.
 
+Le genre d’une édition s’applique à ses pistes, comme dans les requêtes de genre. Les comptes et la complétude dédupliquent les pistes qui portent le genre directement et par leur édition. Les éditions vides et les genres associés seulement à d’autres types d’entités n’ajoutent aucune piste ; les fichiers d’image partagés restent comptés une seule fois dans les octets physiques.
+
 ## Syntaxe et arguments
 
 ```text

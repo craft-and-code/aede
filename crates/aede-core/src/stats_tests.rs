@@ -267,3 +267,199 @@ fn extreme_imported_measures_saturate_without_panicking_or_wrapping() {
     assert_eq!(s.by_sample_rate[0].bytes, u64::MAX);
     assert_eq!(s.by_decade[0].bytes, u64::MAX);
 }
+
+#[test]
+fn m0_audit_genre_rankings_and_completeness_include_edition_membership_once() {
+    use crate::{data_image, query, user};
+    let mut original = catalog();
+    let mut image = original.files[0].clone();
+    image.path = "/m/a/Blue/disc.iso".into();
+    image.size = 20_000_000;
+    image.properties = crate::tags::AudioProperties {
+        codec: "data-image".into(),
+        container: "iso".into(),
+        ..Default::default()
+    };
+    image.data_image = Some(data_image::Metadata {
+        filesystem: "iso9660".into(),
+        entries: original.files[..2]
+            .iter()
+            .enumerate()
+            .map(|(index, file)| data_image::Entry {
+                path: format!("Album/0{}.flac", index + 1),
+                size: file.size,
+                tags: RawTags {
+                    fields: file.tags.clone(),
+                    properties: file.properties.clone(),
+                    ..Default::default()
+                },
+                cue: None,
+            })
+            .collect(),
+    });
+    let mut cue = original.files[2].clone();
+    cue.id = 1;
+    cue.path = "/m/b/Red/programme.ape".into();
+    cue.properties = crate::tags::AudioProperties {
+        codec: "ape".into(),
+        container: "ape".into(),
+        sample_rate: Some(44_100),
+        bit_depth: Some(16),
+        channels: Some(2),
+        duration_ms: Some(300_000),
+        lossless: true,
+        ..Default::default()
+    };
+    cue.data_image = Some(data_image::Metadata {
+        filesystem: crate::cue::FORMAT.into(),
+        entries: vec![data_image::Entry {
+            path: "cue-track-01".into(),
+            size: cue.size,
+            tags: RawTags {
+                fields: cue.tags.clone(),
+                properties: cue.properties.clone(),
+                ..Default::default()
+            },
+            cue: Some(crate::cue::Range {
+                sheet: "disc.cue".into(),
+                number: 1,
+                start: 0,
+                end: 13_230_000,
+            }),
+        }],
+    });
+    let mut ordinary = original.files[3].clone();
+    ordinary.id = 2;
+    original.files = vec![image, cue, ordinary];
+    for (index, track) in original.tracks.iter_mut().enumerate() {
+        track.file_id = if index < 2 { 0 } else { (index - 1) as Id };
+        track.image_member = match index {
+            0 | 1 => Some(format!("Album/0{}.flac", index + 1)),
+            2 => Some("cue-track-01".into()),
+            _ => None,
+        };
+        if index == 2 {
+            track.track_no = Some(1);
+        }
+    }
+    // These are retained graph links; raw file tags are not a second source of membership.
+    for file in &mut original.files {
+        file.tags.remove("genre");
+        if let Some(image) = &mut file.data_image {
+            for entry in &mut image.entries {
+                entry.tags.fields.remove("genre");
+            }
+        }
+    }
+    for (id, name) in [(1, "Rock"), (2, "Other"), (3, "Empty")] {
+        original.genres.push(model::Genre {
+            id,
+            name: name.into(),
+            key: name.to_lowercase(),
+        });
+    }
+    original.releases.push(model::Release {
+        id: 3,
+        title: "Empty edition".into(),
+        key: "empty edition|0|/m/empty".into(),
+        folder: "/m/empty".into(),
+        album_artist_id: Some(0),
+        ..Default::default()
+    });
+    original.works.push(model::Work {
+        id: 0,
+        title: "Work".into(),
+        key: "work".into(),
+        mbid: "retained-work".into(),
+        recording_ids: vec![0],
+    });
+    original.recordings[0].work_ids.push(0);
+    original.genre_links = vec![
+        model::GenreLink {
+            genre_id: 0,
+            entity_kind: EntityKind::Release,
+            entity_id: 0,
+        },
+        model::GenreLink {
+            genre_id: 1,
+            entity_kind: EntityKind::Track,
+            entity_id: 2,
+        },
+        model::GenreLink {
+            genre_id: 2,
+            entity_kind: EntityKind::Artist,
+            entity_id: 0,
+        },
+        model::GenreLink {
+            genre_id: 2,
+            entity_kind: EntityKind::Recording,
+            entity_id: 0,
+        },
+        model::GenreLink {
+            genre_id: 2,
+            entity_kind: EntityKind::Work,
+            entity_id: 0,
+        },
+        model::GenreLink {
+            genre_id: 3,
+            entity_kind: EntityKind::Release,
+            entity_id: 3,
+        },
+    ];
+    model::rebuild_relations(&mut original);
+    let directory = crate::store_lock::test_support::Directory::new("edition_genre_statistics");
+    let mut failures = Vec::new();
+    for redundant_track_link in [false, true] {
+        let mut current = original.clone();
+        if redundant_track_link {
+            current.genre_links.push(model::GenreLink {
+                genre_id: 0,
+                entity_kind: EntityKind::Track,
+                entity_id: 0,
+            });
+        }
+        let json = crate::store::from_json(&crate::store::to_json(&current))
+            .expect("the retained edition and programme links form a valid graph");
+        let folder = directory.path().join(if redundant_track_link {
+            "redundant"
+        } else {
+            "edition_only"
+        });
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(crate::store::sqlite::FILE);
+        crate::store::save_catalog_only(&current, &path).unwrap();
+        let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+        for (phase, catalog) in [("built", &current), ("JSON", &json), ("SQLite", &sqlite)] {
+            let data = user::UserData::default();
+            let context = query::Context::new(catalog, &data, user::LOCAL_USER);
+            for (genre, expected) in [
+                ("Jazz", vec![0, 1]),
+                ("Rock", vec![2]),
+                ("Other", vec![]),
+                ("Empty", vec![]),
+            ] {
+                assert_eq!(
+                    catalog.tracks_of_genre(
+                        catalog
+                            .genres
+                            .iter()
+                            .find(|row| row.name == genre)
+                            .unwrap()
+                            .id
+                    ),
+                    expected
+                );
+                assert_eq!(
+                    query::run(&query::parse(&format!("genre:={genre}")).unwrap(), &context),
+                    expected
+                );
+            }
+            let ranked = top_genres(catalog, usize::MAX);
+            let ratio = compute(catalog).genre_ratio;
+            if ranked != [(0, 2), (1, 1)] || ratio != 0.75 {
+                failures.push(format!("{phase}, redundant={redundant_track_link}: ranks={ranked:?}, ratio={ratio}; expected two Jazz programmes and one Rock programme out of four"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

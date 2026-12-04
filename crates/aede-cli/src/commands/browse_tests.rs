@@ -260,3 +260,165 @@ fn m0_audit_country_sort_directions_and_ties_apply_before_json_pagination() {
     assert!(!directory.join("user.json").exists());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_genre_listing_counts_match_edition_query_membership_before_paging() {
+    use aede_core::{model, store, tags::RawTags};
+    let temporary = aede_core::copy::TemporaryOutput::new(
+        &std::env::temp_dir().join("aede-genre-membership-audit.json"),
+    )
+    .unwrap();
+    let directory = temporary.path().parent().unwrap();
+    let mut original = model::build(
+        (0..3)
+            .map(|index| {
+                let mut tags = RawTags::default();
+                tags.insert("artist", "Ensemble");
+                tags.insert(
+                    "album",
+                    if index < 2 {
+                        "Jazz edition"
+                    } else {
+                        "Rock edition"
+                    },
+                );
+                tags.insert("title", format!("Song {index}"));
+                tags.properties.duration_ms = Some((index + 1) * 1000);
+                model::ScannedFile {
+                    path: format!(
+                        "/music/{}/0{index}.flac",
+                        if index < 2 { "Jazz" } else { "Rock" }
+                    ),
+                    size: (index + 1) * 100,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        100,
+        &[],
+    );
+    original.genres = ["Jazz", "Rock", "Other", "Empty"]
+        .into_iter()
+        .enumerate()
+        .map(|(id, name)| model::Genre {
+            id: id as Id,
+            name: name.into(),
+            key: name.to_lowercase(),
+        })
+        .collect();
+    original.releases.push(model::Release {
+        id: 2,
+        title: "Empty edition".into(),
+        key: "empty edition|0|/music/empty".into(),
+        folder: "/music/empty".into(),
+        ..Default::default()
+    });
+    original.genre_links = vec![
+        model::GenreLink {
+            genre_id: 0,
+            entity_kind: model::EntityKind::Release,
+            entity_id: 0,
+        },
+        model::GenreLink {
+            genre_id: 1,
+            entity_kind: model::EntityKind::Track,
+            entity_id: 2,
+        },
+        model::GenreLink {
+            genre_id: 2,
+            entity_kind: model::EntityKind::Recording,
+            entity_id: 0,
+        },
+        model::GenreLink {
+            genre_id: 2,
+            entity_kind: model::EntityKind::Artist,
+            entity_id: 0,
+        },
+        model::GenreLink {
+            genre_id: 3,
+            entity_kind: model::EntityKind::Release,
+            entity_id: 2,
+        },
+    ];
+    let mut failures = Vec::new();
+    for redundant in [false, true] {
+        let mut catalog = original.clone();
+        if redundant {
+            catalog.genre_links.push(model::GenreLink {
+                genre_id: 0,
+                entity_kind: model::EntityKind::Track,
+                entity_id: 0,
+            });
+        }
+        let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+        let folder = directory.join(if redundant {
+            "redundant"
+        } else {
+            "edition_only"
+        });
+        std::fs::create_dir(&folder).unwrap();
+        let catalog_path = folder.join(store::CATALOG_FILE);
+        store::save_catalog_only(&catalog, &catalog_path).unwrap();
+        let before = std::fs::read(&catalog_path).unwrap();
+        let output = folder.join("selection.json");
+        let args = Args::parse(vec![
+            "query".into(),
+            "genre:=Jazz".into(),
+            "--json".into(),
+            format!("--data={}", folder.display()),
+            format!("--output={}", output.display()),
+        ]);
+        super::super::annotate::query(&args).unwrap();
+        let query = aede_core::json::parse(&std::fs::read_to_string(&output).unwrap()).unwrap();
+        assert_eq!(
+            query.as_arr().unwrap().len(),
+            2,
+            "the edition genre already selects both tracks"
+        );
+        for (offset, limit) in [(0, 10), (1, 1), (9, 1)] {
+            let args = Args::parse(vec![
+                "genres".into(),
+                "--json".into(),
+                "--sort=name".into(),
+                format!("--offset={offset}"),
+                format!("--limit={limit}"),
+                format!("--data={}", folder.display()),
+                format!("--output={}", output.display()),
+            ]);
+            list_genres(&args).unwrap();
+            let result =
+                aede_core::json::parse(&std::fs::read_to_string(&output).unwrap()).unwrap();
+            let actual: Vec<_> = result
+                .as_arr()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row.field_str("genre").unwrap(),
+                        row.field_u64("tracks").unwrap(),
+                        row.field_u64("duration_ms").unwrap(),
+                        row.field_u64("size_bytes").unwrap(),
+                    )
+                })
+                .collect();
+            let all = [
+                ("Jazz".to_owned(), 2, 3000, 300),
+                ("Rock".to_owned(), 1, 3000, 300),
+            ];
+            let expected: Vec<_> = all.into_iter().skip(offset).take(limit).collect();
+            if actual != expected {
+                failures.push(format!("redundant={redundant}, offset={offset}, limit={limit}: {actual:?}, expected {expected:?}"));
+            }
+        }
+        assert_eq!(std::fs::read(catalog_path).unwrap(), before);
+        assert!(!folder.join("user.json").exists());
+        assert!(!folder.join("sources.json").exists());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

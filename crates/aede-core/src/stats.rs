@@ -24,7 +24,7 @@ pub struct Bucket {
 pub struct Stats {
     /// Audio files seen on disk, whether or not they could be attached to anything.
     pub files: usize,
-    /// Local track placements held by the catalog, one per file.
+    /// Local track placements held by the catalog, including image selections.
     pub tracks: usize,
     /// Albums, EPs and singles reconstructed from the tags.
     pub releases: usize,
@@ -247,9 +247,8 @@ pub fn compute(catalog: &Catalog) -> Stats {
     let with_genre = catalog
         .genre_links
         .iter()
-        .filter(|g| g.entity_kind == EntityKind::Track)
-        .map(|g| g.entity_id)
-        .collect::<std::collections::BTreeSet<Id>>()
+        .flat_map(|link| catalog.genre_track_members(link).iter().copied())
+        .collect::<BTreeSet<Id>>()
         .len();
     stats.genre_ratio = ratio(with_genre, catalog.tracks.len());
 
@@ -295,10 +294,8 @@ fn top_by_role(catalog: &Catalog, limit: usize, performing: bool) -> Vec<(Id, us
 pub fn top_genres(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
     let mut sets: BTreeMap<Id, std::collections::BTreeSet<Id>> = BTreeMap::new();
     for link in &catalog.genre_links {
-        if link.entity_kind == EntityKind::Track {
-            sets.entry(link.genre_id)
-                .or_default()
-                .insert(link.entity_id);
+        for &track in catalog.genre_track_members(link) {
+            sets.entry(link.genre_id).or_default().insert(track);
         }
     }
     top(

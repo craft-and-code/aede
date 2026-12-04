@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::text;
 
 use super::{
-    Artist, AudioFile, Catalog, EntityKind, Genre, Id, Label, Recording, Relation, Release,
-    ReleaseGroup, Track, Work, is_performing_role,
+    Artist, AudioFile, Catalog, EntityKind, Genre, GenreLink, Id, Label, Recording, Relation,
+    Release, ReleaseGroup, Track, Work, is_performing_role,
 };
 
 #[cfg(test)]
@@ -836,29 +836,25 @@ impl Catalog {
     /// A genre attached to an album is a genre of every track on it: tags put
     /// it in either place, and a listener does not think of the difference.
     pub fn tracks_of_genre(&self, genre_id: Id) -> Vec<Id> {
-        let mut tracks: BTreeSet<Id> = BTreeSet::new();
-        for link in &self.genre_links {
-            if link.genre_id != genre_id {
-                continue;
-            }
-            match link.entity_kind {
-                EntityKind::Track => {
-                    tracks.insert(link.entity_id);
-                }
-                EntityKind::Release => {
-                    if let Some(release) = self.release(link.entity_id) {
-                        tracks.extend(release.track_ids.iter().copied());
-                    }
-                }
-                EntityKind::Artist
-                | EntityKind::Recording
-                | EntityKind::Work
-                | EntityKind::ReleaseGroup
-                | EntityKind::Label
-                | EntityKind::Genre => {}
-            }
+        self.genre_links
+            .iter()
+            .filter(|link| link.genre_id == genre_id)
+            .flat_map(|link| self.genre_track_members(link).iter().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// The placements to which one genre assertion applies, without allocating.
+    pub(crate) fn genre_track_members<'a>(&'a self, link: &'a GenreLink) -> &'a [Id] {
+        match link.entity_kind {
+            EntityKind::Track => std::slice::from_ref(&link.entity_id),
+            EntityKind::Release => self
+                .release(link.entity_id)
+                .map(|release| release.track_ids.as_slice())
+                .unwrap_or_default(),
+            _ => &[],
         }
-        tracks.into_iter().collect()
     }
 
     /// Releases holding at least one track of a genre, or carrying it whole.
