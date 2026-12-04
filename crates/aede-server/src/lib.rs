@@ -112,6 +112,7 @@ pub mod owned_process;
 mod parental;
 mod personal;
 mod playback_api;
+mod playback_profile_input;
 mod presentation;
 mod query;
 mod routing;

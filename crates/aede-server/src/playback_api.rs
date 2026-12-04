@@ -37,8 +37,7 @@ use super::*;
 mod album_normalization;
 #[path = "playback_album_profiles.rs"]
 mod album_profiles;
-#[path = "playback_profile_input.rs"]
-mod source_profile_input;
+use super::playback_profile_input as source_profile_input;
 
 const MAX_CONTROL_MESSAGE_BYTES: usize = 4 * 1024;
 const MAX_QUEUE_TRACKS: usize = 64;

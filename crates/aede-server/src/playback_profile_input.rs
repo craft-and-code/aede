@@ -9,6 +9,10 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<
     UniqueValue::deserialize(input).map(|value| Some(value.0))
 }
 
+pub(super) fn optional<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Value>, D::Error> {
+    Option::<UniqueValue>::deserialize(input).map(|value| value.map(|value| value.0))
+}
+
 struct UniqueValue(Value);
 struct UniqueVisitor;
 

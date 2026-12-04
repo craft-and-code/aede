@@ -22,6 +22,7 @@ pub(super) struct Playback {
     replace: bool,
     certificate_sha256: Option<String>,
     processing: Option<Processing>,
+    #[serde(default, deserialize_with = "super::playback_profile_input::optional")]
     dsp: Option<serde_json::Value>,
 }
 #[derive(Deserialize)]

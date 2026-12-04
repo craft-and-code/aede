@@ -48,8 +48,9 @@ Selected originals are read-only and checked before/opening/during transfers;
 changed paths or link replacements stop playback. A fresh capability and exact
 peer-IP admission protect the temporary selection-only HTTP listener. The original-file HTTP transport requires a trusted LAN. Cast controls use TLS with an exact user-trusted leaf-certificate pin and verified handshake signatures; discovery is unauthenticated and manufacturer authentication remains outside the first profile. Other profiles retain their existing unencrypted LAN controls.
 
-No normalization, EQ, transcoding, listening-history write or background
-discovery is performed. The initial profiles retain their existing finite queue,
+Original-audio entry points perform no normalization, EQ or transcoding. The
+explicit DSP entry points above prepare private renditions. No entry point
+writes listening history or starts background discovery. The initial profiles retain their existing finite queue,
 format preflight, parser/body/memory limits and shutdown budgets. See the guide
 for unsupported controls and hardware/gapless/multiroom acceptance.
 

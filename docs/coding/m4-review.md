@@ -26,6 +26,8 @@ A failed or timed-out SlimProto write can leave a frame prefix. The controller c
 
 Selected-original HTTP delivery matches the `bytes` range-unit name case-insensitively, including closed, open-ended and suffix ranges. Decimal bounds, duplicate/multiple-range refusals, HEAD, If-Range fallback and capability/peer checks retain their separate policies. See [RFC 9110 section 14.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1).
 
+Network DSP requests reject repeated object keys at every profile depth before building a JSON value, including escaped equivalent names. The same strict reader serves native source profiles. Each caller retains its null semantics; arrays, zero, false and signed numeric values keep their normal SDK validation. A profile refusal precedes source/transport admission and preserves private/source stores.
+
 ## Verification and limits
 
 UPnP/OpenHome cancellation also covers the initial device-description request, before any transport ownership or playback command. A pending Stop, revoked owner or lost lease must not wait for the description's network timeout; an already cancelled controller does not contact that endpoint.

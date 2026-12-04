@@ -530,3 +530,157 @@ fn receiver_failure_reports_the_stage_without_peer_or_media_identifiers() {
         );
     }
 }
+
+#[test]
+fn network_dsp_profiles_refuse_raw_duplicate_keys_before_source_or_transport_admission() {
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let installed = crate::playback_test_support::install_stereo_wav(&fixture, 400).await;
+        let receiver = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/description.xml", receiver.local_addr().unwrap());
+        let canonical = serde_json::json!({
+            "version":1,"normalize":"off","bass":0,"treble":0,"preamp":-6,
+        });
+        let mut channels =
+            aede_dsp::multichannel::Profile::identity(aede_dsp::ChannelLayout::STEREO).unwrap();
+        channels.enabled = true;
+        let mut complete = canonical.clone();
+        complete["pre_downmix"] = aede_audio::playback::pre_downmix_value(&channels).unwrap();
+        assert_eq!(complete["pre_downmix"]["matrix"][0][1], 0.);
+        assert_eq!(complete["pre_downmix"]["channels"][0]["inverted"], false);
+        assert!(complete["pre_downmix"]["channels"][0]["impulse"].is_null());
+        let mut integer = complete.clone();
+        integer["pre_downmix"]["channels"][0]["gain_db"] = serde_json::json!(-3);
+        for valid in [&canonical, &complete, &integer] {
+            assert!(aede_audio::playback::PlaybackProfile::parse(valid).is_ok());
+        }
+        let canonical = canonical.to_string();
+        let complete = complete.to_string();
+        let integer = integer.to_string();
+        assert!(canonical.contains("\"version\":1"));
+        assert!(canonical.contains("\"preamp\":-6"));
+        assert!(integer.contains("\"gain_db\":-3"));
+        let duplicate_version =
+            canonical.replacen("\"version\":1", "\"version\":2,\"version\":1", 1);
+        let duplicate_preamp = canonical.replacen("\"preamp\":-6", "\"preamp\":6,\"preamp\":-6", 1);
+        let escaped_version =
+            canonical.replacen("\"version\":1", r#""vers\u0069on":2,"version":1"#, 1);
+        let duplicate_channel =
+            integer.replacen("\"gain_db\":-3", "\"gain_db\":0,\"gain_db\":-3", 1);
+        let unsupported_version = canonical.replacen("\"version\":1", "\"version\":2", 1);
+        let payload = |profile: Option<&str>, processing| {
+            let mut body = serde_json::json!({
+                "bind":"127.0.0.1", "device":endpoint, "processing":processing,
+                // The first track exists. The second keeps every valid profile
+                // at the source-selection boundary without starting a device.
+                "tracks":[installed.reference, "track:unavailable"],
+            })
+            .to_string();
+            if let Some(profile) = profile {
+                assert_eq!(body.pop(), Some('}'));
+                body.push_str(",\"dsp\":");
+                body.push_str(profile);
+                body.push('}');
+            }
+            body
+        };
+        let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+        let token = crate::accounts_test_support::login(address, "operator");
+        let catalog_path = store::catalog_path(&fixture.0.data_dir);
+        let user_path = aede_core::user::user_path(&fixture.0.data_dir);
+        let cache_path = aede_core::conclusions::conclusions_path(&fixture.0.data_dir);
+        let untouched = [&installed.path, &catalog_path, &user_path, &cache_path]
+            .map(|path| (path.clone(), std::fs::read(path).ok()));
+        let mut failures = Vec::new();
+        for (name, body, rejected_profile) in [
+            ("portable profile", payload(Some(&canonical), "dsp"), false),
+            (
+                "complete arrays and zero/false/null",
+                payload(Some(&complete), "dsp"),
+                false,
+            ),
+            (
+                "signed integer channel gain",
+                payload(Some(&integer), "dsp"),
+                false,
+            ),
+            ("original without profile", payload(None, "original"), false),
+            (
+                "original with null profile",
+                payload(Some("null"), "original"),
+                false,
+            ),
+            (
+                "unsupported version",
+                payload(Some(&unsupported_version), "dsp"),
+                true,
+            ),
+            (
+                "contradictory version",
+                payload(Some(&duplicate_version), "dsp"),
+                true,
+            ),
+            (
+                "contradictory preamp",
+                payload(Some(&duplicate_preamp), "dsp"),
+                true,
+            ),
+            (
+                "escaped equivalent key",
+                payload(Some(&escaped_version), "dsp"),
+                true,
+            ),
+            (
+                "nested channel gain",
+                payload(Some(&duplicate_channel), "dsp"),
+                true,
+            ),
+        ] {
+            let (status, reply, _) = crate::accounts_test_support::http(
+                address,
+                "POST",
+                "/api/admin/v1/network-audio/play",
+                Some(&token),
+                &body,
+            );
+            let message = reply["error"]["message"].as_str().unwrap_or("");
+            let at_expected_boundary = if rejected_profile {
+                matches!(
+                    message,
+                    "invalid network audio request" | "invalid network DSP settings"
+                )
+            } else {
+                message == "track source unavailable; rescan the library"
+            };
+            if status != 400 || reply["error"]["code"] != "invalid_query" || !at_expected_boundary {
+                failures.push(format!(
+                    "{name}: expected profile rejection={rejected_profile}, got {status}: {reply}"
+                ));
+            }
+            if let Some(run) = fixture.0.network_audio.run.lock().unwrap().as_ref() {
+                run.cancelled.store(true, Ordering::Release);
+                failures.push(format!(
+                    "{name}: invalid/incomplete selection admitted a network run"
+                ));
+            }
+        }
+        let contacted = tokio::time::timeout(Duration::from_millis(50), receiver.accept())
+            .await
+            .is_ok();
+        server.abort();
+        let _ = server.await;
+        assert!(
+            !contacted,
+            "profile/source refusals cannot contact even the loopback receiver"
+        );
+        assert!(fixture.0.network_audio.run.lock().unwrap().is_none());
+        for (path, before) in untouched {
+            assert_eq!(
+                std::fs::read(path).ok(),
+                before,
+                "source/catalogue/cache/private bytes changed"
+            );
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
