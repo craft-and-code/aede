@@ -882,7 +882,26 @@ const ALBUM_ROLE_TAGS: &[(&str, &str)] = &[
 /// Key of a credit, used to reject duplicates in constant time.
 type CreditKey = (Id, EntityKind, Id, String, Vec<String>);
 
-/// The unambiguous (identifier, name) pairs one file states.
+/// Gather identity evidence from the same metadata used by `add_file`.
+fn named_once(item: &ScannedFile) -> Vec<super::identity::Said> {
+    let mut said = Vec::new();
+    if item
+        .tags
+        .data_image
+        .as_ref()
+        .is_none_or(|image| image.filesystem != crate::cue::FORMAT)
+    {
+        said.extend(named_tags(&item.tags));
+    }
+    if let Some(image) = &item.tags.data_image {
+        for entry in &image.entries {
+            said.extend(named_tags(&entry.tags));
+        }
+    }
+    said
+}
+
+/// The unambiguous (identifier, name) pairs one metadata record states.
 ///
 /// A file speaks only where it names **exactly one** artist and carries
 /// **exactly one** identifier for them. A tag naming two artists arrives as one
@@ -890,7 +909,7 @@ type CreditKey = (Id, EntityKind, Id, String, Vec<String>);
 /// their own list in an order nothing guarantees to match — pairing those by
 /// position would file an identifier against whichever name sorted first. Both
 /// the artist and the album artist are read, since either is evidence.
-fn named_once(item: &ScannedFile) -> Vec<super::identity::Said> {
+fn named_tags(tags: &RawTags) -> Vec<super::identity::Said> {
     let mut said = Vec::new();
     for (plural, single, tag) in [
         ("artists", "artist", "musicbrainz_artistid"),
@@ -899,8 +918,8 @@ fn named_once(item: &ScannedFile) -> Vec<super::identity::Said> {
         // Resolved exactly as the credit itself is, or the two would disagree
         // about how many artists a file names — and this pre-pass would call a
         // collaboration one artist while the walk called it two.
-        let names = credited(&item.tags, plural, single);
-        let (Some(mbid), [name]) = (only_one(item.tags.all(tag)), names.as_slice()) else {
+        let names = credited(tags, plural, single);
+        let (Some(mbid), [name]) = (only_one(tags.all(tag)), names.as_slice()) else {
             continue;
         };
         if is_various_artists(name) {

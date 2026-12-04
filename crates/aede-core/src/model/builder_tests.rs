@@ -8,6 +8,257 @@ use super::*;
 use crate::model::tests::{example_catalog, first_release, track};
 
 #[test]
+fn m0_audit_member_artist_evidence_matches_ordinary_files_without_ignored_cue_tags() {
+    const FIRST: &str = "12345678-1234-4234-8234-123456789abc";
+    const SECOND: &str = "87654321-4321-4321-8321-cba987654321";
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Shape {
+        artists: Vec<(String, String, Option<String>, Vec<String>)>,
+        credits: Vec<(String, String, String)>,
+        releases: Vec<(String, Option<String>)>,
+    }
+
+    fn shape(catalog: &Catalog) -> Shape {
+        let mut artists: Vec<_> = catalog
+            .artists
+            .iter()
+            .map(|artist| {
+                (
+                    artist.key.clone(),
+                    artist.name.clone(),
+                    artist.mbid.clone(),
+                    artist.aliases.clone(),
+                )
+            })
+            .collect();
+        let mut credits: Vec<_> = catalog
+            .credits
+            .iter()
+            .filter(|credit| credit.entity_kind == EntityKind::Track)
+            .map(|credit| {
+                (
+                    catalog.tracks[credit.entity_id as usize].title.clone(),
+                    credit.role.clone(),
+                    catalog.artists[credit.artist_id as usize].key.clone(),
+                )
+            })
+            .collect();
+        let mut releases: Vec<_> = catalog
+            .releases
+            .iter()
+            .map(|release| {
+                (
+                    release.title.clone(),
+                    release
+                        .album_artist_id
+                        .map(|id| catalog.artists[id as usize].key.clone()),
+                )
+            })
+            .collect();
+        artists.sort();
+        credits.sort();
+        releases.sort();
+        Shape {
+            artists,
+            credits,
+            releases,
+        }
+    }
+
+    let cases = [
+        (
+            "consumed image container",
+            1,
+            false,
+            vec![
+                ("Container Player", Some(FIRST)),
+                ("C. Player", Some(FIRST)),
+            ],
+            vec!["c player"],
+        ),
+        (
+            "frequency",
+            4,
+            false,
+            vec![
+                ("Example Performer", Some(FIRST)),
+                ("Example Performer", Some(FIRST)),
+                ("Example Performer", Some(FIRST)),
+                ("E. Performer", Some(FIRST)),
+                ("E. Performer", Some(FIRST)),
+            ],
+            vec!["example performer"],
+        ),
+        (
+            "contradictory homonym",
+            2,
+            false,
+            vec![
+                ("Shared Player", Some(SECOND)),
+                ("Second Player", Some(SECOND)),
+                ("Shared Player", Some(FIRST)),
+                ("First Player", Some(FIRST)),
+            ],
+            vec!["first player", "second player", "shared player"],
+        ),
+        (
+            "ignored CUE container",
+            1,
+            true,
+            vec![
+                ("Visible Player", None),
+                ("Other Player", Some(FIRST)),
+                ("Hidden Alias", None),
+            ],
+            vec!["hidden alias", "other player", "visible player"],
+        ),
+    ];
+    let mut observations = Vec::new();
+    for (case, member_count, cue, names, expected_keys) in cases {
+        let ordinary: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(index, (name, mbid))| {
+                let album = if index < member_count {
+                    "Member album"
+                } else {
+                    "Other album"
+                };
+                let path = if index < member_count {
+                    format!("/music/0-disc.files/Members/{index:02}.flac")
+                } else {
+                    format!("/music/z-files/Other/{index:02}.flac")
+                };
+                let mut file = track(
+                    &path,
+                    &[
+                        ("title", &format!("Placement {index}")),
+                        ("artist", name),
+                        ("albumartist", name),
+                        ("album", album),
+                        ("tracknumber", &(index + 1).to_string()),
+                    ],
+                    1000,
+                );
+                if let Some(mbid) = mbid {
+                    file.tags.insert("musicbrainz_artistid", *mbid);
+                    file.tags.insert("musicbrainz_albumartistid", *mbid);
+                }
+                file.tags.properties.container = "flac".into();
+                file.tags.properties.sample_rate = Some(44_100);
+                file.tags.properties.channels = Some(2);
+                file.tags.properties.bit_depth = Some(16);
+                file
+            })
+            .collect();
+        let mut compared = Vec::new();
+        for packed in [false, true] {
+            let mut input = ordinary.clone();
+            if packed {
+                let mut physical = track("/music/0-disc.iso", &[], 1000);
+                physical.tags.properties.container = "iso".into();
+                physical.tags.properties.codec = "data-image".into();
+                physical.tags.properties.duration_ms = None;
+                if case == "consumed image container" {
+                    // Non-CUE add_file still consumes physical artist tags.
+                    // Move this member's sole MBID proof to that container.
+                    for key in ["artist", "albumartist"] {
+                        physical.tags.insert(key, "Container Player");
+                    }
+                    for key in ["musicbrainz_artistid", "musicbrainz_albumartistid"] {
+                        physical.tags.insert(key, FIRST);
+                    }
+                }
+                if cue {
+                    physical.path = "/music/0-cue/disc.ape".into();
+                    physical.tags.properties = ordinary[0].tags.properties.clone();
+                    physical.tags.properties.container = "ape".into();
+                    physical.tags.properties.codec = "ape".into();
+                    // A CUE performer replaces these physical artist tags;
+                    // cue::metadata does not copy their artist identifiers.
+                    for key in ["artist", "albumartist"] {
+                        physical.tags.insert(key, "Hidden Alias");
+                    }
+                    for key in ["musicbrainz_artistid", "musicbrainz_albumartistid"] {
+                        physical.tags.insert(key, FIRST);
+                    }
+                }
+                let entries = input
+                    .drain(..member_count)
+                    .enumerate()
+                    .map(|(index, file)| {
+                        let mut tags = file.tags;
+                        if case == "consumed image container" {
+                            tags.fields.remove("musicbrainz_artistid");
+                            tags.fields.remove("musicbrainz_albumartistid");
+                        }
+                        if cue {
+                            tags.properties = physical.tags.properties.clone();
+                        }
+                        crate::data_image::Entry {
+                            path: if cue {
+                                "cue-track-01".into()
+                            } else {
+                                format!("Members/{index:02}.flac")
+                            },
+                            size: file.size,
+                            tags,
+                            cue: cue.then(|| crate::cue::Range {
+                                sheet: "disc.cue".into(),
+                                number: 1,
+                                start: 0,
+                                end: 44_100,
+                            }),
+                        }
+                    })
+                    .collect();
+                physical.tags.data_image = Some(crate::data_image::Metadata {
+                    filesystem: if cue { crate::cue::FORMAT } else { "iso9660" }.into(),
+                    entries,
+                });
+                input.push(physical);
+            }
+            let catalog = build(input.clone(), vec!["/music".into()], 7, &[]);
+            input.reverse();
+            let permuted = build(input, vec!["/music".into()], 7, &[]);
+            let stored = crate::store::to_json(&catalog);
+            assert_eq!(
+                stored,
+                crate::store::to_json(&permuted),
+                "{case}, packed={packed}"
+            );
+            let restored = crate::store::from_json(&stored).unwrap();
+            assert_eq!(restored.tracks.len(), names.len());
+            let actual = shape(&restored);
+            if !packed {
+                assert_eq!(
+                    actual
+                        .artists
+                        .iter()
+                        .map(|artist| artist.0.as_str())
+                        .collect::<Vec<_>>(),
+                    expected_keys,
+                    "ordinary-file control for {case}"
+                );
+                if case == "frequency" {
+                    assert_eq!(actual.artists[0].3, vec!["e performer"]);
+                }
+            }
+            compared.push(actual);
+        }
+        let packed = compared.pop().unwrap();
+        let ordinary = compared.pop().unwrap();
+        if packed != ordinary {
+            observations.push(format!(
+                "{case}: ordinary={ordinary:#?}, packed={packed:#?}"
+            ));
+        }
+    }
+    assert!(observations.is_empty(), "{}", observations.join("\n"));
+}
+
+#[test]
 fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue_fallbacks() {
     let entries = [
         (
