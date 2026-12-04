@@ -69,6 +69,97 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn m0_audit_restore_admits_integrity_only_archives_and_describes_the_actual_destination() {
+    let fixture = Fixture::new("integrity_only_restore");
+    let mut retained = user::UserData::default();
+    retained.client_preferences.push(user::ClientPreference {
+        owner: user::LOCAL_USER.into(),
+        key: "phemios.retained".into(),
+        value: "true".into(),
+    });
+    user::save(&retained, &user::user_path(&fixture.data)).unwrap();
+    store::save_catalog_only(
+        &model::Catalog {
+            roots: vec!["keep-this-root".into()],
+            ..Default::default()
+        },
+        &store::catalog_path(&fixture.data),
+    )
+    .unwrap();
+    sources::save(
+        &sources::Sources::default(),
+        &sources::sources_path(&fixture.data),
+    )
+    .unwrap();
+    let unrelated: Vec<_> = [store::CATALOG_FILE, user::USER_FILE, sources::SOURCES_FILE]
+        .into_iter()
+        .map(|name| {
+            (
+                fixture.data.join(name),
+                std::fs::read(fixture.data.join(name)).unwrap(),
+            )
+        })
+        .collect();
+    let digest = flaccompagnon_core::hash::FileDigest {
+        md5: "a".repeat(32),
+        sha256: "b".repeat(64),
+        crc32: "c".repeat(8),
+    };
+    let evidence = aede_core::integrity_store::Store {
+        legacy_captured: true,
+        rip_references: std::collections::BTreeMap::from([(
+            "release:retained-edition".into(),
+            std::collections::BTreeMap::from([("track:retained-source".into(), digest)]),
+        )]),
+        ..Default::default()
+    };
+    let evidence_json = aede_core::integrity_store::to_json(&evidence).unwrap();
+    let archive = fixture.directory.join("integrity-only.json");
+    for version in [5, backup::BACKUP_FORMAT_VERSION] {
+        let bundle = Backup {
+            physical_photos: Part::Empty,
+            integrity: Part::Held(evidence_json.clone()),
+            made_at: 42,
+            made_by: "audit".into(),
+            catalog: Part::Empty,
+            conclusions: Part::Empty,
+            user: Part::Empty,
+            sources: Part::Empty,
+            accounts: Part::Empty,
+            parental: Part::Empty,
+        };
+        let mut document = backup::to_json(&bundle);
+        document.set("format_version", version.into());
+        std::fs::write(&archive, document.to_string_pretty()).unwrap();
+        let archive_before = std::fs::read(&archive).unwrap();
+        let result = fixture.run("restore", &archive);
+        assert_eq!(std::fs::read(&archive).unwrap(), archive_before);
+        for (path, before) in &unrelated {
+            assert_eq!(std::fs::read(path).unwrap(), *before, "{}", path.display());
+        }
+        assert!(
+            result.status.success(),
+            "an independently restorable integrity part was refused (version {version}): {result:?}"
+        );
+        let output = String::from_utf8_lossy(&result.stdout);
+        let summary = output
+            .lines()
+            .find(|line| line.contains("integrity references"))
+            .expect("integrity must appear before confirmation");
+        assert!(summary.contains("nothing there yet"), "{output}");
+        assert!(output.contains("1 store restored"), "{output}");
+        let restored = aede_core::integrity_store::load(&fixture.data)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            aede_core::integrity_store::to_json(&restored).unwrap(),
+            evidence_json
+        );
+        std::fs::remove_file(aede_core::integrity_store::path(&fixture.data)).unwrap();
+    }
+}
+
+#[test]
 fn a_backup_cannot_replace_an_active_store_or_library_audio() {
     let fixture = Fixture::new("protected_output");
     let path = user::user_path(&fixture.data);

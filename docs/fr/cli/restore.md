@@ -14,6 +14,8 @@ Le catalogue est une photographie de la date de sauvegarde. Exécuter scan ensui
 
 La version 5 ajoute les références d’intégrité originales (MD5/SHA-256), les dernières observations et les points de reprise. Les anciennes sauvegardes préservent ce magasin lorsqu’il est absent. Une référence illisible empêche une sauvegarde incomplète ; une restauration est refusée pendant un contrôle global en cours. Les observations initiales ne certifient pas le rip du CD.
 
+Une partie d’intégrité compatible peut être restaurée seule. L’aperçu indique la destination réelle de chaque magasin inclus, y compris les références d’intégrité. Les photographies physiques gérées sont décrites séparément, car elles occupent plusieurs fichiers ; elles ne décalent pas les destinations des magasins et ne masquent pas la dernière partie.
+
 ## Syntaxe et arguments
 
 ```text

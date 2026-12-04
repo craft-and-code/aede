@@ -2,7 +2,7 @@
 //!
 //! Two commands rather than `backup --restore`, and the reason is the one that
 //! renamed `artwork` to `extract`: **a command that writes is named for the
-//! writing.** Restoring replaces up to six stores at once — the most destructive
+//! writing.** Restoring replaces store files and managed photographs — the most destructive
 //! thing this program can be asked to do to its own data — and hiding that
 //! direction behind an option on a command called *backup* would put the
 //! dangerous half under the reassuring name.
@@ -28,6 +28,8 @@ use aede_core::{accounts, conclusions, parental, sources, store, user};
 use super::Res;
 use crate::args::Args;
 use crate::ui;
+
+const STORE_FILE_COUNT: usize = 7;
 
 /// Where the file goes, or where it comes from.
 ///
@@ -131,7 +133,7 @@ pub fn restore(args: &Args) -> Res {
 
     // Said before the question is asked, not after it is answered: a reader
     // agreeing to "replace files" has agreed to nothing they can picture.
-    let into = [
+    let into: [_; STORE_FILE_COUNT] = [
         store::catalog_path(&data),
         conclusions::conclusions_path(&data),
         user::user_path(&data),
@@ -142,13 +144,18 @@ pub fn restore(args: &Args) -> Res {
     ];
     preflight_restore(&held, &path, &data, &into)?;
     let mut writing = 0usize;
-    for ((name, state), path) in summarise(&held, "not in this backup").iter().zip(&into) {
+    // Photographs are several managed files, not a single store destination.
+    let [photographs, store_parts @ ..] = summarise(&held, "not in this backup");
+    let parts = std::iter::once((photographs, None))
+        .chain(store_parts.into_iter().zip(into.iter().map(Some)));
+    for ((name, state), path) in parts {
         match state {
             Doing::Write(what) => {
                 writing += 1;
-                let here = match path.exists() {
-                    true => "replaces what is there",
-                    false => "nothing there yet",
+                let here = match path {
+                    Some(path) if path.exists() => "replaces what is there",
+                    Some(_) => "nothing there yet",
+                    None => "managed photograph files",
                 };
                 println!("  {name:<18} {what} — {}", ui::dim(here));
             }
@@ -188,16 +195,16 @@ pub fn restore(args: &Args) -> Res {
 
 /// Rejects known-invalid destinations before any store can be replaced.
 /// Each subsequent save is atomic on its own, but an unexpected later I/O
-/// failure can still leave a partial restore across the six separate files.
+/// failure can still leave a partial restore across the separate files.
 fn preflight_restore(
     held: &Backup,
     archive: &std::path::Path,
     data: &std::path::Path,
-    into: &[std::path::PathBuf; 7],
+    into: &[std::path::PathBuf; STORE_FILE_COUNT],
 ) -> Res {
     let data = data.canonicalize()?;
     let archive = archive.canonicalize()?;
-    let writing = [
+    let writing: [_; STORE_FILE_COUNT] = [
         held.catalog.held().is_some(),
         held.conclusions.held().is_some(),
         held.user.held().is_some(),
@@ -309,15 +316,15 @@ impl Doing {
     }
 }
 
-/// The seven stores of a backup, named and described, in a fixed order.
+/// The store files and managed photographs, named in a fixed order.
 ///
 /// **One function for both commands.** `backup` and `restore` talk about the
-/// same seven things, and two lists of wording would have drifted the first
+/// same parts, and two lists of wording would have drifted the first
 /// time a field was added to one of them — the same reason the role vocabulary
 /// is one table read in both directions. Only the words for "there is none"
 /// differ, because they mean different things on the way out and on the way in,
 /// so that one is passed in.
-fn summarise(held: &Backup, nothing: &str) -> [(&'static str, Doing); 8] {
+fn summarise(held: &Backup, nothing: &str) -> [(&'static str, Doing); STORE_FILE_COUNT + 1] {
     [
         (
             "physical photographs",

@@ -14,6 +14,8 @@ The catalog is the snapshot taken on the backup date. Run scan afterward to reco
 
 Version 5 includes original file integrity references (MD5/SHA-256), last observations and resumable checkpoints. Older archives preserve an absent integrity store. Unreadable references refuse an incomplete backup; restoration refuses an active global check. An initial observation does not certify the original CD rip.
 
+A supported integrity part can be restored on its own. The preview names the actual destination of each included store, including integrity references. Managed physical photographs are described separately because they span several files; they do not shift the store destinations or hide the final part.
+
 ## Syntax and arguments
 
 ```text
