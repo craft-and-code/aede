@@ -40,6 +40,8 @@ Artist identity evidence follows the metadata records actually consumed by graph
 
 Edition classification and diagnosis use each selected member’s codec, precision and channels rather than its shared container properties. Relation rule 6 rebuilds older inferred edition links on load without rescanning or changing the storage format. Track duplicate diagnostics use member artist/title metadata without container fallback. Recoverable-byte estimates exclude shared image/native selections, including album-level estimates; identifying a repeated member never makes its entire physical image disposable.
 
+The album mixed-quality diagnostic also consumes selected-programme codecs/sample rates. A real ISO's FLAC and PCM members must produce the warning in both human and JSON CLI output; retained rate differences remain visible. Ordinary albums and homogeneous ISO/CUE/SACD programmes retain their existing results and physical report paths. This diagnostic needs no rescan because it reuses retained member facts.
+
 Cover completeness and missing-cover diagnostics share retained per-edition presence: member artwork belongs to its own internal album, while ordinary, sidecar and CUE evidence keep their established scopes. Missing-track/disc diagnostics read an ordinary image member's own declared totals. CUE retains physical APE totals, which are not copied into every programme tag record.
 
 ## Queries, private interchange and presentation
@@ -51,6 +53,8 @@ The shared CLI CSV separator parser refuses quote, CR and LF before report publi
 Literal filters preserve punctuation and quote semantics. Runnable continuation commands remain complete, shell-quoted and untruncated; terminal display width/control escaping stays separate from machine exports. Aggregate totals saturate rather than wrapping. Album integrity summaries distinguish partial/no-check evidence from verified intact results.
 
 Exact `ref:=` selection compares the full stable track token literally, including case, punctuation and image-member coordinates, as `EntityRef::resolve` does. Textual `ref:` searches and normalized title/name comparisons retain their existing semantics. Boolean composition, sorting and pagination cannot widen an exact reference into a neighboring source.
+
+Fractional duration boundaries shift decimal units before float conversion, so 1.001 seconds retains its 1001-ms endpoint across equality, ordering and inclusive ranges. Fractional millisecond bounds and scientific notation keep their existing admission. Minute/second input converts its fractional seconds separately; query-editor output moves the decimal point without another floating division, preserving rule round trips and readable seconds. Core and real CLI JSON/SQLite cases retain sorting, windows and source/store bytes.
 
 Explicit country sorting shares the other listings' ascending/descending rules and alphabetical tie breaking before pagination. The default largest-artist-count-first order remains unchanged.
 
