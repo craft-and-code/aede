@@ -63,6 +63,8 @@ Root inventories, whole-library diagnostics, catalogue/task event streams, share
 
 Native PCM reserves a short lease only after its format is ready, before transmitting audio. Reservations are at most ten seconds and stop at a schedule/budget boundary. Live credentials, policy and windows are rechecked; stream completion, stop, seek, disconnect and failures settle the current reservation. Already transmitted PCM remains charged when closing, even without an acknowledgement; up to one second of received but unplayed prebuffer may therefore count. Supervised PCM is paced to at most one second ahead of real time and never beyond its grant, so dishonest rapid acknowledgements cannot download an unlimited track. Existing unsupervised PCM streams are stopped if the account becomes supervised.
 
+Quota activation and settlement each have a two-second connection wait, interruptible by server shutdown even when the blocking pool is saturated. The producer's event receiver is closed before settlement waits for a worker. Retirement prevents queued work from activating or renewing a grant; settlement retains its own worker lifetime independently of the connection wait. A timeout does not refund already transmitted PCM or turn unacknowledged audio into listening history.
+
 For direct radio and podcast audio, a cooperating native client must reserve before starting, renew while playing and release on pause/stop/logout:
 
 ```json

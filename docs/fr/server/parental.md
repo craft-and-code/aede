@@ -43,6 +43,8 @@ Les inventaires de dossiers, diagnostics globaux, flux d’événements du catal
 
 Le transport PCM réserve une autorisation courte lorsque le format est prêt, avant l’émission du son. Elle dure au plus dix secondes et s’arrête à une limite d’horaire ou de budget. Les identifiants, règles et horaires sont vérifiés pendant l’écoute. Fin, arrêt, déplacement, déconnexion et erreur soldent la réservation. Le PCM déjà transmis reste compté à la fermeture, même sans acquittement ; jusqu’à une seconde reçue mais pas encore jouée peut donc être imputée. Le PCM supervisé ne peut être émis qu’avec une seconde d’avance au maximum et dans les limites de l’autorisation : des acquittements artificiellement rapides ne permettent pas de télécharger toute la piste. Une lecture initialement non supervisée s’arrête si le compte devient supervisé.
 
+L’activation et le règlement du quota imposent chacun au plus deux secondes d’attente à la connexion, avec interruption par l’arrêt du serveur même si le pool de travail est saturé. Le canal du producteur est fermé avant d’attendre un travailleur pour le règlement. La fermeture de la session empêche les tâches encore en attente d’activer ou de renouveler une autorisation ; le travail de règlement conserve sa propre durée de vie indépendamment de l’attente de la connexion. Un dépassement de délai ne rembourse pas le PCM déjà transmis et ne transforme pas le son non acquitté en historique d’écoute.
+
 Pour les radios et podcasts lus directement, le client natif doit réserver avant le démarrage, renouveler pendant l’écoute et libérer à la pause, l’arrêt ou la déconnexion :
 
 ```json

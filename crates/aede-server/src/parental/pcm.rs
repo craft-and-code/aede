@@ -1,7 +1,7 @@
 //! Bounded PCM reservations retain transmitted prebuffers independently of history.
 use super::*;
 use aede_core::parental::LeaseGrant;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
 struct Held {
     grant: LeaseGrant,
@@ -12,6 +12,7 @@ pub(crate) struct Session {
     owner: String,
     captured: auth::Principal,
     held: BlockingMutex<Option<Held>>,
+    closing: AtomicBool,
     observed_ms: AtomicU64,
     sent_ms: AtomicU64,
     started: std::sync::OnceLock<Instant>,
@@ -110,6 +111,9 @@ impl Session {
             data.check_schedule(&self.owner, now, &Media::Music { track: None })
                 .map_err(|reason| refused(&reason))?;
             let held = self.held.lock().map_err(|_| unavailable())?;
+            if self.closing.load(Ordering::Acquire) {
+                return Err(unavailable());
+            }
             if held.as_ref().is_none_or(|held| now < held.grant.expires_at) {
                 return Ok(());
             }
@@ -136,6 +140,9 @@ impl Session {
         let mut data = load(state)?;
         let now = clock();
         let mut held = self.held.lock().map_err(|_| unavailable())?;
+        if !close && self.closing.load(Ordering::Acquire) {
+            return Err(unavailable());
+        }
         let Some(held) = held.as_mut() else {
             return Ok(());
         };
@@ -173,12 +180,17 @@ impl Session {
         }
         save(state, &data)
     }
-    pub(crate) async fn close(self: &Arc<Self>, state: &ApiState) -> Result<(), ApiError> {
+    pub(crate) fn close(
+        self: &Arc<Self>,
+        state: &ApiState,
+    ) -> impl std::future::Future<Output = Result<(), ApiError>> {
+        // Retirement must start even when shutdown wins before the caller
+        // polls the returned future. The worker retains the actual settlement.
+        self.closing.store(true, Ordering::Release);
         let held = self.clone();
         let for_work = state.clone();
-        tokio::task::spawn_blocking(move || held.refresh(&for_work, true))
-            .await
-            .unwrap_or_else(|_| Err(unavailable()))
+        let worker = tokio::task::spawn_blocking(move || held.refresh(&for_work, true));
+        async move { worker.await.unwrap_or_else(|_| Err(unavailable())) }
     }
     pub(crate) async fn activate(self: &Arc<Self>, state: &ApiState) -> Result<(), ApiError> {
         let session = self.clone();
@@ -188,6 +200,9 @@ impl Session {
             finish(&state)?;
             auth::recheck(&state, &session.captured)?;
             let mut held = session.held.lock().map_err(|_| unavailable())?;
+            if session.closing.load(Ordering::Acquire) {
+                return Err(unavailable());
+            }
             if held.is_some() {
                 return Ok(());
             }
@@ -230,6 +245,7 @@ pub(crate) async fn begin(
         owner,
         captured: captured.clone(),
         held: BlockingMutex::new(None),
+        closing: AtomicBool::new(false),
         observed_ms: AtomicU64::new(0),
         sent_ms: AtomicU64::new(0),
         started: std::sync::OnceLock::new(),

@@ -1833,3 +1833,245 @@ fn native_source_channel_profile_duplicates_are_refused_before_queue_or_pcm() {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     });
 }
+
+#[test]
+fn pcm_quota_activation_and_settlement_do_not_hold_shutdown_behind_the_blocking_pool() {
+    let mut failures = Vec::new();
+    for (closing, stop_server) in [(false, true), (true, true), (false, false)] {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(if closing { 2 } else { 1 })
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let fixture = Fixture::new();
+            let installed = install_wav(&fixture, 128_000).await;
+            let accounts = fixture.accounts();
+            let (principal, _) =
+                auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap())
+                    .unwrap();
+            let mut rules = aede_core::parental::Policy {
+                enabled: true,
+                ..Default::default()
+            };
+            for day in &mut rules.days {
+                day.limit_seconds = Some(60);
+            }
+            let policy_path = aede_core::parental::path(&fixture.0.data_dir);
+            let mut policies = aede_core::parental::ParentalStore::default();
+            policies.set_policy(&principal.owner, rules, 0).unwrap();
+            policies.save(&policy_path).unwrap();
+            let state =
+                crate::parental::scoped(fixture.0.clone(), principal.owner.clone(), false, false)
+                    .await
+                    .unwrap();
+            let before = std::fs::read(&policy_path).unwrap();
+            let reference = EntityRef::parse_token(&installed.reference).unwrap();
+            let (sources, catalog) = current_sources(&state, &[reference]).await.unwrap();
+            let start = Start::parse(
+                &serde_json::json!({
+                    "type":"start", "track":installed.reference, "normalize":"off"
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let settings = settings(catalog, state.data_dir.clone(), &start);
+            let (mut socket, client, server) =
+                crate::playback_test_support::socket_pair(auth::session_token(&principal)).await;
+            let mut client = Some(client);
+            let (sender, mut receiver) = mpsc::channel(PRODUCER_EVENTS);
+            let pressure = sender.clone();
+            let mut shutdown = state.shutdown.subscribe();
+            let mut timeline = ListeningTimeline::default();
+            let mut playback = Box::pin(drive(
+                &mut socket,
+                &state,
+                &principal,
+                &mut receiver,
+                &mut shutdown,
+                &sources,
+                DriveMode {
+                    album_preparation: false,
+                    queue: false,
+                    interactive: None,
+                },
+                &mut timeline,
+            ));
+            // With no producer events, the first authorization tick is the only
+            // ready branch. Drain its account/policy/account workers before
+            // introducing pressure at the distinct quota publication boundary.
+            for _ in 0..4 {
+                std::future::poll_fn(|context| {
+                    assert!(playback.as_mut().poll(context).is_pending());
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                tokio::task::spawn_blocking(|| ()).await.unwrap();
+            }
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let for_producer = cancelled.clone();
+            let producer_sources = sources.clone();
+            let producer = tokio::task::spawn_blocking(move || {
+                producer::produce(producer_sources, settings, sender, for_producer)
+            });
+            let saturated = tokio::time::timeout(Duration::from_secs(2), async {
+                while pressure.capacity() > 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .is_ok();
+            let mut held = None;
+            let mut reader = None;
+            let mut reader_release = None;
+            let mut received_frames = 0;
+            let mut premature_end = None;
+            let reached_boundary = if closing {
+                let (ready, received) = tokio::sync::oneshot::channel();
+                let (release, wait) = std::sync::mpsc::channel::<()>();
+                reader_release = Some(release);
+                let mut client = client.take().unwrap();
+                reader = Some(std::thread::spawn(move || {
+                    let mut saw_format = false;
+                    let frames = loop {
+                        match client.next() {
+                            ServerFrame::Text(value) if value["type"] == "format" => {
+                                saw_format = true;
+                            }
+                            ServerFrame::Binary(bytes) if saw_format => {
+                                break bytes.len() as u64 / 4;
+                            }
+                            other => panic!(
+                                "expected admitted PCM, got {}",
+                                match other {
+                                    ServerFrame::Text(value) => value.to_string(),
+                                    ServerFrame::Binary(_) => "binary before format".into(),
+                                    ServerFrame::Close => "close".into(),
+                                }
+                            ),
+                        }
+                    };
+                    let _ = ready.send(frames);
+                    let _ = wait.recv_timeout(Duration::from_secs(15));
+                }));
+                let ready = tokio::select! {
+                    ready = received => ready.ok(),
+                    end = playback.as_mut() => { premature_end = Some(end); None },
+                    _ = tokio::time::sleep(Duration::from_secs(3)) => None,
+                };
+                if let Some(frames) = ready {
+                    received_frames = frames;
+                    let full = tokio::time::timeout(Duration::from_secs(2), async {
+                        while pressure.capacity() > 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .is_ok();
+                    held = Some(crate::test_support::hold_blocking_worker().await);
+                    full
+                } else {
+                    false
+                }
+            } else {
+                // The ready format is selected after the already-drained first
+                // auth tick; activation now queues behind the real producer.
+                std::future::poll_fn(|context| {
+                    assert!(playback.as_mut().poll(context).is_pending());
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                true
+            };
+            if stop_server {
+                state.shutdown.send(()).unwrap();
+            }
+            let outcome = match premature_end {
+                Some(end) => Ok(end),
+                None => tokio::time::timeout(
+                    if stop_server { Duration::from_millis(500) } else { Duration::from_secs(5) },
+                    playback.as_mut(),
+                ).await,
+            };
+            let expected = if stop_server { "server_shutdown" } else { "parental_policy_unavailable" };
+            let stopped = matches!(outcome, Ok(DriveEnd { completed: false, failure: Some(failure), .. }) if failure.code == expected);
+            // Release every real worker before inspecting/asserting: even the
+            // old driver's unbounded wait must not strand this test runtime.
+            drop(playback);
+            cancelled.store(true, AtomicOrdering::Release);
+            receiver.close();
+            drop(receiver);
+            if let Some((release, worker)) = held {
+                drop(release);
+                worker.await.unwrap();
+            }
+            let _ = producer.await.unwrap();
+            if closing {
+                // A noop can finish on the other worker while settlement is
+                // still writing. Occupy both workers after earlier jobs before
+                // reading the ledger or dropping its fixture.
+                let (first_release, first_worker) =
+                    crate::test_support::hold_blocking_worker().await;
+                let (second_release, second_worker) =
+                    crate::test_support::hold_blocking_worker().await;
+                drop(first_release);
+                drop(second_release);
+                first_worker.await.unwrap();
+                second_worker.await.unwrap();
+            } else {
+                tokio::task::spawn_blocking(|| ()).await.unwrap();
+            }
+            drop(socket);
+            let mut abandoned_wire = Vec::new();
+            if let Some(mut client) = client {
+                abandoned_wire = std::mem::take(&mut client.buffered);
+                client.stream.read_to_end(&mut abandoned_wire).unwrap();
+            }
+            drop(reader_release);
+            if let Some(reader) = reader {
+                reader.join().unwrap();
+            }
+            server.abort();
+            if !saturated || !reached_boundary {
+                failures.push(format!(
+                    "closing={closing}: real producer/quota boundary was not reached"
+                ));
+            }
+            if !stopped {
+                failures.push(format!(
+                    "closing={closing}, shutdown={stop_server}: quota wait exceeded its cancellation/deadline boundary"
+                ));
+            }
+            if closing {
+                let settled = aede_core::parental::ParentalStore::load_optional(&policy_path)
+                    .unwrap()
+                    .unwrap();
+                let status = settled
+                    .status(
+                        &principal.owner,
+                        clock::now_seconds(),
+                        &aede_core::parental::Media::Music { track: None },
+                    )
+                    .unwrap();
+                if status.day_used_seconds * 1000 < frames_to_milliseconds(received_frames, 8000) {
+                    failures
+                        .push("closing=true: transmitted PCM was refunded during shutdown".into());
+                }
+            } else if std::fs::read(&policy_path).unwrap() != before {
+                failures.push(
+                    "closing=false: abandoned activation published a late quota reservation".into(),
+                );
+            }
+            if !closing && !abandoned_wire.is_empty() {
+                failures.push("closing=false: abandoned activation published format/audio".into());
+            }
+            if user::user_path(&state.data_dir).exists() {
+                failures.push(format!(
+                    "closing={closing}: unacknowledged PCM invented private listening data"
+                ));
+            }
+        });
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

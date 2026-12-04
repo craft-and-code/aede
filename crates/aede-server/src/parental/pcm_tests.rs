@@ -51,6 +51,7 @@ impl Controlled {
                 base_ms: 0,
                 sent_base_ms: 0,
             })),
+            closing: AtomicBool::new(false),
             observed_ms: AtomicU64::new(0),
             sent_ms: AtomicU64::new(0),
             started: std::sync::OnceLock::new(),

@@ -1242,6 +1242,21 @@ async fn check_authorized(state: &ApiState, captured: &auth::Principal, touch: b
         && publication == state.parental.catalog_revision()
 }
 
+async fn quota_update(
+    operation: impl std::future::Future<Output = Result<(), ApiError>>,
+    shutdown: &mut crate::shutdown::Receiver,
+) -> Result<(), StreamFailure> {
+    tokio::select! {
+        biased;
+        _ = shutdown.recv() => Err(StreamFailure::SERVER_SHUTDOWN),
+        result = tokio::time::timeout(AUTH_CHECK_TIMEOUT, operation) => match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(StreamFailure::parental(error.code)),
+            Err(_) => Err(StreamFailure::parental("parental_policy_unavailable")),
+        },
+    }
+}
+
 async fn send_json(socket: &mut WebSocket, value: impl Serialize) -> Result<(), ()> {
     let payload = serde_json::to_string(&value).map_err(|_| ())?;
     events::send_message(socket, Message::Text(payload)).await
@@ -1405,12 +1420,15 @@ async fn drive(
         socket, &owned, captured, receiver, shutdown, sources, mode, timeline,
     )
     .await;
+    // Release a producer blocked on its bounded channel before quota cleanup
+    // needs another worker from the same blocking pool.
+    receiver.close();
     if let Some(session) = &owned.parental_pcm {
         if let Some(rate) = end.sample_rate {
             session.observe(frames_to_milliseconds(end.acknowledged_frames, rate));
         }
-        if let Err(error) = session.close(&owned).await {
-            end.failure = Some(StreamFailure::parental(error.code));
+        if let Err(failure) = quota_update(session.close(&owned), shutdown).await {
+            end.failure = Some(failure);
             end.notify = true;
             end.completed = false;
         }
@@ -1551,12 +1569,12 @@ async fn drive_inner(
     };
     let mut acknowledgements = Acknowledgements::with_window(format.max_unacknowledged_frames);
     if let Some(session) = &state.parental_pcm
-        && let Err(error) = session.activate(state).await
+        && let Err(failure) = quota_update(session.activate(state), shutdown).await
     {
         return DriveEnd::stopped(
             &acknowledgements,
             Some(format.sample_rate),
-            Some(StreamFailure::parental(error.code)),
+            Some(failure),
             true,
         );
     }
