@@ -51,8 +51,8 @@ jobs:
           python3 tools/build_site_tests.py
       - name: Fetch locked build dependencies
         run: cargo fetch --locked
-      - name: Inventory active unit tests without executing them
-        run: python3 tools/project-stats.py --tests --output target/project-stats.json
+      - name: Inventory workspace Rust tests without executing them
+        run: python3 tools/project-stats.py --tests --all-tests --output target/project-stats.json
       - name: Build the bilingual website from Markdown
         run: python3 tools/build-site.py --check --project-stats target/project-stats.json
       - name: Build Rust API documentation

@@ -568,6 +568,7 @@ def project_statistics(report: dict, language: str) -> str:
         ]),
         "Les lignes physiques incluent les commentaires et les lignes vides. Les sources de test et les exemples restent distingués du code de production." if french else "Physical lines include comments and blank lines. Test sources and examples remain distinct from production code.",
         "Le nombre de commits couvre les ancêtres accessibles depuis la révision HEAD de cette publication, merges compris, sans compter les autres branches non fusionnées. Le seuil arrondi n’est publié que lorsque l’historique Git local est complet ; un historique partiel ou absent laisse le total indisponible. Aucun historique n’est récupéré sur le réseau pendant ce calcul." if french else "The commit count covers ancestors reachable from this publication’s HEAD revision, including merges, without counting other unmerged branches. The rounded lower bound is published only when the local Git history is complete; partial or missing history leaves the total unavailable. The calculation never fetches history over the network.",
+        "**Lignes physiques par crate**" if french else "**Physical lines by crate**",
         table(("Crate", "Production", "Tests", "Exemples" if french else "Examples", "Total"), [
             (crate["name"], *(number(crate[kind]["physical_lines"]) for kind in ("production", "tests", "examples", "total"))) for crate in source["crates"]
         ]),
@@ -579,9 +580,23 @@ def project_statistics(report: dict, language: str) -> str:
     if unit is None:
         result.append("**TU actifs : inventaire indisponible pour cette publication.** Aucun nombre n’est déduit des attributs `#[test]` dans les fichiers source." if french else "**Active unit tests: no inventory was supplied for this publication.** No count is inferred from source-file `#[test]` attributes.")
         result.append("Pour fournir un inventaire actuel :" if french else "To supply a current inventory:")
-        result.append("```sh\npython3 tools/project-stats.py --tests --json --output target/project-stats.json\npython3 tools/build-site.py --project-stats target/project-stats.json --check\n```")
+        result.append("```sh\npython3 tools/project-stats.py --tests --all-tests --json --output target/project-stats.json\npython3 tools/build-site.py --project-stats target/project-stats.json --check\n```")
     else:
         result.append("**" + unit["display"][language] + "**")
+        complete = unit.get("all_tests")
+        result.append("**Tests Rust par crate — nombres exacts**" if french else "**Rust tests by crate — exact counts**")
+        if complete:
+            rows = complete["by_crate"]
+            totals = [sum(row[kind]["active"] for row in rows) for kind in ("unit", "integration", "documentation")]
+            result.append(table(("Crate", "Unitaires" if french else "Unit", "Intégration" if french else "Integration", "Doctests", "Total actifs" if french else "Total active", "Ignorés" if french else "Ignored", "Enregistrés" if french else "Registered"), [
+                (row["name"], *(number(row[kind]["active"]) for kind in ("unit", "integration", "documentation")), number(row["active"]), number(row["ignored"]), number(row["total"])) for row in rows
+            ] + [("**Aède**", *(number(value) for value in totals), number(complete["active"]), number(complete["ignored"]), number(complete["total"]))]))
+            result.append("Le total actif additionne les tests unitaires, d’intégration et de documentation du workspace. Les tests ignorés sont indiqués séparément ; les tests des outils Python et les configurations optionnelles non sélectionnées ne sont pas inclus." if french else "The active total adds workspace unit, integration and documentation tests. Ignored tests are listed separately; Python helper tests and unselected optional configurations are not included.")
+        else:
+            result.append(table(("Crate", "TU actifs" if french else "Active unit tests", "Ignorés" if french else "Ignored", "Enregistrés" if french else "Registered"), [
+                (row["name"], number(row["active"]), number(row["ignored"]), number(row["total"])) for row in unit["by_crate"]
+            ] + [("**Aède**", number(unit["active"]), number(unit["ignored"]), number(unit["total"]))]))
+            result.append("L’inventaire fourni ne comprend que les tests unitaires : le total Rust complet est indisponible. Ajouter `--all-tests` à la commande d’inventaire pour inclure intégration et doctests." if french else "The supplied inventory contains only unit tests: the complete Rust total is unavailable. Add `--all-tests` to the inventory command to include integration tests and doctests.")
         result.append("Ce seuil arrondi provient des tests enregistrés dans les exécutables Cargo de bibliothèque et de binaire, après exclusion des tests ignorés. Les tests d’intégration, doctests et tests des outils Python sont distincts. Le comptage n’exécute aucun corps de test et ne prouve pas leur réussite." if french else "This rounded lower bound comes from registered Cargo library/binary tests, excluding ignored tests. Integration tests, doctests and Python helper tests are separate. Listing does not execute test bodies or establish that they pass.")
         configuration = unit["configuration"]
         feature_label = "fonctionnalités par défaut" if french else "default features"

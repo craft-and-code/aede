@@ -16,7 +16,7 @@ Generated output, build caches, vendored files, hidden directories, symlinks, mu
 
 Git history is inspected locally, without a fetch or other network request. A shallow checkout is explicitly marked as partial and its project total is unavailable; missing Git, an unreadable history or a source archive without Git metadata also leaves the total unavailable. The Site workflow checks out the complete history before measuring it. On a pull request, the checked-out `HEAD` may include a temporary merge commit created by CI; it is counted when it belongs to that revision's ancestry.
 
-**Active Rust unit tests** come from compiled workspace library and binary test harnesses. The script lists registered tests, subtracts ignored tests and publishes a conservative lower bound rounded to the nearest hundred below the actual count. This figure is recalculated for every publication, rather than copied from an older report. It does not count `#[test]` text. Integration tests, example tests, doctests and Python helper tests are outside this TU count, even though they remain part of verification.
+**Active Rust unit tests** come from compiled workspace library and binary test harnesses. The rounded headline remains a conservative lower bound. The detailed table publishes exact counts for each crate, including crates with no tests, and an Aède total. With `--tests --all-tests`, it distinguishes active unit tests, integration tests and doctests, then adds the three suites for the complete active Rust total. Ignored tests and all registered cases (active plus ignored) have separate columns. The plain `--tests` inventory retains unit-only compatibility and explicitly leaves the complete total unavailable. Example tests, Python helper tests, vendored dependency suites and unselected feature/platform configurations are outside this workspace total.
 
 The inventory records the toolchain, host and feature configuration: conditional tests can differ between platforms or feature sets. Listing a test does not execute it. The published TU figure is available only when an inventory of the current Rust/Cargo sources has been supplied; a missing or stale inventory cannot silently become a current test count. See the [verification workflow](../coding/engineering-rules.md) and [current state](../coding/current-state.md) for actual validation results.
 
@@ -29,14 +29,14 @@ python3 tools/project-stats.py
 python3 tools/project-stats.py --json
 ```
 
-To include active TUs, first provide the existing Rust/native build prerequisites from the [installation guide](install.md). Fetch the locked dependencies explicitly if they are not already cached, then build/list test harnesses offline:
+To include the per-crate and complete Rust totals, first provide the existing Rust/native build prerequisites from the [installation guide](install.md). Fetch the locked dependencies explicitly if they are not already cached, then build/list test harnesses offline:
 
 ```sh
 cargo fetch --locked
-python3 tools/project-stats.py --tests --output target/project-stats.json
+python3 tools/project-stats.py --tests --all-tests --output target/project-stats.json
 python3 tools/build-site.py --check --project-stats target/project-stats.json
 ```
 
-`--tests` does not run the test bodies, play audio or access music files. Use `tools/check.sh` for the complete checks; it also generates the inventory and publishes the documentation from it. The Site workflow generates its own inventory for the Linux/default-feature build. The machine-readable JSON retains exact measurements and provenance for verification; the public TU and commit displays stay rounded. Do not commit generated reports from `target/` or `dist-site/`.
+`--tests` does not run the test bodies, play audio or access music files. Use `tools/check.sh` for the complete checks; it also generates the inventory and publishes the documentation from it. The Site workflow generates its own complete inventory for the Linux/default-feature build. The machine-readable JSON retains exact measurements and provenance for verification; the TU headline and commit display stay rounded; the detailed test table uses exact values. Do not commit generated reports from `target/` or `dist-site/`.
 
-For another configuration, use `--no-default-features` and/or `--features "..."`. Cargo respects the existing `CARGO_TARGET_DIR`; an alternative inventory can be reused with `--test-inventory PATH` only while its Rust/Cargo source fingerprint still matches. Running the publisher without `--project-stats` still generates fresh source and commit statistics and explicitly leaves the TU figure unavailable. Supplying an inventory reuses only its TU data; sources and Git history are always measured again for the current publication.
+For another configuration, use `--no-default-features` and/or `--features "..."`. Cargo respects the existing `CARGO_TARGET_DIR`; an alternative inventory can be reused with `--test-inventory PATH` only while its Rust/Cargo source fingerprint still matches. Running the publisher without `--project-stats` still generates fresh source and commit statistics and explicitly leaves the TU figure unavailable. Supplying an inventory reuses only its test data; sources and Git history are always measured again for the current publication.

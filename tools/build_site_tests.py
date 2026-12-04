@@ -484,7 +484,7 @@ class ProjectStatisticsTests(unittest.TestCase):
             self.assertEqual(2, french.count('<h2 id="'))
             self.assertEqual([], checker.check(fixture.root / "dist-site"))
 
-    def test_valid_inventory_publishes_only_rounded_bilingual_tu_counts_with_fresh_source_totals(self):
+    def test_valid_inventory_keeps_the_rounded_headline_and_publishes_exact_unit_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = StatisticsFixture(directory)
             snapshot = fixture.inventory()
@@ -493,6 +493,9 @@ class ProjectStatisticsTests(unittest.TestCase):
             english = (fixture.root / "dist-site/docs/en/manual/project-statistics.html").read_text(encoding="utf-8")
             self.assertIn("+ de 1 500 TU actifs", french)
             self.assertIn("&gt; 1,500 active unit tests", english)
+            self.assertIn("<td>aede-core</td><td>1 567</td><td>0</td><td>1 567</td>", french)
+            self.assertIn("<strong>Aède</strong></td><td>1,567</td><td>0</td><td>1,567</td>", english)
+            self.assertIn("complete Rust total is unavailable", english)
             for content in (french, english):
                 self.assertIn("x86_64-unknown-linux-gnu", content)
                 self.assertIn("2026-10-03T08:00:00+00:00", content)
@@ -503,6 +506,24 @@ class ProjectStatisticsTests(unittest.TestCase):
                 self.assertNotIn("999 999", content)
                 self.assertNotIn("98,700 commits", content)
                 self.assertNotIn("98 700 commits", content)
+
+    def test_complete_inventory_publishes_exact_crate_and_project_counts_in_both_languages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = StatisticsFixture(directory)
+            snapshot = fixture.inventory()
+            report = json.loads(snapshot.read_text())
+            row = {"name": "aede-core", "unit": {"active": 1567, "ignored": 0, "total": 1567}, "integration": {"active": 22, "ignored": 1, "total": 23}, "documentation": {"active": 3, "ignored": 0, "total": 3}, "active": 1592, "ignored": 1, "total": 1593}
+            report["unit_tests"]["all_tests"] = {"active": 1592, "ignored": 1, "total": 1593, "by_crate": [row]}
+            snapshot.write_text(json.dumps(report), encoding="utf-8")
+            builder.build(fixture.root, stats_path=snapshot)
+            for language, unit, total in [("fr", "1 567", "1 592"), ("en", "1,567", "1,592")]:
+                content = (fixture.root / f"dist-site/docs/{language}/manual/project-statistics.html").read_text(encoding="utf-8")
+                self.assertIn(f"<td>aede-core</td><td>{unit}</td><td>22</td><td>3</td><td>{total}</td><td>1</td>", content)
+                self.assertIn(f"<strong>Aède</strong></td><td>{unit}</td><td>22</td><td>3</td><td>{total}</td><td>1</td>", content)
+                self.assertIn('tabindex="0" role="region"', content)
+            report["unit_tests"]["all_tests"]["by_crate"][0]["integration"]["active"] += 1
+            snapshot.write_text(json.dumps(report), encoding="utf-8")
+            with self.assertRaises(ValueError): builder.build(fixture.root, stats_path=snapshot)
 
     def test_complete_commit_history_publishes_only_a_rounded_bilingual_total(self):
         with tempfile.TemporaryDirectory() as directory:

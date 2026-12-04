@@ -311,6 +311,55 @@ class UnitInventoryTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(stats.StatsError):
                 stats.lower_bound(invalid)
 
+    def test_complete_inventory_lists_unit_integration_and_documentation_without_running_bodies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ProjectFixture(directory)
+            fixture.write("crates/core/src/lib.rs", "pub fn run() {}\n")
+            fixture.write("crates/client/src/main.rs", "fn main() {}\n")
+            artifacts = [fixture.artifact("core", "src/lib.rs", "lib", "core-unit"), fixture.artifact("client", "src/main.rs", "bin", "client-unit"), fixture.artifact("core", "tests/roundtrip.rs", "test", "roundtrip"), fixture.artifact("core", "examples/demo.rs", "example", "demo")]
+            calls = []
+            def execute(command, root, **options):
+                calls.append(command)
+                ignored = "--ignored" in command
+                if command[0] == "rustc": return "rustc 1.89.0\nhost: x86_64-unknown-linux-gnu\n"
+                if command == ["cargo", "--version"]: return "cargo 1.89.0\n"
+                if command[0] == "cargo" and "--no-run" in command: return "\n".join(json.dumps(a) for a in artifacts)
+                if command[0] == "cargo" and "--doc" in command:
+                    self.assertIn("--workspace", command)
+                    names = ["slow-guide: test"] if ignored else ["guide: test", "slow-guide: test"]
+                    return "   Doc-tests aede_core\n" + "\n".join(names) + f"\n\n{len(names)} tests, 0 benchmarks\n"
+                elif Path(command[0]).name == "core-unit": names = ["slow: test"] if ignored else ["one: test", "two: test", "slow: test"]
+                elif Path(command[0]).name == "client-unit": names = [] if ignored else ["one: test", "two: test"]
+                elif Path(command[0]).name == "roundtrip": names = ["slow: test"] if ignored else ["one: test", "two: test", "slow: test"]
+                else: self.fail(f"Unexpected command: {command}")
+                self.assertIn("--list", command)
+                return "\n".join(names) + f"\n\n{len(names)} tests, 0 benchmarks\n"
+            with patch.object(stats, "run", side_effect=execute):
+                inventory = stats.inventory(fixture.root, include_all=True)
+            self.assertEqual((5, 1, 4), tuple(inventory[k] for k in ("total", "ignored", "active")))
+            complete = inventory["all_tests"]
+            self.assertEqual((10, 3, 7), tuple(complete[k] for k in ("total", "ignored", "active")))
+            rows = {r["name"]: r for r in complete["by_crate"]}
+            self.assertEqual([2, 2, 1], [rows["aede-core"][k]["active"] for k in ("unit", "integration", "documentation")])
+            self.assertEqual([2, 0, 0], [rows["aede-client"][k]["active"] for k in ("unit", "integration", "documentation")])
+            self.assertNotIn("--lib", calls[0])
+            self.assertNotIn("--bins", calls[0])
+            self.assertFalse(inventory["provenance"]["executed_tests"])
+            path = fixture.write("complete.json", json.dumps({"schema_version": 1, "unit_tests": inventory}))
+            self.assertEqual(7, stats.load_test_inventory(path, fixture.root)["all_tests"]["active"])
+            for mutate in [lambda d: d["by_crate"][0].update(active=99), lambda d: d["all_tests"]["by_crate"][0]["integration"].update(active=True), lambda d: d["all_tests"].update(total=11), lambda d: d["all_tests"]["by_crate"].append(d["all_tests"]["by_crate"][0])]:
+                forged = json.loads(json.dumps(inventory)); mutate(forged)
+                path.write_text(json.dumps({"schema_version": 1, "unit_tests": forged}), encoding="utf-8")
+                with self.assertRaises(stats.StatsError): stats.load_test_inventory(path, fixture.root)
+
+    def test_doctest_inventory_refuses_unknown_duplicate_or_incomplete_cargo_targets(self):
+        crates = {"aede-core": Path("/workspace/core")}
+        valid = "   Doc-tests aede_core\nguide: test\n\n1 test, 0 benchmarks\n"
+        self.assertEqual({"aede-core": {"guide"}}, stats.documented_tests(valid, crates))
+        for malformed in [valid.replace("aede_core", "foreign"), valid + valid, valid.replace("1 test, 0 benchmarks", ""), valid.replace("   Doc-tests aede_core\n", "") ]:
+            with self.subTest(output=malformed), self.assertRaises(stats.StatsError):
+                stats.documented_tests(malformed, crates)
+
     def test_feature_options_require_an_actual_cargo_inventory(self):
         result = subprocess.run([sys.executable, str(SCRIPT), "--no-default-features"], capture_output=True, text=True)
         self.assertEqual(2, result.returncode)

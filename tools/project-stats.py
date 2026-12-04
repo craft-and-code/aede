@@ -5,6 +5,8 @@ Python 3.9+, standard library only. Source measurement never invokes Cargo.
 ``--tests`` builds the workspace's library/binary test harnesses offline, then
 lists their registered tests and ignored tests without executing either suite.
 Integration tests, examples, doctests and Python helper tests are not Rust TUs.
+``--all-tests`` additionally lists workspace integration tests and doctests,
+retaining separate active, ignored and registered counts for each crate.
 """
 from __future__ import annotations
 
@@ -295,22 +297,22 @@ def collect(root: Path = ROOT) -> dict:
     }
 
 
-def run(command: list, root: Path, *, progress: bool = False) -> str:
+def run(command: list, root: Path, *, progress: bool = False, merge_output: bool = False) -> str:
     try:
         result = subprocess.run(
             command, cwd=root, stdout=subprocess.PIPE,
-            stderr=None if progress else subprocess.PIPE, text=True,
+            stderr=subprocess.STDOUT if merge_output else None if progress else subprocess.PIPE, text=True,
             env={**os.environ, "CARGO_INCREMENTAL": "0"},
         )
     except OSError as error:
         raise StatsError(f"Cannot run {command[0]}: {error}") from error
     if result.returncode != 0:
-        detail = result.stderr.strip() if result.stderr else "see the command output"
+        detail = result.stdout.strip()[-4000:] if merge_output else result.stderr.strip() if result.stderr else "see the command output"
         raise StatsError(f"Command failed ({result.returncode}): {' '.join(command)}: {detail}")
     return result.stdout
 
 
-def unit_executables(messages: str, crates: dict) -> list:
+def unit_executables(messages: str, crates: dict, *, include_integration=False) -> list:
     """Select Cargo's actual workspace lib/bin test artifacts, never stale target files."""
     executables = {}
     for line in messages.splitlines():
@@ -323,7 +325,8 @@ def unit_executables(messages: str, crates: dict) -> list:
         if item.get("reason") != "compiler-artifact" or not item.get("profile", {}).get("test"):
             continue
         target = item.get("target", {})
-        if not set(target.get("kind", [])) & {"lib", "bin"} or not isinstance(item.get("executable"), str):
+        kinds = set(target.get("kind", []))
+        if not kinds & ({"lib", "bin", "test"} if include_integration else {"lib", "bin"}) or not isinstance(item.get("executable"), str):
             continue
         source = target.get("src_path")
         if not isinstance(source, str):
@@ -333,7 +336,7 @@ def unit_executables(messages: str, crates: dict) -> list:
         if owner is not None:
             executable = str(Path(item["executable"]).resolve())
             previous = executables.get(executable)
-            entry = {"crate": owner, "target": target.get("name"), "executable": executable}
+            entry = {"crate": owner, "target": target.get("name"), "executable": executable, "kind": "integration" if "test" in kinds else "unit"}
             if previous is not None and previous != entry:
                 raise StatsError("Cargo reported an ambiguous unit-test executable")
             executables[executable] = entry
@@ -354,6 +357,27 @@ def listed_tests(output: str) -> set:
     if summary is None or int(summary[1]) != len(tests):
         raise StatsError("Test harness output is incomplete or not standard Rust libtest output")
     return tests
+
+
+def documented_tests(output: str, crates: dict) -> dict:
+    """Keep Cargo's per-crate doctest boundaries in its merged listing output."""
+    owners = {name.replace("-", "_"): name for name in crates}
+    result, current, lines = {}, None, []
+    for line in [*output.splitlines(), "   Doc-tests __end__"]:
+        match = re.fullmatch(r"\s*Doc-tests ([\w-]+)\s*", line)
+        if match:
+            if current is not None:
+                result[current] = listed_tests("\n".join(lines))
+            if match[1] == "__end__": break
+            current = owners.get(match[1].replace("-", "_"))
+            if current is None or current in result:
+                raise StatsError("Unknown or duplicate Cargo doctest target")
+            lines = []
+        elif current is not None:
+            lines.append(line)
+        elif line.endswith(": test") or re.fullmatch(r"\d+ tests?, \d+ benchmarks?", line):
+            raise StatsError("Doctest listing has no Cargo crate boundary")
+    return result
 
 
 def lower_bound(active: int) -> Optional[int]:
@@ -377,17 +401,23 @@ def public_labels(active: int) -> dict:
     }
 
 
-def inventory(root: Path = ROOT, *, no_default_features: bool = False, features: str = "") -> dict:
+def inventory(root: Path = ROOT, *, no_default_features: bool = False, features: str = "", include_all=False) -> dict:
     """Build/list tests, excluding ignored tests; no test body is run."""
     root = root.resolve()
     before = rust_fingerprint(root)
-    command = ["cargo", "test", "--workspace", "--lib", "--bins", "--no-run", "--message-format=json", "--locked", "--offline"]
+    command = ["cargo", "test", "--workspace", "--no-run", "--message-format=json", "--locked", "--offline"]
+    if not include_all:
+        command.extend(["--lib", "--bins"])
+    feature_options = []
     if no_default_features:
-        command.append("--no-default-features")
+        feature_options.append("--no-default-features")
     if features:
-        command.extend(["--features", features])
-    artifacts = unit_executables(run(command, root, progress=True), crate_directories(root))
+        feature_options.extend(["--features", features])
+    command.extend(feature_options)
+    crates = crate_directories(root)
+    artifacts = unit_executables(run(command, root, progress=True), crates, include_integration=include_all)
     rows = {}
+    complete = {name: {"name": name, **{kind: {"total": 0, "ignored": 0, "active": 0} for kind in ("unit", "integration", "documentation")}} for name in sorted(crates)}
     for artifact in artifacts:
         executable = artifact["executable"]
         # Pretty listing includes a summary, letting us refuse truncated output.
@@ -396,18 +426,34 @@ def inventory(root: Path = ROOT, *, no_default_features: bool = False, features:
         ignored = listed_tests(run([executable, "--list", "--ignored"], root))
         if not ignored <= all_tests:
             raise StatsError("Ignored test names were absent from the complete test inventory")
-        row = rows.setdefault(artifact["crate"], {"name": artifact["crate"], "total": 0, "ignored": 0, "active": 0, "targets": []})
-        row["total"] += len(all_tests)
-        row["ignored"] += len(ignored)
-        row["active"] += len(all_tests - ignored)
-        row["targets"].append(artifact["target"])
+        counts = {"total": len(all_tests), "ignored": len(ignored), "active": len(all_tests - ignored)}
+        for field, count in counts.items():
+            complete[artifact["crate"]][artifact["kind"]][field] += count
+        if artifact["kind"] == "unit":
+            row = rows.setdefault(artifact["crate"], {"name": artifact["crate"], "total": 0, "ignored": 0, "active": 0, "targets": []})
+            for field, count in counts.items(): row[field] += count
+            row["targets"].append(artifact["target"])
+    if include_all:
+        doc_command = ["cargo", "test", "--workspace", "--doc", "--locked", "--offline", "--color", "never", "--verbose", *feature_options, "--", "--list"]
+        documentation = documented_tests(run(doc_command, root, merge_output=True), crates)
+        ignored_documentation = documented_tests(run([*doc_command, "--ignored"], root, merge_output=True), crates)
+        if set(documentation) != set(ignored_documentation):
+            raise StatsError("Doctest targets changed between listings")
+        for name, all_tests in documentation.items():
+            ignored = ignored_documentation[name]
+            if not ignored <= all_tests:
+                raise StatsError("Ignored doctest names were absent from the complete inventory")
+            complete[name]["documentation"] = {"total": len(all_tests), "ignored": len(ignored), "active": len(all_tests - ignored)}
+        for row in complete.values():
+            for field in ("total", "ignored", "active"):
+                row[field] = sum(row[kind][field] for kind in ("unit", "integration", "documentation"))
     after = rust_fingerprint(root)
     if before != after:
         raise StatsError("Rust sources or Cargo inputs changed during the unit-test inventory; run it again")
     rustc = run(["rustc", "-Vv"], root).strip()
     host = re.search(r"(?m)^host: (.+)$", rustc)
     active = sum(row["active"] for row in rows.values())
-    return {
+    result = {
         "kind": "libtest_inventory", "total": sum(row["total"] for row in rows.values()),
         "ignored": sum(row["ignored"] for row in rows.values()), "active": active,
         "lower_bound": lower_bound(active), "display": public_labels(active),
@@ -421,6 +467,37 @@ def inventory(root: Path = ROOT, *, no_default_features: bool = False, features:
             "executed_tests": False,
         },
     }
+    if include_all:
+        result["all_tests"] = {**{field: sum(row[field] for row in complete.values()) for field in ("total", "ignored", "active")}, "by_crate": list(complete.values())}
+    return result
+
+
+def checked_counts(value: dict, label: str) -> dict:
+    if not isinstance(value, dict):
+        raise StatsError(f"Invalid {label} counts")
+    counts = {field: value.get(field) for field in ("active", "total", "ignored")}
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in counts.values()):
+        raise StatsError(f"Invalid {label} counts")
+    if counts["active"] + counts["ignored"] != counts["total"]:
+        raise StatsError(f"{label} active/ignored totals disagree")
+    return counts
+
+
+def checked_crates(value: dict, names: set, label: str) -> dict:
+    total = checked_counts(value, label)
+    rows = value.get("by_crate")
+    if not isinstance(rows, list) or not rows:
+        raise StatsError(f"Missing {label} crate counts")
+    indexed = {}
+    for row in rows:
+        counts = checked_counts(row, label)
+        name = row.get("name")
+        if not isinstance(name, str) or name not in names or name in indexed:
+            raise StatsError(f"Invalid or duplicate {label} crate")
+        indexed[name] = counts
+    if any(sum(row[f] for row in indexed.values()) != total[f] for f in total):
+        raise StatsError(f"{label} crate totals disagree")
+    return indexed
 
 
 def load_test_inventory(path: Path, root: Path = ROOT) -> dict:
@@ -458,6 +535,19 @@ def load_test_inventory(path: Path, root: Path = ROOT) -> dict:
         raise StatsError("Unit-test inventory is stale: Rust sources or Cargo inputs changed")
     if unit.get("lower_bound") != lower_bound(unit["active"]) or unit.get("display") != public_labels(unit["active"]):
         raise StatsError("Unit-test public labels disagree with the active inventory")
+    names = set(crate_directories(root))
+    units = checked_crates(unit, names, "Unit-test")
+    if "all_tests" in unit:
+        complete = unit["all_tests"]
+        indexed = checked_crates(complete, names, "Rust-test")
+        if set(indexed) != names:
+            raise StatsError("Rust-test inventory is missing a workspace crate")
+        for row in complete["by_crate"]:
+            suites = [checked_counts(row.get(kind), kind) for kind in ("unit", "integration", "documentation")]
+            if suites[0] != units.get(row["name"], {f: 0 for f in suites[0]}):
+                raise StatsError("Rust-test unit breakdown disagrees with unit inventory")
+            if any(sum(suite[f] for suite in suites) != row[f] for f in suites[0]):
+                raise StatsError("Rust-test suite totals disagree")
     return unit
 
 
@@ -481,18 +571,19 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Print the machine-readable report instead of the text summary")
     parser.add_argument("--output", type=Path, help="Save the full JSON report; parent directory must already exist")
     parser.add_argument("--tests", action="store_true", help="Build/list active Rust lib/bin unit tests offline, without executing test bodies")
+    parser.add_argument("--all-tests", action="store_true", help="Also inventory integration tests and doctests by crate (requires --tests)")
     parser.add_argument("--test-inventory", type=Path, help="Reuse unit-test data from a source-matching JSON report")
     parser.add_argument("--no-default-features", action="store_true", help="Inventory tests without default Cargo features (requires --tests)")
     parser.add_argument("--features", default="", help="Extra Cargo features for the unit-test inventory (requires --tests)")
     arguments = parser.parse_args()
     if arguments.tests and arguments.test_inventory:
         parser.error("--tests and --test-inventory are mutually exclusive")
-    if not arguments.tests and (arguments.no_default_features or arguments.features):
+    if not arguments.tests and (arguments.no_default_features or arguments.features or arguments.all_tests):
         parser.error("Cargo feature options require --tests")
     try:
         report = collect(arguments.root)
         if arguments.tests:
-            report["unit_tests"] = inventory(arguments.root, no_default_features=arguments.no_default_features, features=arguments.features)
+            report["unit_tests"] = inventory(arguments.root, no_default_features=arguments.no_default_features, features=arguments.features, include_all=arguments.all_tests)
         elif arguments.test_inventory:
             report["unit_tests"] = load_test_inventory(arguments.test_inventory, arguments.root)
         encoded = json.dumps(report, ensure_ascii=False, indent=2) + "\n"

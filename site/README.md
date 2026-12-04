@@ -30,17 +30,17 @@ Generated home and documentation pages version their local scripts and styles by
 - optional `explainer`: an interactive DSP illustration identifier.
 - optional `generated`: `project-statistics` for the statistics page, with exactly one `<!-- project-statistics -->` marker in each authored translation.
 
-`docs/site-project.json` registers the generated project statistics and client specification. The statistics text explains the measurement rules; its tables are rendered from fresh source measurements. The publisher never maintains numeric claims in authored Markdown. To include the rounded active-TU display, supply a compiled test inventory:
+`docs/site-project.json` registers the generated project statistics and client specification. The statistics text explains the measurement rules; its tables are rendered from fresh source measurements. The publisher never maintains numeric claims in authored Markdown. To include exact per-crate Rust counts and the complete total alongside the rounded TU headline, supply a compiled test inventory:
 
 ```sh
 python3 tools/project_stats_tests.py
-python3 tools/project-stats.py --tests --output target/project-stats.json
+python3 tools/project-stats.py --tests --all-tests --output target/project-stats.json
 python3 tools/build-site.py --check --project-stats target/project-stats.json
 ```
 
-The inventory builds existing library/binary test harnesses offline, then lists active tests without executing them. It requires the normal Cargo/native build prerequisites and already fetched dependencies. A stale Rust/Cargo fingerprint is refused. Without `--project-stats`, source tables remain current and the active-TU display is explicitly unavailable; no count is inferred from test attributes. The [statistics guide](../docs/manual/project-statistics.md) defines inclusions, exclusions and feature/platform provenance. Both the Site workflow and `tools/check.sh` generate an inventory before publishing the tables.
+The complete inventory builds existing workspace library/binary and integration test harnesses offline, then lists their registered/ignored cases and Cargo doctests without executing test bodies. Each crate and the project total distinguish unit, integration and documentation cases; ignored and registered totals remain explicit. `--tests` alone remains a unit-only inventory. It requires the normal Cargo/native build prerequisites and already fetched dependencies. A stale Rust/Cargo fingerprint is refused. Without `--project-stats`, source tables remain current and the active-TU display is explicitly unavailable; no count is inferred from test attributes. The [statistics guide](../docs/manual/project-statistics.md) defines inclusions, exclusions and feature/platform provenance. Both the Site workflow and `tools/check.sh` generate an inventory before publishing the tables.
 
-Commit statistics count only commits reachable from the captured local `HEAD`, including merges. Their public display uses the same strict rounded lower bound as TUs. A shallow checkout explicitly leaves the project total unavailable, as does absent or unreadable Git history. The build never fetches history; the Site workflow requests a complete checkout with `fetch-depth: 0`. Reused test inventories supply only TU data: source and commit metrics are always measured again.
+Commit statistics count only commits reachable from the captured local `HEAD`, including merges. Their public display uses the same strict rounded lower bound as TUs. A shallow checkout explicitly leaves the project total unavailable, as does absent or unreadable Git history. The build never fetches history; the Site workflow requests a complete checkout with `fetch-depth: 0`. Reused test inventories supply only test data: source and commit metrics are always measured again.
 
 The sibling sites retain dated Markdown and JSON snapshots without requiring this checkout for their independent builds. An optional maintenance command reuses the same authored-source and complete-HEAD counting helpers (including `.js`, `.mjs` and `.cjs`):
 
