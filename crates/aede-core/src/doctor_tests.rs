@@ -1351,3 +1351,145 @@ fn m0_audit_duplicate_diagnostics_use_selected_member_tags_without_container_fal
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_announced_member_track_totals_do_not_inherit_the_iso_container() {
+    fn tags(album: &str, number: &str, codec: &str) -> RawTags {
+        let mut tags = RawTags::default();
+        for (key, value) in [
+            ("artist", "Ensemble"),
+            ("album", album),
+            ("tracknumber", number),
+            ("discnumber", "1/1"),
+        ] {
+            tags.insert(key, value);
+        }
+        tags.insert("title", format!("Song {number}"));
+        tags.properties = crate::tags::AudioProperties {
+            codec: codec.into(),
+            container: codec.into(),
+            sample_rate: Some(44_100),
+            bit_depth: Some(16),
+            channels: Some(2),
+            duration_ms: Some(1000),
+            lossless: true,
+            ..Default::default()
+        };
+        tags
+    }
+    let scanned = |path: &str, tags: RawTags| ScannedFile {
+        path: path.into(),
+        size: 10_000_000,
+        mtime: 1,
+        tags,
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    let directory = crate::store_lock::test_support::Directory::new("member_announced_tracks");
+    let mut failures = Vec::new();
+    for incomplete in [false, true] {
+        let total = if incomplete { 3 } else { 2 };
+        for container_totals in [false, true] {
+            let mut iso_tags = RawTags {
+                properties: crate::tags::AudioProperties {
+                    codec: "data-image".into(),
+                    container: "iso".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            if container_totals {
+                // A container's numbering does not announce a member edition's contents.
+                iso_tags.insert("tracknumber", "0/7");
+                iso_tags.insert("discnumber", "0/4");
+            }
+            iso_tags.data_image = Some(crate::data_image::Metadata {
+                filesystem: "iso9660".into(),
+                entries: (1..=2)
+                    .map(|number| crate::data_image::Entry {
+                        path: format!("Album/0{number}.flac"),
+                        size: 1000,
+                        tags: tags("ISO album", &format!("{number}/{total}"), "flac"),
+                        cue: None,
+                    })
+                    .collect(),
+            });
+            let iso = scanned("/music/disc.iso", iso_tags);
+            let mut cue_tags = tags("", &format!("0/{total}"), "ape");
+            cue_tags.properties.duration_ms = Some(2000);
+            cue_tags.data_image = Some(crate::data_image::Metadata {
+                filesystem: crate::cue::FORMAT.into(),
+                entries: (1..=2_u8)
+                    .map(|number| crate::data_image::Entry {
+                        path: format!("cue-track-{number:02}"),
+                        size: 10_000_000,
+                        // Real CUE admission numbers the child but retains track totals only on the physical APE.
+                        tags: tags("CUE album", &number.to_string(), "ape"),
+                        cue: Some(crate::cue::Range {
+                            sheet: "disc.cue".into(),
+                            number,
+                            start: u64::from(number - 1) * 44_100,
+                            end: u64::from(number) * 44_100,
+                        }),
+                    })
+                    .collect(),
+            });
+            let cue = scanned("/music/programme.ape", cue_tags);
+            let mut files = vec![iso, cue];
+            for number in 1..=2 {
+                files.push(scanned(
+                    &format!("/music/ordinary/0{number}.flac"),
+                    tags("Ordinary album", &format!("{number}/{total}"), "flac"),
+                ));
+            }
+            let built = model::build(files, vec!["/music".into()], 100, &[]);
+            let json = crate::store::from_json(&crate::store::to_json(&built))
+                .expect("the numbered ISO/CUE members and ordinary tracks must form a valid graph");
+            let folder = directory.path().join(format!(
+                "incomplete-{incomplete}-container-{container_totals}"
+            ));
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.join(crate::store::sqlite::FILE);
+            crate::store::save_catalog_only(&built, &path).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+            for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+                assert_eq!(
+                    (
+                        catalog.files.len(),
+                        catalog.tracks.len(),
+                        catalog.releases.len()
+                    ),
+                    (4, 6, 3)
+                );
+                assert!(
+                    catalog
+                        .tracks
+                        .iter()
+                        .all(|track| matches!(track.track_no, Some(1 | 2)))
+                );
+                let mut actual: Vec<_> = diagnose(catalog, &crate::sources::Sources::default())
+                    .into_iter()
+                    .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+                    .map(|issue| issue.detail)
+                    .collect();
+                actual.sort();
+                let expected: Vec<_> = if incomplete {
+                    ["CUE album", "ISO album", "Ordinary album"]
+                        .into_iter()
+                        .map(|album| format!("\"{album}\" disc 1: missing tracks 3"))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if actual != expected {
+                    failures.push(format!("{phase}, incomplete={incomplete}, container={container_totals}: {actual:?}, expected {expected:?}"));
+                }
+            }
+            assert_eq!(std::fs::read(path).unwrap(), before);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

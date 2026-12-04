@@ -10,6 +10,8 @@ Les annotations personnelles de relation en attente sont signalées uniquement p
 
 Une suggestion de doublon fondée sur les tags exige artiste, titre et durée positive lisible. Toutes les durées d’un groupe restent à trois secondes au plus de la plus courte ; des versions différentes ne sont pas réunies par une chaîne de durées intermédiaires. Cela reste une suggestion à examiner. Les pistes/disques manquants affichent les douze premières positions puis des points de suspension, même si un total erroné annonce des milliards de positions.
 
+Pour les morceaux d’une image, la complétude des albums utilise les totaux de pistes/disques et la présence de pochette intégrée de chaque membre. La numérotation ou la pochette du conteneur ne se transmet pas à un autre album interne. Les sélections CUE conservent les totaux annoncés par leur source APE partagée. Ces contrôles décrivent les métadonnées mémorisées ; extraction et transmission des pochettes suivent leurs propres profils pris en charge.
+
 ## Syntaxe et arguments
 
 ```text

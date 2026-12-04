@@ -189,7 +189,12 @@ impl IssueKind {
 /// ones: `tags::canonical_key` has already folded `totaltracks`, `disctotal`
 /// and the rest into a single spelling, so this must not keep a second list of
 /// aliases that would then have to be maintained beside it.
-fn announced(file: &crate::model::AudioFile, field: &str, numbered: &str) -> Option<u32> {
+fn announced(tags: &BTreeMap<String, Vec<String>>, field: &str, numbered: &str) -> Option<u32> {
+    let first = |key: &str| {
+        tags.get(key)
+            .and_then(|values| values.first())
+            .map(String::as_str)
+    };
     let leading = |value: &str| {
         let digits: String = value
             .trim()
@@ -198,22 +203,33 @@ fn announced(file: &crate::model::AudioFile, field: &str, numbered: &str) -> Opt
             .collect();
         digits.parse::<u32>().ok()
     };
-    let from_pair = file
-        .first_tag(numbered)
+    let from_pair = first(numbered)
         .and_then(|value| value.split_once('/').map(|(_, total)| total.to_string()))
         .and_then(|total| leading(&total));
-    let from_field = file.first_tag(field).and_then(leading);
+    let from_field = first(field).and_then(leading);
     from_pair.into_iter().chain(from_field).max()
 }
 
 /// How many tracks the file says its disc holds, if it says so at all.
-fn announced_total(file: &crate::model::AudioFile) -> Option<u32> {
-    announced(file, "tracktotal", "tracknumber")
+fn announced_total(tags: &BTreeMap<String, Vec<String>>) -> Option<u32> {
+    announced(tags, "tracktotal", "tracknumber")
 }
 
 /// How many discs the file says its set holds, if it says so at all.
-fn announced_discs(file: &crate::model::AudioFile) -> Option<u32> {
-    announced(file, "disctotal", "discnumber")
+fn announced_discs(tags: &BTreeMap<String, Vec<String>>) -> Option<u32> {
+    announced(tags, "disctotal", "discnumber")
+}
+
+fn announced_tags<'a>(
+    catalog: &'a Catalog,
+    track: &model::Track,
+) -> Option<&'a BTreeMap<String, Vec<String>>> {
+    // CUE programmes share their source's declared totals. An ordinary image
+    // member has its own tags and must not inherit its container's numbering.
+    match catalog.image_entry(track) {
+        Some(entry) if !entry.is_cue() => Some(&entry.tags.fields),
+        _ => catalog.file(track.file_id).map(|file| &file.tags),
+    }
 }
 
 /// One observation made on the library, tied to the files that carry it.
@@ -1089,7 +1105,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             if let Some(no) = track.track_no {
                 let entry = by_disc.entry(track.disc_no.unwrap_or(1)).or_default();
                 entry.0.push(no);
-                if let Some(total) = catalog.file(track.file_id).and_then(announced_total) {
+                if let Some(total) = announced_tags(catalog, track).and_then(announced_total) {
                     entry.1 = entry.1.max(total);
                 }
             }
@@ -1132,7 +1148,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         let present: BTreeSet<u32> = tracks.iter().map(|t| t.disc_no.unwrap_or(1)).collect();
         let announced = tracks
             .iter()
-            .filter_map(|t| catalog.file(t.file_id))
+            .filter_map(|track| announced_tags(catalog, track))
             .filter_map(announced_discs)
             .max();
         // Same rule as the tracks: a total smaller than what is here is a wrong
