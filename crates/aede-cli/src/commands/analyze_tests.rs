@@ -1,6 +1,128 @@
 use super::*;
 
 #[test]
+fn m0_audit_saved_report_replacement_cannot_refresh_an_older_measurement() {
+    use std::time::{Duration, SystemTime};
+
+    let directory = std::env::temp_dir().join(format!(
+        "aede-analysis-snapshot-replacement-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let audio = directory.join("track.flac");
+    let bytes = include_bytes!("../../../aede-core/tests/fixtures/track.flac");
+    std::fs::write(&audio, bytes).unwrap();
+    let (catalog, _) = scan::scan(
+        std::slice::from_ref(&directory),
+        None,
+        &scan::ScanOptions::default(),
+        |_| {},
+    )
+    .unwrap();
+    let mut old = fc::analyze_file(&audio, &ScanOptions::default());
+    assert!(old.error.is_none());
+    assert!(reusable(&old, &audio), "the cached source is still valid");
+    old.dr_db = Some(1.0);
+    let report = fc::FolderReport {
+        root: directory.to_string_lossy().into_owned(),
+        files: vec![old],
+        has_flac: true,
+    };
+    let original = fc::report::build_json(&report).unwrap();
+    let original_date = 100_000_000_000;
+    let retained_date = 200_000_000_000;
+    let path = directory.join("report.json");
+    let replacement = directory.join("replacement.json");
+    let mut newer = report.files[0].clone();
+    newer.dr_db = Some(9.0);
+    let newer_report = fc::FolderReport {
+        root: report.root.clone(),
+        files: vec![newer],
+        has_flac: true,
+    };
+    let mut observations = Vec::new();
+    for explicit_date in [false, true] {
+        let encode = |report: &fc::FolderReport| {
+            if explicit_date {
+                acoustic::report_json_with_dates(
+                    report,
+                    &std::collections::BTreeMap::from([(
+                        report.files[0].path.clone(),
+                        original_date,
+                    )]),
+                    &std::collections::BTreeMap::new(),
+                )
+                .unwrap()
+            } else {
+                fc::report::build_json(report).unwrap()
+            }
+        };
+        std::fs::write(&path, encode(&report)).unwrap();
+        std::fs::write(&replacement, encode(&newer_report)).unwrap();
+        for (path, seconds) in [(&path, 100), (&replacement, 300)] {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        }
+
+        let mut held = analysis::parse_report_at(&original, retained_date)
+            .unwrap()
+            .files
+            .remove(0);
+        held.dr_db = Some(5.0);
+        held.source_data
+            .as_mut()
+            .unwrap()
+            .set("dr_db", aede_core::json::Json::Num(5.0));
+        let mut latest = catalog.clone();
+        latest.analyses.push(held);
+        // A report writer publishes a new inode after the cache reader opens
+        // the old one. The old payload must keep the old descriptor's date.
+        let cached = read_saved_report_with_open(&path, |path| {
+            let opened = std::fs::File::open(path)?;
+            std::fs::rename(&replacement, path)?;
+            Ok(opened)
+        })
+        .unwrap();
+        assert_eq!(cached.len(), 1);
+        assert!(reusable(&cached[0].analysis, &audio));
+        assert_eq!(cached[0].analysis.dr_db, Some(1.0));
+        assert_eq!(
+            read_saved_report(&path).unwrap()[0].analysis.dr_db,
+            Some(9.0)
+        );
+        let dates = std::collections::BTreeMap::from([(
+            cached[0].analysis.path.clone(),
+            cached[0].result_at_ns,
+        )]);
+        let reused =
+            std::collections::BTreeMap::from([(cached[0].analysis.path.clone(), &cached[0])]);
+        let rewritten = acoustic::report_json_with_dates(&report, &dates, &reused).unwrap();
+        let imported = analysis::parse_report(&rewritten).unwrap();
+        let outcome = analysis::merge_into(&mut latest, imported.files, 400);
+        observations.push((
+            explicit_date,
+            cached[0].result_at_ns,
+            outcome.older,
+            latest.analyses[0].result_at_ns,
+            latest.analyses[0].dr_db,
+        ));
+    }
+    assert_eq!(std::fs::read(&audio).unwrap(), bytes);
+    std::fs::remove_dir_all(directory).unwrap();
+    assert_eq!(
+        observations,
+        [false, true]
+            .map(|explicit| (explicit, original_date, 1, retained_date, Some(5.0)))
+            .to_vec(),
+        "replacement metadata must never promote an older cached payload"
+    );
+}
+
+#[test]
 fn corrected_native_codecs_do_not_reuse_unversioned_reports() {
     let directory =
         std::env::temp_dir().join(format!("aede-decoder-report-reuse-{}", std::process::id()));

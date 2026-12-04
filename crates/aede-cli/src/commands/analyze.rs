@@ -208,17 +208,9 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
                 candidates.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
                 for path in candidates.into_iter().filter(|p| p.is_file()) {
                     // The same artist report may cover many albums: decode it once per run.
-                    let snapshot = snapshots.entry(path.clone()).or_insert_with(|| {
-                        let text =
-                            std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-                        let metadata =
-                            std::fs::metadata(&path).map_err(|error| error.to_string())?;
-                        acoustic::saved_report(
-                            &text,
-                            aede_core::clock::mtime_nanoseconds(&metadata),
-                        )
-                        .map_err(|error| error.to_string())
-                    });
+                    let snapshot = snapshots
+                        .entry(path.clone())
+                        .or_insert_with(|| read_saved_report(&path));
                     match snapshot {
                         Ok(report) => {
                             for file in report {
@@ -388,6 +380,20 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
         return Err("some analyses or report writes failed".into());
     }
     Ok(())
+}
+
+fn read_saved_report(path: &Path) -> Result<Vec<acoustic::SavedFileAnalysis>, String> {
+    read_saved_report_with_open(path, |path| std::fs::File::open(path))
+}
+
+fn read_saved_report_with_open(
+    path: &Path,
+    open: impl FnOnce(&Path) -> std::io::Result<std::fs::File>,
+) -> Result<Vec<acoustic::SavedFileAnalysis>, String> {
+    let mut file = open(path).map_err(|error| error.to_string())?;
+    let (text, date) =
+        analysis::read_report_snapshot(&mut file).map_err(|error| error.to_string())?;
+    acoustic::saved_report(&text, date).map_err(|error| error.to_string())
 }
 
 fn reusable(file: &fc::FileAnalysis, path: &Path) -> bool {

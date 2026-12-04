@@ -642,6 +642,15 @@ fn read_report_with_open(
         .into());
     }
     let mut file = open(path)?;
+    let (text, result_at_ns) = read_report_snapshot(&mut file)?;
+    parse_report_at(&text, result_at_ns)
+}
+
+/// Read a regular report's raw text and fallback date from one open descriptor.
+///
+/// Growth, truncation or modification during reading is refused. Keeping the
+/// text unparsed lets upstream readers retain unknown fields and exact numbers.
+pub fn read_report_snapshot(file: &mut std::fs::File) -> Result<(String, u64), ImportError> {
     let before = file.metadata()?;
     if !before.is_file() {
         return Err(std::io::Error::new(
@@ -657,7 +666,7 @@ fn read_report_with_open(
         )
     })?;
     let mut text = String::new();
-    (&mut file).take(limit).read_to_string(&mut text)?;
+    (&mut *file).take(limit).read_to_string(&mut text)?;
     let after = file.metadata()?;
     if text.len() as u64 != before.len()
         || before.len() != after.len()
@@ -666,7 +675,7 @@ fn read_report_with_open(
         return Err(std::io::Error::other("analysis report changed while reading; retry").into());
     }
     let result_at_ns = crate::clock::mtime_nanoseconds(&before);
-    parse_report_at(&text, result_at_ns)
+    Ok((text, result_at_ns))
 }
 
 /// Parse a report already held in memory, including a newly produced analysis.
