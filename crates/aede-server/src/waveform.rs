@@ -139,7 +139,7 @@ fn cached_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 fn valid(view: &View) -> bool {
     if view.duration_ms > 86_400_000
-        || !(8000..=768000).contains(&view.sample_rate)
+        || view.sample_rate == 0
         || view.bucket_frames == 0
         || view.peaks.is_empty()
         || view.peaks.len() > 2048

@@ -252,6 +252,7 @@ fn waveform_cache_geometry_preserves_rounded_durations_and_the_source_frame_limi
             view(2000, 8000, u64::MAX, 2048),
             false,
         ),
+        ("zero source clock", view(1, 0, 1, 1), false),
         ("zero bucket width", view(2000, 8000, 0, 63), false),
         ("no source buckets", view(2000, 8000, 256, 0), false),
     ] {
@@ -260,4 +261,93 @@ fn waveform_cache_geometry_preserves_rounded_durations_and_the_source_frame_limi
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn waveform_cache_reuses_all_positive_admitted_source_clocks() {
+    test_runtime().block_on(async {
+        let mut failures = Vec::new();
+        for rate in [4_000_u32, 1_000_000] {
+            let fixture = Fixture::new();
+            let mut wav = crate::playback_test_support::wav_bytes(4_000);
+            wav[24..28].copy_from_slice(&rate.to_le_bytes());
+            wav[28..32].copy_from_slice(&(rate * 2).to_le_bytes());
+            let original = fixture.0.data_dir.join("input.wav");
+            fs::write(&original, &wav).unwrap();
+            let (source, references) = crate::playback_test_support::install_native_fixture(
+                &fixture,
+                original.clone(),
+                "source.wav",
+            )
+            .await;
+            assert_eq!(references.len(), 1, "the real source must scan at {rate} Hz");
+            let conclusions = aede_core::conclusions::conclusions_path(&fixture.0.data_dir);
+            aede_core::conclusions::save(&Default::default(), &conclusions).unwrap();
+            let personal = aede_core::user::user_path(&fixture.0.data_dir);
+            aede_core::user::save(&Default::default(), &personal).unwrap();
+            let (address, server) = start_server(fixture.0.clone()).await;
+            let request = format!("/api/v1/waveform?ref={}", encoded(&references[0]));
+            let (status, fresh, _) = http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+            assert_eq!(status, 200, "the real source must decode at {rate} Hz: {fresh}");
+            assert_eq!(fresh["sample_rate"], rate);
+            assert_eq!(fresh["duration_ms"], 4_000_000 / u64::from(rate));
+            let decoded: View = serde_json::from_value(fresh.clone()).unwrap();
+            if !valid(&decoded) {
+                failures.push(format!("{rate} Hz: the fresh waveform rejects its own cache geometry"));
+            }
+            let caches = fs::read_dir(fixture.0.data_dir.join("waveforms"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect::<Vec<_>>();
+            assert_eq!(caches.len(), 1);
+            let cache = &caches[0];
+            let mut marked = fresh.clone();
+            let count = decoded.peaks.len();
+            assert!(count > 0);
+            marked["peaks"] = serde_json::json!(vec![0.03125_f32; count]);
+            assert_ne!(marked["peaks"], fresh["peaks"], "the marker must distinguish a hit from decoding");
+            let retained = serde_json::to_vec(&marked).unwrap();
+            for sqlite in [false, true] {
+                if sqlite {
+                    let legacy = store::catalog_path(&fixture.0.data_dir);
+                    let mut known = runtime::storage_stamp(&legacy);
+                    {
+                        let _lock = StoreLock::acquire(&fixture.0.data_dir).unwrap();
+                        assert!(store::sqlite::migrate(&fixture.0.data_dir).unwrap());
+                    }
+                    runtime::refresh_catalog(&legacy, &fixture.0, &mut known, &mut None).await;
+                    assert!(fixture.0.catalog.read().await.is_none());
+                }
+                let catalogue = store::catalog_path(&fixture.0.data_dir);
+                let protected = [&original, &source, &conclusions, &personal, &catalogue]
+                    .map(|path| (path.clone(), fs::read(path).unwrap()));
+                fs::write(cache, &retained).unwrap();
+                let (status, cached, _) = http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+                assert_eq!(status, 200, "{rate} Hz, sqlite={sqlite}: {cached}");
+                if cached != marked {
+                    failures.push(format!("{rate} Hz, sqlite={sqlite}: discarded a complete current cache instead of returning its retained peaks"));
+                }
+                assert_eq!(fs::read(cache).unwrap(), retained);
+                // A zero clock is still invalid: re-decode rather than publish it.
+                let mut zero = marked.clone();
+                zero["sample_rate"] = 0.into();
+                let zero_view: View = serde_json::from_value(zero.clone()).unwrap();
+                assert!(!valid(&zero_view));
+                let zero_bytes = serde_json::to_vec(&zero).unwrap();
+                fs::write(cache, &zero_bytes).unwrap();
+                let (status, recomputed, _) = http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+                assert_eq!(status, 200, "{rate} Hz, sqlite={sqlite}: {recomputed}");
+                assert_eq!(recomputed, fresh, "a zero-clock cache must not be published");
+                assert_eq!(fs::read(cache).unwrap(), zero_bytes, "invalid artifacts remain retained");
+                for (path, before) in protected {
+                    assert_eq!(fs::read(path).unwrap(), before, "waveform reads preserve sources and stores");
+                }
+                if sqlite {
+                    assert!(fixture.0.catalog.read().await.is_none());
+                }
+            }
+            server.abort();
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
 }
