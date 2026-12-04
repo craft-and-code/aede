@@ -38,6 +38,8 @@ Pagination : `--limit N`, `--offset N`, `--all` seulement sur les commandes list
 
 Sortie : choisir CSV, JSON ou M3U si proposé. `--output`/`-o` écrit un véritable export, pas toute page humaine. `--separator` exige CSV ; `export --tracks` exige CSV. CSV cite les titres contenant des virgules : un outil qui coupe aveuglément à chaque virgule casse ces colonnes. `--separator tab` convient aux traitements simples à tabulations. M3U garde des chemins, sans copier l’audio.
 
+Le séparateur CSV est un caractère, ou `tab`. Le guillemet double, le retour chariot et le saut de ligne sont refusés avant publication car ils servent à citer les cellules ou à séparer les enregistrements. Les valeurs des cellules citées conservent ces caractères.
+
 La destination d’export est contrôlée avant toute modification des données personnelles. Les stores actifs et verrous d’Aède, dont les catalogues JSON et SQLite et les fichiers de journal/mémoire partagée SQLite, ainsi que les fichiers audio existants, liens symboliques et cibles non ordinaires sont refusés. Un rapport ordinaire est remplacé atomiquement après écriture complète ; ses dossiers manquants peuvent être créés. L’affichage humain échappe les instructions de contrôle des notes, chemins et métadonnées. Les exports JSON/CSV gardent les valeurs originales ; traiter le texte CSV comme une donnée non fiable à l’ouverture dans un tableur.
 
 Confirmation : `--yes` existe pour reset, history, fetch, backup, restore, le remplacement/la suppression protégés de préréglages et les modes `--forget` d’import/sources. Il accepte leur confirmation réelle, sans ignorer les erreurs. Sans terminal, une confirmation nécessaire refuse sauf acceptation volontaire.

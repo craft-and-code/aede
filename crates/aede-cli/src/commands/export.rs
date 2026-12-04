@@ -265,6 +265,9 @@ pub(super) fn separator(args: &Args) -> Result<char, Box<dyn std::error::Error>>
         Some(value) => {
             let mut chars = value.chars();
             match (chars.next(), chars.next()) {
+                (Some('"' | '\r' | '\n'), None) => {
+                    Err("--separator cannot be a double quote, carriage return or newline".into())
+                }
                 (Some(c), None) => Ok(c),
                 _ => Err(
                     format!("--separator takes one character, or \"tab\": got \"{value}\"").into(),

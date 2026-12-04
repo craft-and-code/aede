@@ -15,6 +15,83 @@ impl Drop for OutputDirectory {
 }
 
 #[test]
+fn m0_audit_csv_separator_refusals_preserve_existing_reports_and_literal_text() {
+    let directory = OutputDirectory(std::env::temp_dir().join(format!(
+        "aede-csv-separator-admission-{}",
+        std::process::id()
+    )));
+    let title = "Say \"Hello\", then\nkeep this\rline";
+    let mut tags = tags::RawTags::default();
+    tags.insert("title", title);
+    tags.insert("artist", "Artist");
+    tags.insert("album", "Album");
+    let catalog = model::build(
+        vec![ScannedFile {
+            path: "/music/Album/01 quoted.flac".into(),
+            size: 123,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let catalog_path = store::catalog_path(&directory.0);
+    let user_path = user::user_path(&directory.0);
+    store::save(&catalog, &catalog_path).unwrap();
+    let mut data = UserData::default();
+    let reference = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    data.entry(LOCAL_USER, &reference, 1).note = Some("Keep this private note".into());
+    user::save(&data, &user_path).unwrap();
+    let catalog_before = std::fs::read(&catalog_path).unwrap();
+    let user_before = std::fs::read(&user_path).unwrap();
+    let report = directory.0.join("tracks.csv");
+    let previous = b"previous complete report\r\n";
+    let run = |separator: &str| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(["export", "--csv", "--tracks", "--separator", separator])
+            .arg(format!("--data={}", directory.0.display()))
+            .arg(format!("--output={}", report.display()))
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+    let mut accepted = Vec::new();
+    for separator in ["\"", "\r", "\n"] {
+        std::fs::write(&report, previous).unwrap();
+        let result = run(separator);
+        if result.status.success() || std::fs::read(&report).unwrap() != previous {
+            accepted.push(format!(
+                "separator={separator:?}, success={}, report_preserved={}",
+                result.status.success(),
+                std::fs::read(&report).unwrap() == previous
+            ));
+        }
+        assert_eq!(std::fs::read(&catalog_path).unwrap(), catalog_before);
+        assert_eq!(std::fs::read(&user_path).unwrap(), user_before);
+    }
+    for separator in [",", ";", "tab", "|"] {
+        let result = run(separator);
+        assert!(result.status.success(), "{separator:?}: {result:?}");
+        let text = std::fs::read_to_string(&report).unwrap();
+        assert!(
+            text.contains("\"Say \"\"Hello\"\", then\nkeep this\rline\""),
+            "valid delimiters must retain quoted multiline values: {text:?}"
+        );
+    }
+    assert_eq!(std::fs::read(&catalog_path).unwrap(), catalog_before);
+    assert_eq!(std::fs::read(&user_path).unwrap(), user_before);
+    assert!(
+        accepted.is_empty(),
+        "CSV structural delimiters must be refused before report replacement: {accepted:#?}"
+    );
+}
+
+#[test]
 fn track_json_is_written_to_the_requested_file_with_its_rich_fields() {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = OutputDirectory(std::env::temp_dir().join(format!(

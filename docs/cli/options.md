@@ -38,6 +38,8 @@ Pagination: `--limit N`, `--offset N`, `--all` only on the commands below. N is 
 
 Output: choose one of CSV, JSON or M3U where supported. `--output`/`-o` writes a real export, not arbitrary human pages. `--separator` requires CSV; `export --tracks` requires CSV. CSV uses RFC-compatible quoting; tools that split blindly on commas can corrupt quoted titles. `--separator tab` avoids that for simple tab-delimited shell workflows. M3U contains file paths and does not copy sound.
 
+A CSV separator is one character, or `tab`. Double quote, carriage return and newline are refused before publication because they conflict with quoting or record boundaries. Quoted cell values still preserve those characters.
+
 Export destinations are checked before a command changes personal data. Active Aède stores and writer locks, including JSON and SQLite catalogues and SQLite journal/shared-memory files, existing audio files, symbolic links and non-regular targets are refused. An ordinary report is replaced atomically after its full content is written; missing report folders may be created. Human terminal output escapes control instructions in notes, paths and metadata. JSON/CSV exports preserve original values; treat CSV text as untrusted data when opening it in a spreadsheet.
 
 Confirmation: `--yes` exists for reset, history, fetch, backup, restore, protected preset replacement/deletion, and the `--forget` modes of import/sources. It skips that command’s actual confirmation; it is not a universal “ignore errors” option. Without a terminal, a needed confirmation refuses unless deliberately accepted.
