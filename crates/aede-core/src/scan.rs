@@ -304,7 +304,7 @@ pub fn scan(
                             });
                             let integrity = metadata_only.and_then(|old| old.integrity.clone());
                             let fingerprint = metadata_only
-                                .filter(|old| same_programme_durations(old, &tags))
+                                .filter(|old| same_programme_durations(old, tags.properties.duration_ms, tags.data_image.as_ref()))
                                 .and_then(|old| old.fingerprint.clone());
                             let file = ScannedFile {
                                 path: path_str,
@@ -495,13 +495,21 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
         .unwrap_or(0)
 }
 
-fn same_programme_durations(old: &model::AudioFile, tags: &RawTags) -> bool {
-    if old.properties.duration_ms != tags.properties.duration_ms {
+/// Whether cached programme identity/duration facts still match after a metadata refresh.
+///
+/// Callers separately establish physical byte identity before reusing a fingerprint.
+/// Image members also compare their ordered paths and encoded sizes.
+pub fn same_programme_durations(
+    old: &model::AudioFile,
+    duration_ms: Option<u64>,
+    image: Option<&crate::data_image::Metadata>,
+) -> bool {
+    if old.properties.duration_ms != duration_ms {
         return false;
     }
     // A physical image has no programme duration of its own. Each selected
     // member must retain its identity and duration before keeping a fingerprint.
-    match (&old.data_image, &tags.data_image) {
+    match (old.data_image.as_ref(), image) {
         (None, None) => true,
         (Some(old), Some(new)) => {
             old.entries.len() == new.entries.len()

@@ -1,5 +1,6 @@
 //! Scanning folders and managing the watched folder list.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -155,7 +156,27 @@ fn run_scan(args: &Args, watched: Watched, on_progress: &mut (dyn FnMut(Progress
                 .as_ref()
                 .map(aede_core::conclusions::Conclusions::from_catalog)
         });
-        if let Some(gathered) = gathered {
+        if let Some(mut gathered) = gathered {
+            // A reread may have rejected a prefix fingerprint after correcting
+            // programme facts. Byte identity alone must not resurrect it here.
+            let previous_fingerprints: HashMap<_, _> = previous
+                .into_iter()
+                .flat_map(|catalog| &catalog.files)
+                .filter(|file| file.fingerprint.is_some())
+                .map(|file| (file.path.as_str(), file))
+                .collect();
+            for file in &catalog.files {
+                if let Some(old) = previous_fingerprints.get(file.path.as_str())
+                    && !scan::same_programme_durations(
+                        old,
+                        file.properties.duration_ms,
+                        file.data_image.as_ref(),
+                    )
+                    && let Some(record) = gathered.files.get_mut(&file.path)
+                {
+                    record.fingerprint = None;
+                }
+            }
             // With a previous catalog the core already carried all retained
             // analyses through report import and reconciliation. Restore that
             // complete snapshot after attaching native conclusions; replaying

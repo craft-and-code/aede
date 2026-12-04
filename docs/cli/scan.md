@@ -10,6 +10,8 @@ When a title tag is absent, the filename supplies the title. Only a prefix admit
 
 Files read again, including files reintroduced into an existing catalogue, recover retained native integrity verdicts and acoustic fingerprints when their recorded path, size and complete modification timestamp still match. Imported analyses retain their reconciled paths and measurement-date priority.
 
+When previous programme facts are available, fingerprint recovery also checks their durations and image-member identities. A metadata refresh that changes these facts cannot restore an obsolete fingerprint from the separate conclusions store, including with `--full`. Unchanged-byte integrity verdicts retain their separate byte-identity rule.
+
 Adjacent lyrics accept `.lrc` suffixes without regard to ASCII case, retaining the actual walked filename even when audio metadata is reused. If several suffix spellings coexist, the exact lowercase filename takes precedence; otherwise native sorted path order decides.
 
 ## APE programmes with CUE sheets

@@ -223,3 +223,140 @@ fn sqlite_migration_preserves_inline_conclusions_and_portable_backup() {
     assert_eq!(store::load(&database).unwrap().unwrap().tracks.len(), 1);
     assert_eq!(std::fs::read(&legacy).unwrap(), original);
 }
+
+#[test]
+fn m0_audit_scan_does_not_restore_a_fingerprint_rejected_by_metadata_refresh() {
+    // Reuse the real Vorbis fixture as two valid logical streams. The serial
+    // and page CRC changes match the existing Core chained-Vorbis fixture.
+    let first = include_bytes!("../../aede-core/tests/fixtures/track.ogg").to_vec();
+    let mut second = first.clone();
+    let mut offset = 0;
+    while offset < second.len() {
+        assert_eq!(&second[offset..offset + 4], b"OggS");
+        let count = usize::from(second[offset + 26]);
+        let body: usize = second[offset + 27..offset + 27 + count]
+            .iter()
+            .map(|&size| usize::from(size))
+            .sum();
+        let end = offset + 27 + count + body;
+        let page = &mut second[offset..end];
+        page[14..18].copy_from_slice(&0x76543210u32.to_le_bytes());
+        page[22..26].fill(0);
+        let checksum = aede_core::audit::crc::crc32_ogg(page);
+        page[22..26].copy_from_slice(&checksum.to_le_bytes());
+        offset = end;
+    }
+    let audio = [first, second].concat();
+    let mut failures = Vec::new();
+    for (sqlite, full) in [(false, false), (false, true), (true, false), (true, true)] {
+        for changed_duration in [false, true] {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!(
+                "aede_refresh_fingerprint_{}_{nonce}_{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let music = root.join("music");
+            std::fs::create_dir_all(&music).unwrap();
+            let source = music.join("chain.ogg");
+            std::fs::write(&source, &audio).unwrap();
+            let library = LegacyLibrary {
+                data: root.join("data"),
+                root,
+            };
+            library.run(&["scan", music.to_str().unwrap()]);
+            if sqlite {
+                library.run(&["migrate-sqlite"]);
+            }
+            let catalog_file = store::catalog_path(&library.data);
+            let mut old = store::load(&catalog_file).unwrap().unwrap();
+            assert_eq!(old.files.len(), 1);
+            assert_eq!(old.files[0].properties.duration_ms, Some(2000));
+            assert_eq!(old.tracks[0].duration_ms, Some(2000));
+            assert!(old.file_mtime_subseconds.contains_key(&old.files[0].path));
+            old.file_metadata_revisions.clear();
+            if changed_duration {
+                // A former reader admitted only the first logical stream.
+                old.files[0].properties.duration_ms = Some(1000);
+                old.tracks[0].duration_ms = Some(1000);
+            }
+            old.files[0].integrity = Some(aede_core::model::IntegrityRecord {
+                verdict: aede_core::audit::integrity::Verdict::Intact,
+                method: "ogg-page-crc".into(),
+                checked_at: 42,
+            });
+            old.files[0].fingerprint = Some(aede_core::fingerprint::Fingerprint {
+                data: if changed_duration {
+                    "legacy-prefix"
+                } else {
+                    "complete-programme"
+                }
+                .into(),
+                seconds: if changed_duration { 1 } else { 2 },
+            });
+            store::save(&old, &catalog_file).unwrap();
+            let held = conclusions::load(&conclusions::conclusions_path(&library.data))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                held.files[&old.files[0].path].fingerprint,
+                old.files[0].fingerprint
+            );
+            let expected = old.files[0]
+                .fingerprint
+                .clone()
+                .filter(|_| !changed_duration);
+
+            // The Core already enforces this distinction. The real command
+            // must not undo it while attaching the independent conclusions.
+            let roots: Vec<_> = old.roots.iter().map(PathBuf::from).collect();
+            let (core, report) =
+                aede_core::scan::scan(&roots, Some(&old), &Default::default(), |_| {}).unwrap();
+            assert_eq!(report.read, 1);
+            assert_eq!(core.files[0].fingerprint, expected);
+            assert_eq!(core.files[0].integrity, old.files[0].integrity);
+
+            let output = if full {
+                library.run(&["scan", "--full", "--json"])
+            } else {
+                library.run(&["scan", "--json"])
+            };
+            let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+            assert_eq!(report.get("counts").unwrap().field_u64("read"), Some(1));
+            let loaded = store::load(&catalog_file).unwrap().unwrap();
+            assert_eq!(loaded.files[0].properties.duration_ms, Some(2000));
+            assert_eq!(loaded.tracks[0].duration_ms, Some(2000));
+            assert_eq!(loaded.files[0].integrity, old.files[0].integrity);
+            if loaded.files[0].fingerprint != expected {
+                failures.push(format!("sqlite={sqlite}, full={full}, changed_duration={changed_duration}: CLI restored {:?}, expected {expected:?}", loaded.files[0].fingerprint));
+            }
+            let held = conclusions::load(&conclusions::conclusions_path(&library.data))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                held.files[&old.files[0].path].integrity,
+                old.files[0].integrity
+            );
+            if held.files[&old.files[0].path].fingerprint != expected {
+                failures.push(format!("sqlite={sqlite}, full={full}, changed_duration={changed_duration}: stale fingerprint was republished in conclusions.json"));
+            }
+            let output = library.run(&["scan", "--json"]);
+            let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+            assert_eq!(report.get("counts").unwrap().field_u64("read"), Some(0));
+            assert_eq!(report.get("counts").unwrap().field_u64("reused"), Some(1));
+            let cached = store::load(&catalog_file).unwrap().unwrap();
+            if cached.files[0].fingerprint != expected {
+                failures.push(format!("sqlite={sqlite}, full={full}, changed_duration={changed_duration}: the next cached scan still holds the rejected fingerprint"));
+            }
+            assert_eq!(cached.files[0].integrity, old.files[0].integrity);
+            assert_eq!(std::fs::read(&source).unwrap(), audio);
+            assert!(!library.data.join("sources.json").exists());
+            assert!(!library.data.join("user.json").exists());
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

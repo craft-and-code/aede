@@ -10,6 +10,8 @@ En l’absence de tag titre, le titre provient du nom du fichier. Seul un préfi
 
 Les fichiers relus, y compris après leur réintroduction dans un catalogue existant, retrouvent les verdicts d’intégrité natifs et les empreintes acoustiques conservés si leur chemin, leur taille et leur horodatage complet de modification correspondent encore. Les analyses importées gardent les chemins déjà réassociés et la priorité de leurs dates de mesure.
 
+Lorsque les informations précédentes des programmes sont disponibles, la récupération d’une empreinte vérifie aussi leurs durées et l’identité des membres d’image. Une actualisation qui change ces faits ne peut pas restaurer une empreinte obsolète depuis le magasin séparé de conclusions, y compris avec `--full`. Les verdicts d’intégrité des octets inchangés conservent leur règle distincte d’identité physique.
+
 Les paroles voisines acceptent le suffixe `.lrc` sans distinction de casse ASCII et conservent le nom réellement parcouru, même lorsque les métadonnées audio sont réutilisées. Si plusieurs variantes du suffixe coexistent, le nom exactement en minuscules est prioritaire ; sinon l’ordre natif trié des chemins décide.
 
 ## Images APE accompagnées d’un CUE
