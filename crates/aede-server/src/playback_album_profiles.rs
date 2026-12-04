@@ -19,9 +19,10 @@ pub(super) async fn sources(
             inspection::PlaybackReadFailure::Busy => StreamFailure::ALBUM_PROFILE_BUSY,
             inspection::PlaybackReadFailure::Shutdown => StreamFailure::SERVER_SHUTDOWN,
         })?;
+    let mut shutdown = state.shutdown.subscribe();
     let state = state.clone();
     let principal = principal.clone();
-    let bindings = tokio::task::spawn_blocking(move || {
+    let mut worker = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let _guard =
             playback_read_lock(&state.data_dir, AUTH_CHECK_TIMEOUT).map_err(|failure| {
@@ -49,9 +50,17 @@ pub(super) async fn sources(
         let bindings = user::AlbumDspBindings::new(&data, &principal.owner);
         auth::recheck(&state, &principal).map_err(|_| StreamFailure::AUTHENTICATION_EXPIRED)?;
         Ok::<_, StreamFailure>(bindings)
-    })
-    .await
-    .map_err(|_| StreamFailure::ALBUM_PROFILE_UNAVAILABLE)??;
+    });
+    let bindings = tokio::select! {
+        biased;
+        _ = shutdown.recv() => {
+            // Queued work can be cancelled; a running reader retains its permit.
+            worker.abort();
+            return Err(StreamFailure::SERVER_SHUTDOWN);
+        },
+        result = &mut worker => result
+            .map_err(|_| StreamFailure::ALBUM_PROFILE_UNAVAILABLE)??,
+    };
     for source in &mut sources {
         source.album_dsp = bindings.for_album(source.album.as_ref());
     }

@@ -305,3 +305,95 @@ async fn album_profile_preparation_reports_store_failures_without_checkpoint_dia
         }
     }
 }
+
+#[test]
+fn album_profile_preparation_refuses_shutdown_while_queued_and_after_work_completes() {
+    let mut failures = Vec::new();
+    for result_ready in [false, true] {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let fixture = crate::accounts_test_support::Fixture::new();
+            let installed = crate::playback_test_support::install_wav(&fixture, 400).await;
+            let reference = EntityRef::parse_token(&installed.reference).unwrap();
+            let accounts = fixture.accounts();
+            let (principal, _) =
+                auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+            let album = {
+                let catalog = fixture.0.catalog.read().await;
+                let catalog = catalog.as_ref().unwrap();
+                let track = catalog.track(reference.resolve(catalog).unwrap()).unwrap();
+                EntityRef::of(catalog, EntityKind::Release, track.release_id.unwrap()).unwrap()
+            };
+            let mut profile = aede_audio::playback::PlaybackProfile::neutral();
+            profile.preamp = -3.;
+            let mut data = UserData::default();
+            data.entry(&principal.owner, &album, 1).album_dsp =
+                Some(Arc::new(user::AlbumProfile::from_profile(&profile).unwrap()));
+            let user_path = user::user_path(&fixture.0.data_dir);
+            user::save(&data, &user_path).unwrap();
+            let catalog_path = store::catalog_path(&fixture.0.data_dir);
+            let untouched = [&installed.path, &user_path, &catalog_path]
+                .map(|path| (path.clone(), std::fs::read(path).unwrap()));
+            let start = Start::parse(&serde_json::json!({
+                "type":"start", "track":installed.reference, "interactive":true,
+                "normalize":"off", "album_dsp":"client",
+            }).to_string()).unwrap();
+            let selected = [reference];
+            let baseline = sources(&fixture.0, &selected, &principal, &start).await.unwrap();
+            assert_eq!(baseline.0[0].album_dsp.as_ref().unwrap().preamp_db(), -3.);
+            let capacity = fixture.0.playback_preparation_slots.available_permits();
+            let _retained_shutdown = fixture.0.shutdown.subscribe();
+            let mut pending = Box::pin(sources(&fixture.0, &selected, &principal, &start));
+            std::future::poll_fn(|context| {
+                assert!(pending.as_mut().poll(context).is_pending());
+                std::task::Poll::Ready(())
+            }).await;
+            // Finish current_sources without resuming its caller. The next
+            // poll reaches the distinct private-profile worker admission.
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            let (release, worker) = crate::test_support::hold_blocking_worker().await;
+            std::future::poll_fn(|context| {
+                assert!(pending.as_mut().poll(context).is_pending());
+                std::task::Poll::Ready(())
+            }).await;
+            assert_eq!(fixture.0.playback_preparation_slots.available_permits(), capacity - 1);
+            let mut held = Some((release, worker));
+            if result_ready {
+                let (release, worker) = held.take().unwrap();
+                drop(release);
+                worker.await.unwrap();
+                // The profile result and shutdown will both be ready when the
+                // suspended caller resumes; a stale result must not win.
+                tokio::task::spawn_blocking(|| ()).await.unwrap();
+            }
+            fixture.0.shutdown.send(()).unwrap();
+            let outcome = tokio::time::timeout(Duration::from_millis(500), pending.as_mut()).await;
+            let refused_before_release = matches!(outcome, Ok(Err(StreamFailure {
+                code:"server_shutdown", ..
+            })));
+            // Cleanup precedes every behavior assertion, including on the old
+            // implementation whose queued JoinHandle wait ignores shutdown.
+            drop(pending);
+            if let Some((release, worker)) = held {
+                drop(release);
+                worker.await.unwrap();
+            }
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            if !refused_before_release {
+                failures.push(format!(
+                    "result_ready={result_ready}: profile preparation did not refuse shutdown before resuming the caller"
+                ));
+            }
+            assert_eq!(fixture.0.playback_preparation_slots.available_permits(), capacity);
+            assert!(fixture.0.catalog.try_write().is_ok());
+            for (path, before) in untouched {
+                assert_eq!(std::fs::read(path).unwrap(), before);
+            }
+        });
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
