@@ -273,8 +273,9 @@ fn handle_frame(id: &str, payload: &[u8], tags: &mut RawTags) {
                 let encoding = payload[0];
                 let mut rest = vec![encoding];
                 rest.extend_from_slice(&payload[4..]);
-                let values = decode_text_frame(&rest);
-                if let Some(text) = values.last() {
+                // Keep the descriptor's position even when either string is empty.
+                let values = text_values(&rest);
+                if let Some(text) = values.get(1) {
                     let key = if id.starts_with('U') {
                         "lyrics"
                     } else {
@@ -377,22 +378,24 @@ fn user_key(description: &str) -> String {
 /// Decodes a text frame: one encoding byte followed by one or more values
 /// separated by null bytes.
 fn decode_text_frame(payload: &[u8]) -> Vec<String> {
-    if payload.is_empty() {
+    text_values(payload)
+        .into_iter()
+        .map(|s| s.trim_end_matches('\0').trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn text_values(payload: &[u8]) -> Vec<String> {
+    let Some((&encoding, data)) = payload.split_first() else {
         return Vec::new();
-    }
-    let encoding = payload[0];
-    let data = &payload[1..];
-    let raw = match encoding {
+    };
+    match encoding {
         0 => split_latin1(data),
         1 => split_utf16(data, None),
         2 => split_utf16(data, Some(true)),
         3 => split_utf8(data),
         _ => split_latin1(data),
-    };
-    raw.into_iter()
-        .map(|s| s.trim_end_matches('\0').trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
+    }
 }
 
 fn split_latin1(data: &[u8]) -> Vec<String> {

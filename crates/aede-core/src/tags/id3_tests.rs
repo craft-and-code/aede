@@ -361,3 +361,73 @@ fn m0_audit_id3v1_text_keeps_latin1_names_utf8_compatibility_and_primary_tag_pre
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_id3_described_text_never_promotes_descriptors_to_comments_or_lyrics() {
+    fn encoded(text: &str, encoding: u8, big_endian: bool) -> Vec<u8> {
+        if matches!(encoding, 0 | 3) {
+            return text.as_bytes().to_vec(); // This matrix uses ASCII body/descriptor text.
+        }
+        let mut bytes = if encoding == 1 {
+            if big_endian {
+                vec![0xfe, 0xff]
+            } else {
+                vec![0xff, 0xfe]
+            }
+        } else {
+            Vec::new()
+        };
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&if big_endian {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            });
+        }
+        bytes
+    }
+    let audio = mp3_audio_without_tags();
+    let mut failures = Vec::new();
+    for major in [3, 4] {
+        for (encoding, big_endian) in [(0, false), (1, false), (1, true), (2, true), (3, false)] {
+            if major == 3 && encoding > 1 {
+                continue;
+            }
+            for descriptor in ["", "Translation"] {
+                // None deliberately omits the required descriptor terminator.
+                for text in [None, Some(""), Some("Line one\nLine two")] {
+                    for (id, key) in [("COMM", "comment"), ("USLT", "lyrics")] {
+                        let mut content = b"eng".to_vec();
+                        content.extend(encoded(descriptor, encoding, big_endian));
+                        if let Some(text) = text {
+                            content.extend(if matches!(encoding, 1 | 2) {
+                                vec![0, 0]
+                            } else {
+                                vec![0]
+                            });
+                            content.extend(encoded(text, encoding, big_endian));
+                        }
+                        let body = text_frame(id, encoding, &content);
+                        assert!(body.len() < 128);
+                        let mut bytes =
+                            vec![b'I', b'D', b'3', major, 0, 0, 0, 0, 0, body.len() as u8];
+                        bytes.extend(body);
+                        bytes.extend_from_slice(&audio);
+                        let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+                        let expected = text.filter(|text| !text.is_empty());
+                        for (reader, tags) in [
+                            ("path", fixture.read().unwrap()),
+                            ("descriptor", fixture.read_from_file().unwrap()),
+                        ] {
+                            if tags.first(key) != expected {
+                                failures.push(format!("v{major} encoding={encoding} BE={big_endian} {id} descriptor={descriptor:?} body={text:?}/{reader}: {:?}", tags.first(key)));
+                            }
+                        }
+                        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
