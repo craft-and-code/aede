@@ -530,24 +530,26 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                 out.tags_the_target_cannot_hold += 1;
             }
         }
-        let mut directory = PathBuf::from(relative);
-        let Some(name) = directory.file_name().map(|s| s.to_os_string()) else {
+        if Path::new(&relative).file_name().is_none() {
             out.rejected.push(Failed {
                 source: PathBuf::from(path),
                 reason: "data image has no output name".into(),
             });
             continue;
-        };
-        let mut folder = name;
-        folder.push(".files");
-        directory.set_file_name(folder);
-        let original = directory.join(&member.path);
+        }
+        let original = format!("{relative}.files/{}", member.path);
         let relative = convert.map_or_else(
             || original.clone(),
-            |target| original.with_extension(target.extension()),
+            |target| with_extension(&original, target.extension()),
         );
-        let identity = crate::data_image::key(&file.path, &member.path);
-        let placed = placement.place(&relative.to_string_lossy(), &identity, restrict_names);
+        // Placement needs a hierarchy, while a public image key is opaque.
+        // This virtual path is never opened and leaves the source spelling intact.
+        let source_path = if file.path.starts_with(r"\\?\") {
+            format!(r"{}\{}", file.path, member.path.replace('/', r"\"))
+        } else {
+            format!("{}/{}", file.path, member.path)
+        };
+        let placed = placement.place(&relative, &source_path, restrict_names);
         out.items.push(Item {
             image_member: Some(member.selection()),
             sacd: None,
@@ -760,16 +762,17 @@ impl Placement {
                 part.to_string()
             }
         };
-        let mut source_root = text::folder(source);
+        // Output folder names may be virtual or adapted. Their source ancestry
+        // distinguishes directories without splitting a shared physical parent.
+        let mut originals = Vec::with_capacity(folders.len());
+        let mut original = text::folder(source);
         for _ in folders {
-            source_root = text::folder(source_root);
+            originals.push(original);
+            original = text::folder(original);
         }
-        let mut original = format!("{source_root}/");
         let mut parent = PathBuf::new();
-        for folder in folders {
-            original.push_str(folder);
-            original.push('/');
-            parent = match self.directories.get(&original) {
+        for (folder, original) in folders.iter().zip(originals.into_iter().rev()) {
+            parent = match self.directories.get(original) {
                 Some(held) => held.clone(),
                 None => {
                     let name = names::make_unique_portable(
@@ -777,7 +780,8 @@ impl Placement {
                         self.names.entry(parent.clone()).or_default(),
                     );
                     let placed = parent.join(name);
-                    self.directories.insert(original.clone(), placed.clone());
+                    self.directories
+                        .insert(original.to_string(), placed.clone());
                     placed
                 }
             };

@@ -36,6 +36,8 @@ L’adaptation portable reconnaît les mots réservés avant le premier point, m
 
 Les noms adaptés sont listés. Des compteurs déterministes distinguent les collisions de fichiers et de dossiers par une comparaison conservatrice des majuscules, accents composés/décomposés courants et ponctuation. Deux albums distincts ne sont pas fusionnés après adaptation. Une copie réelle teste aussi les chemins prévus dans un dossier isolé sur la destination ; les autres équivalences ou noms refusés entraînent une erreur avant de modifier les résultats réels.
 
+L’export de membres d’images conserve la même séparation des dossiers que la copie de fichiers ordinaires. Deux images distinctes gardent leurs albums internes séparés, même si elles portent le même nom ou contiennent des dossiers de mêmes noms. Une image et un vrai dossier `<image>.files` gardent aussi des dossiers de sortie distincts, tout en partageant leur véritable dossier parent.
+
 <div id="ensuring-it-arrives-intact" data-legacy-anchor></div>
 
 ## Vérifier l’arrivée

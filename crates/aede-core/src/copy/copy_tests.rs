@@ -48,6 +48,233 @@ fn all_tracks(catalog: &Catalog) -> Vec<Id> {
 }
 
 #[test]
+fn m0_audit_image_export_directories_stay_distinct_across_watched_roots() {
+    let roots = [
+        ["/root-a", "/root-b"],
+        ["/root-a", "/longer-root-b"],
+        [r"C:\root-a", r"C:\root-b"],
+        [r"\\?\C:\root-a", r"\\?\C:\root-b"],
+        [r"\\nas-a\music", r"\\nas-b\music"],
+        [r"\\?\UNC\nas-a\music", r"\\?\UNC\nas-b\music"],
+    ];
+    let mut failures = Vec::new();
+    for roots in roots {
+        for packed in [false, true] {
+            let mut scanned = Vec::new();
+            for (index, root) in roots.into_iter().enumerate() {
+                let separator = if root.starts_with('/') { '/' } else { '\\' };
+                let members: Vec<_> = (1..=2)
+                    .map(|number| {
+                        let mut member = file(
+                            &format!(
+                                "{root}{separator}disc.iso.files{separator}Album{separator}{number:02}.flac"
+                            ),
+                            &format!("Edition {index}"),
+                        );
+                        member.tags.properties.container = "flac".into();
+                        member.tags.properties.sample_rate = Some(44_100);
+                        member.tags.properties.channels = Some(2);
+                        member.tags.properties.lossless = true;
+                        member
+                    })
+                    .collect();
+                if packed {
+                    let mut image = file(&format!("{root}{separator}disc.iso"), "unused");
+                    image.size = 4096;
+                    image.tags = RawTags {
+                        properties: crate::tags::AudioProperties {
+                            container: "iso".into(),
+                            codec: "data-image".into(),
+                            ..Default::default()
+                        },
+                        data_image: Some(crate::data_image::Metadata {
+                            filesystem: "iso9660".into(),
+                            entries: members
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, member)| crate::data_image::Entry {
+                                    path: format!("Album/{:02}.flac", index + 1),
+                                    size: member.size,
+                                    tags: member.tags,
+                                    cue: None,
+                                })
+                                .collect(),
+                        }),
+                        ..Default::default()
+                    };
+                    scanned.push(image);
+                } else {
+                    scanned.extend(members);
+                }
+            }
+            let catalog = model::build(
+                scanned.clone(),
+                roots.into_iter().map(String::from).collect(),
+                7,
+                &[],
+            );
+            // Every image has complete, valid cached selections; the planner
+            // sees the same catalogue after a portable storage roundtrip.
+            let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+            scanned.reverse();
+            let permuted = model::build(
+                scanned,
+                roots.into_iter().map(String::from).collect(),
+                7,
+                &[],
+            );
+            let tracks = all_tracks(&catalog);
+            let expected_keys: BTreeSet<_> = catalog
+                .tracks
+                .iter()
+                .map(|track| track.source_key(&catalog.files[track.file_id as usize].path))
+                .collect();
+            for restrict_names in [false, true] {
+                let recipe = Recipe {
+                    extras: Extras::None,
+                    restrict_names,
+                    ..Default::default()
+                };
+                let planned = plan(&catalog, &tracks, &recipe);
+                assert_eq!(planned, plan(&permuted, &all_tracks(&permuted), &recipe));
+                assert!(planned.rejected.is_empty());
+                assert!(planned.rootless.is_empty());
+                assert_eq!(planned.items.len(), 4);
+                assert_eq!(
+                    planned
+                        .items
+                        .iter()
+                        .filter_map(Item::source_key)
+                        .collect::<BTreeSet<_>>(),
+                    expected_keys,
+                    "placement never changes a selected source's public identity"
+                );
+                let mut directories = BTreeMap::<String, BTreeSet<PathBuf>>::new();
+                for item in &planned.items {
+                    let source = item.source.to_str().unwrap();
+                    let group = if packed { source } else { text::folder(source) };
+                    directories
+                        .entry(group.into())
+                        .or_default()
+                        .insert(item.relative.parent().unwrap().to_path_buf());
+                }
+                assert_eq!(directories.len(), 2);
+                assert!(
+                    directories.values().all(|parents| parents.len() == 1),
+                    "members of one source directory stay grouped: {directories:?}"
+                );
+                let distinct: BTreeSet<_> = directories.values().flatten().collect();
+                if distinct.len() != 2 {
+                    failures.push(format!(
+                        "roots={roots:?}, packed={packed}, safe={restrict_names}: {directories:?}"
+                    ));
+                }
+            }
+        }
+    }
+    // A real directory named like the virtual image export is a separate
+    // source. Only Artist is shared; the image and ordinary album must not mix.
+    for root in [
+        "/music",
+        r"C:\Music",
+        r"\\?\C:\Music",
+        r"\\nas\music",
+        r"\\?\UNC\nas\music",
+    ] {
+        let separator = if root.starts_with('/') { '/' } else { '\\' };
+        let mut scanned: Vec<_> = (1..=2)
+            .map(|number| {
+                let mut member = file(
+                    &format!(
+                        "{root}{separator}Artist{separator}disc.iso.files{separator}Album{separator}{number:02}.flac"
+                    ),
+                    "Ordinary edition",
+                );
+                member.tags.properties.container = "flac".into();
+                member.tags.properties.sample_rate = Some(44_100);
+                member.tags.properties.channels = Some(2);
+                member.tags.properties.lossless = true;
+                member
+            })
+            .collect();
+        let entries = scanned
+            .iter()
+            .enumerate()
+            .map(|(index, member)| {
+                let mut tags = member.tags.clone();
+                tags.fields.remove("album");
+                tags.insert("album", "Image edition");
+                crate::data_image::Entry {
+                    path: format!("Album/{:02}.flac", index + 1),
+                    size: member.size,
+                    tags,
+                    cue: None,
+                }
+            })
+            .collect();
+        let mut image = file(
+            &format!("{root}{separator}Artist{separator}disc.iso"),
+            "unused",
+        );
+        image.size = 4096;
+        image.tags = RawTags {
+            properties: crate::tags::AudioProperties {
+                container: "iso".into(),
+                codec: "data-image".into(),
+                ..Default::default()
+            },
+            data_image: Some(crate::data_image::Metadata {
+                filesystem: "iso9660".into(),
+                entries,
+            }),
+            ..Default::default()
+        };
+        scanned.push(image);
+        let catalog = model::build(scanned, vec![root.into()], 7, &[]);
+        let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+        let planned = plan(
+            &catalog,
+            &all_tracks(&catalog),
+            &Recipe {
+                extras: Extras::None,
+                ..Default::default()
+            },
+        );
+        assert!(planned.rejected.is_empty());
+        assert!(planned.rootless.is_empty());
+        assert_eq!(planned.items.len(), 4);
+        assert!(
+            planned
+                .items
+                .iter()
+                .all(|item| item.relative.starts_with("Artist"))
+        );
+        let mut directories = BTreeMap::<bool, BTreeSet<PathBuf>>::new();
+        for item in &planned.items {
+            directories
+                .entry(item.image_member.is_some())
+                .or_default()
+                .insert(item.relative.parent().unwrap().to_path_buf());
+        }
+        assert_eq!(directories.len(), 2);
+        assert!(directories.values().all(|parents| parents.len() == 1));
+        if directories
+            .values()
+            .flatten()
+            .collect::<BTreeSet<_>>()
+            .len()
+            != 2
+        {
+            failures.push(format!("mixed sources, root={root:?}: {directories:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "different source directories must not merge their albums: {failures:#?}"
+    );
+}
+
+#[test]
 fn verified_copy_accepts_files_copied_with_read_only_permissions() {
     let dir = std::env::temp_dir().join(format!("aede_copy_read_only_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

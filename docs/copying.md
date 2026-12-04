@@ -29,6 +29,8 @@ Portable adaptation recognizes reserved device words before the first dot, inclu
 
 Adapted names are listed. Files and folders share conservative matching keys that fold case, common composed/decomposed accents and punctuation. Deterministic counters distinguish collisions rather than merging source folders or selected tracks. A real transfer also tests the planned namespace in an isolated directory on the destination; aliases outside those matching rules or unsupported names are refused before changing real outputs.
 
+Image-member exports retain the same directory separation as ordinary files. Distinct images keep their internal albums separate even when they share the same filename or internal folder names. An image and a real `<image>.files` folder also keep separate output directories while sharing their actual parent folder.
+
 `--dry-run` creates no probe or temporary output. Without an explicit name option it conservatively plans adapted names; pass `--safe-names` or `--raw-names` to use the same explicit policy for both preview and transfer.
 
 ## Ensuring It Arrives Intact
