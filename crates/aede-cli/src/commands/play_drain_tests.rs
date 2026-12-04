@@ -152,6 +152,7 @@ fn transport_actions_cancel_format_reopening_while_queued_output_drains() {
                 &mut output,
                 next,
                 &mut clock,
+                |_, _| Ok(()),
                 |_, _| Ok((time.get() >= 25).then_some(action)),
                 |_| time.get(),
                 || time.set(time.get() + 25),
@@ -204,6 +205,7 @@ fn compatible_negotiated_output_is_reused_without_closing_or_waiting() {
         &mut output,
         source,
         &mut clock,
+        |_, _| Ok(()),
         |_, _| panic!("compatible output must not enter the drain control loop"),
         |_| time.get(),
         || panic!("compatible output must not wait"),
@@ -224,15 +226,27 @@ fn incompatible_output_drains_once_before_reopening() {
         output.queued_until = 200;
         let mut clock = PlaybackClock::new();
         let next = PcmFormat::new(44_100, 1).expect("incompatible format");
+        let retired = Cell::new(false);
         let prepared = prepare_output_with(
             &mut output,
             next,
             &mut clock,
+            |output, _| {
+                assert!(output.closed);
+                assert_eq!(output.finalized, 1);
+                assert_eq!(
+                    output.reopened, 0,
+                    "retire the old stream before opening the next one"
+                );
+                retired.set(true);
+                Ok(())
+            },
             |_, _| Ok(None),
             |_| time.get(),
             || time.set(time.get() + 25),
         )
         .expect("natural format transition");
+        assert!(retired.get());
         assert!(matches!(prepared, PreparedOutput::Ready(format) if format == next));
         assert_eq!(time.get(), if native { 300 } else { 200 });
         assert_eq!(output.finalized, 1);
@@ -383,6 +397,7 @@ fn device_failure_during_drain_prevents_finalization_and_reopening() {
         &mut output,
         PcmFormat::new(44_100, 1).expect("next format"),
         &mut clock,
+        |_, _| Ok(()),
         |_, _| Ok(None),
         |_| time.get(),
         || time.set(time.get() + 25),

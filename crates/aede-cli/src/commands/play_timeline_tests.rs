@@ -145,3 +145,36 @@ fn partial_frame_writes_count_only_complete_audio_and_labels_are_safe_before_ren
     assert!(timeline.submitted(1, 1, 0).is_err());
     assert_eq!(timeline.submitted_bytes, u64::MAX);
 }
+
+#[test]
+fn m3_audit_command_before_first_pcm_targets_the_first_waiting_visit_without_inventing_display() {
+    let paths = vec![
+        std::path::PathBuf::from("first.wav"),
+        std::path::PathBuf::from("second.wav"),
+    ];
+    let options = crate::args::PlaybackOptions::default();
+    let mut order = super::super::PlaybackOrder::new(&paths, None, &options).unwrap();
+    let mut timeline = PlaybackTimeline::new();
+    timeline.begin(10, format(), 7_000, None, "first").unwrap();
+    timeline.bind_playback(10, 0, order.checkpoint()).unwrap();
+    order
+        .advance(super::super::PlaybackEnd::Natural, 0)
+        .unwrap();
+    order.activated();
+    timeline.begin(11, format(), 0, None, "second").unwrap();
+    timeline.bind_playback(11, 1, order.checkpoint()).unwrap();
+    assert!(timeline.position(Some(0), 5_000).is_none());
+    let target = timeline.command_target(Some(0), 5_000).unwrap();
+    assert_eq!(
+        (target.token, target.index, target.position_ms),
+        (10, 0, 7_000)
+    );
+    order
+        .restore_checkpoint(&target.checkpoint, target.index, None, &paths)
+        .unwrap();
+    assert_eq!(order.current(), Some(0));
+    assert!(
+        timeline.position(Some(0), 5_000).is_none(),
+        "command targeting never invents heard PCM"
+    );
+}

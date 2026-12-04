@@ -150,6 +150,7 @@ struct PlaybackRecords<'a> {
     resume: Option<ResumeListen>,
     last_position: Option<(usize, u64)>,
     strict: bool,
+    native_clock: bool,
     stream_submitted_bytes: u64,
     consumed_frames: u64,
 }
@@ -164,6 +165,7 @@ impl<'a> PlaybackRecords<'a> {
             resume: None,
             last_position: None,
             strict: false,
+            native_clock: false,
             stream_submitted_bytes: 0,
             consumed_frames: 0,
         }
@@ -237,6 +239,11 @@ impl<'a> PlaybackRecords<'a> {
                     .pending
                     .get_mut(&token)
                     .ok_or("output refers to an unknown playback track")?;
+                if record.submitted_bytes == 0 && count > 0 {
+                    // A predecessor may still leave the shared converter after this visit began.
+                    record.start_frame =
+                        self.stream_submitted_bytes / (u64::from(record.format.channels()) * 8);
+                }
                 self.stream_submitted_bytes = self
                     .stream_submitted_bytes
                     .checked_add(count as u64)
@@ -274,6 +281,7 @@ impl<'a> PlaybackRecords<'a> {
         // The last listen stays pending until the output has actually drained,
         // preserving Stop/Next's incomplete-history behavior at the final tail.
         if !self.strict
+            && !self.native_clock
             && record.complete
             && self.pending.keys().next_back().copied() != Some(span.token)
         {
@@ -282,7 +290,7 @@ impl<'a> PlaybackRecords<'a> {
         Ok(())
     }
 
-    fn position_ms(&self, index: usize, clock: &PlaybackClock) -> u64 {
+    fn estimated_position_ms(&self, index: usize, clock: &PlaybackClock) -> u64 {
         self.pending
             .values()
             .rev()
@@ -300,12 +308,30 @@ impl<'a> PlaybackRecords<'a> {
             .unwrap_or(0)
     }
 
+    fn fully_consumed(&self, record: &PendingTrack) -> bool {
+        (!self.native_clock && !self.strict)
+            || self.consumed_frames.saturating_sub(record.start_frame) >= record.frames
+    }
+
+    fn segment_started(&self, record: &PendingTrack) -> bool {
+        !self.native_clock || (record.frames > 0 && self.consumed_frames > record.start_frame)
+    }
+
+    fn started(&self, record: &PendingTrack) -> bool {
+        self.segment_started(record) || !record.played_before.is_zero()
+    }
+
     fn publish(&mut self, token: usize, completed: bool, clock: Option<&PlaybackClock>) -> Res {
         let mut record = self
             .pending
             .remove(&token)
             .ok_or("playback track record is missing")?;
-        let played = if self.strict {
+        if !self.started(&record) {
+            return Ok(());
+        }
+        let played = if !self.segment_started(&record) {
+            Duration::ZERO
+        } else if self.strict {
             self.consumed_duration(&record)
         } else {
             clock.map_or_else(
@@ -318,10 +344,7 @@ impl<'a> PlaybackRecords<'a> {
             record.offset_ms.saturating_add(milliseconds(played)),
         ));
         let played_ms = milliseconds(played.saturating_add(record.played_before));
-        let completed = completed
-            && !record.had_seek
-            && (!self.strict
-                || self.consumed_frames.saturating_sub(record.start_frame) >= record.frames);
+        let completed = completed && !record.had_seek && self.fully_consumed(&record);
         let measured_frames = record.meter.sample_peak_snapshot().frames;
         report_meter(&mut record.meter);
         if measured_frames < record.frames {
@@ -354,10 +377,9 @@ impl<'a> PlaybackRecords<'a> {
             .pending
             .iter()
             .filter_map(|(&token, record)| {
-                let consumed = !self.strict
-                    || self.consumed_frames.saturating_sub(record.start_frame) >= record.frames;
-                let final_pending =
-                    self.strict && self.pending.keys().next_back().copied() == Some(token);
+                let consumed = self.fully_consumed(record);
+                let final_pending = (self.strict || self.native_clock)
+                    && self.pending.keys().next_back().copied() == Some(token);
                 (record.complete && consumed && !final_pending).then_some(token)
             })
             .collect::<Vec<_>>();
@@ -367,17 +389,19 @@ impl<'a> PlaybackRecords<'a> {
         Ok(())
     }
 
-    fn carry_seek(&mut self, index: usize, clock: &PlaybackClock) -> Res {
-        let current = self
-            .pending
-            .iter()
-            .rev()
-            .find_map(|(&token, record)| (record.index == index).then_some(token));
-        if let Some(token) = current {
-            let mut record = self
-                .pending
-                .remove(&token)
-                .ok_or("seek listening record is missing")?;
+    fn carry_seek(&mut self, current: Option<usize>, index: usize, clock: &PlaybackClock) -> Res {
+        let current = current.or_else(|| {
+            self.pending
+                .iter()
+                .rev()
+                .find_map(|(&token, record)| (record.index == index).then_some(token))
+        });
+        // The audible visit may already have been published while its output
+        // tail drains. A seek then starts a new listen, never a later prefetch.
+        if let Some(token) = current
+            && let Some(mut record) = self.pending.remove(&token)
+            && self.started(&record)
+        {
             report_meter(&mut record.meter);
             let played = record
                 .played_before
@@ -398,11 +422,10 @@ impl<'a> PlaybackRecords<'a> {
         }
         let tokens = self.pending.keys().copied().collect::<Vec<_>>();
         for token in tokens {
-            let complete = self.pending.get(&token).is_some_and(|record| {
-                record.complete
-                    && (!self.strict
-                        || self.consumed_frames.saturating_sub(record.start_frame) >= record.frames)
-            });
+            let complete = self
+                .pending
+                .get(&token)
+                .is_some_and(|record| record.complete && self.fully_consumed(record));
             self.publish(token, complete, (!complete).then_some(clock))?;
         }
         Ok(())
@@ -411,13 +434,13 @@ impl<'a> PlaybackRecords<'a> {
     fn finish(&mut self, completed: bool, clock: &PlaybackClock) -> Res {
         let tokens = self.pending.keys().copied().collect::<Vec<_>>();
         for token in tokens {
-            let earlier_strict =
-                self.strict && self.pending.keys().next_back().copied() != Some(token);
-            let natural = (completed || earlier_strict)
+            let earlier_native = (self.strict || self.native_clock)
+                && self.pending.keys().next_back().copied() != Some(token);
+            let natural = (completed || earlier_native)
                 && self
                     .pending
                     .get(&token)
-                    .is_some_and(|record| record.complete);
+                    .is_some_and(|record| record.complete && self.fully_consumed(record));
             self.publish(token, natural, (!natural).then_some(clock))?;
         }
         self.finish_resume()
@@ -434,7 +457,9 @@ impl<'a> PlaybackRecords<'a> {
     }
 
     fn listen_duration(&self, record: &PendingTrack, clock: &PlaybackClock) -> Duration {
-        if self.strict {
+        if !self.segment_started(record) {
+            Duration::ZERO
+        } else if self.strict {
             self.consumed_duration(record)
         } else {
             record.interrupted_duration(clock)
@@ -442,10 +467,13 @@ impl<'a> PlaybackRecords<'a> {
     }
 
     fn observe_consumption(&mut self, output: &impl PlaybackOutput) -> Res {
-        if self.strict && !self.pending.is_empty() {
-            self.consumed_frames = output
-                .consumed_frames()
-                .ok_or("exact output cannot report consumed frames")?;
+        let consumed = output.consumed_frames();
+        if self.strict && !self.pending.is_empty() && consumed.is_none() {
+            return Err("exact output cannot report consumed frames".into());
+        }
+        if let Some(consumed) = consumed {
+            self.native_clock = true;
+            self.consumed_frames = consumed;
         }
         Ok(())
     }
@@ -453,6 +481,7 @@ impl<'a> PlaybackRecords<'a> {
     fn reset_output(&mut self) {
         self.stream_submitted_bytes = 0;
         self.consumed_frames = 0;
+        self.native_clock = false;
     }
 
     fn finish_resume(&mut self) -> Res {
@@ -589,6 +618,18 @@ fn flush_group(
     Ok(result)
 }
 
+fn command_target(
+    output: &impl PlaybackOutput,
+    clock: &mut PlaybackClock,
+) -> Option<timeline::CommandTarget> {
+    let consumed = output.consumed_frames()?;
+    let active_ms = clock.active_ms();
+    clock
+        .timeline
+        .as_mut()?
+        .command_target(Some(consumed), active_ms)
+}
+
 fn drain_output(
     output: &mut impl SessionOutput,
     controls: Option<&Controls>,
@@ -679,6 +720,7 @@ fn prepare_output_with<O: SessionOutput>(
     output: &mut O,
     format: PcmFormat,
     clock: &mut PlaybackClock,
+    mut retire: impl FnMut(&O, &PlaybackClock) -> Res,
     control: impl FnMut(&O, &mut PlaybackClock) -> Result<Option<PlaybackEnd>, Box<dyn Error>>,
     active_ms: impl FnMut(&PlaybackClock) -> u64,
     wait: impl FnMut(),
@@ -688,6 +730,7 @@ fn prepare_output_with<O: SessionOutput>(
         if end != PlaybackEnd::Natural {
             return Ok(PreparedOutput::Interrupted(end));
         }
+        retire(output, clock)?;
         if let Some(lyrics) = &mut clock.lyrics {
             lyrics.reset_output();
         }
@@ -800,7 +843,8 @@ fn play_selection_with<O: SessionOutput>(
     playback_clock.shuffle = options.shuffle;
     playback_clock.smart_available = catalog.is_some();
     playback_clock.lyrics = options.lyrics.then(lyrics::PlaybackLyrics::new);
-    playback_clock.timeline = crate::ui::is_interactive().then(timeline::PlaybackTimeline::new);
+    playback_clock.timeline =
+        (crate::ui::is_interactive() || controls.is_some()).then(timeline::PlaybackTimeline::new);
     // Repeats reuse display metadata within this invocation; successful EOF
     // replaces the estimate with the source's decoded duration.
     let mut durations = std::collections::HashMap::new();
@@ -857,10 +901,12 @@ fn play_selection_with<O: SessionOutput>(
                 // Extremely short sources can fill the display lookahead before
                 // the SRC emits its delayed frames. Flush that processing tail
                 // so waiting for consumption cannot starve the converter.
-                if playback_clock
-                    .timeline
-                    .as_ref()
-                    .is_some_and(|timeline| !timeline.has_capacity())
+                if ((exact || records.native_clock)
+                    && records.pending.len() >= timeline::MAX_PENDING)
+                    || playback_clock
+                        .timeline
+                        .as_ref()
+                        .is_some_and(|timeline| !timeline.has_capacity())
                 {
                     let end = flush_group(
                         &mut processing,
@@ -873,7 +919,7 @@ fn play_selection_with<O: SessionOutput>(
                         return Ok(end);
                     }
                 }
-                if exact
+                if (exact || records.native_clock)
                     && (records.pending.len() >= timeline::MAX_PENDING
                         || playback_clock
                             .timeline
@@ -882,7 +928,8 @@ fn play_selection_with<O: SessionOutput>(
                 {
                     output.ensure_started()?;
                 }
-                while (exact && records.pending.len() >= timeline::MAX_PENDING)
+                while ((exact || records.native_clock)
+                    && records.pending.len() >= timeline::MAX_PENDING)
                     || playback_clock
                         .timeline
                         .as_ref()
@@ -1089,6 +1136,12 @@ fn play_selection_with<O: SessionOutput>(
                             None => input_format,
                         },
                         &mut playback_clock,
+                        |output, clock| {
+                            records.observe_consumption(output)?;
+                            records.finish(true, clock)?;
+                            records.reset_output();
+                            Ok(())
+                        },
                         |output, clock| control_action(controls, output, clock),
                         PlaybackClock::active_ms,
                         || std::thread::sleep(Duration::from_millis(25)),
@@ -1162,6 +1215,7 @@ fn play_selection_with<O: SessionOutput>(
                                 })
                         });
                     timeline.begin(token, format, seek_ms, duration_ms, &labels[index])?;
+                    timeline.bind_playback(token, index, order.checkpoint())?;
                 }
                 if let Some(lyrics) = &mut playback_clock.lyrics {
                     let source = current_lyrics_source(
@@ -1274,9 +1328,6 @@ fn play_selection_with<O: SessionOutput>(
                     }
                 }
             })()?;
-            if end != PlaybackEnd::Natural {
-                order.focus(cursor)?;
-            }
             if end != PlaybackEnd::Stop {
                 order.sync(&playback_clock, catalog, paths)?;
             }
@@ -1287,10 +1338,7 @@ fn play_selection_with<O: SessionOutput>(
                 if order.continues() {
                     // Natural repeat/advance keeps compatible PCM state; manual
                     // transport and seeking below discard it explicitly.
-                    order.advance(
-                        PlaybackEnd::Natural,
-                        records.position_ms(cursor, &playback_clock),
-                    )?;
+                    order.advance(PlaybackEnd::Natural, 0)?;
                     seek_ms = 0;
                     continue;
                 }
@@ -1337,11 +1385,25 @@ fn play_selection_with<O: SessionOutput>(
                 end
             };
             records.observe_consumption(output)?;
+            let target = (!seeking)
+                .then(|| command_target(output, &mut playback_clock))
+                .flatten();
             let position_ms = if seeking {
                 seek_ms
             } else {
-                records.position_ms(cursor, &playback_clock)
+                target.as_ref().map_or_else(
+                    || records.estimated_position_ms(cursor, &playback_clock),
+                    |target| target.position_ms,
+                )
             };
+            if end != PlaybackEnd::Stop {
+                if let Some(target) = &target {
+                    order.restore_checkpoint(&target.checkpoint, target.index, catalog, paths)?;
+                    cursor = target.index;
+                } else {
+                    order.focus(cursor)?;
+                }
+            }
             playback_clock.clear_visualizer();
             output.abort()?;
             if let Some(lyrics) = &mut playback_clock.lyrics {
@@ -1355,10 +1417,13 @@ fn play_selection_with<O: SessionOutput>(
             if !exact {
                 normalization.finish_track(index, false)?;
             }
-            order.focus(cursor)?;
             if let PlaybackEnd::SeekRelative(delta) = end {
                 initial_seek_pending = false;
-                records.carry_seek(cursor, &playback_clock)?;
+                records.carry_seek(
+                    target.as_ref().map(|target| target.token),
+                    cursor,
+                    &playback_clock,
+                )?;
                 seek_ms = position_ms.saturating_add_signed(delta);
                 records.last_position = Some((cursor, seek_ms));
                 println!("Seeking: {}.{:03} s", seek_ms / 1000, seek_ms % 1000);

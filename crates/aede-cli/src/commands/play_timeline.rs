@@ -2,9 +2,11 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::sync::Arc;
 
 use aede_dsp::PcmFormat;
 
+use super::order::PlaybackCheckpoint;
 use crate::ui;
 
 pub(super) const MAX_PENDING: usize = 64;
@@ -17,6 +19,14 @@ struct Visit {
     start_byte: Option<u64>,
     end_byte: u64,
     complete: bool,
+    playback: Option<(usize, Arc<PlaybackCheckpoint>)>,
+}
+
+pub(super) struct CommandTarget {
+    pub(super) token: usize,
+    pub(super) index: usize,
+    pub(super) position_ms: u64,
+    pub(super) checkpoint: Arc<PlaybackCheckpoint>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,7 +96,23 @@ impl PlaybackTimeline {
             start_byte: None,
             end_byte: self.submitted_bytes,
             complete: false,
+            playback: None,
         });
+        Ok(())
+    }
+
+    pub(super) fn bind_playback(
+        &mut self,
+        token: usize,
+        index: usize,
+        checkpoint: Arc<PlaybackCheckpoint>,
+    ) -> io::Result<()> {
+        let visit = self
+            .visits
+            .iter_mut()
+            .find(|visit| visit.token == token)
+            .ok_or_else(|| io::Error::other("playback order refers to an unknown occurrence"))?;
+        visit.playback = Some((index, checkpoint));
         Ok(())
     }
 
@@ -206,6 +232,37 @@ impl PlaybackTimeline {
             label: &visit.label,
             estimated: consumed_frames.is_none(),
             completed,
+        })
+    }
+
+    pub(super) fn command_target(
+        &mut self,
+        consumed_frames: Option<u64>,
+        active_ms: u64,
+    ) -> Option<CommandTarget> {
+        let position = self
+            .position(consumed_frames, active_ms)
+            .map(|position| (position.token, position.position_ms));
+        let (token, position_ms) = position.or_else(|| {
+            self.visits
+                .front()
+                .map(|visit| (visit.token, visit.offset_ms))
+        })?;
+        let visit = self
+            .visits
+            .front()
+            .filter(|visit| visit.token == token)
+            .or_else(|| {
+                self.last_completed
+                    .as_ref()
+                    .filter(|visit| visit.token == token)
+            })?;
+        let (index, checkpoint) = visit.playback.as_ref()?;
+        Some(CommandTarget {
+            token,
+            index: *index,
+            position_ms,
+            checkpoint: checkpoint.clone(),
         })
     }
 }

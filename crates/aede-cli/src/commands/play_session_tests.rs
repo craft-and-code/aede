@@ -600,7 +600,7 @@ fn repeated_tiny_seek_segments_are_rounded_once_when_the_listen_is_saved() {
         records
             .submitted(Submitted::Bytes { token, count: 8 })
             .unwrap();
-        records.carry_seek(0, &clock).unwrap();
+        records.carry_seek(None, 0, &clock).unwrap();
     }
     records.finish_resume().unwrap();
     let PlaybackRecord::History(listen) = receive
@@ -784,4 +784,471 @@ fn m3_audit_profile_tail_keeps_physical_clock_without_advancing_source_position(
         clock.timeline.as_ref().unwrap().submitted_frames(),
         (output.accepted_bytes / 16) as u64
     );
+}
+
+struct CommandPositionOutput {
+    submitted_bytes: usize,
+    consumed: Option<u64>,
+}
+
+impl Write for CommandPositionOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.submitted_bytes += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl PlaybackOutput for CommandPositionOutput {
+    fn consumed_frames(&self) -> Option<u64> {
+        self.consumed
+    }
+
+    fn pause(&self) -> Res {
+        Ok(())
+    }
+
+    fn resume(&self) -> Res {
+        Ok(())
+    }
+}
+
+#[test]
+fn m3_audit_native_seek_and_previous_follow_consumed_frames_without_changing_history() {
+    let input = PcmFormat::new(44_100, 2).unwrap();
+    let paths = vec![PathBuf::from("previous.wav"), PathBuf::from("current.wav")];
+    let mut failures = Vec::new();
+    for (name, heard_ms, offset_ms) in [
+        ("native-before-threshold", Some(2_900), 0),
+        ("native-at-threshold", Some(3_000), 0),
+        ("native-after-threshold", Some(3_100), 0),
+        ("native-fully-consumed", Some(3_400), 0),
+        ("ffplay-estimate", None, 0),
+        ("native-with-source-offset", Some(2_900), 7_000),
+    ] {
+        let mut session = PcmSession::new(input, 48_000, ToneControls::FLAT).unwrap();
+        let format = session.output_format();
+        let (sender, received) = mpsc::sync_channel(8);
+        let mut records = PlaybackRecords::new(&sender);
+        let anchor = Instant::now();
+        let mut clock = PlaybackClock::new();
+        clock.started = anchor;
+        clock.paused_since = Some(anchor);
+        assert_eq!(clock.active_ms(), 0);
+        clock.timeline = Some(timeline::PlaybackTimeline::new());
+        let options = crate::args::PlaybackOptions::default();
+        let mut order = PlaybackOrder::new(&paths, None, &options).unwrap();
+        clock
+            .timeline
+            .as_mut()
+            .unwrap()
+            .begin(1, format, 0, None, "previous")
+            .unwrap();
+        clock
+            .timeline
+            .as_mut()
+            .unwrap()
+            .bind_playback(1, 0, order.checkpoint())
+            .unwrap();
+        let mut output = CommandPositionOutput {
+            submitted_bytes: 0,
+            consumed: heard_ms.map(|_| 0),
+        };
+        assert!(
+            !output.requires_exact(),
+            "ordinary native playback retains estimated history"
+        );
+        records.observe_consumption(&output).unwrap();
+        records.begin(1, 0, &paths[0], format, &clock).unwrap();
+        session.begin_track(1, 0.).unwrap();
+        submit_block(
+            session.push_source(&vec![0.125; 44_100 * 2]).unwrap(),
+            &mut output,
+            None,
+            &mut clock,
+            |event| records.submitted(event),
+        )
+        .unwrap();
+        submit_block(
+            session.end_track().unwrap(),
+            &mut output,
+            None,
+            &mut clock,
+            |event| records.submitted(event),
+        )
+        .unwrap();
+        // The successor begins before the shared converter releases the predecessor's final frames.
+        clock.started = anchor - Duration::from_millis(1000);
+        order.advance(PlaybackEnd::Natural, 0).unwrap();
+        order.activated();
+        clock
+            .timeline
+            .as_mut()
+            .unwrap()
+            .begin(2, format, offset_ms, None, "current")
+            .unwrap();
+        clock
+            .timeline
+            .as_mut()
+            .unwrap()
+            .bind_playback(2, 1, order.checkpoint())
+            .unwrap();
+        records.next_offset_ms = offset_ms;
+        records.begin(2, 1, &paths[1], format, &clock).unwrap();
+        session.begin_track(2, 0.).unwrap();
+        submit_block(
+            session.push_source(&vec![0.25; 149_940 * 2]).unwrap(),
+            &mut output,
+            None,
+            &mut clock,
+            |event| records.submitted(event),
+        )
+        .unwrap();
+        submit_block(
+            session.end_track().unwrap(),
+            &mut output,
+            None,
+            &mut clock,
+            |event| records.submitted(event),
+        )
+        .unwrap();
+        submit_block(
+            session.finish().unwrap(),
+            &mut output,
+            None,
+            &mut clock,
+            |event| records.submitted(event),
+        )
+        .unwrap();
+        assert_eq!(output.submitted_bytes, (48_000 + 163_200) * 2 * 8);
+        output.consumed = heard_ms.map(|ms| 48_000 + ms * 48_000 / 1000);
+        records.observe_consumption(&output).unwrap();
+        if heard_ms.is_some() {
+            records.publish_completed().unwrap();
+        }
+        let PlaybackRecord::History(previous) = received.try_recv().unwrap() else {
+            panic!("expected preceding visit history");
+        };
+        assert_eq!(previous.played_ms, 1000);
+        assert!(previous.completed);
+        clock.started = anchor - Duration::from_millis(4400);
+        assert_eq!(clock.active_ms(), 4400);
+        records.observe_consumption(&output).unwrap();
+        let target = command_target(&output, &mut clock);
+        assert_eq!(target.is_some(), heard_ms.is_some());
+        let position_ms = target.as_ref().map_or_else(
+            || records.estimated_position_ms(1, &clock),
+            |target| {
+                assert_eq!(target.index, 1);
+                target.position_ms
+            },
+        );
+        let expected = offset_ms + heard_ms.unwrap_or(3400);
+        if position_ms != expected {
+            failures.push(format!(
+                "{name}: command position {position_ms} != {expected}"
+            ));
+        }
+        for delta in [-10_000, 10_000] {
+            let target = position_ms.saturating_add_signed(delta);
+            let expected_target = expected.saturating_add_signed(delta);
+            if target != expected_target {
+                failures.push(format!(
+                    "{name}: relative seek {delta} starts at {target}, expected {expected_target}"
+                ));
+            }
+        }
+        if let Some(target) = target {
+            order
+                .restore_checkpoint(&target.checkpoint, target.index, None, &paths)
+                .unwrap();
+        } else {
+            order.focus(1).unwrap();
+        }
+        let selected = order.advance(PlaybackEnd::Previous, position_ms).unwrap();
+        let expected_index = if expected <= 3000 { 0 } else { 1 };
+        if selected != Some(expected_index) {
+            failures.push(format!(
+                "{name}: Previous selected {selected:?}, expected {expected_index}"
+            ));
+        }
+        records.finish(false, &clock).unwrap();
+        let PlaybackRecord::History(current) = received.try_recv().unwrap() else {
+            panic!("expected current ordinary visit history");
+        };
+        assert_eq!(
+            current.played_ms, 3400,
+            "{name}: ordinary history retains its submitted/active-time estimate"
+        );
+        assert!(!current.completed);
+        assert!(received.try_recv().is_err());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m3_audit_repeated_index_seek_carries_only_the_heard_token_and_discards_unstarted_native_visits()
+{
+    for heard in [0, 4_000] {
+        let format = PcmFormat::new(8_000, 1).unwrap();
+        let paths = vec![PathBuf::from("repeat.wav")];
+        let options = crate::args::PlaybackOptions {
+            repeat: Repeat::One,
+            ..Default::default()
+        };
+        let mut order = PlaybackOrder::new(&paths, None, &options).unwrap();
+        let (sender, received) = mpsc::sync_channel(8);
+        let mut records = PlaybackRecords::new(&sender);
+        let anchor = Instant::now();
+        let mut clock = PlaybackClock::new();
+        clock.started = anchor;
+        clock.paused_since = Some(anchor);
+        clock.timeline = Some(timeline::PlaybackTimeline::new());
+        let mut output = CommandPositionOutput {
+            submitted_bytes: 0,
+            consumed: Some(heard),
+        };
+        records.observe_consumption(&output).unwrap();
+        let mut session = PcmSession::new(format, 8_000, ToneControls::FLAT).unwrap();
+        for token in [1, 2] {
+            clock.started = anchor - Duration::from_millis((token as u64 - 1) * 1000);
+            clock
+                .timeline
+                .as_mut()
+                .unwrap()
+                .begin(token, format, 0, None, "repeat")
+                .unwrap();
+            clock
+                .timeline
+                .as_mut()
+                .unwrap()
+                .bind_playback(token, 0, order.checkpoint())
+                .unwrap();
+            records.begin(token, 0, &paths[0], format, &clock).unwrap();
+            session.begin_track(token, 0.).unwrap();
+            submit_block(
+                session.push_source(&vec![0.25; 8_000]).unwrap(),
+                &mut output,
+                None,
+                &mut clock,
+                |event| records.submitted(event),
+            )
+            .unwrap();
+            submit_block(
+                session.end_track().unwrap(),
+                &mut output,
+                None,
+                &mut clock,
+                |event| records.submitted(event),
+            )
+            .unwrap();
+            order.advance(PlaybackEnd::Natural, 0).unwrap();
+            order.activated();
+        }
+        clock.started = anchor - Duration::from_millis(2000);
+        let target = command_target(&output, &mut clock).unwrap();
+        assert_eq!(
+            target.token, 1,
+            "repeat-one may prefetch the same index with a new token"
+        );
+        assert_eq!(target.position_ms, heard * 1000 / 8_000);
+        records
+            .carry_seek(Some(target.token), target.index, &clock)
+            .unwrap();
+        assert!(
+            received.try_recv().is_err(),
+            "prefetched native repeats must not create listening events"
+        );
+        records.reset_output();
+        clock.timeline.as_mut().unwrap().reset_output();
+        output.consumed = Some(0);
+        records.observe_consumption(&output).unwrap();
+        clock.started = anchor;
+        records.next_offset_ms = target.position_ms + 10_000;
+        records.begin(3, 0, &paths[0], format, &clock).unwrap();
+        records
+            .submitted(Submitted::Bytes {
+                token: 3,
+                count: 8 * 8,
+            })
+            .unwrap();
+        output.consumed = Some(8);
+        records.observe_consumption(&output).unwrap();
+        clock.started = anchor - Duration::from_millis(1);
+        records.finish(false, &clock).unwrap();
+        let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
+            panic!("one real resumed visit");
+        };
+        assert_eq!(history.path, paths[0]);
+        assert_eq!(history.played_ms, if heard == 0 { 1 } else { 1001 });
+        assert!(!history.completed);
+        assert!(
+            received.try_recv().is_err(),
+            "one heard occurrence retains one history row through seek"
+        );
+    }
+}
+
+#[test]
+fn m3_audit_native_history_keeps_its_last_counter_when_output_fails_before_cleanup() {
+    let (sender, received) = mpsc::sync_channel(8);
+    let mut records = PlaybackRecords::new(&sender);
+    let format = PcmFormat::new(8_000, 1).unwrap();
+    let anchor = Instant::now();
+    let mut clock = PlaybackClock::new();
+    clock.started = anchor;
+    clock.paused_since = Some(anchor);
+    let mut output = CommandPositionOutput {
+        submitted_bytes: 0,
+        consumed: Some(4000),
+    };
+    records.observe_consumption(&output).unwrap();
+    for (token, name) in [(1, "heard.wav"), (2, "prefetched.wav")] {
+        records
+            .begin(token, token - 1, Path::new(name), format, &clock)
+            .unwrap();
+        records
+            .submitted(Submitted::Bytes {
+                token,
+                count: 8_000 * 8,
+            })
+            .unwrap();
+    }
+    clock.started = anchor - Duration::from_secs(2);
+    output.consumed = None;
+    records.observe_consumption(&output).unwrap();
+    records.finish(false, &clock).unwrap();
+    let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
+        panic!("heard prefix");
+    };
+    assert_eq!(history.path, Path::new("heard.wav"));
+    assert_eq!(
+        history.played_ms, 1000,
+        "ordinary duration remains estimated"
+    );
+    assert!(!history.completed);
+    assert!(
+        received.try_recv().is_err(),
+        "failure cannot turn the prefetched source into a listen"
+    );
+}
+
+#[test]
+fn m3_audit_seek_continuations_keep_heard_history_before_the_next_segment_starts() {
+    for strict in [false, true] {
+        for seek_again in [false, true] {
+            let (sender, received) = mpsc::sync_channel(8);
+            let mut records = PlaybackRecords::new(&sender);
+            records.strict = strict;
+            let format = PcmFormat::new(8_000, 1).unwrap();
+            let anchor = Instant::now();
+            let mut clock = PlaybackClock::new();
+            clock.started = anchor;
+            clock.paused_since = Some(anchor);
+            let mut output = CommandPositionOutput {
+                submitted_bytes: 0,
+                consumed: Some(0),
+            };
+            records.observe_consumption(&output).unwrap();
+            records
+                .begin(1, 0, Path::new("heard.wav"), format, &clock)
+                .unwrap();
+            records
+                .submitted(Submitted::Bytes {
+                    token: 1,
+                    count: 8_000 * 8,
+                })
+                .unwrap();
+            output.consumed = Some(1600);
+            records.observe_consumption(&output).unwrap();
+            clock.started = anchor - Duration::from_millis(200);
+            records.carry_seek(Some(1), 0, &clock).unwrap();
+            assert!(received.try_recv().is_err());
+            records.reset_output();
+            output.consumed = Some(0);
+            records.observe_consumption(&output).unwrap();
+            records.next_offset_ms = 10_200;
+            records
+                .begin(2, 0, Path::new("heard.wav"), format, &clock)
+                .unwrap();
+            records
+                .submitted(Submitted::Bytes {
+                    token: 2,
+                    count: 8_000 * 8,
+                })
+                .unwrap();
+            clock.started = anchor - Duration::from_millis(700);
+            if seek_again {
+                records.carry_seek(Some(2), 0, &clock).unwrap();
+                assert!(received.try_recv().is_err());
+                records.reset_output();
+                records.observe_consumption(&output).unwrap();
+                records.next_offset_ms = 20_200;
+                records
+                    .begin(3, 0, Path::new("heard.wav"), format, &clock)
+                    .unwrap();
+                records
+                    .submitted(Submitted::Bytes {
+                        token: 3,
+                        count: 8_000 * 8,
+                    })
+                    .unwrap();
+                clock.started = anchor - Duration::from_millis(1200);
+            }
+            records.finish(false, &clock).unwrap();
+            let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
+                panic!("a seek continuation preserves its heard prefix");
+            };
+            assert_eq!(history.path, Path::new("heard.wav"));
+            assert_eq!(
+                history.played_ms, 200,
+                "strict={strict}, seek_again={seek_again}"
+            );
+            assert!(!history.completed);
+            assert!(received.try_recv().is_err());
+        }
+    }
+}
+
+#[test]
+fn m3_audit_seek_after_a_completed_visit_tail_does_not_capture_a_prefetched_repeat() {
+    let (sender, received) = mpsc::sync_channel(8);
+    let mut records = PlaybackRecords::new(&sender);
+    let format = PcmFormat::new(8_000, 1).unwrap();
+    let clock = PlaybackClock::new();
+    let mut output = CommandPositionOutput {
+        submitted_bytes: 0,
+        consumed: Some(0),
+    };
+    records.observe_consumption(&output).unwrap();
+    for token in [1, 2] {
+        records
+            .begin(token, 0, Path::new("repeat.wav"), format, &clock)
+            .unwrap();
+        records
+            .submitted(Submitted::Bytes {
+                token,
+                count: 8_000 * 8,
+            })
+            .unwrap();
+        records.pending.get_mut(&token).unwrap().complete = true;
+    }
+    output.consumed = Some(8_000);
+    records.observe_consumption(&output).unwrap();
+    records.publish_completed().unwrap();
+    let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
+        panic!("the completed heard visit has already been published");
+    };
+    assert_eq!(history.played_ms, 1000);
+    assert!(history.completed);
+    records.carry_seek(Some(1), 0, &clock).unwrap();
+    assert!(
+        records.resume.is_none(),
+        "never take the unheard token of the same index"
+    );
+    assert!(records.pending.is_empty());
+    assert!(received.try_recv().is_err());
 }

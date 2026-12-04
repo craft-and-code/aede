@@ -1,6 +1,7 @@
 //! Local path occurrences use the core queue, including repeated playlist entries.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use aede_core::playback::shuffle::SmartShuffle;
@@ -9,6 +10,15 @@ use aede_core::playback::{Queue, Repeat};
 use super::*;
 use crate::args::{PlaybackOptions, PlaybackShuffle};
 
+#[derive(Debug)]
+pub(super) struct PlaybackCheckpoint {
+    queue: Queue,
+    mode: PlaybackShuffle,
+    revision: u64,
+    seed: u64,
+    mode_seed: u64,
+}
+
 pub(super) struct PlaybackOrder {
     queue: Queue,
     selections: Vec<Option<aede_core::sacd::Selection>>,
@@ -16,9 +26,11 @@ pub(super) struct PlaybackOrder {
     mode: PlaybackShuffle,
     revision: u64,
     seed: u64,
+    mode_seed: u64,
     smart: Option<SmartShuffle>,
     preparing_advance: bool,
     last_active: Option<usize>,
+    checkpoint: Option<Arc<PlaybackCheckpoint>>,
 }
 
 impl PlaybackOrder {
@@ -63,6 +75,7 @@ impl PlaybackOrder {
         let entries = (0..paths.len())
             .map(|index| Id::try_from(index).map_err(|_| "too many playback entries"))
             .collect::<Result<Vec<_>, _>>()?;
+        let seed = options.seed.unwrap_or_else(fresh_seed);
         let mut order = Self {
             queue: Queue::new(entries, None),
             selections: selections.to_vec(),
@@ -72,10 +85,12 @@ impl PlaybackOrder {
                 .collect(),
             mode: PlaybackShuffle::Off,
             revision: 0,
-            seed: options.seed.unwrap_or_else(fresh_seed),
+            seed,
+            mode_seed: seed,
             smart: None,
             preparing_advance: false,
             last_active: None,
+            checkpoint: None,
         };
         order.queue.set_repeat(options.repeat);
         order.change_mode(options.shuffle, catalog, paths)?;
@@ -87,6 +102,56 @@ impl PlaybackOrder {
         self.queue.current_entry()
     }
 
+    pub(super) fn checkpoint(&mut self) -> Arc<PlaybackCheckpoint> {
+        if let Some(checkpoint) = &self.checkpoint {
+            return Arc::clone(checkpoint);
+        }
+        // Cursor/position vary per visit; the playing permutation and its
+        // neighbouring cycles are shared until an order or cycle changes.
+        let checkpoint = Arc::new(PlaybackCheckpoint {
+            queue: self.queue.clone(),
+            mode: self.mode,
+            revision: self.revision,
+            seed: self.seed,
+            mode_seed: self.mode_seed,
+        });
+        self.checkpoint = Some(Arc::clone(&checkpoint));
+        checkpoint
+    }
+
+    pub(super) fn restore_checkpoint(
+        &mut self,
+        checkpoint: &PlaybackCheckpoint,
+        index: usize,
+        catalog: Option<&Catalog>,
+        paths: &[PathBuf],
+    ) -> Res {
+        let mut queue = checkpoint.queue.clone();
+        if !queue.select_entry(index) {
+            return Err("playback occurrence is missing from its heard order".into());
+        }
+        let repeat = self.queue.repeat();
+        let mode = self.mode;
+        let revision = self.revision;
+        let mode_seed = self.mode_seed;
+        self.queue = queue;
+        self.queue.set_repeat(repeat);
+        self.preparing_advance = false;
+        self.last_active = Some(index);
+        self.checkpoint = None;
+        if revision == checkpoint.revision {
+            self.mode = checkpoint.mode;
+            self.seed = checkpoint.seed;
+            self.mode_seed = checkpoint.mode_seed;
+        } else {
+            // A newer user toggle belongs to the audible prefix, with the seed
+            // chosen for that toggle rather than a later speculative cycle.
+            self.seed = mode_seed;
+            self.change_mode(mode, catalog, paths)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn focus(&mut self, index: usize) -> Res {
         // A natural advance selects the next source before it is opened. Undo
         // that speculative step in its actual cycle, rather than finding the
@@ -95,6 +160,7 @@ impl PlaybackOrder {
             self.queue.set_position_ms(0);
             self.queue.previous();
             self.preparing_advance = false;
+            self.checkpoint = None;
             if self.current() != Some(index) {
                 return Err("active playback cycle could not be restored".into());
             }
@@ -223,6 +289,8 @@ impl PlaybackOrder {
         let seed = (mode != PlaybackShuffle::Off).then_some(self.seed);
         self.queue.reorder(order, seed)?;
         self.mode = mode;
+        self.mode_seed = self.seed;
+        self.checkpoint = None;
         if let Some(seed) = seed {
             println!("Shuffle seed: {seed}");
         }
@@ -241,6 +309,8 @@ impl PlaybackOrder {
                 .queue
                 .cursor()
                 .is_some_and(|cursor| cursor + 1 == self.queue.selection().len());
+        let previous_cycle =
+            end == PlaybackEnd::Previous && position_ms <= 3_000 && self.queue.cursor() == Some(0);
         if wraps && self.mode == PlaybackShuffle::Smart {
             let seed = self
                 .queue
@@ -267,6 +337,7 @@ impl PlaybackOrder {
             }
             PlaybackEnd::Stop => {
                 self.queue.stop();
+                self.checkpoint = None;
                 return Ok(None);
             }
             PlaybackEnd::SeekRelative(_) => {}
@@ -276,6 +347,9 @@ impl PlaybackOrder {
             && self.current().is_some();
         if let Some(seed) = self.queue.seed() {
             self.seed = seed;
+        }
+        if wraps || previous_cycle {
+            self.checkpoint = None;
         }
         Ok(self.current())
     }

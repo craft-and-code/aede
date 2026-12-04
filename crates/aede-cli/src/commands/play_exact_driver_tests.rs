@@ -1439,3 +1439,170 @@ fn an_album_offset_without_loudness_evidence_is_independent_of_requested_target(
     };
     assert_eq!(render(-18.), render(-23.));
 }
+
+#[cfg(unix)]
+struct LookaheadOccurrenceOutput {
+    format: Option<PcmFormat>,
+    accepted_frames: u64,
+    consumed: u64,
+    first_source_frames: u64,
+    next: Option<mpsc::SyncSender<Action>>,
+    command_position: Option<(u64, u64)>,
+    aborts: usize,
+    closed: bool,
+}
+
+#[cfg(unix)]
+impl Write for LookaheadOccurrenceOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let frame_bytes = usize::from(self.format.unwrap().channels()) * 8;
+        assert!(bytes.len().is_multiple_of(frame_bytes));
+        self.accepted_frames += (bytes.len() / frame_bytes) as u64;
+        if self.next.is_some() {
+            self.consumed = self.accepted_frames.min(4410);
+            if self.accepted_frames > self.first_source_frames {
+                self.command_position = Some((self.accepted_frames, self.consumed));
+                self.next.take().unwrap().send(Action::Next).unwrap();
+            }
+        } else {
+            self.consumed = self.accepted_frames;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl PlaybackOutput for LookaheadOccurrenceOutput {
+    fn consumed_frames(&self) -> Option<u64> {
+        Some(self.consumed)
+    }
+
+    fn pause(&self) -> Res {
+        Ok(())
+    }
+
+    fn resume(&self) -> Res {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl SessionOutput for LookaheadOccurrenceOutput {
+    fn needs_reopen(&mut self, format: PcmFormat) -> Result<bool, Box<dyn Error>> {
+        Ok(self.format.is_some_and(|held| held != format))
+    }
+
+    fn prepare(&mut self, format: PcmFormat) -> Result<PcmFormat, Box<dyn Error>> {
+        self.format = Some(format);
+        self.closed = false;
+        Ok(format)
+    }
+
+    fn close_input(&mut self) {
+        self.closed = true;
+        self.consumed = self.accepted_frames;
+    }
+
+    fn drain_progress(&mut self) -> Result<output::DrainProgress, Box<dyn Error>> {
+        Ok(output::DrainProgress {
+            drained: self.closed,
+            consumed_frames: Some(self.consumed),
+        })
+    }
+
+    fn host_tail(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn finish(&mut self) -> Res {
+        assert!(self.closed);
+        Ok(())
+    }
+
+    fn abort(&mut self) -> Res {
+        self.aborts += 1;
+        self.accepted_frames = 0;
+        self.consumed = 0;
+        self.format = None;
+        self.closed = false;
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn m3_audit_next_targets_the_heard_occurrence_after_the_successor_submits_pcm() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "aede_lookahead_occurrence_{}_{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let paths = ["first.wav", "second.wav", "third.wav"].map(|name| directory.join(name));
+    for path in &paths {
+        std::fs::copy(fixture("track.wav"), path).unwrap();
+    }
+    let format = IntegerFileDecoder::open(&paths[0]).unwrap().format();
+    assert_eq!(format.sample_rate(), 44_100);
+    assert_eq!(format.channels(), 1);
+    let first_source_frames = reference(&paths[0]).len() as u64;
+    assert_eq!(first_source_frames, 11_025);
+    let (actions, receiver) = mpsc::sync_channel(1);
+    let controls = Controls::from_actions_for_test(receiver);
+    let mut output = LookaheadOccurrenceOutput {
+        format: None,
+        accepted_frames: 0,
+        consumed: 0,
+        first_source_frames,
+        next: Some(actions),
+        command_position: None,
+        aborts: 0,
+        closed: false,
+    };
+    let (result, records) =
+        drive_controlled(&paths, &mut output, Default::default(), Some(&controls));
+    result.unwrap();
+    let (submitted, consumed) = output.command_position.unwrap();
+    assert!(
+        submitted > first_source_frames,
+        "the second occurrence must have submitted PCM"
+    );
+    assert_eq!(
+        consumed, 4410,
+        "the listener is still 100 ms into the first occurrence"
+    );
+    assert!(
+        submitted - consumed <= 22_050,
+        "native lookahead stays within 500 ms"
+    );
+    assert_eq!(output.aborts, 1, "the actual driver must handle Next");
+    let completed = records
+        .iter()
+        .filter(|record| record.completed)
+        .map(|record| record.path.clone())
+        .collect::<Vec<_>>();
+    std::fs::remove_dir_all(directory).unwrap();
+    assert!(
+        completed.contains(&paths[2]),
+        "the remaining queue must finish: {completed:?}"
+    );
+    assert!(
+        completed.contains(&paths[1]),
+        "Next from the heard first occurrence must restart its queued successor, not skip it: {completed:?}"
+    );
+    assert_eq!(
+        records
+            .iter()
+            .filter(|record| record.path == paths[1])
+            .count(),
+        1,
+        "the unconsumed prefetch must not create a second listening event when replayed"
+    );
+}
