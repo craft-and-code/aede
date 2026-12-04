@@ -10,6 +10,8 @@ MP4 audio selection must not be overwritten by video tracks, and each selected a
 
 Path-based metadata, artwork, integrity, lyrics and imported-report readers admit regular files before opening; static FIFOs/special files must not block. Case-insensitive accepted sidecar extensions remain attachable. These checks are not a sandbox against hostile concurrent ancestor replacement.
 
+WAV/AIFF chunk admission requires the full declared payload inside the file. The optional final word-alignment pad is separate from payload bytes; a complete odd-sized payload remains readable without that final pad. A truncated chunk cannot supply duration or format properties merely because it is short by only one byte. These metadata boundaries are separate from complete audio-integrity verification.
+
 ## Scan and graph identity
 
 Plural artist/original-date diagnostics follow the builder's actual fallback rules. Feature splitting operates on original string byte offsets, preserving Unicode names and the earliest matching marker. Indexed label identifiers do not spill into another name. Late release-group evidence keeps internal/public identities consistent; conflicting identifiers are not silently merged.

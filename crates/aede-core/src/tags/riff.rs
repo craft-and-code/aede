@@ -35,7 +35,7 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         let id = [header[0], header[1], header[2], header[3]];
         let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as u64;
         let body = offset + 8;
-        if body + size > file_size + 1 {
+        if body + size > file_size {
             break;
         }
 
@@ -191,7 +191,7 @@ pub fn read_aiff(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         let id = [header[0], header[1], header[2], header[3]];
         let size = u32::from_be_bytes([header[4], header[5], header[6], header[7]]) as u64;
         let body = offset + 8;
-        if body + size > file_size + 1 {
+        if body + size > file_size {
             break;
         }
 

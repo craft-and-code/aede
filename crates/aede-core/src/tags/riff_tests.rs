@@ -215,3 +215,154 @@ fn compressed_aifc_does_not_apply_pcm_duration_or_precision_rules() {
     assert_eq!(tags.properties.bit_depth, None);
     assert_eq!(tags.properties.bitrate_kbps, None);
 }
+
+#[test]
+fn m0_audit_wav_chunk_payload_extents_do_not_borrow_the_optional_alignment_byte() {
+    fn pcm(bits: u16) -> Vec<u8> {
+        let width = bits / 8;
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(8_000_u32.to_le_bytes());
+        bytes.extend((8_000 * u32::from(width)).to_le_bytes());
+        bytes.extend(width.to_le_bytes());
+        bytes.extend(bits.to_le_bytes());
+        bytes
+    }
+    fn wav(format: &[u8], format_size: u32, data: Option<(u32, usize, bool)>) -> Vec<u8> {
+        let mut bytes = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        bytes.extend(format_size.to_le_bytes());
+        bytes.extend(format);
+        if let Some((declared, present, pad)) = data {
+            bytes.extend(b"data");
+            bytes.extend(declared.to_le_bytes());
+            bytes.resize(bytes.len() + present, 0);
+            if pad {
+                bytes.push(0);
+            }
+        }
+        let length = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&length.to_le_bytes());
+        bytes
+    }
+    let mut failures = Vec::new();
+    for (bits, declared, missing, pad) in [
+        (16, 16_000_u32, 0_usize, false),
+        (16, 16_000, 1, false),
+        (16, 16_000, 2, false),
+        (8, 8_001, 0, false),
+        (8, 8_001, 0, true),
+    ] {
+        let bytes = wav(
+            &pcm(bits),
+            16,
+            Some((declared, declared as usize - missing, pad)),
+        );
+        let source = super::super::test_support::BinaryFile::new("wav", &bytes);
+        for (reader, result) in [
+            ("path", source.read()),
+            ("descriptor", source.read_from_file()),
+            ("native", read_container(&bytes, read_wav)),
+        ] {
+            match result {
+                Ok(tags) if missing == 0 => {
+                    if tags.properties.duration_ms != Some(1_000)
+                        || tags.properties.bit_depth != Some(bits)
+                    {
+                        failures.push(format!("{reader}: complete PCM{bits} data={declared} pad={pad}: {:?}", tags.properties));
+                    }
+                }
+                Ok(tags) if tags.properties.duration_ms.is_some() => failures.push(format!(
+                    "{reader}: data missing {missing} bytes must not publish the declared duration: {:?}", tags.properties
+                )),
+                Err(error) if missing == 0 => failures.push(format!("{reader}: complete PCM{bits} data={declared} pad={pad} refused: {error}")),
+                _ => {},
+            }
+        }
+        assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
+    }
+    let mut extended_pcm = pcm(16);
+    extended_pcm.extend(0_u16.to_le_bytes()); // WAVEFORMATEX cbSize = 0
+    for (format, declared, present, expected_bits) in [
+        (extended_pcm.clone(), 18_u32, 18_usize, Some(16)),
+        (extended_pcm.clone(), 18, 17, None),
+        (extended_pcm, 18, 16, None),
+        (pcm(16), 16, 15, None),
+        (extensible_format(1), 40, 39, None),
+    ] {
+        let bytes = wav(&format[..present], declared, None);
+        let source = super::super::test_support::BinaryFile::new("wav", &bytes);
+        for (reader, result) in [
+            ("path", source.read()),
+            ("descriptor", source.read_from_file()),
+            ("native", read_container(&bytes, read_wav)),
+        ] {
+            match result {
+                Ok(tags) if tags.properties.bit_depth != expected_bits => failures.push(format!(
+                    "{reader}: fmt declared={declared} present={present} precision must be {expected_bits:?}: {:?}", tags.properties
+                )),
+                Err(error) if expected_bits.is_some() => failures.push(format!("{reader}: complete format refused: {error}")),
+                _ => {},
+            }
+        }
+        assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
+    }
+    let mut common = 1_u16.to_be_bytes().to_vec();
+    common.extend(44_100_u32.to_be_bytes());
+    common.extend(16_u16.to_be_bytes());
+    common.extend([0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0]); // 44100, extended80
+    let mut odd_common = common.clone();
+    odd_common.push(0); // retain the reader's tolerated trailing COMM byte
+    let mut aifc_common = common.clone();
+    aifc_common.extend(b"NONE\0"); // uncompressed, empty Pascal compression name
+    for (form, chunk, declared, present, complete) in [
+        (*b"AIFF", common.clone(), 18_u32, 18_usize, true),
+        (*b"AIFF", common, 18, 17, false),
+        (*b"AIFF", odd_common.clone(), 19, 18, false),
+        (*b"AIFF", odd_common, 19, 19, true),
+        (*b"AIFC", aifc_common, 23, 23, true),
+    ] {
+        let mut bytes = b"FORM\0\0\0\0".to_vec();
+        bytes.extend(form);
+        if form == *b"AIFC" {
+            bytes.extend(b"FVER");
+            bytes.extend(4_u32.to_be_bytes());
+            bytes.extend(0xa280_5140_u32.to_be_bytes());
+        }
+        bytes.extend(b"COMM");
+        bytes.extend(declared.to_be_bytes());
+        bytes.extend(&chunk[..present]); // complete odd chunks deliberately have no final pad
+        let length = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&length.to_be_bytes());
+        let source = super::super::test_support::BinaryFile::new("aiff", &bytes);
+        for (reader, result) in [
+            ("path", source.read()),
+            ("descriptor", source.read_from_file()),
+            ("native", read_container(&bytes, read_aiff)),
+        ] {
+            match result {
+                Ok(tags) => {
+                    let properties = &tags.properties;
+                    let expected_bits = complete.then_some(16);
+                    let expected_rate = complete.then_some(44_100);
+                    let expected_channels = complete.then_some(1);
+                    let expected_duration = complete.then_some(1_000);
+                    let expected_bitrate = complete.then_some(705);
+                    if properties.bit_depth != expected_bits
+                        || properties.sample_rate != expected_rate
+                        || properties.channels != expected_channels
+                        || properties.duration_ms != expected_duration
+                        || properties.bitrate_kbps != expected_bitrate
+                    {
+                        failures.push(format!("{reader}: COMM declared={declared} present={present} complete={complete}: {properties:?}"));
+                    }
+                }
+                Err(error) if complete => failures.push(format!(
+                    "{reader}: complete COMM declared={declared} without pad refused: {error}"
+                )),
+                _ => {}
+            }
+        }
+        assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
