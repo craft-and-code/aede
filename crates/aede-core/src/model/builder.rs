@@ -1049,10 +1049,13 @@ fn finalize(catalog: &mut Catalog) {
 fn title_from_filename(path: &str) -> String {
     let name = text::file_name(path);
     let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
-    let trimmed = stem
-        .trim_start_matches(|c: char| c.is_ascii_digit())
-        .trim_start_matches([' ', '-', '.', '_'])
-        .trim();
+    let trimmed = if track_from_filename(path).is_some() {
+        stem.trim_start_matches(|c: char| c.is_ascii_digit())
+            .trim_start_matches([' ', '-', '.', '_'])
+            .trim()
+    } else {
+        stem.trim()
+    };
     if trimmed.is_empty() {
         stem.to_string()
     } else {

@@ -1532,3 +1532,80 @@ fn classical_personnel_keeps_distinct_performance_roles() {
     assert!(super::super::is_performing_role("soloist"));
     assert!(!super::super::is_performing_role("composer"));
 }
+
+#[test]
+fn m0_audit_filename_titles_only_drop_an_admitted_track_prefix() {
+    let cases = [
+        (
+            "2024 - Retrospective.flac",
+            None,
+            "2024 - Retrospective",
+            None,
+        ),
+        ("0000 - Silence.flac", None, "0000 - Silence", None),
+        ("- Interlude.flac", None, "- Interlude", None),
+        ("_Prelude.flac", None, "_Prelude", None),
+        ("01 - Intro.flac", None, "Intro", Some(1)),
+        ("007_Theme.flac", None, "Theme", Some(7)),
+        ("123Finale.flac", None, "Finale", Some(123)),
+        ("2024.flac", None, "2024", None),
+        ("01.flac", None, "01", Some(1)),
+        ("Ordinary.flac", None, "Ordinary", None),
+        (
+            "2025 - Tagged.flac",
+            Some("Declared title"),
+            "Declared title",
+            None,
+        ),
+    ];
+    let scanned = cases
+        .iter()
+        .map(|(name, title, _, _)| {
+            let mut tags = RawTags::default();
+            tags.insert("artist", "Ensemble");
+            tags.insert("album", "Album");
+            if let Some(title) = title {
+                tags.insert("title", *title);
+            }
+            ScannedFile {
+                path: format!("/music/Album/{name}"),
+                size: 20_000,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let catalog = build(scanned, vec!["/music".into()], 7, &[]);
+    let json = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let directory = crate::store_lock::test_support::Directory::new("filename-title-prefix");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&catalog, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let mut failures = Vec::new();
+    for (phase, current) in [("built", &catalog), ("JSON", &json), ("SQLite", &sqlite)] {
+        assert_eq!(current.tracks.len(), cases.len());
+        for (name, _, title, number) in cases {
+            let file = current
+                .files
+                .iter()
+                .find(|file| file.path == format!("/music/Album/{name}"))
+                .unwrap();
+            let track = current
+                .tracks
+                .iter()
+                .find(|track| track.file_id == file.id)
+                .unwrap();
+            let recording = current.recording(track.recording_id).unwrap();
+            if track.title != title || recording.title != title || track.track_no != number {
+                failures.push(format!("{phase}/{name}: track={:?}, recording={:?}, number={:?}; expected {title:?}/{number:?}", track.title, recording.title, track.track_no));
+            }
+        }
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
