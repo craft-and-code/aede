@@ -330,20 +330,21 @@ fn moment(inner: &str) -> Option<i64> {
     let (minutes, rest) = inner.split_once(':')?;
     let minutes: i64 = minutes.trim().parse().ok()?;
     let (seconds, fraction) = match rest.split_once(['.', ':']) {
-        Some((seconds, fraction)) => (seconds, fraction),
+        Some((seconds, fraction)) => {
+            if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            (seconds, fraction)
+        }
         None => (rest, ""),
     };
     let seconds: i64 = seconds.trim().parse().ok()?;
     // Two digits are hundredths, three are milliseconds — both are written.
-    let digits: String = fraction
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    let fraction: i64 = match digits.len() {
+    let fraction: i64 = match fraction.len() {
         0 => 0,
-        1 => digits.parse::<i64>().ok()? * 100,
-        2 => digits.parse::<i64>().ok()? * 10,
-        _ => digits[..3].parse().ok()?,
+        1 => fraction.parse::<i64>().ok()? * 100,
+        2 => fraction.parse::<i64>().ok()? * 10,
+        _ => fraction[..3].parse().ok()?,
     };
     minutes
         .checked_mul(60_000)?

@@ -389,3 +389,89 @@ fn complete_parsing_bounds_plain_and_malformed_text_as_well_as_cues() {
     }
     assert!(parse_complete("[00:00]\n[ar:artist]", 0).is_ok());
 }
+
+#[test]
+fn malformed_lrc_fractions_remain_literal_without_changing_numeric_timing() {
+    let mut failures = Vec::new();
+    let mut check = |raw: &str, expected: &[Line], synced: bool| {
+        let tagged = from_tag("track.flac", raw);
+        for (api, actual) in [
+            ("parse", Some(parse(raw))),
+            ("parse_complete", parse_complete(raw, MAX_TEXT_BYTES).ok()),
+            (
+                "from_tag",
+                tagged.as_ref().map(|lyrics| lyrics.lines.clone()),
+            ),
+        ] {
+            if actual.as_deref() != Some(expected) {
+                failures.push(format!("{api}({raw:?}): {actual:?}, expected {expected:?}"));
+            }
+        }
+        if tagged.as_ref().map(Lyrics::synced) != Some(synced) {
+            failures.push(format!(
+                "from_tag({raw:?}) synchronized state must be {synced}"
+            ));
+        }
+    };
+    for (timestamp, at_ms) in [
+        ("00:01", 1000),
+        ("00:01.2", 1200),
+        ("00:01.25", 1250),
+        ("00:01.250", 1250),
+        ("00:01:2", 1200),
+        ("00:01:25", 1250),
+        ("00:01:250", 1250),
+        ("00:01.2509", 1250),
+        ("00:01:2509", 1250),
+        ("00:01.250999999999999999999", 1250),
+    ] {
+        check(
+            &format!("[{timestamp}]words"),
+            &[Line {
+                at_ms: Some(at_ms),
+                text: "words".into(),
+            }],
+            true,
+        );
+    }
+    check(
+        "[offset:+250]\n[00:01.25][00:03:250]chorus\n[00:04.000]",
+        &[
+            Line {
+                at_ms: Some(1500),
+                text: "chorus".into(),
+            },
+            Line {
+                at_ms: Some(3500),
+                text: "chorus".into(),
+            },
+            Line {
+                at_ms: Some(4250),
+                text: String::new(),
+            },
+        ],
+        true,
+    );
+    for timestamp in [
+        "00:01.x",
+        "00:01.25oops",
+        "00:01.２５",
+        "00:01.25é",
+        "00:01.25.50",
+        "00:01.25:50",
+        "00:01:25:50",
+        "00:01.",
+        "00:01:",
+    ] {
+        let raw = format!("[{timestamp}]words");
+        check(
+            &raw,
+            &[Line {
+                at_ms: None,
+                text: raw.clone(),
+            }],
+            false,
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
