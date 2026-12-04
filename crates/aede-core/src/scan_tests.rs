@@ -698,3 +698,127 @@ fn legacy_vorbis_metadata_is_refreshed_once_even_when_image_bytes_are_unchanged(
     assert!(forced.files[0].integrity.is_none());
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
+
+#[test]
+fn m0_audit_incremental_scan_refreshes_legacy_mpeg_metadata_without_discarding_unchanged_evidence()
+{
+    let mut failures = Vec::new();
+    for changed_duration in [false, true] {
+        let sandbox = Sandbox::new();
+        let path = sandbox.0.join("track.mp3");
+        let bytes = include_bytes!("../tests/fixtures/track.mp3");
+        std::fs::write(&path, bytes).unwrap();
+        let options = ScanOptions::default();
+        let (mut old, _) = scan(std::slice::from_ref(&sandbox.0), None, &options, |_| {}).unwrap();
+        assert_eq!(old.files.len(), 1);
+        assert_eq!(old.files[0].properties.container, "mp3");
+        let expected_duration = old.files[0].properties.duration_ms;
+        assert!(expected_duration.is_some_and(|ms| ms > 0));
+        let expected_tags = old.files[0].tags.clone();
+        if changed_duration {
+            old.files[0].properties.duration_ms = expected_duration.map(|ms| ms + 5_000);
+        }
+        old.files[0]
+            .tags
+            .insert("encoder_delay".into(), vec!["4095".into()]);
+        old.files[0]
+            .tags
+            .insert("encoder_padding".into(), vec!["4094".into()]);
+        old.file_metadata_revisions
+            .insert(old.files[0].path.clone(), 1);
+        old.files[0].integrity = Some(model::IntegrityRecord {
+            verdict: crate::audit::integrity::Verdict::Intact,
+            method: "mpeg-frame-crc".into(),
+            checked_at: 1,
+        });
+        old.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+            data: "unchanged-source-fingerprint".into(),
+            seconds: 1,
+        });
+        let conclusions = crate::conclusions::Conclusions::from_catalog(&old);
+        let mut old = crate::store::from_json(&crate::store::to_json(&old)).unwrap();
+        conclusions.attach(&mut old);
+        assert!(old.files[0].integrity.is_some());
+        assert!(old.files[0].fingerprint.is_some());
+        let (fresh, report) = scan(
+            std::slice::from_ref(&sandbox.0),
+            Some(&old),
+            &options,
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.failures.is_empty());
+        assert_eq!(fresh.files.len(), 1);
+        if report.read != 1 || report.reused != 0 {
+            failures.push(format!(
+                "duration_changed={changed_duration}: read={} reused={}",
+                report.read, report.reused
+            ));
+        }
+        if fresh.files[0].properties.duration_ms != expected_duration
+            || fresh.files[0].tags != expected_tags
+        {
+            failures.push(format!(
+                "duration_changed={changed_duration}: legacy duration or gapless fields survived"
+            ));
+        }
+        if fresh.files[0].integrity != old.files[0].integrity {
+            failures.push(format!(
+                "duration_changed={changed_duration}: unchanged physical integrity was discarded"
+            ));
+        }
+        let expected_fingerprint = old.files[0]
+            .fingerprint
+            .as_ref()
+            .filter(|_| !changed_duration);
+        if fresh.files[0].fingerprint.as_ref() != expected_fingerprint {
+            failures.push(format!(
+                "duration_changed={changed_duration}: fingerprint did not follow programme duration"
+            ));
+        }
+        let (cached, report) = scan(
+            std::slice::from_ref(&sandbox.0),
+            Some(&fresh),
+            &options,
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.failures.is_empty());
+        if report.read != 0 || report.reused != 1 {
+            failures.push(format!(
+                "duration_changed={changed_duration}: corrected metadata was not reused"
+            ));
+        }
+        assert_eq!(cached.files[0].tags, fresh.files[0].tags);
+        assert_eq!(cached.files[0].properties, fresh.files[0].properties);
+        assert_eq!(cached.files[0].integrity, fresh.files[0].integrity);
+        assert_eq!(cached.files[0].fingerprint, fresh.files[0].fingerprint);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+
+    // Vorbis revision 1 is already current: a MPEG-only upgrade must not force
+    // another chain inspection or discard unrelated unchanged-byte evidence.
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("track.ogg");
+    let bytes = vorbis_chain_fixtures::original();
+    std::fs::write(&path, &bytes).unwrap();
+    let options = ScanOptions::default();
+    let (mut old, _) = scan(std::slice::from_ref(&sandbox.0), None, &options, |_| {}).unwrap();
+    old.file_metadata_revisions
+        .insert(old.files[0].path.clone(), 1);
+    let (fresh, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        Some(&old),
+        &options,
+        |_| {},
+    )
+    .unwrap();
+    assert!(report.failures.is_empty());
+    if report.read != 0 || report.reused != 1 {
+        failures.push("current Vorbis revision 1 was unnecessarily reread".into());
+    }
+    assert_eq!(fresh.files[0].properties, old.files[0].properties);
+    assert_eq!(fresh.files[0].tags, old.files[0].tags);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

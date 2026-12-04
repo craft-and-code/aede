@@ -266,6 +266,8 @@ struct VbrInfo {
 }
 
 fn read_vbr_header(frame: &[u8], header: &FrameHeader) -> Option<VbrInfo> {
+    // The probe also contains following frames, which cannot complete this tag.
+    let frame = &frame[..frame.len().min(header.frame_len)];
     // The Xing header sits after the side info, whose size depends on the
     // version and the channel mode.
     let side_info = match (header.mpeg_version, header.channels) {

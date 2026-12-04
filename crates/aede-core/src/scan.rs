@@ -209,9 +209,9 @@ pub fn scan(
 
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
-    // Revision 1 adds complete compatible Vorbis chain durations. Per-file
-    // markers retain the old value for unavailable sources until actually read.
-    const METADATA_REVISION: u32 = 1;
+    // Per-file markers retain old metadata for unavailable sources until read.
+    // Revision 2 confines MPEG duration/gapless headers to their first frame.
+    const METADATA_REVISION: u32 = 2;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -231,8 +231,8 @@ pub fn scan(
             (Some(old), Some(fraction))
                 if !options.force_read
                     && (old.properties.container != "sacd" || old.sacd.is_some())
-                    && (old.properties.codec != "vorbis"
-                        || metadata_revisions.get(&path_str) == Some(&METADATA_REVISION))
+                    && metadata_revisions.get(&path_str).copied().unwrap_or(0)
+                        >= required_metadata_revision(&old.properties)
                     && old.size == size
                     && old.mtime == mtime
                     && previous
@@ -296,7 +296,7 @@ pub fn scan(
                             let fraction = cache_modification_fraction(&metadata);
                             let metadata_only = cache.get(path_str.as_str()).copied().filter(|old| {
                                 !options.force_read
-                                    && old.properties.codec == "vorbis"
+                                    && required_metadata_revision(&old.properties) > 0
                                     && old.size == metadata.len()
                                     && old.mtime == mtime_seconds(&metadata)
                                     && fraction.is_some()
@@ -473,6 +473,15 @@ pub fn scan(
 
     report.elapsed_ms = started.elapsed().as_millis();
     Ok((catalog, report))
+}
+
+// Reader-specific thresholds avoid invalidating unrelated current metadata.
+fn required_metadata_revision(properties: &tags::AudioProperties) -> u32 {
+    match (properties.container.as_str(), properties.codec.as_str()) {
+        ("mp3", _) => 2,
+        (_, "vorbis") => 1,
+        _ => 0,
+    }
 }
 
 // Zero in the unsigned second field also represents unavailable/pre-epoch

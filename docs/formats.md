@@ -41,6 +41,8 @@ The dedicated readers retain details needed by later operations, including LAME 
 
 For MPEG audio, the reported codec follows the parsed layer (`mp1`, `mp2` or `mp3`), rather than assuming Layer III from the `.mp3` filename. This does not add file extensions or guarantee a new playback decoder.
 
+Xing, VBRI and LAME metadata must fit inside the first MPEG frame: a following frame cannot complete a duration count or gapless field. A complete header remains readable when later audio is truncated; integrity checks remain separate. Existing MPEG catalogue entries refresh these derived facts once on the next incremental scan. Unchanged-byte integrity evidence survives; a changed programme duration invalidates its old prefix fingerprint.
+
 ID3v2.3 unsynchronisation is undone at tag scope; ID3v2.4 is undone at frame scope after consuming the encoded frame size, so following frames keep their boundaries. Group identity and optional data-length headers are removed before decoding text. Legacy ID3 `TDAT`/`TDA` day/month values are retained as `recordingdaymonth`, separately from year-bearing `date` values.
 
 ID3 custom and MP4 free-form MusicBrainz keys are normalized once. The release-track identifier stays separate from the recording identifier; it cannot create or split canonical recording identities. The compatibility `Track.mbid` field still names the recording. Use `scan --full` to reread these tags in an existing metadata cache.

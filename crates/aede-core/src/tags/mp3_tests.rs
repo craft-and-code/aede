@@ -99,3 +99,95 @@ fn real_mpeg_layer_two_is_not_labelled_as_layer_three() {
         assert!(tags.properties.duration_ms.is_some_and(|ms| ms > 0));
     }
 }
+
+#[test]
+fn m0_audit_mpeg_stream_metadata_cannot_borrow_from_following_frames() {
+    fn stream(header: [u8; 4], frames: usize) -> Vec<u8> {
+        let length = parse_frame_header(&header).unwrap().frame_len;
+        let mut bytes = vec![0; length * frames];
+        for frame in bytes.chunks_exact_mut(length) {
+            frame[..4].copy_from_slice(&header);
+        }
+        bytes
+    }
+
+    // At 8 kb/s and 24 kHz, each MPEG-2 Layer III frame holds 24 bytes.
+    let short_stereo = [0xff, 0xf3, 0x14, 0x00];
+    let short_mono = [0xff, 0xf3, 0x14, 0xc0];
+    assert_eq!(parse_frame_header(&short_stereo).unwrap().frame_len, 24);
+    let baseline = stream(short_stereo, 3);
+    let mut foreign_vbri = baseline.clone();
+    // VBRI's nominal offset 36 falls in the next frame, not the first.
+    foreign_vbri[36..40].copy_from_slice(b"VBRI");
+    let mut split_xing = stream(short_mono, 2);
+    split_xing[13..17].copy_from_slice(b"Xing");
+    split_xing[17..21].copy_from_slice(&1_u32.to_be_bytes());
+    // Only three count bytes fit in frame one. The next 0xff is sync.
+    assert_eq!(&split_xing[21..25], &[0, 0, 0, 0xff]);
+
+    // A readable Xing count does not make a partial LAME tag complete.
+    let half_lame_header = [0xff, 0xe3, 0x14, 0xc0]; // 48 bytes @12 kHz
+    assert_eq!(parse_frame_header(&half_lame_header).unwrap().frame_len, 48);
+    let mut split_lame = stream(half_lame_header, 2);
+    split_lame[13..17].copy_from_slice(b"Xing");
+    split_lame[17..21].copy_from_slice(&1_u32.to_be_bytes());
+    split_lame[21..25].copy_from_slice(&2_u32.to_be_bytes());
+    split_lame[25..29].copy_from_slice(b"LAME");
+    assert_eq!(&split_lame[46..49], &[0, 0, 0xff]);
+
+    let mut own_vbri = stream(header_128(), 2);
+    own_vbri[36..40].copy_from_slice(b"VBRI");
+    let own_bytes = own_vbri.len() as u32;
+    own_vbri[46..50].copy_from_slice(&own_bytes.to_be_bytes());
+    own_vbri[50..54].copy_from_slice(&2_u32.to_be_bytes());
+    let mut own_lame = stream([0xff, 0xe3, 0x24, 0xc0], 2); // 96 bytes/frame
+    own_lame[13..17].copy_from_slice(b"Xing");
+    own_lame[17..21].copy_from_slice(&1_u32.to_be_bytes());
+    own_lame[21..25].copy_from_slice(&2_u32.to_be_bytes());
+    own_lame[25..29].copy_from_slice(b"LAME");
+    own_lame[46..49].copy_from_slice(&[0, 0xc0, 34]); // delay 12, padding 34
+
+    // Metadata admission is not a full audio-integrity check. Keep complete
+    // own-frame headers readable even when the remaining audio is absent.
+    let truncated_vbri = own_vbri[..62].to_vec();
+    let truncated_lame = own_lame[..49].to_vec();
+
+    let mut failures = Vec::new();
+    for (name, bytes, duration, gapless) in [
+        ("ordinary CBR", baseline, 72, None),
+        ("VBRI outside first frame", foreign_vbri, 72, None),
+        ("Xing count crosses frame", split_xing, 48, None),
+        ("LAME crosses frame", split_lame, 96, None),
+        ("VBRI inside frame", own_vbri, 52, None),
+        ("complete VBRI in truncated frame", truncated_vbri, 52, None),
+        ("LAME inside frame", own_lame, 96, Some(("12", "34"))),
+        (
+            "complete LAME in truncated frame",
+            truncated_lame,
+            96,
+            Some(("12", "34")),
+        ),
+    ] {
+        let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+        let mut file = File::open(fixture.path()).unwrap();
+        for (reader, result) in [
+            ("path", fixture.read()),
+            ("descriptor", fixture.read_from_file()),
+            ("native", read(&mut file, bytes.len() as u64)),
+        ] {
+            let tags = result.unwrap();
+            assert_eq!(tags.properties.codec, "mp3", "{name}/{reader}");
+            let actual_gapless = tags
+                .first("encoder_delay")
+                .zip(tags.first("encoder_padding"));
+            if tags.properties.duration_ms != Some(duration) || actual_gapless != gapless {
+                failures.push(format!(
+                    "{name}/{reader}: duration={:?} gapless={actual_gapless:?}, expected {duration}/{gapless:?}",
+                    tags.properties.duration_ms
+                ));
+            }
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
