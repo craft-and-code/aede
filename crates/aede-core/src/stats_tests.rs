@@ -463,3 +463,172 @@ fn m0_audit_genre_rankings_and_completeness_include_edition_membership_once() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_cover_completeness_and_diagnosis_use_each_members_artwork_presence() {
+    fn source(path: &str, album: &str, embedded: bool) -> model::ScannedFile {
+        let mut tags = RawTags {
+            has_embedded_art: embedded,
+            properties: crate::tags::AudioProperties {
+                codec: "flac".into(),
+                container: "flac".into(),
+                sample_rate: Some(44_100),
+                bit_depth: Some(16),
+                channels: Some(2),
+                duration_ms: Some(1000),
+                lossless: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (key, value) in [
+            ("title", path),
+            ("artist", "Ensemble"),
+            ("album", album),
+            ("tracknumber", "1"),
+        ] {
+            tags.insert(key, value);
+        }
+        model::ScannedFile {
+            path: path.into(),
+            size: 3000,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }
+    }
+    let directory = crate::store_lock::test_support::Directory::new("member_cover_presence");
+    let mut failures = Vec::new();
+    for member_art in [false, true] {
+        for container_art in [false, true] {
+            let mut image = source("/music/disc.iso", "", container_art);
+            image.size = 50_000;
+            image.tags.properties = crate::tags::AudioProperties {
+                codec: "data-image".into(),
+                container: "iso".into(),
+                ..Default::default()
+            };
+            image.tags.data_image = Some(crate::data_image::Metadata {
+                filesystem: "iso9660".into(),
+                entries: vec![
+                    crate::data_image::Entry {
+                        path: "A/01.flac".into(),
+                        size: 3000,
+                        tags: source("A", "Image album A", member_art).tags,
+                        cue: None,
+                    },
+                    crate::data_image::Entry {
+                        path: "B/01.flac".into(),
+                        size: 3000,
+                        tags: source("B", "Image album B", false).tags,
+                        cue: None,
+                    },
+                ],
+            });
+            let mut cue = source("/music/programme.ape", "", true);
+            cue.tags.properties.codec = "ape".into();
+            cue.tags.properties.container = "ape".into();
+            // Native CUE admission retains the physical APE picture flag in its member tags.
+            let mut cue_tags = cue.tags.clone();
+            cue_tags
+                .fields
+                .insert("album".into(), vec!["CUE album".into()]);
+            cue.tags.data_image = Some(crate::data_image::Metadata {
+                filesystem: crate::cue::FORMAT.into(),
+                entries: vec![crate::data_image::Entry {
+                    path: "cue-track-01".into(),
+                    size: cue.size,
+                    tags: cue_tags,
+                    cue: Some(crate::cue::Range {
+                        sheet: "disc.cue".into(),
+                        number: 1,
+                        start: 0,
+                        end: 44_100,
+                    }),
+                }],
+            });
+            let ordinary = source("/music/ordinary-art/01.flac", "Ordinary art", true);
+            let mut sidecar = source("/music/folder-art/01.flac", "Folder art", false);
+            sidecar.folder_cover = Some("/music/folder-art/cover.jpg".into());
+            let built = model::build(
+                vec![image, cue, ordinary, sidecar],
+                vec!["/music".into()],
+                100,
+                &[],
+            );
+            let json = crate::store::from_json(&crate::store::to_json(&built))
+                .expect("the independent member and physical artwork facts are valid");
+            let folder = directory
+                .path()
+                .join(format!("member-{member_art}-container-{container_art}"));
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.join(crate::store::sqlite::FILE);
+            crate::store::save_catalog_only(&built, &path).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+            for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+                assert_eq!(
+                    (
+                        catalog.files.len(),
+                        catalog.tracks.len(),
+                        catalog.releases.len()
+                    ),
+                    (4, 5, 5)
+                );
+                let a = catalog
+                    .releases
+                    .iter()
+                    .find(|row| row.title == "Image album A")
+                    .unwrap();
+                let b = catalog
+                    .releases
+                    .iter()
+                    .find(|row| row.title == "Image album B")
+                    .unwrap();
+                let a_track = catalog.track(a.track_ids[0]).unwrap();
+                assert_eq!(
+                    catalog.file(a_track.file_id).unwrap().has_embedded_art,
+                    container_art
+                );
+                assert_eq!(
+                    catalog.file_of_track(a_track).unwrap().has_embedded_art,
+                    member_art,
+                    "the same selected metadata is already exposed by track detail"
+                );
+                let cue_track = catalog
+                    .tracks
+                    .iter()
+                    .find(|track| {
+                        catalog
+                            .image_entry(track)
+                            .is_some_and(crate::data_image::Entry::is_cue)
+                    })
+                    .unwrap();
+                assert!(catalog.file(cue_track.file_id).unwrap().has_embedded_art);
+                assert!(catalog.file_of_track(cue_track).unwrap().has_embedded_art);
+                let expected_ratio = (3 + usize::from(member_art)) as f64 / 5.0;
+                let ratio = compute(catalog).cover_ratio;
+                let mut missing: Vec<_> =
+                    crate::doctor::diagnose(catalog, &crate::sources::Sources::default())
+                        .into_iter()
+                        .filter(|issue| issue.kind == crate::doctor::IssueKind::MissingCover)
+                        .flat_map(|issue| issue.files)
+                        .collect();
+                missing.sort();
+                let mut expected = vec![b.folder.clone()];
+                if !member_art {
+                    expected.push(a.folder.clone());
+                }
+                expected.sort();
+                if ratio != expected_ratio || missing != expected {
+                    failures.push(format!("{phase}, member={member_art}, container={container_art}: ratio={ratio}, missing={missing:?}; expected ratio={expected_ratio}, missing={expected:?}"));
+                }
+            }
+            assert_eq!(std::fs::read(path).unwrap(), before);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

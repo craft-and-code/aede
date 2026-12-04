@@ -228,6 +228,24 @@ impl Catalog {
         }))
     }
 
+    /// Retained cover presence, including the selected members' embedded artwork.
+    pub(crate) fn release_has_cover(&self, release: &Release) -> bool {
+        release.cover_path.is_some()
+            || release
+                .track_ids
+                .iter()
+                .filter_map(|&id| self.track(id))
+                .any(|track| {
+                    self.image_entry(track).map_or_else(
+                        || {
+                            self.file(track.file_id)
+                                .is_some_and(|file| file.has_embedded_art)
+                        },
+                        |entry| entry.tags.has_embedded_art,
+                    )
+                })
+    }
+
     /// Every outgoing graph relationship from one entity.
     pub fn relations_from(&self, kind: EntityKind, id: Id) -> Vec<&Relation> {
         self.relations

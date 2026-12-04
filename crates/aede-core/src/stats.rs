@@ -221,14 +221,7 @@ pub fn compute(catalog: &Catalog) -> Stats {
     let with_cover = catalog
         .releases
         .iter()
-        .filter(|r| {
-            r.cover_path.is_some()
-                || r.track_ids
-                    .iter()
-                    .filter_map(|&id| catalog.track(id))
-                    .filter_map(|t| catalog.file(t.file_id))
-                    .any(|f| f.has_embedded_art)
-        })
+        .filter(|release| catalog.release_has_cover(release))
         .count();
     stats.cover_ratio = ratio(with_cover, catalog.releases.len());
 

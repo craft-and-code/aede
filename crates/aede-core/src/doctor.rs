@@ -1211,7 +1211,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         }
 
         // Cover art: embedded, or dropped in the folder.
-        let has_cover = release.cover_path.is_some() || files.iter().any(|f| f.has_embedded_art);
+        let has_cover = catalog.release_has_cover(release);
         if !has_cover {
             issues.push(Issue {
                 kind: IssueKind::MissingCover,
