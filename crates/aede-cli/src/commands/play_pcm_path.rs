@@ -412,11 +412,7 @@ fn observe_exact<'a>(
     observed: &'a mut Vec<f64>,
 ) -> DriverBlock<'a> {
     observed.clear();
-    let scale = if format.bits_per_sample() == 16 {
-        1.0 / 32768.0
-    } else {
-        1.0 / 8388608.0
-    };
+    let scale = 1.0 / f64::from(1_u32 << (format.bits_per_sample() - 1));
     observed.extend(block.samples.iter().map(|&sample| sample as f64 * scale));
     DriverBlock {
         samples: observed,

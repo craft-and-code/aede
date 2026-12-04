@@ -2,7 +2,9 @@ use super::*;
 
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(if name.starts_with("playback") {
+        .join(if name.starts_with("pcm32-") {
+            "../aede-audio/tests/fixtures/integer32"
+        } else if name.starts_with("playback") {
             "../aede-core/tests/playback_fixtures/flac"
         } else {
             "../aede-core/tests/fixtures"
@@ -32,14 +34,19 @@ fn exact_source_session_preserves_real_pcm_and_observes_only_a_separate_view() {
         "track.flac",
         "playback-real24.flac",
         "playback-stereo.flac",
+        "pcm32-1ch.wav",
+        "pcm32-2ch.wav",
     ] {
         let (format, expected) = reference(name);
+        if name.starts_with("pcm32-") {
+            assert_eq!(format.bits_per_sample(), 32);
+        }
         let mut track = SourceTrack::open(&fixture(name), true).unwrap();
         let route = ExactOutputFormat::new(
             format.sample_rate(),
             format.layout(),
             ExactSampleRepresentation::Signed32Le,
-            Some(24),
+            Some(format.bits_per_sample().max(24)),
         )
         .unwrap();
         let mut processing = Processing::exact(format, route).unwrap();
