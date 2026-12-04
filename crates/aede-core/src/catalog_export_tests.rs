@@ -43,3 +43,254 @@ fn graph_personal_scope_keeps_own_annotations_without_exporting_another_account(
     assert!(!text.contains("other private note"));
     assert_eq!(data.annotations.len(), 2);
 }
+
+#[test]
+fn m0_audit_query_exports_preserve_selected_programme_formats_and_physical_evidence() {
+    use crate::{
+        model, query,
+        tags::{AudioProperties, RawTags},
+    };
+    fn source(
+        path: &str,
+        album: &str,
+        properties: AudioProperties,
+        size: u64,
+    ) -> model::ScannedFile {
+        let mut tags = RawTags {
+            properties,
+            ..Default::default()
+        };
+        for (key, value) in [
+            ("title", path),
+            ("artist", "Ensemble"),
+            ("album", album),
+            ("tracknumber", "1"),
+        ] {
+            tags.insert(key, value);
+        }
+        model::ScannedFile {
+            path: path.into(),
+            size,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: Some(model::IntegrityRecord {
+                verdict: crate::audit::integrity::Verdict::Intact,
+                method: "retained-container-check".into(),
+                checked_at: 1,
+            }),
+            fingerprint: None,
+        }
+    }
+    let properties = |codec: &str, rate, depth, channels, duration, bitrate| AudioProperties {
+        codec: codec.into(),
+        container: if codec == "pcm" { "wav" } else { codec }.into(),
+        sample_rate: Some(rate),
+        bit_depth: depth,
+        channels: Some(channels),
+        duration_ms: Some(duration),
+        bitrate_kbps: bitrate,
+        lossless: codec != "mp3",
+    };
+    let flac = properties("flac", 96_000, Some(24), 2, 1000, None);
+    let mp3 = properties("mp3", 44_100, None, 1, 2000, Some(320));
+    let ape = properties("ape", 44_100, Some(16), 2, 1000, None);
+    let mut image = source(
+        "/music/disc.iso",
+        "",
+        AudioProperties {
+            codec: "data-image".into(),
+            container: "iso".into(),
+            ..Default::default()
+        },
+        20_000,
+    );
+    image.tags.data_image = Some(crate::data_image::Metadata {
+        filesystem: "iso9660".into(),
+        entries: vec![
+            crate::data_image::Entry {
+                path: "Album/01.flac".into(),
+                size: 500,
+                tags: source("First", "Image album", flac, 500).tags,
+                cue: None,
+            },
+            crate::data_image::Entry {
+                path: "Album/02.mp3".into(),
+                size: 600,
+                tags: source("Second", "Image album", mp3, 600).tags,
+                cue: None,
+            },
+        ],
+    });
+    let mut cue = source("/music/programme.ape", "", ape.clone(), 30_000);
+    cue.tags.data_image = Some(crate::data_image::Metadata {
+        filesystem: crate::cue::FORMAT.into(),
+        entries: vec![crate::data_image::Entry {
+            path: "cue-track-01".into(),
+            size: 30_000,
+            tags: source("CUE song", "CUE album", ape, 30_000).tags,
+            cue: Some(crate::cue::Range {
+                sheet: "disc.cue".into(),
+                number: 1,
+                start: 0,
+                end: 44_100,
+            }),
+        }],
+    });
+    let ordinary = source(
+        "/music/wide.wav",
+        "Ordinary album",
+        properties("pcm", 48_000, Some(32), 6, 4000, None),
+        40_000,
+    );
+    let built = model::build(vec![image, cue, ordinary], vec!["/music".into()], 100, &[]);
+    let json = crate::store::from_json(&crate::store::to_json(&built))
+        .expect("all source selections are valid");
+    let directory = crate::store_lock::test_support::Directory::new("programme_export_formats");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let mut failures = Vec::new();
+    // Catalogue-only persistence intentionally excludes the separate conclusions store.
+    for (phase, catalog, integrity) in [
+        ("built", &built, "intact"),
+        ("JSON", &json, "not_verified"),
+        ("SQLite", &sqlite, "not_verified"),
+    ] {
+        assert_eq!(
+            (
+                catalog.files.len(),
+                catalog.tracks.len(),
+                catalog.releases.len()
+            ),
+            (3, 4, 3)
+        );
+        let personal = user::UserData::default();
+        let context = query::Context::new(catalog, &personal, user::LOCAL_USER);
+        for (
+            expression,
+            codec,
+            container,
+            rate,
+            depth,
+            channels,
+            bitrate,
+            lossless,
+            physical_path,
+            bytes,
+        ) in [
+            (
+                "codec:flac",
+                "flac",
+                "flac",
+                "96000",
+                "24",
+                "2",
+                "",
+                "true",
+                "/music/disc.iso",
+                "20000",
+            ),
+            (
+                "codec:mp3",
+                "mp3",
+                "mp3",
+                "44100",
+                "",
+                "1",
+                "320",
+                "false",
+                "/music/disc.iso",
+                "20000",
+            ),
+            (
+                "codec:ape",
+                "ape",
+                "ape",
+                "44100",
+                "16",
+                "2",
+                "",
+                "true",
+                "/music/programme.ape",
+                "30000",
+            ),
+            (
+                "codec:pcm",
+                "pcm",
+                "wav",
+                "48000",
+                "32",
+                "6",
+                "",
+                "true",
+                "/music/wide.wav",
+                "40000",
+            ),
+        ] {
+            let selected = query::run(&query::parse(expression).unwrap(), &context);
+            assert_eq!(
+                selected.len(),
+                1,
+                "{phase}: {expression} must select one programme"
+            );
+            let (header, rows) = track_rows(catalog, &selected);
+            for (field, expected) in [
+                ("codec", codec),
+                ("container", container),
+                ("sample_rate_hz", rate),
+                ("bit_depth", depth),
+                ("channels", channels),
+                ("bitrate_kbps", bitrate),
+                ("lossless", lossless),
+                ("path", physical_path),
+                ("size_bytes", bytes),
+                ("integrity", integrity),
+            ] {
+                let actual = &rows[0][header.iter().position(|name| *name == field).unwrap()];
+                if actual != expected {
+                    failures.push(format!(
+                        "{phase} {expression} track {field}: {actual:?}, expected {expected:?}"
+                    ));
+                }
+            }
+        }
+        for (title, formats, rates, depths, lossless, bytes) in [
+            (
+                "Image album",
+                "flac / mp3",
+                "44100 / 96000",
+                "24",
+                "false",
+                "20000",
+            ),
+            ("CUE album", "ape", "44100", "16", "true", "30000"),
+            ("Ordinary album", "pcm", "48000", "32", "true", "40000"),
+        ] {
+            let id = catalog
+                .releases
+                .iter()
+                .find(|release| release.title == title)
+                .unwrap()
+                .id;
+            let (header, rows) = album_rows(catalog, &[id]);
+            for (field, expected) in [
+                ("formats", formats),
+                ("sample_rates_hz", rates),
+                ("bit_depths", depths),
+                ("lossless", lossless),
+                ("size_bytes", bytes),
+                ("integrity", integrity),
+            ] {
+                let actual = &rows[0][header.iter().position(|name| *name == field).unwrap()];
+                if actual != expected {
+                    failures.push(format!(
+                        "{phase} {title} album {field}: {actual:?}, expected {expected:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

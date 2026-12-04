@@ -105,6 +105,13 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             .filter(|track| seen_files.insert(track.file_id))
             .filter_map(|t| catalog.file(t.file_id))
             .collect();
+        // Technical facts describe the selected programmes; bytes and integrity
+        // still belong to the distinct physical files that contain them.
+        let properties: Vec<_> = tracks
+            .iter()
+            .filter_map(|track| catalog.file_of_track(track))
+            .map(|file| file.properties.clone())
+            .collect();
 
         let discs: BTreeSet<u32> = tracks.iter().map(|t| t.disc_no.unwrap_or(1)).collect();
         let duration = tracks
@@ -112,15 +119,9 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             .filter_map(|t| t.duration_ms)
             .fold(0, u64::saturating_add);
         let size = files.iter().map(|f| f.size).fold(0, u64::saturating_add);
-        let formats: BTreeSet<&str> = files.iter().map(|f| f.properties.codec.as_str()).collect();
-        let rates: BTreeSet<u32> = files
-            .iter()
-            .filter_map(|f| f.properties.sample_rate)
-            .collect();
-        let depths: BTreeSet<u16> = files
-            .iter()
-            .filter_map(|f| f.properties.bit_depth)
-            .collect();
+        let formats: BTreeSet<&str> = properties.iter().map(|p| p.codec.as_str()).collect();
+        let rates: BTreeSet<u32> = properties.iter().filter_map(|p| p.sample_rate).collect();
+        let depths: BTreeSet<u16> = properties.iter().filter_map(|p| p.bit_depth).collect();
         let genres: Vec<String> = catalog
             .genres_of(EntityKind::Release, release.id)
             .into_iter()
@@ -149,7 +150,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             join(formats.iter().map(|c| c.to_string())),
             join(rates.iter().map(|r| r.to_string())),
             join(depths.iter().map(|d| d.to_string())),
-            bool_cell(files.iter().all(|f| f.properties.lossless)),
+            bool_cell(properties.iter().all(|p| p.lossless)),
             bool_cell(release.is_compilation),
             labels.join(" / "),
             release.catalog_number.clone().unwrap_or_default(),
@@ -194,6 +195,8 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
     for track in tracks.iter().filter_map(|&id| catalog.track(id)) {
         let release = track.release_id.and_then(|id| catalog.release(id));
         let file = catalog.file(track.file_id);
+        let selected = catalog.file_of_track(track);
+        let properties = selected.as_ref().map(|file| &file.properties);
         let performers: Vec<String> = catalog
             .credits_on(EntityKind::Track, track.id)
             .into_iter()
@@ -218,14 +221,13 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
             track.title.clone(),
             track.duration_ms.map(|d| d.to_string()).unwrap_or_default(),
             file.map(|f| f.size.to_string()).unwrap_or_default(),
-            file.map(|f| f.properties.codec.clone()).unwrap_or_default(),
-            file.map(|f| f.properties.container.clone())
-                .unwrap_or_default(),
-            number(file.and_then(|f| f.properties.sample_rate)),
-            number(file.and_then(|f| f.properties.bit_depth)),
-            number(file.and_then(|f| f.properties.channels)),
-            number(file.and_then(|f| f.properties.bitrate_kbps)),
-            bool_cell(file.map(|f| f.properties.lossless).unwrap_or(false)),
+            properties.map(|p| p.codec.clone()).unwrap_or_default(),
+            properties.map(|p| p.container.clone()).unwrap_or_default(),
+            number(properties.and_then(|p| p.sample_rate)),
+            number(properties.and_then(|p| p.bit_depth)),
+            number(properties.and_then(|p| p.channels)),
+            number(properties.and_then(|p| p.bitrate_kbps)),
+            bool_cell(properties.map(|p| p.lossless).unwrap_or(false)),
             integrity_of(&file.into_iter().collect::<Vec<_>>()).into(),
             track.isrc.clone().unwrap_or_default(),
             track.mbid.clone().unwrap_or_default(),

@@ -254,3 +254,125 @@ fn album_integrity_requires_evidence_for_every_track() {
         assert_eq!(integrity_of(&references), expected, "{verdicts:?}");
     }
 }
+
+#[test]
+fn m0_audit_cli_query_and_table_exports_keep_the_selected_image_formats() {
+    use aede_core::{
+        data_image, model,
+        tags::{AudioProperties, RawTags},
+    };
+    let fixture = Outputs::new();
+    let image_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-core/tests/data-images/bridge.iso");
+    let mut metadata = data_image::inspect(&image_path).unwrap();
+    assert!(metadata.entries.len() >= 2);
+    metadata.entries.truncate(2);
+    for (index, entry) in metadata.entries.iter_mut().enumerate() {
+        let codec = if index == 0 { "flac" } else { "mp3" };
+        entry.path = format!("Album/0{}.{codec}", index + 1);
+        entry.tags = RawTags {
+            properties: AudioProperties {
+                codec: codec.into(),
+                container: codec.into(),
+                sample_rate: Some(if index == 0 { 96000 } else { 44100 }),
+                bit_depth: (index == 0).then_some(24),
+                channels: Some(2),
+                duration_ms: Some(1000),
+                bitrate_kbps: (index == 1).then_some(320),
+                lossless: index == 0,
+            },
+            ..Default::default()
+        };
+        for (key, value) in [
+            ("artist", "Ensemble"),
+            ("album", "Image album"),
+            ("title", if index == 0 { "First" } else { "Second" }),
+        ] {
+            entry.tags.insert(key, value);
+        }
+    }
+    let physical = model::ScannedFile {
+        path: "/music/disc.iso".into(),
+        size: 9999,
+        mtime: 1,
+        tags: RawTags {
+            data_image: Some(metadata),
+            properties: AudioProperties {
+                codec: "data-image".into(),
+                container: "iso".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    let catalog = model::build(vec![physical], vec!["/music".into()], 100, &[]);
+    let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+    let catalog_path = fixture.directory.join(store::CATALOG_FILE);
+    store::save_catalog_only(&catalog, &catalog_path).unwrap();
+    let before = std::fs::read(&catalog_path).unwrap();
+    let mut failures = Vec::new();
+    for codec in ["flac", "mp3"] {
+        let output = fixture.directory.join(format!("{codec}.json"));
+        let args = Args::parse(vec![
+            "query".into(),
+            format!("codec:{codec}"),
+            "--json".into(),
+            format!("--data={}", fixture.directory.display()),
+            format!("--output={}", output.display()),
+        ]);
+        super::super::annotate::query(&args).unwrap();
+        let rows = aede_core::json::parse(&std::fs::read_to_string(output).unwrap()).unwrap();
+        let rows = rows.as_arr().unwrap();
+        assert_eq!(rows.len(), 1);
+        if rows[0].field_str("codec").as_deref() != Some(codec)
+            || rows[0].field_str("container").as_deref() != Some(codec)
+            || rows[0].field_str("path").as_deref() != Some("/music/disc.iso")
+            || rows[0].field_u64("size_bytes") != Some(9999)
+        {
+            failures.push(format!(
+                "query codec:{codec} contradicted its selected programme: {:?}",
+                rows[0]
+            ));
+        }
+    }
+    for tracks in [false, true] {
+        let output = fixture
+            .directory
+            .join(if tracks { "tracks.csv" } else { "albums.csv" });
+        let mut words = vec![
+            "export".into(),
+            "--csv".into(),
+            format!("--data={}", fixture.directory.display()),
+            format!("--output={}", output.display()),
+        ];
+        if tracks {
+            words.push("--tracks".into());
+        }
+        export(&Args::parse(words)).unwrap();
+        let text = std::fs::read_to_string(output).unwrap();
+        let mut lines = text.lines();
+        let header: Vec<_> = lines.next().unwrap().split(',').collect();
+        let rows: Vec<Vec<_>> = lines.map(|line| line.split(',').collect()).collect();
+        let field = if tracks { "codec" } else { "formats" };
+        let column = header.iter().position(|name| *name == field).unwrap();
+        let actual: Vec<_> = rows.iter().map(|row| row[column]).collect();
+        let expected = if tracks {
+            vec!["flac", "mp3"]
+        } else {
+            vec!["flac / mp3"]
+        };
+        if actual != expected {
+            failures.push(format!(
+                "export --csv tracks={tracks}: {actual:?}, expected {expected:?}"
+            ));
+        }
+    }
+    assert_eq!(std::fs::read(catalog_path).unwrap(), before);
+    assert!(!fixture.directory.join("user.json").exists());
+    assert!(!fixture.directory.join("sources.json").exists());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
