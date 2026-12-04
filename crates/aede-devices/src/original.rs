@@ -85,7 +85,10 @@ pub fn requested_range(headers: &HeaderMap, size: u64) -> Result<Option<ByteRang
 }
 
 fn parse_range(value: &str, size: u64) -> Option<ByteRange> {
-    let value = value.strip_prefix("bytes=")?;
+    let (unit, value) = value.split_once('=')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
     let (start, end) = value.split_once('-')?;
     if size == 0 || value.contains(',') {
         return None;

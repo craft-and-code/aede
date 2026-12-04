@@ -24,6 +24,8 @@ OpenHome starts the verified first track with `SeekId`, using its stable returne
 
 A failed or timed-out SlimProto write can leave a frame prefix. The controller closes the TCP write direction before cleanup can append a Stop frame into that prefix. The original error and any closure/Stop error remain explicit. Receiver/decode failures with intact outgoing framing retain the ordinary best-effort Stop.
 
+Selected-original HTTP delivery matches the `bytes` range-unit name case-insensitively, including closed, open-ended and suffix ranges. Decimal bounds, duplicate/multiple-range refusals, HEAD, If-Range fallback and capability/peer checks retain their separate policies. See [RFC 9110 section 14.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1).
+
 ## Verification and limits
 
 UPnP/OpenHome cancellation also covers the initial device-description request, before any transport ownership or playback command. A pending Stop, revoked owner or lost lease must not wait for the description's network timeout; an already cancelled controller does not contact that endpoint.

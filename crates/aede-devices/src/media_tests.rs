@@ -612,3 +612,127 @@ fn delivery_telemetry_excludes_head_options_refused_ranges_and_headers() {
             server.stop().await;
         });
 }
+
+#[test]
+fn m4_audit_byte_range_units_preserve_case_insensitive_selected_original_delivery() {
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let original = fs::read(&fixture.path).unwrap();
+        let media = MediaServer::start(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, fixture.sources())
+            .await
+            .unwrap();
+        let mut failures = Vec::new();
+        for unit in ["bytes", "Bytes", "BYTES", "bYtEs"] {
+            for (spec, start, length) in [
+                ("1-9", 1, 9),
+                ("-17", original.len() - 17, 17),
+                ("12-", 12, original.len() - 12),
+            ] {
+                let value = format!("{unit}={spec}");
+                let mut headers = HeaderMap::new();
+                headers.insert("range", HeaderValue::from_str(&value).unwrap());
+                let expected = crate::original::ByteRange {
+                    start: start as u64,
+                    length: length as u64,
+                    partial: true,
+                };
+                if requested_range(&headers, original.len() as u64) != Ok(Some(expected)) {
+                    failures.push(format!("shared policy refused valid {value}"));
+                }
+                let response = get(&media.urls()[0], "GET", &format!("Range: {value}\r\n")).await;
+                let boundary = response
+                    .windows(4)
+                    .position(|bytes| bytes == b"\r\n\r\n")
+                    .unwrap()
+                    + 4;
+                let header = String::from_utf8_lossy(&response[..boundary]);
+                if !response.starts_with(b"HTTP/1.1 206")
+                    || !header.contains(&format!(
+                        "Content-Range: bytes {}-{}/{}\r\n",
+                        start,
+                        start + length - 1,
+                        original.len()
+                    ))
+                    || response[boundary..] != original[start..start + length]
+                {
+                    failures.push(format!("HTTP refused or changed valid {value}: {header}"));
+                }
+            }
+        }
+        for value in [
+            "byte=1-9",
+            "bytesx=1-9",
+            "BYTES=-0",
+            "Bytes=9-1",
+            "BYTES=18446744073709551616-",
+            "Bytes=0-1,4-5",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("range", HeaderValue::from_str(value).unwrap());
+            if requested_range(&headers, original.len() as u64) != Ok(None) {
+                failures.push(format!("shared policy relaxed invalid {value}"));
+            }
+            if !get(&media.urls()[0], "GET", &format!("Range: {value}\r\n"))
+                .await
+                .starts_with(b"HTTP/1.1 416")
+            {
+                failures.push(format!("HTTP relaxed invalid {value}"));
+            }
+        }
+        for value in ["BYTES=1-9", "BYTES=-0"] {
+            let head = get(&media.urls()[0], "HEAD", &format!("Range: {value}\r\n")).await;
+            if !head.starts_with(b"HTTP/1.1 200")
+                || !head.ends_with(b"\r\n\r\n")
+                || !String::from_utf8_lossy(&head)
+                    .contains(&format!("Content-Length: {}\r\n", original.len()))
+                || String::from_utf8_lossy(&head).contains("Content-Range:")
+            {
+                failures.push(format!("HEAD changed its whole-file policy for {value}"));
+            }
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert("range", HeaderValue::from_static("BYTES=1-9"));
+        headers.insert("if-range", HeaderValue::from_static("\"old-entity\""));
+        if requested_range(&headers, original.len() as u64)
+            != Ok(Some(crate::original::ByteRange {
+                start: 0,
+                length: original.len() as u64,
+                partial: false,
+            }))
+        {
+            failures.push("If-Range changed its full-file fallback".into());
+        }
+        let fallback = get(
+            &media.urls()[0],
+            "GET",
+            "Range: BYTES=1-9\r\nIf-Range: \"old-entity\"\r\n",
+        )
+        .await;
+        let boundary = fallback
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .unwrap()
+            + 4;
+        if !fallback.starts_with(b"HTTP/1.1 200") || fallback[boundary..] != original {
+            failures.push("HTTP If-Range changed its full-file fallback".into());
+        }
+        let wrong = media.urls()[0]
+            .rsplit_once('/')
+            .unwrap()
+            .0
+            .rsplit_once('/')
+            .unwrap()
+            .0
+            .to_string()
+            + "/wrong/0";
+        if !get(&wrong, "GET", "Range: BYTES=1-9\r\n")
+            .await
+            .starts_with(b"HTTP/1.1 404")
+        {
+            failures.push("Range bypassed the selected capability".into());
+        }
+        media.stop().await;
+        assert_eq!(fs::read(&fixture.path).unwrap(), original);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
