@@ -86,7 +86,7 @@ Les diagnostics de l’encodeur sont lus entièrement, mais seule une fin de tai
 
 Les métadonnées traversent selon les limites du conteneur/FFmpeg, depuis le conteneur et la première piste audio (dont les commentaires Ogg-FLAC). Si une clé existe dans les deux, la valeur du conteneur est prioritaire. Images intégrées possibles dans les chemins MP3/AAC/FLAC choisis ; limitations WAV/Vorbis/Opus. WAV ne conserve pas tous les crédits/champs personnalisés. Les images annexes restent indépendamment sélectionnables.
 
-Avec `--verify`, les lecteurs Aède vérifient la durée lisible non nulle du résultat nouvellement encodé et la comparent à la source si disponible, selon la tolérance du code. Ce n’est pas une comparaison de tous les échantillons ni une preuve de transparence audible.
+Avec `--verify`, les lecteurs Aède vérifient la durée lisible du résultat nouvellement encodé et la comparent à la source si disponible, selon la tolérance du code. Les programmes PCM/WAV entiers ou flottants et FLAC de moins d’une milliseconde passent par un décodage natif borné : une durée arrondie à zéro n’est acceptée que si de vrais échantillons sont présents. Ce n’est pas une comparaison de tous les échantillons ni une preuve de transparence audible.
 
 <div id="a-final-note-on-data-philosophy" data-legacy-anchor></div>
 

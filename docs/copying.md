@@ -79,7 +79,7 @@ Encoder diagnostics are drained completely while only a bounded tail is retained
 
 For ordinary PCM conversions, metadata is carried where the destination container and FFmpeg support it, from both container-level and first-audio-stream tags (including Ogg-FLAC comments). Container-level values take precedence when both supply the same key. Embedded cover handling is supported by the selected MP3/AAC/FLAC paths, while WAV/Vorbis/Opus conversion has image limitations. WAV's metadata mapping is limited; do not assume every original credit/custom tag is preserved. Sidecar artwork remains selectable independently.
 
-Before conversion, sizes are estimates. With `--verify`, Aède's own parsers check the newly encoded result's readable duration and compare it with source duration when available, using the implementation's tolerance. PCM/WAV and FLAC shorter than one millisecond receive bounded native decoding to distinguish real samples from empty audio when the duration rounds down to zero. This catches incomplete output; it is not a full decoded sample comparison or proof of audible transparency.
+Before conversion, sizes are estimates. With `--verify`, Aède's own parsers check the newly encoded result's readable duration and compare it with source duration when available, using the implementation's tolerance. Integer or floating PCM/WAV and FLAC shorter than one millisecond receive bounded native decoding to distinguish real samples from empty audio when the duration rounds down to zero. This catches incomplete output; it is not a full decoded sample comparison or proof of audible transparency.
 
 ### A Final Note on Data Philosophy
 

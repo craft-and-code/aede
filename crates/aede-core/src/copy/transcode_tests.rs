@@ -671,3 +671,80 @@ fn ogg_flac32_converts_exactly_while_unknown_cached_precision_refuses_planning()
     assert_eq!(plan.items[0].convert, None);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn m0_audit_copy_verification_accepts_real_submillisecond_float_pcm_without_admitting_empty_audio()
+{
+    fn wav(bits: u16, frames: u32) -> Vec<u8> {
+        let floating = bits != 16;
+        let width = bits / 8;
+        let mut bytes = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        bytes.extend(if floating { 18_u32 } else { 16 }.to_le_bytes());
+        bytes.extend(if floating { 3_u16 } else { 1 }.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(8_000_u32.to_le_bytes());
+        bytes.extend((8_000 * u32::from(width)).to_le_bytes());
+        bytes.extend(width.to_le_bytes());
+        bytes.extend(bits.to_le_bytes());
+        if floating {
+            bytes.extend(0_u16.to_le_bytes()); // WAVEFORMATEX cbSize
+            bytes.extend(b"fact");
+            bytes.extend(4_u32.to_le_bytes());
+            bytes.extend(frames.to_le_bytes());
+        }
+        bytes.extend(b"data");
+        bytes.extend((frames * u32::from(width)).to_le_bytes());
+        for _ in 0..frames {
+            match bits {
+                16 => bytes.extend(8_192_i16.to_le_bytes()),
+                32 => bytes.extend(0.25_f32.to_le_bytes()),
+                64 => bytes.extend(0.25_f64.to_le_bytes()),
+                _ => unreachable!(),
+            }
+        }
+        let length = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&length.to_le_bytes());
+        bytes
+    }
+    let directory = crate::store_lock::test_support::Directory::new("copy_float_verify");
+    let mut failures = Vec::new();
+    for bits in [16, 32, 64] {
+        for frames in [0_u32, 1, 7, 8] {
+            let bytes = wav(bits, frames);
+            let path = directory.path().join(format!("pcm{bits}-{frames}.wav"));
+            std::fs::write(&path, &bytes).unwrap();
+            let properties = crate::tags::read(&path).unwrap().properties;
+            assert_eq!(
+                properties.codec,
+                if bits == 16 { "pcm" } else { "pcm_float" }
+            );
+            assert_eq!(properties.bit_depth, Some(bits));
+            assert_eq!(properties.sample_rate, Some(8_000));
+            assert_eq!(properties.channels, Some(1));
+            assert_eq!(
+                properties.duration_ms,
+                Some(u64::from(frames) * 1_000 / 8_000)
+            );
+            if frames > 0 {
+                // The native reader already supports these samples. A rounded
+                // duration of zero must not be mistaken for an empty programme.
+                let mut decoder = aede_audio::decode::PcmStreamDecoder::open(&path).unwrap();
+                let mut decoded = 0;
+                while let Some(samples) = decoder.next_chunk().unwrap() {
+                    decoded += samples.len() / decoder.channels;
+                }
+                assert_eq!(decoded, frames as usize);
+            }
+            let result = verify(&path, properties.duration_ms);
+            if (frames == 0) != result.is_err() {
+                failures.push(format!(
+                    "PCM{bits} frames={frames} duration={:?}: {result:?}",
+                    properties.duration_ms
+                ));
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 12);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

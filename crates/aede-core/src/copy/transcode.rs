@@ -603,7 +603,7 @@ pub fn verify(destination: &Path, expected_ms: Option<u64>) -> Result<(), String
         return Err("what was written has no readable duration".into());
     };
     if written == 0 {
-        if !matches!(tags.properties.codec.as_str(), "pcm" | "flac") {
+        if !matches!(tags.properties.codec.as_str(), "pcm" | "pcm_float" | "flac") {
             return Err("what was written holds no audio".into());
         }
         verify_submillisecond_pcm(destination)?;
