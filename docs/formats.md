@@ -55,6 +55,8 @@ ID3 custom and MP4 free-form MusicBrainz keys are normalized once. The release-t
 
 For legacy FLAC files with a leading ID3v2 tag, native Vorbis comments take precedence and distinct ID3 fields/values remain available. Both path and opened-file metadata reads apply this rule.
 
+Label names and MusicBrainz label identifiers retain their original positions, including empty and repeated slots, after key normalization. A nonblank name receives only the identifier at its own position within the same tag block; an empty name creates no label. Native and secondary tag blocks keep independent pairs. Other textual fields retain their trimming and deduplication rules. The [Vorbis comment field list](https://www.xiph.org/vorbis/doc/v-comment.html) permits repeated fields; pairing these two lists is Aède's catalogue rule. Use `scan --full` to reread previously cached tags.
+
 Path-based metadata, embedded-artwork extraction and native integrity/resolution readers refuse nonregular audio sources before opening them, including static FIFOs; links to ordinary files remain supported. They recheck the opened descriptor, but this metadata/open sequence does not prevent concurrent path replacement.
 
 MP4 stream properties are read from audio tracks, so a video track cannot replace them. Extensible PCM WAV distinguishes valid sample bits from storage width; unsupported compressed AIFC has no inferred PCM precision or duration.

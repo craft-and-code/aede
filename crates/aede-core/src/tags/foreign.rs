@@ -177,6 +177,7 @@ fn describe_stream(file_type: FileType, tags: &mut RawTags) {
 
 /// Copies the textual items and the presence of cover art out of one tag.
 fn collect(tag: &Tag, tags: &mut RawTags) {
+    tags.finish_label_pairs();
     if tag.picture_count() > 0 {
         tags.has_embedded_art = true;
     }

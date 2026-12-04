@@ -167,6 +167,7 @@ fn deunsynchronize(input: &[u8]) -> Vec<u8> {
 }
 
 fn parse_frames(body: &[u8], major: u8, tag_unsynchronised: bool, tags: &mut RawTags) {
+    tags.finish_label_pairs();
     let (id_len, size_len, flags_len) = if major <= 2 { (3, 3, 0) } else { (4, 4, 2) };
     let mut c = Cursor::new(body);
 
@@ -259,9 +260,23 @@ fn handle_frame(id: &str, payload: &[u8], tags: &mut RawTags) {
             tags.has_embedded_art = true;
         }
         "TXXX" | "TXX" => {
-            let values = decode_text_frame(payload);
+            let raw = text_values(payload);
+            let positional_key = raw
+                .first()
+                .map(|description| user_key(description.trim_end_matches('\0').trim()))
+                .filter(|key| {
+                    matches!(
+                        super::canonical_key(key).as_str(),
+                        "label" | "musicbrainz_labelid"
+                    )
+                });
+            let values = if positional_key.is_some() {
+                raw
+            } else {
+                decode_text_frame(payload)
+            };
             if values.len() >= 2 {
-                let key = user_key(&values[0]);
+                let key = positional_key.unwrap_or_else(|| user_key(&values[0]));
                 for value in &values[1..] {
                     tags.insert(&key, value.clone());
                 }
@@ -299,7 +314,12 @@ fn handle_frame(id: &str, payload: &[u8], tags: &mut RawTags) {
         }
         _ => {
             let Some(key) = frame_key(id) else { return };
-            for value in decode_text_frame(payload) {
+            let values = if key == "label" {
+                text_values(payload)
+            } else {
+                decode_text_frame(payload)
+            };
+            for value in values {
                 match key {
                     "genre" => {
                         for genre in expand_genre(&value) {

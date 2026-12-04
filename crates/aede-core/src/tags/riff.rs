@@ -133,6 +133,7 @@ fn extensible_subtype(cursor: &mut Cursor<'_>) -> Result<(u16, u16), TagError> {
 
 /// `LIST/INFO` chunk: the handful of standard WAV fields.
 fn read_info_list(data: &[u8], tags: &mut RawTags) {
+    tags.finish_label_pairs();
     let mut c = Cursor::new(data);
     while c.remaining() >= 8 {
         let Some(id) = c.take(4) else { break };

@@ -19,11 +19,21 @@ fn canonical_keys() {
 #[test]
 fn insertion_deduplicates_and_cleans() {
     let mut tags = RawTags::default();
+    tags.insert("LABEL", " \0 ");
+    tags.insert("PUBLISHER", "");
+    tags.insert("MusicBrainz Label Id", " ");
+    assert_eq!(tags.all("label"), ["", ""]);
+    assert_eq!(tags.all("musicbrainz_labelid"), [""]);
+    assert!(
+        tags.is_empty(),
+        "positional blanks are not textual metadata"
+    );
     tags.insert("ARTIST", "  Miles Davis  ");
     tags.insert("artist", "Miles Davis");
     tags.insert("artist", "John Coltrane");
     tags.insert("artist", "   ");
     assert_eq!(tags.all("artist"), ["Miles Davis", "John Coltrane"]);
+    assert!(!tags.is_empty());
 }
 
 #[test]

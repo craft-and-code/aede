@@ -498,3 +498,153 @@ fn m0_audit_id3_genre_escapes_keep_literal_local_genres() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_id3_label_lists_keep_slots_before_general_text_cleanup() {
+    fn encoded(values: &[&str], encoding: u8, big_endian: bool) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for (index, value) in values.iter().enumerate() {
+            if index > 0 {
+                bytes.extend(if matches!(encoding, 1 | 2) {
+                    vec![0, 0]
+                } else {
+                    vec![0]
+                });
+            }
+            if encoding == 1 {
+                bytes.extend(if big_endian {
+                    [0xfe, 0xff]
+                } else {
+                    [0xff, 0xfe]
+                });
+            }
+            if matches!(encoding, 0 | 3) {
+                bytes.extend_from_slice(value.as_bytes());
+            } else {
+                for unit in value.encode_utf16() {
+                    bytes.extend(if big_endian {
+                        unit.to_be_bytes()
+                    } else {
+                        unit.to_le_bytes()
+                    });
+                }
+            }
+        }
+        bytes
+    }
+    fn syncsafe_size(size: usize) -> [u8; 4] {
+        [
+            ((size >> 21) & 127) as u8,
+            ((size >> 14) & 127) as u8,
+            ((size >> 7) & 127) as u8,
+            (size & 127) as u8,
+        ]
+    }
+    fn frame(id: &str, values: &[&str], encoding: u8, big_endian: bool) -> Vec<u8> {
+        let mut bytes = text_frame(id, encoding, &encoded(values, encoding, big_endian));
+        let size = bytes.len() - 10;
+        bytes[4..8].copy_from_slice(&syncsafe_size(size));
+        bytes
+    }
+    const A: &str = "11111111-1111-4111-8111-111111111111";
+    const B: &str = "22222222-2222-4222-8222-222222222222";
+    const C: &str = "33333333-3333-4333-8333-333333333333";
+    let original = include_bytes!("../../tests/fixtures/track.mp3");
+    let start =
+        10 + syncsafe(&original[6..10]) as usize + if original[5] & 0x10 != 0 { 10 } else { 0 };
+    let mut audio = original[start..].to_vec();
+    if audio.len() >= 128 && &audio[audio.len() - 128..audio.len() - 125] == b"TAG" {
+        audio.truncate(audio.len() - 128);
+    }
+    let mut failures = Vec::new();
+    for (encoding, big_endian) in [(0, false), (1, false), (1, true), (2, true), (3, false)] {
+        for (name, labels, ids, expected) in [
+            (
+                "ordinary",
+                vec!["First", "Second"],
+                vec![A, B],
+                vec![("First", Some(A)), ("Second", Some(B))],
+            ),
+            (
+                "empty first ID",
+                vec!["First", "Second"],
+                vec!["", B],
+                vec![("First", None), ("Second", Some(B))],
+            ),
+            (
+                "empty first name",
+                vec!["", "Second"],
+                vec![A, B],
+                vec![("Second", Some(B))],
+            ),
+            (
+                "repeated names",
+                vec!["First", "First", "Second"],
+                vec![A, B, C],
+                vec![("First", Some(A)), ("Second", Some(C))],
+            ),
+            (
+                "repeated IDs",
+                vec!["First", "Second", "Third"],
+                vec![A, A, C],
+                vec![("First", Some(A)), ("Second", Some(A)), ("Third", Some(C))],
+            ),
+        ] {
+            let mut body = frame("TIT2", &["Song"], encoding, big_endian);
+            body.extend(frame("TALB", &["Album"], encoding, big_endian));
+            body.extend(frame("TPE1", &["Artist"], encoding, big_endian));
+            body.extend(frame("TPUB", &labels, encoding, big_endian));
+            let mut description = vec!["MusicBrainz Label Id"];
+            description.extend(ids);
+            body.extend(frame("TXXX", &description, encoding, big_endian));
+            body.extend(frame(
+                "TXXX",
+                &["Note", "", " Visible "],
+                encoding,
+                big_endian,
+            ));
+            body.extend(frame("TXXX", &["", "Ignored text"], encoding, big_endian));
+            let mut bytes = b"ID3\x04\0\0".to_vec();
+            bytes.extend(syncsafe_size(body.len()));
+            bytes.extend(body);
+            bytes.extend_from_slice(&audio);
+            let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+            for (reader, tags) in [
+                ("path", fixture.read().unwrap()),
+                ("descriptor", fixture.read_from_file().unwrap()),
+            ] {
+                assert_eq!(tags.all("artist"), ["Artist"]);
+                assert_eq!(tags.all("note"), ["Visible"]);
+                assert!(
+                    !tags.fields.contains_key(""),
+                    "other TXXX semantics stay unchanged"
+                );
+                let catalog = crate::model::build(
+                    vec![crate::model::ScannedFile {
+                        path: fixture.path().to_str().unwrap().into(),
+                        size: bytes.len() as u64,
+                        mtime: 1,
+                        tags,
+                        folder_cover: None,
+                        sidecar: None,
+                        integrity: None,
+                        fingerprint: None,
+                    }],
+                    Vec::new(),
+                    1,
+                    &[],
+                );
+                let actual: Vec<_> = catalog
+                    .labels
+                    .iter()
+                    .map(|label| (label.name.as_str(), label.mbid.as_deref()))
+                    .collect();
+                if actual != expected {
+                    failures.push(format!("{name} enc={encoding} BE={big_endian}/{reader}: {actual:?} rather than {expected:?}"));
+                }
+            }
+            assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

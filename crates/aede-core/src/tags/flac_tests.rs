@@ -1,5 +1,39 @@
 use super::*;
 
+fn with_comments(original: &[u8], comments: &[u8]) -> Vec<u8> {
+    let mut bytes = original[..4].to_vec();
+    let mut at = 4;
+    let mut replaced = false;
+    loop {
+        let header = &original[at..at + 4];
+        let length =
+            usize::from(header[1]) << 16 | usize::from(header[2]) << 8 | usize::from(header[3]);
+        let end = at + 4 + length;
+        let body = if header[0] & 0x7f == BLOCK_VORBIS_COMMENT {
+            replaced = true;
+            comments
+        } else {
+            &original[at + 4..end]
+        };
+        bytes.push(header[0]);
+        bytes.extend_from_slice(&(body.len() as u32).to_be_bytes()[1..]);
+        bytes.extend_from_slice(body);
+        at = end;
+        if header[0] & 0x80 != 0 {
+            break;
+        }
+    }
+    assert!(replaced);
+    let audio_at = bytes.len();
+    bytes.extend_from_slice(&original[at..]);
+    assert_eq!(
+        &bytes[audio_at..],
+        &original[at..],
+        "encoded FLAC frames are unchanged"
+    );
+    bytes
+}
+
 fn vorbis_block(entries: &[(&str, &str)]) -> Vec<u8> {
     let vendor = b"aede-test";
     let mut out = Vec::new();
@@ -126,4 +160,262 @@ fn leading_id3_fields_follow_native_flac_comments() {
             assert_eq!(tags.properties.duration_ms, Some(1000));
         }
     }
+}
+
+#[test]
+fn m0_audit_vorbis_label_identity_positions_survive_empty_and_repeated_values() {
+    const A: &str = "11111111-1111-4111-8111-111111111111";
+    const B: &str = "22222222-2222-4222-8222-222222222222";
+    const C: &str = "33333333-3333-4333-8333-333333333333";
+    let original = include_bytes!("../../tests/fixtures/track.flac");
+    let mut failures = Vec::new();
+    for (name, labels, ids, expected) in [
+        (
+            "ordinary",
+            vec!["First", "Second"],
+            vec![A, B],
+            vec![("First", Some(A)), ("Second", Some(B))],
+        ),
+        (
+            "empty first ID",
+            vec!["First", "Second"],
+            vec!["", B],
+            vec![("First", None), ("Second", Some(B))],
+        ),
+        (
+            "whitespace first ID",
+            vec!["First", "Second"],
+            vec![" \0 ", B],
+            vec![("First", None), ("Second", Some(B))],
+        ),
+        (
+            "repeated IDs",
+            vec!["First", "Second", "Third"],
+            vec![A, A, C],
+            vec![("First", Some(A)), ("Second", Some(A)), ("Third", Some(C))],
+        ),
+        (
+            "repeated names",
+            vec!["First", "First", "Second"],
+            vec![A, B, C],
+            vec![("First", Some(A)), ("Second", Some(C))],
+        ),
+        (
+            "empty first name",
+            vec!["", "Second"],
+            vec![A, B],
+            vec![("Second", Some(B))],
+        ),
+        (
+            "repeated name with missing ID",
+            vec!["First", "First", "Second"],
+            vec!["", A, C],
+            vec![("First", Some(A)), ("Second", Some(C))],
+        ),
+        (
+            "unpaired trailing name",
+            vec!["First", "Second"],
+            vec![A],
+            vec![("First", Some(A)), ("Second", None)],
+        ),
+        (
+            "names only",
+            vec!["First", "Second"],
+            Vec::new(),
+            vec![("First", None), ("Second", None)],
+        ),
+        ("empty name only", vec![""], vec![A], Vec::new()),
+        (
+            "empty IDs only",
+            vec!["First", "Second"],
+            vec!["", ""],
+            vec![("First", None), ("Second", None)],
+        ),
+    ] {
+        for aliases in [false, true] {
+            let mut fields = vec![
+                ("TITLE", "Song"),
+                ("ALBUM", "Album"),
+                ("ARTIST", " Artist "),
+                ("artist", "Artist"),
+                ("ARTIST", " "),
+                ("COMPOSER", " Composer "),
+                ("composer", "Composer"),
+                ("COMPOSER", ""),
+                ("GENRE", " Rock "),
+                ("genre", "Rock"),
+                ("GENRE", ""),
+            ];
+            for (index, label) in labels.iter().enumerate() {
+                let key = if aliases {
+                    ["LABEL", "ORGANIZATION", "PUBLISHER"][index % 3]
+                } else {
+                    "LABEL"
+                };
+                fields.push((key, *label));
+            }
+            for (index, id) in ids.iter().enumerate() {
+                let key = if aliases && index % 2 == 1 {
+                    "MusicBrainz Label Id"
+                } else {
+                    "MUSICBRAINZ_LABELID"
+                };
+                fields.push((key, *id));
+            }
+            let bytes = with_comments(original, &vorbis_block(&fields));
+            let fixture = super::super::test_support::BinaryFile::new("flac", &bytes);
+            for (reader, tags) in [
+                ("path", fixture.read().unwrap()),
+                ("descriptor", fixture.read_from_file().unwrap()),
+            ] {
+                assert_eq!(tags.all("artist"), ["Artist"]);
+                assert_eq!(tags.all("composer"), ["Composer"]);
+                assert_eq!(tags.all("genre"), ["Rock"]);
+                let catalog = crate::model::build(
+                    vec![crate::model::ScannedFile {
+                        path: fixture.path().to_str().unwrap().into(),
+                        size: bytes.len() as u64,
+                        mtime: 1,
+                        tags,
+                        folder_cover: None,
+                        sidecar: None,
+                        integrity: None,
+                        fingerprint: None,
+                    }],
+                    Vec::new(),
+                    1,
+                    &[],
+                );
+                let actual: Vec<_> = catalog
+                    .labels
+                    .iter()
+                    .map(|label| (label.name.as_str(), label.mbid.as_deref()))
+                    .collect();
+                if actual != expected {
+                    failures.push(format!(
+                        "{name} aliases={aliases}/{reader}: {actual:?} instead of {expected:?}"
+                    ));
+                }
+                assert_eq!(catalog.releases[0].label_ids.len(), catalog.labels.len());
+                let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+                let retained: Vec<_> = retained
+                    .labels
+                    .iter()
+                    .map(|label| (label.name.as_str(), label.mbid.as_deref()))
+                    .collect();
+                assert_eq!(retained, actual);
+            }
+            assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m0_audit_label_identity_positions_do_not_cross_native_and_id3_blocks() {
+    fn syncsafe(size: usize) -> [u8; 4] {
+        [
+            ((size >> 21) & 0x7f) as u8,
+            ((size >> 14) & 0x7f) as u8,
+            ((size >> 7) & 0x7f) as u8,
+            (size & 0x7f) as u8,
+        ]
+    }
+    fn frame(frames: &mut Vec<u8>, name: &str, payload: &[u8]) {
+        frames.extend_from_slice(name.as_bytes());
+        frames.extend_from_slice(&syncsafe(payload.len()));
+        frames.extend_from_slice(&[0, 0]);
+        frames.extend_from_slice(payload);
+    }
+    const A: &str = "11111111-1111-4111-8111-111111111111";
+    const B: &str = "22222222-2222-4222-8222-222222222222";
+    const C: &str = "33333333-3333-4333-8333-333333333333";
+    let original = include_bytes!("../../tests/fixtures/track.flac");
+    let mut failures = Vec::new();
+    for (name, native_names, native_ids, legacy_names, legacy_ids, expected) in [
+        (
+            "native name without ID cannot borrow a repeated legacy ID",
+            vec!["First", "Second"],
+            vec![A],
+            vec!["First"],
+            vec![A],
+            vec![("First", Some(A)), ("Second", None)],
+        ),
+        (
+            "legacy name cannot borrow an unpaired native ID",
+            vec!["First"],
+            vec![A, B],
+            vec!["Second"],
+            vec![C],
+            vec![("First", Some(A)), ("Second", Some(C))],
+        ),
+    ] {
+        let mut fields = vec![("TITLE", "Song"), ("ALBUM", "Album"), ("ARTIST", "Artist")];
+        fields.extend(native_names.into_iter().map(|value| ("LABEL", value)));
+        fields.extend(
+            native_ids
+                .into_iter()
+                .map(|value| ("MUSICBRAINZ_LABELID", value)),
+        );
+        let native = with_comments(original, &vorbis_block(&fields));
+        let mut frames = Vec::new();
+        for value in legacy_names {
+            let mut payload = vec![3];
+            payload.extend_from_slice(value.as_bytes());
+            frame(&mut frames, "TPUB", &payload);
+        }
+        for value in legacy_ids {
+            let mut payload = b"\x03MusicBrainz Label Id\0".to_vec();
+            payload.extend_from_slice(value.as_bytes());
+            frame(&mut frames, "TXXX", &payload);
+        }
+        let mut bytes = b"ID3\x04\0\0".to_vec();
+        bytes.extend_from_slice(&syncsafe(frames.len()));
+        bytes.extend_from_slice(&frames);
+        bytes.extend_from_slice(&native);
+        let fixture = super::super::test_support::BinaryFile::new("flac", &bytes);
+        for (reader, tags) in [
+            ("path", fixture.read().unwrap()),
+            ("descriptor", fixture.read_from_file().unwrap()),
+        ] {
+            assert_eq!(tags.first("title"), Some("Song"));
+            assert_eq!(tags.properties.codec, "flac");
+            assert_eq!(tags.properties.duration_ms, Some(1000));
+            let catalog = crate::model::build(
+                vec![crate::model::ScannedFile {
+                    path: fixture.path().to_str().unwrap().into(),
+                    size: bytes.len() as u64,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                Vec::new(),
+                1,
+                &[],
+            );
+            let actual: Vec<_> = catalog
+                .labels
+                .iter()
+                .map(|label| (label.name.as_str(), label.mbid.as_deref()))
+                .collect();
+            if actual != expected {
+                failures.push(format!(
+                    "{name}/{reader}: {actual:?} instead of {expected:?}"
+                ));
+            }
+            assert_eq!(catalog.releases[0].label_ids.len(), catalog.labels.len());
+            let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+            let retained: Vec<_> = retained
+                .labels
+                .iter()
+                .map(|label| (label.name.as_str(), label.mbid.as_deref()))
+                .collect();
+            assert_eq!(retained, actual);
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

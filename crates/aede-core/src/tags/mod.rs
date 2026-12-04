@@ -112,19 +112,38 @@ impl RawTags {
     /// Comment vocabulary.
     ///
     /// The value is trimmed of whitespace and of the null bytes that some
-    /// taggers leave behind; if nothing remains, or if the same value is
-    /// already present under that key, the call is a no-op.
+    /// taggers leave behind. Empty/repeated values are ignored, except for
+    /// labels and their identifiers: these two lists are paired by position.
     pub fn insert(&mut self, key: &str, value: impl Into<String>) {
         let value: String = value.into();
         let value = value
             .trim_matches(|c: char| c == '\0' || c.is_whitespace())
             .to_string();
-        if value.is_empty() {
+        let key = canonical_key(key);
+        let positional = matches!(key.as_str(), "label" | "musicbrainz_labelid");
+        if value.is_empty() && !positional {
             return;
         }
-        let entry = self.fields.entry(canonical_key(key)).or_default();
-        if !entry.contains(&value) {
+        let entry = self.fields.entry(key).or_default();
+        if positional || !entry.contains(&value) {
             entry.push(value);
+        }
+    }
+
+    /// Complete positional lists before appending an independent tag block.
+    fn finish_label_pairs(&mut self) {
+        let length = self
+            .all("label")
+            .len()
+            .max(self.all("musicbrainz_labelid").len());
+        if length == 0 {
+            return;
+        }
+        for key in ["label", "musicbrainz_labelid"] {
+            self.fields
+                .entry(key.into())
+                .or_default()
+                .resize(length, String::new());
         }
     }
 
@@ -149,7 +168,7 @@ impl RawTags {
     /// `true` when no textual field was found. The audio properties may still
     /// be filled in: an untagged file is not an unreadable one.
     pub fn is_empty(&self) -> bool {
-        self.fields.is_empty()
+        self.fields.values().flatten().all(String::is_empty)
     }
 }
 

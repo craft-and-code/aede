@@ -14,6 +14,16 @@ fn data_box(data_type: u32, payload: &[u8]) -> Vec<u8> {
     box_with(b"data", &inner)
 }
 
+fn freeform(name: &str, value: &str) -> Vec<u8> {
+    let mut payload = box_with(b"mean", b"\0\0\0\0com.apple.iTunes");
+    payload.extend(box_with(
+        b"name",
+        &[&b"\0\0\0\0"[..], name.as_bytes()].concat(),
+    ));
+    payload.extend(data_box(1, value.as_bytes()));
+    box_with(b"----", &payload)
+}
+
 #[test]
 fn text_atoms() {
     let mut ilst = box_with(b"\xa9nam", &data_box(1, b"So What"));
@@ -53,6 +63,29 @@ fn freeform_atom_musicbrainz() {
     let mut tags = RawTags::default();
     read_ilst(&ilst, &mut tags);
     assert_eq!(tags.first("musicbrainz_albumid"), Some("abc-123"));
+
+    let mut tags = RawTags::default();
+    let mut first = freeform("LABEL", "First");
+    first.extend(freeform("LABEL", "Second"));
+    first.extend(freeform("MusicBrainz Label Id", ""));
+    first.extend(freeform("MusicBrainz Label Id", "second-id"));
+    read_ilst(&first, &mut tags);
+    assert_eq!(tags.all("label"), ["First", "Second"]);
+    assert_eq!(tags.all("musicbrainz_labelid"), ["", "second-id"]);
+
+    let mut tags = RawTags::default();
+    let mut first = freeform("LABEL", "First");
+    first.extend(freeform("MusicBrainz Label Id", "first-id"));
+    first.extend(freeform("MusicBrainz Label Id", "orphan-id"));
+    read_ilst(&first, &mut tags);
+    let mut second = freeform("LABEL", "Second");
+    second.extend(freeform("MusicBrainz Label Id", "second-id"));
+    read_ilst(&second, &mut tags);
+    assert_eq!(tags.all("label"), ["First", "", "Second"]);
+    assert_eq!(
+        tags.all("musicbrainz_labelid"),
+        ["first-id", "orphan-id", "second-id"]
+    );
 }
 
 #[test]

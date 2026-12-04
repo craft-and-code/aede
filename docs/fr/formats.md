@@ -62,6 +62,8 @@ Les clés MusicBrainz des champs personnalisés ID3 et MP4 sont normalisées une
 
 Pour les anciens FLAC précédés d’un tag ID3v2, les commentaires Vorbis natifs sont prioritaires et les champs/valeurs ID3 distincts restent disponibles. Cette règle vaut pour la lecture par chemin comme par fichier déjà ouvert.
 
+Les noms de labels et leurs identifiants MusicBrainz gardent leurs positions d’origine, y compris les valeurs vides et répétées, après normalisation des clés. Un nom non vide reçoit uniquement l’identifiant à sa propre position dans le même bloc de tags ; un nom vide ne crée aucun label. Les blocs natifs et secondaires gardent des paires indépendantes. Les autres champs textuels conservent leurs règles de nettoyage et de déduplication. La [liste des champs Vorbis Comment](https://www.xiph.org/vorbis/doc/v-comment.html) autorise les champs répétés ; l’appariement de ces deux listes est une règle du catalogue Aède. `scan --full` permet de relire les tags déjà en cache.
+
 Les lecteurs de métadonnées, l’extraction des images intégrées et les vérificateurs natifs d’intégrité/résolution refusent les sources audio non ordinaires avant leur ouverture, notamment les FIFO déjà présentes ; les liens vers des fichiers ordinaires restent acceptés. Le descripteur ouvert est vérifié à nouveau, mais cette séquence métadonnées/ouverture n’empêche pas un remplacement concurrent du chemin.
 
 Les propriétés MP4 proviennent des pistes audio, sans remplacement par une piste vidéo. Le WAV PCM extensible distingue les bits utiles de la largeur de stockage ; les codecs AIFC compressés non pris en charge n’ont pas de précision PCM ni de durée déduites.

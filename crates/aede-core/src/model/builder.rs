@@ -652,11 +652,15 @@ impl Builder {
             return;
         };
         for (position, value) in item.tags.all("label").iter().enumerate() {
+            if value.is_empty() {
+                continue;
+            }
             let mbid = item
                 .tags
                 .all("musicbrainz_labelid")
                 .get(position)
-                .map(String::as_str);
+                .map(String::as_str)
+                .filter(|id| !id.is_empty());
             let label_id = self.intern_label(value, mbid);
             if let Some(release) = self.catalog.releases.get_mut(rid as usize)
                 && !release.label_ids.contains(&label_id)

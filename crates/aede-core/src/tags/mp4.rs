@@ -469,6 +469,7 @@ fn read_alac_cookie(data: &[u8], tags: &mut RawTags) {
 
 /// iTunes atom list: each entry carries one or more `data` sub-chunks.
 fn read_ilst(data: &[u8], tags: &mut RawTags) {
+    tags.finish_label_pairs();
     let mut c = Cursor::new(data);
     while c.remaining() >= 8 {
         let Some(size) = c.u32_be() else { break };
@@ -595,7 +596,7 @@ fn read_freeform(payload: &[u8], tags: &mut RawTags) {
             b"name" if inner.len() > 4 => {
                 key = Some(String::from_utf8_lossy(&inner[4..]).trim().to_string());
             }
-            b"data" if inner.len() > 8 => {
+            b"data" if inner.len() >= 8 => {
                 if let Some(ref k) = key {
                     let canonical = freeform_key(k);
                     tags.insert(

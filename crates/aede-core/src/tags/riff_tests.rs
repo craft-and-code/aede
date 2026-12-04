@@ -155,6 +155,17 @@ fn wav_info_list() {
     read_info_list(&data, &mut tags);
     assert_eq!(tags.first("title"), Some("So What"));
     assert_eq!(tags.first("artist"), Some("Miles Davis"));
+
+    let mut tags = RawTags::default();
+    tags.insert("label", "First");
+    tags.insert("musicbrainz_labelid", "first-id");
+    tags.insert("musicbrainz_labelid", "orphan-id");
+    let mut data = b"IPUB".to_vec();
+    data.extend_from_slice(&6u32.to_le_bytes());
+    data.extend_from_slice(b"Second");
+    read_info_list(&data, &mut tags);
+    assert_eq!(tags.all("label"), ["First", "", "Second"]);
+    assert_eq!(tags.all("musicbrainz_labelid"), ["first-id", "orphan-id"]);
 }
 
 #[test]

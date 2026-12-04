@@ -120,6 +120,7 @@ pub(super) fn read_streaminfo(body: &[u8], tags: &mut RawTags) -> Result<(), Tag
 /// Format: `vendor_len` (u32 LE) + vendor, then `count` (u32 LE) followed by
 /// that many entries of `len` (u32 LE) + `KEY=value` in UTF-8.
 pub(crate) fn parse_vorbis_comment(body: &[u8], tags: &mut RawTags) {
+    tags.finish_label_pairs();
     let mut c = Cursor::new(body);
     let Some(vendor_len) = c.u32_le() else { return };
     c.skip(vendor_len as usize);
