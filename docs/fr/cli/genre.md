@@ -2,6 +2,8 @@
 
 genre ouvre un genre local et ses albums/artistes. Il ne classe pas automatiquement l’audio. Les noms correspondent au catalogue ; genres montre les écritures présentes.
 
+La section Albums conserve les éditions portant directement le genre, même si elles n’ont actuellement aucune piste locale. Les exports CSV/JSON/M3U contiennent uniquement les pistes réellement sélectionnées ; une édition vide n’ajoute aucune piste fictive.
+
 Les sélections CSV/JSON/M3U suivent ce genre. La pagination affecte l’export ; --all convient à une playlist complète. Cette vue ne modifie aucun genre audio ; tag gère vos catégories personnelles, et les métadonnées originales restent sous le contrôle d’un outil de tags distinct.
 
 ## Syntaxe et arguments

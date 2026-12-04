@@ -2,6 +2,8 @@
 
 genre opens one locally tagged genre and its associated albums/artists. It does not classify audio automatically. Names are matched against the catalog; use genres to discover the spellings present.
 
+The Albums section includes editions carrying the genre directly, even when they currently have no local tracks. CSV/JSON/M3U still contain only actual selected tracks; an empty edition adds no invented track.
+
 Track selections underlying CSV/JSON/M3U use the shown genre scope. Pagination affects export, so --all is useful for a complete genre playlist. This read-only view cannot assign a genre to music; personal labels belong to tag, and original metadata remains under your separate tagging tool’s control.
 
 ## Syntax and arguments

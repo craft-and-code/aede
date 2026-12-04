@@ -43,7 +43,7 @@ pub fn show_genre(args: &Args) -> Res {
     let ids: Vec<Id> = found.iter().map(|g| g.id).collect();
     let names: Vec<String> = found.iter().map(|g| g.name.clone()).collect();
 
-    let tracks = tracks_from(&ids, |id| catalog.tracks_of_genre(id));
+    let tracks = members_from(&ids, |id| catalog.tracks_of_genre(id));
 
     let first = window.offset.min(tracks.len());
     let last = first.saturating_add(window.limit).min(tracks.len());
@@ -55,7 +55,7 @@ pub fn show_genre(args: &Args) -> Res {
     announce_match(kind, &name, &names, "genre");
     super::print_track_totals(&catalog, &tracks);
 
-    let releases = releases_holding(&catalog, &tracks);
+    let releases = members_from(&ids, |id| catalog.releases_of_genre(id));
     print_albums(&catalog, &releases, args)?;
     print_artists(&catalog, &tracks, args)?;
     for &id in &ids {
@@ -96,7 +96,7 @@ pub fn show_label(args: &Args) -> Res {
         }
     }
 
-    let tracks = tracks_from(&ids, |id| catalog.tracks_of_label(id));
+    let tracks = members_from(&ids, |id| catalog.tracks_of_label(id));
     let mut releases: Vec<Id> = Vec::new();
     for &id in &ids {
         releases.extend(catalog.releases_of_label(id));
@@ -171,11 +171,11 @@ pub fn show_label(args: &Args) -> Res {
     Ok(())
 }
 
-fn tracks_from(ids: &[Id], tracks_of: impl Fn(Id) -> Vec<Id>) -> Vec<Id> {
-    let mut tracks: Vec<Id> = ids.iter().copied().flat_map(tracks_of).collect();
-    tracks.sort_unstable();
-    tracks.dedup();
-    tracks
+fn members_from(ids: &[Id], members_of: impl Fn(Id) -> Vec<Id>) -> Vec<Id> {
+    let mut members: Vec<Id> = ids.iter().copied().flat_map(members_of).collect();
+    members.sort_unstable();
+    members.dedup();
+    members
 }
 
 fn print_label_identity(identity: &LabelIdentityResolution) {
@@ -286,17 +286,6 @@ fn match_note(kind: TitleMatch, typed: &str, names: &[String], what: &str) -> Op
         "\"{typed}\" matches {}; this page covers them all",
         ui::plural(names.len(), what)
     ))
-}
-
-/// Releases the given tracks belong to, in catalog order.
-fn releases_holding(catalog: &Catalog, tracks: &[Id]) -> Vec<Id> {
-    let mut releases: std::collections::BTreeSet<Id> = Default::default();
-    for &id in tracks {
-        if let Some(release) = catalog.track(id).and_then(|t| t.release_id) {
-            releases.insert(release);
-        }
-    }
-    releases.into_iter().collect()
 }
 
 fn print_albums(catalog: &Catalog, releases: &[Id], args: &Args) -> Res {

@@ -9345,3 +9345,127 @@ fn m0_audit_exact_reference_selection_cannot_export_a_textual_path_neighbour() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_genre_album_pages_retain_direct_empty_editions_without_inventing_tracks() {
+    use aede_core::{json, model, store, tags::RawTags};
+
+    let mut tags = RawTags::default();
+    tags.insert("artist", "Example Player");
+    tags.insert("album", "Full Genre Edition");
+    tags.insert("title", "Opening");
+    tags.insert("genre", "Ambient");
+    tags.insert("date", "2001");
+    let mut catalog = model::build(
+        vec![model::ScannedFile {
+            path: "/music/Full Genre Edition/01.flac".into(),
+            size: 1000,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    for (id, title) in [(1, "Empty Genre Edition"), (2, "Unrelated Empty Edition")] {
+        catalog.releases.push(model::Release {
+            id,
+            title: title.into(),
+            key: aede_core::text::normalize(title),
+            folder: format!("/music/{title}"),
+            album_artist_id: Some(0),
+            year: Some(2000),
+            ..Default::default()
+        });
+    }
+    catalog.genre_links.push(model::GenreLink {
+        entity_kind: model::EntityKind::Release,
+        entity_id: 1,
+        genre_id: 0,
+    });
+    model::rebuild_relations(&mut catalog);
+    let raw = store::to_json(&catalog);
+    let catalog =
+        store::from_json(&raw).expect("empty editions with direct genres are valid catalogue data");
+    assert_eq!(store::to_json(&catalog), raw);
+    assert_eq!(catalog.tracks_of_genre(0), [0]);
+    assert_eq!(catalog.releases_of_genre(0), [0, 1]);
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "genre-empty-edition-sqlite"
+        } else {
+            "genre-empty-edition-json"
+        });
+        let path = sandbox.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let snapshot = std::fs::read(&path).unwrap();
+        for (window, wanted, unwanted) in [
+            (
+                &["--all"][..],
+                &["Empty Genre Edition", "Full Genre Edition"][..],
+                &[][..],
+            ),
+            (
+                &["--limit=1"][..],
+                &["Empty Genre Edition"][..],
+                &["Full Genre Edition"][..],
+            ),
+            (
+                &["--limit=1", "--offset=1"][..],
+                &["Full Genre Edition"][..],
+                &["Empty Genre Edition"][..],
+            ),
+        ] {
+            let mut arguments = vec!["genre", "Ambient"];
+            arguments.extend_from_slice(window);
+            let (out, err, success) = sandbox.run(&arguments);
+            assert!(success, "{arguments:?}: {err}");
+            for title in wanted {
+                if !out.contains(title) {
+                    failures.push(format!(
+                        "sqlite={sqlite}, {arguments:?}: missing {title}: {out}"
+                    ));
+                }
+            }
+            for title in unwanted.iter().chain(["Unrelated Empty Edition"].iter()) {
+                assert!(
+                    !out.contains(title),
+                    "{arguments:?} included {title}: {out}"
+                );
+            }
+        }
+        for (window, count) in [(&["--all"][..], 1), (&["--limit=1", "--offset=1"][..], 0)] {
+            let mut arguments = vec!["genre", "Ambient", "--json"];
+            arguments.extend_from_slice(window);
+            let (out, err, success) = sandbox.run(&arguments);
+            assert!(success, "{arguments:?}: {err}");
+            let document = json::parse(&out).unwrap();
+            let rows = document.as_arr().unwrap();
+            assert_eq!(
+                rows.len(),
+                count,
+                "a direct empty edition must not invent a track"
+            );
+            if let Some(row) = rows.first() {
+                assert_eq!(row.field_str("title").as_deref(), Some("Opening"));
+                assert_eq!(
+                    row.field_str("path").as_deref(),
+                    Some("/music/Full Genre Edition/01.flac")
+                );
+            }
+        }
+        assert_eq!(std::fs::read(path).unwrap(), snapshot);
+        assert!(!sandbox.dir.join("sources.json").exists());
+        assert!(!sandbox.dir.join("user.json").exists());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
