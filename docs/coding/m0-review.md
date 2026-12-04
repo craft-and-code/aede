@@ -14,6 +14,8 @@ WAV/AIFF chunk admission requires the full declared payload inside the file. The
 
 MPEG Xing/VBRI/LAME readers confine duration and gapless evidence to the first declared frame, even when the probe contains later frames. Complete own-frame headers remain readable in otherwise truncated audio. Metadata revision 2 refreshes existing MPEG entries once, retaining unchanged-byte integrity. Fingerprints survive only when programme duration agrees. Vorbis revision 1 remains reusable; unavailable sources keep their prior facts until actually read.
 
+MP4 sound-description versions above 1 leave technical fields unknown after resetting the selected description. Their compatibility constants cannot become channel/rate/precision facts. Reader revision 3 refreshes MP4 metadata once; the required revision also includes every image member, retaining current MPEG 2 and Vorbis 1 scopes. Fingerprint reuse compares each member's path, encoded size and programme duration as well as the physical source duration; physical `None == None` cannot conceal a changed programme.
+
 ## Scan and graph identity
 
 Plural artist/original-date diagnostics follow the builder's actual fallback rules. Feature splitting operates on original string byte offsets, preserving Unicode names and the earliest matching marker. Indexed label identifiers do not spill into another name. Late release-group evidence keeps internal/public identities consistent; conflicting identifiers are not silently merged.
@@ -26,6 +28,8 @@ Artist identity evidence follows the metadata records actually consumed by graph
 
 Edition classification and diagnosis use each selected member’s codec, precision and channels rather than its shared container properties. Relation rule 6 rebuilds older inferred edition links on load without rescanning or changing the storage format. Track duplicate diagnostics use member artist/title metadata without container fallback. Recoverable-byte estimates exclude shared image/native selections, including album-level estimates; identifying a repeated member never makes its entire physical image disposable.
 
+Cover completeness and missing-cover diagnostics share retained per-edition presence: member artwork belongs to its own internal album, while ordinary, sidecar and CUE evidence keep their established scopes. Missing-track/disc diagnostics read an ordinary image member's own declared totals. CUE retains physical APE totals, which are not copied into every programme tag record.
+
 ## Queries, private interchange and presentation
 
 CLI windows/options are validated before empty-result returns or cached fast paths. JSON/CSV/M3U selections apply the requested window exactly once, and empty machine output stays machine-readable. Valueless flags reject inline values (`--yes=false` is not confirmation); incompatible actions/formats and extra positional arguments are refused. `--output` without a usable format cannot silently succeed.
@@ -36,7 +40,11 @@ Explicit country sorting shares the other listings' ascending/descending rules a
 
 Raw track and album tables use the selected programme's codec, sample rate, precision and channels, including image members. Physical paths, byte counts and integrity remain attached to their source files; album byte totals count each shared container once. JSON and CSV consume the same rows.
 
+Genre rankings, completeness and CLI tables use the same direct-track/edition-membership union as queries. A borrowed per-link expansion visits each assertion once and expands edition membership directly, without rescanning all assertions per genre. Duplicate track memberships count once; empty editions and other entity kinds add no implied tracks.
+
 Personal listing/removal/relink/merge/exclusion operations retain their owner namespace, including through accepted aliases. Notes preserve trailing newlines and explicit append/source semantics; rules imports reject unrelated media/preference tables. Raw personal imports use the same bounded loader as ordinary stores. Backup parts remain independently recoverable when conclusions or optional stores are unreadable. See [account isolation](account-isolation.md).
+
+Restore previews align all seven store files with their actual destinations and describe the managed photograph collection separately. The integrity part is admitted and shown even when it is the only supported held part. File-target preflight remains separate from managed-photo validation; the archive and absent stores stay intact.
 
 ## Retained analyses
 
