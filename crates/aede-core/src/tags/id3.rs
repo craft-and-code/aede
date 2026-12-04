@@ -459,6 +459,11 @@ fn expand_genre(raw: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = raw.trim();
     while let Some(stripped) = rest.strip_prefix('(') {
+        // ID3v2.3 doubles a literal opening parenthesis in a genre refinement.
+        if stripped.starts_with('(') {
+            out.push(stripped.to_string());
+            return out;
+        }
         match stripped.find(')') {
             Some(end) => {
                 let code = &stripped[..end];

@@ -431,3 +431,70 @@ fn m0_audit_id3_described_text_never_promotes_descriptors_to_comments_or_lyrics(
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_id3_genre_escapes_keep_literal_local_genres() {
+    let audio = mp3_audio_without_tags();
+    let mut failures = Vec::new();
+    for (value, expected) in [
+        (
+            "((I can figure out any genre)",
+            vec!["(I can figure out any genre)"],
+        ),
+        ("(55)((I think...)", vec!["Dream", "(I think...)"]),
+        ("(17)", vec!["Rock"]),
+        ("(RX)(CR)", vec!["Remix", "Cover"]),
+        ("Post-Rock", vec!["Post-Rock"]),
+        ("(17)Rock", vec!["Rock"]),
+        ("(8)(32)", vec!["Jazz", "Classical"]),
+    ] {
+        let mut body = text_frame("TIT2", 0, b"Title");
+        body.extend(text_frame("TPE1", 0, b"Artist"));
+        body.extend(text_frame("TALB", 0, b"Album"));
+        body.extend(text_frame("TCON", 0, value.as_bytes()));
+        assert!(body.len() < 128);
+        let mut bytes = vec![b'I', b'D', b'3', 3, 0, 0, 0, 0, 0, body.len() as u8];
+        bytes.extend(body);
+        bytes.extend_from_slice(&audio);
+        let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+        for (reader, tags) in [
+            ("path", fixture.read().unwrap()),
+            ("descriptor", fixture.read_from_file().unwrap()),
+        ] {
+            if tags.all("genre") != expected {
+                failures.push(format!(
+                    "{value:?}/{reader}: {:?} rather than {expected:?}",
+                    tags.all("genre")
+                ));
+            }
+            let catalog = crate::model::build(
+                vec![crate::model::ScannedFile {
+                    path: fixture.path().to_str().unwrap().into(),
+                    size: bytes.len() as u64,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                Vec::new(),
+                1,
+                &[],
+            );
+            let actual: std::collections::BTreeSet<_> = catalog
+                .genres
+                .iter()
+                .map(|genre| genre.name.as_str())
+                .collect();
+            let expected: std::collections::BTreeSet<_> = expected.iter().copied().collect();
+            if actual != expected {
+                failures.push(format!(
+                    "{value:?}/{reader}: catalogue genres {actual:?} rather than {expected:?}"
+                ));
+            }
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

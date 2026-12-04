@@ -56,6 +56,8 @@ Les métadonnées Xing, VBRI et LAME doivent tenir dans la première trame MPEG 
 
 La désynchronisation ID3v2.3 est annulée sur le tag entier ; en ID3v2.4, elle l’est sur chaque trame après consommation de sa taille encodée, pour conserver la frontière des trames suivantes. L’identité de groupe et l’éventuel indicateur de longueur sont retirés avant le décodage du texte. Les jours/mois ID3 historiques `TDAT`/`TDA` sont conservés dans `recordingdaymonth`, séparément des valeurs `date` contenant une année.
 
+Le lecteur ID3v1 natif utilise Latin-1 lorsque les octets du texte ne forment pas un UTF-8 valide ; les tags UTF-8 existants et la priorité des valeurs ID3v2 sont préservés. Les commentaires et paroles non synchronisées séparent le descripteur du corps : un corps vide ou sans séparation valide ne devient pas le texte du descripteur. Le champ ID3v2.3 `TCON` conserve les parenthèses initiales littérales échappées par `((`, y compris après un genre numérique, conformément à la [spécification des trames ID3v2.3](https://id3.org/id3v2.3.0). Utiliser `scan --full` pour relire les tags déjà en cache.
+
 Les clés MusicBrainz des champs personnalisés ID3 et MP4 sont normalisées une seule fois. L’identifiant de la piste dans une édition reste distinct de celui de l’enregistrement et ne crée ni ne divise les identités canoniques des enregistrements. Le champ de compatibilité `Track.mbid` continue de désigner l’enregistrement. Utiliser `scan --full` pour relire ces tags dans un cache de métadonnées existant.
 
 Pour les anciens FLAC précédés d’un tag ID3v2, les commentaires Vorbis natifs sont prioritaires et les champs/valeurs ID3 distincts restent disponibles. Cette règle vaut pour la lecture par chemin comme par fichier déjà ouvert.
