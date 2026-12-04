@@ -182,3 +182,210 @@ fn extreme_announced_totals_finish_without_enumerating_billions_of_missing_posit
         "{human}"
     );
 }
+
+#[test]
+fn m0_audit_doctor_mixed_quality_uses_selected_member_audio() {
+    fn inspect(
+        catalog: &model::Catalog,
+        name: &str,
+        expected: Option<&str>,
+        failures: &mut Vec<String>,
+    ) {
+        let catalog = store::from_json(&store::to_json(catalog))
+            .expect("selected programmes must survive strict catalogue validation");
+        assert_eq!(
+            (catalog.releases.len(), catalog.tracks.len()),
+            (1, 2),
+            "{name}"
+        );
+        let library = Library::new(Vec::new());
+        store::save_catalog_only(&catalog, &store::catalog_path(&library.0)).unwrap();
+        let snapshots: Vec<_> = [
+            store::CATALOG_FILE,
+            store::sqlite::FILE,
+            "conclusions.json",
+            "user.json",
+            "sources.json",
+        ]
+        .into_iter()
+        .map(|name| (name, std::fs::read(library.0.join(name)).ok()))
+        .collect();
+        let report = json::parse(&library.text(&["--all", "--json"])).unwrap();
+        let mixed: Vec<_> = report
+            .as_arr()
+            .unwrap()
+            .iter()
+            .filter(|issue| {
+                issue.get("type").and_then(|value| value.as_str())
+                    == Some("mixed quality within an album")
+            })
+            .collect();
+        if mixed.len() != usize::from(expected.is_some()) {
+            failures.push(format!(
+                "{name}: expected {} mixed-quality issue, got {mixed:?}",
+                usize::from(expected.is_some())
+            ));
+        }
+        if let (Some(wanted), [issue]) = (expected, mixed.as_slice()) {
+            let detail = issue
+                .get("detail")
+                .and_then(|value| value.as_str())
+                .unwrap();
+            if !detail.contains(wanted) || detail.contains("data-image") {
+                failures.push(format!("{name}: wrong programme-quality detail {detail:?}"));
+            }
+            let paths: Vec<_> = catalog.releases[0]
+                .track_ids
+                .iter()
+                .map(|id| {
+                    let track = catalog.track(*id).unwrap();
+                    json::Json::Str(catalog.file(track.file_id).unwrap().path.clone())
+                })
+                .collect();
+            assert_eq!(
+                issue.get("files"),
+                Some(&json::Json::Arr(paths)),
+                "{name}: retain physical source paths"
+            );
+        }
+        let human = library.text(&["--all"]);
+        if human.contains("mixed quality within an album") != expected.is_some() {
+            failures.push(format!(
+                "{name}: human mixed-quality summary disagrees: {human}"
+            ));
+        }
+        for (name, before) in snapshots {
+            assert_eq!(
+                std::fs::read(library.0.join(name)).ok(),
+                before,
+                "doctor changed {name}"
+            );
+        }
+    }
+
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/data-images");
+    let source = fixtures.join("bridge.iso");
+    let source_before = std::fs::read(&source).unwrap();
+    let native = tags::read(&source).unwrap();
+    let entries = &native.data_image.as_ref().unwrap().entries;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].tags.properties.codec, "flac");
+    assert_eq!(entries[1].tags.properties.codec, "pcm");
+    let mut failures = Vec::new();
+    for (name, expected) in [
+        ("codecs", Some("codecs: flac, pcm")),
+        ("sample rates", Some("sample rates: 44100, 48000")),
+        ("uniform ISO", None),
+    ] {
+        let mut image = track("Image album");
+        image.path = source.to_str().unwrap().into();
+        image.size = source_before.len() as u64;
+        image.tags = native.clone();
+        let metadata = image.tags.data_image.as_mut().unwrap();
+        for (index, entry) in metadata.entries.iter_mut().enumerate() {
+            entry.tags.fields.clear();
+            for (key, value) in [
+                ("artist", "Ensemble"),
+                ("album", "Image album"),
+                ("date", "2020"),
+            ] {
+                entry.tags.insert(key, value);
+            }
+            entry.tags.insert("title", format!("Song {}", index + 1));
+            entry.tags.insert("tracknumber", (index + 1).to_string());
+            if name != "codecs" {
+                // Exercise retained member properties independently of the physical image.
+                entry.tags.properties.codec = "flac".into();
+                entry.tags.properties.sample_rate = Some(if name == "sample rates" && index == 1 {
+                    48_000
+                } else {
+                    44_100
+                });
+            }
+        }
+        let catalog = model::build(
+            vec![image],
+            vec![fixtures.to_str().unwrap().into()],
+            100,
+            &[],
+        );
+        assert!(
+            catalog
+                .tracks
+                .iter()
+                .all(|track| track.image_member.is_some())
+        );
+        inspect(&catalog, name, expected, &mut failures);
+    }
+
+    for mixed in [false, true] {
+        let mut files = Vec::new();
+        for index in 0..2 {
+            let mut item = track("Ordinary album");
+            item.path = format!("/music/Ordinary album/0{}.flac", index + 1);
+            item.tags.fields.remove("title");
+            item.tags.insert("title", format!("Song {}", index + 1));
+            item.tags.fields.remove("tracknumber");
+            item.tags.insert("tracknumber", (index + 1).to_string());
+            item.tags.properties.sample_rate =
+                Some(if mixed && index == 1 { 48_000 } else { 44_100 });
+            files.push(item);
+        }
+        let catalog = model::build(files, vec!["/music".into()], 100, &[]);
+        inspect(
+            &catalog,
+            "ordinary",
+            mixed.then_some("sample rates: 44100, 48000"),
+            &mut failures,
+        );
+    }
+
+    let cue_library = Library::new(Vec::new());
+    let cue_folder = cue_library.0.join("audio");
+    std::fs::create_dir(&cue_folder).unwrap();
+    let ape = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    let sheet = "PERFORMER \"Ensemble\"\nTITLE \"CUE album\"\nFILE \"programme.ape\" WAVE\nTRACK 01 AUDIO\nTITLE \"First\"\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE \"Second\"\nINDEX 01 00:01:00\n";
+    std::fs::write(cue_folder.join("programme.ape"), ape).unwrap();
+    std::fs::write(cue_folder.join("disc.cue"), sheet).unwrap();
+    let (cue, scanned) = aede_core::scan::scan(
+        std::slice::from_ref(&cue_folder),
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert!(scanned.failures.is_empty(), "{:?}", scanned.failures);
+    assert!(
+        cue.tracks
+            .iter()
+            .all(|track| cue.image_entry(track).unwrap().is_cue())
+    );
+    inspect(&cue, "uniform CUE", None, &mut failures);
+    assert_eq!(
+        std::fs::read(cue_folder.join("programme.ape")).unwrap(),
+        ape
+    );
+    assert_eq!(
+        std::fs::read_to_string(cue_folder.join("disc.cue")).unwrap(),
+        sheet
+    );
+
+    let sacd_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/raw-stereo.iso");
+    let sacd_before = std::fs::read(&sacd_path).unwrap();
+    let mut sacd = track("SACD album");
+    sacd.path = sacd_path.to_str().unwrap().into();
+    sacd.size = sacd_before.len() as u64;
+    sacd.tags = tags::read(&sacd_path).unwrap();
+    let sacd = model::build(
+        vec![sacd],
+        vec![sacd_path.parent().unwrap().to_str().unwrap().into()],
+        100,
+        &[],
+    );
+    assert!(sacd.tracks.iter().all(|track| track.sacd.is_some()));
+    inspect(&sacd, "uniform SACD", None, &mut failures);
+    assert_eq!(std::fs::read(sacd_path).unwrap(), sacd_before);
+    assert_eq!(std::fs::read(source).unwrap(), source_before);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

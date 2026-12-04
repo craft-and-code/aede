@@ -12,6 +12,8 @@ Tag-based duplicate suggestions require a known artist, title and positive reada
 
 For image members, album completeness uses each member's declared track/disc totals and embedded-art presence. A container's numbering or artwork cannot leak into another internal album. CUE selections retain their shared APE source's declared totals. These checks describe retained metadata; artwork extraction and delivery have their own supported profiles.
 
+Mixed-quality warnings compare the selected programmes' codecs and sample rates, including audio members inside an image. An ISO container cannot hide different member formats. Reported paths still identify the physical source files. This is recomputed from retained catalogue metadata each time `doctor` runs.
+
 ## Syntax and arguments
 
 ```text

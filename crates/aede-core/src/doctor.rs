@@ -1193,7 +1193,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         // album pieced together from different sources.
         let files: Vec<_> = tracks
             .iter()
-            .filter_map(|t| catalog.file(t.file_id))
+            .filter_map(|t| catalog.file_of_track(t))
             .collect();
         let codecs: std::collections::BTreeSet<&str> =
             files.iter().map(|f| f.properties.codec.as_str()).collect();

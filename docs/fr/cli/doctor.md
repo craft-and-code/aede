@@ -12,6 +12,8 @@ Une suggestion de doublon fondée sur les tags exige artiste, titre et durée po
 
 Pour les morceaux d’une image, la complétude des albums utilise les totaux de pistes/disques et la présence de pochette intégrée de chaque membre. La numérotation ou la pochette du conteneur ne se transmet pas à un autre album interne. Les sélections CUE conservent les totaux annoncés par leur source APE partagée. Ces contrôles décrivent les métadonnées mémorisées ; extraction et transmission des pochettes suivent leurs propres profils pris en charge.
 
+Les avertissements de qualité hétérogène comparent les codecs et fréquences des programmes sélectionnés, y compris les morceaux contenus dans une image. Un conteneur ISO ne masque pas les différences entre membres. Les chemins du rapport continuent d’identifier les fichiers physiques. Ce diagnostic est recalculé depuis les métadonnées du catalogue à chaque exécution de `doctor`.
+
 ## Syntaxe et arguments
 
 ```text
