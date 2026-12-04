@@ -50,6 +50,8 @@ La recherche parcourt la structure relationnelle du catalogue. Un préfixe préc
 
 Les comparaisons textuelles utilisent les titres ou les noms du champ choisi, y compris les alias d’artistes. `album:13` trouve les titres d’album contenant `13`, tandis que `album:=13` exige le titre exact `13`. Pour comparer un identifiant MusicBrainz, utilisez une comparaison exacte explicite comme `album.mbid:=<ID>` ou `performer.mbid:=<ID>`. Les règles existantes qui utilisaient des identifiants comme texte peuvent être adaptées à cette syntaxe.
 
+`ref:="track:…"` compare littéralement la référence stable complète de la piste, en conservant casse, ponctuation et coordonnées d’un membre d’image. `ref:TEXTE` reste une recherche textuelle ; les comparaisons de titres et de noms gardent leur normalisation. Utiliser la référence exacte pour sélectionner une piste précise.
+
 <div id="credits-and-who-did-what" data-legacy-anchor></div>
 
 ### Crédits : qui a fait quoi ?

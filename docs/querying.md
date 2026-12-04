@@ -48,6 +48,8 @@ Use `*:"AC:DC"` or `*:"OR"` to search across fields without interpreting a colon
 
 Text comparisons search the named field’s titles or names, including artist aliases. `album:13` matches any album title containing `13`, while `album:=13` requires the full title to be `13`. To compare a MusicBrainz identifier, use an explicit exact comparison such as `album.mbid:=<ID>` or `performer.mbid:=<ID>`. Existing rules that used identifiers as text can be updated to this syntax.
 
+`ref:="track:…"` compares the complete stable track reference literally, preserving case, punctuation and image-member coordinates. `ref:TEXT` remains a text search; ordinary title/name comparisons retain their text normalization. Use the exact reference to select one known track.
+
 ### Credits and Who Did What
 
 A music catalog is a graph, not a flat table. Aède indexes distinct creative roles so you can query liner notes with surgical accuracy:

@@ -785,7 +785,7 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
                 .iter()
                 .any(|value| text::normalize(value).contains(&wanted))
         }
-        Test::Is(wanted) if term.field == Field::Member => {
+        Test::Is(wanted) if matches!(&term.field, Field::Member | Field::Reference) => {
             values_of(&term.field, context, track, false)
                 .iter()
                 .any(|value| value == wanted)

@@ -1758,3 +1758,130 @@ fn membership_references_preserve_case_sensitive_folder_identity() {
         vec![0]
     );
 }
+
+#[test]
+fn m0_audit_exact_track_reference_queries_preserve_punctuation_case_and_member_identity() {
+    let scanned: Vec<_> = ["A B", "A-B", "a b"]
+        .into_iter()
+        .map(|name| {
+            let mut tags = crate::tags::RawTags::default();
+            tags.insert("title", name);
+            tags.insert("artist", "Ensemble");
+            tags.insert("album", "Album");
+            tags.properties.codec = "flac".into();
+            tags.properties.container = "flac".into();
+            tags.properties.duration_ms = Some(1000);
+            model::ScannedFile {
+                path: format!("/music/{name}.flac"),
+                size: 1000,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let directory = crate::store_lock::test_support::Directory::new("exact_query_track_refs");
+    let mut failures = Vec::new();
+    for image_members in [false, true] {
+        let files = if image_members {
+            let tags = crate::tags::RawTags {
+                data_image: Some(crate::data_image::Metadata {
+                    filesystem: "iso9660".into(),
+                    entries: scanned
+                        .iter()
+                        .map(|file| crate::data_image::Entry {
+                            path: format!(
+                                "Album/{}",
+                                std::path::Path::new(&file.path)
+                                    .file_name()
+                                    .unwrap()
+                                    .to_str()
+                                    .unwrap()
+                            ),
+                            size: file.size,
+                            tags: file.tags.clone(),
+                            cue: None,
+                        })
+                        .collect(),
+                }),
+                properties: crate::tags::AudioProperties {
+                    codec: "data-image".into(),
+                    container: "iso".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            vec![model::ScannedFile {
+                path: "/music/disc.iso".into(),
+                size: 100_000,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }]
+        } else {
+            scanned.clone()
+        };
+        let built = model::build(files, vec!["/music".into()], 100, &[]);
+        let json = crate::store::from_json(&crate::store::to_json(&built))
+            .expect("the distinct track source identities form a valid graph");
+        let folder = directory
+            .path()
+            .join(if image_members { "members" } else { "ordinary" });
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(crate::store::sqlite::FILE);
+        crate::store::save_catalog_only(&built, &path).unwrap();
+        let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+        for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+            let data = UserData::default();
+            let context = Context::new(catalog, &data, LOCAL_USER);
+            let references: Vec<_> = (0..3)
+                .map(|id| EntityRef::of(catalog, EntityKind::Track, id).unwrap())
+                .collect();
+            for (id, reference) in references.iter().enumerate() {
+                assert_eq!(reference.resolve(catalog), Some(id as Id));
+                let expression = format!("ref:=\"{}\"", reference.to_token());
+                let selected = run(&parse(&expression).unwrap(), &context);
+                if selected != [id as Id] {
+                    failures.push(format!("{phase}, members={image_members}, {expression}: {selected:?}, expected [{id}]"));
+                }
+                assert_eq!(
+                    run(
+                        &parse(&format!("member:=\"{}\"", reference.to_token())).unwrap(),
+                        &context
+                    ),
+                    [id as Id]
+                );
+            }
+            let a = references[0].to_token();
+            let b = references[1].to_token();
+            let absent = a.replace("A B", "A_B");
+            assert!(
+                EntityRef::parse_token(&absent)
+                    .unwrap()
+                    .resolve(catalog)
+                    .is_none()
+            );
+            for (expression, expected) in [
+                (format!("ref:=\"{absent}\""), vec![]),
+                (format!("-ref:=\"{a}\""), vec![1, 2]),
+                (format!("ref:=\"{a}\" OR ref:=\"{b}\""), vec![0, 1]),
+                (format!("ref:=\"{a}\" ref:=\"{b}\""), vec![]),
+            ] {
+                let actual = run(&parse(&expression).unwrap(), &context);
+                if actual != expected {
+                    failures.push(format!("{phase}, members={image_members}, {expression}: {actual:?}, expected {expected:?}"));
+                }
+            }
+            // Ref contains remains a text search, and title exact retains text normalization.
+            assert_eq!(run(&parse("ref:\"A B\"").unwrap(), &context), [0, 1, 2]);
+            assert_eq!(run(&parse("title:=\"A B\"").unwrap(), &context), [0, 1, 2]);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

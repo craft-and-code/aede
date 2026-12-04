@@ -9251,3 +9251,97 @@ fn album_pages_show_live_pdf_booklets_without_decorating_machine_titles() {
     assert!(ok, "{err}");
     assert!(!out.contains("📄"), "stale booklet marker: {out}");
 }
+
+#[test]
+fn m0_audit_exact_reference_selection_cannot_export_a_textual_path_neighbour() {
+    use aede_core::{json, model, store, tags::RawTags, user::EntityRef};
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "exact-ref-sqlite"
+        } else {
+            "exact-ref-json"
+        });
+        let catalog = model::build(
+            ["A B", "A-B", "a b"]
+                .into_iter()
+                .map(|name| {
+                    let mut tags = RawTags::default();
+                    tags.insert("title", name);
+                    tags.insert("artist", "Ensemble");
+                    tags.insert("album", "Album");
+                    tags.properties.codec = "flac".into();
+                    tags.properties.container = "flac".into();
+                    model::ScannedFile {
+                        path: format!("/music/{name}.flac"),
+                        size: 1000,
+                        mtime: 1,
+                        tags,
+                        folder_cover: None,
+                        sidecar: None,
+                        integrity: None,
+                        fingerprint: None,
+                    }
+                })
+                .collect(),
+            vec!["/music".into()],
+            100,
+            &[],
+        );
+        let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+        let path = sandbox.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        for id in 0..3 {
+            let reference = EntityRef::of(&catalog, model::EntityKind::Track, id).unwrap();
+            assert_eq!(reference.resolve(&catalog), Some(id));
+            let expression = format!("ref:=\"{}\"", reference.to_token());
+            let expected_path = catalog
+                .file(catalog.track(id).unwrap().file_id)
+                .unwrap()
+                .path
+                .clone();
+            let windows: &[&[&str]] = &[
+                &["--all"],
+                &["--sort=catalog-", "--limit=1"],
+                &["--sort=catalog-", "--offset=1", "--limit=1"],
+            ];
+            for window in windows {
+                let mut arguments = vec!["query", expression.as_str(), "--json"];
+                arguments.extend(window.iter().copied());
+                let (out, err, success) = sandbox.run(&arguments);
+                assert!(success, "{arguments:?}: {err}");
+                let document = json::parse(&out).unwrap();
+                let actual: Vec<_> = document
+                    .as_arr()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row.field_str("path").unwrap())
+                    .collect();
+                let expected = if window.contains(&"--offset=1") {
+                    vec![]
+                } else {
+                    vec![expected_path.clone()]
+                };
+                if actual != expected {
+                    failures.push(format!(
+                        "sqlite={sqlite}, {arguments:?}: {actual:?}, expected {expected:?}"
+                    ));
+                }
+            }
+        }
+        for expression in ["ref:\"A B\"", "title:=\"A B\""] {
+            let (out, err, success) = sandbox.run(&["query", expression, "--json", "--all"]);
+            assert!(success, "{expression}: {err}");
+            assert_eq!(json::parse(&out).unwrap().as_arr().unwrap().len(), 3);
+        }
+        assert_eq!(std::fs::read(path).unwrap(), before);
+        assert!(!sandbox.dir.join("user.json").exists());
+        assert!(!sandbox.dir.join("sources.json").exists());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
