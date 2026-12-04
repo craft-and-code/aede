@@ -34,6 +34,8 @@ Un titre ne suffit pas à créer une identité commune. Identifiants MusicBrainz
 
 Les deux formats de catalogue refusent les propriétés connues dont le type est invalide, notamment les années, durées, indicateurs de compilation et attributs de crédit, au lieu de les remplacer ou de les supprimer silencieusement. Les champs optionnels historiques absents ou nuls conservent leurs valeurs par défaut. Charger un catalogue mal formé ne réécrit pas ses octets stockés.
 
+Le code-barres et le support d’une édition peuvent provenir d’un morceau ultérieur lorsque le premier ne les renseigne pas. La première valeur disponible reste prioritaire. Cette règle vaut pour les fichiers ordinaires et les membres d’une image ; un scan normal reconstruit ces champs depuis les tags conservés, sans imposer leur relecture complète.
+
 Les faits externes restent à côté des tags avec provenance/confiance. Une identité proposée/en conflit exige review avant de devenir un lien de confiance. Le Markdown personnel reste intact ; son rendu relève du client, pas d’une réécriture du stockage.
 
 ## Droits et cohérence

@@ -8,6 +8,91 @@ use super::*;
 use crate::model::tests::{example_catalog, first_release, track};
 
 #[test]
+fn m0_audit_later_release_metadata_fills_missing_fields_without_replacing_known_values() {
+    let image_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data-images/bridge.iso");
+    let original = std::fs::read(&image_path).unwrap();
+    let image_tags = crate::tags::read(&image_path).unwrap();
+    assert_eq!(image_tags.data_image.as_ref().unwrap().entries.len(), 2);
+    let directory = crate::store_lock::test_support::Directory::new("late_release_metadata");
+    let mut failures = Vec::new();
+    for (field, early, later) in [
+        ("barcode", "1111111111111", "2222222222222"),
+        ("media", "CD", "Vinyl"),
+    ] {
+        for (case, values, expected) in [
+            ("later value", [None, Some(later)], Some(later)),
+            ("first value", [Some(early), Some(later)], Some(early)),
+            ("absent", [None, None], None),
+        ] {
+            for image in [false, true] {
+                let mut files: Vec<_> = (0..2)
+                    .map(|index| {
+                        let mut item = track(
+                            &format!("/music/Album/{index:02}.flac"),
+                            &[("artist", "Example Player"), ("album", "Album")],
+                            1000,
+                        );
+                        if let Some(value) = values[index] {
+                            item.tags.insert(field, value);
+                        }
+                        item
+                    })
+                    .collect();
+                if image {
+                    let mut physical = files[0].clone();
+                    physical.path = image_path.to_str().unwrap().into();
+                    physical.size = original.len() as u64;
+                    physical.tags = image_tags.clone();
+                    physical.tags.fields.clear();
+                    for (entry, file) in physical
+                        .tags
+                        .data_image
+                        .as_mut()
+                        .unwrap()
+                        .entries
+                        .iter_mut()
+                        .zip(&files)
+                    {
+                        entry.tags.fields = file.tags.fields.clone();
+                    }
+                    files = vec![physical];
+                }
+                for reverse in [false, true] {
+                    let mut input = files.clone();
+                    if reverse {
+                        input.reverse();
+                    }
+                    let built = build(input, Vec::new(), 42, &[]);
+                    assert_eq!((built.releases.len(), built.tracks.len()), (1, 2));
+                    let json = crate::store::from_json(&crate::store::to_json(&built)).unwrap();
+                    let path = directory.path().join(crate::store::sqlite::FILE);
+                    crate::store::save_catalog_only(&built, &path).unwrap();
+                    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+                    for (phase, catalog) in
+                        [("built", &built), ("JSON", &json), ("SQLite", &sqlite)]
+                    {
+                        let release = &catalog.releases[0];
+                        let actual = if field == "barcode" {
+                            release.barcode.as_deref()
+                        } else {
+                            release.media.as_deref()
+                        };
+                        if actual != expected {
+                            failures.push(format!(
+                                "{field}/{case}/image={image}/reverse={reverse}/{phase}: {actual:?}, expected {expected:?}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(std::fs::read(image_path).unwrap(), original);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn m0_audit_member_artist_evidence_matches_ordinary_files_without_ignored_cue_tags() {
     const FIRST: &str = "12345678-1234-4234-8234-123456789abc";
     const SECOND: &str = "87654321-4321-4321-8321-cba987654321";

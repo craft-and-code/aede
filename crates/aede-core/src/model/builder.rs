@@ -355,6 +355,12 @@ impl Builder {
                 if release.catalog_number.is_none() {
                     release.catalog_number = tags.first("catalognumber").map(String::from);
                 }
+                if release.barcode.is_none() {
+                    release.barcode = tags.first("barcode").map(String::from);
+                }
+                if release.media.is_none() {
+                    release.media = tags.first("media").map(String::from);
+                }
                 if release.mbid.is_none() {
                     release.mbid = tags.first("musicbrainz_albumid").map(String::from);
                 }
