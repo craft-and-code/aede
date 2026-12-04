@@ -32,7 +32,7 @@ Pour un essai logiciel local, les deux adresses peuvent être `127.0.0.1`. Déma
 
 La connexion vérifie les codecs annoncés. Ce premier profil accepte FLAC, MP3 et WAV PCM entier, mono/stéréo, avec des paramètres pris en charge explicitement. Le WAV flottant et les formats inconnus/non pris en charge sont refusés. `MaxSampleRate` limite la sélection ; en son absence, les fréquences supérieures à 48 kHz sont refusées par prudence. La résolution FLAC doit être connue et limitée à 24 bits dans ce premier profil. Le WAV haute fréquence doit aussi avoir un code de fréquence SlimProto représentable. Toute la sélection est vérifiée avant le premier démarrage.
 
-La fin du téléchargement ou du décodage ne signifie pas que la sortie a fini. Le passage au suivant attend les confirmations du démarrage, du décodage terminé et de la sortie vidée. Le gapless SlimProto n’est donc pas promis. Des interrogations régulières et des délais de progression bornés détectent une perte de connexion. Pause/boutons du lecteur et multiroom synchronisé restent hors de ce premier contrôleur.
+La fin du téléchargement ou du décodage ne signifie pas que la sortie a fini. Le passage au suivant attend les confirmations du démarrage, du décodage terminé et de la sortie vidée. Le gapless SlimProto n’est donc pas promis. Des interrogations régulières et des délais de progression bornés détectent une perte de connexion. Une erreur ou expiration d’écriture ferme la direction d’émission TCP avant nettoyage, pour éviter d’ajouter Stop dans une trame incomplète ; une erreur du récepteur avec des trames intactes conserve la demande Stop habituelle. Pause/boutons du lecteur et multiroom synchronisé restent hors de ce premier contrôleur.
 
 ## UPnP AV et OpenHome
 

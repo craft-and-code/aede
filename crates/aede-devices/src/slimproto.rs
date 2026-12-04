@@ -185,8 +185,17 @@ async fn run_with_limits_observed(
     if let Some(t) = &telemetry {
         t.clear();
     }
-    let stopped = stop(&mut writer, limits).await;
+    let result = finish_queue(&mut writer, result, limits).await;
     reader_task.abort();
+    result
+}
+
+async fn finish_queue(
+    writer: &mut (impl AsyncWrite + Unpin),
+    result: Result<(), String>,
+    limits: Limits,
+) -> Result<(), String> {
+    let stopped = stop(writer, limits).await;
     // Preserve the original transport/decoder diagnosis if stopping also fails.
     match (result, stopped) {
         (Err(error), Err(stop_error)) => {
@@ -445,10 +454,21 @@ async fn send_frame(
     frame.extend_from_slice(&length.to_be_bytes());
     frame.extend_from_slice(opcode);
     frame.extend_from_slice(payload);
-    timeout(limits.write, writer.write_all(&frame))
+    let written = timeout(limits.write, writer.write_all(&frame))
         .await
-        .map_err(|_| "SlimProto write timed out".to_string())?
-        .map_err(|error| format!("SlimProto write: {error}"))
+        .map_err(|_| "SlimProto write timed out".to_string())
+        .and_then(|result| result.map_err(|error| format!("SlimProto write: {error}")));
+    if let Err(error) = written {
+        // write_all can leave a frame prefix. No subsequent Stop may extend it.
+        return match timeout(limits.write, writer.shutdown()).await {
+            Ok(Ok(())) => Err(error),
+            Ok(Err(failure)) => Err(format!(
+                "{error}; SlimProto output shutdown failed: {failure}"
+            )),
+            Err(_) => Err(format!("{error}; SlimProto output shutdown timed out")),
+        };
+    }
+    Ok(())
 }
 
 async fn stop(writer: &mut (impl AsyncWrite + Unpin), limits: Limits) -> Result<(), String> {

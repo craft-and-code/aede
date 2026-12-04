@@ -764,3 +764,116 @@ fn slimproto_floods_without_completed_output_still_hit_a_control_packet_bound() 
         }
     });
 }
+
+#[test]
+fn m4_audit_slimproto_partial_writes_close_before_cleanup_but_receiver_errors_still_stop() {
+    struct Writer {
+        bytes: Vec<u8>,
+        prefix: usize,
+        stalled: bool,
+        closed: bool,
+    }
+    impl AsyncWrite for Writer {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            bytes: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            if self.closed {
+                return std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()));
+            }
+            if self.stalled && self.bytes.len() >= self.prefix {
+                return std::task::Poll::Pending;
+            }
+            let count = if self.stalled {
+                bytes.len().min(self.prefix - self.bytes.len())
+            } else {
+                bytes.len()
+            };
+            self.bytes.extend_from_slice(&bytes[..count]);
+            std::task::Poll::Ready(Ok(count))
+        }
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            self.closed = true;
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+    check(async {
+        let limits = Limits {
+            write: Duration::from_millis(20),
+            ..Limits::default()
+        };
+        let track = track("flac", "flac", "audio/flac");
+        let capabilities = Capabilities::parse(&hello(b"flc,MaxSampleRate=48000")).unwrap();
+        let payload = start_payload(
+            &track,
+            "http://127.0.0.1:8123/private-token/0",
+            &capabilities,
+        )
+        .unwrap();
+        let frame = |payload: &[u8]| {
+            let mut bytes = ((payload.len() + 4) as u16).to_be_bytes().to_vec();
+            bytes.extend_from_slice(b"strm");
+            bytes.extend_from_slice(payload);
+            bytes
+        };
+        let start = frame(&payload);
+        let stop_frame = frame(&control_payload(b'q'));
+        let prefix = start.len() - 10;
+        let mut writer = Writer {
+            bytes: Vec::new(),
+            prefix,
+            stalled: true,
+            closed: false,
+        };
+        let failed = send_frame(&mut writer, b"strm", &payload, limits).await;
+        assert!(failed.as_ref().unwrap_err().contains("write timed out"));
+        assert_eq!(writer.bytes, start[..prefix]);
+        // The peer recovers after the failed write. Cleanup must not append a
+        // second frame into the incomplete start, even though writes now succeed.
+        writer.stalled = false;
+        let result = finish_queue(&mut writer, failed, limits).await;
+        assert!(result.unwrap_err().contains("write timed out"));
+        let added = writer.bytes.len() - prefix;
+        let corrupted_start =
+            writer.bytes.len() >= start.len() && writer.bytes[..start.len()] != start;
+        let invalid_cleanup = added != 0 || !writer.closed;
+
+        // A receiver/decode refusal with an intact outgoing stream still uses
+        // the production cleanup to send the exact best-effort Stop frame.
+        let mut healthy = Writer {
+            bytes: Vec::new(),
+            prefix: usize::MAX,
+            stalled: false,
+            closed: false,
+        };
+        send_frame(&mut healthy, b"strm", &payload, limits)
+            .await
+            .unwrap();
+        let result = finish_queue(
+            &mut healthy,
+            Err("receiver could not decode the source".into()),
+            limits,
+        )
+        .await;
+        assert_eq!(result.unwrap_err(), "receiver could not decode the source");
+        let mut expected = start;
+        expected.extend_from_slice(&stop_frame);
+        assert_eq!(healthy.bytes, expected);
+        assert!(!healthy.closed);
+        assert!(
+            !invalid_cleanup,
+            "cleanup appended {added} bytes after a partial frame; corrupted start={corrupted_start}, writer closed={}",
+            writer.closed
+        );
+    });
+}

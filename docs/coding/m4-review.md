@@ -22,6 +22,8 @@ UPnP URI ownership, OpenHome playlist token/ID checks and SlimProto framing pres
 
 OpenHome starts the verified first track with `SeekId`, using its stable returned ID. An insertion by another controller after `IdArray` validation cannot retarget an index-zero seek to a foreign track. Playlist-token and ID checks still refuse external edits and relinquish ownership; separate control actions do not provide an atomic lock against other controllers. See the [Playlist service contract](https://wiki.openhome.org/wiki/Av:Developer:PlaylistService#SeekId).
 
+A failed or timed-out SlimProto write can leave a frame prefix. The controller closes the TCP write direction before cleanup can append a Stop frame into that prefix. The original error and any closure/Stop error remain explicit. Receiver/decode failures with intact outgoing framing retain the ordinary best-effort Stop.
+
 ## Verification and limits
 
 UPnP/OpenHome cancellation also covers the initial device-description request, before any transport ownership or playback command. A pending Stop, revoked owner or lost lease must not wait for the description's network timeout; an already cancelled controller does not contact that endpoint.

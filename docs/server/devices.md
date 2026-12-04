@@ -32,7 +32,7 @@ For a local software trial, both addresses may be `127.0.0.1`. Start Aède first
 
 The handshake checks native codec declarations. The first profile accepts original FLAC, MP3 and integer-PCM WAV, with mono/stereo and explicit supported parameters. Float WAV and unknown/unsupported formats are refused. A declared `MaxSampleRate` constrains the selection; if absent, the controller conservatively refuses rates above 48 kHz. Native FLAC precision must be known and at most 24 bits in this initial profile. High-rate WAV also needs a representable SlimProto rate code. All occurrences are preflighted before the first start.
 
-Downloaded EOF and decoder EOF are not treated as completed output. Queue advancement waits for the player's start, decoder completion and drained output report. This deliberately does not claim gapless SlimProto playback. Heartbeats and bounded protocol progress detect a lost player. Device pause/buttons and synchronized multiroom are not part of this first controller.
+Downloaded EOF and decoder EOF are not treated as completed output. Queue advancement waits for the player's start, decoder completion and drained output report. This deliberately does not claim gapless SlimProto playback. Heartbeats and bounded protocol progress detect a lost player. A failed or timed-out write closes the TCP write direction before cleanup, so Stop cannot be appended to an incomplete frame; receiver errors with intact framing retain best-effort Stop. Device pause/buttons and synchronized multiroom are not part of this first controller.
 
 ## UPnP AV and OpenHome
 
