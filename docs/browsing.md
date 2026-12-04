@@ -4,6 +4,8 @@
 
 Your music library is not a flat list of files; it is a rich, interconnected tapestry of creators, movements, and histories. In Aède, every entity deserves its moment in the spotlight. Just as `artist`, `album`, and `track` have their own dedicated pages, `genre` and `label` are now elevated to equal status.
 
+The Format column describes the selected audio programme, including tracks inside a data image. Album lists, artist discographies and contribution tables, and release-group editions use those same programme qualities. Paths and byte totals still describe the physical source; an album counts a shared container once.
+
 ```sh
 aede genre metal            # Survey the albums, and the musicians behind them
 aede label "Blue Note"      # Wander through the catalog of a legendary imprint

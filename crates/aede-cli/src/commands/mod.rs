@@ -761,7 +761,7 @@ fn track_formats(catalog: &Catalog, tracks: &[Id]) -> String {
     let formats: std::collections::BTreeSet<String> = tracks
         .iter()
         .filter_map(|&id| catalog.track(id))
-        .filter_map(|track| catalog.file(track.file_id))
+        .filter_map(|track| catalog.file_of_track(track))
         .map(|file| file.properties.quality_label())
         .collect();
     formats.into_iter().collect::<Vec<_>>().join(", ")

@@ -984,7 +984,9 @@ fn print_track_table(catalog: &Catalog, heading: &str, tracks: &[Id], args: &Arg
                 track.title.clone(),
                 track.duration_ms.unwrap_or(0),
                 file.map(|f| f.size).unwrap_or(0),
-                file.map(|f| f.properties.quality_label())
+                catalog
+                    .file_of_track(track)
+                    .map(|file| file.properties.quality_label())
                     .unwrap_or_default(),
             )
         })

@@ -76,13 +76,7 @@ pub fn show_release_group(args: &Args) -> Res {
             continue;
         }
         let (duration, size) = totals(&catalog, &release.track_ids);
-        let formats: BTreeSet<String> = release
-            .track_ids
-            .iter()
-            .filter_map(|&id| catalog.track(id))
-            .filter_map(|track| catalog.file(track.file_id))
-            .map(|file| file.properties.quality_label())
-            .collect();
+        let formats = super::track_formats(&catalog, &release.track_ids);
         let artist = release
             .album_artist_id
             .and_then(|id| catalog.artist(id))
@@ -105,7 +99,7 @@ pub fn show_release_group(args: &Args) -> Res {
             release.track_ids.len().to_string(),
             text::format_duration(duration),
             text::format_size(size),
-            formats.into_iter().collect::<Vec<_>>().join(", "),
+            formats,
         ]);
     }
     print!("{}", table.render());

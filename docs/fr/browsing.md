@@ -8,6 +8,8 @@
 
 La bibliothèque relie fichiers, artistes, œuvres et contributions. Chaque entité dispose de sa propre page. Comme `artist`, `album` et `track`, les commandes `genre` et `label` permettent d’explorer un ensemble musical.
 
+La colonne Format décrit le programme audio sélectionné, y compris les morceaux dans une image de données. Les listes d’albums, discographies et contributions d’artistes, ainsi que les éditions présentées par `release-group`, affichent ces mêmes qualités audio. Les chemins et poids décrivent toujours la source physique ; un album compte une seule fois un conteneur partagé.
+
 ```sh
 aede genre metal            # albums et musiciens qui y participent
 aede label "Blue Note"      # parcourir les albums de ce label

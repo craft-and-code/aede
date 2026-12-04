@@ -576,3 +576,173 @@ fn genre_and_label_exports_honour_and_validate_track_windows_before_output() {
         );
     }
 }
+
+#[test]
+fn m0_audit_human_navigation_reports_the_selected_programme_quality() {
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/data-images/bridge.iso");
+    let source_before = std::fs::read(&source).unwrap();
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let library = Library::new();
+        let mut metadata = aede_core::data_image::inspect(&source).unwrap();
+        assert!(metadata.entries.len() >= 2);
+        metadata.entries.truncate(2);
+        for (index, entry) in metadata.entries.iter_mut().enumerate() {
+            let codec = if index == 0 { "flac" } else { "mp3" };
+            entry.path = format!("Album/0{}.{codec}", index + 1);
+            entry.tags = tags::RawTags {
+                properties: tags::AudioProperties {
+                    codec: codec.into(),
+                    container: codec.into(),
+                    channels: Some(2),
+                    sample_rate: Some(if index == 0 { 96000 } else { 44100 }),
+                    bit_depth: (index == 0).then_some(24),
+                    bitrate_kbps: (index == 1).then_some(320),
+                    duration_ms: Some((index as u64 + 1) * 1000),
+                    lossless: index == 0,
+                },
+                ..Default::default()
+            };
+            for (key, value) in [
+                ("artist", "Ensemble"),
+                ("albumartist", "Ensemble"),
+                ("album", "Image album"),
+                ("title", if index == 0 { "First" } else { "Second" }),
+                ("date", "1991"),
+                (
+                    "musicbrainz_releasegroupid",
+                    "11111111-1111-4111-8111-111111111111",
+                ),
+            ] {
+                entry.tags.insert(key, value);
+            }
+            entry.tags.insert("tracknumber", (index + 1).to_string());
+        }
+        let image = ScannedFile {
+            path: "/music/disc.iso".into(),
+            size: 20_000_000,
+            mtime: 1,
+            tags: tags::RawTags {
+                data_image: Some(metadata),
+                properties: tags::AudioProperties {
+                    codec: "data-image".into(),
+                    container: "iso".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        };
+        let mut ordinary_tags = tags::RawTags {
+            properties: tags::AudioProperties {
+                codec: "pcm".into(),
+                container: "wav".into(),
+                channels: Some(6),
+                sample_rate: Some(48000),
+                bit_depth: Some(32),
+                duration_ms: Some(3000),
+                lossless: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (key, value) in [
+            ("artist", "Ensemble"),
+            ("albumartist", "Ensemble"),
+            ("album", "Ordinary album"),
+            ("title", "Third"),
+            ("tracknumber", "1"),
+        ] {
+            ordinary_tags.insert(key, value);
+        }
+        let ordinary = ScannedFile {
+            path: "/music/ordinary/01.wav".into(),
+            size: 1_000_000,
+            mtime: 1,
+            tags: ordinary_tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        };
+        let catalog = model::build(vec![image, ordinary], vec!["/music".into()], 100, &[]);
+        let catalog = store::from_json(&store::to_json(&catalog))
+            .expect("the selected image programmes form a strict, complete catalogue");
+        assert_eq!(
+            (
+                catalog.files.len(),
+                catalog.tracks.len(),
+                catalog.releases.len()
+            ),
+            (2, 3, 2)
+        );
+        let active = library.0.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &active).unwrap();
+        let snapshots: Vec<_> = [
+            store::CATALOG_FILE,
+            store::sqlite::FILE,
+            conclusions::CONCLUSIONS_FILE,
+            "user.json",
+            "sources.json",
+        ]
+        .into_iter()
+        .map(|name| (name, std::fs::read(library.0.join(name)).ok()))
+        .collect();
+        for (arguments, expected) in [
+            (
+                vec!["albums", "--all"],
+                vec!["FLAC 24/96", "MP3 320", "PCM 32/48"],
+            ),
+            (
+                vec!["artist", "Ensemble", "--all"],
+                vec!["FLAC 24/96", "MP3 320", "PCM 32/48"],
+            ),
+            (
+                vec!["artist", "Ensemble", "--role", "main", "--all"],
+                vec!["FLAC 24/96", "MP3 320", "PCM 32/48"],
+            ),
+            (
+                vec!["release-group", "Image album"],
+                vec!["FLAC 24/96", "MP3 320"],
+            ),
+            (vec!["album", "Image album"], vec!["FLAC 24/96", "MP3 320"]),
+            (vec!["track", "First"], vec!["FLAC 24/96"]),
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_aede"))
+                .args(&arguments)
+                .arg("--data")
+                .arg(&library.0)
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            if !output.status.success() {
+                failures.push(format!(
+                    "sqlite={sqlite}, {arguments:?} failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+                continue;
+            }
+            let text = String::from_utf8(output.stdout).unwrap();
+            if text.contains("DATA-IMAGE") || expected.iter().any(|label| !text.contains(label)) {
+                failures.push(format!("sqlite={sqlite}, {arguments:?}: expected selected qualities {expected:?}; output:\n{text}"));
+            }
+        }
+        for (name, bytes) in snapshots {
+            assert_eq!(
+                std::fs::read(library.0.join(name)).ok(),
+                bytes,
+                "read-only navigation changed {name}"
+            );
+        }
+    }
+    assert_eq!(std::fs::read(source).unwrap(), source_before);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
