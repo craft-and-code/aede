@@ -19,12 +19,16 @@ fn freeform(name: &str, value: &str) -> Vec<u8> {
 }
 
 fn typed_freeform(name: &str, data_type: u32, value: &[u8]) -> Vec<u8> {
+    freeform_data(name, &data_box(data_type, value))
+}
+
+fn freeform_data(name: &str, data: &[u8]) -> Vec<u8> {
     let mut payload = box_with(b"mean", b"\0\0\0\0com.apple.iTunes");
     payload.extend(box_with(
         b"name",
         &[&b"\0\0\0\0"[..], name.as_bytes()].concat(),
     ));
-    payload.extend(data_box(data_type, value));
+    payload.extend_from_slice(data);
     box_with(b"----", &payload)
 }
 
@@ -884,6 +888,314 @@ fn m0_audit_mp4_numeric_metadata_survives_real_audio_graph_and_store_round_trips
             );
         }
         assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+    assert!(
+        failures.is_empty(),
+        "{}\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn m0_audit_mp4_metadata_atoms_never_admit_truncated_payloads() {
+    let mut failures = Vec::new();
+    for (kind, name, key, data_type, value) in [
+        (*b"\xa9day", "DATE", "date", 22, &[0x07, 0xd1][..]),
+        (*b"tmpo", "BPM", "bpm", 21, &[0, 120][..]),
+        (*b"\xa9nam", "TITLE", "title", 1, &b"Fragment"[..]),
+        (*b"\xa9lyr", "LYRICS", "lyrics", 2, &[0, b'A'][..]),
+    ] {
+        let complete = data_box(data_type, value);
+        for declared in [
+            complete.len() as u32 + 1,
+            complete.len() as u32 + 2,
+            u32::MAX,
+        ] {
+            for free in [false, true] {
+                let mut broken = complete.clone();
+                broken[..4].copy_from_slice(&declared.to_be_bytes());
+                let item = if free {
+                    freeform_data(name, &broken)
+                } else {
+                    box_with(&kind, &broken)
+                };
+                let mut ilst = box_with(b"\xa9ART", &data_box(1, b"Before artist"));
+                ilst.extend(item);
+                ilst.extend(box_with(b"\xa9alb", &data_box(1, b"After edition")));
+                let mut tags = RawTags::default();
+                read_ilst(&ilst, &mut tags);
+                if tags.first(key).is_some() {
+                    failures.push(format!(
+                        "free={free} declared={declared} {key}: truncated value invented {:?}",
+                        tags.first(key)
+                    ));
+                }
+                assert_eq!(tags.first("artist"), Some("Before artist"));
+                assert_eq!(tags.first("album"), Some("After edition"));
+            }
+        }
+        let complete_item = box_with(&kind, &complete);
+        for declared in [complete_item.len() as u32 + 1, u32::MAX] {
+            let mut broken = complete_item.clone();
+            broken[..4].copy_from_slice(&declared.to_be_bytes());
+            let mut ilst = box_with(b"\xa9ART", &data_box(1, b"Before artist"));
+            ilst.extend(broken);
+            let mut tags = RawTags::default();
+            read_ilst(&ilst, &mut tags);
+            if tags.first(key).is_some() {
+                failures.push(format!(
+                    "outer declared={declared} {key}: out-of-parent item invented {:?}",
+                    tags.first(key)
+                ));
+            }
+            assert_eq!(tags.first("artist"), Some("Before artist"));
+        }
+        for free in [false, true] {
+            let item = if free {
+                typed_freeform(name, data_type, value)
+            } else {
+                complete_item.clone()
+            };
+            let mut tags = RawTags::default();
+            read_ilst(&item, &mut tags);
+            assert!(tags.first(key).is_some(), "complete metadata lost: {key}");
+        }
+    }
+    for kind in [b"free", b"skip", b"junk"] {
+        let mut values = box_with(kind, &[]);
+        values.extend(data_box(22, &[0x07, 0xd1]));
+        let mut tags = RawTags::default();
+        read_ilst(&box_with(b"\xa9day", &values), &mut tags);
+        if tags.first("date") != Some("2001") {
+            failures.push(format!(
+                "complete value after short unknown child lost: {kind:?}"
+            ));
+        }
+    }
+    // One bad trailing data child must not erase a preceding complete value.
+    let mut values = data_box(1, b"Complete title");
+    let mut broken = data_box(1, b"Unfinished title");
+    let declared = broken.len() as u32 + 1;
+    broken[..4].copy_from_slice(&declared.to_be_bytes());
+    values.extend(&broken);
+    let mut tags = RawTags::default();
+    read_ilst(&box_with(b"\xa9nam", &values), &mut tags);
+    if tags.all("title") != ["Complete title"] {
+        failures.push(format!(
+            "partial child altered a preceding value: {:?}",
+            tags.all("title")
+        ));
+    }
+    let mut label_values = data_box(1, b"Complete label");
+    label_values.extend(&broken);
+    let mut labels = freeform_data("LABEL", &label_values);
+    labels.extend(freeform("MusicBrainz Label Id", "complete-id"));
+    let mut tags = RawTags::default();
+    read_ilst(&labels, &mut tags);
+    if tags.all("label") != ["Complete label"] {
+        failures.push(format!(
+            "partial child altered a preceding free-form label: {:?}",
+            tags.all("label")
+        ));
+    }
+    assert_eq!(tags.all("musicbrainz_labelid"), ["complete-id"]);
+    // A recognized but unusable label still owns its position beside its ID.
+    for data in [broken, box_with(b"data", &[])] {
+        let mut ilst = freeform_data("LABEL", &data);
+        ilst.extend(freeform("MusicBrainz Label Id", "missing-name-id"));
+        ilst.extend(freeform("LABEL", "Known label"));
+        ilst.extend(freeform("MusicBrainz Label Id", "known-id"));
+        let mut tags = RawTags::default();
+        read_ilst(&ilst, &mut tags);
+        if tags.all("label") != ["", "Known label"] {
+            failures.push(format!(
+                "invalid label child shifted positions: {:?}",
+                tags.all("label")
+            ));
+        }
+        assert_eq!(
+            tags.all("musicbrainz_labelid"),
+            ["missing-name-id", "known-id"]
+        );
+    }
+    let mut covr = box_with(b"covr", &[]);
+    covr[..4].copy_from_slice(&9u32.to_be_bytes());
+    let mut tags = RawTags::default();
+    read_ilst(&covr, &mut tags);
+    if tags.has_embedded_art {
+        failures.push("truncated outer item invented cover presence".into());
+    }
+    assert!(
+        failures.is_empty(),
+        "{}\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn m0_audit_mp4_nested_extent_failures_do_not_invent_graph_dates() {
+    let original = include_bytes!("../../tests/fixtures/track.m4a");
+    let media_end = media_end(original);
+    let mut failures = Vec::new();
+    for case in [
+        "ordinary child",
+        "free-form child",
+        "outer item",
+        "complete control",
+        "empty cover",
+        "complete cover",
+    ] {
+        let mut value = data_box(22, &[0x07, 0xd1]);
+        if case.ends_with("child") {
+            value[..4].copy_from_slice(&20u32.to_be_bytes());
+        }
+        let mut item = if case == "empty cover" {
+            box_with(b"covr", &data_box(13, &[]))
+        } else if case == "complete cover" {
+            box_with(
+                b"covr",
+                &data_box(
+                    13,
+                    include_bytes!("../../tests/fixtures/images/baseline.jpg"),
+                ),
+            )
+        } else if case == "free-form child" {
+            freeform_data("DATE", &value)
+        } else {
+            box_with(b"\xa9day", &value)
+        };
+        if case == "outer item" {
+            let size = item.len() as u32 + 1;
+            item[..4].copy_from_slice(&size.to_be_bytes());
+        }
+        let mut ilst = box_with(b"\xa9nam", &data_box(1, b"Retained title"));
+        ilst.extend(box_with(b"\xa9ART", &data_box(1, b"Example Artist")));
+        ilst.extend(box_with(b"\xa9alb", &data_box(1, b"Example Edition")));
+        ilst.extend(box_with(b"\xa9lyr", &data_box(1, b"Retained lyrics")));
+        ilst.extend(item);
+        let bytes = replace_ilst(original, &ilst);
+        assert_eq!(&bytes[..media_end], &original[..media_end]);
+        let fixture = super::super::test_support::BinaryFile::new("m4a", &bytes);
+        for (reader, tags) in [
+            ("path", fixture.read().unwrap()),
+            ("descriptor", fixture.read_from_file().unwrap()),
+        ] {
+            let expected = (case == "complete control").then_some("2001");
+            if tags.first("date") != expected {
+                failures.push(format!(
+                    "{case}/{reader}: truncated DATE admitted as {:?}",
+                    tags.first("date")
+                ));
+            }
+            let expected_art = case == "complete cover";
+            if tags.has_embedded_art != expected_art {
+                failures.push(format!(
+                    "{case}/{reader}: absent picture persisted as embedded art"
+                ));
+            }
+            assert_eq!(tags.first("title"), Some("Retained title"));
+            assert_eq!(tags.first("lyrics"), Some("Retained lyrics"));
+            assert_eq!(tags.properties.codec, "alac");
+            let catalog = crate::model::build(
+                vec![crate::model::ScannedFile {
+                    path: fixture.path().to_str().unwrap().into(),
+                    size: bytes.len() as u64,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                Vec::new(),
+                1,
+                &[],
+            );
+            if catalog.releases[0].year != expected.map(|_| 2001) {
+                failures.push(format!(
+                    "{case}/{reader}: truncated metadata invented a catalogue year"
+                ));
+            }
+            if catalog.files[0].has_embedded_art != expected_art {
+                failures.push(format!(
+                    "{case}/{reader}: catalogue retained a phantom picture"
+                ));
+            }
+            assert_eq!(catalog.tracks[0].title, "Retained title");
+            let json = crate::store::to_json(&catalog);
+            assert_eq!(
+                crate::store::to_json(&crate::store::from_json(&json).unwrap()),
+                json
+            );
+            let sqlite = fixture.path().with_file_name("catalog.sqlite3");
+            crate::store::save_catalog_only(&catalog, &sqlite).unwrap();
+            assert_eq!(
+                crate::store::to_json(&crate::store::load_catalog_only(&sqlite).unwrap().unwrap()),
+                json
+            );
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m0_audit_mp4_artwork_presence_requires_complete_nonempty_data() {
+    let mut failures = Vec::new();
+    let mut partial = data_box(13, &[0xff, 0xd8]);
+    let declared = partial.len() as u32 + 1;
+    partial[..4].copy_from_slice(&declared.to_be_bytes());
+    for (case, item) in [
+        ("empty covr", box_with(b"covr", &[])),
+        ("empty JPEG", box_with(b"covr", &data_box(13, &[]))),
+        ("empty PNG", box_with(b"covr", &data_box(14, &[]))),
+        ("truncated child", box_with(b"covr", &partial)),
+        (
+            "empty generic image",
+            box_with(b"\xa9nam", &data_box(13, &[])),
+        ),
+    ] {
+        let mut tags = RawTags::default();
+        read_ilst(&item, &mut tags);
+        if tags.has_embedded_art {
+            failures.push(format!("{case}: absent picture reported as embedded art"));
+        }
+        // A later unusable entry must not clear an already present picture.
+        let mut sequence = box_with(b"covr", &data_box(13, &[0xff, 0xd8]));
+        sequence.extend(&item);
+        let mut tags = RawTags::default();
+        read_ilst(&sequence, &mut tags);
+        assert!(tags.has_embedded_art, "valid preceding cover lost: {case}");
+    }
+    let mut padded = box_with(b"free", &[]);
+    padded.extend(data_box(
+        13,
+        include_bytes!("../../tests/fixtures/images/baseline.jpg"),
+    ));
+    let mut tags = RawTags::default();
+    read_ilst(&box_with(b"covr", &padded), &mut tags);
+    assert!(
+        tags.has_embedded_art,
+        "complete cover following padding must remain present"
+    );
+    for (kind, image) in [
+        (
+            13,
+            &include_bytes!("../../tests/fixtures/images/baseline.jpg")[..],
+        ),
+        (
+            14,
+            &include_bytes!("../../tests/fixtures/images/rgba.png")[..],
+        ),
+    ] {
+        let mut tags = RawTags::default();
+        read_ilst(&box_with(b"covr", &data_box(kind, image)), &mut tags);
+        assert!(
+            tags.has_embedded_art,
+            "nonempty declared image data is still a presence hint"
+        );
     }
     assert!(
         failures.is_empty(),

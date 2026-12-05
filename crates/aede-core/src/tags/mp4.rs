@@ -478,7 +478,7 @@ fn read_ilst(data: &[u8], tags: &mut RawTags) {
         if size < 8 {
             break;
         }
-        let payload_len = (size as usize - 8).min(c.remaining());
+        let payload_len = size as usize - 8;
         let Some(payload) = c.take(payload_len) else {
             break;
         };
@@ -488,7 +488,9 @@ fn read_ilst(data: &[u8], tags: &mut RawTags) {
             continue;
         }
         if &name == b"covr" {
-            tags.has_embedded_art = true;
+            tags.has_embedded_art |= data_atoms(payload)
+                .into_iter()
+                .any(|(_, value)| !value.is_empty());
             continue;
         }
         let Some(key) = atom_key(&name) else { continue };
@@ -505,16 +507,15 @@ fn data_atoms(payload: &[u8]) -> Vec<(u32, &[u8])> {
     while c.remaining() >= 8 {
         let Some(size) = c.u32_be() else { break };
         let Some(kind) = c.take(4) else { break };
-        if size < 16 {
+        if size < 8 {
             break;
         }
-        let inner_len = (size as usize - 8).min(c.remaining());
-        let start = c.position();
-        c.skip(inner_len);
+        let Some(inner) = c.take(size as usize - 8) else {
+            break;
+        };
         if kind != b"data" {
             continue;
         }
-        let inner = &payload[start..start + inner_len];
         if inner.len() < 8 {
             continue;
         }
@@ -562,7 +563,7 @@ fn apply_atom(key: &str, data_type: u32, value: &[u8], tags: &mut RawTags) {
             }
         }
         _ => match data_type {
-            13 | 14 => tags.has_embedded_art = true,
+            13 | 14 => tags.has_embedded_art |= !value.is_empty(),
             _ => tags.insert(key, decode_value(data_type, value)),
         },
     }
@@ -597,6 +598,7 @@ fn decode_value(data_type: u32, value: &[u8]) -> String {
 fn read_freeform(payload: &[u8], tags: &mut RawTags) {
     let mut c = Cursor::new(payload);
     let mut key: Option<String> = None;
+    let mut has_value = false;
 
     while c.remaining() >= 8 {
         let Some(size) = c.u32_be() else { break };
@@ -604,24 +606,29 @@ fn read_freeform(payload: &[u8], tags: &mut RawTags) {
         if size < 8 {
             break;
         }
-        let inner_len = (size as usize - 8).min(c.remaining());
-        let start = c.position();
-        c.skip(inner_len);
-        let inner = &payload[start..start + inner_len];
+        let Some(inner) = c.take(size as usize - 8) else {
+            break;
+        };
 
         match kind {
             b"name" if inner.len() > 4 => {
                 key = Some(String::from_utf8_lossy(&inner[4..]).trim().to_string());
+                has_value = false;
             }
             b"data" if inner.len() >= 8 => {
                 if let Some(ref k) = key {
                     let canonical = freeform_key(k);
                     let data_type = Cursor::new(inner).u32_be().unwrap_or(0) & 0x00FF_FFFF;
                     tags.insert(&canonical, decode_value(data_type, &inner[8..]));
+                    has_value = true;
                 }
             }
             _ => {}
         }
+    }
+    // Skipping a supplied label's slot would assign its ID to a later name.
+    if !has_value && let Some(key) = key {
+        tags.insert(&freeform_key(&key), "");
     }
 }
 
