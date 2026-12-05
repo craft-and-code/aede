@@ -86,6 +86,8 @@ Album exports and CLI detail summaries share Core’s present-disc count: missin
 
 Literal filters preserve punctuation and quote semantics. Runnable continuation commands remain complete, shell-quoted and untruncated; terminal display width/control escaping stays separate from machine exports. Aggregate totals saturate rather than wrapping. Album integrity summaries distinguish partial/no-check evidence from verified intact results.
 
+Quoted-empty query conditions retain explicit All semantics inside boolean groups and negation. The visual rule codec preserves all nodes within ordinary and browse conditions; direct queries, JSON/CSV exports and saved collections share the same selection. Empty groups, missing boolean operands and fields lacking a value, such as `title:""`, retain their refusals. Existing rule, depth and field-validation budgets are unchanged; evaluation preserves retained catalogue and personal bytes.
+
 The closed vocabulary for role text includes retained local relationship names (`credited_as`) already consumed by query evaluation. These names do not become global artist aliases. Known people absent from a requested role remain empty selections; unknown names and explicit identifier comparisons retain their existing admission.
 
 Human inspection, detail/list pages, statistics and extraction previews literalize external text before applying trusted application styles, including metadata that contains otherwise supported SGR sequences. The style-aware table/color renderer keeps its internal contract; source text cannot become application colour or disappear under `NO_COLOR`. Human shared formatters retain the unplayed marker's colour, while JSON/CSV and stored values keep their original bytes.

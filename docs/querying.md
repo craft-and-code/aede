@@ -17,6 +17,8 @@ The search engine explores the entirety of the catalog's relational structure. F
 
 Use `*:"AC:DC"` or `*:"OR"` to search across fields without interpreting a colon or a keyword as query syntax. Text matching uses the same normalization as ordinary free text.
 
+A standalone empty quoted condition (`""` or `''`) means all tracks. It remains meaningful inside parentheses, `AND`, `OR` and negation: `NOT ("")` selects no tracks, and `("") AND title:Live` keeps the title condition. This is also the visual editor’s `all` node. Empty groups such as `()` and missing field values such as `title:` or `title:""` remain invalid.
+
 | Field                    | Type         | Description                   | Examples                                   |
 | :----------------------- | :----------- | :---------------------------- | :----------------------------------------- |
 | `title`                  | Text         | Track title                   | `title:Interstellar`                       |

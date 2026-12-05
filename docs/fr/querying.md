@@ -19,6 +19,8 @@ aede query "lossless:false size:>50000000" # gros fichiers avec perte
 
 La recherche parcourt la structure relationnelle du catalogue. Un préfixe précise le niveau visé (`album.`, `artist.`, `track.`) ; sans préfixe, le contexte de la commande détermine le niveau.
 
+Une condition autonome entre guillemets vides (`""` ou `''`) désigne toutes les pistes. Elle se conserve dans les parenthèses et les combinaisons `AND`, `OR` et `NOT` : `NOT ("")` ne sélectionne aucune piste, tandis que `("") AND title:Live` conserve le critère de titre. Elle correspond aussi au nœud `all` de l’éditeur visuel. Les groupes vides comme `()` et les critères sans valeur comme `title:` ou `title:""` restent invalides.
+
 | Champ | Type | Description | Exemples |
 | :--- | :--- | :--- | :--- |
 | `title` | Texte | Titre de piste | `title:Interstellar` |

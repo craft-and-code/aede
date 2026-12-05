@@ -1,4 +1,112 @@
 use super::*;
+
+#[test]
+fn all_conditions_round_trip_inside_boolean_groups_and_browse_criteria() {
+    let all = json!({"kind":"all"});
+    let term = json!({"kind":"term","field":"title","operator":"contains","value":"Alpha"});
+    let cases = [
+        (all.clone(), vec![0, 1]),
+        (json!({"kind":"and","children":[all,term]}), vec![0]),
+        (json!({"kind":"or","children":[term,all]}), vec![0, 1]),
+        (json!({"kind":"not","child":all}), vec![]),
+        (
+            json!({"kind":"not","child":{"kind":"not","child":all}}),
+            vec![0, 1],
+        ),
+        (
+            json!({"kind":"and","children":[term,{"kind":"not","child":all}]}),
+            vec![],
+        ),
+    ];
+    let built = crate::model::build(
+        ["Alpha", "Beta"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| {
+                crate::model::tests::track(
+                    &format!("/music/{index}.flac"),
+                    &[
+                        ("title", title),
+                        ("artist", "Ensemble"),
+                        ("album", "Selection"),
+                    ],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        100,
+        &[],
+    );
+    let original = crate::store::to_json(&built);
+    let json_catalog = crate::store::from_json(&original).unwrap();
+    let directory = crate::store_lock::test_support::Directory::new("all_rule_conditions");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let data = crate::user::UserData::default();
+    let mut failures = Vec::new();
+    for (phase, catalog) in [
+        ("built", &built),
+        ("JSON", &json_catalog),
+        ("SQLite", &sqlite),
+    ] {
+        let context = Context::new(catalog, &data, crate::user::LOCAL_USER);
+        for (root, expected) in &cases {
+            for browse in [false, true] {
+                let root = if browse {
+                    json!({"kind":"browse","filters":{"view":"tracks","mode":"none","years":[0,9999],"alphabet":[0,26],"includeUnknownYear":true,"query":""},"criteria":root})
+                } else {
+                    root.clone()
+                };
+                let document = json!({"version":1,"root":root});
+                match compile(&document) {
+                    Ok(compiled) => {
+                        assert_eq!(compiled["document"], document);
+                        let query = parse(compiled["expression"].as_str().unwrap()).unwrap();
+                        assert_eq!(run(&query, &context), *expected, "{phase}, browse={browse}");
+                    }
+                    Err(error) => failures.push(format!("{phase}, browse={browse}: all condition failed to compile: {error}; {document}")),
+                }
+            }
+        }
+        for (expression, expected) in [
+            (r#"("")"#, vec![0, 1]),
+            ("('')", vec![0, 1]),
+            (r#"NOT ("")"#, vec![]),
+            (r#"-"""#, vec![]),
+            (r#"--"""#, vec![0, 1]),
+            (r#"title:Alpha """#, vec![0]),
+            (r#"title:Alpha OR """#, vec![0, 1]),
+            (r#"title:"Al""pha""#, vec![0]),
+        ] {
+            match parse(expression) {
+                Ok(query) => assert_eq!(run(&query, &context), expected, "{phase} {expression}"),
+                Err(error) => failures.push(format!(
+                    "{phase}: all predicate rejected {expression}: {error}"
+                )),
+            }
+        }
+        for invalid in [
+            "()",
+            "( )",
+            "NOT",
+            "title:Alpha AND",
+            "title:Alpha OR",
+            "title:\"\"",
+            "rating:\"\"",
+            "*:\"\"",
+            "\"unterminated",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+        assert_eq!(crate::store::to_json(catalog), original);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn visual_documents_round_trip_every_condition_without_losing_scope_or_grouping() {
     for rule in [

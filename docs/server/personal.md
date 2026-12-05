@@ -291,6 +291,8 @@ For ordinary accounts on SQLite, member pages read only the requested tracks and
 
 Document nodes retain `and`/`or` children, `not` child, `term` field/operator and string value (or low/high bounds), and complete root `browse` filters. Numeric duration values are seconds, matching the query grammar. The codec refuses manual membership, unknown fields, unsupported versions, ambiguous edits and nested navigation rules instead of dropping conditions. Documents are bounded to 64 KiB, 256 conditions and 32 condition levels; the compiled rule retains the 8192-byte query limit and ordinary HTTP body limits still apply. A client updates the same collection using the existing revision-bound name/rule PATCH; inspecting or compiling never creates, freezes or replaces a saved collection.
 
+The existing `all` node remains valid inside boolean groups, negation and browse criteria as well as at the document root. Its compiled quoted-empty predicate preserves the document and its selection; negating it selects no tracks. Empty groups and malformed scoped conditions remain errors.
+
 The editor codec reads no catalogue, conclusions, source assertions or user data. It remains available before the first scan and keeps a cold SQLite graph unloaded, even when those unrelated stores are unreadable. Current account and parental-policy admission still apply.
 
 ## Track visibility during album playback

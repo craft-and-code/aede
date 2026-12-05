@@ -14,19 +14,29 @@ fn tokenize(input: &str) -> Result<Vec<String>, QueryError> {
     let mut out: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
+    let mut quoted = false;
     for ch in input.chars() {
         match quote {
             Some(q) if ch == q => quote = None,
             Some(_) => current.push(ch),
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch.is_whitespace() => {
-                if !current.is_empty() {
+            None if ch == '"' || ch == '\'' => {
+                // Keep a unary prefix separate even when its quoted operand is empty.
+                if !quoted && !current.is_empty() && current.chars().all(|ch| ch == '-') {
                     out.push(std::mem::take(&mut current));
+                }
+                quote = Some(ch);
+                quoted = true;
+            }
+            None if ch.is_whitespace() => {
+                if !current.is_empty() || quoted {
+                    out.push(std::mem::take(&mut current));
+                    quoted = false;
                 }
             }
             None if ch == '(' || ch == ')' => {
-                if !current.is_empty() {
+                if !current.is_empty() || quoted {
                     out.push(std::mem::take(&mut current));
+                    quoted = false;
                 }
                 out.push(ch.to_string());
             }
@@ -36,7 +46,7 @@ fn tokenize(input: &str) -> Result<Vec<String>, QueryError> {
     if quote.is_some() {
         return Err(error("a quotation mark is left open"));
     }
-    if !current.is_empty() {
+    if !current.is_empty() || quoted {
         out.push(current);
     }
     Ok(out)
@@ -141,6 +151,10 @@ fn parse_unary_word(
 ) -> Result<Query, QueryError> {
     if depth > 128 {
         return Err(error("a query exceeds 128 nested brackets or negations"));
+    }
+    if word.is_empty() {
+        *at += 1;
+        return Ok(Query::All);
     }
     if word.eq_ignore_ascii_case("and") || is_or(word) {
         return Err(error(format!("{word} needs an expression on both sides")));

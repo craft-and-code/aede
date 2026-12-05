@@ -9,6 +9,82 @@ use aede_core::user::{EntityRef, LOCAL_USER};
 use support::PersonalLibrary;
 
 #[test]
+fn nested_all_conditions_keep_query_exports_and_saved_collections_consistent() {
+    use aede_core::store;
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let library = PersonalLibrary::new();
+        if sqlite {
+            store::save_catalog_only(&library.catalog, &library.dir.join(store::sqlite::FILE))
+                .unwrap();
+        }
+        let expression = r#"("") AND title:Song"#;
+        let created = library.run(&["collection", "All conditions", "--query", expression]);
+        if !created.status.success() {
+            failures.push(format!(
+                "sqlite={sqlite}: nested all collection was refused: {}",
+                String::from_utf8_lossy(&created.stderr)
+            ));
+        }
+        let snapshots = || {
+            [
+                store::CATALOG_FILE,
+                store::sqlite::FILE,
+                "conclusions.json",
+                "user.json",
+                "sources.json",
+            ]
+            .map(|name| std::fs::read(library.dir.join(name)).ok())
+        };
+        let before = snapshots();
+        for (expression, expected) in [
+            (r#"("")"#, 1),
+            (r#"NOT ("")"#, 0),
+            (r#"-"""#, 0),
+            (r#"("") AND title:Song"#, 1),
+            (r#"title:Song OR ("")"#, 1),
+            (r#"("") AND NOT title:Song"#, 0),
+        ] {
+            for format in ["--json", "--csv"] {
+                let result = library.run(&["query", expression, format, "--all"]);
+                if !result.status.success() {
+                    failures.push(format!(
+                        "sqlite={sqlite}: nested all query {expression} {format} failed: {}",
+                        String::from_utf8_lossy(&result.stderr)
+                    ));
+                    continue;
+                }
+                let output = String::from_utf8(result.stdout).unwrap();
+                if format == "--json" {
+                    let rows = json::parse(&output).unwrap();
+                    assert_eq!(rows.as_arr().unwrap().len(), expected, "{expression}");
+                } else {
+                    assert_eq!(output.lines().count(), expected + 1, "{expression}");
+                    assert!(output.lines().next().unwrap().contains("title"));
+                }
+            }
+        }
+        if created.status.success() {
+            let result = library.run(&["collection", "All conditions", "--json", "--all"]);
+            assert!(result.status.success(), "{result:?}");
+            let output = String::from_utf8(result.stdout).unwrap();
+            assert_eq!(json::parse(&output).unwrap().as_arr().unwrap().len(), 1);
+        }
+        assert_eq!(snapshots(), before, "read-only queries changed a store");
+        assert_eq!(
+            library
+                .data()
+                .find(LOCAL_USER, &library.track)
+                .unwrap()
+                .note
+                .as_deref(),
+            Some("preserve this note")
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn doctor_reports_only_the_local_owners_waiting_relation_annotations() {
     let library = PersonalLibrary::new();
     let local = aede_core::graph::RelationRef {
