@@ -514,6 +514,22 @@ impl ReferenceIndex {
 /// canonical keys and conflicting personal records retain their precedence.
 /// No annotation, play or counter is deleted.
 pub fn reconcile(data: &mut UserData, catalog: &Catalog) -> Attachment {
+    reconcile_with_undos(data, catalog, &[])
+}
+
+/// Resolve incoming references before merging, retaining local undo vetoes.
+///
+/// Confirmed identities then share the ordinary merge rules. Local audit
+/// events only veto inference; they are neither copied nor replayed.
+pub fn reconcile_import(
+    incoming: &mut UserData,
+    current: &UserData,
+    catalog: &Catalog,
+) -> Attachment {
+    reconcile_with_undos(incoming, catalog, &current.relinks)
+}
+
+fn reconcile_with_undos(data: &mut UserData, catalog: &Catalog, undos: &[Relink]) -> Attachment {
     let mut report = Attachment::default();
     let mut files_by_name: BTreeMap<&str, Vec<&AudioFile>> = BTreeMap::new();
     for file in &catalog.files {
@@ -537,6 +553,7 @@ pub fn reconcile(data: &mut UserData, catalog: &Catalog) -> Attachment {
     let undone: BTreeSet<_> = data
         .relinks
         .iter()
+        .chain(undos)
         .filter(|event| event.undone_at.is_some())
         .map(|event| (&event.owner, &event.from))
         .collect();

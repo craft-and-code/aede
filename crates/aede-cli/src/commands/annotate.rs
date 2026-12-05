@@ -1098,8 +1098,9 @@ pub fn notes(args: &Args) -> Res {
         return super::export::emit(args, &user::to_json(&data).to_string_pretty());
     }
     if let Some(path) = args.value("import") {
-        let incoming = user::load(std::path::Path::new(path))?
+        let mut incoming = user::load(std::path::Path::new(path))?
             .ok_or_else(|| format!("cannot read {path}: personal export does not exist"))?;
+        user::reconcile_import(&mut incoming, &data, &catalog);
         let report = user::merge(&mut data, incoming);
         write(args, &mut data, &catalog)?;
         println!(

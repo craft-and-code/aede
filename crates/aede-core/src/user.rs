@@ -68,7 +68,7 @@ mod playlists;
 mod queue;
 #[path = "user_relink.rs"]
 mod relink;
-pub use identity::{Attachment, TrackIdentity, reconcile};
+pub use identity::{Attachment, TrackIdentity, reconcile, reconcile_import};
 pub(crate) use identity::{playback_relocation_candidates, reconcile_played_tracks};
 pub use playback::{
     PLAYBACK_ENTRY_LIMIT, PLAYBACK_PROFILE_LIMIT, PLAYBACK_STATE_LIMIT, PlaybackEntry,

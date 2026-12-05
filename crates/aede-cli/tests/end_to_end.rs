@@ -10211,3 +10211,302 @@ fn m0_audit_playlist_exports_keep_first_exact_annotation_precedence_for_the_loca
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_reimporting_personal_data_after_a_proven_move_is_idempotent() {
+    use aede_core::{json, model::EntityKind, store, user};
+
+    const NOTE: &str = "Retained imported note\nwith its trailing newline.\n";
+    const LOCAL_NOTE: &str = "Current canonical note\n";
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let origin = Sandbox::new("notes-reimport-origin");
+        let music = origin.dir.join("music");
+        let old_folder = music.join("Old");
+        std::fs::create_dir_all(&old_folder).unwrap();
+        let music = music.canonicalize().unwrap();
+        let old_folder = music.join("Old");
+        let new_folder = music.join("New");
+        let old_file = old_folder.join("01.flac");
+        std::fs::copy(library_flac(), &old_file).unwrap();
+        let source_bytes = std::fs::read(&old_file).unwrap();
+        let filename = if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        };
+        let origin_catalog_path = origin.dir.join(filename);
+        store::save_catalog_only(&Default::default(), &origin_catalog_path).unwrap();
+        let (out, err, success) = origin.run(&["scan", music.to_str().unwrap()]);
+        assert!(success, "initial scan: {out} {err}");
+        let original_catalog = store::load(&origin_catalog_path).unwrap().unwrap();
+        assert_eq!(original_catalog.tracks.len(), 1);
+        let old_ref = user::EntityRef::of(&original_catalog, EntityKind::Track, 0).unwrap();
+        let mut original = user::UserData::default();
+        let annotation = original.entry(user::LOCAL_USER, &old_ref, 10);
+        annotation.note = Some(NOTE.into());
+        annotation.rating = Some(4);
+        original.record_play(user::Play {
+            owner: user::LOCAL_USER.into(),
+            track: old_ref.clone(),
+            at: 20,
+            ms_played: 1000,
+            position_ms: Some(1000),
+            completed: false,
+        });
+        let origin_user_path = user::user_path(&origin.dir);
+        user::save(&original, &origin_user_path).unwrap();
+        let origin_user_bytes = std::fs::read(&origin_user_path).unwrap();
+        let origin_catalog_bytes = std::fs::read(&origin_catalog_path).unwrap();
+        let export = origin.dir.join("old-personal-export.json");
+        let (out, err, success) =
+            origin.run(&["notes", "--export", "--output", export.to_str().unwrap()]);
+        assert!(success, "real personal export: {out} {err}");
+        let export_bytes = std::fs::read(&export).unwrap();
+        let exported = user::load(&export).unwrap().unwrap();
+        assert_eq!(exported.annotations, original.annotations);
+        assert_eq!(
+            exported.track_identities.len(),
+            1,
+            "the export holds proven original-file evidence"
+        );
+        std::fs::rename(&old_folder, &new_folder).unwrap();
+        let new_file = new_folder.join("01.flac");
+        for case in ["fresh", "older", "newer", "undo", "ambiguous"] {
+            if case == "ambiguous" {
+                let other = music.join("Other");
+                std::fs::create_dir(&other).unwrap();
+                std::fs::copy(&new_file, other.join("01.flac")).unwrap();
+            }
+            let target = Sandbox::new("notes-reimport-target");
+            let catalog_path = target.dir.join(filename);
+            store::save_catalog_only(&Default::default(), &catalog_path).unwrap();
+            let (out, err, success) = target.run(&["scan", music.to_str().unwrap()]);
+            assert!(success, "current scan: {out} {err}");
+            let catalog = store::load(&catalog_path).unwrap().unwrap();
+            assert_eq!(
+                catalog.tracks.len(),
+                if case == "ambiguous" { 2 } else { 1 }
+            );
+            let current_track = catalog
+                .tracks
+                .iter()
+                .find(|track| {
+                    catalog.file(track.file_id).unwrap().path == new_file.to_str().unwrap()
+                })
+                .unwrap();
+            let current_ref =
+                user::EntityRef::of(&catalog, EntityKind::Track, current_track.id).unwrap();
+            assert_ne!(old_ref, current_ref);
+            assert!(old_ref.resolve(&catalog).is_none());
+            let mut destination = if case == "undo" {
+                exported.clone()
+            } else {
+                user::UserData::default()
+            };
+            destination.entry("other-owner", &current_ref, 90).note =
+                Some("Other owner's exact note\n".into());
+            destination.record_play(user::Play {
+                owner: "other-owner".into(),
+                track: current_ref.clone(),
+                at: 100,
+                ms_played: 500,
+                position_ms: Some(500),
+                completed: false,
+            });
+            if matches!(case, "older" | "newer") {
+                destination
+                    .entry(
+                        user::LOCAL_USER,
+                        &current_ref,
+                        if case == "older" { 5 } else { 30 },
+                    )
+                    .note = Some(LOCAL_NOTE.into());
+                destination.record_play(user::Play {
+                    owner: user::LOCAL_USER.into(),
+                    track: current_ref.clone(),
+                    at: 20,
+                    ms_played: 1000,
+                    position_ms: Some(1000),
+                    completed: false,
+                });
+            }
+            if case == "undo" {
+                let id = destination
+                    .relink(user::LOCAL_USER, &old_ref, &current_ref, &catalog, 40)
+                    .unwrap();
+                destination.undo_relink(user::LOCAL_USER, id, 41).unwrap();
+                assert!(
+                    destination
+                        .relinks
+                        .iter()
+                        .any(|event| event.undone_at.is_some())
+                );
+            }
+            let bob_annotations: Vec<_> = destination
+                .annotations
+                .iter()
+                .filter(|row| row.owner == "other-owner")
+                .cloned()
+                .collect();
+            let bob_plays: Vec<_> = destination
+                .plays
+                .iter()
+                .filter(|row| row.owner == "other-owner")
+                .cloned()
+                .collect();
+            let bob_counts: Vec<_> = destination
+                .counts
+                .iter()
+                .filter(|row| row.owner == "other-owner")
+                .cloned()
+                .collect();
+            let private_path = user::user_path(&target.dir);
+            user::save(&destination, &private_path).unwrap();
+            let protected: Vec<_> = [
+                catalog_path.clone(),
+                target.dir.join("sources.json"),
+                target.dir.join("conclusions.json"),
+            ]
+            .into_iter()
+            .map(|path| {
+                let bytes = std::fs::read(&path).ok();
+                (path, bytes)
+            })
+            .collect();
+            let mut first_import_bytes = None;
+            for attempt in 1..=2 {
+                let label = format!("sqlite={sqlite}, case={case}, import={attempt}");
+                let (out, err, success) =
+                    target.run(&["notes", "--import", export.to_str().unwrap()]);
+                assert!(success, "{label}: {out} {err}");
+                let restored = user::load(&private_path).unwrap().unwrap();
+                let expected_ref = if matches!(case, "undo" | "ambiguous") {
+                    &old_ref
+                } else {
+                    &current_ref
+                };
+                let expected_note = if case == "newer" { LOCAL_NOTE } else { NOTE };
+                let mine: Vec<_> = restored
+                    .annotations
+                    .iter()
+                    .filter(|row| row.owner == user::LOCAL_USER)
+                    .collect();
+                if mine.len() != 1
+                    || mine[0].target != *expected_ref
+                    || mine[0].note.as_deref() != Some(expected_note)
+                {
+                    failures.push(format!(
+                        "{label}: annotations {:?}, expected one note at {} with {expected_note:?}",
+                        mine.iter()
+                            .map(|row| (row.target.to_token(), row.note.as_deref()))
+                            .collect::<Vec<_>>(),
+                        expected_ref.to_token()
+                    ));
+                }
+                let plays: Vec<_> = restored
+                    .plays
+                    .iter()
+                    .filter(|row| row.owner == user::LOCAL_USER)
+                    .collect();
+                if plays.len() != 1
+                    || plays[0].track != *expected_ref
+                    || plays[0].ms_played != 1000
+                    || plays[0].position_ms != Some(1000)
+                {
+                    failures.push(format!(
+                        "{label}: listens {:?}, expected the single original listen",
+                        plays
+                            .iter()
+                            .map(|row| (row.track.to_token(), row.ms_played, row.position_ms))
+                            .collect::<Vec<_>>()
+                    ));
+                }
+                let counts: Vec<_> = restored
+                    .counts
+                    .iter()
+                    .filter(|row| row.owner == user::LOCAL_USER)
+                    .collect();
+                if counts.len() != 1 || counts[0].track != *expected_ref || counts[0].count != 1 {
+                    failures.push(format!(
+                        "{label}: counters {:?}, expected one unchanged count",
+                        counts
+                            .iter()
+                            .map(|row| (row.track.to_token(), row.count))
+                            .collect::<Vec<_>>()
+                    ));
+                }
+                assert_eq!(
+                    restored
+                        .annotations
+                        .iter()
+                        .filter(|row| row.owner == "other-owner")
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    bob_annotations
+                );
+                assert_eq!(
+                    restored
+                        .plays
+                        .iter()
+                        .filter(|row| row.owner == "other-owner")
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    bob_plays
+                );
+                assert_eq!(
+                    restored
+                        .counts
+                        .iter()
+                        .filter(|row| row.owner == "other-owner")
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    bob_counts
+                );
+                let (out, err, success) = target.run(&["notes", "--waiting", "--json", "--all"]);
+                assert!(success, "{label}, waiting: {err}");
+                let waiting = json::parse(&out).unwrap();
+                let actual: Vec<_> = waiting
+                    .as_arr()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row.field_str("reference").unwrap())
+                    .collect();
+                let expected = if matches!(case, "undo" | "ambiguous") {
+                    vec![old_ref.to_token()]
+                } else {
+                    Vec::new()
+                };
+                if actual != expected {
+                    failures.push(format!(
+                        "{label}: waiting {actual:?}, expected {expected:?}"
+                    ));
+                }
+                let current_bytes = std::fs::read(&private_path).unwrap();
+                if let Some(first) = &first_import_bytes {
+                    if &current_bytes != first {
+                        failures.push(format!(
+                            "{label}: the identical second import rewrote personal data"
+                        ));
+                    }
+                } else {
+                    first_import_bytes = Some(current_bytes);
+                }
+                for (path, bytes) in &protected {
+                    assert_eq!(&std::fs::read(path).ok(), bytes);
+                }
+                assert_eq!(std::fs::read(&export).unwrap(), export_bytes);
+                for file in &catalog.files {
+                    assert_eq!(std::fs::read(&file.path).unwrap(), source_bytes);
+                }
+            }
+        }
+        assert_eq!(
+            std::fs::read(origin_catalog_path).unwrap(),
+            origin_catalog_bytes
+        );
+        assert_eq!(std::fs::read(origin_user_path).unwrap(), origin_user_bytes);
+        assert_eq!(std::fs::read(new_file).unwrap(), source_bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
