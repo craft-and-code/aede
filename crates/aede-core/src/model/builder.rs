@@ -258,14 +258,20 @@ impl Builder {
         // MBIDs encountered along the way enrich the artist they name — both
         // of them, since an album artist's identifier used to be read by
         // nothing at all and is exactly as good as a track artist's.
-        for (ids, tag) in [
-            (&artist_ids, "musicbrainz_artistid"),
-            (&album_artist_ids, "musicbrainz_albumartistid"),
+        for (names, ids, tag) in [
+            (&artist_names, &artist_ids, "musicbrainz_artistid"),
+            (
+                &album_artist_names,
+                &album_artist_ids,
+                "musicbrainz_albumartistid",
+            ),
         ] {
             // One name and one identifier, or nothing — the same rule
             // `named_once` applies, and for the same reason: with two of
             // either, position is not evidence of which belongs to which.
-            let (Some(mbid), [id]) = (only_one(tags.all(tag)), ids.as_slice()) else {
+            let ([_], Some(mbid), [id]) =
+                (names.as_slice(), only_one(tags.all(tag)), ids.as_slice())
+            else {
                 continue;
             };
             if let Some(artist) = self.catalog.artists.get_mut(*id as usize) {

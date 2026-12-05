@@ -419,3 +419,140 @@ fn m0_audit_label_identity_positions_do_not_cross_native_and_id3_blocks() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_album_artist_identity_stays_ambiguous_after_placeholder_filtering() {
+    const ID: &str = "11111111-1111-4111-8111-111111111111";
+    const OTHER_ID: &str = "22222222-2222-4222-8222-222222222222";
+    let original = include_bytes!("../../tests/fixtures/track.flac");
+    let mut failures = Vec::new();
+    for key in ["ALBUMARTISTS", "ALBUMARTIST"] {
+        for (case, names, ids, expected, compilation) in [
+            (
+                "one real name",
+                vec!["Example Curator"],
+                vec![ID],
+                Some(ID),
+                false,
+            ),
+            (
+                "placeholder only",
+                vec!["Various Artists"],
+                vec![ID],
+                None,
+                true,
+            ),
+            (
+                "placeholder first",
+                vec!["Various Artists", "Example Curator"],
+                vec![ID],
+                None,
+                true,
+            ),
+            (
+                "placeholder last",
+                vec!["Example Curator", "Various Artists"],
+                vec![ID],
+                None,
+                true,
+            ),
+            (
+                "other placeholder spelling",
+                vec!["VA", "Example Curator"],
+                vec![ID],
+                None,
+                true,
+            ),
+            (
+                "two real names",
+                vec!["Example Curator", "Other Curator"],
+                vec![ID],
+                None,
+                false,
+            ),
+            (
+                "two identifiers",
+                vec!["Example Curator"],
+                vec![ID, OTHER_ID],
+                None,
+                false,
+            ),
+            (
+                "no identifier",
+                vec!["Example Curator"],
+                vec![],
+                None,
+                false,
+            ),
+        ] {
+            let mut fields = vec![
+                ("TITLE", "Song"),
+                ("ARTIST", "Example Performer"),
+                ("ALBUM", "Edition"),
+                ("DATE", "2000"),
+            ];
+            fields.extend(names.iter().map(|name| (key, *name)));
+            fields.extend(ids.iter().map(|id| ("MUSICBRAINZ_ALBUMARTISTID", *id)));
+            let bytes = with_comments(original, &vorbis_block(&fields));
+            let fixture = super::super::test_support::BinaryFile::new("flac", &bytes);
+            for (reader, tags) in [
+                ("path", fixture.read().unwrap()),
+                ("descriptor", fixture.read_from_file().unwrap()),
+            ] {
+                assert_eq!(tags.first("title"), Some("Song"));
+                assert_eq!(tags.properties.codec, "flac");
+                let catalog = crate::model::build(
+                    vec![crate::model::ScannedFile {
+                        path: fixture.path().to_str().unwrap().into(),
+                        size: bytes.len() as u64,
+                        mtime: 1,
+                        tags,
+                        folder_cover: None,
+                        sidecar: None,
+                        integrity: None,
+                        fingerprint: None,
+                    }],
+                    Vec::new(),
+                    1,
+                    &[],
+                );
+                assert!(catalog.find_artist("Various Artists").is_none());
+                assert!(catalog.find_artist("VA").is_none());
+                assert_eq!(catalog.releases[0].is_compilation, compilation);
+                assert_eq!(catalog.find_artist("Example Performer").unwrap().mbid, None);
+                if compilation {
+                    assert_eq!(catalog.releases[0].album_artist_id, None);
+                }
+                let actual = catalog
+                    .find_artist("Example Curator")
+                    .and_then(|artist| artist.mbid.as_deref());
+                if actual != expected {
+                    failures.push(format!("{key}/{case}/{reader}: curator acquired {actual:?}, expected {expected:?}; removing a placeholder cannot prove which artist one identifier names"));
+                }
+                let sqlite = fixture.path().with_file_name("catalog.sqlite3");
+                crate::store::save_catalog_only(&catalog, &sqlite).unwrap();
+                let indexed = crate::store::load_catalog_only(&sqlite).unwrap().unwrap();
+                assert_eq!(
+                    indexed
+                        .find_artist("Example Curator")
+                        .map(|artist| &artist.mbid),
+                    catalog
+                        .find_artist("Example Curator")
+                        .map(|artist| &artist.mbid)
+                );
+                assert_eq!(indexed.releases[0].is_compilation, compilation);
+                let restored = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+                assert_eq!(
+                    restored
+                        .find_artist("Example Curator")
+                        .map(|artist| &artist.mbid),
+                    catalog
+                        .find_artist("Example Curator")
+                        .map(|artist| &artist.mbid)
+                );
+            }
+            assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
