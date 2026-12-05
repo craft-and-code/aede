@@ -1377,6 +1377,34 @@ pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::St
     Ok(data)
 }
 
+// Legacy absent/null defaults remain readable, but a supplied annotation
+// value must never disappear when a protected read/modify/save publishes it.
+fn validate_annotation_fields(row: &crate::json::Json) -> Result<(), crate::store::StoreError> {
+    use crate::store::stored_fields;
+    stored_fields(
+        row,
+        &["note"],
+        |value| value.as_str().is_some(),
+        "invalid personal annotation text",
+    )?;
+    stored_fields(
+        row,
+        &["created_at", "updated_at"],
+        |value| value.as_u64().is_some(),
+        "invalid personal annotation date",
+    )?;
+    stored_fields(
+        row,
+        &["tags"],
+        |value| {
+            value
+                .as_arr()
+                .is_some_and(|tags| tags.iter().all(|tag| tag.as_str().is_some()))
+        },
+        "invalid personal annotation tags",
+    )
+}
+
 fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::StoreError> {
     value
         .check_pretty_size(USER_MAX_BYTES)
@@ -1449,6 +1477,19 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
         .and_then(|v| v.as_arr())
         .unwrap_or(&[])
     {
+        validate_annotation_fields(row)?;
+        crate::store::stored_fields(
+            row,
+            &["loved"],
+            |value| value.as_bool().is_some(),
+            "invalid personal favourite",
+        )?;
+        crate::store::stored_fields(
+            row,
+            &["rating"],
+            |value| value.as_u32().is_some(),
+            "invalid personal rating",
+        )?;
         let Some(target) = row
             .field_str("target")
             .and_then(|t| EntityRef::parse_token(&t))
@@ -1522,6 +1563,13 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
         .and_then(|value| value.as_arr())
         .unwrap_or(&[])
     {
+        validate_annotation_fields(row)?;
+        crate::store::stored_fields(
+            row,
+            &["source_id"],
+            |value| value.as_str().is_some(),
+            "invalid personal relation source identity",
+        )?;
         let (Some(source), Some(kind), Some(target), Some(provenance)) = (
             row.field_str("source")
                 .and_then(|value| EntityRef::parse_token(&value)),

@@ -156,6 +156,8 @@ catalog.
 
 Complete personal imports reconcile incoming references against the current catalogue before merging. Confirmed relocations therefore retain timestamp/max-count/multiset rules and repeated-import idempotence. Both incoming and current undone track reattachments veto inferred moves; ambiguous or unsupported identities remain waiting, and importing audit history never replays its commands. The 64 MiB incoming and normalized persistent byte budgets both apply before admitting a personal document, including legacy defaults.
 
+Supplied non-null annotation fields retain their types at the shared personal-document boundary. Notes and relationship source IDs are strings, tags are arrays of strings, favourites are booleans, ratings fit unsigned 32-bit integers, and annotation dates fit unsigned 64-bit integers. Malformed values refuse the complete document before import or protected rewriting can replace current notes. Missing/null legacy defaults, existing 1–5 rating clamping and unknown additions retain their previous compatibility. This applies to entity and relationship annotations, including portable rules and backup admission, without changing the storage version.
+
 ## Which is the same question as "several users"
 
 The [account model](accounts.md) preserves the owner boundary prepared here.

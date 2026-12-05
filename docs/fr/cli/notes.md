@@ -6,6 +6,8 @@ En conflit, la note la plus récente gagne et les remplacements sont signalés ;
 
 note TYPE NOM lit/écrit une note précise ; backup sauvegarde l’ensemble des données ; rules les décisions reproductibles de sources/graphe. Garder les exports privés : notes et références peuvent être personnelles. L’import utilise la même limite de 64 Mio d’octets bruts et la même validation que le magasin personnel, espaces compris. Sa représentation persistante normalisée doit aussi tenir dans cette limite, y compris les valeurs par défaut ajoutées aux anciens documents ; un dépassement refuse l’import sans remplacer les données actuelles.
 
+La lecture des annotations refuse les notes, étiquettes, favoris, notes chiffrées et dates non nulles dont le type est invalide, avant qu’une modification ou un import puisse remplacer les données actuelles. Les étiquettes doivent être des chaînes ; les dates, des entiers non signés ; les notes chiffrées doivent tenir dans leur type entier stocké. Les valeurs absentes/nulles des anciens documents et le bornage existant des notes entre 1 et 5 restent compatibles. Le même contrôle protège les notes de relations dans les paquets de règles ; les champs supplémentaires inconnus conservent leur compatibilité existante.
+
 Le déplacement automatique d’une référence de piste exige des preuves d’identité concordantes, dont les tags d’artiste et d’artiste d’album au singulier comme au pluriel. Une ancienne preuve incomplète ne démontre pas un déplacement : la référence reste en attente jusqu’à concordance ou rattachement explicite. Une réconciliation au chemin d’origine actualise les preuves avant un déplacement ultérieur.
 
 ## Syntaxe et arguments

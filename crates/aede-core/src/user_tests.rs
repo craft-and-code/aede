@@ -1434,3 +1434,152 @@ fn credit_annotations_keep_exact_owner_precedence_and_only_unique_identity_alias
             .unwrap()
     );
 }
+
+#[test]
+fn m0_audit_malformed_annotation_fields_refuse_lossy_load_and_save() {
+    use super::test_support::{TemporaryUser, owner_scoped_rows};
+    use crate::json::Json;
+
+    let mut failures = Vec::new();
+    for version in 1..=USER_FORMAT_VERSION {
+        for (table, row) in owner_scoped_rows().into_iter().take(2) {
+            let fields: &[(&str, &[&str])] = if table == "annotations" {
+                &[
+                    ("note", &["42", "false", "[]", "{}"]),
+                    ("loved", &["42", "\"true\"", "[]", "{}"]),
+                    (
+                        "rating",
+                        &["-1", "1.5", "4294967296", "\"4\"", "false", "[]", "{}"],
+                    ),
+                    (
+                        "tags",
+                        &["\"kept\"", "false", "{}", "[\"kept\",42]", "[null]"],
+                    ),
+                    (
+                        "created_at",
+                        &[
+                            "-1",
+                            "1.5",
+                            "18446744073709551616",
+                            "\"10\"",
+                            "false",
+                            "[]",
+                            "{}",
+                        ],
+                    ),
+                    (
+                        "updated_at",
+                        &[
+                            "-1",
+                            "1.5",
+                            "18446744073709551616",
+                            "\"20\"",
+                            "false",
+                            "[]",
+                            "{}",
+                        ],
+                    ),
+                ]
+            } else {
+                &[
+                    ("note", &["42", "false", "[]", "{}"]),
+                    ("source_id", &["42", "false", "[]", "{}"]),
+                    (
+                        "tags",
+                        &["\"kept\"", "false", "{}", "[\"kept\",42]", "[null]"],
+                    ),
+                    (
+                        "created_at",
+                        &[
+                            "-1",
+                            "1.5",
+                            "18446744073709551616",
+                            "\"10\"",
+                            "false",
+                            "[]",
+                            "{}",
+                        ],
+                    ),
+                    (
+                        "updated_at",
+                        &[
+                            "-1",
+                            "1.5",
+                            "18446744073709551616",
+                            "\"20\"",
+                            "false",
+                            "[]",
+                            "{}",
+                        ],
+                    ),
+                ]
+            };
+            for (field, invalid_values) in fields {
+                for invalid in *invalid_values {
+                    let fixture = TemporaryUser::new();
+                    let mut candidate = row.clone();
+                    candidate.set(field, crate::json::parse(invalid).unwrap());
+                    let mut document = Json::obj();
+                    document.set("format_version", version.into());
+                    document.set(table, Json::Arr(vec![candidate]));
+                    let bytes = document.to_string_pretty();
+                    std::fs::write(fixture.path(), &bytes).unwrap();
+                    let outcome = load(&fixture.path())
+                        .and_then(|loaded| save(&loaded.unwrap(), &fixture.path()));
+                    if outcome.is_ok() || std::fs::read(fixture.path()).unwrap() != bytes.as_bytes()
+                    {
+                        failures.push(format!(
+                            "v{version} {table}.{field}={invalid}: lossy rewrite accepted"
+                        ));
+                    }
+                }
+            }
+            // Legacy absent/null defaults, ordinary text, and old rating
+            // clamping remain compatible; unknown additions are not ours to interpret.
+            for nulls in [false, true] {
+                let mut candidate = row.clone();
+                if nulls {
+                    for (field, _) in fields {
+                        candidate.set(field, Json::Null);
+                    }
+                }
+                candidate.set("future_annotation_field", Json::obj());
+                let mut document = Json::obj();
+                document.set("format_version", version.into());
+                document.set(table, Json::Arr(vec![candidate]));
+                let loaded = from_json(&document).unwrap();
+                assert_eq!(
+                    to_json(&from_json(&to_json(&loaded)).unwrap()),
+                    to_json(&loaded)
+                );
+            }
+            if table == "annotations" {
+                for (rating, expected) in [(0u32, 1), (1, 1), (5, 5), (9, 5)] {
+                    let mut candidate = row.clone();
+                    candidate.set("rating", rating.into());
+                    candidate.set("loved", Json::Bool(false));
+                    candidate.set("created_at", 0u64.into());
+                    candidate.set("updated_at", 0u64.into());
+                    candidate.set("tags", Json::Arr(vec!["été 音楽".into(), "".into()]));
+                    let mut document = Json::obj();
+                    document.set("format_version", version.into());
+                    document.set(table, Json::Arr(vec![candidate]));
+                    let loaded = from_json(&document).unwrap();
+                    assert_eq!(loaded.annotations[0].rating, Some(expected));
+                    assert_eq!(loaded.annotations[0].note.as_deref(), Some("Private note"));
+                    assert!(loaded.annotations[0].tags.contains("été 音楽"));
+                    assert_eq!(
+                        to_json(&from_json(&to_json(&loaded)).unwrap()),
+                        to_json(&loaded)
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{}\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

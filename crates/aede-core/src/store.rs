@@ -675,7 +675,7 @@ pub(crate) fn analysis_from_json(item: &Json) -> Result<FileAnalysis, StoreError
     })
 }
 
-fn stored_fields(
+pub(crate) fn stored_fields(
     item: &Json,
     fields: &[&str],
     valid: impl Fn(&Json) -> bool,

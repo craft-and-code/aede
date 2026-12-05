@@ -6,6 +6,8 @@ On collisions, newer notes win and replaced values are reported; play counts ret
 
 Use note KIND NAME to read/write one exact note, backup for a complete data snapshot, and rules for reproducible source/graph decisions. Keep exports private because notes and file-based references can be personal. Import uses the same 64 MiB raw-input budget and validation as the personal store, including whitespace. Its normalized persistent representation must also fit that budget, including defaults added for older documents; an exceeded bound refuses the import without replacing current data.
 
+Personal annotation admission refuses supplied non-null notes, tags, favourite flags, ratings and dates of the wrong type before a read/modify/save or import can replace current data. Tags must contain only strings; dates must be unsigned integers and ratings must fit their stored integer type. Missing/null legacy defaults and the existing 1–5 rating clamping remain compatible. The same guard protects relationship notes in rules bundles; unknown additional fields keep their existing compatibility.
+
 Automatic track relocation requires matching retained identity evidence, including singular and plural artist/album-artist tags. Missing legacy evidence does not prove a move; the reference stays waiting until it can be matched or explicitly reattached. Reconciliation at the original path refreshes the evidence before a later move.
 
 ## Syntax and arguments

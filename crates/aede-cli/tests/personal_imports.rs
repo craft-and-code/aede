@@ -303,3 +303,135 @@ fn m0_audit_history_clear_counts_imported_external_visits_before_confirmation() 
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_personal_and_rules_import_refuse_malformed_notes_before_merging() {
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let library = PersonalLibrary::new();
+        if sqlite {
+            let json_path = aede_core::store::catalog_path(&library.dir);
+            let sqlite_path = library.dir.join("catalog.sqlite3");
+            aede_core::store::save(&library.catalog, &sqlite_path).unwrap();
+            std::fs::remove_file(json_path).unwrap();
+        }
+        let mut current = library.data();
+        current.entry("another-owner", &library.track, 1).note =
+            Some("Foreign private note".into());
+        let relation = aede_core::graph::RelationRef {
+            source: library.track.clone(),
+            kind: "example".into(),
+            target: library.track.clone(),
+            provenance: "manual".into(),
+            source_id: None,
+        };
+        current.relation_entry(LOCAL_USER, &relation, 1).note =
+            Some("Keep this relation note".into());
+        library.save(&current);
+        let sources_path = aede_core::sources::sources_path(&library.dir);
+        aede_core::sources::save(&Default::default(), &sources_path).unwrap();
+        let stores: Vec<_> = [
+            "user.json",
+            "catalog.json",
+            "catalog.sqlite3",
+            "sources.json",
+            "conclusions.json",
+        ]
+        .into_iter()
+        .map(|name| (name, std::fs::read(library.dir.join(name)).ok()))
+        .collect();
+        for command in ["notes", "rules"] {
+            library.save(&current);
+            let mut incoming = UserData::default();
+            if command == "notes" {
+                incoming.entry(LOCAL_USER, &library.track, 100).note =
+                    Some("Valid replacement".into());
+            } else {
+                let entry = incoming.relation_entry(LOCAL_USER, &relation, 100);
+                entry.note = Some("Private relation".into());
+                entry.tags.insert("retained tag".into());
+            }
+            let mut personal = user::to_json(&incoming);
+            let table = if command == "notes" {
+                "annotations"
+            } else {
+                "relation_annotations"
+            };
+            let mut rows = personal.get(table).unwrap().as_arr().unwrap().to_vec();
+            rows[0].set("note", Json::Num(42.0));
+            personal.set(table, Json::Arr(rows));
+            let document = if command == "notes" {
+                personal
+            } else {
+                let mut root = aede_core::portable_rules::to_json(&incoming, &Default::default());
+                root.set("user", personal);
+                root
+            };
+            let bytes = document.to_string_pretty();
+            let path = library.dir.join(format!("{command}-invalid.json"));
+            std::fs::write(&path, &bytes).unwrap();
+            let output = library.run(&[command, "--import", path.to_str().unwrap()]);
+            if output.status.success() {
+                failures.push(format!(
+                    "sqlite={sqlite} {command}: malformed note imported: {output:?}"
+                ));
+            }
+            for (name, before) in &stores {
+                if std::fs::read(library.dir.join(name)).ok() != *before {
+                    failures.push(format!(
+                        "sqlite={sqlite} {command}: {name} changed after malformed import"
+                    ));
+                }
+            }
+            assert_eq!(std::fs::read(path).unwrap(), bytes.as_bytes());
+            library.save(&current);
+            let valid = if command == "notes" {
+                user::to_json(&incoming)
+            } else {
+                aede_core::portable_rules::to_json(&incoming, &Default::default())
+            };
+            let valid_bytes = valid.to_string_pretty();
+            let valid_path = library.dir.join(format!("{command}-valid.json"));
+            std::fs::write(&valid_path, &valid_bytes).unwrap();
+            let imported = library.run(&[command, "--import", valid_path.to_str().unwrap()]);
+            assert!(imported.status.success(), "{imported:?}");
+            let after = library.data();
+            assert_eq!(
+                after
+                    .find("another-owner", &library.track)
+                    .unwrap()
+                    .note
+                    .as_deref(),
+                Some("Foreign private note")
+            );
+            if command == "notes" {
+                assert_eq!(
+                    after
+                        .find(LOCAL_USER, &library.track)
+                        .unwrap()
+                        .note
+                        .as_deref(),
+                    Some("Valid replacement")
+                );
+            } else {
+                assert_eq!(
+                    after
+                        .find_relation(LOCAL_USER, &relation)
+                        .unwrap()
+                        .note
+                        .as_deref(),
+                    Some("Private relation")
+                );
+            }
+            assert_eq!(std::fs::read(valid_path).unwrap(), valid_bytes.as_bytes());
+            for (name, before) in stores.iter().filter(|(name, _)| *name != "user.json") {
+                assert_eq!(
+                    std::fs::read(library.dir.join(name)).ok(),
+                    *before,
+                    "valid import changed {name}"
+                );
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
