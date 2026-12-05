@@ -10,6 +10,10 @@ Opus metadata uses the shared container inspector's programme length minus pre-s
 
 FLAC container integrity sums only CRC-verified frame block sizes and compares them with a nonzero declared sample count. Complete-frame truncation and inconsistent known totals are damaged even when surviving checksums match. Unknown totals retain CRC-only scope; existing verdicts need an explicit full recheck.
 
+Ogg integrity retains per-serial ordered page state from BOS/sequence zero through EOS. Whole-page loss/repetition and any unclosed observed stream are damaged even when all remaining page CRCs match; complete chained and multiplexed streams retain their results. Existing Ogg verdicts require `check --full`. This does not decode audio or establish original-file identity.
+
+The shared EOF compatibility rule admits one exact 128-byte ID3v1 trailer after complete Ogg audio, without counting it as a page. Other/truncated/overlong trailers and unclosed streams remain damaged; the trailer never replaces EOS.
+
 The native ID3v1 reader preserves Latin-1 names while retaining valid UTF-8 compatibility and primary-tag precedence. ID3 comments/unsynchronised lyrics recognize the descriptor/body boundary before discarding empty values; descriptors and missing terminators never invent body text. ID3v2.3 genre refinements unescape a doubled opening parenthesis. These text-reader corrections apply to fresh reads; `scan --full` refreshes existing metadata caches without modifying source tags.
 
 Label names and their MusicBrainz identifiers retain empty/repeated positions after key normalization. The builder skips a blank name only after locating its corresponding slot and never interns a blank identifier. Repeated names keep the first known identifier; later slots cannot spill into a different name. Independent Vorbis, ID3, fallback, RIFF INFO and MP4 item lists cannot borrow each other's unpaired values. ID3 preserves these positional fields before general text cleanup, and MP4 admits empty freeform strings. Real FLAC/MP3 fixtures exercise native path/descriptor reads, graph construction, five ID3 encodings and persistence while retaining encoded frames; the existing MP4/RIFF cases gain boundary assertions without losing their former controls. Other text keeps trimming, blank suppression and deduplication; old caches need `scan --full`.
@@ -35,6 +39,8 @@ Cache reuse requires usable source identity. Unknown/pre-epoch modification prec
 CLI conclusion attachment shares Core's programme-duration/member-identity guard. A retained prefix fingerprint rejected by a metadata refresh cannot reappear through `conclusions.json`, in normal or full scans. Same-programme recovery, reintroduced paths and unchanged-byte integrity retain their prior rules; publication removes the obsolete fingerprint before the next cached scan. Real chained Vorbis exercises JSON and SQLite orchestration.
 
 Release barcodes and media descriptions follow the other optional edition facts: later track metadata fills an absent field while the first known value remains authoritative. Ordinary files and image-member metadata share this behavior. Graph rebuilding applies it from retained tags, with JSON/SQLite persistence and input-order controls.
+
+The retained `background_vocals` credit is a performance, with guest/compilation participation, collaborations and performing selections. Composing/producing remain non-performing. Relation rule 7 rebuilds older complete JSON/SQLite graphs in memory without rereading audio or changing credits; a normal scan republishes those relations into existing indexed SQL views.
 
 Filename-derived track and recording titles only drop prefixes that the existing track-number inference admits. A rejected numeric prefix or ordinary initial punctuation remains title text; explicit title tags and admitted numbering retain their priority. Normal catalogue rebuilding applies the correction even when raw metadata is reused.
 
@@ -75,6 +81,8 @@ Human album, artist and release-group tables follow the same selected-programme 
 Genre rankings, completeness and CLI tables use the same direct-track/edition-membership union as queries. A borrowed per-link expansion visits each assertion once and expands edition membership directly, without rescanning all assertions per genre. Duplicate track memberships count once; empty editions and other entity kinds add no implied tracks.
 
 Personal listing/removal/relink/merge/exclusion operations retain their owner namespace, including through accepted aliases. Notes preserve trailing newlines and explicit append/source semantics; rules imports reject unrelated media/preference tables. Raw personal imports use the same bounded loader as ordinary stores. Backup parts remain independently recoverable when conclusions or optional stores are unreadable. See [account isolation](account-isolation.md).
+
+History-removal preflight and domain deletion share one read-only owner-scoped count of native plays, client scrobbles, radio/podcast/video visits and per-track counters. External-only imports require confirmation and can be cleared; the announced scope agrees with the result. Other owners, annotations, durable external totals and retry evidence retain their separate lifetime.
 
 Restore previews align all seven store files with their actual destinations and describe the managed photograph collection separately. The integrity part is admitted and shown even when it is the only supported held part. File-target preflight remains separate from managed-photo validation; the archive and absent stores stay intact.
 
