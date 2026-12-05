@@ -6,6 +6,8 @@ Your music library is not a flat list of files; it is a rich, interconnected tap
 
 The Format column describes the selected audio programme, including tracks inside a data image. Album lists, artist discographies and contribution tables, and release-group editions use those same programme qualities. Paths and byte totals still describe the physical source; an album counts a shared container once.
 
+Album JSON/CSV exports and the detail summary count distinct discs actually present. Missing or zero disc positions count as disc one; positions one and three therefore mean two present discs, not three. Raw tag values and track order are preserved.
+
 ```sh
 aede genre metal            # Survey the albums, and the musicians behind them
 aede label "Blue Note"      # Wander through the catalog of a legendary imprint

@@ -113,7 +113,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             .map(|file| file.properties.clone())
             .collect();
 
-        let discs: BTreeSet<u32> = tracks.iter().map(|t| t.disc_no.unwrap_or(1)).collect();
+        let discs = catalog.release_disc_count(release.id);
         let duration = tracks
             .iter()
             .filter_map(|t| t.duration_ms)
@@ -144,7 +144,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             release.year.map(|y| y.to_string()).unwrap_or_default(),
             release.date.clone().unwrap_or_default(),
             tracks.len().to_string(),
-            discs.len().to_string(),
+            discs.to_string(),
             duration.to_string(),
             size.to_string(),
             join(formats.iter().map(|c| c.to_string())),

@@ -927,3 +927,137 @@ fn m0_audit_local_inspection_and_listings_preserve_literal_sgr_metadata() {
     assert_eq!(std::fs::read(fixture).unwrap(), original);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_album_exports_and_detail_share_zero_disc_and_present_disc_counts() {
+    let cases = [
+        ("Zero with absent", Some("0"), None, 1usize),
+        ("Zero with one", Some("0"), Some("1"), 1),
+        ("Present discs one and three", Some("1"), Some("3"), 2),
+    ];
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let library = Library::new();
+        let files = cases
+            .iter()
+            .flat_map(|(album, first, second, _)| {
+                [*first, *second]
+                    .into_iter()
+                    .enumerate()
+                    .map(move |(index, disc)| {
+                        let mut tags = tags::RawTags::default();
+                        for (field, value) in [
+                            ("artist", "Ensemble"),
+                            ("albumartist", "Ensemble"),
+                            ("album", *album),
+                        ] {
+                            tags.insert(field, value);
+                        }
+                        tags.insert("title", format!("Song {index}"));
+                        tags.insert("tracknumber", (index + 1).to_string());
+                        if let Some(disc) = disc {
+                            tags.insert("discnumber", disc);
+                        }
+                        tags.properties.codec = "flac".into();
+                        tags.properties.duration_ms = Some(1000);
+                        ScannedFile {
+                            path: format!("/music/{album}/{index:02}.flac"),
+                            size: 10,
+                            mtime: 1,
+                            tags,
+                            folder_cover: None,
+                            sidecar: None,
+                            integrity: None,
+                            fingerprint: None,
+                        }
+                    })
+            })
+            .collect();
+        let catalog = model::build(files, vec!["/music".into()], 1, &[]);
+        let catalog_path = library.0.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &catalog_path).unwrap();
+        assert_eq!(store::catalog_path(&library.0), catalog_path);
+        let loaded = store::load(&catalog_path).unwrap().unwrap();
+        assert_eq!(loaded.releases.len(), 3);
+        for (album, _, _, expected) in cases {
+            let release = loaded
+                .releases
+                .iter()
+                .find(|release| release.title == album)
+                .unwrap();
+            assert_eq!(loaded.release_disc_count(release.id), expected);
+        }
+        let paths = [
+            catalog_path,
+            library.0.join(store::CATALOG_FILE),
+            conclusions::conclusions_path(&library.0),
+            aede_core::user::user_path(&library.0),
+            aede_core::sources::sources_path(&library.0),
+        ];
+        let snapshot = || {
+            paths
+                .iter()
+                .map(|path| path.exists().then(|| std::fs::read(path).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let before = snapshot();
+        let run = |values: &[&str]| {
+            let output = Command::new(env!("CARGO_BIN_EXE_aede"))
+                .args(values)
+                .arg("--data")
+                .arg(&library.0)
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let report = json::parse(&run(&["albums", "--all", "--json"])).unwrap();
+        let rows = report.as_arr().unwrap();
+        let csv = run(&["albums", "--all", "--csv"]);
+        let mut lines = csv.lines();
+        let header: Vec<_> = lines.next().unwrap().split(',').collect();
+        let album_column = header.iter().position(|field| *field == "album").unwrap();
+        let disc_column = header.iter().position(|field| *field == "discs").unwrap();
+        let csv_rows: Vec<Vec<_>> = lines.map(|line| line.split(',').collect()).collect();
+        for (album, _, _, expected) in cases {
+            let row = rows
+                .iter()
+                .find(|row| row.field_str("album").as_deref() == Some(album))
+                .unwrap();
+            if row.field_u64("discs") != Some(expected as u64) {
+                failures.push(format!(
+                    "sqlite={sqlite} JSON {album}: discs={:?} expected={expected}",
+                    row.get("discs")
+                ));
+            }
+            let row = csv_rows
+                .iter()
+                .find(|row| row[album_column] == album)
+                .unwrap();
+            if row[disc_column] != expected.to_string() {
+                failures.push(format!(
+                    "sqlite={sqlite} CSV {album}: discs={} expected={expected}",
+                    row[disc_column]
+                ));
+            }
+            let human = run(&["album", album]);
+            let summary = human
+                .lines()
+                .find(|line| line.contains("2 tracks ·"))
+                .unwrap();
+            if summary.contains("2 discs ·") != (expected == 2) || summary.contains("3 discs ·") {
+                failures.push(format!("sqlite={sqlite} detail {album}: {summary}"));
+            }
+            assert_eq!(snapshot(), before, "album reads must preserve every store");
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "album formats must count discs present, with zero normalized as unnumbered: {failures:#?}"
+    );
+}

@@ -294,3 +294,77 @@ fn m0_audit_query_exports_preserve_selected_programme_formats_and_physical_evide
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_album_rows_count_zero_disc_tags_as_unnumbered_positions() {
+    let cases = [
+        ("Zero with absent", Some("0"), None, 1usize),
+        ("Zero with one", Some("0"), Some("1"), 1),
+        ("Present discs one and three", Some("1"), Some("3"), 2),
+    ];
+    let files = cases
+        .iter()
+        .flat_map(|(album, first, second, _)| {
+            [*first, *second]
+                .into_iter()
+                .enumerate()
+                .map(move |(index, disc)| {
+                    let mut file = crate::model::tests::track(
+                        &format!("/music/{album}/{index:02}.flac"),
+                        &[
+                            ("artist", "Ensemble"),
+                            ("albumartist", "Ensemble"),
+                            ("album", album),
+                        ],
+                        1000,
+                    );
+                    if let Some(disc) = disc {
+                        file.tags.insert("discnumber", disc);
+                    }
+                    file
+                })
+        })
+        .collect();
+    let built = crate::model::build(files, vec!["/music".into()], 1, &[]);
+    let json = crate::store::from_json(&crate::store::to_json(&built)).unwrap();
+    let directory = crate::store_lock::test_support::Directory::new("zero_disc_album_rows");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let sqlite = crate::store::load(&path).unwrap().unwrap();
+    let mut failures = Vec::new();
+    for (storage, catalog) in [("built", &built), ("json", &json), ("sqlite", &sqlite)] {
+        for (album, _, _, expected) in cases {
+            let release = catalog
+                .releases
+                .iter()
+                .find(|release| release.title == album)
+                .unwrap();
+            assert_eq!(
+                catalog.release_disc_count(release.id),
+                expected,
+                "existing zero/unknown and present-disc contract"
+            );
+            let (header, rows) = album_rows(catalog, &[release.id]);
+            let discs = header.iter().position(|field| *field == "discs").unwrap();
+            if rows[0][discs] != expected.to_string() {
+                failures.push(format!(
+                    "{storage} {album}: discs={} expected={expected}",
+                    rows[0][discs]
+                ));
+            }
+        }
+        assert_eq!(
+            catalog
+                .tracks
+                .iter()
+                .filter(|track| track.disc_no == Some(0))
+                .count(),
+            2,
+            "raw zero tags remain explicit in the graph"
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "album rows must count present normalized discs: {failures:#?}"
+    );
+}

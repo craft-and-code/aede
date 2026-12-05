@@ -10,6 +10,8 @@ La bibliothèque relie fichiers, artistes, œuvres et contributions. Chaque enti
 
 La colonne Format décrit le programme audio sélectionné, y compris les morceaux dans une image de données. Les listes d’albums, discographies et contributions d’artistes, ainsi que les éditions présentées par `release-group`, affichent ces mêmes qualités audio. Les chemins et poids décrivent toujours la source physique ; un album compte une seule fois un conteneur partagé.
 
+Les exports JSON/CSV des albums et le résumé de leur page comptent les disques distincts réellement présents. Une position absente ou nulle est comptée comme le disque un ; les positions un et trois représentent donc deux disques présents, pas trois. Les valeurs brutes des tags et l’ordre des pistes sont conservés.
+
 ```sh
 aede genre metal            # albums et musiciens qui y participent
 aede label "Blue Note"      # parcourir les albums de ce label

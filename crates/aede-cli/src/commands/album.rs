@@ -291,7 +291,7 @@ fn print_album(
     // albums and not others is a table nobody can learn, the same rule that
     // keeps `check` reporting in one shape. So the number itself carries the
     // disc, and only where there is more than one to carry.
-    let discs = discs_spanned(catalog, release);
+    let discs = catalog.release_disc_count(release.id);
     let mut t = Table::new(&["#", "Title", "Duration", "Size", "Format", "Artists"])
         .align(0, Align::Right)
         .align(2, Align::Right)
@@ -518,21 +518,6 @@ fn print_album(
         navigation.credit_artist(catalog, artists, &link.credit);
     }
     navigation
-}
-
-/// How many discs the release actually spans.
-///
-/// A missing `disc_no` counts as the first, which is what the model does when
-/// it orders tracks: a single-disc album whose tags omit the field must not
-/// read as a two-disc set.
-fn discs_spanned(catalog: &Catalog, release: &aede_core::model::Release) -> usize {
-    release
-        .track_ids
-        .iter()
-        .filter_map(|&id| catalog.track(id))
-        .map(|t| t.disc_no.unwrap_or(1))
-        .collect::<std::collections::BTreeSet<u32>>()
-        .len()
 }
 
 /// The number as it should be read: `7` on one disc, `2-07` across several.
