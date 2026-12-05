@@ -66,7 +66,11 @@ The shared CLI CSV separator parser refuses quote, CR and LF before report publi
 
 The unfiltered albums inventory retains valid empty editions before sorting and pagination, in human and machine output. Selection filters retain their established fold over matching tracks; presentation/window options alone cannot turn the inventory into a track-only projection.
 
+Album exports and CLI detail summaries share Core’s present-disc count: missing/zero positions count as disc one, distinct positive positions count once and gaps do not invent media. Raw disc tags, ordering and other export columns remain unchanged.
+
 Literal filters preserve punctuation and quote semantics. Runnable continuation commands remain complete, shell-quoted and untruncated; terminal display width/control escaping stays separate from machine exports. Aggregate totals saturate rather than wrapping. Album integrity summaries distinguish partial/no-check evidence from verified intact results.
+
+The closed vocabulary for role text includes retained local relationship names (`credited_as`) already consumed by query evaluation. These names do not become global artist aliases. Known people absent from a requested role remain empty selections; unknown names and explicit identifier comparisons retain their existing admission.
 
 Human inspection, detail/list pages and statistics literalize external text before applying trusted application styles, including metadata that contains otherwise supported SGR sequences. The style-aware table/color renderer keeps its internal contract; source text cannot become application colour or disappear under `NO_COLOR`. Human shared formatters retain the unplayed marker's colour, while JSON/CSV and stored values keep their original bytes.
 
@@ -110,6 +114,8 @@ Directory placements are keyed by actual source ancestry rather than generated o
 
 Direct CLI playback and copy companion remapping share a regular-file UTF-8 reader capped at 16 MiB, checked both before and during reading. Oversized input is refused explicitly rather than loaded without a bound or silently omitted; playlist entry paths never trigger network access during remapping.
 
+Generated/remapped playlist resume and read-back verification compare planned bytes through a shared Core fixed-buffer reader. Different lengths refuse comparison without loading the destination; equal-length reads require equality through EOF and propagate errors. A stale large output cannot force an allocation proportional to its size. Publication, replacement and source/store preservation rules stay unchanged.
+
 Resume probes FFmpeg only when an encode is required; verification/replacement/new outputs retain their stricter tool admission. Ogg stream tags remain mapped and unsupported precision loss is refused rather than silently turning 32-bit or floating audio into lower-depth integer output. Encoder stdout is discarded and stderr fully drained with a 4,096-byte retained tail; interrupted reads retry, failed readers terminate/reap children, and failed outputs never replace the prior destination. [Copy documentation](../copying.md) retains operation-level rules.
 
 Verification accepts valid integer or floating PCM programmes shorter than one millisecond only after bounded native decoding finds real frames. A rounded zero duration cannot admit an empty or inconsistent file.
@@ -134,6 +140,21 @@ Before/after measurement compiled the same harness with `rustc --edition=2024 -C
 | 4,000 | 167.560 ms | 10.613 ms |
 
 The 4,000-album probe improves about 15.8×. This measures that diagnostic workload, not whole-app startup, large real-library memory or target-NAS acceptance.
+
+### Playlist comparison memory
+
+The optional macOS probe runs the real CLI against a matching selection playlist, then a stale sparse 64 MiB destination while the planned text contains 48 bytes:
+
+```sh
+python3 tools/copy-playlist-memory-probe.py --binary "${CARGO_TARGET_DIR:-target}/debug/aede"
+```
+
+| Build | Matching destination peak RSS (bytes) | Stale destination peak RSS (bytes) |
+| --- | ---: | ---: |
+| Before | 21987328 | 89358336 |
+| After | 22249472 | 22200320 |
+
+Each cell is one `/usr/bin/time -l` sample in the CLI debug/test profile on this Mac, with the same fixture and command. Setup is outside the measurement; CLI startup and copy planning are included. The probe checks that the mismatching destination retains its 64 MiB length and that original audio/store bytes remain unchanged, and asserts less than 24 MiB of additional peak RSS relative to the matching control. The ordinary copy regressions separately verify destination bytes on refusal and replacement. The corrected difference is measurement noise rather than a negative allocation. This qualifies the stale-output regression, not arbitrary library sizes, release throughput or other native platforms.
 
 ### Verbose encoder output
 
