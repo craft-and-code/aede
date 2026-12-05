@@ -9565,3 +9565,132 @@ fn m0_audit_fractional_second_query_exports_keep_the_correct_tracks_and_window()
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_numeric_equality_near_zero_cannot_widen_export_or_shift_its_page() {
+    use aede_core::{
+        json, model, store,
+        tags::RawTags,
+        user::{self, EntityRef, LOCAL_USER, PlayCount, UserData},
+    };
+    let catalog = model::build(
+        [Some(0), Some(128), None]
+            .into_iter()
+            .enumerate()
+            .map(|(index, bitrate)| {
+                let mut tags = RawTags::default();
+                tags.insert("title", format!("Song {index}"));
+                tags.insert("artist", "Example Player");
+                tags.insert("album", "Numeric boundaries");
+                tags.properties.bitrate_kbps = bitrate;
+                model::ScannedFile {
+                    path: format!("/music/{index:02}.flac"),
+                    size: 1000,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+    let mut data = UserData::default();
+    data.counts.push(PlayCount {
+        owner: LOCAL_USER.into(),
+        track: EntityRef::of(&catalog, model::EntityKind::Track, 1).unwrap(),
+        count: 1,
+        ..Default::default()
+    });
+    let cases: &[(&str, &[u32])] = &[
+        ("played:1e-16", &[]),
+        ("played:1e-16..1e-16", &[]),
+        ("played:>=1e-16 played:<=1e-16", &[]),
+        ("played:1e-16 OR played:1", &[1]),
+        ("-played:1e-16", &[0, 1, 2]),
+        ("played:0", &[0, 2]),
+        ("played:1", &[1]),
+        ("bitrate:1e-16", &[]),
+        ("bitrate:0", &[0]),
+        ("bitrate:>=0", &[0, 1]),
+    ];
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "numeric-equality-sqlite"
+        } else {
+            "numeric-equality-json"
+        });
+        let path = sandbox.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let user_path = user::user_path(&sandbox.dir);
+        user::save(&data, &user_path).unwrap();
+        let before = (
+            std::fs::read(&path).unwrap(),
+            std::fs::read(&user_path).unwrap(),
+        );
+        for (expression, expected) in cases {
+            for (window, descending, offset, limit) in [
+                (&["--all"][..], false, 0, usize::MAX),
+                (&["--limit=1"][..], false, 0, 1),
+                (
+                    &["--sort=catalog-", "--offset=1", "--limit=1"][..],
+                    true,
+                    1,
+                    1,
+                ),
+            ] {
+                let mut arguments = vec!["query", expression, "--json"];
+                arguments.extend_from_slice(window);
+                let (out, err, success) = sandbox.run(&arguments);
+                assert!(success, "{arguments:?}: {err}");
+                let document = json::parse(&out).unwrap();
+                let actual: Vec<_> = document
+                    .as_arr()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row.field_str("path").unwrap())
+                    .collect();
+                let mut selected = expected.to_vec();
+                if descending {
+                    selected.reverse();
+                }
+                let wanted: Vec<_> = selected
+                    .into_iter()
+                    .skip(offset)
+                    .take(limit)
+                    .map(|id| {
+                        catalog
+                            .file(catalog.track(id).unwrap().file_id)
+                            .unwrap()
+                            .path
+                            .clone()
+                    })
+                    .collect();
+                if actual != wanted {
+                    failures.push(format!(
+                        "sqlite={sqlite}, {arguments:?}: {actual:?}, expected {wanted:?}"
+                    ));
+                }
+            }
+        }
+        assert_eq!(
+            (
+                std::fs::read(path).unwrap(),
+                std::fs::read(user_path).unwrap()
+            ),
+            before
+        );
+        assert!(!sandbox.dir.join("sources.json").exists());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -766,7 +766,7 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
             // put every untagged file in "before 1970".
             None => false,
             Some(value) => match compare {
-                Compare::Equal => (value - wanted).abs() < f64::EPSILON,
+                Compare::Equal => value == *wanted,
                 Compare::Greater => value > *wanted,
                 Compare::AtLeast => value >= *wanted,
                 Compare::Less => value < *wanted,

@@ -209,6 +209,8 @@ La syntaxe est validée lors de l’enregistrement : une expression invalide dan
 
 Les bornes numériques sont finies et positives ou nulles. `bitrate` se mesure en kbps (`bitrate:>=320`) et `samplerate` en Hz. Une durée accepte des secondes ou `minutes:secondes`, avec des minutes entières et des secondes inférieures à 60. Une plage exige au moins une borne et un ordre croissant. Les opérateurs incomplets/répétés et plus de 128 niveaux de parenthèses ou de négation sont refusés.
 
+L’égalité numérique utilise la même borne qu’une plage inclusive réduite à une valeur, sans assimiler une petite borne positive à zéro. Un compteur nul correspond à `played:0` et `played:0..0`, mais pas à `played:1e-16`. Les propriétés inconnues ne satisfont pas les comparaisons numériques, y compris l’égalité à zéro.
+
 Les bornes décimales de durée sont converties directement en millisecondes : `duration:1.001` sélectionne une durée mémorisée de 1001 ms, et les comparaisons/plages inclusives conservent cette borne. Les bornes inférieures à la milliseconde restent fractionnaires, sans arrondi à la milliseconde entière. L’éditeur de requêtes préserve ces bornes lors de l’inspection puis de la recompilation d’une règle.
 
 `played:0` sélectionne les pistes jamais écoutées ; le mot seul `played` recherche du texte. Une sélection vide réussit avec `[]` en JSON ou le seul en-tête CSV.

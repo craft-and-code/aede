@@ -1968,3 +1968,91 @@ fn m0_audit_fractional_second_boundaries_select_the_exact_stored_millisecond() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_numeric_equality_near_zero_agrees_with_point_ranges_and_boolean_composition() {
+    let files = [Some(0), Some(128), None]
+        .into_iter()
+        .enumerate()
+        .map(|(index, bitrate)| {
+            let mut tags = crate::tags::RawTags::default();
+            tags.insert("title", format!("Song {index}"));
+            tags.insert("artist", "Example Player");
+            tags.insert("album", "Numeric boundaries");
+            tags.properties.bitrate_kbps = bitrate;
+            model::ScannedFile {
+                path: format!("/music/{index:02}.flac"),
+                size: 1000,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let built = model::build(files, vec!["/music".into()], 42, &[]);
+    let json = crate::store::from_json(&crate::store::to_json(&built)).unwrap();
+    let directory = crate::store_lock::test_support::Directory::new("numeric_equality_zero");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let mut data = UserData::default();
+    data.counts.push(crate::user::PlayCount {
+        owner: LOCAL_USER.into(),
+        track: EntityRef::of(&built, EntityKind::Track, 1).unwrap(),
+        count: 1,
+        ..Default::default()
+    });
+    let cases: &[(&str, &[Id])] = &[
+        ("played:1e-16", &[]),
+        ("played:=1e-16", &[]),
+        ("played:1e-16..1e-16", &[]),
+        ("played:>=1e-16 played:<=1e-16", &[]),
+        ("played:1e-16 -played:1e-16..1e-16", &[]),
+        ("played:1e-16 OR played:1", &[1]),
+        ("-played:1e-16", &[0, 1, 2]),
+        ("played:0", &[0, 2]),
+        ("played:0..0", &[0, 2]),
+        ("played:1", &[1]),
+        ("played:1..1", &[1]),
+        ("played:>=0", &[0, 1, 2]),
+        ("played:<1e-16", &[0, 2]),
+        ("played:<=1e-16", &[0, 2]),
+        ("played:>1e-16", &[1]),
+        ("played:>=1e-16", &[1]),
+        // Missing properties never satisfy a numeric comparison, even to zero.
+        ("bitrate:1e-16", &[]),
+        ("bitrate:1e-16..1e-16", &[]),
+        ("bitrate:0", &[0]),
+        ("bitrate:128", &[1]),
+        ("bitrate:>=0", &[0, 1]),
+        ("bitrate:>=1e-16 bitrate:<=1e-16", &[]),
+        ("-bitrate:1e-16", &[0, 1, 2]),
+    ];
+    let mut failures = Vec::new();
+    for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+        assert_eq!(
+            catalog
+                .files
+                .iter()
+                .map(|file| file.properties.bitrate_kbps)
+                .collect::<Vec<_>>(),
+            [Some(0), Some(128), None]
+        );
+        let context = Context::new(catalog, &data, LOCAL_USER);
+        for (expression, expected) in cases {
+            let actual = run(
+                &parse(expression).expect("finite nonnegative bounds are valid"),
+                &context,
+            );
+            if actual != *expected {
+                failures.push(format!(
+                    "{phase}: {expression}: {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
