@@ -2056,3 +2056,82 @@ fn m0_audit_numeric_equality_near_zero_agrees_with_point_ranges_and_boolean_comp
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_local_credited_names_are_known_without_becoming_global_artist_aliases() {
+    let mut built = model::build(
+        vec![
+            model::tests::track(
+                "/music/0.flac",
+                &[
+                    ("title", "Written song"),
+                    ("artist", "Lead Player"),
+                    ("composer", "Canonical Writer"),
+                ],
+                1000,
+            ),
+            model::tests::track(
+                "/music/1.flac",
+                &[("title", "Other song"), ("artist", "Lead Player")],
+                1000,
+            ),
+        ],
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    // The printed name belongs to this relationship, not to the Artist row.
+    let composer = built
+        .credits
+        .iter_mut()
+        .find(|credit| credit.role == "composer")
+        .unwrap();
+    composer.credited_as = Some("Pen Writer".into());
+    let writer = composer.artist_id;
+    let raw = crate::store::to_json(&built);
+    let json = crate::store::from_json(&raw).expect("relationship names are valid retained data");
+    assert_eq!(crate::store::to_json(&json), raw);
+    let directory = crate::store_lock::test_support::Directory::new("query_local_credit_name");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let before_sqlite = std::fs::read(&path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let cases: &[(&str, &[Id])] = &[
+        ("composer:\"Canonical Writer\"", &[0]),
+        ("composer:\"Pen Writer\"", &[0]),
+        ("composer:=\"Pen Writer\"", &[0]),
+        ("artist:\"Pen Writer\"", &[0]),
+        ("performer:\"Pen Writer\"", &[]),
+        ("composer:\"Pen Writer\" title:Other", &[]),
+        ("composer:\"Pen Writer\" OR title:Other", &[0, 1]),
+        ("NOT composer:\"Pen Writer\"", &[1]),
+    ];
+    let mut failures = Vec::new();
+    for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+        let artist = catalog.artist(writer).unwrap();
+        assert_eq!(artist.name, "Canonical Writer");
+        assert!(artist.aliases.is_empty());
+        assert!(catalog.find_artists("Pen Writer").0.is_empty());
+        assert_eq!(crate::store::to_json(catalog), raw);
+        let data = UserData::default();
+        let sources = Sources::default();
+        let context = Context::new(catalog, &data, LOCAL_USER).with_sources(&sources);
+        for (expression, expected) in cases {
+            let query = parse(expression).unwrap();
+            assert_eq!(run(&query, &context), *expected, "{phase}: {expression}");
+            let unknown = unknown_values(&query, &context);
+            if !unknown.is_empty() {
+                failures.push(format!(
+                    "{phase}: {expression} was rejected as unknown: {unknown:?}"
+                ));
+            }
+        }
+        assert_eq!(
+            unknown_values(&parse("composer:\"Unknown Writer\"").unwrap(), &context),
+            [("artist".into(), "unknown writer".into())]
+        );
+        assert_eq!(crate::store::to_json(catalog), raw);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), before_sqlite);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

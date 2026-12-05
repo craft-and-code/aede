@@ -52,6 +52,8 @@ Text comparisons search the named field’s titles or names, including artist al
 
 ### Credits and Who Did What
 
+A retained local credit can name a person differently on that relationship (`credited_as`). Role queries recognize that printed name as known text, just as their evaluator does, without creating a global artist alias. A known person absent from the requested role gives an empty selection; a genuinely unknown name remains an error. MusicBrainz identifier comparisons keep their separate rules.
+
 A music catalog is a graph, not a flat table. Aède indexes distinct creative roles so you can query liner notes with surgical accuracy:
 
 - **Role Fields:** `composer`, `lyricist`, `producer`, `engineer`, `performer`, `conductor`, `orchestra`, `choir`, `ensemble`, `soloist`, `remixer`, `featured`, `mainartist`.

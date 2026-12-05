@@ -542,23 +542,29 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                                     .iter()
                                     .any(|alias| text::normalize(alias).contains(&wanted))
                         }
-                    }) || context
-                        .sourced
-                        .credits
-                        .values()
-                        .chain(context.sourced.edition_credits.values())
-                        .flatten()
-                        .any(|credit| {
-                            if by_mbid {
-                                crate::musicbrainz::same_id(&credit.artist_mbid, &wanted)
-                            } else {
-                                text::normalize(&credit.artist_name).contains(&wanted)
-                                    || credit
-                                        .credited_as
-                                        .as_deref()
-                                        .is_some_and(|name| text::normalize(name).contains(&wanted))
-                            }
-                        })
+                    }) || (!by_mbid
+                        && context.catalog.credits.iter().any(|credit| {
+                            credit
+                                .credited_as
+                                .as_deref()
+                                .is_some_and(|name| text::normalize(name).contains(&wanted))
+                        }))
+                        || context
+                            .sourced
+                            .credits
+                            .values()
+                            .chain(context.sourced.edition_credits.values())
+                            .flatten()
+                            .any(|credit| {
+                                if by_mbid {
+                                    crate::musicbrainz::same_id(&credit.artist_mbid, &wanted)
+                                } else {
+                                    text::normalize(&credit.artist_name).contains(&wanted)
+                                        || credit.credited_as.as_deref().is_some_and(|name| {
+                                            text::normalize(name).contains(&wanted)
+                                        })
+                                }
+                            })
                 }
                 _ => true,
             };

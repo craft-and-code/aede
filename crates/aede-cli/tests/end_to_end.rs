@@ -9933,3 +9933,124 @@ fn m0_audit_unfiltered_album_inventory_retains_empty_editions_before_sorting_and
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_query_accepts_a_retained_local_credit_name_before_sorting_and_paging() {
+    use aede_core::{json, model, store, tags::RawTags};
+
+    let files = ["Written song", "Other song"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| {
+            let mut tags = RawTags::default();
+            tags.insert("title", title);
+            tags.insert("artist", "Lead Player");
+            if index == 0 {
+                tags.insert("composer", "Canonical Writer");
+            }
+            tags.properties.duration_ms = Some(1000);
+            model::ScannedFile {
+                path: format!("/music/{index}.flac"),
+                size: 1000,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let mut catalog = model::build(files, vec!["/music".into()], 42, &[]);
+    catalog
+        .credits
+        .iter_mut()
+        .find(|credit| credit.role == "composer")
+        .unwrap()
+        .credited_as = Some("Pen Writer".into());
+    let raw = store::to_json(&catalog);
+    let catalog =
+        store::from_json(&raw).expect("the relationship's printed name is valid catalogue data");
+    assert_eq!(store::to_json(&catalog), raw);
+    assert!(catalog.find_artists("Pen Writer").0.is_empty());
+    let cases: &[(&[&str], &[&str])] = &[
+        (
+            &["composer:\"Canonical Writer\"", "--all"],
+            &["Written song"],
+        ),
+        (&["composer:\"Pen Writer\"", "--all"], &["Written song"]),
+        (&["composer:=\"Pen Writer\"", "--all"], &["Written song"]),
+        (&["artist:\"Pen Writer\"", "--all"], &["Written song"]),
+        (&["performer:\"Pen Writer\"", "--all"], &[]),
+        (&["composer:\"Pen Writer\" title:Other", "--all"], &[]),
+        (&["NOT composer:\"Pen Writer\"", "--all"], &["Other song"]),
+        (
+            &[
+                "composer:\"Pen Writer\" OR title:Other",
+                "--sort=title",
+                "--limit=1",
+            ],
+            &["Other song"],
+        ),
+        (
+            &[
+                "composer:\"Pen Writer\" OR title:Other",
+                "--sort=title",
+                "--offset=1",
+                "--limit=1",
+            ],
+            &["Written song"],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "query-credit-name-sqlite"
+        } else {
+            "query-credit-name-json"
+        });
+        let path = sandbox.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let snapshot = std::fs::read(&path).unwrap();
+        for (selection, expected) in cases {
+            let mut arguments = vec!["query", "--json"];
+            arguments.extend_from_slice(selection);
+            let (out, err, success) = sandbox.run(&arguments);
+            if !success {
+                failures.push(format!(
+                    "sqlite={sqlite}, {arguments:?} refused a known credit name: {err}"
+                ));
+                continue;
+            }
+            let document = json::parse(&out).unwrap();
+            let actual: Vec<_> = document
+                .as_arr()
+                .unwrap()
+                .iter()
+                .map(|row| row.field_str("title").unwrap())
+                .collect();
+            if actual != *expected {
+                failures.push(format!(
+                    "sqlite={sqlite}, {arguments:?}: {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+        let (_, err, success) =
+            sandbox.run(&["query", "composer:\"Unknown Writer\"", "--json", "--all"]);
+        assert!(!success, "an absent name is still an error");
+        assert!(err.contains("no artist matches"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), snapshot);
+        assert_eq!(
+            store::to_json(&store::load_catalog_only(&path).unwrap().unwrap()),
+            raw
+        );
+        for file in ["user.json", "sources.json", "conclusions.json"] {
+            assert!(!sandbox.dir.join(file).exists());
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

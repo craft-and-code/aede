@@ -56,6 +56,8 @@ Les comparaisons textuelles utilisent les titres ou les noms du champ choisi, y 
 
 ### Crédits : qui a fait quoi ?
 
+Un crédit local conservé peut porter un autre nom pour cette relation (`credited_as`). Les requêtes par rôle reconnaissent ce nom comme texte connu, comme leur évaluateur, sans créer d’alias global d’artiste. Une personne connue mais absente du rôle demandé donne une sélection vide ; un nom réellement inconnu reste une erreur. Les comparaisons d’identifiants MusicBrainz gardent leurs règles distinctes.
+
 Le catalogue relie des entités plutôt que de les réduire à une seule table. Aède distingue les rôles créatifs pour rechercher dans les crédits :
 
 - **Champs de rôle :** `composer`, `lyricist`, `producer`, `engineer`, `performer`, `conductor`, `orchestra`, `choir`, `ensemble`, `soloist`, `remixer`, `featured`, `mainartist`.
