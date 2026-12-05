@@ -97,6 +97,8 @@ For every option, argument and beginner example, use the [copy command reference
 
 Each source M3U/M3U8 companion must be a regular UTF-8 file no larger than 16 MiB, the same input limit used by CLI playback. Oversized or unreadable input refuses preparation explicitly; it is not silently skipped.
 
+Comparing a generated or remapped playlist with an existing destination, or verifying its newly written text, uses a fixed-size buffer. An unrelated large destination is not loaded wholly into memory. Only exact text is skipped; a mismatch still preserves the destination unless --replace was requested.
+
 Relative entries beginning with whitespace, `#` or `file:` receive an explicit `./` prefix so playlist readers preserve the literal filename instead of trimming it or reading a comment. Audio names, source playlists, order and repeated occurrences are unchanged.
 
 ```sh

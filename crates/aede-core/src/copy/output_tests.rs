@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn planned_byte_comparison_checks_boundaries_lengths_and_errors_without_writing() {
+    let directory = crate::store_lock::test_support::Directory::new("planned_byte_comparison");
+    let path = directory.path().join("playlist.m3u8");
+    assert!(file_matches_bytes(&path, b"").is_err());
+    assert!(file_matches_bytes(directory.path(), b"").is_err());
+    for length in [0, 1, 8191, 8192, 8193, 32_769] {
+        let expected = vec![b'a'; length];
+        std::fs::write(&path, &expected).unwrap();
+        assert!(file_matches_bytes(&path, &expected).unwrap(), "{length}");
+        let mut longer = expected.clone();
+        longer.push(b'b');
+        assert!(!file_matches_bytes(&path, &longer).unwrap());
+        if !expected.is_empty() {
+            assert!(!file_matches_bytes(&path, &expected[..length - 1]).unwrap());
+            for position in std::collections::BTreeSet::from([0, length / 2, length - 1]) {
+                let mut changed = expected.clone();
+                changed[position] = b'b';
+                assert!(!file_matches_bytes(&path, &changed).unwrap());
+            }
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+    }
+}
+
+#[test]
 fn new_publication_preflight_leaves_existing_files_and_no_probe_behind() {
     let directory = std::env::temp_dir().join(format!(
         "aede_copy_publication_probe_{}",

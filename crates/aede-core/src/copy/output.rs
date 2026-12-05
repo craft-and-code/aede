@@ -263,6 +263,33 @@ impl Drop for TemporaryOutput {
     }
 }
 
+/// Compares an ordinary file with planned bytes using a fixed-size buffer.
+/// An unrelated destination must not be allocated in full to resume a playlist.
+pub fn file_matches_bytes(path: &Path, mut expected: &[u8]) -> Result<bool, String> {
+    use std::io::BufRead;
+    validate_source(path)?;
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    if file.metadata().map_err(|error| error.to_string())?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut reader = std::io::BufReader::new(file);
+    loop {
+        let bytes = match reader.fill_buf() {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result.map_err(|error| error.to_string())?,
+        };
+        if bytes.is_empty() {
+            return Ok(expected.is_empty());
+        }
+        if !expected.starts_with(bytes) {
+            return Ok(false);
+        }
+        let consumed = bytes.len();
+        expected = &expected[consumed..];
+        reader.consume(consumed);
+    }
+}
+
 /// Compares file contents using fixed-size buffers, independent of file size.
 pub fn files_match(left: &Path, right: &Path) -> Result<bool, String> {
     use std::io::Read;

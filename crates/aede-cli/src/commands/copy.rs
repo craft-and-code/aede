@@ -699,7 +699,7 @@ fn write_one(
     let target = destination.join(&item.relative);
     if let Some(contents) = &item.contents {
         if target.exists() && !replace {
-            if std::fs::read(&target).map_err(|error| error.to_string())? == contents.as_bytes() {
+            if copy::file_matches_bytes(&target, contents.as_bytes())? {
                 return Ok(copy::Wrote::Skipped);
             }
             return Err(format!(
@@ -720,10 +720,7 @@ fn write_one(
             file.sync_all().map_err(|error| error.to_string())?;
         }
         drop(file);
-        if verify
-            && std::fs::read(temporary.path()).map_err(|error| error.to_string())?
-                != contents.as_bytes()
-        {
+        if verify && !copy::file_matches_bytes(temporary.path(), contents.as_bytes())? {
             return Err(format!(
                 "{}: written playlist does not match its planned text",
                 target.display()

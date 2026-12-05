@@ -31,8 +31,8 @@ pub use dsd_pcm::{
 pub use sacd::{export_sacd, sacd_size};
 pub mod transcode;
 pub use output::{
-    TemporaryOutput, files_match, validate_destination, validate_filesystem_names,
-    validate_new_publication, validate_source,
+    TemporaryOutput, file_matches_bytes, files_match, validate_destination,
+    validate_filesystem_names, validate_new_publication, validate_source,
 };
 use transcode::Target;
 
