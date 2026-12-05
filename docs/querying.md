@@ -55,7 +55,7 @@ Text comparisons search the named field’s titles or names, including artist al
 A music catalog is a graph, not a flat table. Aède indexes distinct creative roles so you can query liner notes with surgical accuracy:
 
 - **Role Fields:** `composer`, `lyricist`, `producer`, `engineer`, `performer`, `conductor`, `orchestra`, `choir`, `ensemble`, `soloist`, `remixer`, `featured`, `mainartist`.
-- **Performance Class (`performing`):** Matches participants in the performance, including a conductor, without matching a composer only credited for writing the work.
+- **Performance Class (`performing`):** Matches participants in the performance, including background vocals and a conductor, without matching a composer only credited for writing the work.
 - `orchestra` also matches MusicBrainz `performing orchestra`; `soloist` matches a local soloist tag or a sourced performer/instrument/vocal relationship explicitly marked `solo`.
 - **Global Credit (`artist:`):** Matches any credit in any role across the track or album. `artist:ozzy artist:"zakk wylde"` requires both individuals to appear anywhere on the record, while role fields isolate their specific contributions.
 
@@ -83,6 +83,8 @@ eligible only after `aede review --accept=<ID>`. Pending and rejected claims
 remain visible evidence and do not silently turn into query relationships. The
 source index is built once per query, so a large library is not rescanned for
 every track and every term.
+
+Background-vocal credits participate in guest/compilation appearances and collaborations, alongside other performing roles. Full catalogue loads rebuild older inferred relations under rule 7 without rereading audio or changing credits. Run a normal `aede scan` to republish these relations into existing indexed SQL views; `--full` is unnecessary.
 
 ### Strict Semantics and Boolean Symmetry
 

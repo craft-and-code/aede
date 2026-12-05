@@ -1694,3 +1694,228 @@ fn m0_audit_filename_titles_only_drop_an_admitted_track_prefix() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_background_vocals_remain_performances_in_queries_relations_and_legacy_graphs() {
+    use crate::{model, query, store, user};
+
+    fn check(catalog: &Catalog, phase: &str, failures: &mut Vec<String>) {
+        let backing = catalog.find_artist("Backing Voice").unwrap().id;
+        let band = catalog.find_artist("A Band").unwrap().id;
+        let lead = catalog.find_artist("Lead Voice").unwrap().id;
+        for id in 0..2 {
+            assert!(
+                catalog
+                    .credits
+                    .iter()
+                    .any(|credit| credit.artist_id == backing
+                        && credit.entity_kind == EntityKind::Track
+                        && credit.entity_id == id
+                        && credit.role == "background_vocals")
+            );
+        }
+        for (what, actual, expected) in [
+            (
+                "performed tracks",
+                catalog.performed_tracks_of_artist(backing),
+                vec![0, 1],
+            ),
+            (
+                "guest releases",
+                catalog.guest_appearances(backing),
+                vec![0, 1],
+            ),
+            (
+                "non-performing contributions",
+                catalog.writing_tracks_of_artist(backing),
+                vec![],
+            ),
+            (
+                "shared performances",
+                catalog.tracks_in_common(backing, band),
+                vec![0, 1],
+            ),
+        ] {
+            if actual != expected {
+                failures.push(format!(
+                    "{phase}: {what}: {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+        // Existing vocal performances and non-performing personnel keep their scope.
+        assert!(model::is_performing_role("vocal"));
+        assert_eq!(catalog.performed_tracks_of_artist(lead), [0, 1]);
+        assert_eq!(catalog.tracks_in_common(lead, band), [0, 1]);
+        for name in ["Writer Only", "Producer Only"] {
+            let id = catalog.find_artist(name).unwrap().id;
+            assert!(catalog.performed_tracks_of_artist(id).is_empty());
+            assert_eq!(catalog.writing_tracks_of_artist(id), [0, 1]);
+            assert!(catalog.tracks_in_common(id, band).is_empty());
+        }
+        let neighbours: std::collections::BTreeSet<_> = catalog
+            .neighbours_of_artist(backing)
+            .into_iter()
+            .map(|(artist, weight, _)| (artist.id, weight))
+            .collect();
+        let expected = [(band, 2), (lead, 2)].into_iter().collect();
+        if neighbours != expected {
+            failures.push(format!(
+                "{phase}: collaborators {neighbours:?}, expected {expected:?}"
+            ));
+        }
+        for release in &catalog.releases {
+            let wanted = if release.is_compilation {
+                model::COMPILATION_APPEARANCE
+            } else {
+                model::APPEARS_ON
+            };
+            for (source_kind, source_id, target_kind, target_id) in [
+                (EntityKind::Artist, backing, EntityKind::Release, release.id),
+                (EntityKind::Release, release.id, EntityKind::Artist, backing),
+            ] {
+                let kinds: Vec<_> = catalog
+                    .relations
+                    .iter()
+                    .filter(|relation| {
+                        relation.source_kind == source_kind
+                            && relation.source_id == source_id
+                            && relation.target_kind == target_kind
+                            && relation.target_id == target_id
+                    })
+                    .map(|relation| relation.kind.as_str())
+                    .collect();
+                if kinds != [wanted] {
+                    failures.push(format!("{phase}: {source_kind:?}->{target_kind:?} release{}: {kinds:?}, expected {wanted}", release.id));
+                }
+            }
+        }
+        let data = user::UserData::default();
+        let context = query::Context::new(catalog, &data, user::LOCAL_USER);
+        let cases: &[(&str, &[Id])] = &[
+            ("artist:\"Backing Voice\"", &[0, 1]),
+            ("performing:\"Backing Voice\"", &[0, 1]),
+            ("guest:\"Backing Voice\"", &[0]),
+            ("compilationartist:\"Backing Voice\"", &[1]),
+            ("contributor:\"Backing Voice\"", &[]),
+            ("with:\"Backing Voice\"", &[0, 1]),
+            ("performing:\"Lead Voice\"", &[0, 1]),
+            ("performing:\"Writer Only\"", &[]),
+            ("performing:\"Producer Only\"", &[]),
+            ("contributor:\"Writer Only\"", &[0, 1]),
+            ("contributor:\"Producer Only\"", &[0, 1]),
+        ];
+        for (expression, expected) in cases {
+            let actual = query::run(&query::parse(expression).unwrap(), &context);
+            if actual != *expected {
+                failures.push(format!(
+                    "{phase}: {expression}: {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+    }
+
+    let files = [false, true]
+        .into_iter()
+        .enumerate()
+        .map(|(index, compilation)| {
+            let mut item = track(
+                &format!("/music/{index}/01.flac"),
+                &[
+                    ("artist", "A Band"),
+                    (
+                        "album",
+                        if compilation {
+                            "Compilation"
+                        } else {
+                            "Regular Album"
+                        },
+                    ),
+                    (
+                        "albumartist",
+                        if compilation {
+                            "Various Artists"
+                        } else {
+                            "A Band"
+                        },
+                    ),
+                    ("title", "A Song"),
+                    ("composer", "Writer Only"),
+                    ("producer", "Producer Only"),
+                    ("performer:vocals", "Lead Voice"),
+                ],
+                1000,
+            );
+            item.tags.insert(
+                if compilation {
+                    "backgroundvocals"
+                } else {
+                    "background vocals"
+                },
+                "Backing Voice",
+            );
+            if compilation {
+                item.tags.insert("compilation", "1");
+            }
+            item
+        })
+        .collect();
+    let built = build(files, vec!["/music".into()], 42, &[]);
+    let directory = crate::store_lock::test_support::Directory::new("background_vocals_graph");
+    let json = store::from_json(&store::to_json(&built)).unwrap();
+    let path = directory.path().join(store::sqlite::FILE);
+    store::save_catalog_only(&built, &path).unwrap();
+    let sqlite = store::load_catalog_only(&path).unwrap().unwrap();
+    let mut failures = Vec::new();
+    for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+        check(catalog, phase, &mut failures);
+    }
+
+    // Rule 6 classified this known local credit as writing and omitted its
+    // collaborations. Loading that retained graph must rebuild the summaries.
+    let backing = built.find_artist("Backing Voice").unwrap().id;
+    let mut legacy = built.clone();
+    legacy.relations.retain(|relation| {
+        !(relation.kind == "collaborated"
+            && ((relation.source_kind == EntityKind::Artist && relation.source_id == backing)
+                || (relation.target_kind == EntityKind::Artist && relation.target_id == backing)))
+    });
+    for relation in &mut legacy.relations {
+        if [model::APPEARS_ON, model::COMPILATION_APPEARANCE].contains(&relation.kind.as_str())
+            && ((relation.source_kind == EntityKind::Artist && relation.source_id == backing)
+                || (relation.target_kind == EntityKind::Artist && relation.target_id == backing))
+        {
+            relation.kind = model::CONTRIBUTED_TO.into();
+        }
+    }
+    let mut document = store::to_json(&legacy);
+    document.set("relation_rules", 6u32.into());
+    let legacy_json = store::from_json(&document).unwrap();
+    check(&legacy_json, "legacy rule6 JSON", &mut failures);
+    store::save_catalog_only(&legacy, &path).unwrap();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let payload: String = connection
+        .query_row("SELECT payload FROM catalog_header", [], |row| row.get(0))
+        .unwrap();
+    let mut header = crate::json::parse(&payload).unwrap();
+    header.set("relation_rules", 6u32.into());
+    connection
+        .execute(
+            "UPDATE catalog_header SET payload=?",
+            [header.to_string_compact()],
+        )
+        .unwrap();
+    connection.close().unwrap();
+    let snapshot = std::fs::read(&path).unwrap();
+    let legacy_sqlite = store::load_catalog_only(&path).unwrap().unwrap();
+    check(&legacy_sqlite, "legacy rule6 SQLite", &mut failures);
+    assert_eq!(std::fs::read(&path).unwrap(), snapshot);
+    assert_eq!(
+        store::to_json(&built).get("credit"),
+        store::to_json(&legacy_json).get("credit")
+    );
+    assert_eq!(
+        store::to_json(&built).get("credit"),
+        store::to_json(&legacy_sqlite).get("credit")
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

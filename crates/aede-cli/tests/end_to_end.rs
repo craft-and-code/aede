@@ -9694,3 +9694,118 @@ fn m0_audit_numeric_equality_near_zero_cannot_widen_export_or_shift_its_page() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_background_vocalists_have_their_performed_track_selection() {
+    use aede_core::{json, model, store, tags::RawTags};
+    let catalog = model::build(
+        (0..2)
+            .map(|index| {
+                let mut tags = RawTags::default();
+                for (key, value) in [
+                    ("artist", "A Band"),
+                    ("albumartist", "A Band"),
+                    ("album", "Regular Album"),
+                    ("performer:vocals", "Lead Voice"),
+                    ("background vocals", "Backing Voice"),
+                    ("composer", "Writer Only"),
+                    ("producer", "Producer Only"),
+                ] {
+                    tags.insert(key, value);
+                }
+                tags.insert("title", format!("Song {index}"));
+                model::ScannedFile {
+                    path: format!("/music/Album/{index:02}.flac"),
+                    size: 1000,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let catalog = store::from_json(&store::to_json(&catalog)).unwrap();
+    assert!(
+        catalog
+            .credits
+            .iter()
+            .any(|credit| credit.role == "background_vocals")
+    );
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "background-voice-sqlite"
+        } else {
+            "background-voice-json"
+        });
+        let path = sandbox.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let snapshot = std::fs::read(&path).unwrap();
+        for (arguments, expected) in [
+            (
+                &["artist", "Backing Voice", "--json", "--all"][..],
+                &["Song 0", "Song 1"][..],
+            ),
+            (
+                &[
+                    "artist",
+                    "Backing Voice",
+                    "--json",
+                    "--offset=1",
+                    "--limit=1",
+                ][..],
+                &["Song 1"][..],
+            ),
+            (
+                &[
+                    "artist",
+                    "Backing Voice",
+                    "--with=A Band",
+                    "--json",
+                    "--all",
+                ][..],
+                &["Song 0", "Song 1"][..],
+            ),
+            (
+                &["artist", "Lead Voice", "--json", "--all"][..],
+                &["Song 0", "Song 1"][..],
+            ),
+            (&["artist", "Writer Only", "--json", "--all"][..], &[][..]),
+            (&["artist", "Producer Only", "--json", "--all"][..], &[][..]),
+        ] {
+            let (out, err, success) = sandbox.run(arguments);
+            if !success {
+                failures.push(format!(
+                    "sqlite={sqlite}, {arguments:?} refused the retained vocal performance: {err}"
+                ));
+                continue;
+            }
+            let document = json::parse(&out).unwrap();
+            let actual: Vec<_> = document
+                .as_arr()
+                .unwrap()
+                .iter()
+                .map(|row| row.field_str("title").unwrap())
+                .collect();
+            if actual != expected {
+                failures.push(format!(
+                    "sqlite={sqlite}, {arguments:?}: {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+        assert_eq!(std::fs::read(path).unwrap(), snapshot);
+        assert!(!sandbox.dir.join("sources.json").exists());
+        assert!(!sandbox.dir.join("user.json").exists());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

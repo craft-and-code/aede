@@ -59,7 +59,7 @@ Les comparaisons textuelles utilisent les titres ou les noms du champ choisi, y 
 Le catalogue relie des entités plutôt que de les réduire à une seule table. Aède distingue les rôles créatifs pour rechercher dans les crédits :
 
 - **Champs de rôle :** `composer`, `lyricist`, `producer`, `engineer`, `performer`, `conductor`, `orchestra`, `choir`, `ensemble`, `soloist`, `remixer`, `featured`, `mainartist`.
-- **Classe d’interprétation (`performing`) :** participants à l’interprétation, chef d’orchestre compris ; un compositeur crédité uniquement pour l’écriture n’entre pas dans cette classe.
+- **Classe d’interprétation (`performing`) :** participants à l’interprétation, chœurs et chef d’orchestre compris ; un compositeur crédité uniquement pour l’écriture n’entre pas dans cette classe.
 - `orchestra` correspond aussi au rôle MusicBrainz `performing orchestra` ; `soloist` correspond à un tag local de soliste ou à une relation de source d’interprète/instrument/voix explicitement marquée `solo`.
 - **Crédit général (`artist:`) :** n’importe quel crédit de piste ou d’album, quel que soit son rôle. `artist:ozzy artist:"zakk wylde"` exige les deux personnes parmi les crédits ; les champs de rôle précisent leur contribution.
 
@@ -77,6 +77,8 @@ aede query 'work:"Symphony No. 5" movement:Allegro'       # tags WORK/mouvement 
 `instrument` recherche les attributs d’un crédit. `guest`, `compilationartist`, `contributor` et `with` suivent les liens de participation pour retrouver les pistes correspondantes. Les alias `collaborator` et `compilation-artist` sont aussi acceptés.
 
 Ces champs consultent les tags locaux explicites et les relations obtenues par `aede fetch --credits`. Une donnée de source rattachée par identifiant exact et sans conflit est utilisable automatiquement. Une proposition approximative ou contradictoire ne l’est qu’après `aede review --accept=<ID>`. Les propositions en attente ou rejetées restent des preuves visibles ; elles ne deviennent pas discrètement des relations de recherche. L’index des sources est construit une fois par requête, sans reparcourir toute la bibliothèque pour chaque piste et chaque terme.
+
+Les crédits de chœurs participent aux apparitions invitées/sur compilation et aux collaborations, avec les autres rôles d’interprétation. Les chargements complets du catalogue reconstruisent les anciennes relations déduites selon la règle 7, sans relire l’audio ni modifier les crédits. Un `aede scan` normal republie ces relations dans les vues SQL indexées existantes ; `--full` est inutile.
 
 <div id="strict-semantics-and-boolean-symmetry" data-legacy-anchor></div>
 

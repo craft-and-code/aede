@@ -487,6 +487,7 @@ pub const PERFORMING_ROLES: &[&str] = &[
     // relationship type rather than by the generic local `performer` tag.
     "instrument",
     "vocal",
+    "background_vocals",
     "performing orchestra",
     "orchestra",
     "choir",
