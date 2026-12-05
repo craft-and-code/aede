@@ -1,5 +1,87 @@
 use super::*;
 
+#[test]
+fn aiff_unrepresentable_clocks_remain_unknown_without_losing_other_metadata() {
+    let fixtures: &[(&str, &[u8])] = &[
+        ("aiff", include_bytes!("../../tests/fixtures/track.aiff")),
+        (
+            "aifc",
+            include_bytes!("../../../aede-audio/tests/fixtures/format-parity/float64.aifc"),
+        ),
+    ];
+    // Explicit extended80 encodings: 2^32, 2^1024, 1/4, -44100, infinity and NaN.
+    let invalid = [
+        [0x40, 0x1f, 0x80, 0, 0, 0, 0, 0, 0, 0],
+        [0x43, 0xff, 0x80, 0, 0, 0, 0, 0, 0, 0],
+        [0x3f, 0xfd, 0x80, 0, 0, 0, 0, 0, 0, 0],
+        [0xc0, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0],
+        [0x7f, 0xff, 0x80, 0, 0, 0, 0, 0, 0, 0],
+        [0x7f, 0xff, 0xc0, 0, 0, 0, 0, 0, 0, 0],
+        [0; 10],
+    ];
+    let mut failures = Vec::new();
+    for (extension, original) in fixtures {
+        let source = super::super::test_support::BinaryFile::new(extension, original);
+        let baseline = source.read().unwrap();
+        assert!(baseline.properties.sample_rate.is_some());
+        assert!(baseline.properties.duration_ms.is_some());
+        assert!(baseline.properties.bitrate_kbps.is_some());
+        for tags in [
+            read_container(original, read_aiff).unwrap(),
+            source.read_from_file().unwrap(),
+        ] {
+            assert_eq!(tags.properties, baseline.properties);
+            assert_eq!(tags.fields, baseline.fields);
+        }
+        assert_eq!(std::fs::read(source.path()).unwrap(), *original);
+        let mut offset = 12;
+        while &original[offset..offset + 4] != b"COMM" {
+            let size =
+                u32::from_be_bytes(original[offset + 4..offset + 8].try_into().unwrap()) as usize;
+            offset += 8 + size + size % 2;
+        }
+        let clock = offset + 16;
+        for encoding in invalid {
+            let mut bytes = original.to_vec();
+            bytes[clock..clock + 10].copy_from_slice(&encoding);
+            let source = super::super::test_support::BinaryFile::new(extension, &bytes);
+            for (reader, result) in [
+                ("native", read_container(&bytes, read_aiff)),
+                ("path", source.read()),
+                ("descriptor", source.read_from_file()),
+            ] {
+                let tags = result.unwrap();
+                let mut expected = baseline.properties.clone();
+                expected.sample_rate = None;
+                expected.duration_ms = None;
+                expected.bitrate_kbps = None;
+                if tags.properties != expected {
+                    failures.push(format!(
+                        "{extension} {reader} {encoding:02x?}: {:?}",
+                        tags.properties
+                    ));
+                }
+                assert_eq!(tags.fields, baseline.fields);
+                assert_eq!(tags.has_embedded_art, baseline.has_embedded_art);
+            }
+            assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
+        }
+        // The largest integral catalogue clock must remain representable.
+        let mut bytes = original.to_vec();
+        bytes[clock..clock + 10].copy_from_slice(&[0x40, 0x1e, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+        let source = super::super::test_support::BinaryFile::new(extension, &bytes);
+        for tags in [source.read().unwrap(), source.read_from_file().unwrap()] {
+            assert_eq!(tags.properties.sample_rate, Some(u32::MAX));
+            assert_eq!(tags.properties.duration_ms, Some(0));
+            assert_eq!(tags.properties.bit_depth, baseline.properties.bit_depth);
+            assert_eq!(tags.properties.channels, baseline.properties.channels);
+            assert_eq!(tags.properties.lossless, baseline.properties.lossless);
+            assert_eq!(tags.fields, baseline.fields);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn extensible_format(subtype: u32) -> Vec<u8> {
     let mut format = Vec::new();
     format.extend(0xfffeu16.to_le_bytes());

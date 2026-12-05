@@ -203,7 +203,11 @@ pub fn read_aiff(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
                 let channels = c.u16_be().unwrap_or(0);
                 let frames = c.u32_be().unwrap_or(0);
                 let bits = c.u16_be().unwrap_or(0);
-                let rate = c.take(10).and_then(extended80_to_f64).unwrap_or(0.0);
+                let rate = c
+                    .take(10)
+                    .and_then(extended80_to_f64)
+                    .filter(|rate| (1.0..=f64::from(u32::MAX)).contains(&rate.round()))
+                    .unwrap_or(0.0);
 
                 // AIFC: the real codec follows, on 4 bytes. Only known PCM
                 // encodings share the duration and precision rules below.

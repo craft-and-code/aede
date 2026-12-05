@@ -61,6 +61,8 @@ Path-based metadata, embedded-artwork extraction and native integrity/resolution
 
 MP4 stream properties are read from audio tracks, so a video track cannot replace them. Extensible PCM WAV distinguishes valid sample bits from storage width; unsupported compressed AIFC has no inferred PCM precision or duration.
 
+An AIFF/AIFC clock that cannot be represented as a positive catalogue rate leaves the rate, duration and bitrate unknown. Other readable tags, channel counts and precision remain available. Use `scan --full` to refresh previously cached metadata; this does not rewrite the source header.
+
 For AAC in MP4, the approved scalar Rust decoder covers qualified LC and explicit HE-AAC v1/v2 configurations. Rates above 65535 Hz use the bounded `esds` decoder configuration because they cannot fit the sample entry's 16.16 field. Ordinary-rate entries retain their existing interpretation; the output rate/channel configuration is resolved before decoding. Unsupported or ambiguous configurations remain explicit failures. Truncated or unsupported configurations do not replace the entry's rate. Reread existing cached metadata with `scan --full` to apply the corrected high rate.
 
 Ogg duration lookup follows complete page boundaries. Its end window uses the existing page CRC to recognise a page while resynchronising at an unknown byte boundary; this bounded lookup is not a whole-file integrity check and does not decode the audio.

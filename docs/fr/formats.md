@@ -68,6 +68,8 @@ Les lecteurs de métadonnées, l’extraction des images intégrées et les vér
 
 Les propriétés MP4 proviennent des pistes audio, sans remplacement par une piste vidéo. Le WAV PCM extensible distingue les bits utiles de la largeur de stockage ; les codecs AIFC compressés non pris en charge n’ont pas de précision PCM ni de durée déduites.
 
+Une fréquence AIFF/AIFC qui ne peut pas être représentée par une fréquence positive du catalogue laisse la fréquence, la durée et le débit inconnus. Les autres tags lisibles, le nombre de canaux et la précision restent disponibles. Utiliser `scan --full` pour actualiser les métadonnées déjà en cache ; cette opération ne réécrit pas l’en-tête source.
+
 Pour AAC dans MP4, les fréquences supérieures à 65535 Hz proviennent de la configuration du décodeur `esds`, lue avec des limites strictes, car elles ne tiennent pas dans le champ 16.16 de l’entrée audio. Les fréquences ordinaires conservent leur interprétation existante ; il ne s’agit pas d’un validateur complet des extensions HE-AAC ni d’un décodeur. Une configuration tronquée ou non prise en charge ne remplace pas la fréquence de l’entrée. Utiliser `scan --full` pour appliquer la fréquence corrigée aux métadonnées déjà en cache.
 
 La recherche de durée Ogg suit les limites des pages complètes. Dans la fenêtre de fin, le CRC existant sert à reconnaître une page lors de la resynchronisation depuis une position inconnue ; cette lecture bornée n’est pas un contrôle d’intégrité du fichier entier et ne décode pas l’audio.
