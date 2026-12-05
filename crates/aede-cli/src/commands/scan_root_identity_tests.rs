@@ -397,3 +397,252 @@ fn a_known_canonical_unavailable_root_allows_intentionally_deselected_files_to_l
     let current = catalog_with_files(&retained, &[retained.join("retained.wav")]);
     validate_result(Some(&old), &current, &[(retained.clone(), retained)], &[]).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn m0_audit_root_changes_follow_surviving_links_while_their_target_is_unavailable() {
+    use crate::args::Args;
+    use aede_core::{conclusions, store, user};
+    use std::os::unix::fs::symlink;
+
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        for change in ["exclude", "remove"] {
+            let fixture = Fixture::new();
+            let data = fixture.0.join("data");
+            let music = fixture.0.join("music");
+            let detached = fixture.0.join("detached");
+            let alias = fixture.0.join("alias");
+            fs::create_dir(&data).unwrap();
+            fs::create_dir(&music).unwrap();
+            fs::copy(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../aede-core/tests/fixtures/track.flac"),
+                music.join("track.flac"),
+            )
+            .unwrap();
+            symlink("music", &alias).unwrap();
+            let _lock = aede_core::store_lock::StoreLock::acquire(&data).unwrap();
+            let catalog_path = data.join(if sqlite {
+                store::sqlite::FILE
+            } else {
+                store::CATALOG_FILE
+            });
+            store::save_catalog_only(&Catalog::default(), &catalog_path).unwrap();
+            let args = |command: &str, values: &[&str]| {
+                let mut raw = vec![command.to_owned()];
+                raw.extend(values.iter().map(|value| (*value).to_owned()));
+                raw.extend(["--data".into(), data.to_str().unwrap().to_owned()]);
+                Args::parse(raw)
+            };
+            let first = args("scan", &[music.to_str().unwrap()]);
+            super::super::scan(&first).unwrap();
+            let mut initial = store::load(&catalog_path).unwrap().unwrap();
+            assert_eq!(initial.files.len(), 1, "the real FLAC fixture was scanned");
+            assert_eq!(initial.tracks.len(), 1);
+            let verdict = aede_core::model::IntegrityRecord {
+                verdict: aede_core::audit::integrity::Verdict::Intact,
+                method: "flac-frame-crc".into(),
+                checked_at: 123,
+            };
+            initial.files[0].integrity = Some(verdict.clone());
+            store::save(&initial, &catalog_path).unwrap();
+            let mut personal = user::UserData::default();
+            personal.client_preferences.push(user::ClientPreference {
+                owner: user::LOCAL_USER.into(),
+                key: "phemios.retained".into(),
+                value: "true".into(),
+            });
+            user::save(&personal, &user::user_path(&data)).unwrap();
+            let before_user = fs::read(user::user_path(&data)).unwrap();
+            let before_conclusions = fs::read(conclusions::conclusions_path(&data)).unwrap();
+            let before_audio = fs::read(music.join("track.flac")).unwrap();
+            fs::rename(&music, &detached).unwrap();
+            assert!(
+                fs::symlink_metadata(&alias)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(
+                !alias.exists(),
+                "only the target is temporarily unavailable"
+            );
+            let label = format!("sqlite={sqlite} change={change}");
+
+            if change == "exclude" {
+                if let Err(error) =
+                    super::super::roots(&args("roots", &["--exclude", alias.to_str().unwrap()]))
+                {
+                    failures.push(format!("{label}: exclusion refused: {error}"));
+                }
+                let excluded = store::load(&catalog_path).unwrap().unwrap();
+                if excluded.excluded != vec![music.to_str().unwrap().to_owned()] {
+                    failures.push(format!(
+                        "{label}: saved exclusion is {:?}",
+                        excluded.excluded
+                    ));
+                }
+                if !excluded.files.is_empty() {
+                    failures.push(format!("{label}: excluded unavailable source was retained"));
+                }
+                super::super::roots(&args(
+                    "roots",
+                    &["--exclude", alias.to_str().unwrap(), "--remove"],
+                ))
+                .unwrap();
+                let included = store::load(&catalog_path).unwrap().unwrap();
+                assert!(
+                    included.excluded.is_empty(),
+                    "the same link removes the rule"
+                );
+                if !included.files.is_empty() {
+                    failures.push(format!("{label}: inclusion invented an unavailable source"));
+                }
+            } else {
+                if let Err(error) = super::super::roots(&args(
+                    "roots",
+                    &["--remove", alias.to_str().unwrap(), "--no-scan"],
+                )) {
+                    failures.push(format!("{label}: root removal refused: {error}"));
+                }
+                let pending = store::load(&catalog_path).unwrap().unwrap();
+                if !pending.roots.is_empty() {
+                    failures.push(format!("{label}: the known root is still watched"));
+                }
+                assert_eq!(pending.files.len(), 1, "--no-scan retains the current view");
+                super::super::scan(&args("scan", &[])).unwrap();
+                if !store::load(&catalog_path)
+                    .unwrap()
+                    .unwrap()
+                    .files
+                    .is_empty()
+                {
+                    failures.push(format!("{label}: a removed unavailable root was retained"));
+                }
+            }
+            assert_eq!(fs::read(detached.join("track.flac")).unwrap(), before_audio);
+            assert_eq!(fs::read(user::user_path(&data)).unwrap(), before_user);
+            assert_eq!(
+                fs::read(conclusions::conclusions_path(&data)).unwrap(),
+                before_conclusions
+            );
+            fs::rename(&detached, &music).unwrap();
+            super::super::scan(&first).unwrap();
+            let returned = store::load(&catalog_path).unwrap().unwrap();
+            assert_eq!(returned.roots, vec![music.to_str().unwrap().to_owned()]);
+            assert_eq!(
+                returned.files.len(),
+                1,
+                "remounting and selecting the root reads it again"
+            );
+            assert_eq!(returned.files[0].integrity, Some(verdict));
+            assert_eq!(fs::read(music.join("track.flac")).unwrap(), before_audio);
+            assert_eq!(fs::read(user::user_path(&data)).unwrap(), before_user);
+            assert_eq!(
+                fs::read(conclusions::conclusions_path(&data)).unwrap(),
+                before_conclusions
+            );
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "root changes must retain the target identity of a surviving link: {failures:#?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn m0_audit_root_changes_refuse_ambiguous_paths_but_can_remove_exact_legacy_spellings() {
+    use crate::args::Args;
+    use aede_core::{conclusions, store, user};
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let data = fixture.0.join("data");
+    let music = fixture.0.join("music");
+    fs::create_dir(&data).unwrap();
+    fs::create_dir(&music).unwrap();
+    fs::write(fixture.0.join("not-a-folder"), b"ordinary file").unwrap();
+    symlink("loop", fixture.0.join("loop")).unwrap();
+    let _lock = aede_core::store_lock::StoreLock::acquire(&data).unwrap();
+    let catalog_path = store::catalog_path(&data);
+    let user_path = user::user_path(&data);
+    let held_path = conclusions::conclusions_path(&data);
+    user::save(&user::UserData::default(), &user_path).unwrap();
+    conclusions::save(&conclusions::Conclusions::default(), &held_path).unwrap();
+    let before_user = fs::read(&user_path).unwrap();
+    let before_held = fs::read(&held_path).unwrap();
+    let args = |values: &[&str]| {
+        let mut raw = vec!["roots".to_owned()];
+        raw.extend(values.iter().map(|value| (*value).to_owned()));
+        raw.extend([
+            "--no-scan".into(),
+            "--data".into(),
+            data.to_str().unwrap().to_owned(),
+        ]);
+        Args::parse(raw)
+    };
+    let mut failures = Vec::new();
+    for raw in [
+        fixture.0.join("loop"),
+        fixture.raw_path(&["missing", "..", "music"]),
+        fixture.raw_path(&["not-a-folder", "..", "music"]),
+    ] {
+        let raw = raw.to_str().unwrap();
+        let base = Catalog {
+            roots: vec![music.to_str().unwrap().into()],
+            ..Default::default()
+        };
+        for excluding in [false, true] {
+            store::save_catalog_only(&base, &catalog_path).unwrap();
+            let before_catalog = fs::read(&catalog_path).unwrap();
+            let request = if excluding {
+                args(&["--exclude", raw])
+            } else {
+                args(&["--remove", raw])
+            };
+            if super::super::roots(&request).is_ok() {
+                failures.push(format!(
+                    "excluded={excluding}: accepted unknown identity {raw:?}"
+                ));
+            }
+            if fs::read(&catalog_path).unwrap() != before_catalog {
+                failures.push(format!(
+                    "excluded={excluding}: changed catalogue for {raw:?}"
+                ));
+            }
+            assert_eq!(fs::read(&user_path).unwrap(), before_user);
+            assert_eq!(fs::read(&held_path).unwrap(), before_held);
+        }
+        // Old catalogues can hold these literal spellings. Explicit removal
+        // must not require recreating their vanished or broken identities.
+        for excluding in [false, true] {
+            let mut legacy = base.clone();
+            if excluding {
+                legacy.excluded.push(raw.into());
+            } else {
+                legacy.roots.push(raw.into());
+            }
+            store::save_catalog_only(&legacy, &catalog_path).unwrap();
+            let request = if excluding {
+                args(&["--exclude", raw, "--remove"])
+            } else {
+                args(&["--remove", raw])
+            };
+            super::super::roots(&request).unwrap();
+            let removed = store::load(&catalog_path).unwrap().unwrap();
+            if removed.roots != base.roots || !removed.excluded.is_empty() {
+                failures.push(format!(
+                    "excluded={excluding}: literal legacy removal changed another rule for {raw:?}"
+                ));
+            }
+            assert_eq!(fs::read(&user_path).unwrap(), before_user);
+            assert_eq!(fs::read(&held_path).unwrap(), before_held);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "unknown path identities must refuse before publication: {failures:#?}"
+    );
+}

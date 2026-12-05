@@ -1,4 +1,4 @@
-//! Scan-only resolution of declared unavailable roots without losing catalog identity.
+//! Watched-root and exclusion resolution without losing catalog identity.
 
 use aede_core::model::Catalog;
 use std::{
@@ -14,6 +14,15 @@ const MAX_COMPONENTS: usize = 4096;
 
 pub(super) fn resolve(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
     resolve_path(path).map_err(|error| identity_error(path, &error.to_string()))
+}
+
+/// A deletion may name an exact old spelling even when its identity is broken.
+/// New rules must resolve safely; a guessed identity could affect another root.
+pub(super) fn resolve_change(raw: &str, removable: &[String]) -> Result<PathBuf, Box<dyn Error>> {
+    match resolve(Path::new(raw)) {
+        Err(_) if removable.iter().any(|held| held == raw) => Ok(PathBuf::from(raw)),
+        result => result,
+    }
 }
 
 fn identity_error(path: &Path, reason: &str) -> Box<dyn Error> {

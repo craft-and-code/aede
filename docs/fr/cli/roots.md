@@ -6,6 +6,8 @@ Utiliser roots --remove DOSSIER pour cesser son suivi, roots --exclude DOSSIER p
 
 La liste sans option n’ajoute aucun dossier. Pour en ajouter un, employer scan DOSSIER. Retirer un dossier non suivi ou annuler une exclusion inexistante produit une erreur.
 
+Le retrait d’une racine et les changements d’exclusion identifient encore un dossier temporairement indisponible via un lien symbolique toujours présent, sans recréer sa cible. Une boucle de liens, un parent inconnu après un composant absent ou un fichier employé comme dossier est refusé avant enregistrement. Une ancienne règle dont le chemin ne peut plus être résolu reste supprimable en recopiant exactement le chemin enregistré ; aucune autre règle n’est retirée en devinant la cible.
+
 ## Syntaxe et arguments
 
 ```text

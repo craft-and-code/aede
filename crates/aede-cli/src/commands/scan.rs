@@ -343,7 +343,12 @@ pub fn roots(args: &Args) -> Res {
     // watched and what is deliberately not watched are one question, and a
     // user asking "what does Aède look at" should get one screen.
     if let Some(folder) = args.value("exclude") {
-        let wanted = super::path_key(&super::canonical(Path::new(folder)))?;
+        let removable = if args.has("remove") {
+            catalog.excluded.as_slice()
+        } else {
+            &[]
+        };
+        let wanted = super::path_key(&root_identity::resolve_change(folder, removable)?)?;
         if args.has("remove") {
             let before = catalog.excluded.len();
             catalog.excluded.retain(|f| f != &wanted && f != folder);
@@ -383,7 +388,7 @@ pub fn roots(args: &Args) -> Res {
         if target.trim().is_empty() {
             return Err("which folder? aede roots --remove ~/Music".into());
         }
-        let wanted = super::path_key(&super::canonical(Path::new(target)))?;
+        let wanted = super::path_key(&root_identity::resolve_change(target, &catalog.roots)?)?;
         let before = catalog.roots.len();
         catalog.roots.retain(|r| r != &wanted && r != target);
         if catalog.roots.len() == before {

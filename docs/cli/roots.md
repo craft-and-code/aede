@@ -6,6 +6,8 @@ Use roots --remove FOLDER to stop watching it, roots --exclude FOLDER to keep a 
 
 The ordinary no-option listing does not add folders. To add a watched folder, use scan FOLDER. Trying to remove a folder that is not watched or undo an exclusion that does not exist returns an error.
 
+Root removal and exclusion changes still identify a temporarily unavailable folder through a surviving symbolic link. They do not recreate the missing target. A link loop, an unknown parent after a missing component or a file used as a directory is refused before saving changes. An old rule with an unresolvable spelling can still be removed by naming that stored spelling exactly; this does not remove another rule by guessing its target.
+
 ## Syntax and arguments
 
 ```text
