@@ -36,6 +36,8 @@ aede extract "$HOME/Music/Jazz" --images
 
 ## Résultat et erreurs
 
+Dans l’aperçu --dry-run, les noms de dossiers sont affichés littéralement avant l’ajout des couleurs de présentation. Les séquences de contrôle d’un nom ne modifient pas le style de l’aperçu et ne disparaissent pas lorsque la couleur est désactivée.
+
 Avec --images, chaque image annexe nouvellement créée est annoncée et comptée, y compris les écritures réussies avant ou après une image refusée dans le même dossier. Chaque refus est signalé séparément. Les images déjà présentes restent intactes et ne sont pas recomptées lors d’une relance. Les échecs par image figurent dans le bilan ; le lot terminé conserve son code de sortie de processus réussi habituel.
 
 La sortie décrit l’opération ou les données choisies. Lire avertissements et bilan du travail conservé ; finir le processus ne garantit ni intégrité indépendante ni qualité sonore. Erreurs de syntaxe/options : généralement code 2 ; échecs de traitement : généralement code 1. Une interruption locale diffère d’une tâche serveur déléguée, comme expliqué dans [cancel](cancel.md).

@@ -9,6 +9,11 @@ mod literal_paths;
 mod personal;
 
 #[test]
+fn extract_preview_preserves_literal_folder_names_in_both_color_modes() {
+    literal_paths::assert_extract_preview();
+}
+
+#[test]
 fn album_release_group_edition_folder_is_literal_without_color() {
     literal_paths::assert_release_group_folder(false);
 }

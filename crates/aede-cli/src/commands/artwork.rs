@@ -118,7 +118,7 @@ pub fn artwork(args: &Args) -> Res {
 
     if args.has("dry-run") {
         for target in &survey.targets {
-            println!("  {}", ui::dim(&target.folder));
+            println!("  {}", ui::dim(&ui::literal(&target.folder)));
         }
         println!("  {}", ui::dim("nothing was written: --dry-run"));
         return Ok(());

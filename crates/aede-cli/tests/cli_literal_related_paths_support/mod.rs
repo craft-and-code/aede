@@ -442,3 +442,92 @@ pub fn assert_credit_basename(terminal: bool) {
         "credits File basename is not complete literal text (terminal={terminal}); expected {expected:?}, actual {output:?}"
     );
 }
+
+pub fn assert_extract_preview() {
+    let personal = PersonalLibrary::new();
+    store::save(&Catalog::default(), &store::catalog_path(&personal.dir)).unwrap();
+    let music = personal.dir.join("music");
+    let folder = music.join(STYLE_NAME);
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("track.oga");
+    let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    std::fs::write(&source, original).unwrap();
+    success(&personal.dir, &["scan", music.to_str().unwrap()]);
+    let catalog = load(&personal.dir);
+    assert_eq!(catalog.files.len(), 1);
+    assert!(
+        catalog.files[0].has_embedded_art,
+        "the real Ogg FLAC fixture carries a cover"
+    );
+    let expected = escaped(aede_core::text::folder(&catalog.files[0].path));
+    let stores = [
+        store::CATALOG_FILE,
+        store::sqlite::FILE,
+        "conclusions.json",
+        "sources.json",
+        "user.json",
+        "accounts.json",
+        "parental.json",
+    ];
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        if sqlite {
+            store::save_catalog_only(&catalog, &personal.dir.join(store::sqlite::FILE)).unwrap();
+        }
+        let before = stores.map(|name| std::fs::read(personal.dir.join(name)).ok());
+        for color in [false, true] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+            command
+                .args(["extract", "--dry-run"])
+                .env("AEDE_HOME", &personal.dir)
+                .stdin(Stdio::null());
+            for (name, _) in std::env::vars_os() {
+                if name.to_string_lossy().starts_with("AEDE_DELEGATED_") {
+                    command.env_remove(name);
+                }
+            }
+            if color {
+                command
+                    .env_remove("NO_COLOR")
+                    .env("AEDE_DELEGATED_CHILD", "1")
+                    .env("AEDE_DELEGATED_STDOUT_TTY", "1");
+            } else {
+                command.env("NO_COLOR", "1");
+            }
+            let result = command.output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            let output = String::from_utf8(result.stdout).unwrap();
+            assert!(
+                output.contains("1 folder whose files carry a picture"),
+                "{output}"
+            );
+            assert!(
+                output.contains("nothing was written: --dry-run"),
+                "{output}"
+            );
+            if color {
+                assert!(
+                    output.contains("\u{1b}[2m"),
+                    "application dim style missing"
+                );
+            }
+            let rendered = visible(&output);
+            if !rendered.lines().any(|line| line == format!("  {expected}")) {
+                failures.push(format!("sqlite={sqlite}, color={color}: extract preview lost the literal folder name: {output:?}, expected {expected:?}"));
+            }
+            assert_eq!(
+                stores.map(|name| std::fs::read(personal.dir.join(name)).ok()),
+                before
+            );
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+            assert_eq!(
+                std::fs::read_dir(&folder).unwrap().count(),
+                1,
+                "dry-run created an image or artwork directory"
+            );
+            assert_eq!(load(&personal.dir).files[0].path, catalog.files[0].path);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
