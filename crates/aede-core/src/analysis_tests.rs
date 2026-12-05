@@ -1164,3 +1164,267 @@ fn a_lossy_ancestry_is_suspect_however_it_was_found() {
     // Nothing measured is not a suspicion.
     assert!(!FileAnalysis::default().suspect_encoding());
 }
+
+#[test]
+fn m0_audit_a_newer_waiting_report_can_replace_current_exact_evidence_after_ambiguity_clears() {
+    fn dated_report(
+        dir: &TestDirectory,
+        name: &str,
+        row: Json,
+        seconds: u64,
+    ) -> (FileAnalysis, std::path::PathBuf, Vec<u8>) {
+        let explicit_zero = row.get(RESULT_DATE_FIELD).is_some();
+        let mut report = Json::obj();
+        report.set("root", dir.path.to_str().unwrap().into());
+        report.set("files", Json::Arr(vec![row]));
+        let mut document = Json::obj();
+        document.set("format", FLACCOMPAGNON_FORMAT.into());
+        document.set("version", 1u32.into());
+        document.set("report", report);
+        let path =
+            std::path::PathBuf::from(dir.file(name, document.to_string_compact().as_bytes()));
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap();
+        let actual_date = crate::clock::mtime_nanoseconds(&std::fs::metadata(&path).unwrap());
+        assert!(actual_date > 0);
+        let record = read_report(&path).unwrap().files.remove(0);
+        assert_eq!(
+            record.result_at_ns,
+            if explicit_zero { 0 } else { actual_date },
+            "measurement dates come from the real report or its explicit legacy-zero field"
+        );
+        let bytes = std::fs::read(&path).unwrap();
+        (record, path, bytes)
+    }
+
+    let anchor = 1_700_000_000;
+    let mut failures = Vec::new();
+    for (case, exact_undated, waiting_undated, waiting_seconds, newer) in [
+        ("newer", false, false, anchor + 2, true),
+        ("older", false, false, anchor - 2, false),
+        ("equal", false, false, anchor, false),
+        ("waiting-undated", false, true, anchor + 2, false),
+        ("exact-undated", true, false, anchor + 2, false),
+    ] {
+        for sqlite in [false, true] {
+            for full in [false, true] {
+                let label = format!("{case}_sqlite{sqlite}_full{full}");
+                let dir = TestDirectory::new(&format!("current_exact_waiting_date_{label}"));
+                let music = dir.path.join("Music");
+                let data = dir.path.join("data");
+                std::fs::create_dir(&music).unwrap();
+                std::fs::create_dir(&data).unwrap();
+                let first = music.join("a.flac");
+                let duplicate = music.join("b.flac");
+                let bytes = include_bytes!("../tests/fixtures/track.flac");
+                std::fs::write(&first, bytes).unwrap();
+                std::fs::write(&duplicate, bytes).unwrap();
+                let roots = [music];
+                let options = crate::scan::ScanOptions {
+                    threads: 1,
+                    force_read: full,
+                    ..Default::default()
+                };
+                let (mut previous, _) = crate::scan::scan(&roots, None, &options, |_| {}).unwrap();
+                assert_eq!(
+                    previous.files.len(),
+                    2,
+                    "two real byte-identical catalogue candidates"
+                );
+                let file = previous
+                    .files
+                    .iter()
+                    .find(|file| file.path == first.to_str().unwrap())
+                    .unwrap()
+                    .clone();
+                let digest = file_md5(&first).unwrap();
+                let row = |path: &str, summary: &str, undated: bool| {
+                    let mut row = Json::obj();
+                    row.set("path", path.into());
+                    row.set("size_bytes", file.size.into());
+                    row.set("modified_unix", file.mtime.into());
+                    row.set("file_md5", digest.clone().into());
+                    let mut detections = Json::obj();
+                    detections.set("summary", summary.into());
+                    row.set("detections", detections);
+                    row.set("unknown_measurement", format!("retained {summary}").into());
+                    if undated {
+                        row.set(RESULT_DATE_FIELD, "0".into());
+                    }
+                    row
+                };
+                // Reports stay outside the watched root: rescanning must use
+                // retained conclusions rather than re-importing the files.
+                let (exact, exact_report, exact_bytes) = dated_report(
+                    &dir,
+                    "exact.json",
+                    row(&file.path, "exact current", exact_undated),
+                    anchor,
+                );
+                assert_eq!(merge_into(&mut previous, vec![exact], 10).matched, 1);
+                let exact = previous.analyses[0].clone();
+                let independent = FileAnalysis {
+                    source: "independent-tool".into(),
+                    summary: Some("keep another source".into()),
+                    ..exact.clone()
+                };
+                assert_eq!(
+                    merge_into(&mut previous, vec![independent.clone()], 10).matched,
+                    1
+                );
+                let former = dir.path.join("former").join("track.flac");
+                let (waiting, waiting_report, waiting_bytes) = dated_report(
+                    &dir,
+                    "waiting.json",
+                    row(
+                        former.to_str().unwrap(),
+                        "waiting candidate",
+                        waiting_undated,
+                    ),
+                    waiting_seconds,
+                );
+                let imported = merge_into(&mut previous, vec![waiting], 20);
+                assert_eq!(
+                    imported.waiting, 1,
+                    "two identical files must initially refuse a guessed destination"
+                );
+                assert_eq!(previous.pending_analyses(), 1);
+                let waiting = previous
+                    .analyses
+                    .iter()
+                    .find(|record| record.path == former.to_str().unwrap())
+                    .unwrap()
+                    .clone();
+                let _lock = crate::store_lock::StoreLock::acquire(&data).unwrap();
+                let catalog_path = data.join(if sqlite {
+                    crate::store::sqlite::FILE
+                } else {
+                    crate::store::CATALOG_FILE
+                });
+                crate::store::save(&previous, &catalog_path).unwrap();
+                let previous = crate::store::load(&catalog_path).unwrap().unwrap();
+                assert_eq!(previous.pending_analyses(), 1);
+                std::fs::remove_file(&duplicate).unwrap();
+                let (refreshed, report) =
+                    crate::scan::scan(&roots, Some(&previous), &options, |_| {}).unwrap();
+                assert_eq!(refreshed.files.len(), 1);
+                assert_eq!(report.removed, 1);
+                assert_eq!(
+                    report.reports, 0,
+                    "external report files were not re-imported during the scan"
+                );
+                let selected = refreshed
+                    .analyses
+                    .iter()
+                    .find(|record| record.path == file.path && record.source == "flaccompagnon")
+                    .unwrap();
+                let expected = if newer { &waiting } else { &exact };
+                if selected.result_at_ns != expected.result_at_ns
+                    || selected.summary != expected.summary
+                    || selected.source_data != expected.source_data
+                    || selected.imported_at != expected.imported_at
+                {
+                    failures.push(format!(
+                        "{label}: selected {:?} at {} instead of {:?} at {}",
+                        selected.summary,
+                        selected.result_at_ns,
+                        expected.summary,
+                        expected.result_at_ns
+                    ));
+                }
+                if refreshed.pending_analyses() != usize::from(!newer)
+                    || report.attached != usize::from(newer)
+                {
+                    failures.push(format!(
+                        "{label}: pending={} attached={}",
+                        refreshed.pending_analyses(),
+                        report.attached
+                    ));
+                }
+                assert!(selected.still_applies(file.size, file.mtime));
+                assert_eq!(
+                    refreshed
+                        .analyses
+                        .iter()
+                        .find(|record| record.source == "independent-tool")
+                        .unwrap(),
+                    &independent
+                );
+
+                if case == "newer" {
+                    // Legacy conclusions can retain several exact rows for
+                    // one source. A later vector position is not authority
+                    // over a newer dated row or an undated current result.
+                    let (mut latest, latest_report, latest_bytes) = dated_report(
+                        &dir,
+                        "legacy-latest.json",
+                        row(&file.path, "current legacy maximum", false),
+                        anchor + 4,
+                    );
+                    latest.imported_at = exact.imported_at;
+                    let (mut undated, undated_report, undated_bytes) = dated_report(
+                        &dir,
+                        "legacy-undated.json",
+                        row(&file.path, "current legacy unknown", true),
+                        anchor + 4,
+                    );
+                    undated.imported_at = exact.imported_at;
+                    assert!(latest.result_at_ns > waiting.result_at_ns);
+                    assert!(waiting.result_at_ns > exact.result_at_ns);
+                    assert_eq!(undated.result_at_ns, 0);
+                    for (duplicates, decisive) in
+                        [("known-maximum", &latest), ("unknown-veto", &undated)]
+                    {
+                        for reverse in [false, true] {
+                            let mut current = [decisive.clone(), exact.clone()];
+                            if reverse {
+                                current.reverse();
+                            }
+                            let before = vec![
+                                waiting.clone(),
+                                current[0].clone(),
+                                independent.clone(),
+                                current[1].clone(),
+                            ];
+                            let mut legacy = refreshed.clone();
+                            legacy.analyses = before.clone();
+                            crate::store::save(&legacy, &catalog_path).unwrap();
+                            let mut legacy = crate::store::load(&catalog_path).unwrap().unwrap();
+                            assert_eq!(
+                                legacy.analyses, before,
+                                "legacy exact duplicates and vector order are admitted without a read-side rewrite"
+                            );
+                            let attached = reconcile(&mut legacy);
+                            if attached != 0 || legacy.analyses != before {
+                                failures.push(format!("{label} {duplicates} reversed={reverse}: attached={attached}; protected current/waiting rows changed"));
+                            }
+                        }
+                    }
+                    assert_eq!(std::fs::read(&latest_report).unwrap(), latest_bytes);
+                    assert_eq!(std::fs::read(&undated_report).unwrap(), undated_bytes);
+                }
+
+                crate::store::save(&refreshed, &catalog_path).unwrap();
+                let stored = crate::store::load(&catalog_path).unwrap().unwrap();
+                assert_eq!(
+                    stored.analyses, refreshed.analyses,
+                    "dates, source entry, attribution and waiting evidence survive publication"
+                );
+                assert_eq!(std::fs::read(&first).unwrap(), bytes);
+                assert!(!duplicate.exists());
+                assert_eq!(std::fs::read(&exact_report).unwrap(), exact_bytes);
+                assert_eq!(std::fs::read(&waiting_report).unwrap(), waiting_bytes);
+                assert!(!crate::user::user_path(&data).exists());
+                assert!(!crate::sources::sources_path(&data).exists());
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "newer dated waiting evidence must converge after byte identity becomes unique: {failures:#?}"
+    );
+}

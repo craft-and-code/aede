@@ -394,16 +394,21 @@ pub fn reconcile(catalog: &mut Catalog) -> usize {
             .map(|record| record.size_bytes)
             .collect();
         let by_digest = file_md5_index(catalog, &wanted_sizes);
-        let taken: BTreeSet<(&str, &str)> = catalog
-            .analyses
-            .iter()
-            .filter(|record| {
-                known
-                    .get(record.path.as_str())
-                    .is_some_and(|&(size, mtime)| record.still_applies(size, mtime))
-            })
-            .map(|a| (a.path.as_str(), a.source.as_str()))
-            .collect();
+        let mut taken: BTreeMap<(&str, &str), u64> = BTreeMap::new();
+        for record in catalog.analyses.iter().filter(|record| {
+            known
+                .get(record.path.as_str())
+                .is_some_and(|&(size, mtime)| record.still_applies(size, mtime))
+        }) {
+            let date = taken
+                .entry((record.path.as_str(), record.source.as_str()))
+                .or_insert(record.result_at_ns);
+            *date = if *date == 0 || record.result_at_ns == 0 {
+                0
+            } else {
+                (*date).max(record.result_at_ns)
+            };
+        }
 
         for (index, record) in catalog.analyses.iter().enumerate() {
             if known.contains_key(record.path.as_str()) {
@@ -420,9 +425,14 @@ pub fn reconcile(catalog: &mut Catalog) -> usize {
             let Some((path, mtime)) = candidate else {
                 continue;
             };
-            // Current evidence already filed under the real path wins. A
-            // stale record cannot reserve a file whose bytes it no longer describes.
-            if taken.contains(&(path, record.source.as_str())) {
+            // Current evidence reserves this path unless both dates prove a
+            // newer result. Stale records and other sources cannot reserve it.
+            if taken
+                .get(&(path, record.source.as_str()))
+                .is_some_and(|&date| {
+                    date == 0 || record.result_at_ns == 0 || record.result_at_ns <= date
+                })
+            {
                 continue;
             }
             moves.push((index, path.to_string(), mtime));
