@@ -67,6 +67,8 @@ Les chemins enregistrés des racines et leurs emplacements actuellement résolus
 
 Le bilan compte écrit, déjà présent et échoué. Un échec renvoie une erreur mais conserve le travail terminé. Relancer reprend ; `--replace` recommence volontairement.
 
+Le tableau des échecs affiche littéralement les chemins sources et les raisons, y compris les textes qui ressemblent aux styles ANSI de l’application. Désactiver les couleurs retire les styles d’Aède sans effacer des caractères d’un nom de fichier ou d’un message d’encodeur. Le statut d’échec, la reprise et la conservation des octets déjà présents sont inchangés.
+
 <div id="transcoding-on-the-way-out" data-legacy-anchor></div>
 
 ## Convertir à la copie

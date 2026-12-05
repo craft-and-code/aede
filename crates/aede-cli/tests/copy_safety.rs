@@ -74,6 +74,87 @@ impl Drop for Fixture {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn m0_audit_copy_failures_keep_literal_source_paths_and_reasons() {
+    let fixture = Fixture::new("literal_failures");
+    let name = "a\u{1b}[31mb.flac";
+    let shown = "a\\u{1b}[31mb.flac";
+    let source = fixture.audio(&format!("Album/{name}"));
+    fixture.scan();
+    let source_bytes = std::fs::read(&source).unwrap();
+    let target = fixture.output.join("Album").join(name);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, b"retained different-size output").unwrap();
+    let names = [
+        "catalog.json",
+        "catalog.sqlite3",
+        "conclusions.json",
+        "user.json",
+        "sources.json",
+    ];
+    let snapshot = || names.map(|name| std::fs::read(fixture.data.join(name)).ok());
+    let before = snapshot();
+    let mut failures = Vec::new();
+    for color in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+        command
+            .args([
+                "copy",
+                fixture.output.to_str().unwrap(),
+                "--extras",
+                "none",
+                "--raw-names",
+            ])
+            .env("AEDE_HOME", &fixture.data)
+            .env("AEDE_DELEGATED_DATA_DIR", &fixture.data);
+        if color {
+            command
+                .env_remove("NO_COLOR")
+                .env("AEDE_DELEGATED_CHILD", "1")
+                .env("AEDE_DELEGATED_STDOUT_TTY", "1");
+        } else {
+            command
+                .env("NO_COLOR", "1")
+                .env_remove("AEDE_DELEGATED_CHILD")
+                .env_remove("AEDE_DELEGATED_STDOUT_TTY");
+        }
+        let result = command.output().unwrap();
+        assert!(
+            !result.status.success(),
+            "a mismatching destination must be retained"
+        );
+        let output = String::from_utf8(result.stdout).unwrap();
+        let (_, report) = output
+            .rsplit_once("Failed")
+            .expect("the final copy failure table must be reached");
+        assert!(report.contains("existing size differs"), "{output:?}");
+        if report.matches(shown).count() != 2 {
+            failures.push(format!(
+                "color={color}: source and reason must both retain {shown:?}: {report:?}"
+            ));
+        }
+        if !color {
+            assert!(
+                !output.contains('\u{1b}'),
+                "NO_COLOR must not expose terminal instructions"
+            );
+        } else {
+            assert!(
+                output.contains("\u{1b}[1m"),
+                "application headings must keep their own styles"
+            );
+        }
+        assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"retained different-size output"
+        );
+        assert_eq!(snapshot(), before);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn dry_run_refuses_invalid_worker_counts_without_writing() {
     let fixture = Fixture::new("invalid_threads");

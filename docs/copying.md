@@ -60,6 +60,8 @@ The space estimate counts pending writes, excludes skipped files, and includes t
 
 The final report counts written, already-present and failed files. Failures return an error after retaining completed work. Repeating a command can resume skipped work; `--replace` intentionally writes it again.
 
+The failure table displays source paths and error reasons literally, including text that resembles application ANSI styles. Disabling colour removes application styles without erasing characters from a filename or encoder message. This does not change failure status, resume rules or retained destination bytes.
+
 ## Transcoding on the Way Out
 
 ```sh

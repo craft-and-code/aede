@@ -676,7 +676,10 @@ fn run(
         println!("{}", ui::section("Failed"));
         let mut t = Table::new(&["File", "Reason"]).path_limit(0, 50);
         for (path, reason) in failures.iter().take(20) {
-            t.push(vec![path.to_string_lossy().to_string(), reason.clone()]);
+            t.push(vec![
+                ui::literal(&path.to_string_lossy()),
+                ui::literal(reason),
+            ]);
         }
         print!("{}", t.render());
         // A run that lost files must not report success: a script that copies
