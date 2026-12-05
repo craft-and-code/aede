@@ -8,12 +8,16 @@
 | Conteneur | Contrôle |
 | --- | --- |
 | FLAC | CRC-16 des trames et CRC-8 de leurs en-têtes |
-| Ogg (Vorbis, Opus) | CRC-32 des pages |
+| Ogg (Vorbis, Opus) | CRC-32 des pages, ordre des pages par flux logique et marqueurs de début/fin |
 | MP3, MP4, WAV, AIFF et autres contrôles non pris en charge | Pas de somme compatible avec cette commande |
 
 L’absence de contrôle ne dit pas qu’un format ne peut jamais contenir de somme ni que le fichier est prouvé sain. Elle décrit ce qu’Aède vérifie actuellement.
 
 Le contrôle FLAC compare aussi les échantillons des trames vérifiées au total STREAMINFO connu : perdre des trames entières est ainsi détecté malgré les CRC valides des trames restantes. Un total nul reste inconnu selon le [RFC 9639 §8.2](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.2), sans verdict MD5 audio décodé ajouté. `check --full` actualise les anciens verdicts conservés.
+
+Le contrôle Ogg exige des pages consécutives et des marqueurs de début/fin pour chaque flux logique observé, y compris les flux chaînés ou multiplexés. Des pages entières manquantes ou répétées ne passent plus simplement parce que les CRC restants correspondent. Ces frontières viennent du [RFC 3533 §4](https://www.rfc-editor.org/rfc/rfc3533.html#section-4). Utiliser `check --full` pour actualiser les anciens verdicts Ogg.
+
+Pour la compatibilité avec d’anciens outils de tags, Aède accepte une unique balise ID3v1 finale complète de 128 octets après un flux Ogg clos. Elle ne compte pas comme page audio. Les balises tronquées, trop longues ou non reconnues restent endommagées ; une balise ne peut pas clore un flux inachevé.
 
 Le rapport distingue :
 

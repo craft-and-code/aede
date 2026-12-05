@@ -96,3 +96,203 @@ fn m0_audit_flac_crc_checks_reject_missing_whole_frames_when_the_sample_total_is
     assert_eq!(std::fs::read(original.path()).unwrap(), bytes);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_ogg_integrity_requires_complete_page_sequences_per_logical_stream() {
+    fn pages(bytes: &[u8]) -> Vec<&[u8]> {
+        let mut pages = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            assert_eq!(&bytes[at..at + 4], b"OggS");
+            let table_end = at + 27 + usize::from(bytes[at + 26]);
+            let end = table_end
+                + bytes[at + 27..table_end]
+                    .iter()
+                    .map(|value| usize::from(*value))
+                    .sum::<usize>();
+            assert!(end <= bytes.len());
+            pages.push(&bytes[at..end]);
+            at = end;
+        }
+        pages
+    }
+    let opus = fixture("track.opus");
+    let vorbis = fixture("track.ogg");
+    let op = pages(&opus);
+    let vo = pages(&vorbis);
+    assert_eq!((op.len(), vo.len()), (4, 3));
+    assert_eq!(op[0][5] & 2, 2);
+    assert_eq!(op[2][5] & 4, 0, "real non-final audio page");
+    assert_eq!(op[3][5] & 4, 4);
+    assert_eq!(vo[2][5] & 4, 4);
+    assert_ne!(
+        &op[0][14..18],
+        &vo[0][14..18],
+        "distinct real logical stream serials"
+    );
+    for (number, page) in op.iter().enumerate() {
+        assert_eq!(
+            u32::from_le_bytes(page[18..22].try_into().unwrap()),
+            number as u32
+        );
+    }
+    let mut broken_checksum = opus.clone();
+    *broken_checksum.last_mut().unwrap() ^= 1;
+    let cases = [
+        ("complete Opus", opus.clone(), false, true),
+        ("complete Vorbis", vorbis.clone(), false, true),
+        (
+            "missing final whole Opus page",
+            op[..3].concat(),
+            true,
+            true,
+        ),
+        (
+            "missing internal Opus audio page",
+            [op[0], op[1], op[3]].concat(),
+            true,
+            true,
+        ),
+        (
+            "repeated complete Opus audio page",
+            [op[0], op[1], op[2], op[2], op[3]].concat(),
+            true,
+            true,
+        ),
+        ("missing BOS page", op[1..].concat(), true, true),
+        (
+            "complete chained streams",
+            [vorbis.as_slice(), opus.as_slice()].concat(),
+            false,
+            true,
+        ),
+        (
+            "complete multiplexed streams",
+            [vo[0], op[0], vo[1], op[1], op[2], vo[2], op[3]].concat(),
+            false,
+            true,
+        ),
+        // The last physical page has EOS, but only for the Vorbis stream.
+        (
+            "one multiplexed stream lacks EOS",
+            [vo[0], op[0], vo[1], op[1], op[2], vo[2]].concat(),
+            true,
+            true,
+        ),
+        ("bad page CRC", broken_checksum, true, false),
+    ];
+    let mut failures = Vec::new();
+    for (name, data, damaged, crc_valid) in cases {
+        let slices = pages(&data);
+        if crc_valid {
+            for page in &slices {
+                let expected = u32::from_le_bytes(page[22..26].try_into().unwrap());
+                let mut checked = page.to_vec();
+                checked[22..26].fill(0);
+                assert_eq!(
+                    crc::crc32_ogg(&checked),
+                    expected,
+                    "{name}: untouched page CRC"
+                );
+            }
+        }
+        let file = AudioCopy::new("ogg", &data);
+        let before = std::fs::metadata(file.path()).unwrap().modified().unwrap();
+        let report = check(file.path()).unwrap();
+        assert_eq!(report.method, OGG_METHOD, "{name}");
+        if matches!(report.verdict, Verdict::Damaged { .. }) != damaged {
+            failures.push(format!(
+                "{name}: {:?}, expected damaged={damaged}",
+                report.verdict
+            ));
+        }
+        if !damaged {
+            assert_eq!(report.verdict, Verdict::Intact, "{name}");
+            assert_eq!(report.units, slices.len(), "{name}: every page checked");
+        }
+        assert_eq!(std::fs::read(file.path()).unwrap(), data, "{name}");
+        assert_eq!(
+            std::fs::metadata(file.path()).unwrap().modified().unwrap(),
+            before,
+            "{name}: source timestamp"
+        );
+    }
+
+    // The existing shared EOF contract excludes one complete ID3v1 trailer
+    // from FLAC/Ogg audio. This is Aède compatibility, not another Ogg page.
+    let mut tag = vec![0; 128];
+    tag[..3].copy_from_slice(b"TAG");
+    tag[3..17].copy_from_slice(b"Legacy trailer");
+    tag[93..97].copy_from_slice(b"2000");
+    tag[127] = 255;
+    for (name, audio, trailer, damaged) in [
+        (
+            "complete Opus with ID3v1",
+            opus.as_slice(),
+            tag.clone(),
+            false,
+        ),
+        (
+            "complete Vorbis with ID3v1",
+            vorbis.as_slice(),
+            tag.clone(),
+            false,
+        ),
+        (
+            "unclosed Opus with ID3v1",
+            &opus[..opus.len() - op[3].len()],
+            tag.clone(),
+            true,
+        ),
+        (
+            "short ID3v1 trailer",
+            opus.as_slice(),
+            tag[..127].to_vec(),
+            true,
+        ),
+        (
+            "overlong ID3v1 trailer",
+            opus.as_slice(),
+            [tag.as_slice(), &[0]].concat(),
+            true,
+        ),
+        (
+            "other 128-byte trailer",
+            opus.as_slice(),
+            vec![0; 128],
+            true,
+        ),
+    ] {
+        let data = [audio, trailer.as_slice()].concat();
+        let file = AudioCopy::new("ogg", &data);
+        let before = std::fs::metadata(file.path()).unwrap().modified().unwrap();
+        let report = check(file.path()).unwrap();
+        assert_eq!(report.method, OGG_METHOD, "{name}");
+        let matches = matches!(
+            (&report.verdict, damaged),
+            (Verdict::Intact, false) | (Verdict::Damaged { .. }, true)
+        );
+        if !matches {
+            failures.push(format!(
+                "{name}: {:?}, expected damaged={damaged}",
+                report.verdict
+            ));
+        }
+        if !damaged {
+            assert_eq!(
+                report.units,
+                pages(audio).len(),
+                "{name}: metadata is not an audio page"
+            );
+        }
+        assert_eq!(std::fs::read(file.path()).unwrap(), data, "{name}");
+        assert_eq!(
+            std::fs::metadata(file.path()).unwrap().modified().unwrap(),
+            before,
+            "{name}: source timestamp"
+        );
+    }
+    assert_eq!(fixture("track.opus"), opus);
+    assert_eq!(fixture("track.ogg"), vorbis);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

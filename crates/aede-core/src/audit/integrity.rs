@@ -21,7 +21,7 @@
 //! answer is "nothing to check", which is distinct from "not checked yet" and
 //! does not establish that the file is healthy.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use super::bits::BitReader;
 use super::crc;
@@ -195,13 +195,15 @@ fn check_flac(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagE
 }
 
 /// Walks every Ogg page and compares its declared CRC-32 with the one computed
-/// over the page, its own checksum field read as zero.
+/// over the page, its own checksum field read as zero. Each observed logical
+/// stream must retain its complete ordered page sequence and closing page.
 fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagError> {
     let data = read_complete(file, 0, max_bytes)?;
     let mut offset = 0usize;
     let mut pages = 0usize;
+    let mut streams = BTreeMap::<u32, (u32, bool)>::new();
 
-    while offset + 27 <= data.len() {
+    while offset + 27 <= data.len() && !is_end_of_stream(&data, offset) {
         if &data[offset..offset + 4] != b"OggS" {
             return Ok(damaged_ogg(
                 pages,
@@ -245,6 +247,46 @@ fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagEr
             ));
         }
 
+        // Removing whole pages leaves their neighbours' CRCs untouched.
+        let flags = data[offset + 5];
+        let serial = u32::from_le_bytes([
+            data[offset + 14],
+            data[offset + 15],
+            data[offset + 16],
+            data[offset + 17],
+        ]);
+        let sequence = u32::from_le_bytes([
+            data[offset + 18],
+            data[offset + 19],
+            data[offset + 20],
+            data[offset + 21],
+        ]);
+        let ended = flags & 4 != 0;
+        if let Some((next, closed)) = streams.get_mut(&serial) {
+            if *closed || flags & 2 != 0 || sequence != *next {
+                return Ok(damaged_ogg(
+                    pages,
+                    format!(
+                        "page {}: unexpected sequence in logical stream {serial}",
+                        pages + 1
+                    ),
+                ));
+            }
+            *next = sequence.wrapping_add(1);
+            *closed = ended;
+        } else {
+            if flags & 2 == 0 || sequence != 0 {
+                return Ok(damaged_ogg(
+                    pages,
+                    format!(
+                        "page {}: missing beginning of logical stream {serial}",
+                        pages + 1
+                    ),
+                ));
+            }
+            streams.insert(serial, (1, ended));
+        }
+
         pages += 1;
         offset = page_end;
     }
@@ -257,6 +299,14 @@ fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagEr
     }
     if pages == 0 {
         return Ok(damaged_ogg(0, "no readable page".to_string()));
+    }
+    for (serial, (_, ended)) in streams {
+        if !ended {
+            return Ok(damaged_ogg(
+                pages,
+                format!("logical stream {serial} has no end-of-stream page"),
+            ));
+        }
     }
 
     Ok(Report {

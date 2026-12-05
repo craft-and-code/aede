@@ -5,12 +5,16 @@
 | Container | What is verified |
 | --- | --- |
 | FLAC | CRC-16 of frames and CRC-8 of frame headers |
-| Ogg (Vorbis, Opus) | CRC-32 of pages |
+| Ogg (Vorbis, Opus) | Page CRC-32, ordered logical-stream pages and beginning/end markers |
 | MP3, MP4, WAV, AIFF and other unsupported checks | No checksum supported by this command |
 
 An unsupported checksum result does not mean that the format can never contain a checksum, nor that the file has been proved healthy. The distinction is what this Aède implementation checks.
 
 FLAC checks also compare verified frame samples with a known STREAMINFO total, catching loss of whole frames whose surviving CRCs still match. A zero total remains unknown, as defined in [RFC 9639 §8.2](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.2); this adds no decoded-audio MD5 verdict. Use `check --full` to refresh earlier stored verdicts under the stronger check.
+
+Ogg checks require consecutive pages and beginning/end markers for every observed logical stream, including chained or multiplexed streams. Missing or repeated whole pages cannot pass merely because surviving CRCs match. These boundaries come from [RFC 3533 §4](https://www.rfc-editor.org/rfc/rfc3533.html#section-4). Use `check --full` to refresh earlier Ogg verdicts.
+
+For compatibility with legacy taggers, Aède accepts one complete 128-byte ID3v1 trailer after a closed Ogg stream. It is not counted as an audio page. Short, overlong or unrecognized trailers remain damaged, and a trailer cannot close an unfinished stream.
 
 The report distinguishes:
 
