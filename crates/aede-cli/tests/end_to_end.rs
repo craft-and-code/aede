@@ -10054,3 +10054,160 @@ fn m0_audit_query_accepts_a_retained_local_credit_name_before_sorting_and_paging
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_playlist_exports_keep_first_exact_annotation_precedence_for_the_local_owner() {
+    use aede_core::{json, model, playlist, store, tags::RawTags, user};
+
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        for first_hidden in [false, true] {
+            let sandbox = Sandbox::new("playlist-first-exact-annotation");
+            let music = sandbox.dir.join("music");
+            let album = music.join("Album");
+            std::fs::create_dir_all(&album).unwrap();
+            let mut files = Vec::new();
+            for index in 0..2 {
+                let path = album.join(format!("0{}.flac", index + 1));
+                std::fs::copy(library_flac(), &path).unwrap();
+                let mut tags = RawTags::default();
+                tags.insert("artist", "Example Player");
+                tags.insert("albumartist", "Example Player");
+                tags.insert("album", "Album");
+                tags.insert("title", format!("Song {index}"));
+                tags.insert("tracknumber", (index + 1).to_string());
+                tags.properties.duration_ms = Some(1000);
+                files.push(model::ScannedFile {
+                    path: path.to_str().unwrap().into(),
+                    size: std::fs::metadata(path).unwrap().len(),
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                });
+            }
+            let catalog = model::build(files, vec![music.to_str().unwrap().into()], 42, &[]);
+            let catalog_path = sandbox.dir.join(if sqlite {
+                store::sqlite::FILE
+            } else {
+                store::CATALOG_FILE
+            });
+            store::save_catalog_only(&catalog, &catalog_path).unwrap();
+            let first = user::EntityRef::of(&catalog, model::EntityKind::Track, 0).unwrap();
+            let second = user::EntityRef::of(&catalog, model::EntityKind::Track, 1).unwrap();
+            let annotation =
+                |owner: &str, target: &user::EntityRef, hidden, note: &str| user::Annotation {
+                    owner: owner.into(),
+                    target: target.clone(),
+                    album_hidden: hidden,
+                    note: Some(note.into()),
+                    created_at: 1,
+                    updated_at: 2,
+                    ..Default::default()
+                };
+            let data = user::UserData {
+                annotations: vec![
+                    annotation("other", &first, !first_hidden, "other owner comes first"),
+                    annotation(user::LOCAL_USER, &first, first_hidden, "first exact note"),
+                    annotation(
+                        user::LOCAL_USER,
+                        &first,
+                        !first_hidden,
+                        "retained duplicate note",
+                    ),
+                    annotation("other", &second, true, "other owner's omission"),
+                ],
+                ..Default::default()
+            };
+            let user_path = user::user_path(&sandbox.dir);
+            user::save(&data, &user_path).unwrap();
+            assert_eq!(
+                user::load(&user_path).unwrap().unwrap().annotations,
+                data.annotations
+            );
+            let catalog_bytes = std::fs::read(&catalog_path).unwrap();
+            let user_bytes = std::fs::read(&user_path).unwrap();
+            let source_bytes: Vec<_> = catalog
+                .files
+                .iter()
+                .map(|file| std::fs::read(&file.path).unwrap())
+                .collect();
+            let expected_ids = if first_hidden { vec![1] } else { vec![0, 1] };
+            let expected_paths: Vec<_> = expected_ids
+                .iter()
+                .map(|&id| {
+                    catalog
+                        .file(catalog.track(id).unwrap().file_id)
+                        .unwrap()
+                        .path
+                        .clone()
+                })
+                .collect();
+            let (out, err, success) =
+                sandbox.run(&["query", "track.album_hidden:false", "--json", "--all"]);
+            assert!(success, "{err}");
+            let document = json::parse(&out).unwrap();
+            let visible: Vec<_> = document
+                .as_arr()
+                .unwrap()
+                .iter()
+                .map(|row| row.field_str("path").unwrap())
+                .collect();
+            assert_eq!(
+                visible, expected_paths,
+                "the ordinary read uses first-record precedence"
+            );
+            let (out, err, success) = sandbox.run(&["query", "--m3u", "--all"]);
+            if !success {
+                failures.push(format!(
+                    "sqlite={sqlite}, first_hidden={first_hidden}: M3U refused: {err}"
+                ));
+            } else {
+                let actual: Vec<_> = playlist::entry_lines(&out)
+                    .map(|(_, path)| path.to_owned())
+                    .collect();
+                if actual != expected_paths {
+                    failures.push(format!("sqlite={sqlite}, first_hidden={first_hidden}: M3U {actual:?}, expected {expected_paths:?}"));
+                }
+            }
+            let (out, err, success) = sandbox.run(&["playlist", "--simple"]);
+            if !success {
+                failures.push(format!("sqlite={sqlite}, first_hidden={first_hidden}: folder playlist refused: {out} {err}"));
+            } else {
+                let text = std::fs::read_to_string(album.join("Album.m3u")).unwrap();
+                let actual: Vec<_> = playlist::entry_lines(&text)
+                    .map(|(_, path)| path.to_owned())
+                    .collect();
+                let expected: Vec<_> = expected_paths
+                    .iter()
+                    .map(|path| {
+                        Path::new(path)
+                            .file_name()
+                            .unwrap()
+                            .to_str()
+                            .unwrap()
+                            .to_owned()
+                    })
+                    .collect();
+                if actual != expected {
+                    failures.push(format!("sqlite={sqlite}, first_hidden={first_hidden}: folder playlist {actual:?}, expected {expected:?}"));
+                }
+            }
+            assert_eq!(std::fs::read(&catalog_path).unwrap(), catalog_bytes);
+            assert_eq!(std::fs::read(&user_path).unwrap(), user_bytes);
+            assert_eq!(
+                user::load(&user_path).unwrap().unwrap().annotations,
+                data.annotations
+            );
+            for (file, before) in catalog.files.iter().zip(source_bytes) {
+                assert_eq!(std::fs::read(&file.path).unwrap(), before);
+            }
+            for file in ["sources.json", "conclusions.json"] {
+                assert!(!sandbox.dir.join(file).exists());
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

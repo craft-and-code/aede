@@ -2,6 +2,8 @@
 
 Les titres décochés de l’utilisateur local sont ignorés, comme dans les nouveaux exports `--m3u`. Si tous les titres d’un dossier demandé sont décochés, la génération est refusée avant écriture ; une ancienne liste n’est pas annoncée comme régénérée.
 
+Pour des annotations exactes dupliquées et conservées, la première annotation Track de ce propriétaire détermine l’omission, comme les lectures privées et requêtes ordinaires. Un doublon masqué ultérieur ne remplace pas une première annotation visible. Les autres propriétaires et alias restent séparés ; aucune note ni preuve dupliquée n’est fusionnée ou supprimée. Les copies par lot suivent la même règle.
+
 playlist écrit un .m3u portable dans chaque dossier d’album sélectionné. Les chemins sont relatifs à son dossier ; déplacer l’album et sa playlist conserve les liens. Une édition multi-disques reçoit une playlist au dossier d’album commun, disques dans l’ordre.
 
 Par défaut, les lignes #EXTINF portent titre et durée. --simple garde seulement les chemins. --artists écrit aussi une discographie chronologique si les albums partagent un véritable dossier d’artiste ; aucun dossier n’est inventé et une racine plate n’est pas encombrée. --dry-run montre précisément les fichiers prévus sans écrire.

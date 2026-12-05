@@ -2,6 +2,8 @@
 
 The local owner's unchecked tracks are omitted, as in selection exports using `--m3u`. If a requested folder contains only unchecked tracks, the batch refuses before writing instead of leaving an old playlist while claiming it was regenerated. Existing source audio and other owners' choices remain unchanged.
 
+For retained exact duplicate annotations, the first Track annotation belonging to that owner determines the omission, matching ordinary private reads and queries. A later hidden duplicate cannot override a first visible annotation. Other owners and aliases remain separate; no notes or duplicate evidence are merged or deleted. Bulk copies use the same rule.
+
 playlist writes one portable .m3u in each selected album folder. Paths resolve relative to the playlist’s directory, so moving the album with its playlist preserves those links. A multi-disc release gets one playlist at the common album folder, with discs in order.
 
 By default #EXTINF lines carry titles and duration. --simple leaves paths only. --artists also writes a chronological discography playlist when albums share a real artist folder; it does not invent an artist folder or clutter a flat music root. --dry-run previews exactly those files without writing.

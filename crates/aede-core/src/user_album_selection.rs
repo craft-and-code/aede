@@ -10,13 +10,14 @@ pub struct AlbumSelection {
 impl AlbumSelection {
     /// Capture private omissions without changing the catalogue or saved lists.
     pub fn new(data: &UserData, owner: &str) -> Self {
+        let mut seen = BTreeSet::new();
         Self {
             hidden: data
                 .annotations
                 .iter()
-                .filter(|row| {
-                    row.owner == owner && row.album_hidden && row.target.kind == EntityKind::Track
-                })
+                .filter(|row| row.owner == owner && row.target.kind == EntityKind::Track)
+                .filter(|row| seen.insert(row.target.clone()))
+                .filter(|row| row.album_hidden)
                 .map(|row| row.target.clone())
                 .collect(),
         }
