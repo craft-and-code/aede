@@ -305,11 +305,18 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
             .ok_or(StoreError::ConclusionsInvalid("conclusion without mtime"))?;
         let integrity = store::integrity_from_json(row.get("integrity"));
         let fingerprint = store::fingerprint_from_json(row.get("fingerprint"));
-        if row
-            .get("integrity")
-            .is_some_and(|value| *value != Json::Null)
-            && integrity.is_none()
-        {
+        if row.get("integrity").is_some_and(|value| {
+            *value != Json::Null
+                && (integrity.is_none()
+                    || ["method", "detail"].iter().any(|field| {
+                        value
+                            .get(field)
+                            .is_some_and(|field| *field != Json::Null && field.as_str().is_none())
+                    })
+                    || value
+                        .get("checked_at")
+                        .is_some_and(|field| *field != Json::Null && field.as_u64().is_none()))
+        }) {
             return Err(StoreError::ConclusionsInvalid(
                 "unreadable integrity verdict",
             ));

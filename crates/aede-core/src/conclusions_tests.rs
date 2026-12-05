@@ -574,3 +574,205 @@ fn loudness_programmes_keep_their_dsd_clock_and_legacy_caches_default_to_88200()
         }
     }
 }
+
+#[test]
+fn m0_audit_independent_integrity_provenance_refuses_malformed_fields_before_publication() {
+    fn with_integrity(base: &Json, integrity: Option<Json>) -> Json {
+        let mut document = base.clone();
+        let mut rows = document.get("file").unwrap().as_arr().unwrap().to_vec();
+        let Json::Obj(fields) = &mut rows[0] else {
+            panic!("the fixture conclusion is an object");
+        };
+        match integrity {
+            Some(value) => {
+                fields.insert("integrity".into(), value);
+            }
+            None => {
+                fields.remove("integrity");
+            }
+        }
+        document.set("file", Json::Arr(rows));
+        document
+    }
+
+    let mut graph = catalog();
+    graph.files[0].integrity = Some(IntegrityRecord {
+        verdict: Verdict::Damaged {
+            detail: "retained frame failure".into(),
+        },
+        ..verdict()
+    });
+    let mut held = Conclusions::from_catalog(&graph);
+    held.files.insert(
+        "/music/waiting.flac".into(),
+        FileConclusion {
+            size: 99,
+            mtime: 12,
+            mtime_subseconds: Some(34),
+            integrity: Some(verdict()),
+            fingerprint: Some(Fingerprint {
+                data: "waiting-fingerprint".into(),
+                seconds: 17,
+            }),
+        },
+    );
+    held.analyses.push(FileAnalysis {
+        path: "/music/waiting.flac".into(),
+        source: "flaccompagnon".into(),
+        result_at_ns: 123,
+        integrated_lufs: Some(-16.0),
+        ..Default::default()
+    });
+    let document = to_json(&held);
+    assert_eq!(
+        document.get("file").unwrap().as_arr().unwrap()[0]
+            .field_str("path")
+            .as_deref(),
+        Some("/music/track.flac")
+    );
+    let original = from_json(&document).unwrap();
+    assert_eq!(
+        original.files[&graph.files[0].path].integrity,
+        graph.files[0].integrity
+    );
+    assert_eq!(original.analyses, held.analyses);
+    assert_eq!(
+        original.files["/music/waiting.flac"]
+            .fingerprint
+            .as_ref()
+            .unwrap()
+            .data,
+        "waiting-fingerprint"
+    );
+
+    // Missing/null legacy fields are unknown provenance, not malformed evidence.
+    for value in [
+        r#"{"state":"damaged"}"#,
+        r#"{"state":"damaged","method":null,"detail":null,"checked_at":null}"#,
+        r#"{"state":"damaged","method":"","detail":"","checked_at":0,"future_evidence":[false]}"#,
+    ] {
+        let restored = from_json(&with_integrity(
+            &document,
+            Some(json::parse(value).unwrap()),
+        ))
+        .unwrap();
+        assert_eq!(
+            restored.files[&graph.files[0].path].integrity,
+            Some(IntegrityRecord {
+                verdict: Verdict::Damaged {
+                    detail: String::new()
+                },
+                method: String::new(),
+                checked_at: 0,
+            })
+        );
+        assert_eq!(restored.analyses, held.analyses);
+    }
+    for value in [None, Some(Json::Null)] {
+        let restored = from_json(&with_integrity(&document, value)).unwrap();
+        assert!(restored.files[&graph.files[0].path].integrity.is_none());
+        assert_eq!(restored.files.len(), 2);
+    }
+
+    // Only the independent store refuses an unknown verdict. Legacy catalogue
+    // readers must retain their documented degradation for future states.
+    let future =
+        json::parse(r#"{"state":"future-verdict","method":"new-method","checked_at":10}"#).unwrap();
+    assert!(from_json(&with_integrity(&document, Some(future.clone()))).is_err());
+    for version in 1..=store::FORMAT_VERSION {
+        let mut legacy = with_integrity(&store::to_json(&graph), Some(future.clone()));
+        legacy.set("format_version", version.into());
+        assert!(
+            store::from_json(&legacy).unwrap().files[0]
+                .integrity
+                .is_none()
+        );
+        let known = document.get("file").unwrap().as_arr().unwrap()[0]
+            .get("integrity")
+            .unwrap()
+            .clone();
+        let mut legacy = with_integrity(&store::to_json(&graph), Some(known));
+        legacy.set("format_version", version.into());
+        assert_eq!(
+            store::from_json(&legacy).unwrap().files[0].integrity,
+            graph.files[0].integrity
+        );
+    }
+
+    let mut malformed = Vec::new();
+    for field in ["method", "detail"] {
+        for value in [
+            Json::Bool(false),
+            42u32.into(),
+            Json::Arr(vec![]),
+            Json::obj(),
+        ] {
+            malformed.push((field, value));
+        }
+    }
+    for value in [
+        Json::Bool(false),
+        (-1i64).into(),
+        0.5f64.into(),
+        "10".into(),
+        Json::Arr(vec![]),
+        Json::obj(),
+    ] {
+        malformed.push(("checked_at", value));
+    }
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let directory = crate::store_lock::test_support::Directory::new("integrity_provenance");
+        let _lock = crate::store_lock::StoreLock::acquire(directory.path()).unwrap();
+        let catalog_path = directory.path().join(if sqlite {
+            "catalog.sqlite3"
+        } else {
+            store::CATALOG_FILE
+        });
+        let held_path = conclusions_path(directory.path());
+        let mut replacement = graph.clone();
+        replacement.roots.push("/newly-scanned-root".into());
+        for (field, value) in &malformed {
+            let mut integrity = document.get("file").unwrap().as_arr().unwrap()[0]
+                .get("integrity")
+                .unwrap()
+                .clone();
+            integrity.set(field, value.clone());
+            let invalid = with_integrity(&document, Some(integrity));
+            let label = format!("sqlite={sqlite} {field}={value:?}");
+            if from_json(&invalid).is_ok() {
+                failures.push(format!("{label}: parsed malformed evidence"));
+            }
+            store::save_catalog_only(&graph, &catalog_path).unwrap();
+            let before_catalog = std::fs::read(&catalog_path).unwrap();
+            let before_held = invalid.to_string_compact().into_bytes();
+            std::fs::write(&held_path, &before_held).unwrap();
+            if store::load(&catalog_path).is_ok() {
+                failures.push(format!("{label}: loaded malformed independent store"));
+            }
+            assert_eq!(
+                std::fs::read(&catalog_path).unwrap(),
+                before_catalog,
+                "loading is read-only"
+            );
+            assert_eq!(
+                std::fs::read(&held_path).unwrap(),
+                before_held,
+                "loading is read-only"
+            );
+            if store::save(&replacement, &catalog_path).is_ok() {
+                failures.push(format!("{label}: published over malformed evidence"));
+            }
+            if std::fs::read(&catalog_path).unwrap() != before_catalog {
+                failures.push(format!("{label}: catalogue changed"));
+            }
+            if std::fs::read(&held_path).unwrap() != before_held {
+                failures.push(format!("{label}: independent conclusions changed"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "malformed known integrity provenance must refuse before either publication: {failures:#?}"
+    );
+}

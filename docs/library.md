@@ -152,6 +152,8 @@ Backup
 
 Each store maintains its own format version within the backup payload. When restoring, Aède inspects store versions independently. If a backup lacks a specific store (e.g., an export created before remote metadata was fetched), existing local stores of that type remain untouched rather than being overwritten or deleted.
 
+An unreadable independent conclusions store blocks catalog publication rather than being replaced with approximate results. This includes supplied integrity text/date fields of the wrong type. Missing/null optional provenance fields remain readable with their historical defaults. See the [conclusions design](design/conclusions.md).
+
 Before performing a restore, Aède summarizes the operation and prompts for confirmation:
 
 ```

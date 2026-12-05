@@ -172,6 +172,8 @@ Backup
 
 Chaque store possède sa version de format dans le bundle. La restauration les examine indépendamment. Si un store manque, par exemple dans une sauvegarde faite avant tout téléchargement externe, son fichier local existant reste intact au lieu d’être écrasé/supprimé.
 
+Un fichier de conclusions indépendant illisible bloque la publication du catalogue plutôt que d’être remplacé par des résultats approximatifs. Cela inclut les champs de texte/date d’intégrité fournis avec un type incorrect. Les champs facultatifs de provenance absents ou nuls restent lisibles avec leurs valeurs par défaut historiques. Voir la [conception des conclusions](../design/conclusions.md).
+
 Avant de restaurer, Aède résume l’opération et demande confirmation :
 
 ```
