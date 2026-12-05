@@ -85,6 +85,78 @@ fn track(album: &str) -> ScannedFile {
 }
 
 #[test]
+fn doctor_zero_disc_tags_agree_in_human_and_json_reports_without_rewriting_stores() {
+    let mut files = Vec::new();
+    for (album, numbers) in [("Complete", [1, 2]), ("Incomplete", [1, 3])] {
+        for (index, number) in numbers.into_iter().enumerate() {
+            let mut scanned = track(album);
+            scanned.path = format!("/music/{album}/{index:02}.flac");
+            scanned.tags.fields.remove("title");
+            scanned.tags.insert("title", format!("Song {number}"));
+            scanned.tags.fields.remove("tracknumber");
+            scanned
+                .tags
+                .insert("tracknumber", format!("{number}/{}", numbers[1]));
+            scanned.tags.insert(
+                "discnumber",
+                if album == "Complete" && index == 1 {
+                    "1/1"
+                } else {
+                    "0/1"
+                },
+            );
+            files.push(scanned);
+        }
+    }
+    let catalog = model::build(files, vec!["/music".into()], 100, &[]);
+    let expected = "\"Incomplete\" disc 1: missing tracks 2";
+    let mut failures = Vec::new();
+    for backend in [store::CATALOG_FILE, store::sqlite::FILE] {
+        let library = Library::new(Vec::new());
+        store::save_catalog_only(&catalog, &library.0.join(backend)).unwrap();
+        assert_eq!(store::catalog_path(&library.0), library.0.join(backend));
+        let snapshots: Vec<_> = [
+            store::CATALOG_FILE,
+            store::sqlite::FILE,
+            "conclusions.json",
+            "user.json",
+            "sources.json",
+        ]
+        .into_iter()
+        .map(|name| (name, std::fs::read(library.0.join(name)).ok()))
+        .collect();
+        let report = json::parse(&library.text(&["--all", "--json"])).unwrap();
+        let details: Vec<_> = report
+            .as_arr()
+            .unwrap()
+            .iter()
+            .filter(|row| row.get("type").and_then(json::Json::as_str) == Some("incomplete album"))
+            .map(|row| row.get("detail").and_then(json::Json::as_str).unwrap())
+            .collect();
+        if details != [expected] {
+            failures.push(format!(
+                "{backend}: zero-disc JSON report invented gaps: {details:?}"
+            ));
+        }
+        let human = library.text(&["--all"]);
+        if !human.contains(expected) || human.contains("disc 0") || human.contains("missing disc 1")
+        {
+            failures.push(format!(
+                "{backend}: zero-disc human report invented gaps: {human}"
+            ));
+        }
+        for (name, bytes) in snapshots {
+            assert_eq!(
+                std::fs::read(library.0.join(name)).ok(),
+                bytes,
+                "doctor changed {name}"
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn severity_filter_and_pagination_select_the_same_human_and_json_issues() {
     let library = Library::new(["Alpha", "Beta", "Gamma"].map(track).to_vec());
     let full = json::parse(&library.text(&["--severity=info", "--all", "--json"])).unwrap();

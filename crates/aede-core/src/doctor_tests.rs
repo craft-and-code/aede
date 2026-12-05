@@ -34,6 +34,100 @@ fn count(issues: &[Issue], kind: IssueKind) -> usize {
 }
 
 #[test]
+fn zero_disc_positions_do_not_invent_missing_tracks_or_discs() {
+    let directory = crate::store_lock::test_support::Directory::new("doctor_zero_discs");
+    let cases = [
+        ("zero", ["Box", "Box"], ["0/1", "0/1"], ["1/2", "2/2"], None),
+        (
+            "mixed",
+            ["Box", "Box"],
+            ["0/1", "1/1"],
+            ["1/2", "2/2"],
+            None,
+        ),
+        ("absent", ["Box", "Box"], ["0/1", ""], ["1/2", "2/2"], None),
+        (
+            "split",
+            ["Box CD1", "Box CD2"],
+            ["0/2", "2/2"],
+            ["1/1", "1/1"],
+            None,
+        ),
+        (
+            "track gap",
+            ["Box", "Box"],
+            ["0/1", "0/1"],
+            ["1/3", "3/3"],
+            Some("\"Box\" disc 1: missing tracks 2"),
+        ),
+        (
+            "disc gap",
+            ["Box", "Box"],
+            ["0/3", "3/3"],
+            ["1/1", "1/1"],
+            Some("\"Box\": missing disc 2 of 3"),
+        ),
+        (
+            "positive control",
+            ["Box", "Box"],
+            ["1/3", "3/3"],
+            ["1/1", "1/1"],
+            Some("\"Box\": missing disc 2 of 3"),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, folders, discs, numbers, expected) in cases {
+        let files = (0..2)
+            .map(|index| {
+                file(
+                    &format!("/music/{}/{index:02}.flac", folders[index]),
+                    &[
+                        ("artist", "Ensemble"),
+                        ("album", "Box"),
+                        ("title", &format!("Song {index}")),
+                        ("discnumber", discs[index]),
+                        ("tracknumber", numbers[index]),
+                    ],
+                    Some(1000),
+                    "flac",
+                )
+            })
+            .collect();
+        let built = model::build(files, vec!["/music".into()], 100, &[]);
+        let before = crate::store::to_json(&built);
+        let json = crate::store::from_json(&before).unwrap();
+        let folder = directory.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(crate::store::sqlite::FILE);
+        crate::store::save_catalog_only(&built, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+        for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+            assert_eq!(
+                catalog.tracks.iter().any(|track| track.disc_no == Some(0)),
+                name != "positive control"
+            );
+            let actual: Vec<_> = diagnose(catalog, &crate::sources::Sources::default())
+                .into_iter()
+                .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+                .map(|issue| issue.detail)
+                .collect();
+            let expected: Vec<_> = expected.into_iter().map(str::to_owned).collect();
+            if actual != expected {
+                failures.push(format!("{phase} {name}: zero disc position invented a gap or lost a real one: {actual:?}, expected {expected:?}"));
+            }
+            assert_eq!(
+                crate::store::to_json(catalog),
+                before,
+                "diagnosis must preserve retained raw numbering"
+            );
+        }
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn duplicate_guesses_require_known_tags_and_a_readable_duration() {
     for (artist, title, duration) in [
         (Some("A"), Some("Song"), None),

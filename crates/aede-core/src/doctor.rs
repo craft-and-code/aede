@@ -1085,7 +1085,7 @@ fn discs_by_album(catalog: &Catalog) -> BTreeMap<(String, Option<Id>), AlbumDisc
             None => &mut album.unidentified,
         };
         for track in release.track_ids.iter().filter_map(|&id| catalog.track(id)) {
-            let disc = track.disc_no.unwrap_or(1);
+            let disc = track.disc_no.unwrap_or(1).max(1);
             album.all.insert(disc);
             discs.insert(disc);
         }
@@ -1119,7 +1119,9 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         let mut by_disc: BTreeMap<u32, (Vec<u32>, u32)> = BTreeMap::new();
         for track in &tracks {
             if let Some(no) = track.track_no {
-                let entry = by_disc.entry(track.disc_no.unwrap_or(1)).or_default();
+                let entry = by_disc
+                    .entry(track.disc_no.unwrap_or(1).max(1))
+                    .or_default();
                 entry.0.push(no);
                 if let Some(total) = announced_tags(catalog, track).and_then(announced_total) {
                     entry.1 = entry.1.max(total);
@@ -1161,7 +1163,10 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         // there should be. A four-disc soundtrack ripped as three looks perfect
         // until the day it is played. `disctotal` answers it, and so does a
         // hole in the disc numbers themselves.
-        let present: BTreeSet<u32> = tracks.iter().map(|t| t.disc_no.unwrap_or(1)).collect();
+        let present: BTreeSet<u32> = tracks
+            .iter()
+            .map(|t| t.disc_no.unwrap_or(1).max(1))
+            .collect();
         let announced = tracks
             .iter()
             .filter_map(|track| announced_tags(catalog, track))
