@@ -261,3 +261,92 @@ fn preview_revision_binds_affected_owner_data_without_unrelated_churn() {
     data.entry(LOCAL_USER, &to, 4).rating = Some(5);
     assert_ne!(next, data.reattachment_revision(LOCAL_USER, &from, &to));
 }
+
+#[test]
+fn m0_audit_personal_budget_never_discards_a_valid_legacy_undo_snapshot() {
+    fn legacy_snapshot(note_length: usize) -> Json {
+        let annotations = (0..16)
+            .map(|index| {
+                let mut row = Json::obj();
+                row.set("target", "track:/old/legacy.flac".into());
+                row.set(
+                    "note",
+                    if index == 0 {
+                        "x".repeat(note_length)
+                    } else {
+                        format!("Retained duplicate {index}\r\n\r\n")
+                    }
+                    .into(),
+                );
+                row
+            })
+            .collect();
+        let mut before = Json::obj();
+        before.set("format_version", 1u32.into());
+        before.set("annotations", Json::Arr(annotations));
+        before
+    }
+    fn document(note_length: usize) -> Json {
+        let mut event = Json::obj();
+        event.set("id", 1u64.into());
+        event.set("owner", LOCAL_USER.into());
+        event.set("from", "track:/old/legacy.flac".into());
+        event.set("to", "track:/new/legacy.flac".into());
+        event.set("at", 1u64.into());
+        event.set("undone_at", 2u64.into());
+        event.set("before", legacy_snapshot(note_length));
+        let mut root = Json::obj();
+        root.set("format_version", 1u32.into());
+        root.set("relinks", Json::Arr(vec![event]));
+        root
+    }
+
+    // Count the entire incoming root, not just its embedded snapshot. The
+    // defaults added to sixteen admitted legacy rows exceed this wrapper's
+    // overhead, so normalization must refuse rather than drop the journal.
+    let overhead = document(0).to_string_pretty().len();
+    let large = document(USER_MAX_BYTES - overhead);
+    assert!(large.check_pretty_size(USER_MAX_BYTES).is_ok());
+    assert!(large.check_pretty_size(USER_MAX_BYTES - 1).is_err());
+    let refusal = match from_json(&large) {
+        Err(crate::store::StoreError::Invalid("personal store byte limit exceeded")) => None,
+        Err(error) => Some(format!("unexpected refusal: {error}")),
+        Ok(data) => Some(format!(
+            "an exact-budget document was admitted with {} relinks; an oversized normalized snapshot must refuse the whole personal document",
+            data.relinks.len()
+        )),
+    };
+    drop(large);
+
+    // The same legacy shape below the byte limit remains recoverable,
+    // including first-record duplicates and every original newline.
+    let small = document(4096);
+    let expected_before = from_json(&legacy_snapshot(4096)).unwrap();
+    let recovered = from_json(&small).unwrap();
+    assert_eq!(recovered.relinks.len(), 1);
+    let event = &recovered.relinks[0];
+    assert_eq!(event.id, 1);
+    assert_eq!(event.owner, LOCAL_USER);
+    assert_eq!(event.from.to_token(), "track:/old/legacy.flac");
+    assert_eq!(event.to.to_token(), "track:/new/legacy.flac");
+    assert_eq!(event.at, 1);
+    assert_eq!(event.undone_at, Some(2));
+    assert_eq!(event.before.annotations.len(), 16);
+    assert_eq!(event.before.annotations, expected_before.annotations);
+    for (index, row) in event.before.annotations.iter().enumerate() {
+        assert_eq!(row.owner, LOCAL_USER);
+        assert_eq!(row.target, event.from);
+        assert_eq!(row.created_at, 0);
+        assert_eq!(row.updated_at, 0);
+        let expected = if index == 0 {
+            "x".repeat(4096)
+        } else {
+            format!("Retained duplicate {index}\r\n\r\n")
+        };
+        assert_eq!(row.note.as_deref(), Some(expected.as_str()));
+    }
+    let normalized = to_json(&recovered);
+    let restored = from_json(&normalized).unwrap();
+    assert_eq!(to_json(&restored), normalized);
+    assert!(refusal.is_none(), "{}", refusal.unwrap_or_default());
+}

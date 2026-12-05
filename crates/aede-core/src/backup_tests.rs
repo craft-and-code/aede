@@ -855,3 +855,155 @@ fn portable_backups_round_trip_between_json_and_sqlite_without_changing_storage_
         }
     }
 }
+
+#[test]
+fn m0_audit_legacy_personal_budget_checks_normalized_output_before_restoring_other_parts() {
+    use crate::{json::Json, model::EntityKind, user::EntityRef};
+
+    fn legacy_note(length: usize) -> Json {
+        let mut row = Json::obj();
+        row.set("target", "track:/music/legacy.flac".into());
+        row.set("note", "x".repeat(length).into());
+        let mut document = Json::obj();
+        document.set("format_version", 1u32.into());
+        document.set("annotations", Json::Arr(vec![row]));
+        document
+    }
+
+    // A native legacy document can fit its incoming limit exactly while
+    // missing ownership, timestamps and tables add bytes on normalization.
+    let overhead = legacy_note(0).to_string_pretty().len();
+    let length = crate::user::USER_MAX_BYTES - overhead;
+    let legacy = legacy_note(length);
+    assert!(
+        legacy
+            .check_pretty_size(crate::user::USER_MAX_BYTES)
+            .is_ok()
+    );
+    assert!(
+        legacy
+            .check_pretty_size(crate::user::USER_MAX_BYTES - 1)
+            .is_err()
+    );
+    let scratch = temporary_directory("legacy_personal_budget");
+    let personal_path = crate::user::user_path(&scratch);
+    crate::user::save(&user(), &personal_path).unwrap();
+    let old_personal = std::fs::read(&personal_path).unwrap();
+    {
+        let mut normalized = UserData::default();
+        normalized
+            .entry(
+                crate::user::LOCAL_USER,
+                &EntityRef::new(EntityKind::Track, "/music/legacy.flac"),
+                0,
+            )
+            .note = Some("x".repeat(length));
+        assert!(
+            crate::user::to_json(&normalized)
+                .check_pretty_size(crate::user::USER_MAX_BYTES)
+                .is_err()
+        );
+        assert!(matches!(
+            crate::user::save(&normalized, &personal_path),
+            Err(StoreError::Invalid("personal store byte limit exceeded"))
+        ));
+        assert_eq!(std::fs::read(&personal_path).unwrap(), old_personal);
+    }
+    let mut failures = Vec::new();
+    if crate::user::from_json(&legacy).is_ok() {
+        failures.push("user::from_json admitted legacy data whose persistent representation exceeds the budget".to_owned());
+    }
+    // Legacy defaults remain recoverable when both byte representations fit.
+    for version in 1..=crate::user::USER_FORMAT_VERSION {
+        let mut small = legacy_note(4096);
+        small.set("format_version", version.into());
+        let restored = crate::user::from_json(&small).unwrap();
+        assert_eq!(restored.annotations.len(), 1);
+        assert_eq!(restored.annotations[0].owner, crate::user::LOCAL_USER);
+        assert_eq!(
+            restored.annotations[0].note.as_deref(),
+            Some("x".repeat(4096).as_str())
+        );
+        crate::user::save(&restored, &personal_path).unwrap();
+        let read_back = crate::user::load(&personal_path).unwrap().unwrap();
+        assert_eq!(
+            crate::user::to_json(&read_back),
+            crate::user::to_json(&restored)
+        );
+    }
+    std::fs::remove_dir_all(&scratch).unwrap();
+
+    let expected = catalog();
+    let expected_json = crate::store::to_json(&expected);
+    let mut envelope = Json::obj();
+    envelope.set("format_version", BACKUP_FORMAT_VERSION.into());
+    envelope.set("catalog", expected_json.clone());
+    envelope.set("user", legacy);
+    for sqlite in [false, true] {
+        let target = temporary_directory("restore_legacy_personal_budget");
+        let path = target.join(if sqlite {
+            crate::store::sqlite::FILE
+        } else {
+            crate::store::CATALOG_FILE
+        });
+        let previous = Catalog {
+            roots: vec!["/retained-before-restore".into()],
+            ..Default::default()
+        };
+        crate::store::save_catalog_only(&previous, &path).unwrap();
+        crate::user::save(&user(), &crate::user::user_path(&target)).unwrap();
+        crate::conclusions::save(
+            &Conclusions::default(),
+            &crate::conclusions::conclusions_path(&target),
+        )
+        .unwrap();
+        crate::sources::save(&sources(), &crate::sources::sources_path(&target)).unwrap();
+        let retained_paths = [
+            crate::user::user_path(&target),
+            crate::conclusions::conclusions_path(&target),
+            crate::sources::sources_path(&target),
+        ];
+        let retained = retained_paths
+            .each_ref()
+            .map(|path| std::fs::read(path).unwrap());
+        let before_catalog = std::fs::read(&path).unwrap();
+        let restored = from_json(&envelope).unwrap();
+        assert!(
+            restored.catalog.held().is_some(),
+            "a refused personal part must not hide the readable graph"
+        );
+        if !matches!(&restored.user, Part::Unreadable(why) if why.contains("byte limit")) {
+            failures.push(format!(
+                "sqlite={sqlite}: backup admitted an unpersistable user part"
+            ));
+        }
+        let result = restore_to(&restored, &target);
+        match result {
+            Ok(count) => assert_eq!(count, 1, "only the readable catalogue is restored"),
+            Err(error) => {
+                failures.push(format!(
+                    "sqlite={sqlite}: known-invalid personal data failed the restore: {error}"
+                ));
+                if std::fs::read(&path).unwrap() != before_catalog {
+                    failures.push(format!("sqlite={sqlite}: catalogue was already published before the deterministic user refusal"));
+                }
+            }
+        }
+        assert_eq!(
+            crate::store::to_json(&crate::store::load_catalog_only(&path).unwrap().unwrap()),
+            expected_json
+        );
+        for (path, before) in retained_paths.iter().zip(&retained) {
+            assert_eq!(
+                std::fs::read(path).unwrap(),
+                *before,
+                "a refused or absent part must remain unchanged"
+            );
+        }
+        std::fs::remove_dir_all(target).unwrap();
+    }
+    assert!(
+        failures.is_empty(),
+        "legacy byte admission must agree with persistence and preserve independent archive recovery: {failures:#?}"
+    );
+}

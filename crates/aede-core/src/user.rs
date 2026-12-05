@@ -1368,6 +1368,16 @@ fn read_owner(row: &crate::json::Json) -> Result<UserRef, crate::store::StoreErr
 /// New static-playlist and scrobble rows are strictly validated: malformed or
 /// oversized rows fail the load, preserving the original file for recovery.
 pub fn from_json(value: &crate::json::Json) -> Result<UserData, crate::store::StoreError> {
+    let data = read_document(value)?;
+    // Include legacy defaults and undo snapshots in the complete budget;
+    // a snapshot refusal must not silently erase its enclosing audit event.
+    to_json(&data)
+        .check_pretty_size(USER_MAX_BYTES)
+        .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;
+    Ok(data)
+}
+
+fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::StoreError> {
     value
         .check_pretty_size(USER_MAX_BYTES)
         .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;

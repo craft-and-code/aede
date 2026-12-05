@@ -487,7 +487,7 @@ impl Relink {
             to: EntityRef::parse_token(&row.field_str("to")?)?,
             at: row.field_u64("at")?,
             undone_at: row.field_u64("undone_at"),
-            before: super::from_json(before).ok()?,
+            before: super::read_document(before).ok()?,
         };
         if event.from.kind != event.to.kind || !has_records(&event.before) {
             return None;
