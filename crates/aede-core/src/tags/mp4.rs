@@ -562,27 +562,34 @@ fn apply_atom(key: &str, data_type: u32, value: &[u8], tags: &mut RawTags) {
             }
         }
         _ => match data_type {
-            21 | 22 => {
-                let mut number: u64 = 0;
-                for &b in value.iter().take(8) {
-                    number = (number << 8) | b as u64;
-                }
-                tags.insert(key, number.to_string());
-            }
             13 | 14 => tags.has_embedded_art = true,
-            _ => tags.insert(key, decode_text(data_type, value)),
+            _ => tags.insert(key, decode_value(data_type, value)),
         },
     }
 }
 
-/// Ordinary and free-form text share the encoding declared by their data atom.
-fn decode_text(data_type: u32, value: &[u8]) -> String {
-    if data_type == 2 {
-        let (pairs, _) = value.as_chunks::<2>();
-        let words: Vec<_> = pairs.iter().copied().map(u16::from_be_bytes).collect();
-        String::from_utf16_lossy(&words)
-    } else {
-        String::from_utf8_lossy(value).into_owned()
+/// Ordinary and free-form scalars share the encoding declared by their data atom.
+fn decode_value(data_type: u32, value: &[u8]) -> String {
+    match data_type {
+        // Types 21/22 declare 1–4-byte integers; a partial prefix cannot
+        // represent an oversized value, and an empty payload is not zero.
+        21 | 22 if value.is_empty() || value.len() > 4 => String::new(),
+        21 | 22 => {
+            let number = value
+                .iter()
+                .fold(0_i64, |number, &byte| (number << 8) | i64::from(byte));
+            if data_type == 21 && value.first().is_some_and(|&byte| byte & 0x80 != 0) {
+                (number - (1_i64 << (value.len() * 8))).to_string()
+            } else {
+                number.to_string()
+            }
+        }
+        2 => {
+            let (pairs, _) = value.as_chunks::<2>();
+            let words: Vec<_> = pairs.iter().copied().map(u16::from_be_bytes).collect();
+            String::from_utf16_lossy(&words)
+        }
+        _ => String::from_utf8_lossy(value).into_owned(),
     }
 }
 
@@ -610,7 +617,7 @@ fn read_freeform(payload: &[u8], tags: &mut RawTags) {
                 if let Some(ref k) = key {
                     let canonical = freeform_key(k);
                     let data_type = Cursor::new(inner).u32_be().unwrap_or(0) & 0x00FF_FFFF;
-                    tags.insert(&canonical, decode_text(data_type, &inner[8..]));
+                    tags.insert(&canonical, decode_value(data_type, &inner[8..]));
                 }
             }
             _ => {}

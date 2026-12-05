@@ -15,12 +15,16 @@ fn data_box(data_type: u32, payload: &[u8]) -> Vec<u8> {
 }
 
 fn freeform(name: &str, value: &str) -> Vec<u8> {
+    typed_freeform(name, 1, value.as_bytes())
+}
+
+fn typed_freeform(name: &str, data_type: u32, value: &[u8]) -> Vec<u8> {
     let mut payload = box_with(b"mean", b"\0\0\0\0com.apple.iTunes");
     payload.extend(box_with(
         b"name",
         &[&b"\0\0\0\0"[..], name.as_bytes()].concat(),
     ));
-    payload.extend(data_box(1, value.as_bytes()));
+    payload.extend(data_box(data_type, value));
     box_with(b"----", &payload)
 }
 
@@ -544,43 +548,30 @@ fn m0_audit_mp4_sound_description_versions_do_not_promote_compatibility_constant
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-#[test]
-fn m0_audit_mp4_utf16_text_preserves_unicode_graph_identity_and_lyrics() {
-    fn replace_ilst(bytes: &[u8], replacement: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut at = 0;
-        while at < bytes.len() {
-            let size = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-            assert!(size >= 8 && at + size <= bytes.len());
-            let kind: &[u8; 4] = bytes[at + 4..at + 8].try_into().unwrap();
-            let body = &bytes[at + 8..at + size];
-            match kind {
-                b"ilst" => out.extend(box_with(kind, replacement)),
-                b"moov" | b"udta" => out.extend(box_with(kind, &replace_ilst(body, replacement))),
-                b"meta" => {
-                    let mut content = body[..4].to_vec();
-                    content.extend(replace_ilst(&body[4..], replacement));
-                    out.extend(box_with(kind, &content));
-                }
-                _ => out.extend_from_slice(&bytes[at..at + size]),
+fn replace_ilst(bytes: &[u8], replacement: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let size = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        assert!(size >= 8 && at + size <= bytes.len());
+        let kind: &[u8; 4] = bytes[at + 4..at + 8].try_into().unwrap();
+        let body = &bytes[at + 8..at + size];
+        match kind {
+            b"ilst" => out.extend(box_with(kind, replacement)),
+            b"moov" | b"udta" => out.extend(box_with(kind, &replace_ilst(body, replacement))),
+            b"meta" => {
+                let mut content = body[..4].to_vec();
+                content.extend(replace_ilst(&body[4..], replacement));
+                out.extend(box_with(kind, &content));
             }
-            at += size;
+            _ => out.extend_from_slice(&bytes[at..at + size]),
         }
-        out
+        at += size;
     }
-    fn encoded(text: &str, data_type: u32) -> Vec<u8> {
-        if data_type == 2 {
-            text.encode_utf16().flat_map(u16::to_be_bytes).collect()
-        } else {
-            text.as_bytes().to_vec()
-        }
-    }
-    const TITLE: &str = "Jóga 🐦";
-    const ARTIST: &str = "Älice 歌";
-    const ALBUM: &str = "Édition 🌒";
-    const LYRICS: &str = "[00:01.25]文字 🐦\n[00:02]End";
-    const PRODUCER: &str = "Créateur 🐦";
-    let original = include_bytes!("../../tests/fixtures/track.m4a");
+    out
+}
+
+fn media_end(original: &[u8]) -> usize {
     let mut at = 0;
     let mut media_end = 0;
     while at < original.len() {
@@ -598,6 +589,25 @@ fn m0_audit_mp4_utf16_text_preserves_unicode_graph_identity_and_lyrics() {
         at += size;
     }
     assert!(media_end > 0);
+    media_end
+}
+
+#[test]
+fn m0_audit_mp4_utf16_text_preserves_unicode_graph_identity_and_lyrics() {
+    fn encoded(text: &str, data_type: u32) -> Vec<u8> {
+        if data_type == 2 {
+            text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+        } else {
+            text.as_bytes().to_vec()
+        }
+    }
+    const TITLE: &str = "Jóga 🐦";
+    const ARTIST: &str = "Älice 歌";
+    const ALBUM: &str = "Édition 🌒";
+    const LYRICS: &str = "[00:01.25]文字 🐦\n[00:02]End";
+    const PRODUCER: &str = "Créateur 🐦";
+    let original = include_bytes!("../../tests/fixtures/track.m4a");
+    let media_end = media_end(original);
     let mut failures = Vec::new();
     for (case, data_type, expected_title, expected_lyrics, expected_producer) in [
         (
@@ -725,4 +735,160 @@ fn m0_audit_mp4_utf16_text_preserves_unicode_graph_identity_and_lyrics() {
         assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m0_audit_mp4_signed_and_unsigned_integer_atoms_keep_their_declared_value() {
+    let mut failures = Vec::new();
+    for (bytes, signed, unsigned) in [
+        (&[0x00][..], "0", "0"),
+        (&[0x7f][..], "127", "127"),
+        (&[0x80][..], "-128", "128"),
+        (&[0xff][..], "-1", "255"),
+        (&[0x00, 0x78][..], "120", "120"),
+        (&[0x7f, 0xff][..], "32767", "32767"),
+        (&[0x80, 0x00][..], "-32768", "32768"),
+        (&[0xff, 0xff][..], "-1", "65535"),
+        (&[0x7f, 0xff, 0xff][..], "8388607", "8388607"),
+        (&[0x80, 0x00, 0x00][..], "-8388608", "8388608"),
+        (&[0xff, 0xff, 0xff][..], "-1", "16777215"),
+        (&[0x7f, 0xff, 0xff, 0xff][..], "2147483647", "2147483647"),
+        (&[0x80, 0x00, 0x00, 0x00][..], "-2147483648", "2147483648"),
+        (&[0xff, 0xff, 0xff, 0xff][..], "-1", "4294967295"),
+    ] {
+        for (data_type, expected) in [(21, signed), (22, unsigned)] {
+            for free in [false, true] {
+                let item = if free {
+                    typed_freeform("BPM", data_type, bytes)
+                } else {
+                    box_with(b"tmpo", &data_box(data_type, bytes))
+                };
+                let mut tags = RawTags::default();
+                read_ilst(&item, &mut tags);
+                if tags.first("bpm") != Some(expected) {
+                    failures.push(format!(
+                        "type={data_type} free={free} {bytes:02x?}: {:?}, expected {expected}",
+                        tags.first("bpm")
+                    ));
+                }
+            }
+        }
+    }
+    for length in [0, 5, 6, 7, 8, 9, 16] {
+        for data_type in [21, 22] {
+            for free in [false, true] {
+                let value = vec![1; length];
+                let item = if free {
+                    typed_freeform("BPM", data_type, &value)
+                } else {
+                    box_with(b"tmpo", &data_box(data_type, &value))
+                };
+                let mut ilst = item;
+                ilst.extend(box_with(b"\xa9nam", &data_box(1, b"Retained title")));
+                let mut tags = RawTags::default();
+                read_ilst(&ilst, &mut tags);
+                if tags.first("bpm").is_some() {
+                    failures.push(format!("type={data_type} free={free} length={length}: malformed integer invented {:?}", tags.first("bpm")));
+                }
+                assert_eq!(tags.first("title"), Some("Retained title"));
+            }
+        }
+    }
+    let mut positional = typed_freeform("LABEL", 21, &[]);
+    positional.extend(freeform("MusicBrainz Label Id", "missing-name-id"));
+    positional.extend(freeform("LABEL", "Retained label"));
+    positional.extend(freeform("MusicBrainz Label Id", "retained-id"));
+    let mut tags = RawTags::default();
+    read_ilst(&positional, &mut tags);
+    assert_eq!(tags.all("label"), ["", "Retained label"]);
+    assert_eq!(
+        tags.all("musicbrainz_labelid"),
+        ["missing-name-id", "retained-id"]
+    );
+    assert!(
+        failures.is_empty(),
+        "{}\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn m0_audit_mp4_numeric_metadata_survives_real_audio_graph_and_store_round_trips() {
+    let original = include_bytes!("../../tests/fixtures/track.m4a");
+    let media_end = media_end(original);
+    let mut failures = Vec::new();
+    for (data_type, bpm, expected) in [
+        (21, vec![0xff], Some("-1")),
+        (22, vec![0x80], Some("128")),
+        (21, vec![0, 120], Some("120")),
+        (22, vec![0, 0, 0, 0], Some("0")),
+        (21, vec![], None),
+        (22, vec![1; 9], None),
+    ] {
+        let mut ilst = box_with(b"\xa9nam", &data_box(1, b"Numeric tags"));
+        ilst.extend(box_with(b"\xa9ART", &data_box(1, b"Example Artist")));
+        ilst.extend(box_with(b"\xa9alb", &data_box(1, b"Example Edition")));
+        ilst.extend(box_with(b"tmpo", &data_box(data_type, &bpm)));
+        ilst.extend(typed_freeform("DATE", 22, &[0x07, 0xd1]));
+        let bytes = replace_ilst(original, &ilst);
+        assert_eq!(
+            &bytes[..media_end],
+            &original[..media_end],
+            "all encoded media and offsets remain original"
+        );
+        let fixture = super::super::test_support::BinaryFile::new("m4a", &bytes);
+        for (reader, tags) in [
+            ("path", fixture.read().unwrap()),
+            ("descriptor", fixture.read_from_file().unwrap()),
+        ] {
+            if tags.first("bpm") != expected || tags.first("date") != Some("2001") {
+                failures.push(format!(
+                    "type={data_type}/{reader}: bpm={:?} date={:?}, expected {expected:?}/2001",
+                    tags.first("bpm"),
+                    tags.first("date")
+                ));
+            }
+            assert_eq!(tags.properties.codec, "alac");
+            let catalog = crate::model::build(
+                vec![crate::model::ScannedFile {
+                    path: fixture.path().to_str().unwrap().into(),
+                    size: bytes.len() as u64,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                Vec::new(),
+                1,
+                &[],
+            );
+            if catalog.releases[0].year != Some(2001) {
+                failures.push(format!(
+                    "type={data_type}/{reader}: numeric DATE disappeared from catalogue"
+                ));
+            }
+            assert_eq!(catalog.tracks[0].title, "Numeric tags");
+            let json = crate::store::to_json(&catalog);
+            assert_eq!(
+                crate::store::to_json(&crate::store::from_json(&json).unwrap()),
+                json
+            );
+            let sqlite = fixture.path().with_file_name("catalog.sqlite3");
+            crate::store::save_catalog_only(&catalog, &sqlite).unwrap();
+            assert_eq!(
+                crate::store::to_json(&crate::store::load_catalog_only(&sqlite).unwrap().unwrap()),
+                json
+            );
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+    assert!(
+        failures.is_empty(),
+        "{}\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
