@@ -4,6 +4,8 @@ history affiche les écoutes de la plus récente à la plus ancienne, avec résu
 
 --remove demande l’effacement de tout l’historique, pas seulement la page visible. --yes évite la confirmation. played TITRE --remove retire plutôt la dernière écoute d’une seule piste. Effacer l’historique ne supprime ni musique ni notes.
 
+L’effacement inclut les visites radio, podcast et vidéo conservées, y compris après import, ainsi que les scrobbles clients du propriétaire courant. La confirmation et le bilan comptent les mêmes événements. Les totaux cumulés externes et les enregistrements qui évitent les doublons lors des nouvelles tentatives gardent leur durée de vie distincte.
+
 La CLI actuelle n’exporte pas history en CSV/JSON/--output. Utiliser backup pour le préserver. Données personnelles dans user.json ; rules les exclut volontairement.
 
 ## Syntaxe et arguments

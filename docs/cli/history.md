@@ -4,6 +4,8 @@ history shows recorded listens newest first, alongside summary/count information
 
 --remove asks to clear the whole personal listening history, not merely the page shown. --yes skips that confirmation. This differs from played TITLE --remove, which takes back the latest listen for one track. History clearing does not delete music or notes.
 
+Clearing includes retained radio, podcast and video visits, including imported visits, and client scrobbles for the current owner. Confirmation and the final report count the same events. External cumulative totals and records that prevent duplicate retries retain their separate lifetime.
+
 There is no CSV/JSON/--output history export in the current CLI. Use backup if the history matters to you. It is private personal data, stored with annotations in user.json; the rules bundle deliberately excludes it.
 
 ## Syntax and arguments

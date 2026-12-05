@@ -909,6 +909,26 @@ impl UserData {
         true
     }
 
+    /// Counts an owner's retained listens and per-track counters without changing them.
+    ///
+    /// Includes native plays, external history and client scrobbles, matching
+    /// [`Self::forget_history`]. External duration totals and retry records are separate.
+    pub fn history_counts(&self, owner: &str) -> (usize, usize) {
+        let external = [
+            &self.radio_history,
+            &self.podcast_history,
+            &self.video_history,
+        ]
+        .into_iter()
+        .map(|visits| visits.iter().filter(|row| row.owner == owner).count())
+        .sum::<usize>();
+        let plays = external
+            + self.plays.iter().filter(|p| p.owner == owner).count()
+            + self.scrobbles.iter().filter(|p| p.owner == owner).count();
+        let counts = self.counts.iter().filter(|c| c.owner == owner).count();
+        (plays, counts)
+    }
+
     /// Forgets an owner's native plays, external history and client scrobbles.
     ///
     /// Native events, declared scrobbles and counters are cleared together;
@@ -917,6 +937,7 @@ impl UserData {
     /// because "your history is cleared" is a claim nobody
     /// can check and a number is.
     pub fn forget_history(&mut self, owner: &str) -> (usize, usize) {
+        let result = self.history_counts(owner);
         self.listen_later
             .completed
             .retain(|proof| proof.owner != owner);
@@ -932,26 +953,19 @@ impl UserData {
             }
         }
 
-        let mut external_count = 0;
         for visits in [
             &mut self.radio_history,
             &mut self.podcast_history,
             &mut self.video_history,
         ] {
-            let before = visits.len();
             visits.retain(|row| row.owner != owner);
-            external_count += before - visits.len();
         }
-        let plays = external_count
-            + self.plays.iter().filter(|p| p.owner == owner).count()
-            + self.scrobbles.iter().filter(|p| p.owner == owner).count();
-        let counts = self.counts.iter().filter(|c| c.owner == owner).count();
         self.plays.retain(|p| p.owner != owner);
         self.scrobbles.retain(|p| p.owner != owner);
         self.counts.retain(|c| c.owner != owner);
         identity::prune_track_identities(self);
         listening_buckets::reset(self, owner, crate::clock::now_seconds());
-        (plays, counts)
+        result
     }
 
     /// Records one listen: the bounded log and the all-time counter together.

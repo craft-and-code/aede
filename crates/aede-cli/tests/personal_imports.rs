@@ -153,3 +153,153 @@ fn rules_import_refuses_private_media_state_without_changing_either_store() {
         );
     }
 }
+
+#[test]
+fn m0_audit_history_clear_counts_imported_external_visits_before_confirmation() {
+    let mut failures = Vec::new();
+    for native in [false, true] {
+        let library = PersonalLibrary::new();
+        let mut local = library.data();
+        let annotation = local.entry(LOCAL_USER, &library.track, 1);
+        annotation.loved = true;
+        annotation.rating = Some(4);
+        annotation.tags.insert("keep this label".into());
+        library.save(&local);
+        let mut incoming = UserData::default();
+        let now = aede_core::clock::now_seconds();
+        for owner in [LOCAL_USER, "another-owner"] {
+            for kind in ["radio", "podcast", "video"] {
+                user::external::record(
+                    &mut incoming,
+                    user::ExternalListen {
+                        owner: owner.into(),
+                        kind: kind.into(),
+                        event_id: format!("{owner}-{kind}"),
+                        key: if kind == "video" {
+                            "a".repeat(64)
+                        } else {
+                            format!("example-{kind}")
+                        },
+                        title: format!("Example {kind}"),
+                        artist: None,
+                        album: None,
+                        broadcasts: if kind == "podcast" {
+                            vec!["Episode One".into()]
+                        } else {
+                            Vec::new()
+                        },
+                        started_at: now,
+                        updated_at: now,
+                        duration_ms: 1000,
+                    },
+                    now,
+                )
+                .unwrap();
+            }
+            // A foreign native event must never make the local preflight nonempty.
+            if native || owner != LOCAL_USER {
+                incoming.record_play(user::Play {
+                    owner: owner.into(),
+                    track: library.track.clone(),
+                    at: now,
+                    ms_played: 1000,
+                    position_ms: None,
+                    completed: true,
+                });
+            }
+        }
+        incoming.entry("another-owner", &library.track, 1).note =
+            Some("Keep this private note".into());
+        let path = library.dir.join("imported-history.json");
+        let document = user::to_json(&incoming).to_string_pretty();
+        std::fs::write(&path, &document).unwrap();
+        let imported = library.run(&["notes", "--import", path.to_str().unwrap()]);
+        assert!(imported.status.success(), "{imported:?}");
+        let before = library.data();
+        assert_eq!(before.radio_history.len(), 2);
+        assert_eq!(before.podcast_history.len(), 2);
+        assert_eq!(before.video_history.len(), 2);
+        let before_bytes = library.bytes();
+        let stores: Vec<_> = [
+            "catalog.json",
+            "catalog.sqlite3",
+            "conclusions.json",
+            "sources.json",
+        ]
+        .into_iter()
+        .map(|name| (name, std::fs::read(library.dir.join(name)).ok()))
+        .collect();
+        // Use the existing domain operation to describe the actual deletion;
+        // the CLI confirmation must cover that same operation, not a second scope.
+        let mut expected = before.clone();
+        let (plays, counts) = expected.forget_history(LOCAL_USER);
+        assert_eq!(plays, 3 + usize::from(native));
+        assert_eq!(counts, usize::from(native));
+        let question = format!(
+            "Forget {plays} listens and {counts} play count{}?",
+            if counts > 1 { "s" } else { "" }
+        );
+        let refused = library.run(&["history", "--remove"]);
+        if refused.status.success() || !String::from_utf8_lossy(&refused.stderr).contains("--yes") {
+            failures.push(format!("native={native}: unconfirmed imported history did not require approval: {refused:?}"));
+        }
+        if !String::from_utf8_lossy(&refused.stdout).contains(&question) {
+            failures.push(format!(
+                "native={native}: preview omitted imported visits; expected {question:?}, got {:?}",
+                String::from_utf8_lossy(&refused.stdout)
+            ));
+        }
+        assert_eq!(
+            library.bytes(),
+            before_bytes,
+            "unconfirmed removal must preserve every byte"
+        );
+        let cleared = library.run(&["history", "--remove", "--yes"]);
+        assert!(cleared.status.success(), "{cleared:?}");
+        let output = String::from_utf8_lossy(&cleared.stdout);
+        if !output.contains(&question)
+            || !output.contains(&format!(
+                "{plays} listens and {counts} play count{} forgotten",
+                if counts > 1 { "s" } else { "" }
+            ))
+        {
+            failures.push(format!(
+                "native={native}: confirmation/result did not describe the same deletion: {output}"
+            ));
+        }
+        let after = library.data();
+        if after.plays != expected.plays
+            || after.counts != expected.counts
+            || after.radio_history != expected.radio_history
+            || after.podcast_history != expected.podcast_history
+            || after.video_history != expected.video_history
+        {
+            failures.push(format!("native={native}: local imported history remained or a foreign owner's history changed"));
+        }
+        assert_eq!(
+            after.annotations, before.annotations,
+            "notes, tags, ratings and favourites remain"
+        );
+        assert_eq!(
+            after.external_totals, before.external_totals,
+            "durable totals keep their separate lifetime"
+        );
+        assert_eq!(
+            after.external_listens, before.external_listens,
+            "clearing history preserves retry evidence"
+        );
+        for (name, bytes) in stores {
+            assert_eq!(
+                std::fs::read(library.dir.join(name)).ok(),
+                bytes,
+                "history changed {name}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            document,
+            "the imported document stays intact"
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

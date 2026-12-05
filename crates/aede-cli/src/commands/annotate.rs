@@ -1156,11 +1156,7 @@ pub fn history(args: &Args) -> Res {
     // what went rather than claiming success nobody can check.
     if args.has("remove") {
         let mut data = read(args, &catalog)?;
-        let (plays, counts) = (
-            data.plays.iter().filter(|p| p.owner == owner).count()
-                + data.scrobbles.iter().filter(|p| p.owner == owner).count(),
-            data.counts.iter().filter(|c| c.owner == owner).count(),
-        );
+        let (plays, counts) = data.history_counts(&owner);
         if plays == 0 && counts == 0 {
             println!("{}", ui::dim("there is no history to forget"));
             return Ok(());
