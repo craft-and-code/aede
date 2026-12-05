@@ -76,6 +76,55 @@ impl Drop for Fixture {
 
 #[cfg(unix)]
 #[test]
+fn m0_audit_safe_copy_adapts_superscript_device_names_and_playlist_entries() {
+    let fixture = Fixture::new("superscript_devices");
+    let mut original = Vec::new();
+    for name in ["COM¹", "LPT³"] {
+        let source = fixture.audio(&format!("Album/{name}.flac"));
+        original.push((name, source.clone(), std::fs::read(&source).unwrap()));
+    }
+    fixture.scan();
+    let stores = [
+        "catalog.json",
+        "catalog.sqlite3",
+        "conclusions.json",
+        "user.json",
+        "sources.json",
+    ];
+    let snapshot = || stores.map(|name| std::fs::read(fixture.data.join(name)).ok());
+    let before = snapshot();
+    let result = fixture.copy(&[
+        "--safe-names",
+        "--extras",
+        "none",
+        "--playlists",
+        "--verify",
+    ]);
+    assert!(result.status.success(), "{result:?}");
+    let playlist = std::fs::read_to_string(fixture.output.join("aede-selection.m3u8")).unwrap();
+    let mut failures = Vec::new();
+    for (name, source, bytes) in original {
+        let relative = format!("Album/{name}_.flac");
+        let target = fixture.output.join(&relative);
+        if !std::fs::read(&target).is_ok_and(|written| written == bytes) {
+            failures.push(format!("safe copy did not publish {relative:?}"));
+        }
+        if !playlist.lines().any(|line| line == relative) {
+            failures.push(format!(
+                "selection playlist did not retain adapted {relative:?}: {playlist:?}"
+            ));
+        }
+        if fixture.output.join(format!("Album/{name}.flac")).exists() {
+            failures.push(format!("safe copy retained reserved Windows name {name:?}"));
+        }
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+    }
+    assert_eq!(snapshot(), before);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(unix)]
+#[test]
 fn m0_audit_copy_failures_keep_literal_source_paths_and_reasons() {
     let fixture = Fixture::new("literal_failures");
     let name = "a\u{1b}[31mb.flac";

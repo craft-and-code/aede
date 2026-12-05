@@ -27,11 +27,12 @@ const FORBIDDEN: &[char] = &['?', '*', ':', '"', '<', '>', '|', '\\'];
 /// one.
 const REPLACEMENT: char = '_';
 
-/// Names DOS reserved for devices, which FAT still refuses whatever the
-/// extension: `NUL.flac` cannot be created.
+/// Windows device words remain reserved before an extension, including the
+/// Latin-1 superscript digit spellings of COM/LPT ports.
 const RESERVED: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
+    "LPT9", "LPT¹", "LPT²", "LPT³",
 ];
 
 /// Longest component the destination is assumed to accept.

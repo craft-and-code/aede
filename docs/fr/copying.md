@@ -34,6 +34,8 @@ Aède teste la destination pour ses restrictions et peut adapter caractères, fi
 
 L’adaptation portable reconnaît les mots réservés avant le premier point, même avec plusieurs suffixes ou un suffixe long (`CON.foo.bar` devient `CON_.foo.bar`). Le raccourcissement à une frontière Unicode revérifie les espaces/points finaux et mots réservés qu’il peut exposer, en conservant la limite prudente de 255 octets par composant et les extensions reconnues.
 
+Les noms réservés comprennent aussi `COM¹`, `COM²`, `COM³`, `LPT¹`, `LPT²` et `LPT³`, selon les [conventions de nommage Windows](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file). L’adaptation les protège avant les extensions et après raccourcissement, sans transformer les autres chiffres en exposant ou les noms ordinaires plus longs en périphériques. Les playlists de destination utilisent les chemins adaptés.
+
 Les noms adaptés sont listés. Des compteurs déterministes distinguent les collisions de fichiers et de dossiers par une comparaison conservatrice des majuscules, accents composés/décomposés courants et ponctuation. Deux albums distincts ne sont pas fusionnés après adaptation. Une copie réelle teste aussi les chemins prévus dans un dossier isolé sur la destination ; les autres équivalences ou noms refusés entraînent une erreur avant de modifier les résultats réels.
 
 L’export de membres d’images conserve la même séparation des dossiers que la copie de fichiers ordinaires. Deux images distinctes gardent leurs albums internes séparés, même si elles portent le même nom ou contiennent des dossiers de mêmes noms. Une image et un vrai dossier `<image>.files` gardent aussi des dossiers de sortie distincts, tout en partageant leur véritable dossier parent.

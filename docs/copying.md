@@ -27,6 +27,8 @@ Destination name restrictions depend on the filesystem and mount. Aède probes t
 
 Portable adaptation recognizes reserved device words before the first dot, including multiple or long suffixes (`CON.foo.bar` becomes `CON_.foo.bar`). Shortening at a Unicode boundary also rechecks newly exposed trailing spaces/dots and bare reserved words, while keeping the conservative 255-byte component limit and recognized extensions.
 
+Reserved device spellings also include `COM¹`, `COM²`, `COM³`, `LPT¹`, `LPT²` and `LPT³`, following [Windows naming conventions](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file). Safe adaptation protects them before extensions and after shortening, without treating other superscript digits or longer ordinary names as devices. Destination playlists use the adapted paths.
+
 Adapted names are listed. Files and folders share conservative matching keys that fold case, common composed/decomposed accents and punctuation. Deterministic counters distinguish collisions rather than merging source folders or selected tracks. A real transfer also tests the planned namespace in an isolated directory on the destination; aliases outside those matching rules or unsupported names are refused before changing real outputs.
 
 Image-member exports retain the same directory separation as ordinary files. Distinct images keep their internal albums separate even when they share the same filename or internal folder names. An image and a real `<image>.files` folder also keep separate output directories while sharing their actual parent folder.

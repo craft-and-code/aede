@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn m0_audit_superscript_windows_devices_are_adapted_as_reserved_names() {
+    let mut failures = Vec::new();
+    for prefix in ["COM", "LPT", "com", "lpt"] {
+        for digit in ['¹', '²', '³'] {
+            let device = format!("{prefix}{digit}");
+            for extension in ["", ".flac", ".album.flac", ".extensiontoolong"] {
+                let name = format!("{device}{extension}");
+                let expected = format!("{device}_{extension}");
+                if adapt(&name).as_deref() != Some(expected.as_str()) {
+                    failures.push(format!("{name:?} must become {expected:?}"));
+                }
+                assert_eq!(adapt(&expected), None, "an adapted name remains stable");
+            }
+            let exposed = format!("{device}{}é", " ".repeat(MAX_COMPONENT - device.len()));
+            let expected = format!("{device}_");
+            if adapt(&exposed).as_deref() != Some(expected.as_str()) {
+                failures.push(format!("shortening must not expose reserved {device:?}"));
+            }
+        }
+    }
+    for name in [
+        "COM⁴.flac",
+        "LPT⁹",
+        "COM10.flac",
+        "XCOM¹.flac",
+        "LPT²music.flac",
+    ] {
+        assert_eq!(
+            adapt(name),
+            None,
+            "only the documented device spelling is reserved"
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn a_name_a_player_accepts_is_left_alone() {
     // Adapting a name that did not need it would make the copy differ from
     // the library for no reason, and `None` is what tells the caller there
