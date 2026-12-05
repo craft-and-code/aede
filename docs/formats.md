@@ -51,6 +51,8 @@ ID3v2.3 unsynchronisation is undone at tag scope; ID3v2.4 is undone at frame sco
 
 The native ID3v1 reader falls back to Latin-1 when the text bytes are not valid UTF-8; existing UTF-8 tags and primary ID3v2 values retain their priority. Comments and unsynchronised lyrics keep the content descriptor separate from the body: an empty body or missing descriptor terminator cannot turn the descriptor into body text. ID3v2.3 `TCON` preserves literal opening parentheses escaped as `((`, including refinements after a numeric genre, as defined in the [ID3v2.3 frame specification](https://id3.org/id3v2.3.0). Use `scan --full` to reread existing cached tags.
 
+The ID3 UFID owner identifies its database namespace, as described by [ID3](https://id3.org/id3v2.4.0-frames); [Picard maps the MusicBrainz recording ID](https://picard-docs.musicbrainz.org/en/latest/appendices/tag_mapping.html) to `UFID:http://musicbrainz.org`. Aède also retains its HTTPS, scheme/host-case and single trailing-slash compatibility. Other owners cannot provide this identity merely by containing “musicbrainz” in a host, path or query. This applies to legacy UFI too. Use `scan --full` to refresh cached tag reads; original tags/audio stay unchanged.
+
 ID3 custom and MP4 free-form MusicBrainz keys are normalized once. The release-track identifier stays separate from the recording identifier; it cannot create or split canonical recording identities. The compatibility `Track.mbid` field still names the recording. Use `scan --full` to reread these tags in an existing metadata cache.
 
 For legacy FLAC files with a leading ID3v2 tag, native Vorbis comments take precedence and distinct ID3 fields/values remain available. Both path and opened-file metadata reads apply this rule.

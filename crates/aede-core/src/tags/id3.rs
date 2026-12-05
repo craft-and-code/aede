@@ -304,7 +304,10 @@ fn handle_frame(id: &str, payload: &[u8], tags: &mut RawTags) {
             // owner\0 + binary identifier
             if let Some(sep) = payload.iter().position(|&b| b == 0) {
                 let owner = String::from_utf8_lossy(&payload[..sep]).to_lowercase();
-                if owner.contains("musicbrainz") {
+                if matches!(
+                    owner.strip_suffix('/').unwrap_or(&owner),
+                    "http://musicbrainz.org" | "https://musicbrainz.org"
+                ) {
                     let id = String::from_utf8_lossy(&payload[sep + 1..])
                         .trim()
                         .to_string();

@@ -648,3 +648,155 @@ fn m0_audit_id3_label_lists_keep_slots_before_general_text_cleanup() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_ufid_owner_namespaces_do_not_invent_or_replace_recording_identities() {
+    fn frame(major: u8, id: &str, payload: &[u8]) -> Vec<u8> {
+        let mut bytes = id.as_bytes().to_vec();
+        let size = payload.len() as u32;
+        if major == 2 {
+            bytes.extend_from_slice(&size.to_be_bytes()[1..]);
+        } else {
+            bytes.extend_from_slice(&if major == 4 {
+                [
+                    ((size >> 21) & 0x7f) as u8,
+                    ((size >> 14) & 0x7f) as u8,
+                    ((size >> 7) & 0x7f) as u8,
+                    (size & 0x7f) as u8,
+                ]
+            } else {
+                size.to_be_bytes()
+            });
+            bytes.extend_from_slice(&[0, 0]);
+        }
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+    fn identified_frame(major: u8, owner: &str, identity: &str) -> Vec<u8> {
+        let mut payload = owner.as_bytes().to_vec();
+        payload.push(0);
+        payload.extend_from_slice(identity.as_bytes());
+        frame(major, if major == 2 { "UFI" } else { "UFID" }, &payload)
+    }
+    const RECORDINGS: [&str; 2] = [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+    ];
+    const PRIVATE: &str = "99999999-9999-4999-8999-999999999999";
+    let audio = mp3_audio_without_tags();
+    let mut failures = Vec::new();
+    for major in [2, 3, 4] {
+        let mut cases = Vec::new();
+        for owner in [
+            "http://musicbrainz.org",
+            "https://musicbrainz.org",
+            "http://musicbrainz.org/",
+            "https://musicbrainz.org/",
+            "HTTP://MUSICBRAINZ.ORG",
+        ] {
+            cases.push((owner, None, true));
+        }
+        for owner in [
+            "https://example.org/musicbrainz",
+            "http://musicbrainz.org.example.org",
+            "https://example.org/?database=musicbrainz",
+        ] {
+            for real_first in [None, Some(false), Some(true)] {
+                cases.push((owner, real_first, false));
+            }
+        }
+        for (owner, real_first, legitimate) in cases {
+            let mut scanned = Vec::new();
+            for (index, recording) in RECORDINGS.iter().enumerate() {
+                let expected = (legitimate || real_first.is_some()).then_some(*recording);
+                let mut body = Vec::new();
+                for (id, value) in [
+                    (
+                        if major == 2 { "TT2" } else { "TIT2" },
+                        format!("Song {index}"),
+                    ),
+                    (if major == 2 { "TP1" } else { "TPE1" }, "Artist".into()),
+                    (if major == 2 { "TAL" } else { "TALB" }, "Album".into()),
+                ] {
+                    let mut payload = vec![0];
+                    payload.extend_from_slice(value.as_bytes());
+                    body.extend(frame(major, id, &payload));
+                }
+                if real_first == Some(true) {
+                    body.extend(identified_frame(major, "http://musicbrainz.org", recording));
+                }
+                body.extend(identified_frame(
+                    major,
+                    owner,
+                    if legitimate { recording } else { PRIVATE },
+                ));
+                if real_first == Some(false) {
+                    body.extend(identified_frame(major, "http://musicbrainz.org", recording));
+                }
+                let size = body.len();
+                let mut bytes = vec![
+                    b'I',
+                    b'D',
+                    b'3',
+                    major,
+                    0,
+                    0,
+                    ((size >> 21) & 0x7f) as u8,
+                    ((size >> 14) & 0x7f) as u8,
+                    ((size >> 7) & 0x7f) as u8,
+                    (size & 0x7f) as u8,
+                ];
+                bytes.extend(body);
+                let audio_at = bytes.len();
+                bytes.extend_from_slice(&audio);
+                let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+                for (reader, tags) in [
+                    ("path", fixture.read().unwrap()),
+                    ("descriptor", fixture.read_from_file().unwrap()),
+                ] {
+                    let actual: Vec<_> = tags
+                        .all("musicbrainz_recordingid")
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    let wanted: Vec<_> = expected.into_iter().collect();
+                    if actual != wanted {
+                        failures.push(format!("v{major} {owner} real_first={real_first:?}/{reader}: {actual:?} instead of {wanted:?}"));
+                    }
+                    assert_eq!(tags.first("title"), Some(format!("Song {index}").as_str()));
+                    assert_eq!(tags.first("artist"), Some("Artist"));
+                    assert_eq!(tags.properties.codec, "mp3");
+                    if reader == "path" {
+                        scanned.push(crate::model::ScannedFile {
+                            path: fixture.path().to_str().unwrap().into(),
+                            size: bytes.len() as u64,
+                            mtime: 1,
+                            tags,
+                            folder_cover: None,
+                            sidecar: None,
+                            integrity: None,
+                            fingerprint: None,
+                        });
+                    }
+                }
+                let retained = std::fs::read(fixture.path()).unwrap();
+                assert_eq!(retained, bytes);
+                assert_eq!(&retained[audio_at..], audio.as_slice());
+            }
+            let catalog = crate::model::build(scanned, Vec::new(), 1, &[]);
+            let wanted: Vec<_> = RECORDINGS
+                .iter()
+                .map(|id| (legitimate || real_first.is_some()).then_some(*id))
+                .collect();
+            let actual: Vec<_> = catalog
+                .tracks
+                .iter()
+                .map(|track| track.mbid.as_deref())
+                .collect();
+            if catalog.recordings.len() != 2 || actual != wanted {
+                failures.push(format!("v{major} {owner} real_first={real_first:?}: catalogue recording count {} and track identities {actual:?} instead of 2 and {wanted:?}", catalog.recordings.len()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
