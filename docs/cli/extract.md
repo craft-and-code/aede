@@ -36,6 +36,8 @@ aede extract "$HOME/Music/Jazz" --images
 
 ## Result and errors
 
+With --images, each newly created extra image is announced and counted, including successful writes before or after a refused image in the same folder. Each refusal is reported separately. Images already present are left intact and are not counted again on a retry. Per-image failures appear in the summary; the completed batch retains its existing successful process exit policy.
+
 Output describes the selected operation or catalog data. Read any per-item warnings and retained-work summary; a completed process is not an independent integrity or audio-quality guarantee. Invalid command syntax/options normally exit with code 2; handler failures normally exit with code 1. Local interruption differs from a delegated server task, as explained in [cancel](cancel.md).
 
 ## Related reading

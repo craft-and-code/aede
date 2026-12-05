@@ -142,10 +142,26 @@ pub fn artwork(args: &Args) -> Res {
             continue;
         }
         match write_others(target) {
-            Ok(paths) => {
-                extras += paths.len();
-                for path in paths {
-                    println!("  {} {}", ui::green("→"), ui::literal(&path));
+            Ok(outcomes) => {
+                for one in outcomes {
+                    match one.wrote {
+                        Ok(Written::New(path)) => {
+                            extras += 1;
+                            println!(
+                                "  {} {}",
+                                ui::green("→"),
+                                ui::literal(&path.display().to_string())
+                            );
+                        }
+                        Ok(Written::Already(_)) => {}
+                        Err(why) => {
+                            failed += 1;
+                            super::fetch::report_failed(
+                                &target.folder,
+                                &format!("{}: {why}", one.kind.stem()),
+                            );
+                        }
+                    }
                 }
             }
             Err(why) => {
@@ -192,26 +208,17 @@ fn write_one(target: &Target) -> Result<String, String> {
     .map(|path| path.display().to_string())
 }
 
-/// Writes out the pictures that are not the cover, and names the ones it wrote.
+/// Writes out the pictures that are not the cover, retaining every outcome.
 ///
-/// A picture already on disk is not in the answer and not a failure: running
-/// this twice over a library should say nothing the second time, not report
-/// every folder as an error for having worked.
-fn write_others(target: &Target) -> Result<Vec<String>, String> {
-    let out = artwork::extract_extras_into(
+/// A picture already on disk is not a failure: running this twice over a
+/// library should count no new images the second time.
+/// A refused picture must not hide successful writes before or after it.
+fn write_others(target: &Target) -> Result<Vec<artwork::Extracted>, String> {
+    artwork::extract_extras_into(
         std::path::Path::new(&target.source),
         std::path::Path::new(&target.folder),
     )
-    .map_err(|why| why.to_string())?;
-    let mut wrote = Vec::new();
-    for one in out {
-        match one.wrote {
-            Ok(Written::New(path)) => wrote.push(path.display().to_string()),
-            Ok(Written::Already(_)) => {}
-            Err(why) => return Err(format!("{}: {why}", one.kind.stem())),
-        }
-    }
-    Ok(wrote)
+    .map_err(|why| why.to_string())
 }
 
 /// Sorts every folder of the library into one of the three.

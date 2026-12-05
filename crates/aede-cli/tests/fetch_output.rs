@@ -556,3 +556,151 @@ fn credit_previews_display_recording_and_edition_controls_literally() {
         "preview mutated files"
     );
 }
+
+#[cfg(any(feature = "fetch", unix))]
+#[test]
+fn m0_audit_embedded_image_extraction_reports_every_persisted_extra_after_a_refusal() {
+    use aede_core::{artwork, conclusions, coverart::Kind, store};
+
+    fn picture(kind: u32, image: &[u8], last: bool) -> Vec<u8> {
+        let mut body = kind.to_be_bytes().to_vec();
+        body.extend_from_slice(&9_u32.to_be_bytes());
+        body.extend_from_slice(b"image/png");
+        body.extend_from_slice(&0_u32.to_be_bytes()); // Empty description.
+        for value in [1_u32, 1, 32, 0, u32::try_from(image.len()).unwrap()] {
+            body.extend_from_slice(&value.to_be_bytes());
+        }
+        body.extend_from_slice(image);
+        let size = u32::try_from(body.len()).unwrap().to_be_bytes();
+        assert_eq!(size[0], 0, "FLAC metadata length fits in 24 bits");
+        let mut block = vec![6 | if last { 0x80 } else { 0 }];
+        block.extend_from_slice(&size[1..]);
+        block.extend_from_slice(&body);
+        block
+    }
+
+    let library = Library::new("PartialExtras", true);
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures");
+    let original = std::fs::read(fixtures.join("track.flac")).unwrap();
+    let png: &[u8] = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+    let animated: &[u8] = include_bytes!("../../aede-core/tests/fixtures/images/animated.png");
+    assert_eq!(&original[..4], b"fLaC");
+    assert_eq!(original[4] & 0x7f, 0);
+    let first_end = 8 + u32::from_be_bytes([0, original[5], original[6], original[7]]) as usize;
+    assert_eq!(first_end, 42, "real STREAMINFO remains first");
+    let only_metadata = original[4] & 0x80 != 0;
+    let mut encoded = original[..first_end].to_vec();
+    encoded[4] &= 0x7f;
+    // Keep every original audio byte; only append real PNG/APNG PICTURE metadata
+    // immediately after STREAMINFO and before the original remaining blocks.
+    for (index, (kind, image)) in [(4_u32, png), (5, animated), (6, png)]
+        .into_iter()
+        .enumerate()
+    {
+        encoded.extend(picture(kind, image, only_metadata && index == 2));
+    }
+    encoded.extend_from_slice(&original[first_end..]);
+    std::fs::write(&library.audio, &encoded).unwrap();
+    let pictures = artwork::pictures(&library.audio).unwrap();
+    assert_eq!(
+        pictures.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+        [Kind::Back, Kind::Booklet, Kind::Media]
+    );
+    assert_eq!(pictures[0].1, png);
+    assert_eq!(pictures[1].1, animated);
+    assert_eq!(pictures[2].1, png);
+    let cover = library.music.join("cover.png");
+    std::fs::write(&cover, png).unwrap();
+    let scanned = library.run(&["scan", library.music.to_str().unwrap()]);
+    assert!(scanned.status.success(), "{scanned:?}");
+    let stores: Vec<_> = [
+        store::CATALOG_FILE,
+        store::sqlite::FILE,
+        conclusions::CONCLUSIONS_FILE,
+        "user.json",
+        "sources.json",
+    ]
+    .into_iter()
+    .map(|name| (name, std::fs::read(library.data.join(name)).ok()))
+    .collect();
+    let source_time = std::fs::metadata(&library.audio)
+        .unwrap()
+        .modified()
+        .unwrap();
+    let mut failures = Vec::new();
+    let mut saved_times = Vec::new();
+    for retry in [false, true] {
+        let output = library.run(&["extract", "--images"]);
+        assert!(
+            output.status.success(),
+            "retain the existing per-item error exit policy: {output:?}"
+        );
+        let shown = String::from_utf8_lossy(&output.stdout);
+        let errors = String::from_utf8_lossy(&output.stderr).to_lowercase();
+        let expected = if retry {
+            "0 cover and 0 other image extracted, 1 failed"
+        } else {
+            "0 cover and 2 other images extracted, 1 failed"
+        };
+        if !shown.contains(expected) {
+            failures.push(format!("retry={retry}: expected {expected:?}, got {shown}"));
+        }
+        assert!(
+            errors.contains("booklet") && errors.contains("animat"),
+            "{errors}"
+        );
+        for name in ["back.png", "media.png"] {
+            let path = library.music.join("artwork").join(name);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                png,
+                "{name}: valid sibling is retained"
+            );
+            if shown.contains(name) == retry {
+                failures.push(format!(
+                    "retry={retry}: every newly saved image must be announced once: {name}: {shown}"
+                ));
+            }
+            let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+            if !retry {
+                saved_times.push((path, modified));
+            }
+        }
+        assert!(!library.music.join("artwork/booklet.png").exists());
+        assert_eq!(
+            std::fs::read_dir(library.music.join("artwork"))
+                .unwrap()
+                .count(),
+            2
+        );
+        assert_eq!(std::fs::read(&library.audio).unwrap(), encoded);
+        assert_eq!(
+            std::fs::metadata(&library.audio)
+                .unwrap()
+                .modified()
+                .unwrap(),
+            source_time
+        );
+        assert_eq!(std::fs::read(&cover).unwrap(), png);
+        for (name, bytes) in &stores {
+            assert_eq!(
+                &std::fs::read(library.data.join(name)).ok(),
+                bytes,
+                "changed {name}"
+            );
+        }
+    }
+    for (path, modified) in saved_times {
+        assert_eq!(
+            std::fs::metadata(path).unwrap().modified().unwrap(),
+            modified,
+            "retry did not replace an image"
+        );
+    }
+    assert_eq!(
+        std::fs::read(fixtures.join("track.flac")).unwrap(),
+        original
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
