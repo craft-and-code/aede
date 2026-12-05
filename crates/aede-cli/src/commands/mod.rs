@@ -809,7 +809,7 @@ fn print_failure_table(title: &str, item_header: &str, failures: &[(String, Stri
     println!("{}", ui::section(title));
     let mut table = Table::new(&[item_header, "Reason"]).path_limit(0, 60);
     for (path, reason) in failures.iter().take(20) {
-        table.push(vec![path.clone(), reason.clone()]);
+        table.push(vec![ui::literal(path), ui::literal(reason)]);
     }
     print!("{}", table.render());
 }

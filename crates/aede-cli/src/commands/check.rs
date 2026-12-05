@@ -296,7 +296,7 @@ fn report(
             if let Some(record) = &file.integrity
                 && let Verdict::Damaged { detail } = &record.verdict
             {
-                t.push(vec![file.path.clone(), detail.clone()]);
+                t.push(vec![ui::literal(&file.path), ui::literal(detail)]);
             }
         }
         print!("{}", t.render());

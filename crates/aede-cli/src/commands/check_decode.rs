@@ -29,13 +29,19 @@ pub(super) fn run(catalog: &Catalog, scope: &[String], json: bool) -> Res {
         let mut table = Table::new(&["File", "Result", "Verifier"]).path_limit(0, 60);
         for row in &rows {
             match &row.outcome {
-                Ok(value) => {
-                    table.push(vec![row.path.into(), "Decoded".into(), value.method.into()])
-                }
-                Err(error) => table.push(vec![row.path.into(), error.clone(), "Failed".into()]),
+                Ok(value) => table.push(vec![
+                    ui::literal(row.path),
+                    "Decoded".into(),
+                    value.method.into(),
+                ]),
+                Err(error) => table.push(vec![
+                    ui::literal(row.path),
+                    ui::literal(error),
+                    "Failed".into(),
+                ]),
             }
         }
-        ui::section("Full decode test");
+        println!("{}", ui::section("Full decode test"));
         print!("{}", table.render());
         failed
     };

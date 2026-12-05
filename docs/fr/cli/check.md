@@ -4,6 +4,8 @@ check relit les sommes intégrées aux conteneurs pris en charge : CRC des trame
 
 Par défaut, les verdicts des fichiers inchangés sont réutilisés. --full relit tout le périmètre, utile après un soupçon de panne de disque. Si rien n’attend, le rapport courant s’affiche. Un dossier facultatif limite les fichiers catalogués ; scanner la nouvelle musique avant de la vérifier.
 
+Les tableaux humains de verdicts en cache, décodage et fichiers illisibles affichent littéralement les chemins et raisons externes, même s’ils ressemblent à du style ANSI. Aède garde ses propres titres/styles ; `--no-color` ne supprime pas de caractères source. Le JSON de décodage conserve les valeurs exactes des chemins et messages originaux.
+
 Pour le contrôle des conteneurs, --threads est vérifié même si la sélection est vide ou si tous ses verdicts sont en cache. Zéro conserve le choix automatique ; un entier strictement positif demande ce nombre de travailleurs.
 
 Le décodage complet avec `--decode-test` traite un fichier à la fois et refuse l’option explicite `--threads`, même avec une valeur numérique valide.

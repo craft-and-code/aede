@@ -1061,3 +1061,230 @@ fn m0_audit_album_exports_and_detail_share_zero_disc_and_present_disc_counts() {
         "album formats must count discs present, with zero normalized as unnumbered: {failures:#?}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn m0_audit_check_reports_keep_source_paths_and_verdict_reasons_literal() {
+    use aede_core::{audit::integrity::Verdict, model::IntegrityRecord};
+
+    let library = Library::new();
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/track.flac");
+    let bytes = std::fs::read(&fixture).unwrap();
+    let present = library.0.join("program \x1b[31mred.flac");
+    let missing = library.0.join("missing \x1b[31mred.flac");
+    let detail = "retained CRC \x1b[32mreason";
+    let mut files = Vec::new();
+    for (index, path) in [&present, &missing].into_iter().enumerate() {
+        std::fs::write(path, &bytes).unwrap();
+        let metadata = std::fs::metadata(path).unwrap();
+        let mut native = tags::read(path).unwrap();
+        native.insert("title", format!("Check source {index}"));
+        files.push(ScannedFile {
+            path: path.to_str().unwrap().into(),
+            size: metadata.len(),
+            mtime: aede_core::clock::mtime_seconds(&metadata),
+            tags: native,
+            folder_cover: None,
+            sidecar: None,
+            integrity: Some(IntegrityRecord {
+                verdict: if index == 0 {
+                    Verdict::Damaged {
+                        detail: detail.into(),
+                    }
+                } else {
+                    Verdict::Intact
+                },
+                method: "flac-frame-crc".into(),
+                checked_at: 123,
+            }),
+            fingerprint: Some(aede_core::fingerprint::Fingerprint {
+                data: format!("retained-fingerprint-{index}"),
+                seconds: 12,
+            }),
+        });
+    }
+    let mut catalog = model::build(files, vec![library.0.to_str().unwrap().into()], 100, &[]);
+    catalog.analyses.push(aede_core::analysis::FileAnalysis {
+        path: library.0.join("waiting.flac").to_str().unwrap().into(),
+        source: "flaccompagnon".into(),
+        integrated_lufs: Some(-16.0),
+        ..Default::default()
+    });
+    let catalog_path = store::catalog_path(&library.0);
+    store::save(&catalog, &catalog_path).unwrap();
+    aede_core::user::save(
+        &aede_core::user::UserData::default(),
+        &aede_core::user::user_path(&library.0),
+    )
+    .unwrap();
+    aede_core::sources::save(
+        &aede_core::sources::Sources::default(),
+        &aede_core::sources::sources_path(&library.0),
+    )
+    .unwrap();
+    // The recorded file really existed; only the second source disappears.
+    std::fs::remove_file(&missing).unwrap();
+    let paths = [
+        store::CATALOG_FILE,
+        store::sqlite::FILE,
+        conclusions::CONCLUSIONS_FILE,
+        "user.json",
+        "sources.json",
+    ];
+    let snapshot = || paths.map(|name| std::fs::read(library.0.join(name)).ok());
+    let before = snapshot();
+    let run = |arguments: &[&str], color: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+        command
+            .args(arguments)
+            .arg("--data")
+            .arg(&library.0)
+            .env("AEDE_DELEGATED_DATA_DIR", &library.0);
+        if color {
+            command
+                .env_remove("NO_COLOR")
+                .env("AEDE_DELEGATED_CHILD", "1")
+                .env("AEDE_DELEGATED_STDOUT_TTY", "1");
+        } else {
+            command
+                .env("NO_COLOR", "1")
+                .env_remove("AEDE_DELEGATED_CHILD")
+                .env_remove("AEDE_DELEGATED_STDOUT_TTY");
+        }
+        command.output().unwrap()
+    };
+    let shown_present = "program \\u{1b}[31mred.flac";
+    let shown_missing = "missing \\u{1b}[31mred.flac";
+    let shown_detail = "retained CRC \\u{1b}[32mreason";
+    let mut failures = Vec::new();
+    for color in [false, true] {
+        let cached = run(&["check"], color);
+        assert!(cached.status.success(), "{cached:?}");
+        let cached = String::from_utf8(cached.stdout).unwrap();
+        assert!(
+            cached.contains("nothing to read: it all has a verdict"),
+            "cached surface was not exercised: {cached:?}"
+        );
+        if color {
+            assert!(
+                cached.contains("\x1b[1m"),
+                "Aède's own heading must retain colour"
+            );
+        } else {
+            assert!(
+                !cached.contains('\x1b'),
+                "NO_COLOR must not carry terminal instructions"
+            );
+        }
+        for wanted in [shown_present, shown_detail] {
+            if !cached.contains(wanted) {
+                failures.push(format!(
+                    "cached check color={color}: missing {wanted:?}: {cached:?}"
+                ));
+            }
+        }
+        let decoded = run(&["check", "--decode-test"], color);
+        assert!(
+            !decoded.status.success(),
+            "the absent source must fail the complete check"
+        );
+        let decoded = String::from_utf8(decoded.stdout).unwrap();
+        assert!(
+            decoded.contains("Decoded") && decoded.contains("Failed"),
+            "both real decode outcomes must be shown: {decoded:?}"
+        );
+        if !decoded.contains("Full decode test") {
+            failures.push(format!(
+                "decode check color={color}: missing the report heading"
+            ));
+        }
+        if !color {
+            assert!(!decoded.contains('\x1b'));
+        }
+        for wanted in [shown_present, shown_missing] {
+            if !decoded.contains(wanted) {
+                failures.push(format!(
+                    "decode check color={color}: missing {wanted:?}: {decoded:?}"
+                ));
+            }
+        }
+        let machine = run(&["check", "--decode-test", "--json"], color);
+        assert!(!machine.status.success());
+        let report = json::parse(&String::from_utf8(machine.stdout).unwrap()).unwrap();
+        let rows = report.get("files").unwrap().as_arr().unwrap();
+        let found = |path: &std::path::Path| {
+            rows.iter()
+                .find(|row| row.field_str("path").as_deref() == path.to_str())
+                .unwrap()
+        };
+        assert_eq!(found(&present).field_str("status").as_deref(), Some("ok"));
+        assert_eq!(found(&missing).field_str("status").as_deref(), Some("ko"));
+        assert_eq!(
+            snapshot(),
+            before,
+            "cached/decode/JSON reads must preserve every store"
+        );
+        assert_eq!(std::fs::read(&present).unwrap(), bytes);
+        assert!(!missing.exists());
+    }
+    // A real failed recheck reaches the shared failure table. The legitimate
+    // verdict publications stay separate from read-only rendering assertions.
+    for color in [false, true] {
+        let output = run(&["check", "--full", "--threads=1"], color);
+        assert!(
+            output.status.success(),
+            "ordinary check keeps its documented per-file error policy: {output:?}"
+        );
+        let shown = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            shown.contains("Unreadable files"),
+            "shared failure table was not reached: {shown:?}"
+        );
+        if !color {
+            assert!(!shown.contains('\x1b'));
+        }
+        if !shown.contains(shown_missing) {
+            failures.push(format!(
+                "failed recheck color={color}: missing literal path: {shown:?}"
+            ));
+        }
+        let read = store::load(&catalog_path).unwrap().unwrap();
+        let current = |path: &std::path::Path| {
+            read.files
+                .iter()
+                .find(|file| file.path == path.to_str().unwrap())
+                .unwrap()
+        };
+        assert_eq!(
+            current(&present).integrity.as_ref().unwrap().verdict,
+            Verdict::Intact
+        );
+        assert!(
+            current(&missing).integrity.is_none(),
+            "failed recheck clears the old verdict"
+        );
+        for file in &catalog.files {
+            assert_eq!(
+                current(std::path::Path::new(&file.path)).fingerprint,
+                file.fingerprint
+            );
+        }
+        assert_eq!(read.analyses, catalog.analyses);
+        assert_eq!(
+            std::fs::read(aede_core::user::user_path(&library.0)).ok(),
+            before[3]
+        );
+        assert_eq!(
+            std::fs::read(aede_core::sources::sources_path(&library.0)).ok(),
+            before[4]
+        );
+        assert_eq!(std::fs::read(&present).unwrap(), bytes);
+        assert!(!missing.exists());
+    }
+    assert_eq!(std::fs::read(&fixture).unwrap(), bytes);
+    assert!(
+        failures.is_empty(),
+        "terminal check reports must keep external text literal: {failures:#?}"
+    );
+}
