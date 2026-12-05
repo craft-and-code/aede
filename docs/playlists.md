@@ -46,3 +46,5 @@ If the text matches perfectly, the file is left completely alone. This preserves
 When several catalog releases share a physical folder, their selected tracks are combined in one playlist rather than replacing each other's output. Changed playlists are written to an isolated temporary file and published only when complete. A filesystem failure is reported and makes the command return a failure status; successfully completed playlists remain available.
 
 Paths containing a carriage return or newline cannot be represented on one M3U line. Both `playlist` and selection exports with `--m3u` refuse them before writing, so a file name cannot inject an extra entry or directive. Line breaks in display titles are replaced with spaces.
+
+Literal tab characters in catalogue filenames are preserved when reading a generated playlist and resolving its entries against the catalogue. They are not field separators. Other control characters and URI entries remain refused by catalogue-only resolution, which never opens the referenced audio files.

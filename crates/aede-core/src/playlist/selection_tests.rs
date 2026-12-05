@@ -1,4 +1,55 @@
 use super::*;
+
+#[test]
+fn generated_playlists_with_literal_tabs_resolve_without_opening_their_entries() {
+    use crate::playlist::{Style, files, try_render};
+    let directory = crate::store_lock::test_support::Directory::new("m3u_literal_tabs");
+    let parent = directory.path().canonicalize().unwrap();
+    let roots = vec![parent.to_str().unwrap().to_owned()];
+    for name in ["\tone.flac", "middle\tname.flac", "\t#one.flac"] {
+        let mut c = catalog();
+        let source = parent.join(name);
+        c.files[0].path = source.to_str().unwrap().into();
+        let tracks = [c.tracks[0].id; 2];
+        for (filename, style) in [
+            ("simple.m3u", Style::Simple),
+            ("extended.m3u8", Style::Extended),
+        ] {
+            let content = try_render(&c, &tracks, Some(&parent), style).unwrap();
+            let content = format!("\u{feff}{}", content.replace('\n', "\r\n"));
+            let path = parent.join(filename);
+            std::fs::write(&path, &content).unwrap();
+            let found = files::discover(&roots, &[]).unwrap();
+            let file = found
+                .files()
+                .iter()
+                .find(|file| Path::new(&file.path) == path)
+                .unwrap();
+            let document = files::read(&roots, &[], &file.id).unwrap();
+            assert_eq!(document.content, content);
+            assert_eq!(document.track_count, tracks.len());
+            assert_eq!(
+                resolve(&c, &document.content, &parent),
+                Ok(tracks.to_vec()),
+                "the shared reader admitted the generated tabbed filename {name:?}"
+            );
+            assert_eq!(std::fs::read(path).unwrap(), content.as_bytes());
+        }
+        assert!(
+            !source.exists(),
+            "catalogue resolution must never open entries"
+        );
+    }
+    // Tabs remain literal filename bytes; other control characters and URIs
+    // must not be admitted even when a matching catalogue path exists.
+    for name in ["nul\0.flac", "escape\u{1b}.flac", "delete\u{7f}.flac"] {
+        let mut c = catalog();
+        c.files[0].path = parent.join(name).to_str().unwrap().into();
+        assert!(resolve(&c, &format!("{name}\n"), &parent).is_err());
+    }
+    assert!(resolve(&catalog(), "https://example.invalid/track.flac", &parent).is_err());
+}
+
 fn catalog() -> Catalog {
     crate::model::build(
         vec![crate::model::ScannedFile {

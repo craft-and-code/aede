@@ -52,3 +52,5 @@ Aède compare le **texte** de la playlist, pas seulement l’existence du `.m3u`
 Si le texte est identique, le fichier reste intact, date de modification comprise. Les outils de sauvegarde et de synchronisation ne le considèrent pas comme modifié sans raison.
 
 Des éditions partageant un dossier contribuent à une playlist commune, publiée depuis un temporaire privé après écriture complète. Les chemins contenant un retour chariot ou saut de ligne sont refusés avant toute écriture, y compris avec --m3u : ils ne peuvent pas tenir sur une ligne M3U sans introduire une autre entrée. Les sauts de ligne des titres sont remplacés par des espaces.
+
+Les tabulations faisant partie des noms de fichiers du catalogue sont conservées lors de la lecture et de la résolution d’une playlist générée. Elles ne séparent pas des champs. La résolution limitée au catalogue refuse toujours les autres caractères de contrôle et les URI, sans ouvrir les fichiers audio référencés.
