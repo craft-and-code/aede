@@ -427,8 +427,9 @@ pub fn list_albums(args: &Args) -> Res {
     // hand-written filter drew and the grammar now draws for everyone.
     super::ensure_query_values(&parsed, &context)?;
 
-    // An album is kept when any of its tracks answers: the coarser question is
-    // a fold of the finer one, which is why the grammar evaluates over tracks.
+    // Without a selection this is an inventory, including empty editions.
+    // A selected album is kept when any of its tracks answers: the coarser
+    // question is a fold of the finer one, so the grammar evaluates over tracks.
     let matched: std::collections::BTreeSet<Id> = aede_core::query::run(&parsed, &context)
         .into_iter()
         .filter_map(|id| catalog.track(id).and_then(|t| t.release_id))
@@ -436,7 +437,7 @@ pub fn list_albums(args: &Args) -> Res {
     let mut rows: Vec<&aede_core::model::Release> = catalog
         .releases
         .iter()
-        .filter(|r| matched.contains(&r.id))
+        .filter(|r| expression.is_empty() || matched.contains(&r.id))
         .collect();
 
     let compilations_only = args.has("compilations");

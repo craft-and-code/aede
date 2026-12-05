@@ -9809,3 +9809,127 @@ fn m0_audit_background_vocalists_have_their_performed_track_selection() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_unfiltered_album_inventory_retains_empty_editions_before_sorting_and_paging() {
+    use aede_core::{json, model, store, tags::RawTags};
+
+    let mut tags = RawTags::default();
+    tags.insert("artist", "A Player");
+    tags.insert("albumartist", "A Player");
+    tags.insert("album", "Full Edition");
+    tags.insert("title", "Opening");
+    tags.insert("date", "2001");
+    tags.insert("comment", "retained comment");
+    tags.properties.duration_ms = Some(1000);
+    let mut catalog = model::build(
+        vec![model::ScannedFile {
+            path: "/music/Full Edition/01.flac".into(),
+            size: 1000,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    catalog.releases.push(model::Release {
+        id: 1,
+        title: "Empty Edition".into(),
+        key: "empty edition|player|/music/Empty Edition".into(),
+        folder: "/music/Empty Edition".into(),
+        album_artist_id: Some(0),
+        year: Some(2000),
+        ..Default::default()
+    });
+    model::rebuild_relations(&mut catalog);
+    let raw = store::to_json(&catalog);
+    let catalog = store::from_json(&raw).expect("an empty edition is valid catalogue data");
+    assert_eq!(store::to_json(&catalog), raw);
+    assert_eq!(catalog.releases.len(), 2);
+    assert_eq!(catalog.tracks.len(), 1);
+    assert!(catalog.releases[1].track_ids.is_empty());
+    assert_eq!(catalog.find_releases("Empty Edition").0.len(), 1);
+    let cases: &[(&[&str], &[&str])] = &[
+        (&["--all"], &["Empty Edition", "Full Edition"]),
+        (&["--limit=1"], &["Empty Edition"]),
+        (&["--offset=1", "--limit=1"], &["Full Edition"]),
+        (
+            &["--sort=name-", "--all"],
+            &["Full Edition", "Empty Edition"],
+        ),
+        (
+            &["--sort=tracks", "--all"],
+            &["Empty Edition", "Full Edition"],
+        ),
+        (
+            &["--sort=year-", "--offset=1", "--limit=1"],
+            &["Empty Edition"],
+        ),
+        // Explicit track-selection criteria still require a matching placement.
+        (&["--query=title:Opening", "--all"], &["Full Edition"]),
+        (&["--query=title:Opening", "--offset=1", "--limit=1"], &[]),
+        (
+            &["--artist=A Player", "--query=title:Opening", "--all"],
+            &["Full Edition"],
+        ),
+        (&["--year=2001", "--all"], &["Full Edition"]),
+        (&["--comment=retained", "--all"], &["Full Edition"]),
+    ];
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "empty-album-inventory-sqlite"
+        } else {
+            "empty-album-inventory-json"
+        });
+        let path = sandbox.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let snapshot = std::fs::read(&path).unwrap();
+        for (window, expected) in cases {
+            let mut arguments = vec!["albums", "--json"];
+            arguments.extend_from_slice(window);
+            let (out, err, success) = sandbox.run(&arguments);
+            assert!(success, "{arguments:?}: {err}");
+            let document = json::parse(&out).unwrap();
+            let rows = document.as_arr().unwrap();
+            let actual: Vec<_> = rows
+                .iter()
+                .map(|row| row.field_str("album").unwrap())
+                .collect();
+            if actual != *expected {
+                failures.push(format!(
+                    "sqlite={sqlite}, {arguments:?}: {actual:?}, expected {expected:?}"
+                ));
+            }
+            for row in rows {
+                if row.field_str("album").as_deref() == Some("Empty Edition") {
+                    assert_eq!(row.field_u64("tracks"), Some(0));
+                    assert_eq!(row.field_u64("duration_ms"), Some(0));
+                    assert_eq!(row.field_u64("size_bytes"), Some(0));
+                }
+            }
+        }
+        let (out, err, success) = sandbox.run(&["albums", "--all"]);
+        assert!(success, "{err}");
+        for title in ["Empty Edition", "Full Edition"] {
+            if !out.contains(title) {
+                failures.push(format!(
+                    "sqlite={sqlite}: human inventory omitted {title}: {out}"
+                ));
+            }
+        }
+        assert_eq!(std::fs::read(path).unwrap(), snapshot);
+        assert!(!sandbox.dir.join("sources.json").exists());
+        assert!(!sandbox.dir.join("user.json").exists());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
