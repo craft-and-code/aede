@@ -54,11 +54,15 @@ Known catalogue/entity scalar properties share the file-field type guards. Inval
 
 Artist identity evidence follows the metadata records actually consumed by graph construction: ordinary files and non-CUE container records retain their own evidence, and every image member contributes its own unambiguous artist/identifier pairs. Physical CUE artist tags that do not create entities cannot merge unrelated artists. The existing homonym and contradictory-identifier guards remain unchanged; rebuilding the catalogue applies the corrected alias evidence without rewriting original tags.
 
+Artist MBID enrichment requires one original credited name and one identifier before compilation-placeholder filtering. Various Artists/VA plus a real album artist remain ambiguous rather than assigning the sole ID to the surviving name. Native path/descriptor reads and JSON/SQLite graph controls retain unique names, compilations and original FLAC frames; a normal scan rebuilds existing identities from retained metadata.
+
 Edition classification and diagnosis use each selected member’s codec, precision and channels rather than its shared container properties. Relation rule 6 rebuilds older inferred edition links on load without rescanning or changing the storage format. Track duplicate diagnostics use member artist/title metadata without container fallback. Recoverable-byte estimates exclude shared image/native selections, including album-level estimates; identifying a repeated member never makes its entire physical image disposable.
 
 The album mixed-quality diagnostic also consumes selected-programme codecs/sample rates. A real ISO's FLAC and PCM members must produce the warning in both human and JSON CLI output; retained rate differences remain visible. Ordinary albums and homogeneous ISO/CUE/SACD programmes retain their existing results and physical report paths. This diagnostic needs no rescan because it reuses retained member facts.
 
 Cover completeness and missing-cover diagnostics share retained per-edition presence: member artwork belongs to its own internal album, while ordinary, sidecar and CUE evidence keep their established scopes. Missing-track/disc diagnostics read an ordinary image member's own declared totals. CUE retains physical APE totals, which are not copied into every programme tag record.
+
+Cross-folder missing-disc diagnosis separates conflicting explicit edition identifiers even inside one release group. Same-ID UUID casing and the legacy fallback for unidentified halves remain compatible. Discs are indexed once into total/unidentified/per-identifier sets, without rescanning all releases for each release; diagnosis preserves catalogue and store bytes.
 
 ## Queries, private interchange and presentation
 
@@ -112,11 +116,15 @@ Independent integrity conclusions validate supplied non-null method/detail text 
 
 Attachment and convergence preserve exact source/date identity, prefer applicable current-byte evidence over stale exact paths and keep the newest valid dated result. Incremental/full scanning must not duplicate waiting and attached rows. Unknown source fields and original timestamps survive reuse/export. Imported numeric fields are range-checked rather than narrowed with wrapping casts; malformed supplied fields are refused rather than replaced by defaults. See [M2 analysis/publication](m2-server-review.md#analysis-and-derived-file-publication).
 
+A waiting report with a newly unique file match can supersede applicable exact-path evidence only with a strictly newer known date. The current-date index retains the maximum date and an unknown-date veto across exact legacy duplicates. Stale rows and independent sources stay separate; the existing relocation, dated deduplication and conclusions publication preserve source data and measurement times through normal/full JSON/SQLite scans.
+
 Import and analysis-cache reuse read raw report text and its fallback date from the same open regular-file descriptor. Atomic pathname replacement cannot attach a newer file's date to an older payload; in-place size/date changes during the bounded read are refused. Upstream parsing retains exact numbers and unknown fields.
 
 ## Copy and conversion
 
 Local embedded-art extraction retains every per-picture outcome. Successful extras on either side of a refused image are counted and announced, each refusal is reported, and existing images are neither replaced nor recounted on retry. Original audio and catalogue/conclusions/private/source stores remain unchanged; a completed batch keeps its existing per-item error exit policy.
+
+Copy-worker failure tables literalize external source paths and reasons at their presentation boundary, retaining application styles and the established nonzero failure exit. Real copy refusals under NO_COLOR and delegated colour modes preserve original audio, mismatching destinations and all independent stores.
 
 Planning protects originals, detects source/destination aliases and portable collisions, and preserves intentional selected M3U order. Playlist parsing retains legitimate native whitespace/colon filenames without reinterpreting external URI entries as selected local files. Shared-library entry counts, catalogue resolution and CLI playback use the same line separation: initial filename whitespace is preserved, and only a first-column `#` starts a comment. Reading or remapping strips at most one initial encoding BOM; subsequent BOM characters belong to the first filename. Generated and remapped relative paths beginning with a literal BOM character use an explicit `./` prefix, so a simple playlist's first filename cannot lose that character as an encoding mark. Reserved Windows names and trailing dot/space rules are rechecked after Unicode shortening.
 
