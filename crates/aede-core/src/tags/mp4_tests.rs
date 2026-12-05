@@ -543,3 +543,186 @@ fn m0_audit_mp4_sound_description_versions_do_not_promote_compatibility_constant
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_mp4_utf16_text_preserves_unicode_graph_identity_and_lyrics() {
+    fn replace_ilst(bytes: &[u8], replacement: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            let size = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            assert!(size >= 8 && at + size <= bytes.len());
+            let kind: &[u8; 4] = bytes[at + 4..at + 8].try_into().unwrap();
+            let body = &bytes[at + 8..at + size];
+            match kind {
+                b"ilst" => out.extend(box_with(kind, replacement)),
+                b"moov" | b"udta" => out.extend(box_with(kind, &replace_ilst(body, replacement))),
+                b"meta" => {
+                    let mut content = body[..4].to_vec();
+                    content.extend(replace_ilst(&body[4..], replacement));
+                    out.extend(box_with(kind, &content));
+                }
+                _ => out.extend_from_slice(&bytes[at..at + size]),
+            }
+            at += size;
+        }
+        out
+    }
+    fn encoded(text: &str, data_type: u32) -> Vec<u8> {
+        if data_type == 2 {
+            text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+        } else {
+            text.as_bytes().to_vec()
+        }
+    }
+    const TITLE: &str = "Jóga 🐦";
+    const ARTIST: &str = "Älice 歌";
+    const ALBUM: &str = "Édition 🌒";
+    const LYRICS: &str = "[00:01.25]文字 🐦\n[00:02]End";
+    const PRODUCER: &str = "Créateur 🐦";
+    let original = include_bytes!("../../tests/fixtures/track.m4a");
+    let mut at = 0;
+    let mut media_end = 0;
+    while at < original.len() {
+        let size = u32::from_be_bytes(original[at..at + 4].try_into().unwrap()) as usize;
+        if &original[at + 4..at + 8] == b"mdat" {
+            media_end = at + size;
+        }
+        if &original[at + 4..at + 8] == b"moov" {
+            assert_eq!(
+                at, media_end,
+                "fixture metadata follows its unchanged audio"
+            );
+            assert_eq!(at + size, original.len());
+        }
+        at += size;
+    }
+    assert!(media_end > 0);
+    let mut failures = Vec::new();
+    for (case, data_type, expected_title, expected_lyrics, expected_producer) in [
+        (
+            "UTF-8 control",
+            1,
+            Some(TITLE),
+            Some(LYRICS),
+            Some(PRODUCER),
+        ),
+        ("UTF-16BE", 2, Some(TITLE), Some(LYRICS), Some(PRODUCER)),
+        ("empty text", 2, None, None, None),
+        (
+            "odd final byte",
+            2,
+            Some(TITLE),
+            Some(LYRICS),
+            Some(PRODUCER),
+        ),
+        (
+            "unpaired surrogate",
+            2,
+            Some("Unpaired � value"),
+            Some(LYRICS),
+            Some(PRODUCER),
+        ),
+    ] {
+        let mut title = encoded(expected_title.unwrap_or(""), data_type);
+        if case == "odd final byte" {
+            title.push(0x41);
+        } else if case == "unpaired surrogate" {
+            let mut malformed = encoded("Unpaired ", 2);
+            malformed.extend_from_slice(&0xd800u16.to_be_bytes());
+            malformed.extend(encoded(" value", 2));
+            title = malformed;
+        }
+        let mut ilst = box_with(b"\xa9nam", &data_box(data_type, &title));
+        for (kind, value) in [
+            (b"\xa9ART", ARTIST),
+            (b"\xa9alb", ALBUM),
+            (b"\xa9day", "2001"),
+            (b"\xa9lyr", expected_lyrics.unwrap_or("")),
+        ] {
+            ilst.extend(box_with(
+                kind,
+                &data_box(data_type, &encoded(value, data_type)),
+            ));
+        }
+        let mut freeform_body = box_with(b"mean", b"\0\0\0\0com.apple.iTunes");
+        freeform_body.extend(box_with(b"name", b"\0\0\0\0PRODUCER"));
+        freeform_body.extend(data_box(
+            data_type,
+            &encoded(expected_producer.unwrap_or(""), data_type),
+        ));
+        ilst.extend(box_with(b"----", &freeform_body));
+        ilst.extend(box_with(b"tmpo", &data_box(21, &[0, 120])));
+        ilst.extend(box_with(b"trkn", &data_box(0, &[0, 0, 0, 3, 0, 9, 0, 0])));
+        let bytes = replace_ilst(original, &ilst);
+        assert_eq!(&bytes[..media_end], &original[..media_end]);
+        let fixture = super::super::test_support::BinaryFile::new("m4a", &bytes);
+        for (reader, tags) in [
+            ("path", fixture.read().unwrap()),
+            ("descriptor", fixture.read_from_file().unwrap()),
+        ] {
+            for (key, wanted) in [
+                ("title", expected_title),
+                ("artist", Some(ARTIST)),
+                ("album", Some(ALBUM)),
+                ("date", Some("2001")),
+                ("lyrics", expected_lyrics),
+                ("producer", expected_producer),
+            ] {
+                if tags.first(key) != wanted {
+                    failures.push(format!(
+                        "{case}/{reader}: {key} {:?} instead of {wanted:?}",
+                        tags.first(key)
+                    ));
+                }
+            }
+            assert_eq!(tags.first("bpm"), Some("120"));
+            assert_eq!(tags.first("tracknumber"), Some("3"));
+            assert_eq!(tags.first("tracktotal"), Some("9"));
+            assert_eq!(tags.properties.codec, "alac");
+            let catalog = crate::model::build(
+                vec![crate::model::ScannedFile {
+                    path: fixture.path().to_str().unwrap().into(),
+                    size: bytes.len() as u64,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                Vec::new(),
+                1,
+                &[],
+            );
+            let track = &catalog.tracks[0];
+            assert_eq!(track.track_no, Some(3));
+            if expected_title.is_some_and(|title| track.title != title)
+                || catalog.releases[0].title != ALBUM
+                || catalog.releases[0].year != Some(2001)
+                || catalog.find_artist(ARTIST).is_none()
+                || expected_producer.is_some_and(|name| catalog.find_artist(name).is_none())
+            {
+                failures.push(format!(
+                    "{case}/{reader}: selected text changed graph names/date"
+                ));
+            }
+            let words = catalog.lyrics_of_track(track.id);
+            let expected_lines = expected_lyrics.map(crate::lyrics::parse);
+            if words.as_ref().map(|words| &words.lines) != expected_lines.as_ref() {
+                failures.push(format!("{case}/{reader}: lyrics timing/words changed"));
+            }
+            let json = crate::store::to_json(&catalog);
+            assert_eq!(
+                crate::store::to_json(&crate::store::from_json(&json).unwrap()),
+                json
+            );
+            let sqlite = fixture.path().with_file_name("catalog.sqlite3");
+            crate::store::save_catalog_only(&catalog, &sqlite).unwrap();
+            let indexed = crate::store::load_catalog_only(&sqlite).unwrap().unwrap();
+            assert_eq!(crate::store::to_json(&indexed), json);
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
