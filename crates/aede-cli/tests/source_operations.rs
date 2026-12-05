@@ -1116,3 +1116,183 @@ fn track_parent_navigation_keeps_the_trusted_snapshot_and_independent_evidence()
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn m0_audit_sources_and_rules_import_refuse_special_files_without_holding_the_writer() {
+    use aede_core::{portable_rules, store_lock::StoreLock};
+    use std::os::unix::fs::{FileTypeExt, symlink};
+    use std::path::Path;
+    use std::process::{Child, Command, Output, Stdio};
+    use std::time::{Duration, Instant};
+
+    // An old reader blocks on the FIFO. Always reap our own child, including
+    // on an assertion/setup failure, before Library removes its directory.
+    struct ImportChild(Option<Child>);
+    impl Drop for ImportChild {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    fn import(library: &Library, command: &str, input: &Path) -> (bool, Output) {
+        let mut child = ImportChild(Some(
+            Command::new(env!("CARGO_BIN_EXE_aede"))
+                .arg(command)
+                .arg(format!("--import={}", input.display()))
+                .arg(format!("--data={}", library.data.display()))
+                .env("NO_COLOR", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        ));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let timed_out = loop {
+            if child.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+                break false;
+            }
+            if Instant::now() >= deadline {
+                child.0.as_mut().unwrap().kill().unwrap();
+                break true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let output = child.0.take().unwrap().wait_with_output().unwrap();
+        (timed_out, output)
+    }
+    fn other_stores(library: &Library) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        filesystem::snapshot(&library.data)
+            .into_iter()
+            .filter(|(path, _)| {
+                path != Path::new(user::USER_FILE) && path != Path::new(sources::SOURCES_FILE)
+            })
+            .collect()
+    }
+
+    let mut failures = Vec::new();
+    for command in ["sources", "rules"] {
+        let library = Library::new(&format!("import-regular-{command}"), false);
+        let user_path = user::user_path(&library.data);
+        let mut held_user = user::UserData::default();
+        held_user.same_artist.push(user::SameArtist {
+            owner: user::LOCAL_USER.into(),
+            spelling: "retained unrelated spelling".into(),
+            filed_as: "retained unrelated artist".into(),
+            created_at: 1,
+        });
+        user::save(&held_user, &user_path).unwrap();
+        // The lock file is persistent; create it before the byte snapshot.
+        drop(StoreLock::try_acquire(&library.data).unwrap());
+        let data_before = filesystem::snapshot(&library.data);
+        let music_before = filesystem::snapshot(&library.music);
+        let fifo = library.directory.join("input.fifo");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let directory = library.directory.join("input-directory");
+        std::fs::create_dir(&directory).unwrap();
+        let missing = library.directory.join("missing.json");
+        for (kind, input) in [
+            ("fifo", fifo.as_path()),
+            ("directory", directory.as_path()),
+            ("device", Path::new("/dev/null")),
+            ("missing", missing.as_path()),
+        ] {
+            let (timed_out, output) = import(&library, command, input);
+            let released = StoreLock::try_acquire(&library.data).is_ok();
+            if timed_out || output.status.success() || !released {
+                failures.push(format!(
+                    "{command}/{kind}: timed_out={timed_out}, status={}, writer_released={released}, stderr={}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+            if filesystem::snapshot(&library.data) != data_before
+                || filesystem::snapshot(&library.music) != music_before
+            {
+                failures.push(format!(
+                    "{command}/{kind}: a refused import changed a store or audio"
+                ));
+            }
+        }
+        assert!(
+            std::fs::symlink_metadata(&fifo)
+                .unwrap()
+                .file_type()
+                .is_fifo()
+        );
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
+        assert!(
+            std::fs::metadata("/dev/null")
+                .unwrap()
+                .file_type()
+                .is_char_device()
+        );
+        assert!(!missing.exists());
+
+        let incoming = decisions_only(&library);
+        let mut expected = sources::load_all(&sources::sources_path(&library.data))
+            .unwrap()
+            .unwrap();
+        portable_rules::merge_sources(&mut expected, incoming.clone());
+        let mut incoming_user = user::UserData::default();
+        incoming_user.same_artist.push(user::SameArtist {
+            owner: user::LOCAL_USER.into(),
+            spelling: "imported spelling".into(),
+            filed_as: "imported artist".into(),
+            created_at: 2,
+        });
+        let document = if command == "sources" {
+            sources::to_json(&incoming)
+        } else {
+            portable_rules::to_json(&incoming_user, &incoming)
+        };
+        let input = library.directory.join("input.json");
+        let input_bytes = document.to_string_pretty().into_bytes();
+        std::fs::write(&input, &input_bytes).unwrap();
+        let linked = library.directory.join("input-link.json");
+        symlink(&input, &linked).unwrap();
+        let unrelated_before = other_stores(&library);
+        for (kind, input) in [("regular", &input), ("link", &linked)] {
+            let (timed_out, output) = import(&library, command, input);
+            let released = StoreLock::try_acquire(&library.data).is_ok();
+            let actual = sources::load_all(&sources::sources_path(&library.data))
+                .unwrap()
+                .unwrap();
+            let personal = user::load(&user_path).unwrap().unwrap();
+            if timed_out
+                || !output.status.success()
+                || !released
+                || sources::to_json(&actual) != sources::to_json(&expected)
+                || personal.same_artist.len() != if command == "rules" { 2 } else { 1 }
+                || !personal
+                    .same_artist
+                    .iter()
+                    .any(|rule| rule.spelling == "retained unrelated spelling")
+                || other_stores(&library) != unrelated_before
+                || filesystem::snapshot(&library.music) != music_before
+                || std::fs::read(input).unwrap() != input_bytes
+            {
+                failures.push(format!(
+                    "{command}/{kind}: valid import failed or lost retained/input data; status={}, stderr={}",
+                    output.status, String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+        }
+        assert!(
+            std::fs::symlink_metadata(&linked)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

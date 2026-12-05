@@ -8,6 +8,8 @@ This is deliberately different from backup: listening history, ordinary entity n
 
 Import also enforces that scope: bundles containing listening data, ordinary entity annotations, client preferences, playlists, playback state, file relocation evidence, or fetched records from a source other than `manual` are refused. Use notes, sources, or backup for those documents. Both store destinations are checked before either is written, so an existing symbolic link or special file cannot cause half the bundle to be applied. This preflight does not make the two file replacements a transaction against power loss or concurrent filesystem changes.
 
+The input must resolve to an ordinary local JSON file. Directories, devices and named pipes are refused before opening, so an import cannot wait indefinitely for a pipe writer. Symbolic links to ordinary files remain accepted; missing inputs remain errors and no stdin-streaming mode is implied.
+
 The summary takes no writer lock. Export holds it for a consistent snapshot of both decision stores; import holds it while merging.
 
 ## Syntax and arguments

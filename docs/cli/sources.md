@@ -8,6 +8,8 @@ The list indicates retained credits, artwork and biography presence rather than 
 
 Import validates the entire document before merging it. Relationship-completion markers must be booleans. Completed recording/release evidence must retain readable credits, works, parent works and their attributes; malformed nested collections are refused without changing existing sources, catalog, personal data or audio. Empty completed answers remain valid, and older incomplete snapshots keep their compatibility rules. See the [source format](../design/attribution.md).
 
+The import path must resolve to an ordinary local JSON file. Directories, devices and named pipes are refused before opening; a symbolic link to an ordinary file remains supported. A refused input preserves existing stores and releases the writer lock.
+
 --forget removes source records and their review/exclusion decisions in the selected scope, including decisions retained without a cached record. It reports removed records and decisions separately and never deletes tags or music. The command takes no positional name except with --template NAME: open album/artist/track to inspect one entity. Use review for trusting a proposal, credit for a precise credit correction, and backup for a complete recovery bundle.
 
 The summary, list, export and template read the source/catalog snapshots without taking a data writer lock. Import and forget keep the lock while applying changes.

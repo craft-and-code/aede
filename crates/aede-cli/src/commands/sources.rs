@@ -352,6 +352,7 @@ fn import(args: &Args, path: &std::path::Path) -> Res {
     let Some(file) = args.value("import") else {
         return Err("--import expects a file: --import=<file.json>".into());
     };
+    aede_core::copy::validate_source(std::path::Path::new(file))?;
     let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read \"{file}\": {e}"))?;
     let value =
         aede_core::json::parse(&text).map_err(|e| format!("\"{file}\" is not JSON: {e}"))?;

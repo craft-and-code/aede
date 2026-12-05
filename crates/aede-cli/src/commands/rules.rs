@@ -28,6 +28,7 @@ pub fn rules(args: &Args) -> Res {
         return export(args, &personal, &evidence);
     }
     if let Some(path) = args.value("import") {
+        aede_core::copy::validate_source(std::path::Path::new(path))?;
         let text = std::fs::read_to_string(path)
             .map_err(|error| format!("cannot read \"{path}\": {error}"))?;
         let root = aede_core::json::parse(&text)
