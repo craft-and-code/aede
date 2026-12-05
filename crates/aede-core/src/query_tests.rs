@@ -2135,3 +2135,77 @@ fn m0_audit_local_credited_names_are_known_without_becoming_global_artist_aliase
     assert_eq!(std::fs::read(path).unwrap(), before_sqlite);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_explicit_catalog_sort_uses_ordinals_after_a_reversed_selection() {
+    let built = model::build(
+        (0..3)
+            .map(|index| {
+                model::tests::track(
+                    &format!("/music/{index}.flac"),
+                    &[("title", "Equal"), ("artist", "Example Player")],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let raw = crate::store::to_json(&built);
+    let json = crate::store::from_json(&raw).unwrap();
+    let directory = crate::store_lock::test_support::Directory::new("explicit_catalog_sort");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let rule = r#"browse-v1:{"view":"tracks","reverse":true,"mode":"none","years":[0,9999],"alphabet":[0,26],"includeUnknownYear":true,"query":""}"#;
+    let parsed = parse(rule).unwrap();
+    let cases: &[(&[Id], &[Id], &[Id])] = &[
+        (&[2, 1, 0], &[0, 1, 2], &[2, 1, 0]),
+        (&[1, 2, 0], &[0, 1, 2], &[2, 1, 0]),
+        (&[2, 0], &[0, 2], &[2, 0]),
+        (&[2, 0, 2, 1], &[0, 1, 2, 2], &[2, 2, 1, 0]),
+        (&[], &[], &[]),
+    ];
+    let mut failures = Vec::new();
+    for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+        let data = UserData::default();
+        let context = Context::new(catalog, &data, LOCAL_USER);
+        assert_eq!(
+            run(&parsed, &context),
+            [2, 1, 0],
+            "without an explicit sort the rule retains its order"
+        );
+        for (input, ascending, descending) in cases {
+            for (order, expected) in [("catalog", ascending), ("catalog-", descending)] {
+                let mut actual = input.to_vec();
+                sort(&mut actual, Sort::parse(order).unwrap(), &context);
+                if actual.as_slice() != *expected {
+                    failures.push(format!(
+                        "{phase}: {order} on {input:?}: {actual:?}, expected {expected:?}"
+                    ));
+                }
+            }
+        }
+        for order in [
+            "title",
+            "title-",
+            "artist",
+            "artist-",
+            "duration",
+            "duration-",
+        ] {
+            let mut rows = vec![2, 0, 2, 1];
+            sort(&mut rows, Sort::parse(order).unwrap(), &context);
+            assert_eq!(
+                rows,
+                [2, 0, 2, 1],
+                "ties of {order} retain input order and repetitions"
+            );
+        }
+        assert_eq!(crate::store::to_json(catalog), raw);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

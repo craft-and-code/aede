@@ -90,6 +90,7 @@ pub fn sort_key_names() -> Vec<&'static str> {
 pub fn sort(tracks: &mut [Id], sort: Sort, context: &Context) {
     match sort.key {
         SortKey::Catalog => {
+            tracks.sort_unstable();
             if sort.descending {
                 tracks.reverse();
             }

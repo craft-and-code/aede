@@ -6,6 +6,8 @@ collection NOM --query EXPRESSION enregistre une question nommée après validat
 
 Les options d’export, de pagination et de tri s’appliquent seulement à l’exécution de la collection. Elles sont refusées avec --query ou --remove avant toute modification de sa définition.
 
+Un `--sort=catalog` explicite rétablit l’ordre de construction du catalogue avant la pagination, même si la définition enregistrée sélectionne les pistes à l’envers. `catalog-` demande l’ordre opposé. Sans tri explicite, l’ordre de la sélection enregistrée reste appliqué ; les valeurs égales des autres clés de tri conservent cet ordre d’entrée.
+
 collections liste les noms ; copy --collection NOM copie son résultat actuel ; play collection:NOM l’écoute localement. Un nom inconnu est refusé avec indication de création ; une définition syntaxiquement invalide n’est pas sauvée.
 
 ## Syntaxe et arguments

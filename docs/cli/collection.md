@@ -6,6 +6,8 @@ collection NAME --query EXPRESSION saves a named question after syntax validatio
 
 Output, pagination and sorting options apply only when running the collection. They are refused with --query or --remove before changing its definition.
 
+An explicit `--sort=catalog` restores catalogue construction order before pagination, even when the saved definition selects tracks in reverse. `catalog-` requests the opposite order. Without an explicit sort, the saved selection order remains in effect; equal values under the other sort keys retain that input order.
+
 Use collections to find saved names, copy --collection NAME to put its current selection on a player, and play collection:NAME to listen locally. An unknown name is refused with guidance to create it; a syntactically invalid definition is not saved.
 
 ## Syntax and arguments

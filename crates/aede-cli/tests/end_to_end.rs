@@ -10510,3 +10510,107 @@ fn m0_audit_reimporting_personal_data_after_a_proven_move_is_idempotent() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_saved_reverse_collections_honor_explicit_catalog_sort_before_paging() {
+    use aede_core::{json, model, store, tags::RawTags, user};
+
+    let catalog = model::build(
+        (0..3)
+            .map(|index| {
+                let mut tags = RawTags::default();
+                tags.insert("artist", "Example Player");
+                tags.insert("album", "Catalog order");
+                tags.insert("title", format!("Song {index}"));
+                tags.insert("tracknumber", (index + 1).to_string());
+                tags.properties.duration_ms = Some(1000);
+                model::ScannedFile {
+                    path: format!("/music/{index}.flac"),
+                    size: 1000,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let raw = store::to_json(&catalog);
+    let catalog = store::from_json(&raw).unwrap();
+    assert_eq!(store::to_json(&catalog), raw);
+    let rule = r#"browse-v1:{"view":"tracks","reverse":true,"mode":"none","years":[0,9999],"alphabet":[0,26],"includeUnknownYear":true,"query":""}"#;
+    let cases: &[(&[&str], &[&str])] = &[
+        (&["--all"], &["Song 2", "Song 1", "Song 0"]),
+        (&["--limit=1"], &["Song 2"]),
+        (
+            &["--sort=catalog", "--all"],
+            &["Song 0", "Song 1", "Song 2"],
+        ),
+        (
+            &["--sort=catalog-", "--all"],
+            &["Song 2", "Song 1", "Song 0"],
+        ),
+        (&["--sort=catalog", "--limit=1"], &["Song 0"]),
+        (&["--sort=catalog-", "--limit=1"], &["Song 2"]),
+        (&["--sort=catalog", "--offset=2", "--limit=1"], &["Song 2"]),
+        (&["--sort=catalog-", "--offset=2", "--limit=1"], &["Song 0"]),
+        (&["--sort=catalog", "--offset=3", "--limit=1"], &[]),
+        (&["--sort=artist", "--all"], &["Song 2", "Song 1", "Song 0"]),
+        (
+            &["--sort=artist-", "--all"],
+            &["Song 2", "Song 1", "Song 0"],
+        ),
+        (
+            &["--sort=duration", "--all"],
+            &["Song 2", "Song 1", "Song 0"],
+        ),
+        (
+            &["--sort=duration-", "--all"],
+            &["Song 2", "Song 1", "Song 0"],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new("saved-reverse-catalog-sort");
+        let path = sandbox.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let (out, err, success) = sandbox.run(&["collection", "Reverse", "--query", rule]);
+        assert!(success, "save the supported browse definition: {out} {err}");
+        let private_path = user::user_path(&sandbox.dir);
+        let private_bytes = std::fs::read(&private_path).unwrap();
+        let catalog_bytes = std::fs::read(&path).unwrap();
+        for (options, expected) in cases {
+            let mut arguments = vec!["collection", "Reverse", "--json"];
+            arguments.extend_from_slice(options);
+            let (out, err, success) = sandbox.run(&arguments);
+            assert!(success, "sqlite={sqlite}, {arguments:?}: {err}");
+            let document = json::parse(&out).unwrap();
+            let actual: Vec<_> = document
+                .as_arr()
+                .unwrap()
+                .iter()
+                .map(|row| row.field_str("title").unwrap())
+                .collect();
+            if actual != *expected {
+                failures.push(format!(
+                    "sqlite={sqlite}, {arguments:?}: {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), catalog_bytes);
+        assert_eq!(std::fs::read(private_path).unwrap(), private_bytes);
+        for file in ["sources.json", "conclusions.json"] {
+            assert!(!sandbox.dir.join(file).exists());
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
