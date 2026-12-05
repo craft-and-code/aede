@@ -1065,13 +1065,29 @@ fn album_key(release: &model::Release) -> (String, Option<Id>) {
     (release.key.clone(), release.album_artist_id)
 }
 
-/// Every disc the library holds of each album, wherever it sits on disk.
-fn discs_by_album(catalog: &Catalog) -> BTreeMap<(String, Option<Id>), BTreeSet<u32>> {
-    let mut out: BTreeMap<(String, Option<Id>), BTreeSet<u32>> = BTreeMap::new();
+#[derive(Default)]
+struct AlbumDiscs {
+    all: BTreeSet<u32>,
+    unidentified: BTreeSet<u32>,
+    identified: BTreeMap<String, BTreeSet<u32>>,
+}
+
+/// Keep the legacy folder fallback without mixing contradictory edition IDs.
+fn discs_by_album(catalog: &Catalog) -> BTreeMap<(String, Option<Id>), AlbumDiscs> {
+    let mut out: BTreeMap<(String, Option<Id>), AlbumDiscs> = BTreeMap::new();
     for release in &catalog.releases {
-        let discs = out.entry(album_key(release)).or_default();
+        let album = out.entry(album_key(release)).or_default();
+        let discs = match release.mbid.as_deref().filter(|id| !id.trim().is_empty()) {
+            Some(id) => album
+                .identified
+                .entry(crate::musicbrainz::id_key(id).into_owned())
+                .or_default(),
+            None => &mut album.unidentified,
+        };
         for track in release.track_ids.iter().filter_map(|&id| catalog.track(id)) {
-            discs.insert(track.disc_no.unwrap_or(1));
+            let disc = track.disc_no.unwrap_or(1);
+            album.all.insert(disc);
+            discs.insert(disc);
         }
     }
     out
@@ -1160,6 +1176,15 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .unwrap_or(1)
             .max(announced.unwrap_or(0));
         let sibling = discs_elsewhere.get(&album_key(release));
+        let same_edition = release
+            .mbid
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .and_then(|id| {
+                sibling?
+                    .identified
+                    .get(crate::musicbrainz::id_key(id).as_ref())
+            });
         let missing: Vec<u32> = (1..=ceiling)
             .filter(|n| !present.contains(n))
             // Not missing, merely somewhere else: a set laid out as two folders
@@ -1167,7 +1192,10 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             // "Album CD2" rather than under a common parent — makes two
             // releases, each of which would otherwise report the other as
             // missing. Look for it in the library before calling it lost.
-            .filter(|n| !sibling.is_some_and(|discs| discs.contains(n)))
+            .filter(|n| !sibling.is_some_and(|album| match same_edition {
+                Some(discs) => discs.contains(n) || album.unidentified.contains(n),
+                None => album.all.contains(n),
+            }))
             .take(13)
             .collect();
         if !missing.is_empty() {

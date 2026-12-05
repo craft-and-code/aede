@@ -10,6 +10,8 @@ Waiting personal relationship annotations are reported only for the CLI's local 
 
 Tag-based duplicate suggestions require a known artist, title and positive readable duration. Every duration in a suggested group is within three seconds of the shortest; different versions cannot be joined merely through intermediate durations. These remain suggestions for review. Missing track/disc reports show the first twelve positions and an ellipsis for longer lists, even when a malformed total tag announces billions of positions.
 
+Missing-disc diagnosis can combine sibling folders with the same album title and artist, but a disc with a contradictory explicit release identifier cannot complete another identified edition. UUID letter case does not distinguish an edition, and a shared release group does not merge different editions. Unidentified halves retain the existing folder-based fallback; diagnosis changes no stored identity or source audio.
+
 For image members, album completeness uses each member's declared track/disc totals and embedded-art presence. A container's numbering or artwork cannot leak into another internal album. CUE selections retain their shared APE source's declared totals. These checks describe retained metadata; artwork extraction and delivery have their own supported profiles.
 
 Mixed-quality warnings compare the selected programmes' codecs and sample rates, including audio members inside an image. An ISO container cannot hide different member formats. Reported paths still identify the physical source files. This is recomputed from retained catalogue metadata each time `doctor` runs.

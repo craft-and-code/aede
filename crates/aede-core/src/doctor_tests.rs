@@ -1493,3 +1493,104 @@ fn m0_audit_announced_member_track_totals_do_not_inherit_the_iso_container() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_missing_discs_cannot_be_supplied_by_a_different_identified_edition() {
+    use crate::{sources::Sources, store};
+
+    const FIRST: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const SECOND: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const GROUP: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let uppercase = FIRST.to_ascii_uppercase();
+    let cases: &[(&str, Option<&str>, Option<&str>, bool)] = &[
+        ("legacy separate disc folders", None, None, false),
+        ("legacy unidentified second half", Some(FIRST), None, false),
+        ("legacy unidentified first half", None, Some(SECOND), false),
+        ("same exact edition", Some(FIRST), Some(FIRST), false),
+        (
+            "same edition UUID casing",
+            Some(FIRST),
+            Some(uppercase.as_str()),
+            false,
+        ),
+        (
+            "different editions in one release group",
+            Some(FIRST),
+            Some(SECOND),
+            true,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, first_id, second_id, incomplete) in cases {
+        for reverse in [false, true] {
+            let mut first = disc("/m/Box CD1/01.flac", "1", "2");
+            let mut second = disc("/m/Box CD2/01.flac", "2", "2");
+            for (file, id) in [(&mut first, first_id), (&mut second, second_id)] {
+                if let Some(id) = id {
+                    file.tags.insert("musicbrainz_albumid", *id);
+                    file.tags.insert("musicbrainz_releasegroupid", GROUP);
+                }
+            }
+            let mut files = vec![first, second];
+            if reverse {
+                files.reverse();
+            }
+            let built = model::build(files, vec!["/m".into()], 42, &[]);
+            assert_eq!(
+                built.releases.len(),
+                2,
+                "physical placements remain separate"
+            );
+            assert_eq!(built.tracks.len(), 2);
+            if first_id.is_some() || second_id.is_some() {
+                assert_eq!(
+                    built.release_groups.len(),
+                    1,
+                    "a shared album does not merge its editions"
+                );
+            }
+            let raw = store::to_json(&built);
+            let json = store::from_json(&raw).expect("ordinary edition metadata is valid");
+            assert_eq!(store::to_json(&json), raw);
+            let directory =
+                crate::store_lock::test_support::Directory::new("doctor_distinct_editions");
+            let path = directory.path().join(store::sqlite::FILE);
+            store::save_catalog_only(&built, &path).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            let sqlite = store::load_catalog_only(&path).unwrap().unwrap();
+            let expected: Vec<(String, Vec<String>)> = if *incomplete {
+                vec![
+                    (
+                        "\"Box\": missing disc 2 of 2".into(),
+                        vec!["/m/Box CD1/01.flac".into()],
+                    ),
+                    (
+                        "\"Box\": missing disc 1 of 2".into(),
+                        vec!["/m/Box CD2/01.flac".into()],
+                    ),
+                ]
+            } else {
+                Vec::new()
+            };
+            for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+                let actual: Vec<_> = diagnose(catalog, &Sources::default())
+                    .into_iter()
+                    .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+                    .map(|issue| (issue.detail, issue.files))
+                    .collect();
+                if actual != expected {
+                    failures.push(format!(
+                        "{name}, reverse={reverse}, {phase}: {actual:?}, expected {expected:?}"
+                    ));
+                }
+                assert_eq!(
+                    store::to_json(catalog),
+                    raw,
+                    "diagnosis does not rewrite identities or tags"
+                );
+            }
+            assert_eq!(std::fs::read(path).unwrap(), before);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
