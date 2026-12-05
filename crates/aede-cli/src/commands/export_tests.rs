@@ -5,6 +5,81 @@ mod test_support;
 use test_support::Outputs;
 
 #[test]
+fn missing_store_case_aliases_are_reserved_before_any_export_or_backup_write() {
+    let mut failures = Vec::new();
+    for relative in [
+        "USER.JSON",
+        "ACCOUNTS.JSON",
+        ".AEDE.LOCK",
+        ".INTEGRITY-WORK/.AEDE.LOCK",
+    ] {
+        for future in [false, true] {
+            let fixture = Outputs::new();
+            let data = if future {
+                fixture.directory.join("future-data")
+            } else {
+                fixture.directory.clone()
+            };
+            let output = if future {
+                fixture.directory.join("FUTURE-DATA").join(relative)
+            } else {
+                fixture.directory.join(relative)
+            };
+            let args = Args::parse([
+                "export".into(),
+                format!("--data={}", data.display()),
+                format!("--output={}", output.display()),
+            ]);
+            for role in ["export", "backup"] {
+                if preflight_path(&args, &output, role).is_ok() {
+                    failures.push(format!(
+                        "future={future} {relative}: {role} preflight accepted"
+                    ));
+                }
+            }
+            if emit(&args, "[]").is_ok() {
+                failures.push(format!(
+                    "future={future} {relative}: published into reserved state"
+                ));
+            }
+            if std::fs::read_dir(&fixture.directory)
+                .unwrap()
+                .next()
+                .is_some()
+            {
+                failures.push(format!(
+                    "future={future} {relative}: preflight created output"
+                ));
+            }
+        }
+    }
+    // Ordinary report names stay usable inside the data directory.
+    let fixture = Outputs::new();
+    let report = fixture.directory.join("report.json");
+    emit(&fixture.args(&report), "[]").unwrap();
+    assert_eq!(std::fs::read(&report).unwrap(), b"[]");
+
+    // Existing names that the filesystem proves distinct are not guessed to
+    // be aliases. This branch runs on native case-sensitive filesystems.
+    #[cfg(not(windows))]
+    {
+        let store = fixture.directory.join("user.json");
+        std::fs::write(&store, "retained personal data").unwrap();
+        let uppercase = fixture.directory.join("USER.JSON");
+        if !uppercase.exists() {
+            std::fs::write(&uppercase, "an independent report").unwrap();
+            emit(&fixture.args(&uppercase), "[]").unwrap();
+            assert_eq!(std::fs::read(&uppercase).unwrap(), b"[]");
+            assert_eq!(std::fs::read(&store).unwrap(), b"retained personal data");
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "reserved state aliases must refuse before writing: {failures:#?}"
+    );
+}
+
+#[test]
 fn an_export_cannot_replace_active_stores_or_writer_locks() {
     let fixture = Outputs::new();
     std::fs::create_dir(fixture.directory.join(".integrity-work")).unwrap();

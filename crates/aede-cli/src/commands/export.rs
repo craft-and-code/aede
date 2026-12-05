@@ -165,7 +165,7 @@ pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
         ".integrity-work/.aede.lock",
     ] {
         let protected = resolved_path(&directory.join(name))?;
-        if same_path(&destination, &protected) {
+        if reserved_alias(&destination, &protected) {
             return Err(format!(
                 "{raw}: {subject} cannot replace an active Aède store or writer lock"
             )
@@ -187,6 +187,33 @@ pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
         }
     }
     Ok(())
+}
+
+/// A case variant of a future state path must not become the store itself.
+/// Keep platform comparison for existing names and create no probe files.
+fn reserved_alias(left: &Path, right: &Path) -> bool {
+    if same_path(left, right) {
+        return true;
+    }
+    if !left
+        .as_os_str()
+        .as_encoded_bytes()
+        .eq_ignore_ascii_case(right.as_os_str().as_encoded_bytes())
+    {
+        return false;
+    }
+    let (mut left_prefix, mut right_prefix) = (PathBuf::new(), PathBuf::new());
+    for (a, b) in left.components().zip(right.components()) {
+        left_prefix.push(a.as_os_str());
+        right_prefix.push(b.as_os_str());
+        if a != b {
+            return [&left_prefix, &right_prefix].iter().all(|prefix| {
+                std::fs::symlink_metadata(prefix)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            });
+        }
+    }
+    false
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
