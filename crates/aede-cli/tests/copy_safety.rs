@@ -406,3 +406,143 @@ fn converted_copy_resumes_without_ffmpeg_when_no_encoding_is_pending() {
     assert!(!target.exists());
     assert_eq!(std::fs::read(&source).unwrap(), original);
 }
+
+#[cfg(unix)]
+#[test]
+fn m0_audit_copy_refuses_current_aliases_of_retained_watched_roots() {
+    use aede_core::{conclusions, store};
+    use std::os::unix::fs::symlink;
+
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let fixture = Fixture::new(if sqlite {
+            "root_alias_sqlite"
+        } else {
+            "root_alias_json"
+        });
+        let source = fixture.audio("Album/01.flac");
+        let source_before = std::fs::read(&source).unwrap();
+        let original_root = fixture.music.canonicalize().unwrap();
+        let offline_parent = fixture.directory.join("offline");
+        let offline_root = offline_parent.join("Music");
+        std::fs::create_dir_all(&offline_root).unwrap();
+        let retained_offline = offline_root.canonicalize().unwrap();
+        let scanned = fixture.run(&[
+            "scan",
+            fixture.music.to_str().unwrap(),
+            offline_root.to_str().unwrap(),
+        ]);
+        assert!(
+            scanned.status.success(),
+            "{}",
+            String::from_utf8_lossy(&scanned.stderr)
+        );
+        if sqlite {
+            let migrated = fixture.run(&["migrate-sqlite"]);
+            assert!(
+                migrated.status.success(),
+                "{}",
+                String::from_utf8_lossy(&migrated.stderr)
+            );
+        }
+        let active = store::catalog_path(&fixture.data);
+        assert_eq!(store::sqlite::is_catalog(&active), sqlite);
+        let catalog = store::load(&active).unwrap().unwrap();
+        assert_eq!(catalog.tracks.len(), 1);
+        assert!(
+            catalog
+                .roots
+                .contains(&original_root.to_str().unwrap().to_string())
+        );
+        assert!(
+            catalog
+                .roots
+                .contains(&retained_offline.to_str().unwrap().to_string())
+        );
+        let snapshots: Vec<_> = [
+            store::CATALOG_FILE,
+            store::sqlite::FILE,
+            conclusions::CONCLUSIONS_FILE,
+            "user.json",
+            "sources.json",
+        ]
+        .into_iter()
+        .map(|name| (name, std::fs::read(fixture.data.join(name)).ok()))
+        .collect();
+
+        // Finish the move before copying. The retained root still reaches every
+        // original through an ordinary directory symlink; no writer races here.
+        let actual = fixture.directory.join("actual");
+        std::fs::rename(&fixture.music, &actual).unwrap();
+        symlink(&actual, &fixture.music).unwrap();
+        std::fs::remove_dir(&offline_root).unwrap();
+        let inside = actual.join("Exports");
+        std::fs::create_dir(&inside).unwrap();
+        assert_eq!(
+            fixture.music.canonicalize().unwrap(),
+            actual.canonicalize().unwrap()
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), source_before);
+        assert!(std::fs::read_dir(&inside).unwrap().next().is_none());
+        assert!(std::fs::read_dir(&offline_parent).unwrap().next().is_none());
+
+        // A current physical descendant and an ancestor of an unavailable
+        // retained root must both refuse before creating destination entries.
+        for (case, destination) in [
+            ("current alias", &inside),
+            ("unavailable root", &offline_parent),
+        ] {
+            let result = fixture.run(&[
+                "copy",
+                destination.to_str().unwrap(),
+                "--extras",
+                "none",
+                "--safe-names",
+                "--threads",
+                "1",
+            ]);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            if result.status.success() || !stderr.contains("watched folder") {
+                failures.push(format!("sqlite={sqlite} {case}: expected watched-root refusal, status={:?}, stdout={}, stderr={stderr}", result.status, String::from_utf8_lossy(&result.stdout)));
+            }
+            if std::fs::read_dir(destination).unwrap().next().is_some() {
+                failures.push(format!(
+                    "sqlite={sqlite} {case}: copy published inside a protected tree"
+                ));
+            }
+        }
+
+        // Resolving a moved watched root must not block a genuinely external
+        // destination, nor reject it just because another root is unavailable.
+        let external = fixture.copy(&[
+            "--extras",
+            "none",
+            "--safe-names",
+            "--verify",
+            "--threads",
+            "1",
+        ]);
+        assert!(
+            external.status.success(),
+            "{}",
+            String::from_utf8_lossy(&external.stderr)
+        );
+        assert_eq!(
+            std::fs::read(fixture.output.join("Album/01.flac")).unwrap(),
+            source_before
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), source_before);
+        assert_eq!(
+            std::fs::read(actual.join("Album/01.flac")).unwrap(),
+            source_before
+        );
+        for (name, before) in snapshots {
+            assert_eq!(
+                std::fs::read(fixture.data.join(name)).ok(),
+                before,
+                "sqlite={sqlite}: copy changed {name}"
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

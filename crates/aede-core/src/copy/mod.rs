@@ -794,18 +794,27 @@ impl Placement {
     }
 }
 
-/// `true` when a destination sits inside a folder the catalog watches.
+/// The retained watched root that overlaps a canonical destination, if any.
 ///
 /// Copying a library into itself is not a mistake to warn about afterwards: the
 /// next scan reads the copies as new files, the catalog doubles, and `doctor`
 /// reports every album as a duplicate of itself. Refused before anything is
-/// written.
+/// written. Both retained paths and their current resolved locations remain
+/// protected; an unavailable root keeps its retained-path protection.
 pub fn inside_a_watched_root(catalog: &Catalog, destination: &Path) -> Option<String> {
     let destination = destination.to_string_lossy().to_string();
     catalog
         .roots
         .iter()
-        .find(|root| text::is_under(&destination, root) || text::is_under(root, &destination))
+        .find(|root| {
+            let overlaps = |root: &str| {
+                text::is_under(&destination, root) || text::is_under(root, &destination)
+            };
+            overlaps(root)
+                || Path::new(root.as_str())
+                    .canonicalize()
+                    .is_ok_and(|path| path.to_str().is_some_and(overlaps))
+        })
         .cloned()
 }
 

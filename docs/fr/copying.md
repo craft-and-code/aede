@@ -63,6 +63,8 @@ Le système peut répondre depuis son cache : cela ne prouve pas la conservation
 - Sélection vide, options contradictoires, format/qualité invalide.
 - Espace prévu supérieur à celui disponible ; les tailles converties restent estimées et le disque peut encore se remplir ensuite.
 
+Les chemins enregistrés des racines et leurs emplacements actuellement résolus restent protégés. Déplacer un dossier suivi derrière un lien symbolique ne rend pas son contenu admissible comme destination de copie. Une racine indisponible conserve la protection de son chemin enregistré sans bloquer une destination externe distincte.
+
 Le bilan compte écrit, déjà présent et échoué. Un échec renvoie une erreur mais conserve le travail terminé. Relancer reprend ; `--replace` recommence volontairement.
 
 <div id="transcoding-on-the-way-out" data-legacy-anchor></div>

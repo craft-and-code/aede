@@ -54,6 +54,8 @@ The operating system may serve the read-back from cache; it is not proof of dura
 - Continue with an empty selection, conflicting selection/name options or invalid quality/format settings.
 - Begin a transfer whose planned space requirement exceeds the available space; conversion sizes remain estimates, so the disk can still fill during work.
 
+Both recorded root paths and their current resolved locations remain protected. Moving a watched folder behind a symbolic link does not make its contents a valid copy destination. An unavailable root retains the protection of its recorded path without blocking a separate external destination.
+
 The space estimate counts pending writes, excludes skipped files, and includes temporary encodes needed by `--verify-existing`. Failures while enumerating requested sidecars are reported and prevent the transfer; an unreadable folder is never treated as an empty folder.
 
 The final report counts written, already-present and failed files. Failures return an error after retaining completed work. Repeating a command can resume skipped work; `--replace` intentionally writes it again.
