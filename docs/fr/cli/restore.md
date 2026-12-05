@@ -2,6 +2,8 @@
 
 restore lit une sauvegarde Aède et présente chaque magasin qu’il peut remplacer avant confirmation. Un magasin lisible présent remplace son équivalent actuel. Un magasin absent ou non pris en charge reste intact, jamais supprimé. C’est un remplacement, contrairement aux imports notes/rules qui fusionnent.
 
+Une partie personnelle doit respecter les limites de 64 Mio de son entrée et de sa représentation persistante normalisée avant d’être considérée comme lisible. Les valeurs par défaut ajoutées aux anciens documents comptent aussi. Une partie trop volumineuse est signalée comme illisible et préserve le magasin personnel actuel ; les autres parties compatibles restent restaurables indépendamment.
+
 Un catalogue compatible présent dans la sauvegarde peut remplacer un fichier SQLite actif corrompu sans rebasculer la destination vers JSON. Un journal de récupération laissé par une indexation interrompue est traité avant de remplacer le fichier principal ; si cette récupération échoue, le remplacement est refusé pour éviter de rejouer l’ancien journal sur le fichier restauré. Les autres cibles illisibles sans cette récupération en attente conservent leur politique de remplacement explicite.
 
 Arrêter le serveur pour une récupération réelle. Sauvegarder les données actuelles avant pour revenir en arrière. Pour un essai, utiliser un dossier --data vide distinct et examiner son contenu avant la production. --yes saute volontairement la confirmation.

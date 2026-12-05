@@ -154,6 +154,8 @@ same merge rule, and `aede rules --export` carries them with the personal
 corrections and source-review decisions that can be replayed on another
 catalog.
 
+Complete personal imports reconcile incoming references against the current catalogue before merging. Confirmed relocations therefore retain timestamp/max-count/multiset rules and repeated-import idempotence. Both incoming and current undone track reattachments veto inferred moves; ambiguous or unsupported identities remain waiting, and importing audit history never replays its commands. The 64 MiB incoming and normalized persistent byte budgets both apply before admitting a personal document, including legacy defaults.
+
 ## Which is the same question as "several users"
 
 The [account model](accounts.md) preserves the owner boundary prepared here.
@@ -194,18 +196,16 @@ stays outside the model.
 
 ## Storage choices remain independent of accounts
 
-M2 currently retains versioned JSON stores: `catalog.json` for the graph,
+The catalogue uses `catalog.json` or, after [explicit migration](../cli/migrate-sqlite.md), `catalog.sqlite3`. Separate versioned JSON stores retain
 `conclusions.json` for integrity verdicts, fingerprints and imported analyses,
 `user.json` for personal data, `sources.json` for attributed external data and
 private `accounts.json` for salted credentials. Sessions stay in bounded process memory.
 Current Aède writers use a shared data-directory lock to coordinate updates.
-SQLite is deferred pending the measurements and deployment budgets described
-in the [storage benchmark](../coding/m2-storage-benchmark.md).
+The retained JSON snapshot is not the active catalogue when SQLite exists. The [storage benchmark](../coding/m2-storage-benchmark.md) records measured scope and deployment limits.
 
 Accounts do not inherently require SQLite. Their storage, sessions and frequent
 history updates may justify a database independently of the catalog's size;
-that decision belongs to the account design. No selectable SQLite backend is
-implemented yet. Whatever store is chosen, authentication and owner-scoped
+that decision belongs to the account design. Whatever store is chosen, authentication and owner-scoped
 authorization remain explicit responsibilities of the server.
 
 Any future migration must preserve personal annotations, play history, saved

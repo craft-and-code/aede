@@ -2,9 +2,9 @@
 
 notes lists personal notes and can filter entities carrying --tag LABEL. CSV/JSON presentation exports the shown rows with pagination. --export instead writes the complete portable personal document; --import reads that format and merges it with current data rather than wiping the store.
 
-On collisions, newer notes win and replaced values are reported; play counts retain the larger count. Importing the identical document twice is idempotent. The export is broader than plain Markdown note text because it preserves the personal annotation structure needed to attach data again.
+On collisions, newer notes win and replaced values are reported; play counts retain the larger count. Importing the identical document twice is idempotent, including after a proven file move. Imported references are reconciled before merging, with the same identity and ambiguity guards; an undone track reattachment in either the import or current store still blocks inferred relocation. The export is broader than plain Markdown note text because it preserves the personal annotation structure needed to attach data again.
 
-Use note KIND NAME to read/write one exact note, backup for a complete data snapshot, and rules for reproducible source/graph decisions. Keep exports private because notes and file-based references can be personal. Import uses the same 64 MiB raw-input budget and validation as the personal store, including whitespace.
+Use note KIND NAME to read/write one exact note, backup for a complete data snapshot, and rules for reproducible source/graph decisions. Keep exports private because notes and file-based references can be personal. Import uses the same 64 MiB raw-input budget and validation as the personal store, including whitespace. Its normalized persistent representation must also fit that budget, including defaults added for older documents; an exceeded bound refuses the import without replacing current data.
 
 Automatic track relocation requires matching retained identity evidence, including singular and plural artist/album-artist tags. Missing legacy evidence does not prove a move; the reference stays waiting until it can be matched or explicitly reattached. Reconciliation at the original path refreshes the evidence before a later move.
 
