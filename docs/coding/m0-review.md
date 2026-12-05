@@ -82,13 +82,13 @@ The shared CLI CSV separator parser refuses quote, CR and LF before report publi
 
 The unfiltered albums inventory retains valid empty editions before sorting and pagination, in human and machine output. Selection filters retain their established fold over matching tracks; presentation/window options alone cannot turn the inventory into a track-only projection.
 
-Album exports and CLI detail summaries share Core’s present-disc count: missing/zero positions count as disc one, distinct positive positions count once and gaps do not invent media. Raw disc tags, ordering and other export columns remain unchanged.
+Album exports and CLI detail summaries share Core’s present-disc count: missing/zero positions count as disc one, distinct positive positions count once and gaps do not invent media. Raw disc tags, ordering and other export columns remain unchanged. Missing-track/disc diagnoses use the same zero/absent-to-one interpretation for local track grouping, present discs and sibling-folder evidence. Positive gaps remain visible without inventing a disc zero or rewriting retained numbering.
 
 Literal filters preserve punctuation and quote semantics. Runnable continuation commands remain complete, shell-quoted and untruncated; terminal display width/control escaping stays separate from machine exports. Aggregate totals saturate rather than wrapping. Album integrity summaries distinguish partial/no-check evidence from verified intact results.
 
 The closed vocabulary for role text includes retained local relationship names (`credited_as`) already consumed by query evaluation. These names do not become global artist aliases. Known people absent from a requested role remain empty selections; unknown names and explicit identifier comparisons retain their existing admission.
 
-Human inspection, detail/list pages and statistics literalize external text before applying trusted application styles, including metadata that contains otherwise supported SGR sequences. The style-aware table/color renderer keeps its internal contract; source text cannot become application colour or disappear under `NO_COLOR`. Human shared formatters retain the unplayed marker's colour, while JSON/CSV and stored values keep their original bytes.
+Human inspection, detail/list pages, statistics and extraction previews literalize external text before applying trusted application styles, including metadata that contains otherwise supported SGR sequences. The style-aware table/color renderer keeps its internal contract; source text cannot become application colour or disappear under `NO_COLOR`. Human shared formatters retain the unplayed marker's colour, while JSON/CSV and stored values keep their original bytes.
 
 Cached integrity, decode and shared failure tables use the same literal boundary for external paths/reasons. The human decode report prints its heading, while structured paths/messages and legitimate verdict publication remain unchanged.
 
