@@ -6,6 +6,8 @@ history shows recorded listens newest first, alongside summary/count information
 
 Clearing includes retained radio, podcast and video visits, including imported visits, and client scrobbles for the current owner. Confirmation and the final report count the same events. External cumulative totals and records that prevent duplicate retries retain their separate lifetime.
 
+Personal-store reads and complete personal imports refuse supplied non-null listening dates, durations and counts of the wrong type or outside their unsigned integer width, and completion flags that are not booleans. Malformed evidence cannot silently become an epoch date, a zero duration/count or an incomplete visit during a later save. Missing/null legacy zero/false defaults and completed-count recovery remain compatible.
+
 There is no CSV/JSON/--output history export in the current CLI. Use backup if the history matters to you. It is private personal data, stored with annotations in user.json; the rules bundle deliberately excludes it.
 
 ## Syntax and arguments

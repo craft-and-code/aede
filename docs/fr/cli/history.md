@@ -8,6 +8,8 @@ L’effacement inclut les visites radio, podcast et vidéo conservées, y compri
 
 La CLI actuelle n’exporte pas history en CSV/JSON/--output. Utiliser backup pour le préserver. Données personnelles dans user.json ; rules les exclut volontairement.
 
+La lecture du magasin personnel et les imports personnels complets refusent les dates, durées et compteurs non nuls de type invalide ou hors de leur plage entière non signée, ainsi que les indicateurs de fin d’écoute qui ne sont pas booléens. Une preuve invalide ne peut donc pas devenir silencieusement une date à zéro, une durée ou un compteur nul, ou une écoute incomplète lors d’une sauvegarde ultérieure. Les valeurs zéro/faux par défaut des anciens champs absents ou nuls et la récupération des compteurs d’écoutes terminées restent compatibles.
+
 ## Syntaxe et arguments
 
 ```text

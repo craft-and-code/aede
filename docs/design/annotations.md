@@ -158,6 +158,8 @@ Complete personal imports reconcile incoming references against the current cata
 
 Supplied non-null annotation fields retain their types at the shared personal-document boundary. Notes and relationship source IDs are strings, tags are arrays of strings, favourites are booleans, ratings fit unsigned 32-bit integers, and annotation dates fit unsigned 64-bit integers. Malformed values refuse the complete document before import or protected rewriting can replace current notes. Missing/null legacy defaults, existing 1–5 rating clamping and unknown additions retain their previous compatibility. This applies to entity and relationship annotations, including portable rules and backup admission, without changing the storage version.
 
+Native listening admission validates supplied non-null event dates/durations and last-listened dates as unsigned 64-bit integers, counters as unsigned 32-bit integers, and completion markers as booleans. It preserves missing/null legacy defaults and completed-count recovery without inventing evidence from malformed values. Relink rows and their flat undo snapshots must decode completely; an invalid row refuses the personal document rather than disappearing. Non-null optional origin IDs and undo dates retain unsigned integer admission, while absent/null/zero legacy origin fallback and zero undo dates keep their existing meaning. Valid audit imports still never replay reattachment or undo, and these guards do not change the storage version.
+
 ## Which is the same question as "several users"
 
 The [account model](accounts.md) preserves the owner boundary prepared here.

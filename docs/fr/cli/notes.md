@@ -8,6 +8,8 @@ note TYPE NOM lit/écrit une note précise ; backup sauvegarde l’ensemble des 
 
 La lecture des annotations refuse les notes, étiquettes, favoris, notes chiffrées et dates non nulles dont le type est invalide, avant qu’une modification ou un import puisse remplacer les données actuelles. Les étiquettes doivent être des chaînes ; les dates, des entiers non signés ; les notes chiffrées doivent tenir dans leur type entier stocké. Les valeurs absentes/nulles des anciens documents et le bornage existant des notes entre 1 et 5 restent compatibles. Le même contrôle protège les notes de relations dans les paquets de règles ; les champs supplémentaires inconnus conservent leur compatibilité existante.
 
+Les imports personnels complets valident aussi les preuves d’écoute natives ; voir [la lecture de l’historique](history.md). Une entrée de rattachement invalide ou une copie d’annulation illisible refuse le document personnel, au lieu de supprimer sa preuve d’audit ou d’annulation. Les identifiants d’origine et dates d’annulation non nuls doivent être des entiers non signés. Les anciens replis d’identifiant absent/nul/zéro, les dates d’annulation à zéro et les rattachements valides, annulés ou non, gardent leur comportement. Corriger le document original conservé ou récupérer une sauvegarde personnelle lisible avant de réessayer.
+
 Le déplacement automatique d’une référence de piste exige des preuves d’identité concordantes, dont les tags d’artiste et d’artiste d’album au singulier comme au pluriel. Une ancienne preuve incomplète ne démontre pas un déplacement : la référence reste en attente jusqu’à concordance ou rattachement explicite. Une réconciliation au chemin d’origine actualise les preuves avant un déplacement ultérieur.
 
 ## Syntaxe et arguments

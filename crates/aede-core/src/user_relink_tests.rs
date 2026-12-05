@@ -350,3 +350,125 @@ fn m0_audit_personal_budget_never_discards_a_valid_legacy_undo_snapshot() {
     assert_eq!(to_json(&restored), normalized);
     assert!(refusal.is_none(), "{}", refusal.unwrap_or_default());
 }
+
+#[test]
+fn m0_audit_invalid_undo_snapshots_refuse_the_store_instead_of_disappearing() {
+    use super::super::test_support::TemporaryUser;
+    let catalog = super::super::test_support::library(&["/new/a.flac"]);
+    let from = EntityRef::new(EntityKind::Track, "/old/a.flac");
+    let to = EntityRef::new(EntityKind::Track, "/new/a.flac");
+    let mut original = UserData::default();
+    original.entry(LOCAL_USER, &from, 1).note = Some("Recoverable note".into());
+    let id = original
+        .relink(LOCAL_USER, &from, &to, &catalog, 2)
+        .unwrap();
+    let mut failures = Vec::new();
+    for version in 1..=USER_FORMAT_VERSION {
+        for case in [
+            "note",
+            "tags",
+            "version",
+            "before-null",
+            "nested-relinks",
+            "owner",
+            "origin-type",
+            "origin-negative",
+            "undo-type",
+            "undo-negative",
+            "undo-fraction",
+        ] {
+            let fixture = TemporaryUser::new();
+            let mut document = to_json(&original);
+            document.set("format_version", version.into());
+            let mut rows = document.get("relinks").unwrap().as_arr().unwrap().to_vec();
+            let row = &mut rows[0];
+            let mut before = row.get("before").unwrap().clone();
+            match case {
+                "note" | "tags" => {
+                    let mut annotations = before
+                        .get("annotations")
+                        .unwrap()
+                        .as_arr()
+                        .unwrap()
+                        .to_vec();
+                    annotations[0].set(case, Json::Bool(true));
+                    before.set("annotations", Json::Arr(annotations));
+                    row.set("before", before);
+                }
+                "version" => {
+                    before.set("format_version", (USER_FORMAT_VERSION + 1).into());
+                    row.set("before", before);
+                }
+                "before-null" => row.set("before", Json::Null),
+                "nested-relinks" => {
+                    before.set("relinks", Json::Arr(vec![Json::obj()]));
+                    row.set("before", before);
+                }
+                "owner" => row.set("owner", Json::Null),
+                "origin-type" => row.set("origin_id", "bad identity".into()),
+                "origin-negative" => row.set("origin_id", Json::Num(-1.0)),
+                "undo-type" => row.set("undone_at", Json::Bool(true)),
+                "undo-negative" => row.set("undone_at", Json::Num(-1.0)),
+                "undo-fraction" => row.set("undone_at", Json::Num(1.5)),
+                _ => unreachable!(),
+            }
+            document.set("relinks", Json::Arr(rows));
+            let bytes = document.to_string_pretty();
+            std::fs::write(fixture.path(), &bytes).unwrap();
+            let result =
+                load(&fixture.path()).and_then(|loaded| save(&loaded.unwrap(), &fixture.path()));
+            if result.is_ok() || std::fs::read(fixture.path()).unwrap() != bytes.as_bytes() {
+                failures.push(format!(
+                    "v{version} {case}: damaged undo evidence was rewritten"
+                ));
+            }
+        }
+        for origin in [None, Some(Json::Null), Some(0u64.into())] {
+            let mut document = to_json(&original);
+            document.set("format_version", version.into());
+            let mut rows = document.get("relinks").unwrap().as_arr().unwrap().to_vec();
+            if let Some(value) = origin {
+                rows[0].set("origin_id", value);
+            } else if let Json::Obj(fields) = &mut rows[0] {
+                fields.remove("origin_id");
+            }
+            rows[0].set("undone_at", 0u64.into());
+            document.set("relinks", Json::Arr(rows));
+            let loaded = from_json(&document).unwrap();
+            assert_eq!(loaded.relinks[0].origin_id, id);
+            assert_eq!(loaded.relinks[0].undone_at, Some(0));
+            assert_eq!(loaded.annotations, original.annotations);
+        }
+        for undone in [false, true] {
+            let mut expected = original.clone();
+            if undone {
+                expected.undo_relink(LOCAL_USER, id, 3).unwrap();
+            }
+            let mut document = to_json(&expected);
+            document.set("format_version", version.into());
+            let mut loaded = from_json(&document).unwrap();
+            assert_eq!(
+                to_json(&loaded).get("relinks"),
+                to_json(&expected).get("relinks")
+            );
+            assert_eq!(loaded.annotations, expected.annotations);
+            assert_eq!(
+                to_json(&from_json(&to_json(&loaded)).unwrap()),
+                to_json(&loaded)
+            );
+            if !undone {
+                loaded.undo_relink(LOCAL_USER, id, 3).unwrap();
+                assert_eq!(
+                    loaded.find(LOCAL_USER, &from).unwrap().note.as_deref(),
+                    Some("Recoverable note")
+                );
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{}\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

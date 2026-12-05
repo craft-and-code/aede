@@ -435,3 +435,248 @@ fn m0_audit_personal_and_rules_import_refuse_malformed_notes_before_merging() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn m0_audit_history_import_refuses_fabricated_zero_values_before_merging() {
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let library = PersonalLibrary::new();
+        if sqlite {
+            aede_core::store::save(&library.catalog, &library.dir.join("catalog.sqlite3")).unwrap();
+            std::fs::remove_file(aede_core::store::catalog_path(&library.dir)).unwrap();
+        }
+        let mut current = library.data();
+        for owner in [LOCAL_USER, "another-owner"] {
+            current.record_play(user::Play {
+                owner: owner.into(),
+                track: library.track.clone(),
+                at: 10,
+                ms_played: 1000,
+                position_ms: None,
+                completed: false,
+            });
+        }
+        library.save(&current);
+        let stores: Vec<_> = [
+            "user.json",
+            "catalog.json",
+            "catalog.sqlite3",
+            "sources.json",
+            "conclusions.json",
+        ]
+        .into_iter()
+        .map(|name| (name, std::fs::read(library.dir.join(name)).ok()))
+        .collect();
+        let mut incoming = UserData::default();
+        incoming.plays.push(user::Play {
+            owner: LOCAL_USER.into(),
+            track: library.track.clone(),
+            at: 100,
+            ms_played: 1234,
+            position_ms: Some(1234),
+            completed: false,
+        });
+        incoming.counts.push(user::PlayCount {
+            owner: LOCAL_USER.into(),
+            track: library.track.clone(),
+            count: 2,
+            completed_count: 0,
+            native_ms: None,
+            native_count: None,
+            last_played: 100,
+        });
+        for (table, field) in [
+            ("plays", "at"),
+            ("plays", "ms_played"),
+            ("plays", "completed"),
+            ("counts", "count"),
+            ("counts", "last_played"),
+        ] {
+            library.save(&current);
+            let mut document = user::to_json(&incoming);
+            let mut rows = document.get(table).unwrap().as_arr().unwrap().to_vec();
+            rows[0].set(field, "invalid scalar".into());
+            document.set(table, Json::Arr(rows));
+            let bytes = document.to_string_pretty();
+            let path = library.dir.join(format!("history-{table}-{field}.json"));
+            std::fs::write(&path, &bytes).unwrap();
+            let output = library.run(&["notes", "--import", path.to_str().unwrap()]);
+            if output.status.success() {
+                failures.push(format!(
+                    "sqlite={sqlite} {table}.{field}: malformed history imported"
+                ));
+            }
+            for (name, before) in &stores {
+                if std::fs::read(library.dir.join(name)).ok() != *before {
+                    failures.push(format!(
+                        "sqlite={sqlite} {table}.{field}: {name} changed after malformed import"
+                    ));
+                }
+            }
+            assert_eq!(std::fs::read(path).unwrap(), bytes.as_bytes());
+        }
+        library.save(&current);
+        let path = library.dir.join("history-valid.json");
+        let bytes = user::to_json(&incoming).to_string_pretty();
+        std::fs::write(&path, &bytes).unwrap();
+        for _ in 0..2 {
+            let output = library.run(&["notes", "--import", path.to_str().unwrap()]);
+            assert!(output.status.success(), "{output:?}");
+            let after = library.data();
+            assert_eq!(
+                after
+                    .plays
+                    .iter()
+                    .filter(|row| row.owner == LOCAL_USER)
+                    .count(),
+                2
+            );
+            assert_eq!(after.play_count(LOCAL_USER, &library.track), 2);
+            assert_eq!(
+                after
+                    .plays
+                    .iter()
+                    .filter(|row| row.owner != LOCAL_USER)
+                    .collect::<Vec<_>>(),
+                current
+                    .plays
+                    .iter()
+                    .filter(|row| row.owner != LOCAL_USER)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                after
+                    .counts
+                    .iter()
+                    .filter(|row| row.owner != LOCAL_USER)
+                    .collect::<Vec<_>>(),
+                current
+                    .counts
+                    .iter()
+                    .filter(|row| row.owner != LOCAL_USER)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(after.annotations, current.annotations);
+            for (name, before) in stores.iter().filter(|(name, _)| *name != "user.json") {
+                assert_eq!(
+                    std::fs::read(library.dir.join(name)).ok(),
+                    *before,
+                    "valid import changed {name}"
+                );
+            }
+        }
+        assert_eq!(std::fs::read(path).unwrap(), bytes.as_bytes());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m0_audit_personal_import_refuses_a_lost_undo_snapshot_and_retains_valid_undo() {
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let library = PersonalLibrary::new();
+        if sqlite {
+            aede_core::store::save(&library.catalog, &library.dir.join("catalog.sqlite3")).unwrap();
+            std::fs::remove_file(aede_core::store::catalog_path(&library.dir)).unwrap();
+        }
+        let mut current = library.data();
+        current.entry("another-owner", &library.track, 1).note = Some("Other private note".into());
+        library.save(&current);
+        let stores: Vec<_> = [
+            "user.json",
+            "catalog.json",
+            "catalog.sqlite3",
+            "sources.json",
+            "conclusions.json",
+        ]
+        .into_iter()
+        .map(|name| (name, std::fs::read(library.dir.join(name)).ok()))
+        .collect();
+        let from =
+            user::EntityRef::new(aede_core::model::EntityKind::Track, "/unavailable/old.flac");
+        let mut incoming = UserData::default();
+        incoming.entry(LOCAL_USER, &from, 10).note = Some("Undo note".into());
+        let id = incoming
+            .relink(LOCAL_USER, &from, &library.track, &library.catalog, 20)
+            .unwrap();
+        for case in ["note", "version", "origin", "undone"] {
+            library.save(&current);
+            let mut document = user::to_json(&incoming);
+            let mut rows = document.get("relinks").unwrap().as_arr().unwrap().to_vec();
+            let mut before = rows[0].get("before").unwrap().clone();
+            if case == "note" {
+                let mut annotations = before
+                    .get("annotations")
+                    .unwrap()
+                    .as_arr()
+                    .unwrap()
+                    .to_vec();
+                annotations[0].set("note", Json::Num(42.0));
+                before.set("annotations", Json::Arr(annotations));
+            } else if case == "version" {
+                before.set("format_version", (user::USER_FORMAT_VERSION + 1).into());
+            }
+            rows[0].set("before", before);
+            if case == "origin" {
+                rows[0].set("origin_id", Json::Num(-1.0));
+            }
+            if case == "undone" {
+                rows[0].set("undone_at", "bad date".into());
+            }
+
+            document.set("relinks", Json::Arr(rows));
+            let bytes = document.to_string_pretty();
+            let path = library.dir.join(format!("damaged-undo-{case}.json"));
+            std::fs::write(&path, &bytes).unwrap();
+            let output = library.run(&["notes", "--import", path.to_str().unwrap()]);
+            if output.status.success() {
+                failures.push(format!(
+                    "sqlite={sqlite} {case}: personal import silently changed undo evidence"
+                ));
+            }
+            for (name, bytes) in &stores {
+                if std::fs::read(library.dir.join(name)).ok() != *bytes {
+                    failures.push(format!(
+                        "sqlite={sqlite} {case}: {name} changed after damaged undo import"
+                    ));
+                }
+            }
+            assert_eq!(std::fs::read(path).unwrap(), bytes.as_bytes());
+        }
+        library.save(&current);
+        let path = library.dir.join("valid-undo.json");
+        let bytes = user::to_json(&incoming).to_string_pretty();
+        std::fs::write(&path, &bytes).unwrap();
+        let imported = library.run(&["notes", "--import", path.to_str().unwrap()]);
+        assert!(imported.status.success(), "{imported:?}");
+        assert_eq!(
+            user::to_json(&library.data()).get("relinks"),
+            user::to_json(&incoming).get("relinks")
+        );
+        let undone = library.run(&["notes", "--undo-relink", &id.to_string()]);
+        assert!(undone.status.success(), "{undone:?}");
+        let after = library.data();
+        assert_eq!(
+            after.find(LOCAL_USER, &from).unwrap().note.as_deref(),
+            Some("Undo note")
+        );
+        assert_eq!(
+            after
+                .find("another-owner", &library.track)
+                .unwrap()
+                .note
+                .as_deref(),
+            Some("Other private note")
+        );
+        assert!(after.relinks[0].undone_at.is_some());
+        for (name, before) in stores.iter().filter(|(name, _)| *name != "user.json") {
+            assert_eq!(
+                std::fs::read(library.dir.join(name)).ok(),
+                *before,
+                "valid undo changed {name}"
+            );
+        }
+        assert_eq!(std::fs::read(path).unwrap(), bytes.as_bytes());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

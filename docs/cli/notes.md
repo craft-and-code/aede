@@ -8,6 +8,8 @@ Use note KIND NAME to read/write one exact note, backup for a complete data snap
 
 Personal annotation admission refuses supplied non-null notes, tags, favourite flags, ratings and dates of the wrong type before a read/modify/save or import can replace current data. Tags must contain only strings; dates must be unsigned integers and ratings must fit their stored integer type. Missing/null legacy defaults and the existing 1–5 rating clamping remain compatible. The same guard protects relationship notes in rules bundles; unknown additional fields keep their existing compatibility.
 
+Complete personal imports also validate native listening evidence; see [history admission](history.md). A malformed relink entry or unreadable undo snapshot refuses the personal document instead of discarding its audit/undo evidence. Supplied non-null origin IDs and undo dates must be unsigned integers. Legacy absent/null/zero origin-ID fallback, zero undo dates and valid pending/completed undo records retain their behavior. Repair the retained original document or recover a readable personal backup before retrying.
+
 Automatic track relocation requires matching retained identity evidence, including singular and plural artist/album-artist tags. Missing legacy evidence does not prove a move; the reference stays waiting until it can be matched or explicitly reattached. Reconciliation at the original path refreshes the evidence before a later move.
 
 ## Syntax and arguments

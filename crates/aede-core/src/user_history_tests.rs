@@ -420,3 +420,99 @@ fn consumed_positions_round_trip_and_enrich_a_legacy_visit_without_counting_twic
     assert_eq!(old.plays[0].position_ms, Some(90100));
     assert_eq!(old.counts[0].count, 1);
 }
+
+#[test]
+fn m0_audit_malformed_history_scalars_refuse_lossy_rewriting() {
+    use crate::json::Json;
+    let mut failures = Vec::new();
+    let unsigned = [
+        "-1",
+        "1.5",
+        "18446744073709551616",
+        "\"10\"",
+        "true",
+        "[]",
+        "{}",
+    ];
+    let counter = ["-1", "1.5", "4294967296", "\"2\"", "true", "[]", "{}"];
+    let flag = ["0", "1", "\"true\"", "[]", "{}"];
+    for version in 1..=USER_FORMAT_VERSION {
+        for (table, field, invalid_values) in [
+            ("plays", "at", unsigned.as_slice()),
+            ("plays", "ms_played", unsigned.as_slice()),
+            ("plays", "completed", flag.as_slice()),
+            ("counts", "count", counter.as_slice()),
+            ("counts", "last_played", unsigned.as_slice()),
+        ] {
+            for invalid in invalid_values {
+                let fixture = TemporaryUser::new();
+                let mut row = crate::json::parse(if table == "plays" {
+                    r#"{"track":"track:/music/01.flac","at":10,"ms_played":1000,"completed":false}"#
+                } else {
+                    r#"{"track":"track:/music/01.flac","count":2,"completed_count":0,"last_played":10}"#
+                }).unwrap();
+                row.set(field, crate::json::parse(invalid).unwrap());
+                let mut document = Json::obj();
+                document.set("format_version", version.into());
+                document.set(table, Json::Arr(vec![row]));
+                let bytes = document.to_string_pretty();
+                std::fs::write(fixture.path(), &bytes).unwrap();
+                let result = load(&fixture.path())
+                    .and_then(|loaded| save(&loaded.unwrap(), &fixture.path()));
+                if result.is_ok() || std::fs::read(fixture.path()).unwrap() != bytes.as_bytes() {
+                    failures.push(format!(
+                        "v{version} {table}.{field}={invalid}: lossy rewrite accepted"
+                    ));
+                }
+            }
+        }
+        // Missing and null old fields still mean their historical zero/false
+        // defaults, including completed-count recovery from a native visit.
+        for nulls in [false, true] {
+            let mut visit = crate::json::parse(r#"{"track":"track:/music/01.flac"}"#).unwrap();
+            let mut total = visit.clone();
+            if nulls {
+                for field in ["at", "ms_played", "completed"] {
+                    visit.set(field, Json::Null);
+                }
+                for field in ["count", "last_played"] {
+                    total.set(field, Json::Null);
+                }
+            }
+            let mut document = Json::obj();
+            document.set("format_version", version.into());
+            document.set("plays", Json::Arr(vec![visit]));
+            document.set("counts", Json::Arr(vec![total]));
+            let loaded = from_json(&document).unwrap();
+            assert_eq!(loaded.plays[0].at, 0);
+            assert_eq!(loaded.plays[0].ms_played, 0);
+            assert!(!loaded.plays[0].completed);
+            assert_eq!(loaded.counts[0].count, 0);
+            assert_eq!(loaded.counts[0].last_played, 0);
+            assert_eq!(loaded.counts[0].completed_count, 0);
+            assert_eq!(
+                to_json(&from_json(&to_json(&loaded)).unwrap()),
+                to_json(&loaded)
+            );
+        }
+        let mut document = crate::json::parse(r#"{"format_version":1,"plays":[{"track":"track:/music/01.flac","at":4294967296,"ms_played":4294967296,"completed":true}],"counts":[{"track":"track:/music/01.flac","count":4294967295,"last_played":4294967296}]}"#).unwrap();
+        document.set("format_version", version.into());
+        let loaded = from_json(&document).unwrap();
+        assert_eq!(loaded.plays[0].at, 4_294_967_296);
+        assert_eq!(loaded.plays[0].ms_played, 4_294_967_296);
+        assert!(loaded.plays[0].completed);
+        assert_eq!(loaded.counts[0].count, u32::MAX);
+        assert_eq!(loaded.counts[0].last_played, 4_294_967_296);
+        assert_eq!(loaded.counts[0].completed_count, 1);
+        assert_eq!(
+            to_json(&from_json(&to_json(&loaded)).unwrap()),
+            to_json(&loaded)
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "{}\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

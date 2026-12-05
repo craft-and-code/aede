@@ -1461,8 +1461,16 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
             .and_then(crate::json::Json::as_arr)
             .unwrap_or(&[])
             .iter()
-            .filter_map(Relink::from_json)
-            .collect(),
+            .map(|row| {
+                crate::store::stored_fields(
+                    row,
+                    &["origin_id", "undone_at"],
+                    |value| value.as_u64().is_some(),
+                    "invalid personal relink identity or date",
+                )?;
+                Relink::from_json(row).ok_or(StoreError::Invalid("invalid personal relink history"))
+            })
+            .collect::<Result<_, _>>()?,
         ..Default::default()
     };
     (data.external_listens, data.external_totals) = external::read(value)?;
@@ -1609,6 +1617,18 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
     }
 
     for row in value.get("plays").and_then(|v| v.as_arr()).unwrap_or(&[]) {
+        crate::store::stored_fields(
+            row,
+            &["at", "ms_played"],
+            |value| value.as_u64().is_some(),
+            "invalid personal listening date or duration",
+        )?;
+        crate::store::stored_fields(
+            row,
+            &["completed"],
+            |value| value.as_bool().is_some(),
+            "invalid personal listening completion",
+        )?;
         let Some(track) = row
             .field_str("track")
             .and_then(|t| EntityRef::parse_token(&t))
@@ -1642,6 +1662,18 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
         *count = count.saturating_add(1);
     }
     for row in value.get("counts").and_then(|v| v.as_arr()).unwrap_or(&[]) {
+        crate::store::stored_fields(
+            row,
+            &["count"],
+            |value| value.as_u32().is_some(),
+            "invalid personal listening count",
+        )?;
+        crate::store::stored_fields(
+            row,
+            &["last_played"],
+            |value| value.as_u64().is_some(),
+            "invalid personal last-listened date",
+        )?;
         let Some(track) = row
             .field_str("track")
             .and_then(|t| EntityRef::parse_token(&t))
