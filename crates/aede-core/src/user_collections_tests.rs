@@ -2,6 +2,80 @@ use super::*;
 use crate::user::test_support::TemporaryUser;
 
 #[test]
+fn malformed_collection_dates_refuse_lossy_load_and_save_across_personal_versions() {
+    let mut failures = Vec::new();
+    for version in 1..=USER_FORMAT_VERSION {
+        for field in ["created_at", "updated_at"] {
+            for value in [
+                "-1",
+                "1.5",
+                "18446744073709551616",
+                "\"later\"",
+                "false",
+                "[]",
+                "{}",
+            ] {
+                let file = TemporaryUser::new();
+                let mut row = crate::user::test_support::owner_scoped_rows()[4].1.clone();
+                row.set(field, crate::json::parse(value).unwrap());
+                let mut document = Json::obj();
+                document.set("format_version", version.into());
+                document.set("collections", Json::Arr(vec![row]));
+                let bytes = document.to_string_pretty();
+                std::fs::write(file.path(), &bytes).unwrap();
+                let result = load(&file.path()).and_then(|data| save(&data.unwrap(), &file.path()));
+                if result.is_ok() || std::fs::read(file.path()).unwrap() != bytes.as_bytes() {
+                    failures.push(format!(
+                        "v{version} {field}={value}: collection date was accepted or rewritten"
+                    ));
+                }
+            }
+            for value in [
+                None,
+                Some(Json::Null),
+                Some(0u64.into()),
+                Some(20u64.into()),
+            ] {
+                let file = TemporaryUser::new();
+                let mut row = crate::user::test_support::owner_scoped_rows()[4].1.clone();
+                if let Some(value) = &value {
+                    row.set(field, value.clone());
+                }
+                if version <= 2
+                    && let Json::Obj(fields) = &mut row
+                {
+                    fields.remove("id");
+                }
+                let mut document = Json::obj();
+                document.set("format_version", version.into());
+                document.set("collections", Json::Arr(vec![row]));
+                std::fs::write(file.path(), document.to_string_pretty()).unwrap();
+                let data = load(&file.path()).unwrap().unwrap();
+                let expected = value.as_ref().and_then(Json::as_u64).unwrap_or(0);
+                let collection = &data.collections[0];
+                assert_eq!(
+                    if field == "created_at" {
+                        collection.created_at
+                    } else {
+                        collection.updated_at
+                    },
+                    expected
+                );
+                save(&data, &file.path()).unwrap();
+                assert_eq!(
+                    load(&file.path()).unwrap().unwrap().collections,
+                    data.collections
+                );
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "malformed collection dates lost: {failures:#?}"
+    );
+}
+
+#[test]
 fn legacy_identity_is_repeatable_without_writes_then_persisted_across_rename() {
     for version in [1, 2] {
         let file = TemporaryUser::new();

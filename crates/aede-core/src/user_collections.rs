@@ -54,6 +54,12 @@ pub(super) fn read(root: &Json) -> Result<Vec<Collection>, StoreError> {
         .and_then(Json::as_arr)
         .unwrap_or(&[])
     {
+        crate::store::stored_fields(
+            row,
+            &["created_at", "updated_at"],
+            |value| value.as_u64().is_some(),
+            "invalid collection date",
+        )?;
         let (Some(name), Some(expression)) = (row.field_str("name"), row.field_str("query")) else {
             return Err(StoreError::Invalid("invalid collection row"));
         };

@@ -10,6 +10,109 @@ use aede_core::user::{
 use support::PersonalLibrary;
 
 #[test]
+fn personal_and_rules_import_refuse_malformed_collection_dates_before_publication() {
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let library = PersonalLibrary::new();
+        if sqlite {
+            aede_core::store::save(&library.catalog, &library.dir.join("catalog.sqlite3")).unwrap();
+        }
+        let mut current = library.data();
+        current
+            .save_collection("another-owner", "Private selection", "loved", 10)
+            .unwrap();
+        library.save(&current);
+        aede_core::sources::save(
+            &Default::default(),
+            &aede_core::sources::sources_path(&library.dir),
+        )
+        .unwrap();
+        let snapshot = || {
+            [
+                "catalog.json",
+                "catalog.sqlite3",
+                "user.json",
+                "sources.json",
+                "conclusions.json",
+            ]
+            .map(|name| std::fs::read(library.dir.join(name)).ok())
+        };
+        let before = snapshot();
+        for command in ["notes", "rules"] {
+            let mut incoming = UserData::default();
+            incoming
+                .save_collection(LOCAL_USER, "Imported selection", "loved", 20)
+                .unwrap();
+            for (field, invalid) in [
+                ("created_at", Json::Str("later".into())),
+                ("updated_at", Json::Num(-1.0)),
+            ] {
+                library.save(&current);
+                let mut personal = user::to_json(&incoming);
+                let mut rows = personal
+                    .get("collections")
+                    .unwrap()
+                    .as_arr()
+                    .unwrap()
+                    .to_vec();
+                rows[0].set(field, invalid);
+                personal.set("collections", Json::Arr(rows));
+                let document = if command == "notes" {
+                    personal
+                } else {
+                    let mut bundle =
+                        aede_core::portable_rules::to_json(&incoming, &Default::default());
+                    bundle.set("user", personal);
+                    bundle
+                };
+                let path = library
+                    .dir
+                    .join(format!("{command}-invalid-collection.json"));
+                let bytes = document.to_string_pretty();
+                std::fs::write(&path, &bytes).unwrap();
+                let result = library.run(&[command, "--import", path.to_str().unwrap()]);
+                if result.status.success() || snapshot() != before {
+                    failures.push(format!("sqlite={sqlite} {command} {field}: malformed collection date imported or stores changed"));
+                }
+                assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+            }
+            library.save(&current);
+            incoming.collections[0].created_at = 0;
+            let valid = if command == "notes" {
+                user::to_json(&incoming)
+            } else {
+                aede_core::portable_rules::to_json(&incoming, &Default::default())
+            };
+            let path = library.dir.join(format!("{command}-valid-collection.json"));
+            let bytes = valid.to_string_pretty();
+            std::fs::write(&path, &bytes).unwrap();
+            let result = library.run(&[command, "--import", path.to_str().unwrap()]);
+            assert!(result.status.success(), "{result:?}");
+            let data = library.data();
+            assert_eq!(
+                data.collection(LOCAL_USER, "Imported selection"),
+                Some(&incoming.collections[0])
+            );
+            assert_eq!(
+                data.collection("another-owner", "Private selection"),
+                current.collection("another-owner", "Private selection")
+            );
+            assert_eq!(
+                data.find(LOCAL_USER, &library.track),
+                current.find(LOCAL_USER, &library.track)
+            );
+            assert_eq!(std::fs::read(path).unwrap(), bytes.as_bytes());
+            library.save(&current);
+            assert_eq!(snapshot(), before);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "malformed collection imports accepted: {failures:#?}"
+    );
+}
+
+#[test]
 fn m2_collections_audit_rules_import_reports_collections_separately() {
     let library = PersonalLibrary::new();
     let mut incoming = UserData::default();
