@@ -10,6 +10,65 @@ use sources::{ReviewDecision, SourceReview, Sources};
 use support::Library;
 
 #[test]
+fn completed_source_imports_refuse_scalar_loss_and_preserve_every_store() {
+    for sqlite in [false, true] {
+        let library = Library::new("relationship-admission", false);
+        if sqlite {
+            assert!(store::sqlite::migrate(&library.data).unwrap());
+        }
+        user::save(&user::UserData::default(), &user::user_path(&library.data)).unwrap();
+        let document = |facts: &str| {
+            json::parse(&format!(
+                r#"{{"format_version":2,"records":[{{"entity":"artist:miles davis","source":"musicbrainz","source_id":"561d854a-6a28-4aa7-8c99-323e6ce46c2a","confidence":"identified","facts":{facts}}}]}}"#
+            )).unwrap()
+        };
+        let original = document(
+            r#"{"relationships_complete":true,"members":[{"mbid":"player-id","side":"player","name":"Player","began":"1968","ended":"1979","over":false}]}"#,
+        );
+        let mut held = sources::from_json(&original).unwrap();
+        held.set_review(SourceReview {
+            entity: held.records[0].entity(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: held.records[0].source_id.clone(),
+            decision: ReviewDecision::Accepted,
+            reviewed_at: 5,
+        });
+        sources::save(&held, &sources::sources_path(&library.data)).unwrap();
+        drop(aede_core::store_lock::StoreLock::acquire(&library.data).unwrap());
+        let before_data = filesystem::snapshot(&library.data);
+        let before_music = filesystem::snapshot(&library.music);
+        let input = library.directory.join("incoming.json");
+        for facts in [
+            r#"{"relationships_complete":true,"members":[{"mbid":"player-id","side":"player","began":"1968","ended":1979,"over":false}]}"#,
+            r#"{"relationships_complete":true,"members":[{"mbid":"player-id","side":"player","over":"false"}]}"#,
+            r#"{"relationships_complete":true,"members":[{"mbid":"player-id","side":"player","relation_id":7}]}"#,
+        ] {
+            let text = document(facts).to_string_pretty();
+            std::fs::write(&input, &text).unwrap();
+            let output = library.run(&["sources", "--import", input.to_str().unwrap()]);
+            assert!(
+                !output.status.success(),
+                "unreadable relationship accepted: {facts}"
+            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains("completed membership"));
+            assert_eq!(std::fs::read_to_string(&input).unwrap(), text);
+            assert_eq!(filesystem::snapshot(&library.data), before_data);
+            assert_eq!(filesystem::snapshot(&library.music), before_music);
+        }
+        std::fs::write(&input, original.to_string_pretty()).unwrap();
+        let output = library.run(&["sources", "--import", input.to_str().unwrap()]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            sources::load_all(&sources::sources_path(&library.data))
+                .unwrap()
+                .unwrap(),
+            held
+        );
+        assert_eq!(filesystem::snapshot(&library.music), before_music);
+    }
+}
+
+#[test]
 fn country_diagnostics_distinguish_untrusted_identity_from_a_missing_area() {
     use sources::{Confidence, Facts};
 

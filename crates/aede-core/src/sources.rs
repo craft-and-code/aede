@@ -2729,11 +2729,58 @@ fn credit_link_from_json(row: &Json) -> Option<CreditLink> {
     })
 }
 
+fn readable_relationship_fields(
+    row: &Json,
+    text: &[&str],
+    flags: &[&str],
+    orders: &[&str],
+) -> bool {
+    use crate::store::stored_fields;
+    // Missing/null optional fields retain their legacy meaning. A supplied
+    // wrong type must not disappear from an answer declared complete.
+    stored_fields(
+        row,
+        text,
+        |value| value.as_str().is_some(),
+        "invalid relationship text",
+    )
+    .is_ok()
+        && stored_fields(
+            row,
+            flags,
+            |value| value.as_bool().is_some(),
+            "invalid relationship flag",
+        )
+        .is_ok()
+        && stored_fields(
+            row,
+            orders,
+            |value| value.as_u32().is_some(),
+            "invalid relationship order",
+        )
+        .is_ok()
+}
+
 fn readable_membership_snapshot(facts: &Json) -> bool {
     facts.get("members").is_none_or(|members| {
         members.as_arr().is_some_and(|rows| {
             rows.iter().all(|member| {
                 member.get("mbid").and_then(Json::as_str).is_some()
+                    && readable_relationship_fields(
+                        member,
+                        &[
+                            "relation_id",
+                            "role_id",
+                            "direction",
+                            "name",
+                            "kind",
+                            "credited_as",
+                            "began",
+                            "ended",
+                        ],
+                        &["over"],
+                        &[],
+                    )
                     && matches!(
                         member.get("side").and_then(Json::as_str),
                         Some("player" | "group")
@@ -2752,16 +2799,39 @@ fn readable_credit_snapshot(facts: &Json, kind: EntityKind) -> bool {
     let readable_attributes = |value: &Json| {
         value.get("attributes").is_none_or(|attributes| {
             attributes.as_arr().is_some_and(|rows| {
-                rows.iter()
-                    .all(|row| row.get("name").and_then(Json::as_str).is_some())
+                rows.iter().all(|row| {
+                    row.get("name").and_then(Json::as_str).is_some()
+                        && readable_relationship_fields(
+                            row,
+                            &["id", "value", "credited_as"],
+                            &[],
+                            &[],
+                        )
+                })
             })
         })
     };
     let readable_credits = |value: &Json| {
         value.get("credits").is_none_or(|credits| {
             credits.as_arr().is_some_and(|rows| {
-                rows.iter()
-                    .all(|row| credit_required_fields(row).is_some() && readable_attributes(row))
+                rows.iter().all(|row| {
+                    credit_required_fields(row).is_some()
+                        && readable_relationship_fields(
+                            row,
+                            &[
+                                "relation_id",
+                                "role_id",
+                                "direction",
+                                "artist_name",
+                                "credited_as",
+                                "began",
+                                "ended",
+                            ],
+                            &["over"],
+                            &["order"],
+                        )
+                        && readable_attributes(row)
+                })
             })
         })
     };
@@ -2771,12 +2841,35 @@ fn readable_credit_snapshot(facts: &Json, kind: EntityKind) -> bool {
                 works.as_arr().is_some_and(|rows| {
                     rows.iter().all(|work| {
                         work.get("mbid").and_then(Json::as_str).is_some()
+                            && readable_relationship_fields(
+                                work,
+                                &[
+                                    "title",
+                                    "relation_id",
+                                    "relation_type",
+                                    "relation_type_id",
+                                    "direction",
+                                ],
+                                &[],
+                                &[],
+                            )
                             && readable_attributes(work)
                             && readable_credits(work)
                             && work.get("parents").is_none_or(|parents| {
                                 parents.as_arr().is_some_and(|rows| {
                                     rows.iter().all(|parent| {
                                         parent.get("mbid").and_then(Json::as_str).is_some()
+                                            && readable_relationship_fields(
+                                                parent,
+                                                &[
+                                                    "title",
+                                                    "relation_id",
+                                                    "relation_type_id",
+                                                    "direction",
+                                                ],
+                                                &[],
+                                                &["order"],
+                                            )
                                             && readable_attributes(parent)
                                     })
                                 })

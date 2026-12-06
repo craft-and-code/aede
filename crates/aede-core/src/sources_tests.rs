@@ -7,6 +7,155 @@
 use super::*;
 
 #[test]
+fn completed_relationship_scalars_cannot_be_lost_during_import() {
+    let credit_fields: &[&str] = &[
+        "relation_id",
+        "role_id",
+        "direction",
+        "artist_name",
+        "credited_as",
+        "began",
+        "ended",
+        "over",
+        "order",
+    ];
+    let attribute_fields: &[&str] = &["id", "value", "credited_as"];
+    let contexts = [
+        (
+            "artist",
+            r#"{"members":[$]}"#,
+            r#"{"mbid":"player-id","side":"player","began":"1968","over":false}"#,
+            &[
+                "relation_id",
+                "role_id",
+                "direction",
+                "name",
+                "kind",
+                "credited_as",
+                "began",
+                "ended",
+                "over",
+            ][..],
+        ),
+        (
+            "track",
+            r#"{"credits":[$]}"#,
+            r#"{"role":"instrument","artist_mbid":"player-id"}"#,
+            credit_fields,
+        ),
+        (
+            "release",
+            r#"{"credits":[$]}"#,
+            r#"{"role":"instrument","artist_mbid":"player-id"}"#,
+            credit_fields,
+        ),
+        (
+            "track",
+            r#"{"works":[{"mbid":"work-id","credits":[$]}]}"#,
+            r#"{"role":"composer","artist_mbid":"writer-id"}"#,
+            credit_fields,
+        ),
+        (
+            "track",
+            r#"{"works":[$]}"#,
+            r#"{"mbid":"work-id"}"#,
+            &[
+                "title",
+                "relation_id",
+                "relation_type",
+                "relation_type_id",
+                "direction",
+            ][..],
+        ),
+        (
+            "track",
+            r#"{"works":[{"mbid":"work-id","parents":[$]}]}"#,
+            r#"{"mbid":"parent-id"}"#,
+            &[
+                "title",
+                "relation_id",
+                "relation_type_id",
+                "direction",
+                "order",
+            ][..],
+        ),
+        (
+            "track",
+            r#"{"credits":[{"role":"instrument","artist_mbid":"player-id","attributes":[$]}]}"#,
+            r#"{"name":"instrument"}"#,
+            attribute_fields,
+        ),
+        (
+            "release",
+            r#"{"credits":[{"role":"instrument","artist_mbid":"player-id","attributes":[$]}]}"#,
+            r#"{"name":"instrument"}"#,
+            attribute_fields,
+        ),
+        (
+            "track",
+            r#"{"works":[{"mbid":"work-id","attributes":[$]}]}"#,
+            r#"{"name":"movement"}"#,
+            attribute_fields,
+        ),
+        (
+            "track",
+            r#"{"works":[{"mbid":"work-id","parents":[{"mbid":"parent-id","attributes":[$]}]}]}"#,
+            r#"{"name":"movement"}"#,
+            attribute_fields,
+        ),
+    ];
+    let document = |kind: &str, body: &str, version: u32, complete: bool| {
+        let mut facts = crate::json::parse(body).unwrap();
+        facts.set("relationships_complete", complete.into());
+        crate::json::parse(&format!(
+            r#"{{"format_version":{version},"records":[{{"entity":"{kind}:/music/example","source":"musicbrainz","confidence":"identified","facts":{facts}}}]}}"#, facts = facts.to_string_pretty()
+        )).unwrap()
+    };
+    let mut admitted = Vec::new();
+    for version in [1, SOURCES_FORMAT_VERSION] {
+        for (kind, template, original, fields) in contexts {
+            for field in fields {
+                let mut row = crate::json::parse(original).unwrap();
+                let invalid = match *field {
+                    "over" => Json::from("false"),
+                    "order" => Json::from(-1.0),
+                    _ => Json::from(1979u32),
+                };
+                row.set(field, invalid);
+                let body = template.replace('$', &row.to_string_pretty());
+                if from_json(&document(kind, &body, version, true)).is_ok() {
+                    admitted.push(format!("{kind} v{version}: {body}"));
+                }
+                assert!(from_json(&document(kind, &body, version, false)).is_ok());
+                for valid in [
+                    Json::Null,
+                    match *field {
+                        "over" => false.into(),
+                        "order" => u32::MAX.into(),
+                        _ => "1979".into(),
+                    },
+                ] {
+                    row.set(field, valid);
+                    let body = template.replace('$', &row.to_string_pretty());
+                    let held = from_json(&document(kind, &body, version, true)).unwrap();
+                    assert_eq!(from_json(&to_json(&held)).unwrap(), held);
+                    if let Facts::Artist(facts) = &held.records[0].facts
+                        && *field == "ended"
+                        && facts.members[0].ended.is_some()
+                    {
+                        assert_eq!(facts.members[0].covers(1985), Some(false));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        admitted.is_empty(),
+        "completed relationship fields lost: {admitted:?}"
+    );
+}
+
+#[test]
 fn completed_artist_memberships_cannot_disappear_during_import() {
     let document = |body: &str| {
         crate::json::parse(&format!(

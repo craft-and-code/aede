@@ -147,7 +147,7 @@ aede sources --import=fix.json
 
 Imports validate completed biography language preferences against their attributed text. A non-null summary with missing/blank attribution or a language outside its recorded preferences is refused before replacing any retained source or review. A completed answer without a summary remains a valid absence; legacy biographies without language-completion context remain readable.
 
-Relationship-completion markers must be booleans. Completed recording/release imports also require readable nested credits, works, parent works and attributes, so an invalid document cannot silently discard relationship evidence or alter existing stores. Empty completed answers and legacy incomplete snapshots retain their compatibility rules; see the [source format](design/attribution.md).
+Relationship-completion markers must be booleans. Completed artist/recording/release imports also require readable relationship fields, including supplied text, boolean period markers, unsigned 32-bit ordering values and nested credits, works, parent works and attributes. An invalid document is refused before it can discard relationship evidence or alter existing stores. Missing/null optional scalars, empty completed answers and legacy incomplete snapshots retain their compatibility rules; see the [source format](design/attribution.md).
 
 `--source=manual` protects this entry. Any name works (`manual`, yours, `discogs`…), the key being to avoid `musicbrainz`, as a source only replaces what **it** previously stated.
 
