@@ -86,6 +86,8 @@ Album exports and CLI detail summaries share Core’s present-disc count: missin
 
 Literal filters preserve punctuation and quote semantics. Runnable continuation commands remain complete, shell-quoted and untruncated; terminal display width/control escaping stays separate from machine exports. Aggregate totals saturate rather than wrapping. Album integrity summaries distinguish partial/no-check evidence from verified intact results.
 
+Raw JSON tables admit integer cells before fractional numeric conversion, retaining exact unsigned 64-bit quantities even when exact source measures add up beyond `2^53` or saturate at `u64::MAX`. JSON and CSV keep the same raw quantities; empty cells, booleans, fractional values and literal text retain their existing types. Actual JSON/SQLite CLI album listings preserve exact totals through windows and stdout/file publication without rewriting independent stores. Structural catalogue persistence and query evaluation retain their existing contracts.
+
 Quoted-empty query conditions retain explicit All semantics inside boolean groups and negation. The visual rule codec preserves all nodes within ordinary and browse conditions; direct queries, JSON/CSV exports and saved collections share the same selection. Empty groups, missing boolean operands and fields lacking a value, such as `title:""`, retain their refusals. Existing rule, depth and field-validation budgets are unchanged; evaluation preserves retained catalogue and personal bytes.
 
 The closed vocabulary for role text includes retained local relationship names (`credited_as`) already consumed by query evaluation. These names do not become global artist aliases. Known people absent from a requested role remain empty selections; unknown names and explicit identifier comparisons retain their existing admission.
@@ -93,6 +95,8 @@ The closed vocabulary for role text includes retained local relationship names (
 Human inspection, detail/list pages, statistics and extraction previews literalize external text before applying trusted application styles, including metadata that contains otherwise supported SGR sequences. The style-aware table/color renderer keeps its internal contract; source text cannot become application colour or disappear under `NO_COLOR`. Human shared formatters retain the unplayed marker's colour, while JSON/CSV and stored values keep their original bytes.
 
 Cached integrity, decode and shared failure tables use the same literal boundary for external paths/reasons. The human decode report prints its heading, while structured paths/messages and legitimate verdict publication remain unchanged.
+
+Scan change/unreadable-path tables, playlist previews and copy-renaming previews also literalize external paths/reasons before styling or shortening. Real CLI regressions exercise added, changed, removed and unreadable scan paths, portable copy names and playlist destinations under NO_COLOR and delegated colour modes. Preview reads retain source/store bytes and structured scan reports keep their original path text. Native control-character filename witnesses run on Unix, where those names are representable.
 
 Exact `ref:=` selection compares the full stable track token literally, including case, punctuation and image-member coordinates, as `EntityRef::resolve` does. Textual `ref:` searches and normalized title/name comparisons retain their existing semantics. Boolean composition, sorting and pagination cannot widen an exact reference into a neighboring source.
 
