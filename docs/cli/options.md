@@ -46,6 +46,8 @@ Reserved state names such as `USER.JSON` are protected even before `user.json` e
 
 Control sequences in source text stay literal even when they resemble Aède's own ANSI colour codes. Disabling colour removes application styling rather than characters from a filename or tag. Application markers retain their colours when enabled; machine exports keep the original source values.
 
+This also applies to scan change/unreadable-path tables, playlist previews and copy-renaming previews. Display escaping precedes path shortening and never changes the paths used for scanning, playlist generation or copying. Structured scan reports retain the original path and reason text.
+
 Confirmation: `--yes` exists for reset, history, fetch, backup, restore, protected preset replacement/deletion, and the `--forget` modes of import/sources. It skips that command’s actual confirmation; it is not a universal “ignore errors” option. Without a terminal, a needed confirmation refuses unless deliberately accepted.
 
 Work reuse: `--full` belongs to scan/check/spectrum/fetch/fingerprint with different meanings; analyze uses `--force`. Never infer behavior from the name alone.

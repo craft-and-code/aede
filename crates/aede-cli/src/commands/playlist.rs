@@ -76,7 +76,10 @@ pub fn playlist(args: &Args) -> Res {
     if args.has("dry-run") {
         let mut t = Table::new(&["Playlist", "Tracks"]).align(1, Align::Right);
         for (path, text) in to_write.iter().take(20) {
-            t.push(vec![path.display().to_string(), lines(text).to_string()]);
+            t.push(vec![
+                ui::literal(&path.display().to_string()),
+                lines(text).to_string(),
+            ]);
         }
         print!("{}", t.render());
         if to_write.len() > 20 {

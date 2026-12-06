@@ -75,7 +75,7 @@ pub(super) fn print(
         println!("{}", ui::section("Unreadable paths"));
         let mut table = Table::new(&["Path", "Reason"]).path_limit(0, 60);
         for (path, reason) in report.failures.iter().take(20) {
-            table.push(vec![path.clone(), reason.clone()]);
+            table.push(vec![ui::literal(path), ui::literal(reason)]);
         }
         print!("{}", table.render());
         remaining(report.failures.len());
@@ -111,7 +111,7 @@ fn paths(title: &str, paths: &[String]) {
     println!("{}", ui::section(&format!("{title} ({})", paths.len())));
     let mut table = Table::new(&["File"]).path_limit(0, 80);
     for path in paths.iter().take(20) {
-        table.push(vec![path.clone()]);
+        table.push(vec![ui::literal(path)]);
     }
     print!("{}", table.render());
     remaining(paths.len());

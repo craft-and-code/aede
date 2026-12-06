@@ -58,6 +58,101 @@ impl Drop for Sandbox {
 }
 
 #[test]
+#[cfg(unix)]
+fn scan_previews_display_literal_changes_and_failures_without_rewriting_stores() {
+    use std::io::Write;
+    let sandbox = Sandbox::new();
+    let music = sandbox.0.join("music");
+    let changed = sandbox.fixture("music/c\u{1b}[31mr.flac");
+    let removed = sandbox.fixture("music/r\u{1b}[31mr.flac");
+    let data = sandbox.0.join("data");
+    sandbox.run(&data, &[music.to_str().unwrap(), "--json"]);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&changed)
+        .unwrap()
+        .write_all(b"\0")
+        .unwrap();
+    std::fs::remove_file(&removed).unwrap();
+    let added = sandbox.fixture("music/a\u{1b}[31mr.flac");
+    let broken = music.join("b\u{1b}[31mr.flac");
+    std::fs::write(&broken, b"not an audio file").unwrap();
+    let originals: Vec<_> = [&changed, &added, &broken]
+        .into_iter()
+        .map(|path| (path, std::fs::read(path).unwrap()))
+        .collect();
+    let snapshot = || {
+        [
+            "catalog.json",
+            "catalog.sqlite3",
+            "conclusions.json",
+            "user.json",
+            "sources.json",
+        ]
+        .map(|name| std::fs::read(data.join(name)).ok())
+    };
+    let before = snapshot();
+    let mut failures = Vec::new();
+    for color in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+        command.args(["scan", "--dry-run"]).env("AEDE_HOME", &data);
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("AEDE_DELEGATED_") {
+                command.env_remove(key);
+            }
+        }
+        if color {
+            command
+                .env_remove("NO_COLOR")
+                .env("AEDE_DELEGATED_CHILD", "1")
+                .env("AEDE_DELEGATED_STDOUT_TTY", "1");
+        } else {
+            command.env("NO_COLOR", "1");
+        }
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let output = String::from_utf8(result.stdout).unwrap();
+        for path in [&added, &changed, &removed, &broken] {
+            let wanted = path
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\u{1b}', "\\u{1b}");
+            if !output.contains(&wanted) {
+                failures.push(format!(
+                    "color={color}: scan preview lost {wanted:?}: {output:?}"
+                ));
+            }
+        }
+        assert_eq!(output.contains('\u{1b}'), color);
+        assert_eq!(snapshot(), before);
+    }
+    let report = sandbox.run(&data, &["--dry-run", "--json"]);
+    for (field, path) in [
+        ("added", &added),
+        ("changed", &changed),
+        ("removed", &removed),
+    ] {
+        assert_eq!(
+            report.get(field),
+            Some(&Json::Arr(vec![path.to_str().unwrap().into()]))
+        );
+    }
+    assert_eq!(
+        report.get("unreadable").unwrap().as_arr().unwrap()[0]
+            .field_str("path")
+            .as_deref(),
+        broken.to_str()
+    );
+    assert_eq!(snapshot(), before);
+    for (path, bytes) in originals {
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+    assert!(failures.is_empty(), "literal scan reports: {failures:#?}");
+}
+
+#[test]
 fn dry_run_reports_changes_without_changing_any_store_or_watched_root() {
     let sandbox = Sandbox::new();
     let changed = sandbox.fixture("music/changed.flac");

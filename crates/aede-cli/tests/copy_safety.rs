@@ -76,6 +76,86 @@ impl Drop for Fixture {
 
 #[cfg(unix)]
 #[test]
+fn copy_rename_and_playlist_previews_display_literal_paths_without_writing() {
+    let fixture = Fixture::new("literal_previews");
+    let folder = "Album\u{1b}[31mred\u{1b}[0m";
+    let relative = format!("{folder}/01?\u{1b}[32mgreen\u{1b}[0m.flac");
+    let source = fixture.audio(&relative);
+    fixture.scan();
+    let original = std::fs::read(&source).unwrap();
+    let snapshot = || {
+        [
+            "catalog.json",
+            "catalog.sqlite3",
+            "conclusions.json",
+            "user.json",
+            "sources.json",
+        ]
+        .map(|name| std::fs::read(fixture.data.join(name)).ok())
+    };
+    let before = snapshot();
+    let mut failures = Vec::new();
+    for color in [false, true] {
+        for (words, wanted) in [
+            (vec!["playlist", "--dry-run"], folder.to_string()),
+            (
+                vec![
+                    "copy",
+                    fixture.output.to_str().unwrap(),
+                    "--dry-run",
+                    "--safe-names",
+                    "--extras",
+                    "none",
+                ],
+                relative.clone(),
+            ),
+        ] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+            command
+                .args(&words)
+                .env("AEDE_HOME", &fixture.data)
+                .env("AEDE_DELEGATED_DATA_DIR", &fixture.data);
+            for (key, _) in std::env::vars_os() {
+                if key.to_string_lossy().starts_with("AEDE_DELEGATED_") {
+                    command.env_remove(key);
+                }
+            }
+            if color {
+                command
+                    .env_remove("NO_COLOR")
+                    .env("AEDE_DELEGATED_CHILD", "1")
+                    .env("AEDE_DELEGATED_STDOUT_TTY", "1");
+            } else {
+                command.env("NO_COLOR", "1");
+            }
+            let result = command.output().unwrap();
+            assert!(result.status.success(), "{words:?}: {result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            let output = String::from_utf8(result.stdout).unwrap();
+            let shown = wanted.replace('\u{1b}', "\\u{1b}");
+            if !output.contains(&shown) {
+                failures.push(format!(
+                    "color={color}, {words:?}: preview lost literal path {shown:?}: {output:?}"
+                ));
+            }
+            assert_eq!(output.contains('\u{1b}'), color);
+            assert_eq!(snapshot(), before);
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+            assert!(std::fs::read_dir(&fixture.output).unwrap().next().is_none());
+            assert!(
+                !source
+                    .parent()
+                    .unwrap()
+                    .join(format!("{folder}.m3u"))
+                    .exists()
+            );
+        }
+    }
+    assert!(failures.is_empty(), "literal M0 previews: {failures:#?}");
+}
+
+#[cfg(unix)]
+#[test]
 fn m0_audit_safe_copy_adapts_superscript_device_names_and_playlist_entries() {
     let fixture = Fixture::new("superscript_devices");
     let mut original = Vec::new();

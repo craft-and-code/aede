@@ -46,6 +46,8 @@ Les noms d’état réservés comme `USER.JSON` sont protégés même avant la c
 
 Les séquences de contrôle des textes sources restent littérales même si elles ressemblent aux codes de couleur ANSI d’Aède. Désactiver les couleurs retire les styles de l’application, sans supprimer des caractères du nom d’un fichier ou d’un tag. Les marqueurs d’Aède gardent leurs couleurs lorsqu’elles sont activées ; les exports machine conservent les valeurs sources originales.
 
+Cela concerne aussi les tableaux de changements et de chemins illisibles du scan, les aperçus de playlists et les renommages de copie. L’échappement d’affichage précède le raccourcissement des chemins et ne change jamais ceux utilisés pour scanner, créer les playlists ou copier. Les rapports structurés du scan conservent les chemins et motifs d’erreur d’origine.
+
 Confirmation : `--yes` existe pour reset, history, fetch, backup, restore, le remplacement/la suppression protégés de préréglages et les modes `--forget` d’import/sources. Il accepte leur confirmation réelle, sans ignorer les erreurs. Sans terminal, une confirmation nécessaire refuse sauf acceptation volontaire.
 
 Réutilisation : `--full` concerne scan/check/spectrum/fetch/fingerprint avec des effets différents ; analyze utilise `--force`. Ne pas déduire l’effet du nom seul.

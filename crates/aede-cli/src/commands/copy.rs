@@ -404,8 +404,8 @@ fn announce(plan: &Plan, destination: &Path, restrict: bool, recipe: &Recipe) {
         let mut t = Table::new(&["In the library", "On the destination"]);
         for renamed in plan.renamed.iter().take(20) {
             t.push(vec![
-                renamed.from.to_string_lossy().to_string(),
-                renamed.to.to_string_lossy().to_string(),
+                ui::literal(&renamed.from.to_string_lossy()),
+                ui::literal(&renamed.to.to_string_lossy()),
             ]);
         }
         print!("{}", t.render());
