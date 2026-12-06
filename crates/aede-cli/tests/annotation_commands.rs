@@ -9,6 +9,123 @@ use aede_core::user::{EntityRef, LOCAL_USER};
 use support::PersonalLibrary;
 
 #[test]
+fn album_json_retains_exact_totals_after_loading_and_windowing() {
+    use aede_core::{model, store, tags};
+    let first = (1u64 << 53) - 2;
+    let expected = first + 3;
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        let library = PersonalLibrary::new();
+        let sources = [first, 3]
+            .into_iter()
+            .enumerate()
+            .map(|(index, size)| {
+                let mut tags = tags::RawTags {
+                    fields: library.catalog.files[0].tags.clone(),
+                    ..Default::default()
+                };
+                tags.properties.duration_ms = Some(size);
+                tags.insert("tracknumber", (index + 1).to_string());
+                model::ScannedFile {
+                    path: format!("/music/Album/{:02}.flac", index + 1),
+                    size,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect();
+        let catalog = model::build(sources, vec!["/music".into()], 100, &[]);
+        let path = library.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save(&catalog, &path).unwrap();
+        let loaded = store::load(&path).unwrap().unwrap();
+        assert_eq!(
+            loaded.files.iter().map(|file| file.size).sum::<u64>(),
+            expected
+        );
+        assert_eq!(
+            loaded
+                .tracks
+                .iter()
+                .filter_map(|track| track.duration_ms)
+                .sum::<u64>(),
+            expected
+        );
+        let snapshots = || {
+            [
+                store::CATALOG_FILE,
+                store::sqlite::FILE,
+                "conclusions.json",
+                "user.json",
+                "sources.json",
+            ]
+            .map(|name| std::fs::read(library.dir.join(name)).ok())
+        };
+        let before = snapshots();
+        for window in [vec!["--all"], vec!["--limit", "1", "--offset", "0"]] {
+            for output_file in [false, true] {
+                let report = library.dir.join("albums-report.json");
+                let mut words = vec!["albums", "--json"];
+                words.extend(&window);
+                if output_file {
+                    words.extend(["--output", report.to_str().unwrap()]);
+                }
+                let result = library.run(&words);
+                assert!(result.status.success(), "{words:?}: {result:?}");
+                assert!(result.stderr.is_empty(), "{result:?}");
+                let text = if output_file {
+                    std::fs::read_to_string(&report).unwrap()
+                } else {
+                    String::from_utf8(result.stdout).unwrap()
+                };
+                // Parse the integer token directly: the legacy JSON reader also
+                // uses a float and would hide the output's precision loss.
+                for field in ["size_bytes", "duration_ms"] {
+                    let prefix = format!("\"{field}\": ");
+                    let values: Vec<_> = text
+                        .lines()
+                        .filter_map(|line| line.trim().strip_prefix(&prefix))
+                        .map(|value| value.trim_end_matches(',').parse::<u64>().ok())
+                        .collect();
+                    if values != [Some(expected)] {
+                        failures.push(format!("sqlite={sqlite}, window={window:?}, file={output_file}: {field}={values:?}, expected {expected}"));
+                    }
+                }
+                assert_eq!(snapshots(), before);
+            }
+        }
+        let csv = library.run(&["albums", "--csv", "--all"]);
+        assert!(csv.status.success(), "{csv:?}");
+        assert!(
+            String::from_utf8(csv.stdout)
+                .unwrap()
+                .contains(&expected.to_string())
+        );
+        assert_eq!(snapshots(), before);
+        assert_eq!(
+            library
+                .data()
+                .find(LOCAL_USER, &library.track)
+                .unwrap()
+                .note
+                .as_deref(),
+            Some("preserve this note")
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "album JSON changed exact totals: {failures:#?}"
+    );
+}
+
+#[test]
 fn nested_all_conditions_keep_query_exports_and_saved_collections_consistent() {
     use aede_core::store;
     let mut failures = Vec::new();

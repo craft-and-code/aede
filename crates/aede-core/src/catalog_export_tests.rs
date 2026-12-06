@@ -1,4 +1,71 @@
 use super::*;
+
+#[test]
+fn table_json_preserves_wide_integer_cells_and_existing_scalar_types() {
+    let header = [
+        "duration_ms",
+        "size_bytes",
+        "tracks",
+        "lossless",
+        "title",
+        "year",
+    ];
+    let mut failures = Vec::new();
+    for expected in [
+        0,
+        42,
+        (1u64 << 53) - 1,
+        1u64 << 53,
+        (1u64 << 53) + 1,
+        (1u64 << 53) + 3,
+        i64::MAX as u64,
+        u64::MAX,
+    ] {
+        let rows = vec![vec![
+            expected.to_string(),
+            expected.to_string(),
+            expected.to_string(),
+            "false".into(),
+            "Song \"quoted\"\n\u{1b}[31mred".into(),
+            String::new(),
+        ]];
+        let output = rows_json(&header, &rows);
+        let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
+        for field in ["duration_ms", "size_bytes", "tracks"] {
+            if parsed[0][field].as_u64() != Some(expected) {
+                failures.push(format!(
+                    "{field} expected {expected}, exported {}",
+                    parsed[0][field]
+                ));
+            }
+        }
+        assert_eq!(parsed[0]["lossless"].as_bool(), Some(false));
+        assert_eq!(parsed[0]["title"].as_str(), Some(rows[0][4].as_str()));
+        assert!(parsed[0]["year"].is_null());
+        assert!(csv(&header, &rows, ',').contains(&expected.to_string()));
+    }
+    let rows = vec![vec![
+        "1.5".into(),
+        "-2".into(),
+        "text".into(),
+        "true".into(),
+    ]];
+    let parsed: serde_json::Value = serde_json::from_str(&rows_json(
+        &["duration_ms", "year", "tracks", "lossless"],
+        &rows,
+    ))
+    .unwrap();
+    assert_eq!(parsed[0]["duration_ms"].as_f64(), Some(1.5));
+    assert_eq!(parsed[0]["year"].as_i64(), Some(-2));
+    assert_eq!(parsed[0]["tracks"].as_str(), Some("text"));
+    assert_eq!(parsed[0]["lossless"].as_bool(), Some(true));
+    assert_eq!(rows_json(&header, &[]), "[]");
+    assert!(
+        failures.is_empty(),
+        "table JSON rounded integer cells: {failures:#?}"
+    );
+}
+
 #[test]
 fn graph_personal_scope_never_includes_another_owners_physical_collection() {
     let mut data = user::UserData::default();

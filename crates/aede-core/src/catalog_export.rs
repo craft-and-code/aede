@@ -6,6 +6,7 @@ use crate::{
     model::{Catalog, EntityKind, Id},
     user::{self, RelationAnnotation},
 };
+use serde_json::Value;
 use std::collections::BTreeSet;
 const NUMERIC_COLUMNS: &[&str] = &[
     "tracks",
@@ -32,36 +33,43 @@ const BOOLEAN_COLUMNS: &[&str] = &["lossless", "compilation"];
 /// "this album has an empty year" are different claims, and only the first is
 /// true. The CSV cannot make that distinction; JSON can, so it does.
 pub fn rows_json(header: &[&str], rows: &[Vec<String>]) -> String {
-    let list: Vec<Json> = rows
+    let list: Vec<Value> = rows
         .iter()
         .map(|row| {
-            let mut o = Json::obj();
+            let mut o = serde_json::Map::new();
             for (name, cell) in header.iter().zip(row) {
-                o.set(name, cell_json(name, cell));
+                o.insert((*name).to_string(), cell_json(name, cell));
             }
-            o
+            Value::Object(o)
         })
         .collect();
-    Json::Arr(list).to_string_pretty()
+    format!("{:#}", Value::Array(list))
 }
 
-fn cell_json(name: &str, cell: &str) -> Json {
+fn cell_json(name: &str, cell: &str) -> Value {
     if cell.is_empty() {
-        return Json::Null;
+        return Value::Null;
     }
     if BOOLEAN_COLUMNS.contains(&name) {
         match cell {
-            "true" => return Json::Bool(true),
-            "false" => return Json::Bool(false),
+            "true" => return Value::Bool(true),
+            "false" => return Value::Bool(false),
             _ => {}
         }
     }
-    if NUMERIC_COLUMNS.contains(&name)
-        && let Ok(number) = cell.parse::<f64>()
-    {
-        return Json::Num(number);
+    if NUMERIC_COLUMNS.contains(&name) {
+        // Even exact source measures can add up beyond f64's integer precision.
+        if let Ok(number) = cell.parse::<u64>() {
+            return number.into();
+        }
+        if let Ok(number) = cell.parse::<i64>() {
+            return number.into();
+        }
+        if let Ok(number) = cell.parse::<f64>() {
+            return number.into();
+        }
     }
-    Json::Str(cell.to_string())
+    Value::String(cell.to_string())
 }
 
 /// One row per album: what a library looks like from above.
