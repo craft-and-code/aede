@@ -199,7 +199,33 @@ fn relative_to(path: &str, base: Option<&Path>) -> String {
     };
     crate::text::relative_under(path, base)
         .filter(|relative| !relative.is_empty())
+        .map(relative_entry)
         .unwrap_or_else(|| path.to_string())
+}
+
+/// Recognize a Windows absolute spelling independently of the current host.
+pub(crate) fn windows_absolute(path: &str) -> bool {
+    path.starts_with("\\\\")
+        || (path.as_bytes().get(1) == Some(&b':')
+            && path
+                .as_bytes()
+                .get(2)
+                .is_some_and(|c| matches!(c, b'/' | b'\\')))
+}
+
+/// Absolute M3U entries may name native or foreign source paths.
+pub(crate) fn is_absolute(path: &str) -> bool {
+    path.starts_with('/') || windows_absolute(path)
+}
+
+/// Protect a known-relative native name from being read as a Windows root.
+/// Absolute exports never enter this boundary and keep their original spelling.
+pub(crate) fn relative_entry(path: String) -> String {
+    if windows_absolute(&path) {
+        format!("./{path}")
+    } else {
+        path
+    }
 }
 
 /// The name of the playlist a folder should hold: the folder's own name.

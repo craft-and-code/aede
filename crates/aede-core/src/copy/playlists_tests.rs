@@ -1,6 +1,110 @@
 use super::*;
 
 #[test]
+fn drive_like_relative_entries_survive_playlist_generation_and_copy_remapping() {
+    let mut failures = Vec::new();
+    for drive in ["C:", "z:"] {
+        let source = format!("/music/Album/{drive}/01.flac");
+        let catalog = crate::model::build(
+            vec![crate::model::tests::track(
+                &source,
+                &[("title", "Song")],
+                1000,
+            )],
+            vec!["/music".into()],
+            1,
+            &[],
+        );
+        let tracks = [catalog.tracks[0].id; 2];
+        for style in [
+            crate::playlist::Style::Simple,
+            crate::playlist::Style::Extended,
+        ] {
+            let generated = crate::playlist::try_render(
+                &catalog,
+                &tracks,
+                Some(Path::new("/music/Album")),
+                style,
+            )
+            .unwrap();
+            for (relative, expected) in [
+                (
+                    format!("Album/{drive}/01.flac"),
+                    format!("./{drive}/01.flac"),
+                ),
+                ("Album/portable/01.flac".into(), "portable/01.flac".into()),
+            ] {
+                let mapping = BTreeMap::from([(path_key(&source), PathBuf::from(relative))]);
+                let (rendered, omitted) = remap(
+                    &generated,
+                    Some(Path::new("/music/Album/list.m3u")),
+                    Path::new("Album/list.m3u"),
+                    &mapping,
+                )
+                .unwrap();
+                let entries: Vec<_> = crate::playlist::entry_lines(&rendered)
+                    .map(|(_, path)| path)
+                    .collect();
+                if omitted != 0 || entries != [expected.as_str(); 2] {
+                    failures.push(format!("{drive}: generated relative entries were lost or reinterpreted: omitted={omitted}, entries={entries:?}"));
+                }
+            }
+            let absolute = crate::playlist::try_render(&catalog, &tracks, None, style).unwrap();
+            assert_eq!(
+                crate::playlist::entry_lines(&absolute)
+                    .map(|(_, path)| path)
+                    .collect::<Vec<_>>(),
+                [source.as_str(); 2]
+            );
+        }
+        let mapping = BTreeMap::from([(
+            path_key(&source),
+            PathBuf::from(format!("Album/{drive}/01.flac")),
+        )]);
+        let explicit = format!("./{drive}/01.flac\n./{drive}/01.flac\n");
+        let (rendered, omitted) = remap(
+            &explicit,
+            Some(Path::new("/music/Album/list.m3u")),
+            Path::new("Album/list.m3u"),
+            &mapping,
+        )
+        .unwrap();
+        assert_eq!(omitted, 0);
+        if rendered != explicit {
+            failures.push(format!(
+                "{drive}: remapped relative path became a Windows absolute spelling: {rendered:?}"
+            ));
+        }
+    }
+    for source in [
+        r"C:\Music\01.flac",
+        r"\\nas\music\01.flac",
+        r"\\?\C:\Music\01.flac",
+    ] {
+        let catalog = crate::model::build(
+            vec![crate::model::tests::track(source, &[], 1000)],
+            vec![],
+            1,
+            &[],
+        );
+        assert_eq!(
+            crate::playlist::try_render(
+                &catalog,
+                &[catalog.tracks[0].id],
+                None,
+                crate::playlist::Style::Simple
+            )
+            .unwrap(),
+            format!("{source}\n")
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "drive-like relative playlists: {failures:#?}"
+    );
+}
+
+#[test]
 fn oversized_companion_playlists_are_refused_without_preparing_a_partial_plan() {
     let directory = crate::store_lock::test_support::Directory::new("copy_playlist_limit");
     let path = directory.path().join("large.m3u8");

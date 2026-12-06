@@ -107,6 +107,8 @@ Comparing a generated or remapped playlist with an existing destination, or veri
 
 Relative entries beginning with whitespace, `#` or `file:` receive an explicit `./` prefix so playlist readers preserve the literal filename instead of trimming it or reading a comment. Audio names, source playlists, order and repeated occurrences are unchanged.
 
+Known-relative entries that resemble an absolute Windows path, such as a native `C:` folder producing `C:/01.flac`, also receive `./`. Album/artist playlist generation and copied companion output use this rule; genuine absolute Windows, UNC and verbatim paths retain their original spelling. Regenerate existing playlists to update older ambiguous entries.
+
 ```sh
 aede copy /Volumes/Player --collection Road --compress mp3 --quality V0 --playlists --verify
 aede copy /Volumes/Player --collection Road --verify-existing

@@ -135,7 +135,7 @@ fn remap(
             continue;
         }
         let key = match source {
-            Some(source) if !is_absolute(line) => path_key(&format!(
+            Some(source) if !crate::playlist::is_absolute(line) => path_key(&format!(
                 "{}/{}",
                 crate::text::folder(&source.to_string_lossy()),
                 line
@@ -163,25 +163,10 @@ fn remap(
     Ok((rendered, omitted))
 }
 
-fn is_absolute(path: &str) -> bool {
-    path.starts_with('/')
-        || path.starts_with("\\\\")
-        || (path.as_bytes().get(1) == Some(&b':')
-            && path
-                .as_bytes()
-                .get(2)
-                .is_some_and(|separator| matches!(separator, b'/' | b'\\')))
-}
-
 /// Lexical normalization also supports Windows source playlists on Unix test
 /// hosts. Backslashes are separators only for a Windows absolute spelling.
 fn path_key(path: &str) -> String {
-    let windows = path.starts_with("\\\\")
-        || (path.as_bytes().get(1) == Some(&b':')
-            && path
-                .as_bytes()
-                .get(2)
-                .is_some_and(|separator| matches!(separator, b'/' | b'\\')));
+    let windows = crate::playlist::windows_absolute(path);
     let normalized = if windows {
         path.replace('\\', "/")
     } else {
@@ -219,7 +204,7 @@ fn relative_path(base: &Path, target: &Path) -> String {
             .iter()
             .map(|component| component.as_os_str().to_string_lossy().into_owned()),
     );
-    out.join("/")
+    crate::playlist::relative_entry(out.join("/"))
 }
 
 #[cfg(test)]
