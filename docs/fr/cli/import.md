@@ -10,6 +10,8 @@ La date de rapport la plus récente gagne lors d’un recouvrement, y compris qu
 
 La recherche récursive refuse un dossier, une entrée de dossier ou un type de fichier illisible en indiquant le chemin et l’erreur. Le parcours précède la publication : son échec préserve les fichiers de données existants même si un autre rapport lisible a déjà été trouvé. Rétablir l’accès puis relancer l’import.
 
+Les noms de dossiers et de sources/outils du bilan d’import, de --list et de --pending sont affichés littéralement : les codes de couleur intégrés apparaissent sous forme d’échappements visibles. Les filtres comparent les noms mémorisés d’origine. Cet échappement d’affichage ne réécrit ni les rapports ni les analyses conservées.
+
 ## Syntaxe et arguments
 
 ```text

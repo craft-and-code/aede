@@ -10,6 +10,8 @@ The newer available report date wins for overlapping file results, including wai
 
 Recursive discovery refuses an unreadable folder, directory entry or file type with its path and error. Discovery completes before publication, so a traversal failure preserves the existing stores even when another readable report has already been found. Restore access and retry the import.
 
+Folder and source/tool names in the import summary, --list and --pending are displayed literally: embedded colour codes appear as visible escapes. Filters compare the original stored names. Display escaping does not rewrite report files or retained analyses.
+
 ## Syntax and arguments
 
 ```text

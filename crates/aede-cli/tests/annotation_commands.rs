@@ -85,6 +85,152 @@ fn nested_all_conditions_keep_query_exports_and_saved_collections_consistent() {
 }
 
 #[test]
+fn import_reports_display_literal_folders_and_sources_without_rewriting_their_data() {
+    use aede_core::{analysis::FileAnalysis, model, store, tags};
+    use std::process::{Command, Stdio};
+
+    let folder = "/music/analysis\u{1b}[31mred\u{1b}[0m";
+    let source = "tool\u{1b}[32mgreen\u{1b}[0m";
+    let escaped_folder = folder.replace('\u{1b}', "\\u{1b}");
+    let escaped_source = source.replace('\u{1b}', "\\u{1b}");
+    let mut failures = Vec::new();
+    for sqlite in [false, true] {
+        for color in [false, true] {
+            let library = PersonalLibrary::new();
+            let known = format!("{folder}/known.flac");
+            let waiting = format!("{folder}/waiting.flac");
+            let original_file = &library.catalog.files[0];
+            let mut catalog = model::build(
+                vec![model::ScannedFile {
+                    path: known.clone(),
+                    size: 1,
+                    mtime: 1,
+                    tags: tags::RawTags {
+                        fields: original_file.tags.clone(),
+                        properties: original_file.properties.clone(),
+                        ..Default::default()
+                    },
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                vec!["/music".into()],
+                100,
+                &[],
+            );
+            let path = library.dir.join(if sqlite {
+                store::sqlite::FILE
+            } else {
+                store::CATALOG_FILE
+            });
+            store::save(&catalog, &path).unwrap();
+            let run = |words: &[&str]| {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+                command
+                    .args(words)
+                    .env("AEDE_HOME", &library.dir)
+                    .stdin(Stdio::null());
+                for (key, _) in std::env::vars_os() {
+                    if key.to_string_lossy().starts_with("AEDE_DELEGATED_") {
+                        command.env_remove(key);
+                    }
+                }
+                if color {
+                    command
+                        .env_remove("NO_COLOR")
+                        .env("AEDE_DELEGATED_CHILD", "1")
+                        .env("AEDE_DELEGATED_STDOUT_TTY", "1");
+                } else {
+                    command.env("NO_COLOR", "1");
+                }
+                let result = command.output().unwrap();
+                assert!(result.status.success(), "{words:?}: {result:?}");
+                assert!(result.stderr.is_empty(), "{words:?}: {result:?}");
+                let output = String::from_utf8(result.stdout).unwrap();
+                if color {
+                    assert!(output.contains("\u{1b}[36m"), "application colour missing");
+                }
+                output
+            };
+            let report = library.dir.join("report.json");
+            let mut document = Json::obj();
+            document.set("format", "flaccompagnon-report".into());
+            document.set("version", 1u32.into());
+            let mut payload = Json::obj();
+            payload.set(
+                "files",
+                Json::Arr(
+                    [(known, 2u64), (waiting.clone(), 3)]
+                        .into_iter()
+                        .map(|(path, size)| {
+                            let mut row = Json::obj();
+                            row.set("path", path.into());
+                            row.set("size_bytes", size.into());
+                            row.set("modified_unix", 1u64.into());
+                            row
+                        })
+                        .collect(),
+                ),
+            );
+            document.set("report", payload);
+            let report_bytes = document.to_string_pretty();
+            std::fs::write(&report, &report_bytes).unwrap();
+            let private_before = library.bytes();
+            let imported = run(&["import", report.to_str().unwrap()]);
+            assert!(
+                imported.contains("Changed since the report")
+                    && imported.contains("Waiting for a scan"),
+                "{imported}"
+            );
+            if imported.matches(&escaped_folder).count() != 2 {
+                failures.push(format!("sqlite={sqlite}, color={color}: import summary lost literal folders: {imported:?}"));
+            }
+            catalog = store::load(&path).unwrap().unwrap();
+            assert_eq!(catalog.analyses.len(), 1);
+            assert_eq!(catalog.analyses[0].path, waiting);
+            catalog.analyses.push(FileAnalysis {
+                path: waiting.clone(),
+                source: source.into(),
+                ..Default::default()
+            });
+            store::save(&catalog, &path).unwrap();
+            let snapshots = || {
+                [
+                    store::CATALOG_FILE,
+                    store::sqlite::FILE,
+                    "conclusions.json",
+                    "user.json",
+                    "sources.json",
+                ]
+                .map(|name| std::fs::read(library.dir.join(name)).ok())
+            };
+            let before = snapshots();
+            for mode in ["--list", "--pending"] {
+                for filtered in [false, true] {
+                    let mut words = vec!["import", mode, "--all"];
+                    if filtered {
+                        words.extend(["--source", source]);
+                    }
+                    let output = run(&words);
+                    if !output.contains(&escaped_folder) || !output.contains(&escaped_source) {
+                        failures.push(format!("sqlite={sqlite}, color={color}, {mode}, filtered={filtered}: import listing lost literal fields: {output:?}"));
+                    }
+                    assert_eq!(snapshots(), before);
+                }
+            }
+            assert_eq!(library.bytes(), private_before);
+            assert_eq!(std::fs::read_to_string(&report).unwrap(), report_bytes);
+            let retained = store::load(&path).unwrap().unwrap();
+            assert_eq!(retained.analyses.len(), 2);
+            assert!(retained.analyses.iter().all(|row| row.path == waiting));
+            assert!(retained.analyses.iter().any(|row| row.source == source));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn doctor_reports_only_the_local_owners_waiting_relation_annotations() {
     let library = PersonalLibrary::new();
     let local = aede_core::graph::RelationRef {

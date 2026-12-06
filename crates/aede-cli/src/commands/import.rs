@@ -154,7 +154,7 @@ pub fn import(args: &Args) -> Res {
         let shown: usize = outcome.stale_folders.values().sum();
         let mut t = Table::new(&["Folder", "Analyses"]).align(1, Align::Right);
         for (folder, count) in &outcome.stale_folders {
-            t.push(vec![folder.clone(), count.to_string()]);
+            t.push(vec![ui::literal(folder), count.to_string()]);
         }
         print!("{}", t.render());
         if outcome.stale > shown {
@@ -179,7 +179,7 @@ pub fn import(args: &Args) -> Res {
         let shown: usize = outcome.waiting_folders.values().sum();
         let mut t = Table::new(&["Folder", "Analyses"]).align(1, Align::Right);
         for (folder, count) in &outcome.waiting_folders {
-            t.push(vec![folder.clone(), count.to_string()]);
+            t.push(vec![ui::literal(folder), count.to_string()]);
         }
         print!("{}", t.render());
         if outcome.waiting > shown {
@@ -271,9 +271,9 @@ fn list_pending(catalog: &Catalog, args: &Args) -> Res {
     let mut t = Table::new(&["Folder", "Analyses", "Source"]).align(1, Align::Right);
     for ((folder, source), count) in by_folder.iter().skip(window.offset).take(window.limit) {
         t.push(vec![
-            folder.to_string(),
+            ui::literal(folder),
             count.to_string(),
-            (*source).to_string(),
+            ui::literal(source),
         ]);
     }
     print!("{}", t.render());
@@ -388,10 +388,10 @@ fn list_all(catalog: &Catalog, args: &Args) -> Res {
     let mut t = Table::new(&["Folder", "Analyses", "State", "Source"]).align(1, Align::Right);
     for ((folder, source), fate) in by_folder.iter().skip(window.offset).take(window.limit) {
         t.push(vec![
-            folder.to_string(),
+            ui::literal(folder),
             (fate.attached + fate.stale + fate.waiting).to_string(),
             fate.wording(),
-            (*source).to_string(),
+            ui::literal(source),
         ]);
     }
     print!("{}", t.render());

@@ -136,6 +136,8 @@ A waiting report with a newly unique file match can supersede applicable exact-p
 
 Import and analysis-cache reuse read raw report text and its fallback date from the same open regular-file descriptor. Atomic pathname replacement cannot attach a newer file's date to an older payload; in-place size/date changes during the bounded read are refused. Upstream parsing retains exact numbers and unknown fields.
 
+Import summaries and stored/pending analysis tables literalize external folder and source/tool names before application styling. Embedded colour escapes remain visible with colour enabled or disabled, while exact source filtering still uses the original stored text. Report files, measurements and independent catalogue/conclusions/private/source stores retain their original data.
+
 ## Copy and conversion
 
 Local embedded-art extraction retains every per-picture outcome. Successful extras on either side of a refused image are counted and announced, each refusal is reported, and existing images are neither replaced nor recounted on retry. Original audio and catalogue/conclusions/private/source stores remain unchanged; a completed batch keeps its existing per-item error exit policy.
