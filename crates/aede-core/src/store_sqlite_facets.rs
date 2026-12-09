@@ -10,8 +10,8 @@ mod tests;
 pub(super) const PRINCIPAL_INDEX: &str = "
     CREATE TABLE browse_principal_artist (id INTEGER PRIMARY KEY);
     INSERT OR IGNORE INTO browse_principal_artist
-      SELECT json_extract(payload,'$.album_artist_id') FROM catalog_row
-      WHERE kind='release' AND json_extract(payload,'$.album_artist_id') IS NOT NULL;
+      SELECT album_artist_id FROM catalog_release
+      WHERE kind='release' AND album_artist_id IS NOT NULL;
 ";
 
 pub(super) const ARTIST_GENRE_INDEX: &str = "
@@ -19,10 +19,10 @@ pub(super) const ARTIST_GENRE_INDEX: &str = "
       genre INTEGER NOT NULL, artist INTEGER NOT NULL, PRIMARY KEY(genre,artist)
     ) WITHOUT ROWID;
     INSERT OR IGNORE INTO browse_artist_genre
-      SELECT json_extract(link.payload,'$.genre_id'), ar.artist
-      FROM catalog_row link INDEXED BY browse_genre_target
-      CROSS JOIN browse_artist_release ar ON ar.release=json_extract(link.payload,'$.entity_id')
-      WHERE link.kind='genre_link' AND json_extract(link.payload,'$.entity_kind')='release';
+      SELECT link.genre_id, ar.artist
+      FROM catalog_genre_link link
+      CROSS JOIN browse_artist_release ar ON ar.release=link.entity_id
+      WHERE link.kind='genre_link' AND link.entity_kind='release';
 ";
 
 pub(super) const FACET_INDEXES: &str = "
@@ -30,17 +30,17 @@ pub(super) const FACET_INDEXES: &str = "
       artist INTEGER NOT NULL, release INTEGER NOT NULL, PRIMARY KEY(artist,release)
     ) WITHOUT ROWID;
     INSERT OR IGNORE INTO browse_artist_release
-      SELECT json_extract(payload,'$.album_artist_id'), ordinal FROM catalog_row
-      WHERE kind='release' AND json_extract(payload,'$.album_artist_id') IS NOT NULL;
+      SELECT album_artist_id, ordinal FROM catalog_release
+      WHERE kind='release' AND album_artist_id IS NOT NULL;
     INSERT OR IGNORE INTO browse_artist_release
-      SELECT json_extract(payload,'$.artist_id'), json_extract(payload,'$.entity_id')
-      FROM catalog_row WHERE kind='credit' AND json_extract(payload,'$.entity_kind')='release';
+      SELECT artist_id, entity_id
+      FROM catalog_credit WHERE kind='credit' AND entity_kind='release';
     INSERT OR IGNORE INTO browse_artist_release
-      SELECT json_extract(c.payload,'$.artist_id'), json_extract(t.payload,'$.release_id')
-      FROM catalog_row c JOIN catalog_row t
-        ON t.kind='track' AND t.ordinal=json_extract(c.payload,'$.entity_id')
-      WHERE c.kind='credit' AND json_extract(c.payload,'$.entity_kind')='track'
-        AND json_extract(t.payload,'$.release_id') IS NOT NULL;
+      SELECT c.artist_id, t.release_id
+      FROM catalog_credit c JOIN catalog_track t
+        ON t.kind='track' AND t.ordinal=c.entity_id
+      WHERE c.kind='credit' AND c.entity_kind='track'
+        AND t.release_id IS NOT NULL;
     CREATE INDEX browse_artist_release_reverse ON browse_artist_release(release,artist);
 
     CREATE TABLE browse_composer_release (
@@ -48,47 +48,47 @@ pub(super) const FACET_INDEXES: &str = "
     ) WITHOUT ROWID;
     CREATE INDEX browse_composer_release_reverse ON browse_composer_release(artist,release);
     INSERT OR IGNORE INTO browse_composer_release
-      SELECT json_extract(payload,'$.entity_id'), json_extract(payload,'$.artist_id')
-      FROM catalog_row WHERE kind='credit' AND json_extract(payload,'$.role')='composer'
-        AND json_extract(payload,'$.entity_kind')='release';
+      SELECT entity_id, artist_id
+      FROM catalog_credit WHERE kind='credit' AND role='composer'
+        AND entity_kind='release';
     INSERT OR IGNORE INTO browse_composer_release
-      SELECT json_extract(t.payload,'$.release_id'), json_extract(c.payload,'$.artist_id')
-      FROM catalog_row c JOIN catalog_row t
-        ON t.kind='track' AND t.ordinal=json_extract(c.payload,'$.entity_id')
-      WHERE c.kind='credit' AND json_extract(c.payload,'$.role')='composer'
-        AND json_extract(c.payload,'$.entity_kind')='track'
-        AND json_extract(t.payload,'$.release_id') IS NOT NULL;
+      SELECT t.release_id, c.artist_id
+      FROM catalog_credit c JOIN catalog_track t
+        ON t.kind='track' AND t.ordinal=c.entity_id
+      WHERE c.kind='credit' AND c.role='composer'
+        AND c.entity_kind='track'
+        AND t.release_id IS NOT NULL;
     -- Check for these credit targets once before looking through the tracks.
     -- SQLite can flatten EXISTS into a join and rescan credits for every track.
     INSERT OR IGNORE INTO browse_composer_release
-      SELECT json_extract(t.payload,'$.release_id'), json_extract(c.payload,'$.artist_id')
+      SELECT t.release_id, c.artist_id
       FROM (
-        SELECT 1 FROM catalog_row INDEXED BY browse_credit_target
-        WHERE kind='credit' AND json_extract(payload,'$.entity_kind')='recording'
-          AND json_extract(payload,'$.role')='composer' LIMIT 1
+        SELECT 1 FROM catalog_credit
+        WHERE kind='credit' AND entity_kind='recording'
+          AND role='composer' LIMIT 1
       ) present
-      CROSS JOIN catalog_row t
-      CROSS JOIN catalog_row c INDEXED BY browse_credit_target ON c.kind='credit'
-        AND json_extract(c.payload,'$.entity_kind')='recording'
-        AND json_extract(c.payload,'$.entity_id')=json_extract(t.payload,'$.recording_id')
-      WHERE t.kind='track' AND json_extract(c.payload,'$.role')='composer'
-        AND json_extract(t.payload,'$.release_id') IS NOT NULL;
+      CROSS JOIN catalog_track t
+      CROSS JOIN catalog_credit c ON c.kind='credit'
+        AND c.entity_kind='recording'
+        AND c.entity_id=t.recording_id
+      WHERE t.kind='track' AND c.role='composer'
+        AND t.release_id IS NOT NULL;
     INSERT OR IGNORE INTO browse_composer_release
-      SELECT json_extract(t.payload,'$.release_id'), json_extract(c.payload,'$.artist_id')
+      SELECT t.release_id, c.artist_id
       FROM (
-        SELECT 1 FROM catalog_row INDEXED BY browse_credit_target
-        WHERE kind='credit' AND json_extract(payload,'$.entity_kind')='work'
-          AND json_extract(payload,'$.role')='composer' LIMIT 1
+        SELECT 1 FROM catalog_credit
+        WHERE kind='credit' AND entity_kind='work'
+          AND role='composer' LIMIT 1
       ) present
-      CROSS JOIN catalog_row t
-      JOIN catalog_row r
-        ON r.kind='recording' AND r.ordinal=json_extract(t.payload,'$.recording_id')
+      CROSS JOIN catalog_track t
+      JOIN catalog_recording r
+        ON r.kind='recording' AND r.ordinal=t.recording_id
       JOIN json_each(r.payload,'$.work_ids') w
-      CROSS JOIN catalog_row c INDEXED BY browse_credit_target
-        ON c.kind='credit' AND json_extract(c.payload,'$.entity_kind')='work'
-        AND json_extract(c.payload,'$.entity_id')=w.value
-      WHERE t.kind='track' AND json_extract(c.payload,'$.role')='composer'
-        AND json_extract(t.payload,'$.release_id') IS NOT NULL;
+      CROSS JOIN catalog_credit c
+        ON c.kind='credit' AND c.entity_kind='work'
+        AND c.entity_id=w.value
+      WHERE t.kind='track' AND c.role='composer'
+        AND t.release_id IS NOT NULL;
 ";
 
 impl Reader {
@@ -102,7 +102,7 @@ impl Reader {
             &mut tables,
             "artist",
             "SELECT a.ordinal,a.payload FROM browse_principal_artist p
-             CROSS JOIN catalog_row a ON a.kind='artist' AND a.ordinal=p.id",
+             CROSS JOIN catalog_artist a ON a.kind='artist' AND a.ordinal=p.id",
             [],
         )?;
         let catalog = self.graph(tables)?;
@@ -147,7 +147,7 @@ impl Reader {
 
     fn genre_names(&self, principal: bool) -> Result<Vec<String>, StoreError> {
         let mut statement = self.sql.prepare(
-            "SELECT DISTINCT json_extract(g.payload,'$.name') AS name FROM catalog_row g
+            "SELECT DISTINCT g.name AS name FROM catalog_genre g
              WHERE g.kind='genre' AND EXISTS (SELECT 1 FROM browse_artist_genre edge
                  WHERE edge.genre=g.ordinal AND (NOT ?1 OR edge.artist IN (SELECT id FROM browse_principal_artist)))
              ORDER BY name",

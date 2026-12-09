@@ -142,7 +142,7 @@ fn m0_audit_supplied_graph_references_cannot_become_absence_or_legacy_defaults()
             let mut document = to_json(base);
             set_reference(&mut document, table, field, Some("invalid".into()));
             if sqlite {
-                save_catalog_only(base, &path).unwrap();
+                sqlite::legacy_tests::save_fixture(&path, base);
                 let connection = rusqlite::Connection::open(&path).unwrap();
                 connection
                     .execute(
@@ -1659,7 +1659,7 @@ fn m0_audit_supplied_catalogue_properties_cannot_silently_change_on_load() {
             let mut document = original.clone();
             set(&mut document, table, field, Some(value.clone()));
             if sqlite {
-                save_catalog_only(&catalog, &path).unwrap();
+                sqlite::legacy_tests::save_fixture(&path, &catalog);
                 let connection = rusqlite::Connection::open(&path).unwrap();
                 if *table == "catalog" {
                     let payload: String = connection

@@ -15,22 +15,16 @@ pub mod browse;
 /// Filename of the selected SQLite catalog in Aède's data directory.
 pub const FILE: &str = "catalog.sqlite3";
 const APPLICATION_ID: u32 = 0x4145_4445;
-const SCHEMA_VERSION: u32 = 1;
-const SCHEMA: &str = "
-    CREATE TABLE catalog_header (
-        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-        payload TEXT NOT NULL, revision INTEGER NOT NULL,
-        scanned_at INTEGER NOT NULL, track_count INTEGER NOT NULL
-    );
-    CREATE TABLE catalog_row (
-        kind TEXT NOT NULL, ordinal INTEGER NOT NULL, payload TEXT NOT NULL,
-        PRIMARY KEY (kind, ordinal)
-    ) WITHOUT ROWID;
-    CREATE TABLE track_text (id INTEGER PRIMARY KEY, searchable TEXT NOT NULL);
-    CREATE VIRTUAL TABLE track_search USING fts5(
-        searchable, content='track_text', content_rowid='id', tokenize='trigram'
-    );
-";
+const SCHEMA_VERSION: u32 = 2;
+const SCHEMA: &str = include_str!("../schema.sql");
+#[cfg(test)]
+#[path = "store_sqlite_legacy_tests.rs"]
+pub(super) mod legacy_tests;
+#[path = "store_sqlite_normalized.rs"]
+mod normalized;
+#[cfg(test)]
+#[path = "store_sqlite_normalized_tests.rs"]
+mod normalized_tests;
 
 /// Whether this path selects the SQLite catalog format by its filename.
 pub fn is_catalog(path: &Path) -> bool {
@@ -60,7 +54,7 @@ fn connection(path: &Path, mode: OpenFlags) -> Result<Connection, StoreError> {
         Connection::open_with_flags(parent.join(name), mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
     let application: u32 = connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: u32 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if application != APPLICATION_ID || version != SCHEMA_VERSION {
+    if application != APPLICATION_ID || !(1..=SCHEMA_VERSION).contains(&version) {
         return Err(StoreError::Invalid("unrecognized SQLite catalog schema"));
     }
     Ok(connection)
@@ -75,8 +69,9 @@ fn read_connection(path: &Path) -> Result<Connection, StoreError> {
 pub fn migrate(data_dir: &Path) -> Result<bool, StoreError> {
     let database = data_dir.join(FILE);
     if exists(&database)? {
+        let upgraded = normalized::upgrade(&database)?;
         browse::prepare(&database)?;
-        return Ok(false);
+        return Ok(upgraded);
     }
     let legacy = data_dir.join(CATALOG_FILE);
     let catalog = if exists(&legacy)? {
@@ -101,12 +96,15 @@ pub(super) fn save(
     catalog: Option<&Catalog>,
     replace: bool,
 ) -> Result<(), StoreError> {
+    if replace && exists(path)? {
+        normalized::upgrade(path)?;
+    }
     let previous = if replace {
         previous_revision(path, false)?
     } else {
         0
     };
-    publish(path, catalog, replace, previous)
+    publish(path, catalog, replace, previous, false)
 }
 
 fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreError> {
@@ -140,7 +138,7 @@ fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreEr
 /// A confirmed backup replacement may repair a catalogue whose revision is unreadable.
 pub(super) fn restore(path: &Path, catalog: &Catalog) -> Result<(), StoreError> {
     let previous = previous_revision(path, true)?;
-    publish(path, Some(catalog), true, previous)
+    publish(path, Some(catalog), true, previous, true)
 }
 
 fn publish(
@@ -148,7 +146,23 @@ fn publish(
     catalog: Option<&Catalog>,
     replace: bool,
     previous: i64,
+    repair: bool,
 ) -> Result<(), StoreError> {
+    if replace && exists(path)? {
+        let sql = connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE);
+        match sql {
+            Ok(sql) => {
+                let mode: String = sql.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+                if mode != "delete" {
+                    return Err(StoreError::Invalid(
+                        "catalogue replacement requires a closed WAL session",
+                    ));
+                }
+            }
+            Err(_) if repair => {} // Explicit restore may repair an unreadable catalogue.
+            Err(error) => return Err(error),
+        }
+    }
     let revision = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -170,6 +184,7 @@ fn publish(
     drop(file.open(output.path())?);
     {
         let mut connection = Connection::open(output.path())?;
+        connection.pragma_update(None, "foreign_keys", true)?;
         let transaction = connection.transaction()?;
         transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -178,6 +193,7 @@ fn publish(
             write_catalog(&transaction, catalog, revision)?;
         }
         browse::write_indexes(&transaction)?;
+        normalized::validate(&transaction)?;
         transaction.commit()?;
         connection.close().map_err(|(_, error)| error)?;
     }
@@ -210,11 +226,20 @@ fn write_catalog(
     let mut insert = connection.prepare("INSERT INTO catalog_row VALUES(?,?,?)")?;
     super::visit_tables(catalog, |kind, rows| {
         for (ordinal, row) in rows.enumerate() {
+            if row.get("id").is_some() && row.field_u64("id") != u64::try_from(ordinal).ok() {
+                return Err(StoreError::Invalid(
+                    "catalogue identifiers are not contiguous",
+                ));
+            }
             insert.execute(params![kind, sql_count(ordinal)?, row.to_string_compact()])?;
         }
         Ok::<_, StoreError>(())
     })?;
 
+    write_search(connection, catalog)
+}
+
+fn write_search(connection: &Connection, catalog: &Catalog) -> Result<(), StoreError> {
     let mut credits = vec![Vec::new(); catalog.tracks.len()];
     for credit in &catalog.credits {
         if credit.entity_kind == EntityKind::Track
@@ -255,7 +280,12 @@ pub(super) fn load(path: &Path) -> Result<Option<Catalog>, StoreError> {
         return Ok(None);
     }
     let connection = read_connection(path)?;
-    let Some((payload, count)) = catalog_header(&connection)? else {
+    connection.execute_batch("BEGIN")?;
+    load_on(&connection)
+}
+
+fn load_on(connection: &Connection) -> Result<Option<Catalog>, StoreError> {
+    let Some((payload, count)) = catalog_header(connection)? else {
         return Ok(None);
     };
     let Json::Obj(mut catalog) = json::parse(&payload).map_err(StoreError::Parse)? else {

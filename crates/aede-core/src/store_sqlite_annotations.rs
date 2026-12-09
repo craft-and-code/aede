@@ -50,8 +50,8 @@ impl Reader {
                 EntityKind::Label => self.rows(
                     &mut tables,
                     "label",
-                    "SELECT ordinal,payload FROM catalog_row
-                     WHERE kind='label' AND json_extract(payload,'$.key')=?",
+                    "SELECT ordinal,payload FROM catalog_label
+                     WHERE kind='label' AND key=?",
                     [&reference.key],
                 )?,
                 // Their compatibility aliases must be reconciled against the original graph.

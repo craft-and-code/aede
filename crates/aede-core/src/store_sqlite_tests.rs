@@ -3,7 +3,7 @@ use crate::model::{ScannedFile, build};
 use crate::store_lock::test_support::Directory;
 use crate::tags::RawTags;
 
-fn sample() -> Catalog {
+pub(super) fn sample() -> Catalog {
     let files = [
         ("first", "Échos bleus", "Marie", "Batterie"),
         ("second", "Échos rouges", "Paul", "Clavier"),

@@ -7,20 +7,23 @@ use std::collections::BTreeSet;
 pub(super) fn install(sql: &Connection) -> Result<(), StoreError> {
     let flags = rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
     sql.create_scalar_function("aede_initial", 1, flags, |c| {
-        Ok(initial(&c.get::<String>(0)?) as u32)
+        Ok(c.get::<Option<String>>(0)?
+            .map(|value| initial(&value) as u32))
     })?;
     sql.create_scalar_function("aede_biography_key", 1, flags, |c| {
-        Ok(biography_key(&c.get::<String>(0)?.to_lowercase()))
+        Ok(c.get::<Option<String>>(0)?
+            .map(|value| biography_key(&value.to_lowercase())))
     })?;
     sql.create_scalar_function("aede_title_base", 1, flags, |c| {
-        Ok(title_base(&c.get::<String>(0)?).map(str::to_owned))
+        Ok(c.get::<Option<String>>(0)?
+            .and_then(|value| title_base(&value).map(str::to_owned)))
     })?;
     sql.execute_batch(
         "CREATE TABLE browse_track_navigation(id INTEGER PRIMARY KEY, year INTEGER, initial INTEGER NOT NULL);
          INSERT INTO browse_track_navigation
-           SELECT t.ordinal,json_extract(r.payload,'$.year'),aede_initial(json_extract(t.payload,'$.title'))
-           FROM catalog_row t LEFT JOIN catalog_row r
-             ON r.kind='release' AND r.ordinal=json_extract(t.payload,'$.release_id')
+           SELECT t.ordinal,r.year,aede_initial(t.title)
+           FROM catalog_track t LEFT JOIN catalog_release r
+             ON r.kind='release' AND r.ordinal=t.release_id
            WHERE t.kind='track';
          CREATE INDEX browse_track_year_initial ON browse_track_navigation(year,initial);
          CREATE TABLE browse_track_bins AS
@@ -31,20 +34,21 @@ pub(super) fn install(sql: &Connection) -> Result<(), StoreError> {
          ) WITHOUT ROWID;
          INSERT OR IGNORE INTO browse_biography_name
            SELECT aede_biography_key(name),kind,name,ordinal FROM (
-             SELECT kind,ordinal,json_extract(payload,'$.name') AS name FROM catalog_row
-               WHERE kind IN ('artist','genre')
+             SELECT kind,ordinal,name FROM catalog_artist
              UNION ALL
-             SELECT kind,ordinal,json_extract(payload,'$.title') FROM catalog_row WHERE kind='track'
+             SELECT kind,ordinal,name FROM catalog_genre
              UNION ALL
-             SELECT kind,ordinal,aede_title_base(json_extract(payload,'$.title')) FROM catalog_row WHERE kind='track'
+             SELECT kind,ordinal,title FROM catalog_track WHERE kind='track'
+             UNION ALL
+             SELECT kind,ordinal,aede_title_base(title) FROM catalog_track WHERE kind='track'
              UNION ALL
              SELECT 'year',year,CAST(year AS TEXT) FROM (
-               SELECT DISTINCT json_extract(payload,'$.year') AS year FROM catalog_row WHERE kind='release'
+               SELECT DISTINCT year AS year FROM catalog_release WHERE kind='release'
              ) WHERE year BETWEEN 1000 AND 9999
            ) WHERE length(name)>=3;
-         CREATE INDEX browse_file_path ON catalog_row(json_extract(payload,'$.path')) WHERE kind='file';
-         CREATE INDEX browse_track_file ON catalog_row(json_extract(payload,'$.file_id')) WHERE kind='track';
-         CREATE INDEX browse_artist_mbid ON catalog_row(json_extract(payload,'$.mbid')) WHERE kind='artist';",
+         CREATE INDEX browse_file_path ON file(path);
+         CREATE INDEX IF NOT EXISTS browse_track_file ON track(file_id);
+         CREATE INDEX browse_artist_mbid ON artist(mbid);",
     )?;
     Ok(())
 }
@@ -70,29 +74,28 @@ impl Reader {
         let base = if empty {
             "FROM browse_track_navigation n WHERE :term = ''"
         } else {
-            // The credit target index needs equal affinity on both sides.
-            // The track ID is already an integer, so unary + removes column affinity.
+            // Track identities and credit targets use the same integer vocabulary.
             "FROM browse_track_navigation n
-             CROSS JOIN catalog_row t ON t.kind='track' AND t.ordinal=n.id
-             LEFT JOIN catalog_row r ON r.kind='release' AND r.ordinal=json_extract(t.payload,'$.release_id')
-             LEFT JOIN catalog_row a ON a.kind='artist' AND a.ordinal=json_extract(r.payload,'$.album_artist_id')
-             LEFT JOIN catalog_row f ON f.kind='file' AND f.ordinal=json_extract(t.payload,'$.file_id')
-             WHERE (instr(aede_fold(json_extract(t.payload,'$.title')),:term)>0
-                OR instr(aede_fold(json_extract(r.payload,'$.title')),:term)>0
-                OR instr(aede_fold(json_extract(a.payload,'$.name')),:term)>0
+             CROSS JOIN catalog_track t ON t.kind='track' AND t.ordinal=n.id
+             LEFT JOIN catalog_release r ON r.kind='release' AND r.ordinal=t.release_id
+             LEFT JOIN catalog_artist a ON a.kind='artist' AND a.ordinal=r.album_artist_id
+             LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id
+             WHERE (instr(aede_fold(t.title),:term)>0
+                OR instr(aede_fold(r.title),:term)>0
+                OR instr(aede_fold(a.name),:term)>0
                 OR EXISTS (SELECT 1 FROM json_each(
-                   CASE WHEN json_extract(t.payload,'$.image_member') IS NULL THEN json_extract(f.payload,'$.tags')
-                   ELSE (SELECT json_extract(member.value,'$.tags') FROM json_each(f.payload,'$.data_image.entries') member
-                         WHERE json_extract(member.value,'$.path') = json_extract(t.payload,'$.image_member'))
+                   CASE WHEN json_extract(t.metadata_json,'$.image_member') IS NULL THEN json_extract(f.metadata_json,'$.tags')
+                   ELSE (SELECT json_extract(member.value,'$.tags') FROM json_each(f.metadata_json,'$.data_image.entries') member
+                         WHERE json_extract(member.value,'$.path') = json_extract(t.metadata_json,'$.image_member'))
                    END) j
                    WHERE instr(aede_fold(j.key),:term)>0 OR EXISTS
                      (SELECT 1 FROM json_each(j.value) v WHERE instr(aede_fold(v.value),:term)>0))
-                OR EXISTS (SELECT 1 FROM catalog_row c LEFT JOIN catalog_row ca
-                   ON ca.kind='artist' AND ca.ordinal=json_extract(c.payload,'$.artist_id')
-                   WHERE c.kind='credit' AND json_extract(c.payload,'$.entity_kind')='track'
-                     AND json_extract(c.payload,'$.entity_id')=+n.id
-                     AND (instr(aede_fold(json_extract(c.payload,'$.role')),:term)>0
-                       OR instr(aede_fold(json_extract(ca.payload,'$.name')),:term)>0)))"
+                OR EXISTS (SELECT 1 FROM catalog_credit c LEFT JOIN catalog_artist ca
+                   ON ca.kind='artist' AND ca.ordinal=c.artist_id
+                   WHERE c.kind='credit' AND c.entity_kind='track'
+                     AND c.entity_id=+n.id
+                     AND (instr(aede_fold(c.role),:term)>0
+                       OR instr(aede_fold(ca.name),:term)>0)))"
         };
         let extra =
             "AND (:yl IS NULL OR n.year BETWEEN :yl AND :yh OR (:unknown AND n.year IS NULL))
@@ -273,8 +276,8 @@ impl Reader {
         self.rows(
             &mut tables,
             "file",
-            "SELECT ordinal,payload FROM catalog_row WHERE kind='file'
-             AND aede_basename(json_extract(payload,'$.path')) IN (SELECT value FROM json_each(?))",
+            "SELECT ordinal,payload FROM catalog_file WHERE kind='file'
+             AND aede_basename(path) IN (SELECT value FROM json_each(?))",
             [names],
         )?;
         let mut candidates = self.graph(tables)?;
@@ -325,8 +328,8 @@ impl Reader {
             .filter_map(|release| release.field_u32("album_artist_id"))
             .collect();
         let mut discography = self.sql.prepare(
-            "SELECT ordinal,payload FROM catalog_row WHERE kind='release'
-             AND json_extract(payload,'$.album_artist_id')=?",
+            "SELECT ordinal,payload FROM catalog_release WHERE kind='release'
+             AND album_artist_id=?",
         )?;
         for artist in artists {
             Self::prepared_rows(&mut tables, "release", &mut discography, [artist])?;
@@ -397,16 +400,16 @@ impl Reader {
             return Ok(());
         }
         let mut file = self.sql.prepare(
-            "SELECT ordinal,payload FROM catalog_row
-             WHERE kind='file' AND json_extract(payload,'$.path')=?",
+            "SELECT ordinal,payload FROM catalog_file
+             WHERE kind='file' AND path=?",
         )?;
         for path in paths {
             Self::prepared_rows(tables, "file", &mut file, [path])?;
         }
         let files: Vec<_> = tables.entry("file").or_default().keys().copied().collect();
         let mut tracks = self.sql.prepare(
-            "SELECT ordinal,payload FROM catalog_row
-             WHERE kind='track' AND json_extract(payload,'$.file_id')=?",
+            "SELECT ordinal,payload FROM catalog_track
+             WHERE kind='track' AND file_id=?",
         )?;
         for id in files {
             Self::prepared_rows(tables, "track", &mut tracks, [id])?;
@@ -417,7 +420,7 @@ impl Reader {
     /// Resolve an artist without walking unrelated identities.
     pub fn artist_id(&self, key: &str) -> Result<Option<Id>, StoreError> {
         let exact: Option<Id> = self.sql.query_row(
-            "SELECT ordinal FROM catalog_row WHERE kind='artist' AND json_extract(payload,'$.key')=? ORDER BY ordinal LIMIT 1",
+            "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND key=? ORDER BY ordinal LIMIT 1",
             [key], |r| r.get(0),
         ).optional()?;
         if exact.is_some() {
@@ -429,9 +432,9 @@ impl Reader {
         // UUIDs keep their identity after a tag changes case; opaque legacy
         // selectors remain literal, as in EntityRef::resolve.
         let query = if crate::musicbrainz::valid_id(mbid) {
-            "SELECT ordinal FROM catalog_row WHERE kind='artist' AND json_extract(payload,'$.mbid')=? COLLATE NOCASE LIMIT 2"
+            "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND mbid=? COLLATE NOCASE LIMIT 2"
         } else {
-            "SELECT ordinal FROM catalog_row WHERE kind='artist' AND json_extract(payload,'$.mbid')=? LIMIT 2"
+            "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND mbid=? LIMIT 2"
         };
         let mut lookup = self.sql.prepare(query)?;
         let ids = lookup
@@ -457,9 +460,9 @@ impl Reader {
         };
         let query = text::normalize(query);
         let from = "FROM (
-              SELECT DISTINCT json_extract(payload,'$.entity_id') AS id FROM catalog_row
-              WHERE kind='credit' AND json_extract(payload,'$.artist_id')=?1
-              AND json_extract(payload,'$.entity_kind')='track'
+              SELECT DISTINCT entity_id AS id FROM catalog_credit
+              WHERE kind='credit' AND artist_id=?1
+              AND entity_kind='track'
             ) selected CROSS JOIN track_text t ON t.id=selected.id
             WHERE ?2='' OR instr(t.searchable,?2)>0";
         let total = self.sql.query_row(

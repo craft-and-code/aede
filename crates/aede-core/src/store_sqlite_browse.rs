@@ -24,44 +24,31 @@ mod tests;
 pub use navigation::{Biography, biography};
 
 pub(super) const INDEXES: &str = "
-    CREATE INDEX browse_release_artist ON catalog_row(json_extract(payload,'$.album_artist_id'))
-      WHERE kind='release';
-    CREATE INDEX browse_credit_artist ON catalog_row(json_extract(payload,'$.artist_id'))
-      WHERE kind='credit';
-    CREATE INDEX browse_credit_target ON catalog_row(
-      json_extract(payload,'$.entity_kind'),json_extract(payload,'$.entity_id')) WHERE kind='credit';
-    CREATE INDEX browse_genre_target ON catalog_row(
-      json_extract(payload,'$.entity_kind'),json_extract(payload,'$.entity_id')) WHERE kind='genre_link';
-    CREATE INDEX browse_relation_artist ON catalog_row(json_extract(payload,'$.source_id'))
-      WHERE kind='relation' AND json_extract(payload,'$.source_kind')='artist';
-    CREATE INDEX browse_analysis_path ON catalog_row(json_extract(payload,'$.path'))
-      WHERE kind='analysis';
+    CREATE INDEX IF NOT EXISTS browse_release_artist ON release(album_artist_id);
+    CREATE INDEX IF NOT EXISTS browse_credit_artist ON credit(artist_id);
+    CREATE INDEX IF NOT EXISTS browse_credit_target ON credit(entity_kind,entity_id);
+    CREATE INDEX IF NOT EXISTS browse_genre_target ON genre_link(entity_kind,entity_id);
+    CREATE INDEX IF NOT EXISTS browse_relation_artist ON relation(source_kind,source_id);
     CREATE TABLE browse_label_release (
       label INTEGER NOT NULL, release INTEGER NOT NULL, PRIMARY KEY(label,release)
     ) WITHOUT ROWID;
-    INSERT OR IGNORE INTO browse_label_release
-      SELECT j.value,r.ordinal FROM catalog_row r,json_each(r.payload,'$.label_ids') j
-      WHERE r.kind='release';
+    INSERT OR IGNORE INTO browse_label_release SELECT value,owner FROM release_label_ids;
 ";
 const REFERENCE_INDEXES: &str = "
-    CREATE INDEX IF NOT EXISTS browse_release_folder ON catalog_row(json_extract(payload,'$.folder'))
-      WHERE kind='release';
-    CREATE INDEX IF NOT EXISTS browse_artist_key ON catalog_row(json_extract(payload,'$.key'))
-      WHERE kind='artist';
-    CREATE INDEX IF NOT EXISTS browse_label_key ON catalog_row(json_extract(payload,'$.key'))
-      WHERE kind='label';
+    CREATE INDEX IF NOT EXISTS browse_release_folder ON release(folder);
+    CREATE INDEX IF NOT EXISTS browse_artist_key ON artist(key);
+    CREATE INDEX IF NOT EXISTS browse_label_key ON label(key);
 ";
 
-// IDs in the JSON payload are numeric. Removing the ordinal's column
-// affinity with unary + lets SQLite use the file ID expression index.
+// Start from the indexed source path and seek only that file's tracks.
 const ORDINARY_TRACK: &str = "
     SELECT EXISTS(
-      SELECT 1 FROM catalog_row f
-      CROSS JOIN catalog_row t ON t.kind='track'
-        AND json_extract(t.payload,'$.file_id')=+f.ordinal
-      WHERE f.kind='file' AND json_extract(f.payload,'$.path')=?
-        AND json_extract(t.payload,'$.image_member') IS NULL
-        AND json_extract(t.payload,'$.sacd') IS NULL
+      SELECT 1 FROM catalog_file f
+      CROSS JOIN catalog_track t ON t.kind='track'
+        AND t.file_id=+f.ordinal
+      WHERE f.kind='file' AND f.path=?
+        AND json_extract(t.metadata_json,'$.image_member') IS NULL
+        AND json_extract(t.metadata_json,'$.sacd') IS NULL
     )";
 
 pub(super) fn write_indexes(connection: &Connection) -> Result<(), StoreError> {
@@ -77,6 +64,7 @@ pub(super) fn write_indexes(connection: &Connection) -> Result<(), StoreError> {
 /// Install the derived indexes on catalogues written before indexed presentation.
 /// The caller holds the data directory writer lock.
 pub fn prepare(path: &Path) -> Result<(), StoreError> {
+    normalized::upgrade(path)?;
     // Validate the publication before an older set of indexes can be changed.
     let reader = match Reader::open(path) {
         Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, _)))
@@ -313,6 +301,9 @@ impl Reader {
     /// Open a ready SQLite catalogue without decoding its graph.
     pub fn open(path: &Path) -> Result<Option<Self>, StoreError> {
         let sql = read_connection(path)?;
+        if sql.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? != SCHEMA_VERSION {
+            return Ok(None);
+        }
         sql.create_scalar_function(
             "aede_normalize",
             1,
@@ -364,7 +355,10 @@ impl Reader {
         Ok(self
             .sql
             .query_row(
-                "SELECT ordinal FROM catalog_row WHERE kind=? ORDER BY ordinal DESC LIMIT 1",
+                &format!(
+                    "SELECT ordinal FROM {} WHERE kind=? ORDER BY ordinal DESC LIMIT 1",
+                    normalized::table(table)?
+                ),
                 [table],
                 |row| row.get::<_, u32>(0),
             )
@@ -390,8 +384,8 @@ impl Reader {
     /// Earliest and latest known release dates for the client filter domain.
     pub fn years(&self) -> Result<Option<(u32, u32)>, StoreError> {
         let (low, high): (Option<u32>, Option<u32>) = self.sql.query_row(
-            "SELECT min(json_extract(payload,'$.year')),max(json_extract(payload,'$.year'))
-             FROM catalog_row WHERE kind='release'",
+            "SELECT min(year),max(year)
+             FROM catalog_release WHERE kind='release'",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
@@ -441,7 +435,10 @@ impl Reader {
             self.rows(
                 tables,
                 kind,
-                "SELECT ordinal,payload FROM catalog_row WHERE kind=? AND ordinal=?",
+                &format!(
+                    "SELECT ordinal,payload FROM {} WHERE kind=? AND ordinal=?",
+                    normalized::table(kind)?
+                ),
                 params![kind, id],
             )?;
             if !tables[kind].contains_key(&id) {
@@ -460,7 +457,7 @@ impl Reader {
         let total = self.count(kind)?;
         let mut tables = Tables::new();
         let offset = offset.min(total);
-        self.rows(&mut tables, kind, "SELECT ordinal,payload FROM catalog_row WHERE kind=? AND ordinal>=? ORDER BY ordinal LIMIT ?", params![kind,sql_count(offset)?,sql_count(limit)?])?;
+        self.rows(&mut tables, kind, &format!("SELECT ordinal,payload FROM {} WHERE kind=? AND ordinal>=? ORDER BY ordinal LIMIT ?",normalized::table(kind)?), params![kind,sql_count(offset)?,sql_count(limit)?])?;
         let ids: Vec<_> = tables[kind].keys().copied().collect();
         if ids.len() != limit.min(total - offset)
             || ids
@@ -489,8 +486,8 @@ impl Reader {
         self.rows(
             &mut tables,
             "release",
-            "SELECT ordinal,payload FROM catalog_row WHERE kind='release'
-             AND json_extract(payload,'$.folder') IN (?,?)",
+            "SELECT ordinal,payload FROM catalog_release WHERE kind='release'
+             AND folder IN (?,?)",
             params![folder, legacy_parent],
         )?;
         let ids: Vec<_> = tables["release"].keys().copied().collect();
@@ -513,8 +510,8 @@ impl Reader {
             self.rows(
                 &mut tables,
                 "release",
-                "SELECT ordinal,payload FROM catalog_row
-                 WHERE kind='release' AND json_extract(payload,'$.album_artist_id')=?",
+                "SELECT ordinal,payload FROM catalog_release
+                 WHERE kind='release' AND album_artist_id=?",
                 [id],
             )?;
         }
@@ -573,17 +570,17 @@ impl Reader {
         // Only fixed SQL expressions are interpolated. All request data is bound.
         let (mut name, title, join, artist_name) = if album {
             (
-                "json_extract(r.payload,'$.key')",
-                "json_extract(r.payload,'$.key')",
-                "LEFT JOIN catalog_row a ON a.kind='artist' AND a.ordinal=json_extract(r.payload,'$.album_artist_id')",
-                "coalesce(json_extract(a.payload,'$.key'),'') || ' ' || coalesce(aede_normalize(json_extract(a.payload,'$.name')),'')",
+                "r.key",
+                "r.key",
+                "LEFT JOIN catalog_artist a ON a.kind='artist' AND a.ordinal=r.album_artist_id",
+                "coalesce(a.key,'') || ' ' || coalesce(aede_normalize(a.name),'')",
             )
         } else {
             (
-                "coalesce(nullif(aede_normalize(json_extract(r.payload,'$.sort_name')),''),aede_normalize(json_extract(r.payload,'$.name')))",
-                "aede_normalize(json_extract(r.payload,'$.name'))",
+                "coalesce(nullif(aede_normalize(r.sort_name),''),aede_normalize(r.name))",
+                "aede_normalize(r.name)",
                 "",
-                "json_extract(r.payload,'$.key')",
+                "r.key",
             )
         };
         let mut order_name = name;
@@ -607,7 +604,7 @@ impl Reader {
                     ))
                 },
             )?;
-            order_name = "aede_album_title(json_extract(r.payload,'$.title'),json_extract(r.payload,'$.key'))";
+            order_name = "aede_album_title(r.title,r.key)";
         }
         if !album && let Some(sources) = selection.artist_display {
             let mut names = BTreeMap::new();
@@ -625,7 +622,7 @@ impl Reader {
                     rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
                     move |context| Ok(names.get(context.get::<String>(0)?.as_str()).cloned()),
                 )?;
-                name = "coalesce(aede_manual_artist_sort(json_extract(r.payload,'$.key')),nullif(aede_normalize(json_extract(r.payload,'$.sort_name')),''),aede_normalize(json_extract(r.payload,'$.name')))";
+                name = "coalesce(aede_manual_artist_sort(r.key),nullif(aede_normalize(r.sort_name),''),aede_normalize(r.name))";
                 order_name = name;
             }
         }
@@ -633,42 +630,42 @@ impl Reader {
             "AND (:artist IS NULL OR r.ordinal IN (
                SELECT ar.release FROM browse_artist_release ar WHERE ar.artist=:artist))
              AND (:genres IS NULL OR r.ordinal IN (
-                SELECT ar.release FROM catalog_row g
+                SELECT ar.release FROM catalog_genre g
                 CROSS JOIN browse_artist_genre edge ON edge.genre=g.ordinal
                 CROSS JOIN browse_artist_release ar ON ar.artist=edge.artist
-                WHERE g.kind='genre' AND json_extract(g.payload,'$.name') IN (SELECT value FROM json_each(:genres))))
-             AND (:year_low IS NULL OR json_extract(r.payload,'$.year') BETWEEN :year_low AND :year_high
-               OR (:unknown AND json_extract(r.payload,'$.year') IS NULL))
+                WHERE g.kind='genre' AND g.name IN (SELECT value FROM json_each(:genres))))
+             AND (:year_low IS NULL OR r.year BETWEEN :year_low AND :year_high
+               OR (:unknown AND r.year IS NULL))
              AND (:added_low IS NULL OR (
-                 SELECT CASE WHEN count(*)=count(json_extract(f.payload,'$.added_at'))
-                     THEN min(json_extract(f.payload,'$.added_at')) END
+                 SELECT CASE WHEN count(*)=count(json_extract(f.metadata_json,'$.added_at'))
+                     THEN min(json_extract(f.metadata_json,'$.added_at')) END
                  FROM json_each(r.payload,'$.track_ids') p
-                 LEFT JOIN catalog_row t ON t.kind='track' AND t.ordinal=p.value
-                 LEFT JOIN catalog_row f ON f.kind='file' AND f.ordinal=json_extract(t.payload,'$.file_id')
+                 LEFT JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value
+                 LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id
              ) BETWEEN :added_low AND :added_high)
-             AND (NOT :compilation OR json_extract(r.payload,'$.is_compilation')=1)
+             AND (NOT :compilation OR r.is_compilation=1)
              AND (NOT :boxset OR (
-                 SELECT count(DISTINCT max(coalesce(json_extract(t.payload,'$.disc_no'),1),1))
-                 FROM json_each(r.payload,'$.track_ids') p JOIN catalog_row t ON t.kind='track' AND t.ordinal=p.value
+                 SELECT count(DISTINCT max(coalesce(t.disc_no,1),1))
+                 FROM json_each(r.payload,'$.track_ids') p JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value
              )>1)"
         } else {
             "AND (NOT :principal OR r.ordinal IN (SELECT id FROM browse_principal_artist))
              AND (:origin_artists IS NULL OR r.ordinal IN (SELECT value FROM json_each(:origin_artists)))
              AND (:genres IS NULL OR r.ordinal IN (
-                SELECT edge.artist FROM catalog_row g
+                SELECT edge.artist FROM catalog_genre g
                 CROSS JOIN browse_artist_genre edge ON edge.genre=g.ordinal
-                WHERE g.kind='genre' AND json_extract(g.payload,'$.name') IN (SELECT value FROM json_each(:genres))))
+                WHERE g.kind='genre' AND g.name IN (SELECT value FROM json_each(:genres))))
              AND (:year_low IS NULL OR EXISTS (
-                SELECT 1 FROM browse_artist_release ar JOIN catalog_row release
+                SELECT 1 FROM browse_artist_release ar JOIN catalog_release release
                 ON release.kind='release' AND release.ordinal=ar.release
-                WHERE ar.artist=r.ordinal AND (json_extract(release.payload,'$.year') BETWEEN :year_low AND :year_high
-                    OR (:unknown AND json_extract(release.payload,'$.year') IS NULL)))
+                WHERE ar.artist=r.ordinal AND (release.year BETWEEN :year_low AND :year_high
+                    OR (:unknown AND release.year IS NULL)))
                 OR (:unknown AND NOT EXISTS (SELECT 1 FROM browse_artist_release ar WHERE ar.artist=r.ordinal)))"
         };
         let composer_join = if selection.composers.is_some() {
             "JOIN (
-                SELECT edge.release, min(aede_normalize(json_extract(credit.payload,'$.name'))) AS name
-                FROM browse_composer_release edge JOIN catalog_row credit
+                SELECT edge.release, min(aede_normalize(credit.name)) AS name
+                FROM browse_composer_release edge JOIN catalog_artist credit
                     ON credit.kind='artist' AND credit.ordinal=edge.artist
                 WHERE json_array_length(:composers)=0 OR edge.artist IN
                     (SELECT value FROM json_each(:composers))
@@ -680,7 +677,7 @@ impl Reader {
         let initial = if album {
             // Collection filters use the title's first character, including
             // articles; alphabet landmarks still describe the chosen sort key.
-            "aede_initial(json_extract(r.payload,'$.title'))".to_owned()
+            "aede_initial(r.title)".to_owned()
         } else {
             format!(
                 "CASE WHEN substr({order_name},1,1) BETWEEN 'a' AND 'z' THEN unicode({order_name})-96 ELSE 0 END"
@@ -693,9 +690,9 @@ impl Reader {
         };
         let label_filter = if album && selection.label.is_some() {
             "AND r.ordinal IN (
-                SELECT b.release FROM catalog_row l
+                SELECT b.release FROM catalog_label l
                 CROSS JOIN browse_label_release b ON b.label=l.ordinal
-                WHERE l.kind='label' AND json_extract(l.payload,'$.key')=:label)"
+                WHERE l.kind='label' AND l.key=:label)"
         } else {
             ""
         };
@@ -705,11 +702,11 @@ impl Reader {
             ""
         };
         let extra_search = if album {
-            "OR instr(CAST(json_extract(r.payload,'$.year') AS TEXT),:q)>0
+            "OR instr(CAST(r.year AS TEXT),:q)>0
              OR EXISTS(SELECT 1 FROM json_each(a.payload,'$.aliases') alias
                        WHERE instr(alias.value,:q)>0)"
         } else {
-            "OR instr(json_extract(r.payload,'$.mbid'),:q)>0
+            "OR instr(r.mbid,:q)>0
              OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.aliases') alias
                        WHERE instr(alias.value,:q)>0)"
         };
@@ -724,7 +721,7 @@ impl Reader {
             .transpose()
             .map_err(|_| StoreError::Invalid("invalid edition selection"))?;
         let from = format!(
-            "FROM catalog_row r {join} {composer_join}
+            "FROM catalog_{kind} r {join} {composer_join}
              WHERE r.kind='{kind}' {identity} {label_filter} {edition_filter}
              AND (:q='' OR instr({title},:q)>0 OR instr(({artist_name}),:q)>0
                   OR instr({name},:q)>0 {composer_text} {extra_search})
@@ -828,21 +825,19 @@ impl Reader {
         let order = if selection.composers.is_some() {
             format!("{sort_key} {direction}, {order_name} {direction}, r.ordinal {direction}")
         } else if album && selection.by_added {
-            let added = "(SELECT CASE WHEN count(*)=count(json_extract(f.payload,'$.added_at')) \
-                THEN min(json_extract(f.payload,'$.added_at')) END \
+            let added = "(SELECT CASE WHEN count(*)=count(json_extract(f.metadata_json,'$.added_at')) \
+                THEN min(json_extract(f.metadata_json,'$.added_at')) END \
                 FROM json_each(r.payload,'$.track_ids') p \
-                LEFT JOIN catalog_row t ON t.kind='track' AND t.ordinal=p.value \
-                LEFT JOIN catalog_row f ON f.kind='file' AND f.ordinal=json_extract(t.payload,'$.file_id'))";
+                LEFT JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value \
+                LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id)";
             format!("{added} IS NULL, {added} {direction}, r.ordinal {direction}")
         } else if album && selection.picker_order {
-            format!(
-                "aede_album_title(json_extract(r.payload,'$.title'),NULL) {direction}, r.ordinal {direction}"
-            )
+            format!("aede_album_title(r.title,NULL) {direction}, r.ordinal {direction}")
         } else if selection.chronological {
             format!(
-                "json_extract(r.payload,'$.year') IS NULL, \
-             json_extract(r.payload,'$.year') {direction}, \
-             aede_album_title(json_extract(r.payload,'$.title'),aede_normalize(json_extract(r.payload,'$.title'))) {direction}, r.ordinal"
+                "r.year IS NULL, \
+             r.year {direction}, \
+             aede_album_title(r.title,aede_normalize(r.title)) {direction}, r.ordinal"
             )
         } else if selection.by_name {
             format!("{sort_key} {direction}, r.ordinal ASC")
@@ -923,15 +918,15 @@ impl Reader {
                 .collect::<rusqlite::Result<BTreeMap<_, _>>>()
         };
         let years = if album {
-            let year = "json_extract(r.payload,'$.year')";
+            let year = "r.year";
             format!("SELECT {year},count(*) {from} AND {year} IS NOT NULL GROUP BY 1")
         } else {
-            let year = "json_extract(release.payload,'$.year')";
+            let year = "release.year";
             format!(
                 "WITH selected AS (SELECT r.ordinal AS id {from})
                  SELECT {year},count(DISTINCT selected.id) FROM selected
                  JOIN browse_artist_release ar ON ar.artist=selected.id
-                 JOIN catalog_row release ON release.kind='release' AND release.ordinal=ar.release
+                 JOIN catalog_release release ON release.kind='release' AND release.ordinal=ar.release
                  WHERE {year} IS NOT NULL GROUP BY 1"
             )
         };
@@ -1014,12 +1009,12 @@ impl Reader {
         kind: EntityKind,
         id: Id,
     ) -> Result<(), StoreError> {
-        self.rows(tables, "credit", "SELECT ordinal,payload FROM catalog_row WHERE kind='credit' AND json_extract(payload,'$.entity_kind')=? AND json_extract(payload,'$.entity_id')=?", params![kind.as_str(),id])
+        self.rows(tables, "credit", "SELECT ordinal,payload FROM catalog_credit WHERE kind='credit' AND entity_kind=? AND entity_id=?", params![kind.as_str(),id])
     }
 
     fn genres(&self, tables: &mut Tables, releases: &[Id]) -> Result<(), StoreError> {
         for id in releases {
-            self.rows(tables, "genre_link", "SELECT ordinal,payload FROM catalog_row WHERE kind='genre_link' AND json_extract(payload,'$.entity_kind')='release' AND json_extract(payload,'$.entity_id')=?", [id])?;
+            self.rows(tables, "genre_link", "SELECT ordinal,payload FROM catalog_genre_link WHERE kind='genre_link' AND entity_kind='release' AND entity_id=?", [id])?;
         }
         for id in fields(tables, "genre_link", "genre_id") {
             self.get(tables, "genre", id)?;
@@ -1039,7 +1034,7 @@ impl Reader {
             &mut tables,
             "artist",
             "SELECT a.ordinal,a.payload FROM browse_principal_artist p
-             CROSS JOIN catalog_row a ON a.kind='artist' AND a.ordinal=p.id
+             CROSS JOIN catalog_artist a ON a.kind='artist' AND a.ordinal=p.id
              WHERE p.id>=? ORDER BY p.id LIMIT ?",
             params![first_id, sql_count(limit)?],
         )?;
@@ -1051,8 +1046,8 @@ impl Reader {
             self.rows(
                 &mut tables,
                 "release",
-                "SELECT ordinal,payload FROM catalog_row
-                 WHERE kind='release' AND json_extract(payload,'$.album_artist_id') BETWEEN ? AND ?",
+                "SELECT ordinal,payload FROM catalog_release
+                 WHERE kind='release' AND album_artist_id BETWEEN ? AND ?",
                 params![first, last],
             )?;
         }
@@ -1084,7 +1079,7 @@ impl Reader {
                 releases.insert(release);
                 associations.insert((*id, release));
             }
-            self.rows(&mut tables, "relation", "SELECT ordinal,payload FROM catalog_row WHERE kind='relation' AND json_extract(payload,'$.source_kind')='artist' AND json_extract(payload,'$.source_id')=? AND json_extract(payload,'$.target_kind')='artist' AND json_extract(payload,'$.kind')='collaborated'", [id])?;
+            self.rows(&mut tables, "relation", "SELECT ordinal,payload FROM catalog_relation WHERE kind='relation' AND source_kind='artist' AND source_id=? AND target_kind='artist' AND relation_kind='collaborated'", [id])?;
         }
         for (ordinal, (artist, release)) in associations.into_iter().enumerate() {
             let mut edge = Json::obj();
@@ -1237,7 +1232,7 @@ impl Reader {
     fn with_analyses(
         &self,
         data_dir: &Path,
-        mut tables: Tables,
+        tables: Tables,
         file_evidence: bool,
     ) -> Result<Catalog, StoreError> {
         let paths = tables
@@ -1247,11 +1242,6 @@ impl Reader {
             .filter_map(|row| row.field_str("path"))
             .collect::<BTreeSet<_>>();
         let retained = crate::conclusions::load(&crate::conclusions::conclusions_path(data_dir))?;
-        if retained.is_none() {
-            for path in &paths {
-                self.rows(&mut tables, "analysis", "SELECT ordinal,payload FROM catalog_row WHERE kind='analysis' AND json_extract(payload,'$.path')=?", [path])?;
-            }
-        }
         let mut catalog = self.graph(tables)?;
         if let Some(retained) = retained {
             if file_evidence {
@@ -1278,8 +1268,8 @@ impl Reader {
         self.rows(
             &mut tables,
             "label",
-            "SELECT ordinal,payload FROM catalog_row
-             WHERE kind='label' AND json_extract(payload,'$.key')=?",
+            "SELECT ordinal,payload FROM catalog_label
+             WHERE kind='label' AND key=?",
             [key],
         )?;
         self.graph(tables)
@@ -1301,8 +1291,8 @@ impl Reader {
     /// The first three distinct, valid edition identifiers attached to this label.
     pub fn label_logo_editions(&self, label: Id) -> Result<Vec<String>, StoreError> {
         let mut statement = self.sql.prepare(
-            "SELECT DISTINCT lower(json_extract(c.payload,'$.mbid')) AS id
-             FROM browse_label_release b JOIN catalog_row c
+            "SELECT DISTINCT lower(c.mbid) AS id
+             FROM browse_label_release b JOIN catalog_release c
                ON c.kind='release' AND c.ordinal=b.release
              WHERE b.label=? AND length(id)=36
                AND substr(id,9,1)='-' AND substr(id,14,1)='-'
@@ -1325,7 +1315,7 @@ impl Reader {
 
     fn label_releases(&self, tables: &mut Tables, labels: &[Id]) -> Result<(), StoreError> {
         for label in labels {
-            self.rows(tables, "release", "SELECT c.ordinal,c.payload FROM browse_label_release b JOIN catalog_row c ON c.kind='release' AND c.ordinal=b.release WHERE b.label=?", [label])?;
+            self.rows(tables, "release", "SELECT c.ordinal,c.payload FROM browse_label_release b JOIN catalog_release c ON c.kind='release' AND c.ordinal=b.release WHERE b.label=?", [label])?;
         }
         for id in fields(tables, "release", "album_artist_id") {
             self.get(tables, "artist", id)?;

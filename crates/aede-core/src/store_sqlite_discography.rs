@@ -17,7 +17,7 @@ impl Reader {
             &mut tables,
             "release",
             "SELECT r.ordinal,r.payload FROM browse_artist_release a
-             CROSS JOIN catalog_row r ON r.kind='release' AND r.ordinal=a.release
+             CROSS JOIN catalog_release r ON r.kind='release' AND r.ordinal=a.release
              WHERE a.artist=?",
             [artist],
         )?;
@@ -25,9 +25,9 @@ impl Reader {
             &mut tables,
             "track",
             "SELECT t.ordinal,t.payload FROM browse_artist_release a
-             CROSS JOIN catalog_row r ON r.kind='release' AND r.ordinal=a.release
+             CROSS JOIN catalog_release r ON r.kind='release' AND r.ordinal=a.release
              CROSS JOIN json_each(r.payload,'$.track_ids') p
-             CROSS JOIN catalog_row t ON t.kind='track' AND t.ordinal=p.value
+             CROSS JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value
              WHERE a.artist=?",
             [artist],
         )?;

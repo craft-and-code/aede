@@ -19,7 +19,7 @@ impl Reader {
         self.rows(
             &mut tables,
             "release",
-            "SELECT ordinal,payload FROM catalog_row WHERE kind='release'",
+            "SELECT ordinal,payload FROM catalog_release WHERE kind='release'",
             [],
         )?;
         // Release references include the primary artist key, including cover aliases.
@@ -28,10 +28,10 @@ impl Reader {
         let mut catalog = self.graph(tables)?;
         let mut cues = Tables::new();
         self.rows(&mut cues, "release",
-            "SELECT r.ordinal,r.payload FROM catalog_row r
-             JOIN catalog_row t ON t.kind='track' AND t.ordinal=json_extract(r.payload,'$.track_ids[0]')
-             WHERE r.kind='release' AND json_extract(r.payload,'$.release_group_id') IS NULL
-             AND json_extract(r.payload,'$.mbid') IS NULL AND json_extract(t.payload,'$.image_member') IS NOT NULL", [])?;
+            "SELECT r.ordinal,r.payload FROM catalog_release r
+             JOIN catalog_track t ON t.kind='track' AND t.ordinal=json_extract(r.payload,'$.track_ids[0]')
+             WHERE r.kind='release' AND r.release_group_id IS NULL
+             AND r.mbid IS NULL AND json_extract(t.metadata_json,'$.image_member') IS NOT NULL", [])?;
         let candidates = self.graph(cues)?;
         if !candidates.releases.is_empty() {
             let keys: BTreeSet<_> = candidates

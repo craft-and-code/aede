@@ -94,8 +94,8 @@ impl Reader {
             self.get(&mut tables, "artist", id)?;
         }
         let mut links = self.sql.prepare(
-            "SELECT ordinal,payload FROM catalog_row WHERE kind='genre_link'
-             AND json_extract(payload,'$.entity_kind')=? AND json_extract(payload,'$.entity_id')=?",
+            "SELECT ordinal,payload FROM catalog_genre_link WHERE kind='genre_link'
+             AND entity_kind=? AND entity_id=?",
         )?;
         let recordings = fields(&tables, "track", "recording_id");
         for (kind, ids) in [

@@ -95,7 +95,6 @@ fn m2_checkpoint_audit_index_preparation_recovers_an_interrupted_index_transacti
                  DROP INDEX browse_credit_target;
                  DROP INDEX browse_genre_target;
                  DROP INDEX browse_relation_artist;
-                 DROP INDEX browse_analysis_path;
                  DROP TABLE browse_label_release;",
                 )
                 .unwrap();
@@ -692,20 +691,22 @@ fn artist_artwork_reads_principal_folders_without_guest_releases() {
 #[test]
 fn finding_a_late_ordinary_track_does_not_scan_other_tracks() {
     let sql = Connection::open_in_memory().unwrap();
+    // Query-cost fixtures deliberately omit the rest of the graph.
+    sql.pragma_update(None, "foreign_keys", false).unwrap();
     sql.execute_batch(SCHEMA).unwrap();
     sql.execute_batch(
         "WITH RECURSIVE sequence(id) AS (
              VALUES(0) UNION ALL SELECT id+1 FROM sequence WHERE id<1023
          )
          INSERT INTO catalog_row
-         SELECT 'track',id,json_object('file_id',id,'title','Track') FROM sequence
+         SELECT 'track',id,json_object('file_id',id,'recording_id',id,'title','Track') FROM sequence
          UNION ALL
-         SELECT 'file',id,json_object('path','/music/'||id) FROM sequence;
+         SELECT 'file',id,json_object('size',1,'mtime',1,'codec','flac','container','flac','lossless',json('true'),'has_embedded_art',json('false'),'path','/music/'||id) FROM sequence;
          INSERT INTO catalog_row VALUES
-           ('file',1024,json_object('path','/music/image')),
-           ('track',1024,json_object('file_id',1024,'title','Track','image_member','audio.flac')),
-           ('file',1025,json_object('path','/music/sacd')),
-           ('track',1025,json_object('file_id',1025,'title','Track','sacd',json_object()));",
+           ('file',1024,json_object('size',1,'mtime',1,'codec','flac','container','iso','lossless',json('true'),'has_embedded_art',json('false'),'path','/music/image')),
+           ('track',1024,json_object('file_id',1024,'recording_id',1024,'title','Track','image_member','audio.flac')),
+           ('file',1025,json_object('size',1,'mtime',1,'codec','flac','container','iso','lossless',json('true'),'has_embedded_art',json('false'),'path','/music/sacd')),
+           ('track',1025,json_object('file_id',1025,'recording_id',1025,'title','Track','sacd',json_object()));",
     )
     .unwrap();
     navigation::install(&sql).unwrap();

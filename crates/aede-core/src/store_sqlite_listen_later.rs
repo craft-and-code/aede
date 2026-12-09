@@ -54,13 +54,13 @@ impl Reader {
 
         artists.extend(performing_credits(&tables).filter_map(|row| row.field_u32("artist_id")));
         let mut artist_releases = self.sql.prepare(
-            "SELECT ordinal,payload FROM catalog_row WHERE kind='release'
-             AND json_extract(payload,'$.album_artist_id')=?",
+            "SELECT ordinal,payload FROM catalog_release WHERE kind='release'
+             AND album_artist_id=?",
         )?;
         let mut artist_credits = self.sql.prepare(
-            "SELECT ordinal,payload FROM catalog_row WHERE kind='credit'
-             AND json_extract(payload,'$.artist_id')=?
-             AND json_extract(payload,'$.entity_kind') IN ('track','release')",
+            "SELECT ordinal,payload FROM catalog_credit WHERE kind='credit'
+             AND artist_id=?
+             AND entity_kind IN ('track','release')",
         )?;
         for id in artists {
             self.get(&mut tables, "artist", id)?;

@@ -14,6 +14,8 @@ fn building_facets_without_composers_does_not_rescan_all_credits_per_track() {
 
 fn facet_build_steps(tracks: i64) -> i32 {
     let sql = Connection::open_in_memory().unwrap();
+    // Query-cost fixtures deliberately omit the rest of the graph.
+    sql.pragma_update(None, "foreign_keys", false).unwrap();
     sql.execute_batch(SCHEMA).unwrap();
     sql.execute(
         "WITH RECURSIVE sequence(id) AS (
@@ -21,11 +23,11 @@ fn facet_build_steps(tracks: i64) -> i32 {
          )
          INSERT INTO catalog_row
          SELECT 'credit',id,json_object('entity_kind','track','entity_id',id,
-                                        'role','performer','artist_id',id) FROM sequence
+                                        'role','performer','artist_id',id,'source','tags') FROM sequence
          UNION ALL
-         SELECT 'track',id,json_object('release_id',0,'recording_id',id) FROM sequence
+         SELECT 'track',id,json_object('file_id',id,'title','Track','release_id',0,'recording_id',id) FROM sequence
          UNION ALL
-         SELECT 'recording',id,json_object('work_ids',json_array(id)) FROM sequence",
+         SELECT 'recording',id,json_object('title','Recording','key','recording','work_ids',json_array(id)) FROM sequence",
         params![tracks],
     )
     .unwrap();
@@ -47,6 +49,8 @@ fn building_artist_genres_skips_track_genres_and_preserves_release_genres() {
 
 fn artist_genre_build_steps(track_genres: i64) -> i32 {
     let sql = Connection::open_in_memory().unwrap();
+    // Query-cost fixtures deliberately omit the rest of the graph.
+    sql.pragma_update(None, "foreign_keys", false).unwrap();
     sql.execute_batch(SCHEMA).unwrap();
     sql.execute_batch(INDEXES).unwrap();
     sql.execute_batch(FACET_INDEXES).unwrap();
