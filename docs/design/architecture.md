@@ -26,7 +26,7 @@ crates/
     src/text.rs       name normalization (how entities are matched)
     src/json.rs       minimal JSON reader and writer
     src/clock.rs      the one unit of time the catalog stores
-    schema.sql        a relational mirror of the model, kept as documentation
+    schema.sql        the executed typed SQLite catalogue schema
   aede-dsp/         reusable processing of decoded audio samples
   aede-devices/     explicit LAN discovery and original-audio device controllers
     src/lib.rs       public discovery/casting entry points and option validation
@@ -64,7 +64,7 @@ The graph is already usable at M0, with no network access at all: `aede artist "
 
 ## A few choices worth knowing about
 
-**The catalog can use embedded SQLite.** `aede migrate-sqlite` selects a per-directory SQLite catalogue with versioned graph rows and an indexed track list. The portable JSON representation continues to mirror `schema.sql`. See [Embedded SQLite catalogue](../coding/sqlite-track-prototype.md).
+**The catalog can use embedded SQLite.** `aede migrate-sqlite` selects a per-directory SQLite catalogue with dedicated typed graph tables and indexed presentation. Tags and variable metadata remain JSON; account and personal stores remain independent JSON files. `schema.sql` is executed by catalogue publication and migration. See [Embedded SQLite catalogue](../coding/sqlite-track-prototype.md).
 
 **Raw tags are kept per file.** The graph can therefore be rebuilt entirely without touching the disk, which is what makes the incremental scan possible and will allow undoing an automatic correction.
 
@@ -122,7 +122,7 @@ Formatting is `rustfmt` (`rustfmt.toml`); Prettier only covers Markdown, JSON, Y
 
 ## Catalog storage measurements
 
-Before SQLite, each command hydrated the complete JSON graph, and scans rewrote it in full. SQLite now stores catalogue rows and indexes in a single transactional publication. The server starts from the header and uses indexed reads for public presentation. Operations that need the full graph load it on demand. The [complete server measurements](../coding/sqlite-track-prototype.md#indexed-presentation-at-one-million-tracks) compare the startup paths at one million tracks.
+Before SQLite, each command hydrated the complete JSON graph, and scans rewrote it in full. SQLite now stores typed catalogue entities, ordered association tables and indexes in a single transactional publication. The server starts from the header and uses indexed reads for public presentation. Operations that need the full graph load it on demand. The [complete server measurements](../coding/sqlite-track-prototype.md#indexed-presentation-at-one-million-tracks) compare the startup paths at one million tracks.
 
 A historical synthetic library — twelve tracks an album, ten albums an artist, the thirteen tags a well-tagged file carries — built through the real `builder` and saved through the real `store`. Each figure came from a **fresh process**, because a first attempt that built and loaded in one run held two catalogs at once and overstated the memory by a third. These are pre-M2 measurements; the current, reproducible baseline is in [M2 storage benchmark](../coding/m2-storage-benchmark.md):
 

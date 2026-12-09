@@ -12,9 +12,21 @@ Run this once with the updated Aède executable. It validates the legacy catalog
 
 ## Storage and track reads
 
-The current catalogue storage is hybrid: `catalog_header.payload` and `catalog_row.payload` contain versioned JSON documents, while SQL indexes and derived association tables serve bounded searches and pages. There is no separate normalized SQL table with typed columns for each graph entity. Accounts, personal data, sources and conclusions remain independent stores; JSON also remains the portable import/export and HTTP representation.
+The current catalogue uses schema version 2 with dedicated `STRICT` tables for files, artists, releases (editions), release groups, tracks, recordings, works, labels, genres, credits, relations and genre links. Stable scalar properties have typed columns. Ordered child tables retain aliases, release labels/tracks, release-group editions and recording/work links, including their original order and accepted repetitions. Deferred foreign keys validate the graph in one transaction. The executed schema is [schema.sql](../../crates/aede-core/schema.sql); the [PlantUML source](../design/catalogue-storage.puml) and [rendered relationship diagram](../design/catalogue-storage.svg) shows the main families.
 
-Aède writes versioned catalogue rows and search and association indexes into a private staging file. A single SQLite transaction commits the graph and indexes together before publication. Current graph writes replace the complete database. Allow room for the original JSON and a second SQLite file during publication. Existing SQLite catalogues install the additional association indexes once, through `migrate-sqlite` or at startup. An interrupted index transaction may leave a hot rollback journal. Protected index preparation and catalogue replacement recover only SQLite’s `SQLITE_READONLY_ROLLBACK` case through a writable connection, then repeat validation before indexing or publication. Replacement retains the recovered revision; a recovery failure cannot become a successful restore over the old journal. Pure readers remain read-only, and unrelated corruption/future-format checks retain their ordinary refusal or explicit-restore rules.
+`metadata_json` retains tags, variable image/SACD metadata, credit attributes and unknown extension properties. The small catalogue header remains JSON metadata. Per-kind codec views reconstruct the existing JSON representation for bounded presentation rows and portable backups; they do not store a second payload. Filtering and joins use typed columns and indexes. `catalog_row` is a compatibility view for the shared row writer and complete graph reader, not a physical generic JSON table.
+
+Accounts, preferences, ratings, personal notes, favourites, playlists, physical collections, listening history, parental settings, external-source claims and retained conclusions stay in their existing independent JSON stores. Migration does not rewrite account or personal JSON files. Stable catalogue IDs, keys and ordered references are preserved, so existing account-owned references still resolve. Portable JSON backup/export and restore retain their public formats and account scope. A large personal history still has the existing JSON rewrite cost; this catalogue change does not claim to remove it.
+
+New publications write the graph and derived indexes into a private staging database with foreign keys enabled, check integrity and atomically publish it. The data-directory writer lock remains required. Catalogue mutations still replace the complete database: allow room for the staging file and migration backup. An external WAL connection must release the catalogue before file replacement; failure to leave WAL mode refuses replacement instead of publishing over a live WAL.
+
+### Upgrade an existing SQLite catalogue
+
+`migrate-sqlite` and server startup upgrade schema 1 under the writer lock. Read-only operations can still load schema 1 but do not migrate it. The upgrader first validates the complete source graph and supported portable format. It takes an immediate SQLite transaction to exclude concurrent writers, then uses SQLite's online backup API to publish a protected `catalog-v1-N.sqlite3.bak` snapshot, including committed WAL pages. Existing backups are never overwritten. Only the catalogue is copied; personal data stays in JSON beside it.
+
+The upgrade replaces the generic rows and indexes in one SQLite transaction. It retains header/revision values, validates every canonical field, ordered list and row count against the source, and checks foreign keys and SQLite integrity before commit. Verification streams rows rather than retaining a second complete graph and two JSON trees. Foreign-key child indexes are created before bulk insertion so later parent inserts do not repeatedly scan all children. Unknown row families and future/corrupt formats are refused. A failed schema or validation step rolls back; its already-published backup remains available. Retrying is safe, and an already-upgraded database is unchanged. Earlier engines refuse schema 2. Restore the retained schema-1 snapshot only with all engine and SQLite sessions closed; it represents the catalogue before migration and does not roll back personal JSON.
+
+An interrupted index transaction may leave a hot rollback journal. Protected preparation and replacement recover only SQLite's `SQLITE_READONLY_ROLLBACK` case through a writable connection, then repeat validation. Pure readers remain read-only. Independent analysis evidence is preserved through the existing conclusions store rather than being folded into catalogue tables.
 
 The server opens the catalogue header and starts without decoding the full graph. The library summary, presentation pages for artists, albums and global tracks, and label reads select their rows from SQLite. They use the existing presentation rules, including live artwork availability and source evidence. Other routes still load the graph on demand where required, including supervised-account projections.
 
@@ -25,6 +37,25 @@ For a catalogue that advertises `catalogue_on_demand`, the native and Web client
 The Tracks view reads its page and initial counts from the same SQLite revision. A derived year/initial table supplies the counts for an empty text query; a text-filtered aggregate keeps the existing browsing-rule semantics. Biography lookups use a derived name-prefix index and read only matching entities and their context. Exact album/artist track pages, booklets, lyrics and waveforms also avoid full graph hydration. The indexes are built by the next server start or catalogue publication; there is no audio rescan and no change to the portable JSON format.
 
 A single private collection definition reads the account store alone. A private Listen Later queue with no entries also needs no catalogue. For an unrestricted account with only tracks queued, one SQLite snapshot supplies their sources and album references. Queues containing albums still need the artist-discography and performing-credit graph for their artist selection state.
+
+## Normalized storage qualification, 2026-12-09
+
+A synthetic fixture from `catalog_bench generate 10000` contains 10,000 tracks, 834 editions and 84 artists. Upgrading an existing indexed schema-1 snapshot with the development CLI completed in about 25 seconds in one local run while other verification was active. This is a functional volume check, not a release-performance target. No music, user account, installed App or real library was used.
+
+Read-only SQL probes used the same SQLite 3.54.0 runtime for both databases, nine warm samples per query and exact canonical JSON/result hashes. All six result hashes matched. Plans seek the typed primary keys or named indexes rather than extracting the filtering scalar from a stored row payload.
+
+| Probe | Schema 1 median | Schema 2 median |
+| --- | ---: | ---: |
+| Last 50 track JSON rows | 0.018 ms | 0.079 ms |
+| Exact artist JSON row | 0.008 ms | 0.008 ms |
+| Four artist edition JSON rows | 0.009 ms | 0.031 ms |
+| Exact source-file JSON row | 0.007 ms | 0.012 ms |
+| Edition count for a year interval | 0.683 ms | 0.032 ms |
+| Track count joined to edition years | 10.360 ms | 0.423 ms |
+
+Reconstructing JSON adds work to simple row reads; these results do not claim every request is faster. Typed filtering avoids repeatedly decoding row JSON. The fixture used 41,533,440 bytes before migration and 30,003,200 bytes of live pages afterwards (about 28% less). The in-place upgrade retained free pages: its physical file was 44,380,160 bytes, including 14,376,960 reusable bytes. The next normal atomic catalogue publication creates a fresh database; migration itself does not run an expensive post-commit `VACUUM`. Allow disk space for the retained backup and upgrade pages.
+
+These SQL probes exclude HTTP, UI rendering, cold caches, NAS and million-track acceptance. Historical measurements below retain their original scope and schema version.
 
 ## Reproduce a complete server startup measurement
 
@@ -44,6 +75,8 @@ Each run starts a fresh server on loopback and reports elapsed time from process
 
 ## Complete server measurements, 2026-11-12
 
+These historical measurements use schema 1; they do not measure normalized schema 2.
+
 Before indexed presentation, Aède hydrated the full graph at startup. Apple M2 Pro, 16 GB RAM, macOS 27.0.1, local SSD. Two runs per format used the same release executable and synthetic catalogue (1,000,000 tracks, 83,334 albums and 8,334 artists). All four requests returned the expected total and the same first 50 rows in the same order.
 
 | Catalogue | Run | Catalogue loaded, HTTP status | First 50-track page | Peak RSS |
@@ -56,6 +89,8 @@ Before indexed presentation, Aède hydrated the full graph at startup. Apple M2 
 The one-time migration took 137.94 s. It retained the 2.20 GB source JSON and produced a 3.94 GB SQLite file including the search index. SQLite reduced peak resident memory in this run but took about eight seconds longer to start. Both formats still build the complete in-memory graph before the server accepts requests. The SQLite reader also reconstructs the intermediate JSON tree before decoding that graph. These timings do not qualify a NAS, a real audio library, a full Phémios synchronization or concurrent playback. Peak RSS does not measure compressed or swapped memory.
 
 ## Indexed presentation at one million tracks
+
+These historical measurements use schema 1.
 
 Same synthetic catalogue, Mac and loopback protocol as above. Aède ran from the release CLI. All three first-page hashes matched the JSON and previous SQLite runs.
 

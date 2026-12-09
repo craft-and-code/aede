@@ -69,10 +69,10 @@ Domain vocabulary follows MusicBrainz terminology.
 
 ### Storage
 
-The persisted JSON representation mirrors `schema.sql`.
+`crates/aede-core/schema.sql` is the executed catalogue schema. Typed tables hold stable catalogue fields; tags and variable metadata remain JSON. Independent personal/account stores and portable backups retain their JSON representations.
 
-- One persisted concept corresponds to one schema concept.
-- Incompatible storage changes require a `FORMAT_VERSION` change.
+- Catalogue tables retain domain vocabulary; independent personal/account JSON stores must not be moved into this schema.
+- Incompatible portable JSON changes require a `FORMAT_VERSION` change; the SQLite backend schema has its own version and migration.
 - Adding an optional field is normally backward-compatible and does not require a format bump.
 - Derived/inferred data has its own rule/versioning mechanism where required.
 
