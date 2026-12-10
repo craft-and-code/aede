@@ -7,7 +7,9 @@ pub type TruePeak = LinkedTruePeak<2>;
 /// One linked detector for a fixed number of channels, using the same reconstruction kernel.
 pub struct LinkedTruePeak<const N: usize> {
     taps: [[f64; PHASES]; HISTORY],
-    delay: [[f64; HISTORY]; N],
+    delay: [[f64; 2 * HISTORY]; N],
+    position: usize,
+    nonzero_history: [usize; N],
     peak: f64,
 }
 impl<const N: usize> Default for LinkedTruePeak<N> {
@@ -40,20 +42,37 @@ impl<const N: usize> LinkedTruePeak<N> {
             // Independent phase accumulators can be vectorized without
             // reassociating any channel's f64 multiply/add sequence.
             taps: std::array::from_fn(|k| std::array::from_fn(|p| taps[p][k])),
-            delay: [[0.; HISTORY]; N],
+            delay: [[0.; 2 * HISTORY]; N],
+            position: 0,
+            nonzero_history: [0; N],
             peak: 0.,
         }
     }
     /// One frame returns the largest estimate resolved at this input instant.
     pub fn push(&mut self, frame: [f64; N]) -> Result<f64, Error> {
         super::validate(&[frame])?;
+        Ok(self.push_validated(frame))
+    }
+    /// Only call with PCM already admitted by the enclosing processor.
+    pub(super) fn push_validated(&mut self, frame: [f64; N]) -> f64 {
+        self.position = (self.position + HISTORY - 1) % HISTORY;
         let mut peak = 0_f64;
         for (ch, &value) in frame.iter().enumerate() {
-            self.delay[ch].copy_within(0..HISTORY - 1, 1);
-            self.delay[ch][0] = value;
+            if value == 0. && self.nonzero_history[ch] == 0 {
+                continue;
+            }
+            self.nonzero_history[ch] = if value == 0. {
+                self.nonzero_history[ch] - 1
+            } else {
+                HISTORY
+            };
+            // Mirror each write so filtering still reads the taps in the original order.
+            let delay = &mut self.delay[ch];
+            delay[self.position] = value;
+            delay[self.position + HISTORY] = value;
             peak = peak.max(value.abs());
             let mut values = [0.; PHASES];
-            for (taps, &sample) in self.taps.iter().zip(&self.delay[ch]) {
+            for (taps, &sample) in self.taps.iter().zip(&delay[self.position..][..HISTORY]) {
                 for (value, &tap) in values.iter_mut().zip(taps) {
                     *value += tap * sample;
                 }
@@ -63,7 +82,7 @@ impl<const N: usize> LinkedTruePeak<N> {
             }
         }
         self.peak = self.peak.max(peak);
-        Ok(peak)
+        peak
     }
     /// Account for pending interpolation after a finite programme, not at natural joins.
     pub fn finish(&mut self) -> Result<f64, Error> {
@@ -76,11 +95,14 @@ impl<const N: usize> LinkedTruePeak<N> {
         self.peak
     }
     pub fn dbtp(&self) -> f64 {
-        if self.peak == 0. {
-            f64::NEG_INFINITY
-        } else {
-            20. * self.peak.log10()
-        }
+        peak_db(self.peak)
+    }
+}
+pub(super) fn peak_db(peak: f64) -> f64 {
+    if peak == 0. {
+        f64::NEG_INFINITY
+    } else {
+        20. * peak.log10()
     }
 }
 #[cfg(test)]

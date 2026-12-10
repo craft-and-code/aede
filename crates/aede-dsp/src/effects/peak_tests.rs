@@ -25,7 +25,7 @@ fn scalar_taps() -> [[f64; HISTORY]; PHASES] {
     taps
 }
 
-fn matches_scalar<const N: usize>() {
+fn matches_scalar<const N: usize>(sparse: bool) {
     let taps = scalar_taps();
     let mut delay = [[0.; HISTORY]; N];
     let mut detector = LinkedTruePeak::<N>::new();
@@ -36,6 +36,10 @@ fn matches_scalar<const N: usize>() {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
+            if sparse && (index + 17 * ch) % (3 * HISTORY) > 2 {
+                // Different channels wake, drain and sleep on both sides of the wrap.
+                return -0.;
+            }
             match index {
                 0..64 => (index == ch) as u8 as f64,
                 64..128 => f64::from_bits(1 + ch as u64),
@@ -62,10 +66,11 @@ fn matches_scalar<const N: usize>() {
 
 #[test]
 fn reconstruction_retains_scalar_bits_in_every_channel_and_finite_tail() {
-    matches_scalar::<1>();
-    matches_scalar::<2>();
-    matches_scalar::<6>();
-    matches_scalar::<8>();
+    matches_scalar::<1>(false);
+    matches_scalar::<2>(false);
+    matches_scalar::<6>(false);
+    matches_scalar::<8>(false);
+    matches_scalar::<8>(true);
 }
 
 #[test]

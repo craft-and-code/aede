@@ -55,7 +55,7 @@ The source tripwire rejects direct allocation, blocking and I/O in reviewed call
 
 ## True-peak throughput without signal reduction
 
-The linked limiter retains its eight interpolation phases, 64 taps per phase, independent output verification, five-millisecond preview, release and ceiling reserve. Phase-adjacent coefficient storage lets the compiler vectorize independent float64 accumulators without reassociating their multiply/add order. Repeated attack patches traverse a separate contiguous gain ring instead of striding through eight-channel PCM; their clock-dependent fractions are prepared once. No new dependency, unsafe implementation, automatic resampling, downmix or reduced-precision path is introduced. Dedicated original-integer and DoP admission/rendering do not enter this processor.
+The linked limiter retains its eight interpolation phases, 64 taps per phase, independent output verification, five-millisecond preview, release and ceiling reserve. Phase-adjacent coefficient storage lets the compiler vectorize independent float64 accumulators without reassociating their multiply/add order. Mirrored delay lines preserve this order without shifting history. Reconstruction skips a channel only once its whole delay is silent, including padded speaker slots in a multichannel bus. Repeated attack patches traverse the contiguous portions of a separate gain ring; their clock-dependent fractions are prepared once. Limiter diagnostics convert observed linear levels to dB on request, preserving the successful block boundary for peak publication. Dedicated original-integer and DoP admission/rendering do not enter this processor.
 
 ```sh
 cargo run -p aede-dsp --example profile_limiter --release --locked --offline -- --seconds 1 --repeats 3

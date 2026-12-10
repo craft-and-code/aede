@@ -1,6 +1,6 @@
 //! Channel-linked lookahead with precomputed attack patches and continuous release.
 //! An independent output detector verifies the requested measured ceiling.
-use super::peak::HISTORY;
+use super::peak::{HISTORY, peak_db};
 use super::{Error, LinkedTruePeak, validate};
 use std::collections::VecDeque;
 /// Additional detection/verification reserve below the requested ceiling.
@@ -42,7 +42,10 @@ pub struct LinkedLimiter<const N: usize> {
     previous_target: f64,
     output: Vec<[f64; N]>,
     finished: bool,
-    stats: LimiterStats,
+    last_output_gain: Option<f64>,
+    minimum_output_gain: f64,
+    input_peak: f64,
+    output_peak: f64,
 }
 impl<const N: usize> LinkedLimiter<N> {
     /// Five milliseconds of attack preview, 100 ms release and 0.5 dB internal verification reserve.
@@ -74,14 +77,24 @@ impl<const N: usize> LinkedLimiter<N> {
             previous_target: 1.,
             output: Vec::new(),
             finished: false,
-            stats: LimiterStats::default(),
+            last_output_gain: None,
+            minimum_output_gain: 1.,
+            input_peak: 0.,
+            output_peak: 0.,
         })
     }
     pub fn latency_frames(&self) -> usize {
         self.latency
     }
     pub fn stats(&self) -> LimiterStats {
-        self.stats
+        // Gain and its minimum suffice for dB readings. Device paths may push one frame at a time.
+        let reduction = |gain: f64| -peak_db(gain);
+        LimiterStats {
+            reduction_db: self.last_output_gain.map_or(0., reduction),
+            maximum_reduction_db: 0_f64.max(reduction(self.minimum_output_gain)),
+            input_peak_dbtp: peak_db(self.input_peak),
+            output_peak_dbtp: peak_db(self.output_peak),
+        }
     }
     pub fn push(&mut self, samples: &[[f64; N]]) -> Result<&[[f64; N]], Error> {
         if self.finished {
@@ -112,7 +125,7 @@ impl<const N: usize> LinkedLimiter<N> {
         Ok(&self.output)
     }
     fn frame(&mut self, frame: [f64; N]) -> Result<(), Error> {
-        let peak = self.detector.push(frame)?;
+        let peak = self.detector.push_validated(frame);
         let target = if peak > self.working {
             self.working / peak
         } else {
@@ -124,34 +137,45 @@ impl<const N: usize> LinkedLimiter<N> {
         // A resolved interpolant spans HISTORY source frames. Hold its gain
         // over that support, and ramp older yet-unemitted frames toward it.
         if target < 1. {
-            let mut delayed = self.gains.iter_mut().rev();
-            for gain in delayed.by_ref().take(HISTORY) {
-                *gain = gain.min(target);
-            }
-            if target < self.previous_target {
-                for (&phase, gain) in self.attack_phases.iter().zip(delayed) {
-                    let ramp = target + (1. - target) * phase;
-                    *gain = gain.min(ramp);
-                }
-            }
+            self.patch_gains(target);
         }
         self.previous_target = target;
         if self.delay.len() > self.latency {
             let frame = self.delay.pop_front().ok_or(Error::InvalidPcm)?;
             let gain = self.gains.pop_front().ok_or(Error::InvalidPcm)?;
             let processed = frame.map(|v| v * gain);
-            self.verification.push(processed)?;
+            // The input was admitted above and a limiter gain is finite and at most one.
+            self.verification.push_validated(processed);
             self.check()?;
-            let reduction = if gain > 0. {
-                -20. * gain.log10()
-            } else {
-                f64::INFINITY
-            };
-            self.stats.reduction_db = reduction;
-            self.stats.maximum_reduction_db = self.stats.maximum_reduction_db.max(reduction);
+            self.last_output_gain = Some(gain);
+            self.minimum_output_gain = self.minimum_output_gain.min(gain);
             self.output.push(processed);
         }
         Ok(())
+    }
+    fn patch_gains(&mut self, target: f64) {
+        let mut held = HISTORY;
+        let mut phases = if target < self.previous_target {
+            self.attack_phases.as_slice()
+        } else {
+            &[]
+        };
+        // Visit the wrapped queue in age order while giving the compiler contiguous loops.
+        let (older, newer) = self.gains.as_mut_slices();
+        for slice in [newer, older] {
+            let count = held.min(slice.len());
+            let (ramp, recent) = slice.split_at_mut(slice.len() - count);
+            held -= count;
+            for value in recent {
+                *value = value.min(target);
+            }
+            let count = ramp.len().min(phases.len());
+            let (applicable, pending) = phases.split_at(count);
+            for (value, &phase) in ramp.iter_mut().rev().take(count).zip(applicable) {
+                *value = value.min(target + (1. - target) * phase);
+            }
+            phases = pending;
+        }
     }
     fn check(&self) -> Result<(), Error> {
         if self.verification.peak() > self.ceiling * (1. + 1e-6) {
@@ -161,8 +185,9 @@ impl<const N: usize> LinkedLimiter<N> {
         }
     }
     fn update_stats(&mut self) {
-        self.stats.input_peak_dbtp = self.detector.dbtp();
-        self.stats.output_peak_dbtp = self.verification.dbtp();
+        // Publish the linear peaks at the same successful block boundary.
+        self.input_peak = self.detector.peak();
+        self.output_peak = self.verification.peak();
     }
 }
 #[cfg(test)]
