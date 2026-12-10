@@ -4,6 +4,7 @@ use rustfft::{Fft, FftPlanner, num_complex::Complex};
 use std::sync::Arc;
 pub(super) const BLOCK: usize = 256;
 const FFT: usize = 2 * BLOCK;
+pub(super) const RESAMPLE_HALF_WIDTH: u32 = 32;
 /// Maximum decoded taps per channel, including any rate adaptation.
 pub const MAX_TAPS: usize = 65536;
 /// A finite mono or stereo FIR, captured independently of its source document.
@@ -95,46 +96,78 @@ impl Impulse {
         }
         // A single sample is a gain operator, independent of sample rate.
         if self.taps.len() == 1 {
-            return Self::new(rate, 2, &self.taps[0]).map(Arc::new);
+            return Self::new(rate, self.channels, &self.taps[0][..self.channels]).map(Arc::new);
         }
         // Redistribute each coefficient through a finite bandlimited kernel.
-        // Keeping both sides adds a documented 32/source-rate delay instead of
-        // silently discarding pre-ringing and changing short responses' DC gain.
-        let ratio = f64::from(rate) / f64::from(self.rate);
-        let half = 32_f64;
-        let frames = ((self.taps.len() as f64 - 1. + 2. * half) * ratio).ceil() as usize + 1;
+        // Keep 32 samples on each side at the lower clock so reductions do not
+        // truncate the anti-aliasing kernel as the passband narrows.
+        let source = u64::from(self.rate);
+        let target = u64::from(rate);
+        let half_numerator = u64::from(RESAMPLE_HALF_WIDTH) * source.max(target);
+        let half = half_numerator as f64 / source as f64;
+        let cutoff = source.min(target) as f64 / target as f64;
+        let frames = (((self.taps.len() - 1) as u64 * target + 2 * half_numerator).div_ceil(source)
+            + 1) as usize;
         if frames > MAX_TAPS {
             return Err(Error::InvalidProfile);
         }
-        let cutoff = ratio.min(1.);
-        let mut output = vec![[0_f64; 2]; frames];
-        for (k, tap) in self.taps.iter().enumerate() {
-            let center = (k as f64 + half) * ratio;
-            let begin = (center - half * ratio).floor().max(0.) as usize;
-            let end = ((center + half * ratio).ceil() as usize + 1).min(frames);
-            let weight = |index: usize| {
-                let distance = (index as f64 - center) / ratio;
+        let fill_kernel = |phase: u64, weights: &mut Vec<f64>| -> Result<(), Error> {
+            let center = (phase + half_numerator) as f64 / source as f64;
+            let width = ((phase + 2 * half_numerator).div_ceil(source) + 1) as usize;
+            weights.clear();
+            weights.extend((0..width).map(|index| {
+                let distance = index as f64 - center;
                 if distance.abs() > half {
                     return 0.;
                 }
                 let x = std::f64::consts::PI * distance * cutoff;
                 let sinc = if x.abs() < 1e-12 { 1. } else { x.sin() / x };
                 let phase = std::f64::consts::PI * distance / half;
-                cutoff * sinc * (0.42 + 0.5 * phase.cos() + 0.08 * (2. * phase).cos())
-            };
-            let sum: f64 = (begin..end).map(weight).sum();
+                sinc * (0.42 + 0.5 * phase.cos() + 0.08 * (2. * phase).cos())
+            }));
+            let sum: f64 = weights.iter().sum();
             if !sum.is_finite() || sum.abs() < 1e-12 {
                 return Err(Error::InvalidProfile);
             }
-            for (index, value) in output.iter_mut().enumerate().take(end).skip(begin) {
-                let factor = weight(index) / sum;
-                for ch in 0..2 {
-                    value[ch] += tap[ch] * factor;
+            for weight in weights {
+                *weight /= sum;
+            }
+            Ok(())
+        };
+        // Common clock ratios repeat a small set of fractional positions. Keep
+        // the cache bounded and reuse one scratch kernel for less common ratios.
+        let period = (self.rate / crate::rate::gcd(self.rate, rate)) as usize;
+        let mut kernels = Vec::new();
+        if period <= 64 && period < self.taps.len() {
+            for index in 0..period {
+                let mut weights = Vec::new();
+                fill_kernel(index as u64 * target % source, &mut weights)?;
+                kernels.push(weights);
+            }
+        }
+        let mut output = vec![[0_f64; 2]; frames];
+        let mut scratch = Vec::new();
+        for (index, tap) in self.taps.iter().enumerate() {
+            let position = index as u64 * target;
+            let begin = (position / source) as usize;
+            let weights = if kernels.is_empty() {
+                fill_kernel(position % source, &mut scratch)?;
+                &scratch
+            } else {
+                &kernels[index % period]
+            };
+            for (value, &weight) in output[begin..begin + weights.len()].iter_mut().zip(weights) {
+                for ch in 0..self.channels {
+                    value[ch] += tap[ch] * weight;
                 }
             }
         }
-        let samples: Vec<_> = output.into_iter().flatten().collect();
-        Self::new(rate, 2, &samples).map(Arc::new)
+        let channels = self.channels;
+        let samples: Vec<_> = output
+            .into_iter()
+            .flat_map(|frame| frame.into_iter().take(channels))
+            .collect();
+        Self::new(rate, channels, &samples).map(Arc::new)
     }
 }
 /// Stereo streaming convolution; finish appends the full FIR tail once.

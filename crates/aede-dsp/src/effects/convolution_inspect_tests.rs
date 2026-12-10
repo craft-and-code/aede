@@ -59,3 +59,11 @@ fn prepared_envelope_matches_the_actual_rendered_impulse_at_a_different_clock() 
         }
     }
 }
+
+#[test]
+fn reducing_the_clock_reports_the_delay_at_the_lower_rate() {
+    let impulse = Arc::new(Impulse::new(384000, 1, &[1., 0.]).unwrap());
+    let view = impulse.inspect(8000).unwrap();
+    assert_eq!(view.adaptation_delay_ms, 4.);
+    assert_eq!(view.dominant_tap_frames, [32, 32]);
+}

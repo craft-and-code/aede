@@ -1,5 +1,5 @@
 //! Bounded inspection off the render thread; decimation retains both signs of every tap.
-use super::{Error, Impulse};
+use super::{Error, Impulse, convolution::RESAMPLE_HALF_WIDTH};
 use rustfft::num_complex::Complex;
 #[derive(Debug)]
 pub struct ImpulseInspection {
@@ -78,7 +78,7 @@ impl Impulse {
             output_rate: rate,
             output_frames: prepared.frames(),
             adaptation_delay_ms: if rate != self.sample_rate() && self.frames() > 1 {
-                32000. / f64::from(self.sample_rate())
+                f64::from(RESAMPLE_HALF_WIDTH) * 1000. / f64::from(rate.min(self.sample_rate()))
             } else {
                 0.
             },

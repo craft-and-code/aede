@@ -294,7 +294,7 @@ impl RateConverter {
     }
 }
 
-fn gcd(mut left: u32, mut right: u32) -> u32 {
+pub(crate) fn gcd(mut left: u32, mut right: u32) -> u32 {
     while right != 0 {
         (left, right) = (right, left % right);
     }

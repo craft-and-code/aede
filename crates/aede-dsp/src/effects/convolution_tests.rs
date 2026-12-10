@@ -78,3 +78,69 @@ fn adapting_an_impulse_preserves_dc_gain_and_physical_frequency_response() {
         );
     }
 }
+
+#[test]
+fn adapting_an_impulse_preserves_its_source_layout() {
+    for (channels, samples) in [
+        (1, &[0.5][..]),
+        (1, &[0.5, 0.25][..]),
+        (2, &[0.5, -0.5][..]),
+        (2, &[0.5, -0.5, 0.25, -0.25][..]),
+    ] {
+        let impulse = Arc::new(Impulse::new(48000, channels, samples).unwrap());
+        for rate in [32000, 96000] {
+            let adapted = impulse.at_rate(rate).unwrap();
+            assert_eq!(adapted.channels(), channels);
+            for &[left, right] in adapted.coefficients() {
+                assert_eq!(right, if channels == 1 { left } else { -left });
+            }
+        }
+    }
+}
+
+#[test]
+fn reducing_the_impulse_rate_rejects_ultrasonic_aliases_and_keeps_the_passband() {
+    for (source_rate, output_rate, pass_hz, stop_hz) in [
+        (96000, 48000, 20000., 28000.),
+        (384000, 8000, 1000., 25000.),
+    ] {
+        let length = source_rate as usize / 20;
+        let impulse = |hz: f64| {
+            let samples: Vec<_> = (0..length)
+                .map(|index| {
+                    let position = std::f64::consts::TAU * index as f64;
+                    let window = 0.5 - 0.5 * (position / length as f64).cos();
+                    window * (position * hz / f64::from(source_rate)).cos()
+                })
+                .collect();
+            Arc::new(Impulse::new(source_rate, 1, &samples).unwrap())
+        };
+        let magnitude = |impulse: &Impulse| {
+            impulse
+                .coefficients()
+                .iter()
+                .enumerate()
+                .map(|(index, tap)| {
+                    Complex::from_polar(
+                        tap[0],
+                        -std::f64::consts::TAU * pass_hz * index as f64
+                            / f64::from(impulse.sample_rate()),
+                    )
+                })
+                .sum::<Complex<f64>>()
+                .norm()
+        };
+        let passband = impulse(pass_hz);
+        let reference = magnitude(&passband);
+        let pass_gain = magnitude(&passband.at_rate(output_rate).unwrap()) / reference;
+        let alias = magnitude(&impulse(stop_hz).at_rate(output_rate).unwrap()) / reference;
+        assert!(
+            alias < 0.001,
+            "{source_rate} -> {output_rate}, aliased amplitude {alias}"
+        );
+        assert!(
+            (pass_gain - 1.).abs() < 0.002,
+            "{source_rate} -> {output_rate}, passband gain {pass_gain}"
+        );
+    }
+}
