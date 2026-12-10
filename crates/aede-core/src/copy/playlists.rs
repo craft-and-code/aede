@@ -15,7 +15,6 @@ impl Plan {
     /// extensions, relative to each destination playlist. The generated
     /// selection follows the caller's track order.
     pub fn prepare_playlists(&mut self, catalog: &Catalog, tracks: &[Id]) -> Result<usize, String> {
-        let omitted = self.remap_playlists()?;
         let mut root_names: BTreeSet<String> = self
             .items
             .iter()
@@ -41,7 +40,7 @@ impl Plan {
                 continue;
             };
             let path = relative_path(Path::new(""), path);
-            if path.contains(['\n', '\r']) {
+            if path.contains(crate::playlist::unsupported_control) {
                 return Err("selected output path cannot be represented in M3U".into());
             }
             paths.insert(id, path);
@@ -52,6 +51,7 @@ impl Plan {
             crate::playlist::Style::Extended,
             |id| paths.get(&id).cloned(),
         );
+        let omitted = self.remap_playlists()?;
         self.items.push(Item {
             image_member: None,
             sacd: None,
@@ -67,7 +67,7 @@ impl Plan {
     /// Rewrite copied M3U companions to the selected audio without adding another playlist.
     /// Source files are untouched; narrowing is counted for the copy preview.
     pub fn remap_playlists(&mut self) -> Result<usize, String> {
-        let mapping: BTreeMap<String, PathBuf> = self
+        let mapping: BTreeMap<PathKey, PathBuf> = self
             .items
             .iter()
             .filter(|item| {
@@ -81,13 +81,18 @@ impl Plan {
             })
             .collect();
         let mut omitted = 0;
-        for item in &mut self.items {
+        let mut updates = Vec::new();
+        for (index, item) in self.items.iter().enumerate() {
             if !item.is_playlist() {
                 continue;
             }
             let text = crate::playlist::read_text(&item.source)?;
             let (rendered, removed) = remap(&text, Some(&item.source), &item.relative, &mapping)?;
             omitted += removed;
+            updates.push((index, rendered));
+        }
+        for (index, rendered) in updates {
+            let item = &mut self.items[index];
             item.size = rendered.len() as u64;
             item.contents = Some(rendered);
         }
@@ -109,14 +114,13 @@ fn remap(
     text: &str,
     source: Option<&Path>,
     output: &Path,
-    mapping: &BTreeMap<String, PathBuf>,
+    mapping: &BTreeMap<PathKey, PathBuf>,
 ) -> Result<(String, usize), String> {
     let mut rendered = String::new();
     let mut pending = Vec::new();
     let mut omitted = 0;
     for line in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
+        if line.trim().is_empty() {
             continue;
         }
         if line == "#EXTM3U" {
@@ -127,9 +131,9 @@ fn remap(
             pending.push(line);
             continue;
         }
-        // Match both M3U readers: a URI separator cannot become a native
-        // relative path, while a colon alone may belong to a name or drive.
-        if line.contains("://") {
+        // A URI separator cannot become a native path. `lines` has already
+        // handled CRLF; stripping a remaining CR could name another file.
+        if line.contains("://") || line.contains('\r') {
             pending.clear();
             omitted += 1;
             continue;
@@ -142,20 +146,19 @@ fn remap(
             )),
             _ => path_key(line),
         };
-        let Some(target) = mapping.get(&key) else {
+        let Some(target) = remap_target(mapping, key) else {
             pending.clear();
             omitted += 1;
             continue;
         };
         for comment in pending.drain(..) {
-            rendered.push_str(comment);
+            rendered.push_str(&comment.replace(crate::playlist::unsupported_control, " "));
             rendered.push('\n');
         }
         let path = relative_path(output.parent().unwrap_or_else(|| Path::new("")), target);
-        if path.contains(['\n', '\r']) {
+        if path.contains(crate::playlist::unsupported_control) {
             return Err(format!(
-                "{}: output path cannot be represented in M3U",
-                target.display()
+                "{target:?}: output path cannot be represented in M3U"
             ));
         }
         crate::playlist::push_path(&mut rendered, &path);
@@ -163,10 +166,53 @@ fn remap(
     Ok((rendered, omitted))
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct PathKey {
+    windows: bool,
+    folded: String,
+    ordinary: Option<String>,
+    spelling: String,
+}
+
+impl PathKey {
+    fn matching_spelling(&self) -> &str {
+        self.ordinary.as_deref().unwrap_or(&self.spelling)
+    }
+}
+
+fn remap_target(mapping: &BTreeMap<PathKey, PathBuf>, key: PathKey) -> Option<&PathBuf> {
+    if let Some(target) = mapping.get(&key) {
+        return Some(target);
+    }
+    if !key.windows {
+        return None;
+    }
+    // Namespace variants can share a match without merging distinct source
+    // spellings. Use exact case across variants before the folded fallback.
+    let mut candidates = mapping
+        .range(
+            PathKey {
+                windows: true,
+                folded: key.folded.clone(),
+                ordinary: None,
+                spelling: String::new(),
+            }..,
+        )
+        .take_while(|(path, _)| path.windows && path.folded == key.folded);
+    let mut same_case = candidates
+        .clone()
+        .filter(|(path, _)| path.matching_spelling() == key.matching_spelling());
+    if let Some((_, target)) = same_case.next() {
+        return same_case.next().is_none().then_some(target);
+    }
+    let (_, target) = candidates.next()?;
+    candidates.next().is_none().then_some(target)
+}
+
 /// Lexical normalization also supports Windows source playlists on Unix test
 /// hosts. Backslashes are separators only for a Windows absolute spelling.
-fn path_key(path: &str) -> String {
-    let windows = crate::playlist::windows_absolute(path);
+fn path_key(path: &str) -> PathKey {
+    let windows = crate::playlist::windows_absolute(path) || path.starts_with("//");
     let normalized = if windows {
         path.replace('\\', "/")
     } else {
@@ -182,12 +228,44 @@ fn path_key(path: &str) -> String {
             _ => parts.push(part),
         }
     }
-    let key = format!(
+    let spelling = format!(
         "{}{}",
         if normalized.starts_with('/') { "/" } else { "" },
         parts.join("/")
     );
-    if windows { key.to_lowercase() } else { key }
+    let ordinary = if windows {
+        ordinary_windows_spelling(&spelling)
+    } else {
+        None
+    };
+    let folded = if windows {
+        ordinary.as_deref().unwrap_or(&spelling).to_lowercase()
+    } else {
+        spelling.clone()
+    };
+    PathKey {
+        windows,
+        folded,
+        ordinary,
+        spelling,
+    }
+}
+
+/// A verbatim drive or share has an ordinary alias when its names can keep their spelling.
+fn ordinary_windows_spelling(spelling: &str) -> Option<String> {
+    let tail = spelling.strip_prefix("/?/")?;
+    let (root, path) = tail.split_once('/')?;
+    if path
+        .split('/')
+        .any(|name| super::names::adapt(name).is_some())
+    {
+        return None;
+    }
+    if root.eq_ignore_ascii_case("UNC") {
+        path.splitn(3, '/').nth(2)?;
+        return Some(format!("/{path}"));
+    }
+    matches!(root.as_bytes(), [drive, b':'] if drive.is_ascii_alphabetic()).then(|| tail.to_owned())
 }
 
 fn relative_path(base: &Path, target: &Path) -> String {

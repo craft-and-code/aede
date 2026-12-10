@@ -250,7 +250,7 @@ pub(crate) fn command_page(command: &str) -> CommandPage {
             summary: "Show one album's tracks, credits, and sources.",
         },
         "track" => CommandPage {
-            usage: "aede track <title>",
+            usage: "aede track <title|track:REFERENCE>",
             summary: "Show a track's album, credits, tags, and technical facts.",
         },
         "search" => CommandPage {

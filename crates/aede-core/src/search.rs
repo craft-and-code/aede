@@ -51,7 +51,7 @@ pub enum CollectionScope {
 
 /// Retain the result set as a dynamic rule, using the same catalogue matcher.
 pub fn collection_expression(value: &str, scope: CollectionScope) -> Option<String> {
-    (!text::normalize(value).trim().is_empty()).then(|| {
+    (!value.trim().is_empty()).then(|| {
         format!(
             "browse-v1:{}",
             serde_json::json!({
@@ -131,10 +131,10 @@ pub(crate) fn collection_tracks(
 
 /// Search text is literal, including query-language punctuation; this never parses a rule or fetches data.
 pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
-    let needle = text::normalize(value);
-    if needle.trim().is_empty() {
+    let Some(search) = text::SearchText::new(value) else {
         return Matches::default();
-    }
+    };
+    let needle = search.needle();
     let fields = [
         Field::Anything,
         Field::Genre,
@@ -162,7 +162,7 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
     );
     let mut tracks = query::run(&query, context);
     let catalog = context.catalog;
-    let has = |name: &str| text::normalize(name).contains(&needle);
+    let has = |name: &str| search.name_key(name).contains(needle);
     let mut artists: Vec<_> = catalog
         .artists
         .iter()
@@ -196,8 +196,8 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
             _ => catalog.track(id).map(|a| a.title.as_str()),
         }
         .unwrap_or("");
-        let normalized = text::normalize(title);
-        (normalized != needle, normalized, id)
+        let name = search.name_key(title);
+        (name != needle, name.into_owned(), id)
     };
     artists.sort_by_cached_key(|id| key(EntityKind::Artist, *id));
     albums.sort_by_cached_key(|id| key(EntityKind::Release, *id));
@@ -212,8 +212,8 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
         .collect();
     collections.sort_by_cached_key(|index| {
         let row = &context.data.collections[*index];
-        let name = text::normalize(&row.name);
-        (name != needle, name, row.id.clone())
+        let name = search.name_key(&row.name);
+        (name != needle, name.into_owned(), row.id.clone())
     });
     Matches {
         artists,

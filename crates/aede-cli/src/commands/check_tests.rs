@@ -36,7 +36,7 @@ fn invalid_thread_counts_refuse_empty_and_cached_checks_without_changing_stores(
         vec![aede_core::model::ScannedFile {
             path: path.to_string_lossy().into_owned(),
             size: audio.len() as u64,
-            mtime: 1,
+            mtime: aede_core::clock::mtime_seconds(&std::fs::metadata(&path).unwrap()),
             tags: aede_core::tags::RawTags::default(),
             folder_cover: None,
             sidecar: None,

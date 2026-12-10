@@ -23,18 +23,18 @@ pub struct MusicalMatch {
 /// Search only retained canonical identities and trusted relationships, without network access.
 pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Vec<MusicalMatch> {
     let catalog = context.catalog;
-    let needle = text::normalize(value);
-    if needle.trim().is_empty() {
+    let Some(search) = text::SearchText::new(value) else {
         return Vec::new();
-    }
+    };
+    let needle = search.needle();
     let mut matches = Vec::new();
     let mut add = |reference: EntityRef,
                    title: &str,
                    detail: &str,
                    track_ids: BTreeSet<Id>,
                    editions: BTreeSet<Id>| {
-        let name = text::normalize(title);
-        if name.contains(&needle)
+        let name = search.name_key(title);
+        if name.contains(needle)
             || reference.key.eq_ignore_ascii_case(value.trim())
             || (!detail.is_empty() && detail.eq_ignore_ascii_case(value.trim()))
         {
@@ -45,7 +45,7 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
                 .and_then(|release| EntityRef::of(catalog, EntityKind::Release, release.id));
             matches.push((
                 name != needle,
-                name,
+                name.into_owned(),
                 reference.to_token(),
                 MusicalMatch {
                     reference,

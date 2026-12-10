@@ -159,44 +159,32 @@ impl Catalog {
                 })
                 .collect();
         }
-        let key = text::normalize(query);
-        self.recordings
-            .iter()
-            .filter(|recording| {
-                recording.key == key
-                    || recording.key.contains(&key)
-                    || recording
-                        .mbid
-                        .as_deref()
-                        .is_some_and(|id| crate::musicbrainz::same_id(id, query))
-            })
-            .collect()
+        graph_named(
+            &self.recordings,
+            query,
+            |recording| recording.mbid.as_deref(),
+            |recording| (recording.title.as_str(), recording.key.as_str()),
+        )
     }
 
     /// Works whose title or MusicBrainz identifier matches the query.
     pub fn find_works(&self, query: &str) -> Vec<&Work> {
-        let key = text::normalize(query);
-        self.works
-            .iter()
-            .filter(|work| {
-                work.key == key
-                    || work.key.contains(&key)
-                    || crate::musicbrainz::same_id(&work.mbid, query)
-            })
-            .collect()
+        graph_named(
+            &self.works,
+            query,
+            |work| Some(work.mbid.as_str()),
+            |work| (work.title.as_str(), work.key.as_str()),
+        )
     }
 
     /// Release groups whose title or MusicBrainz identifier matches.
     pub fn find_release_groups(&self, query: &str) -> Vec<&ReleaseGroup> {
-        let key = text::normalize(query);
-        self.release_groups
-            .iter()
-            .filter(|group| {
-                group.key == key
-                    || group.key.contains(&key)
-                    || crate::musicbrainz::same_id(&group.mbid, query)
-            })
-            .collect()
+        graph_named(
+            &self.release_groups,
+            query,
+            |group| Some(group.mbid.as_str()),
+            |group| (group.title.as_str(), group.key.as_str()),
+        )
     }
 
     /// The file an id designates, or `None` when the id is out of range.
@@ -226,6 +214,33 @@ impl Catalog {
             has_embedded_art: entry.tags.has_embedded_art,
             ..AudioFile::default()
         }))
+    }
+
+    /// Keep a usable year from the track's own metadata before its preferred raw date.
+    pub(crate) fn track_date(&self, track: &Track) -> Option<(&str, Option<u32>)> {
+        let file = self.file(track.file_id)?;
+        let candidates = match self.image_entry(track) {
+            Some(entry) if !entry.is_cue() => [
+                entry.tags.first("originaldate"),
+                entry.tags.first("date"),
+                None,
+            ],
+            cue => [
+                cue.and_then(|entry| entry.tags.first("date")),
+                file.first_tag("originaldate"),
+                file.first_tag("date"),
+            ],
+        };
+        let mut dates = candidates
+            .into_iter()
+            .flatten()
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| (value, text::extract_year(value)));
+        let first = dates.next()?;
+        if first.1.is_some() {
+            return Some(first);
+        }
+        dates.find(|(_, year)| year.is_some()).or(Some(first))
     }
 
     /// Retained cover presence, including the selected members' embedded artwork.
@@ -599,17 +614,22 @@ impl Catalog {
 
     /// Case- and accent-insensitive search, across every entity.
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
-        let needle = text::normalize(query);
-        if needle.is_empty() {
+        let Some(search) = text::SearchText::new(query) else {
             return Vec::new();
-        }
+        };
+        let needle = search.needle();
         let mut hits: Vec<SearchHit> = Vec::new();
 
         let mut push = |kind: EntityKind, id: Id, name: &str, key: &str, detail: String| {
+            let key = if matches!(&search, text::SearchText::Literal(_)) {
+                name.trim()
+            } else {
+                key
+            };
             let score = match () {
                 _ if key == needle => 0u8,
-                _ if key.starts_with(&needle) => 1,
-                _ if key.contains(&needle) => 2,
+                _ if key.starts_with(needle) => 1,
+                _ if key.contains(needle) => 2,
                 _ => return,
             };
             hits.push(SearchHit {
@@ -625,11 +645,9 @@ impl Catalog {
             push(EntityKind::Artist, a.id, &a.name, &a.key, String::new());
         }
         for r in &self.releases {
-            let detail = r
-                .album_artist_id
-                .and_then(|id| self.artist(id))
-                .map(|a| a.name.clone())
-                .unwrap_or_else(|| "Various Artists".to_string());
+            let detail = crate::catalog_export::album_artist_label(self, r)
+                .unwrap_or("—")
+                .to_owned();
             push(EntityKind::Release, r.id, &r.title, &r.key, detail);
         }
         for t in &self.tracks {
@@ -761,9 +779,18 @@ impl Catalog {
         if !identified.is_empty() {
             return (identified, TitleMatch::Exact);
         }
+        let title = title.trim();
+        if title.is_empty() {
+            return (Vec::new(), TitleMatch::Exact);
+        }
         let key = text::normalize(title);
         if key.is_empty() {
-            return (Vec::new(), TitleMatch::Exact);
+            let exact = self
+                .releases
+                .iter()
+                .filter(|r| r.title.trim() == title)
+                .collect();
+            return (exact, TitleMatch::Exact);
         }
         let exact: Vec<&Release> = self.releases.iter().filter(|r| r.key == key).collect();
         if !exact.is_empty() {
@@ -787,9 +814,18 @@ impl Catalog {
     /// titles containing the text, so that a half-remembered title still leads
     /// somewhere; [`TitleMatch`] says which of the two happened.
     pub fn find_tracks(&self, title: &str) -> (Vec<&Track>, TitleMatch) {
+        let title = title.trim();
+        if title.is_empty() {
+            return (Vec::new(), TitleMatch::Exact);
+        }
         let key = text::normalize(title);
         if key.is_empty() {
-            return (Vec::new(), TitleMatch::Exact);
+            let exact = self
+                .tracks
+                .iter()
+                .filter(|t| t.title.trim() == title)
+                .collect();
+            return (exact, TitleMatch::Exact);
         }
         let exact: Vec<&Track> = self
             .tracks
@@ -999,26 +1035,22 @@ impl Catalog {
         roles.into_iter().collect()
     }
 
-    /// Tracks whose file carries a comment containing this text.
+    /// Tracks whose selected audio carries a comment containing this text.
     ///
-    /// The comment belongs to the **file**, not to the track: it is free text a
-    /// user wrote, and it survives in the raw tags exactly as it was typed.
+    /// The comment is free text from the raw tags of the audio file or image member.
     /// Matching is done on the normalized form, so accents and case are no
     /// obstacle — a comment is prose, and prose is typed carelessly.
     pub fn tracks_with_comment(&self, text: &str) -> Vec<Id> {
-        let needle = text::normalize(text);
-        if needle.is_empty() {
+        let Some(search) = text::SearchText::new(text) else {
             return Vec::new();
-        }
+        };
         self.tracks
             .iter()
-            .filter(|t| {
-                self.file(t.file_id)
-                    .and_then(|f| f.first_tag("comment"))
-                    .map(|c| text::normalize(c).contains(&needle))
-                    .unwrap_or(false)
+            .filter_map(|track| {
+                self.comment_of_track(track.id)
+                    .filter(|comment| search.name_key(comment).contains(search.needle()))
+                    .map(|_| track.id)
             })
-            .map(|t| t.id)
             .collect()
     }
 
@@ -1066,11 +1098,44 @@ impl Catalog {
             .collect()
     }
 
-    /// The comment carried by the file behind a track, when there is one.
+    /// The comment stored for a track's selected audio, when there is one.
     pub fn comment_of_track(&self, track_id: Id) -> Option<&str> {
         let track = self.track(track_id)?;
-        self.file(track.file_id)?.first_tag("comment")
+        match self.image_entry(track) {
+            Some(entry) => entry.tags.first("comment"),
+            None => self.file(track.file_id)?.first_tag("comment"),
+        }
     }
+}
+
+fn graph_named<'a, T>(
+    rows: &'a [T],
+    query: &str,
+    mbid: impl Fn(&T) -> Option<&str>,
+    name: impl Fn(&T) -> (&str, &str),
+) -> Vec<&'a T> {
+    let identified: Vec<_> = rows
+        .iter()
+        .filter(|row| mbid(row).is_some_and(|id| crate::musicbrainz::same_id(id, query)))
+        .collect();
+    if !identified.is_empty() {
+        return identified;
+    }
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let wanted = text::normalize(query);
+    rows.iter()
+        .filter(|row| {
+            let (title, key) = name(row);
+            if wanted.is_empty() {
+                title.trim() == query
+            } else {
+                key.contains(&wanted)
+            }
+        })
+        .collect()
 }
 
 fn ui_count(count: usize, noun: &str) -> String {

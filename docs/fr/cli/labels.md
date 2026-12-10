@@ -1,6 +1,8 @@
 # labels — Parcourir les labels
 
-labels regroupe les labels des métadonnées locales et leurs totaux d’albums/pistes/durées. Noms des tags et identités de sources gardent leur origine ; deux noms proches ne deviennent pas silencieusement une même identité. Tris : name/title, albums, tracks, duration/length, size.
+labels regroupe les labels des métadonnées locales et leurs totaux d’albums/pistes/durées. Chaque édition compte une fois par label, même si le catalogue répète leur association. Noms des tags et identités de sources gardent leur origine ; deux noms proches ne deviennent pas silencieusement une même identité. Tris : name/title, albums, tracks, duration/length, size.
+
+Les labels connus sans édition figurent dans la liste avec des totaux à zéro.
 
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.
 

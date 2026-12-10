@@ -2,6 +2,32 @@ use super::*;
 use crate::audit::test_support::{AudioCopy, fixture};
 
 #[test]
+fn checksum_verification_rejects_a_same_size_source_with_a_changed_timestamp() {
+    let bytes = fixture("track.flac");
+    let file = AudioCopy::new("flac", &bytes);
+    let writer = std::fs::File::options()
+        .write(true)
+        .open(file.path())
+        .unwrap();
+    let timestamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    writer
+        .set_times(std::fs::FileTimes::new().set_modified(timestamp))
+        .unwrap();
+    assert_eq!(check(file.path()).unwrap().verdict, Verdict::Intact);
+
+    let result = check_source(file.path(), MAX_BYTES, |_| {
+        writer.set_times(
+            std::fs::FileTimes::new().set_modified(timestamp + std::time::Duration::from_secs(2)),
+        )?;
+        Ok(())
+    });
+    assert!(
+        matches!(result, Err(TagError::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)
+    );
+    assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
+}
+
+#[test]
 fn a_complete_ogg_page_before_the_read_limit_does_not_verify_the_rest_of_the_file() {
     let mut page = vec![0; 27];
     page[..4].copy_from_slice(b"OggS");

@@ -5,6 +5,7 @@
 //! `aede love album "Legion"` finds the album exactly as `aede album "Legion"`
 //! does. Naming a thing is one problem, solved once.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 
 use aede_core::model::{Catalog, EntityKind, Id};
@@ -21,6 +22,7 @@ use relink::{relink_notes, validate_notes_options, waiting_notes};
 
 /// Rows shown before a listing starts filling the terminal.
 const DEFAULT_LIMIT: usize = 50;
+const NOTE_INPUT_TOO_LARGE: &str = "note text exceeds the 64 MiB input limit";
 
 /// Loads what the user wrote, reattaching it to the catalog as it comes in.
 ///
@@ -36,7 +38,7 @@ fn read(args: &Args, catalog: &Catalog) -> Result<UserData, Box<dyn Error>> {
 
 fn write(args: &Args, data: &mut UserData, catalog: &Catalog) -> Res {
     user::reconcile(data, catalog);
-    data.forget_empty()?;
+    data.forget_empty_for_catalog(catalog)?;
     user::save(data, &user::user_path(&data_dir(args)))?;
     Ok(())
 }
@@ -60,9 +62,9 @@ fn target(words: &[String], catalog: &Catalog) -> Result<EntityRef, Box<dyn Erro
     // when a name matches several things. What is shown has to be accepted.
     if let [single] = words
         && let Some(reference) = parse_reference(single)
-        && reference.resolve(catalog).is_some()
+        && let Some(id) = reference.resolve(catalog)
     {
-        return Ok(reference);
+        return Ok(EntityRef::of(catalog, reference.kind, id).unwrap_or(reference));
     }
     let mut words = words.iter();
     let Some(kind_word) = words.next() else {
@@ -278,11 +280,17 @@ fn editable_target(args: &Args) -> Result<(Catalog, EntityRef, UserData, u64), B
 pub fn love(args: &Args) -> Res {
     let (catalog, reference, mut data, now) = editable_target(args)?;
     let wanted = !args.has("remove");
-    let entry = data.entry(&owner(args), &reference, now);
-    let changed = entry.loved != wanted;
-    entry.loved = wanted;
-    entry.updated_at = now;
-    write(args, &mut data, &catalog)?;
+    let owner = owner(args);
+    let changed = data
+        .find(&owner, &reference)
+        .is_some_and(|entry| entry.loved)
+        != wanted;
+    if changed {
+        let entry = data.entry(&owner, &reference, now);
+        entry.loved = wanted;
+        entry.updated_at = now;
+        write(args, &mut data, &catalog)?;
+    }
 
     let name = ui::literal(&reference.display_name(&catalog));
     println!(
@@ -320,10 +328,13 @@ pub fn rate(args: &Args) -> Res {
         None => return Err("say how many: --stars 4, or --remove to take it back".into()),
     };
 
-    let entry = data.entry(&owner(args), &reference, now);
-    entry.rating = stars;
-    entry.updated_at = now;
-    write(args, &mut data, &catalog)?;
+    let owner = owner(args);
+    if data.find(&owner, &reference).and_then(|entry| entry.rating) != stars {
+        let entry = data.entry(&owner, &reference, now);
+        entry.rating = stars;
+        entry.updated_at = now;
+        write(args, &mut data, &catalog)?;
+    }
 
     let name = ui::literal(&reference.display_name(&catalog));
     match stars {
@@ -406,14 +417,14 @@ pub fn note(args: &Args) -> Res {
             return Err("--text and --file both say what to write; give one".into());
         }
         (Some(text), None) => Some(text.to_string()),
-        (None, Some("-")) => {
-            use std::io::Read;
-            let mut buffer = String::new();
-            std::io::stdin().read_to_string(&mut buffer)?;
-            Some(buffer)
-        }
+        (None, Some("-")) => Some(read_note_text(std::io::stdin().lock())?),
         (None, Some(path)) => {
-            Some(std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?)
+            aede_core::copy::validate_source(std::path::Path::new(path))?;
+            let file = std::fs::File::open(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+            if file.metadata()?.len() > user::USER_MAX_BYTES as u64 {
+                return Err(NOTE_INPUT_TOO_LARGE.into());
+            }
+            Some(read_note_text(file).map_err(|e| format!("cannot read {path}: {e}"))?)
         }
         (None, None) => None,
     };
@@ -436,12 +447,17 @@ pub fn note(args: &Args) -> Res {
             // Appending keeps a note growing without retyping it, with a blank
             // line between what was there and what is added: two thoughts a
             // month apart are not one paragraph.
-            entry.note = match (args.has("append"), entry.note.take()) {
+            let note = match (args.has("append"), entry.note.as_deref()) {
                 (true, Some(existing)) if !existing.trim().is_empty() => {
-                    Some(format!("{existing}\n\n{text}"))
+                    format!("{existing}\n\n{text}")
                 }
-                _ => Some(text),
+                _ => text,
             };
+            if entry.note.as_deref() == Some(note.as_str()) {
+                println!("{} note on {name} already up to date", ui::dim("—"));
+                return Ok(());
+            }
+            entry.note = Some(note);
             entry.updated_at = now;
             write(args, &mut data, &catalog)?;
             println!(
@@ -456,9 +472,10 @@ pub fn note(args: &Args) -> Res {
         }
         (None, true) => {
             let had = entry.note.as_deref().is_some_and(|n| !n.trim().is_empty());
-            entry.note = None;
-            entry.updated_at = now;
-            write(args, &mut data, &catalog)?;
+            if entry.note.take().is_some() {
+                entry.updated_at = now;
+                write(args, &mut data, &catalog)?;
+            }
             println!(
                 "{} {name} {}",
                 ui::green("→"),
@@ -481,6 +498,18 @@ pub fn note(args: &Args) -> Res {
         }
     }
     Ok(())
+}
+
+fn read_note_text(input: impl std::io::Read) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    input
+        .take(user::USER_MAX_BYTES as u64 + 1)
+        .read_to_string(&mut text)?;
+    if text.len() > user::USER_MAX_BYTES {
+        return Err(std::io::Error::other(NOTE_INPUT_TOO_LARGE));
+    }
+    Ok(text)
 }
 
 /// Splits the positionals of `tag` into what is being named and what is being
@@ -538,6 +567,23 @@ fn labels_of(words: &[String]) -> Vec<String> {
         .collect()
 }
 
+pub(super) fn has_label(labels: &BTreeSet<String>, wanted: &str) -> bool {
+    let matches = label_matcher(wanted);
+    labels.iter().any(|label| matches(label))
+}
+
+pub(super) fn label_matcher(wanted: &str) -> impl Fn(&str) -> bool + '_ {
+    let normalized = text::normalize(wanted);
+    let literal = wanted.trim();
+    move |label| {
+        if normalized.is_empty() {
+            !literal.is_empty() && label.trim() == literal
+        } else {
+            text::normalize(label) == normalized
+        }
+    }
+}
+
 /// `aede tag <kind> <name> <label[,label…]>`, `--remove` to take them off.
 ///
 /// `--remove` with no label at all takes off **every** tag: having listed them
@@ -554,26 +600,32 @@ pub fn tag(args: &Args) -> Res {
     // after it is labels and none of the guessing below applies. Handled first
     // because it is the form the disambiguation error hands out: what is shown
     // has to be accepted, here as everywhere.
-    let (named, labels) = if parse_reference(&words[0]).is_some() {
-        (vec![words[0].clone()], labels_of(&words[1..]))
+    let (named, labels, labels_given) = if parse_reference(&words[0]).is_some() {
+        (
+            vec![words[0].clone()],
+            labels_of(&words[1..]),
+            words.len() > 1,
+        )
     } else {
         // Otherwise the head names the target — `<kind> <name>` — and the tail
         // is the labels. Where one stops and the other starts is
         // [`split_tags`]'s whole subject.
         let (head, labels) = split_tags(&words[1..]);
-        match head.is_empty() {
-            // Nothing stands before the labels, and a target is mandatory: the
-            // tail can only have been the name. `aede tag artist "Miles Davis"
-            // --remove` reaches here, and means every tag on Miles Davis.
-            true => (words, Vec::new()),
-            false => {
-                let mut named = vec![words[0].clone()];
-                named.extend(head);
-                (named, labels)
-            }
+        if head.is_empty() {
+            // The comma walk can consume the name when a separate label list
+            // contains only separators. Only an omitted list may clear all tags.
+            let trailing_empty_list = words.len() > 2
+                && words
+                    .last()
+                    .is_some_and(|word| word.chars().all(|ch| ch == ',' || ch.is_whitespace()));
+            (words, Vec::new(), trailing_empty_list)
+        } else {
+            let mut named = vec![words[0].clone()];
+            named.extend(head);
+            (named, labels, true)
         }
     };
-    if labels.is_empty() && !removing {
+    if labels.is_empty() && (labels_given || !removing) {
         return Err("give a tag: aede tag album \"Legion\" vinyl,rare".into());
     }
     if named.len() < 2 && parse_reference(&named[0]).is_none() {
@@ -584,7 +636,6 @@ pub fn tag(args: &Args) -> Res {
     let mut data = read(args, &catalog)?;
     let now = clock::now_seconds();
     let entry = data.entry(&owner(args), &reference, now);
-    entry.updated_at = now;
     let name = ui::literal(&reference.display_name(&catalog));
 
     if removing {
@@ -604,7 +655,6 @@ pub fn tag(args: &Args) -> Res {
             .iter()
             .filter(|label| !taken.contains(label))
             .collect();
-        write(args, &mut data, &catalog)?;
         if taken.is_empty() {
             println!(
                 "{} {name} carried {}",
@@ -615,6 +665,8 @@ pub fn tag(args: &Args) -> Res {
                 }
             );
         } else {
+            entry.updated_at = now;
+            write(args, &mut data, &catalog)?;
             println!(
                 "{} {name} no longer carries {}",
                 ui::green("→"),
@@ -639,7 +691,6 @@ pub fn tag(args: &Args) -> Res {
             .filter(|label| entry.tags.insert((*label).clone()))
             .cloned()
             .collect();
-        write(args, &mut data, &catalog)?;
         if added.is_empty() {
             println!(
                 "{} {name} already carried {}",
@@ -647,6 +698,8 @@ pub fn tag(args: &Args) -> Res {
                 quoted(&labels)
             );
         } else {
+            entry.updated_at = now;
+            write(args, &mut data, &catalog)?;
             println!("{} {name} is tagged {}", ui::green("→"), quoted(&added));
             let already: Vec<String> = labels
                 .iter()
@@ -697,12 +750,13 @@ fn quoted(labels: &[String]) -> String {
 /// what the query means; it only stops an empty result from looking like an
 /// empty library.
 fn elsewhere(parsed: &aede_core::query::Query, context: &aede_core::query::Context, typed: &str) {
-    use aede_core::query::{Scope, asks_about_the_track_itself, rescoped, run};
+    use aede_core::query::{Scope, asks_about_the_track_itself, parse, rescoped, run};
     if !asks_about_the_track_itself(parsed) {
         return;
     }
     for (scope, prefix) in [(Scope::Album, "album."), (Scope::Artist, "artist.")] {
-        let found = run(&rescoped(parsed, scope), context);
+        let suggested = rescoped(parsed, scope);
+        let found = run(&suggested, context);
         if found.is_empty() {
             continue;
         }
@@ -714,23 +768,27 @@ fn elsewhere(parsed: &aede_core::query::Query, context: &aede_core::query::Conte
                 prefix.trim_end_matches('.')
             ))
         );
-        println!(
-            "  {}",
-            ui::dim(&format!(
-                "aede query \"{}\"",
-                ui::literal(&scoped_text(typed, prefix))
-            ))
-        );
+        let candidate = scoped_text(typed, prefix);
+        // Keep the user's spelling when it reproduces the scoped query.
+        let expression = if parse(&candidate).is_ok_and(|parsed| parsed == suggested) {
+            Some(candidate)
+        } else {
+            aede_core::query::editor::condition_expression(&suggested).ok()
+        };
+        if let Some(expression) = expression {
+            let argument = super::navigation::shell_arg(&expression);
+            if ui::literal(&argument) == argument {
+                println!("  {}", ui::dim(&format!("aede query -- {argument}")));
+            }
+        }
         return;
     }
 }
 
 /// The expression as it would be typed at another scope.
 ///
-/// Textual, deliberately: what is offered has to be typeable back in, and the
-/// user typed words rather than a syntax tree. Only the four fields that carry
-/// a scope are touched, and only where they stand alone — a `note:` already
-/// written `album.note:` is left as it is.
+/// Keep the spelling for simple queries. The caller checks the candidate
+/// against the parsed query before it is offered to the user.
 fn scoped_text(typed: &str, prefix: &str) -> String {
     typed
         .split(' ')
@@ -782,7 +840,9 @@ pub fn played(args: &Args) -> Res {
     // and a listen recorded by mistake was permanent.
     if args.has("remove") {
         let taken = data.forget_last_play(&owner(args), &reference);
-        write(args, &mut data, &catalog)?;
+        if taken {
+            write(args, &mut data, &catalog)?;
+        }
         println!(
             "{} {} {}",
             match taken {
@@ -952,7 +1012,12 @@ pub fn collection(args: &Args) -> Res {
         // Refused before it is saved rather than the next time it is run: a
         // collection that only fails when somebody opens it is a trap left for
         // later.
-        aede_core::query::parse(expression)?;
+        if matches!(
+            aede_core::query::parse(expression)?,
+            aede_core::query::Query::Manual(_)
+        ) {
+            return Err("--query requires an intelligent rule; edit manual membership in Phémios or through the personal API".into());
+        }
         let replaced = data.save_collection(&owner, &name, expression, now)?;
         write(args, &mut data, &catalog)?;
         println!(
@@ -1031,10 +1096,10 @@ pub fn collections(args: &Args) -> Res {
         .limit(2, 52);
     for saved in mine {
         let count = match aede_core::query::parse(&saved.expression) {
-            Ok(parsed) => aede_core::query::run(&parsed, &context).len().to_string(),
-            // A grammar that loses a field must not make the whole listing
-            // fail: the collection is shown, and said to be unreadable.
-            Err(_) => "?".to_string(),
+            Ok(parsed) if super::ensure_query_values(&parsed, &context).is_ok() => {
+                aede_core::query::run(&parsed, &context).len().to_string()
+            }
+            _ => "?".to_string(),
         };
         let definition = if saved.expression.starts_with(aede_core::collections::PREFIX) {
             match aede_core::collections::ManualCollection::decode(&saved.expression) {
@@ -1126,17 +1191,12 @@ pub fn notes(args: &Args) -> Res {
     }
 
     let owner = owner(args);
+    let tag = args.value("tag");
     let rows: Vec<&Annotation> = data
         .annotations
         .iter()
         .filter(|a| a.owner == owner)
-        .filter(|a| match args.value("tag") {
-            Some(wanted) => a
-                .tags
-                .iter()
-                .any(|t| text::normalize(t) == text::normalize(wanted)),
-            None => true,
-        })
+        .filter(|a| tag.is_none_or(|wanted| has_label(&a.tags, wanted)))
         .collect();
     if rows.is_empty() && !args.has("json") && !args.has("csv") {
         println!("{}", ui::dim("nothing has been written yet"));
@@ -1147,6 +1207,13 @@ pub fn notes(args: &Args) -> Res {
 
 /// `aede history` — what was played, most recent first.
 pub fn history(args: &Args) -> Res {
+    if args.has("remove")
+        && ["all", "limit", "offset"]
+            .iter()
+            .any(|option| args.has(option))
+    {
+        return Err("history --remove clears the entire history; omit pagination options".into());
+    }
     // Direct playback can be recorded before a library has been scanned.
     let catalog = store::load(&store::catalog_path(&data_dir(args)))?.unwrap_or_default();
     let window = args.window(DEFAULT_LIMIT)?;
@@ -1187,9 +1254,15 @@ pub fn history(args: &Args) -> Res {
 
     let data = read(args, &catalog)?;
 
+    // The counters survive after their individual events have aged out.
+    let top = data
+        .counts
+        .iter()
+        .filter(|count| count.owner == owner && count.count > 0)
+        .max_by(|a, b| a.count.cmp(&b.count).then_with(|| b.track.cmp(&a.track)));
     let mut plays: Vec<&Play> = data.plays.iter().filter(|p| p.owner == owner).collect();
     plays.reverse();
-    if plays.is_empty() {
+    if plays.is_empty() && top.is_none() {
         println!(
             "{}",
             ui::dim("nothing has been played yet: aede play <file>")
@@ -1216,13 +1289,13 @@ pub fn history(args: &Args) -> Res {
             },
         ]);
     }
-    print!("{}", t.render());
-    super::announce_window(window, total, "play");
-
-    // The counters, which the bounded log cannot answer for.
-    let mut counts: Vec<_> = data.counts.iter().filter(|c| c.owner == owner).collect();
-    counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.track.cmp(&b.track)));
-    if let Some(top) = counts.first() {
+    if total == 0 {
+        println!("  {}", ui::dim("no individual track listens retained"));
+    } else {
+        print!("{}", t.render());
+        super::announce_window(window, total, "play");
+    }
+    if let Some(top) = top {
         println!(
             "  {}",
             ui::dim(&format!(

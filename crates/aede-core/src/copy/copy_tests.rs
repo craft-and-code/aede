@@ -8,6 +8,29 @@ use super::*;
 use crate::model::{self, ScannedFile};
 use crate::tags::RawTags;
 
+#[test]
+fn a_copied_empty_sidecar_skips_on_resume_without_accepting_stale_empty_audio() {
+    let temp = crate::store_lock::test_support::Directory::new("empty-copy-resume");
+    let source = temp.path().join("empty.log");
+    let target = temp.path().join("copy.log");
+    std::fs::write(&source, b"").unwrap();
+    assert_eq!(
+        copy_one(&source, &target, 0, true, false).unwrap(),
+        Wrote::Copied
+    );
+    assert_eq!(
+        copy_one(&source, &target, 0, true, false).unwrap(),
+        Wrote::Skipped
+    );
+
+    for resume_target in [&target, &temp.path().join("pending.log")] {
+        let error = copy_one(&source, resume_target, 128, false, false).unwrap_err();
+        assert!(error.contains("run aede scan"), "{error}");
+    }
+    assert!(std::fs::read(&target).unwrap().is_empty());
+    assert!(!temp.path().join("pending.log").exists());
+}
+
 fn file(path: &str, album: &str) -> ScannedFile {
     let mut tags = RawTags::default();
     for (key, value) in [
@@ -540,6 +563,85 @@ fn converted_to(catalog: &Catalog, target: transcode::Target) -> Option<transcod
 }
 
 #[test]
+fn legacy_flac_image_members_use_their_own_extension_for_copy_planning() {
+    let entries = [
+        ("Album/01.FLAC", ""),
+        ("Album/02.flac", "ogg"),
+        ("Album/03.oga", ""),
+        ("Album/04.flac", "flac"),
+        ("Album/05?.flac", "flac"),
+    ]
+    .map(|(path, container)| {
+        let mut tags = file(path, "Album").tags;
+        tags.properties.container = container.into();
+        tags.properties.lossless = true;
+        crate::data_image::Entry {
+            path: path.into(),
+            size: 1000,
+            tags,
+            cue: None,
+        }
+    });
+    let mut image = file("/m/disc.iso", "Image");
+    image.tags.properties.container = "iso".into();
+    image.tags.properties.codec = "data-image".into();
+    image.tags.data_image = Some(crate::data_image::Metadata {
+        filesystem: "iso9660".into(),
+        entries: entries.into(),
+    });
+    let catalog = model::build(vec![image], vec!["/m".into()], 0, &[]);
+    let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let planned = plan(
+        &catalog,
+        &all_tracks(&catalog),
+        &Recipe {
+            extras: Extras::None,
+            convert: Some(Target::Flac),
+            restrict_names: true,
+            ..Default::default()
+        },
+    );
+    assert!(planned.rejected.is_empty());
+    let results: Vec<_> = planned
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.image_member.as_ref().unwrap().path.as_str(),
+                item.convert,
+                item.relative
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [
+            ("Album/01.FLAC", None, "FLAC"),
+            ("Album/02.flac", Some(Target::Flac), "flac"),
+            ("Album/03.oga", Some(Target::Flac), "flac"),
+            ("Album/04.flac", None, "flac"),
+            ("Album/05?.flac", None, "flac"),
+        ]
+    );
+    assert_eq!(
+        planned.renamed,
+        [
+            Renamed {
+                from: "disc.iso.files/Album/03.oga".into(),
+                to: "disc.iso.files/Album/03.flac".into(),
+            },
+            Renamed {
+                from: "disc.iso.files/Album/05?.flac".into(),
+                to: "disc.iso.files/Album/05_.flac".into(),
+            },
+        ]
+    );
+}
+
+#[test]
 fn only_a_lossless_source_is_ever_encoded() {
     use transcode::Target;
     // The rule, and the three cases it settles at once.
@@ -588,6 +690,217 @@ fn a_converted_file_carries_the_new_extension() {
     assert_eq!(plan.items[0].relative, Path::new("a/01 Crazy Train.mp3"));
     assert_eq!(plan.converted(), 1);
     assert!(plan.size_is_estimated(), "an encoder's output is a guess");
+}
+
+#[test]
+fn a_lossy_conversion_with_unknown_duration_budgets_the_source_size() {
+    let mut catalog = catalog_of_codec("/m/a/01.flac", "flac", true);
+    let source = &mut catalog.files[0];
+    source.size = 12_345;
+    for duration in [None, Some(0), Some(1000)] {
+        catalog.files[0].properties.duration_ms = duration;
+        let plan = plan(
+            &catalog,
+            &all_tracks(&catalog),
+            &Recipe {
+                extras: Extras::None,
+                convert: Some(Target::Opus),
+                quality: Some(transcode::Quality::Bitrate(128)),
+                ..Default::default()
+            },
+        );
+        assert!(plan.rejected.is_empty());
+        assert_eq!(plan.converted(), 1);
+        assert_eq!(
+            plan.total_bytes(),
+            if duration == Some(1000) {
+                16_000
+            } else {
+                12_345
+            }
+        );
+    }
+}
+
+#[test]
+fn wave_plan_accounts_for_output_pcm_width_rate_and_channels() {
+    for (codec, depth, width) in [("flac", 20, 3u64), ("pcm_float", 32, 4), ("fl64", 64, 8)] {
+        let mut catalog = catalog_of_codec("/m/a/01.flac", codec, true);
+        let source = &mut catalog.files[0];
+        source.size = 1000;
+        source.properties.duration_ms = Some(1000);
+        source.properties.sample_rate = Some(48_000);
+        source.properties.channels = Some(2);
+        source.properties.bit_depth = Some(depth);
+        let plan = plan(
+            &catalog,
+            &all_tracks(&catalog),
+            &Recipe {
+                extras: Extras::None,
+                convert: Some(Target::Wav),
+                ..Default::default()
+            },
+        );
+        let data_bytes = 48_000 * 2 * width;
+        assert!(plan.rejected.is_empty());
+        assert_eq!(plan.converted(), 1);
+        assert!(
+            plan.total_bytes() > data_bytes,
+            "{codec}: WAV also needs a header"
+        );
+        assert!(
+            plan.total_bytes() < data_bytes + 2048,
+            "{codec}: estimate the chosen width"
+        );
+    }
+}
+
+#[test]
+fn sacd_titles_with_slashes_remain_single_output_filenames() {
+    let mut image = file("/m/Artist/Album.iso", "Album");
+    image.tags.properties.codec = "dsd".into();
+    image.tags.properties.lossless = true;
+    image.tags.properties.bit_depth = Some(1);
+    image.tags.properties.channels = Some(2);
+    image.tags.sacd = Some(crate::sacd::Metadata {
+        tracks: vec![crate::sacd::Entry {
+            selection: crate::sacd::Selection {
+                area: 0,
+                track: 0,
+                first_frame: 0,
+                frames: 75,
+            },
+            number: 1,
+            title: Some("Suite / Coda".into()),
+        }],
+    });
+    let catalog = model::build(vec![image], vec!["/m".into()], 0, &[]);
+    let tracks = all_tracks(&catalog);
+    for restrict_names in [false, true] {
+        for (convert, extension) in [(None, "dff"), (Some(Target::Wav), "wav")] {
+            let mut planned = plan(
+                &catalog,
+                &tracks,
+                &Recipe {
+                    extras: Extras::None,
+                    restrict_names,
+                    convert,
+                    ..Default::default()
+                },
+            );
+            assert!(planned.rejected.is_empty());
+            let output = format!("Artist/Album - 01 - Suite _ Coda.{extension}");
+            assert_eq!(planned.items.len(), 1);
+            assert_eq!(planned.items[0].relative, Path::new(&output));
+            planned.prepare_playlists(&catalog, &tracks).unwrap();
+            let playlist = planned.items.last().unwrap().contents.as_deref().unwrap();
+            assert_eq!(
+                crate::playlist::entry_lines(playlist).next(),
+                Some((2, output.as_str()))
+            );
+        }
+    }
+    assert_eq!(catalog.tracks[0].title, "Suite / Coda");
+}
+
+#[test]
+fn sacd_plan_refuses_wav_beyond_the_riff_container_limit() {
+    use aede_audio::dsd::ListeningRate;
+
+    let mut image = file("/m/Album.iso", "Album");
+    image.tags.properties.codec = "dsd".into();
+    image.tags.properties.channels = Some(6);
+    let selection = crate::sacd::Selection {
+        area: 0,
+        track: 0,
+        first_frame: 0,
+        frames: 190_000,
+    };
+    image.tags.sacd = Some(crate::sacd::Metadata {
+        tracks: vec![crate::sacd::Entry {
+            selection,
+            number: 1,
+            title: None,
+        }],
+    });
+    let catalog = model::build(vec![image], vec!["/m".into()], 0, &[]);
+    let tracks = all_tracks(&catalog);
+    for (target, rate, rejected) in [
+        (Target::Wav, ListeningRate::Hz88200, false),
+        (Target::Wav, ListeningRate::Hz176400, true),
+        (Target::Flac, ListeningRate::Hz176400, false),
+    ] {
+        let planned = plan(
+            &catalog,
+            &tracks,
+            &Recipe {
+                extras: Extras::None,
+                convert: Some(target),
+                dsd_pcm_rate: rate,
+                ..Default::default()
+            },
+        );
+        if rejected {
+            assert!(planned.items.is_empty());
+            assert_eq!(planned.rejected.len(), 1);
+            assert!(planned.rejected[0].reason.contains("RIFF 4 GiB"));
+        } else {
+            assert!(planned.rejected.is_empty());
+            assert_eq!(planned.items.len(), 1);
+            assert_eq!(planned.items[0].convert, Some(target));
+        }
+    }
+}
+
+#[test]
+fn a_sidecar_that_grew_after_empty_planning_is_not_written_or_replaced() {
+    let temp = crate::store_lock::test_support::Directory::new("growing-copy-sidecar");
+    let source = temp.path().join("source.log");
+    let pending = temp.path().join("pending.log");
+    let existing = temp.path().join("existing.log");
+    std::fs::write(&source, b"").unwrap();
+    let planned_size = std::fs::metadata(&source).unwrap().len();
+    std::fs::write(&source, b"new report content").unwrap();
+    std::fs::write(&existing, b"previous copy").unwrap();
+    for (target, replace) in [(&pending, false), (&existing, true)] {
+        let result = copy_one(&source, target, planned_size, true, replace).unwrap_err();
+        assert!(result.contains("source size changed from 0"), "{result}");
+    }
+    assert!(!pending.exists());
+    assert_eq!(std::fs::read(existing).unwrap(), b"previous copy");
+    assert_eq!(std::fs::read(source).unwrap(), b"new report content");
+}
+
+#[test]
+fn wave_plan_refuses_unsupported_source_precision_before_conversion() {
+    for (path, container, codec, depth, rejected, converted) in [
+        ("/m/a/alpha.aiff", "aiff", "pcm", 40, true, 0),
+        ("/m/a/alpha.aiff", "aiff", "pcm_float", 24, true, 0),
+        ("/m/a/alpha.aiff", "aiff", "pcm", 24, false, 1),
+        ("/m/a/alpha.aiff", "aiff", "pcm_float", 64, false, 1),
+        ("/m/a/alpha.dsf", "dsf", "dsd", 1, false, 1),
+        ("/m/a/alpha.wav", "wav", "pcm", 40, false, 0),
+    ] {
+        let mut catalog = catalog_of_codec(path, codec, true);
+        let properties = &mut catalog.files[0].properties;
+        properties.container = container.into();
+        properties.bit_depth = Some(depth);
+        let plan = plan(
+            &catalog,
+            &all_tracks(&catalog),
+            &Recipe {
+                extras: Extras::None,
+                convert: Some(Target::Wav),
+                ..Default::default()
+            },
+        );
+        assert_eq!(plan.rejected.len(), usize::from(rejected), "{path} {depth}");
+        assert_eq!(plan.converted(), converted, "{path} {depth}");
+        assert_eq!(plan.items.len(), usize::from(!rejected), "{path} {depth}");
+        if rejected {
+            assert!(plan.rejected[0].reason.contains("unsupported"));
+        }
+    }
 }
 
 #[test]
@@ -692,6 +1005,213 @@ fn a_word_that_names_no_extras_is_refused_rather_than_guessed_at() {
     assert_eq!(Extras::parse("COVERS"), Some(Extras::Cover));
     assert_eq!(Extras::parse("none"), Some(Extras::None));
     assert_eq!(Extras::parse("everything"), None);
+}
+
+#[test]
+fn copy_extras_respect_catalogue_exclusions_and_keep_neighboring_folders() {
+    let temp = crate::store_lock::test_support::Directory::new("excluded-companions");
+    let root = temp.path().canonicalize().unwrap();
+    let album = root.join("Album");
+    let excluded = album.join("private");
+    let public = album.join("private-edition");
+    for folder in [&excluded, &public] {
+        std::fs::create_dir_all(folder).unwrap();
+        for file in ["art.png", "rip.log"] {
+            std::fs::write(folder.join(file), b"fixture").unwrap();
+        }
+    }
+    let audio = album.join("01.flac");
+    std::fs::write(&audio, b"audio").unwrap();
+    let mut catalog = catalog_of(
+        &[(audio.to_str().unwrap(), "Album")],
+        &[root.to_str().unwrap()],
+    );
+    catalog.excluded.push(excluded.to_str().unwrap().into());
+
+    let selection = all_tracks(&catalog);
+    for (extras, expected) in [
+        (Extras::Images, vec!["art.png"]),
+        (Extras::All, vec!["art.png", "rip.log"]),
+    ] {
+        let plan = plan(
+            &catalog,
+            &selection,
+            &Recipe {
+                extras,
+                ..Default::default()
+            },
+        );
+        assert!(plan.rejected.is_empty());
+        let sources: Vec<_> = plan
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Other)
+            .map(|item| item.source.clone())
+            .collect();
+        assert_eq!(
+            sources,
+            expected
+                .into_iter()
+                .map(|name| public.join(name))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    for (folder, expected) in [(&excluded, false), (&public, true)] {
+        let cover = folder.join("art.png");
+        catalog.releases[0].cover_path = Some(cover.to_str().unwrap().into());
+        let result = plan(&catalog, &selection, &Recipe::default());
+        assert!(result.rejected.is_empty());
+        assert!(result.items.iter().any(|item| item.source == audio));
+        assert_eq!(
+            result.items.iter().any(|item| item.source == cover),
+            expected,
+            "{}",
+            cover.display()
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn copy_extras_respect_a_physical_exclusion_under_a_followed_album_alias() {
+    let temp = crate::store_lock::test_support::Directory::new("excluded-alias-companions");
+    let root = temp.path().canonicalize().unwrap();
+    let album = root.join("Album");
+    let excluded = album.join("private");
+    std::fs::create_dir_all(&excluded).unwrap();
+    std::fs::write(excluded.join("cover.png"), b"private").unwrap();
+    std::fs::write(album.join("cover.png"), b"public").unwrap();
+    std::fs::write(album.join("01.flac"), b"audio").unwrap();
+    let alias = root.join("Album alias");
+    std::os::unix::fs::symlink(&album, &alias).unwrap();
+    let mut catalog = catalog_of(
+        &[(alias.join("01.flac").to_str().unwrap(), "Album")],
+        &[root.to_str().unwrap()],
+    );
+    catalog.excluded.push(excluded.to_str().unwrap().into());
+
+    let plan = plan(
+        &catalog,
+        &all_tracks(&catalog),
+        &Recipe {
+            extras: Extras::Images,
+            ..Default::default()
+        },
+    );
+    assert!(plan.rejected.is_empty());
+    let sources: Vec<_> = plan
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Other)
+        .map(|item| item.source.clone())
+        .collect();
+    assert_eq!(sources, [alias.join("cover.png")]);
+}
+
+#[test]
+#[cfg(unix)]
+fn the_default_cover_omits_a_link_into_an_excluded_folder() {
+    let temp = crate::store_lock::test_support::Directory::new("excluded-linked-cover");
+    let root = temp.path().canonicalize().unwrap();
+    let album = root.join("Album");
+    let private = root.join("Private");
+    std::fs::create_dir(&album).unwrap();
+    std::fs::create_dir(&private).unwrap();
+    let audio = album.join("01.flac");
+    let cover = album.join("cover.png");
+    let target = private.join("art.png");
+    std::fs::write(&audio, b"audio").unwrap();
+    std::fs::write(&target, b"private art").unwrap();
+    std::os::unix::fs::symlink(&target, &cover).unwrap();
+    let mut catalog = catalog_of(
+        &[(audio.to_str().unwrap(), "Album")],
+        &[root.to_str().unwrap()],
+    );
+    catalog.excluded.push(private.to_str().unwrap().into());
+    catalog.releases[0].cover_path = Some(cover.to_str().unwrap().into());
+
+    let result = plan(&catalog, &all_tracks(&catalog), &Recipe::default());
+    assert!(result.rejected.is_empty());
+    assert_eq!(result.items.len(), 1);
+    assert_eq!(result.items[0].source, audio);
+}
+
+#[test]
+fn companion_selection_skips_hidden_files_and_directories() {
+    let temp = crate::store_lock::test_support::Directory::new("hidden-companions");
+    let album = temp.path().join("Album");
+    for folder in [".cache", "artwork"] {
+        std::fs::create_dir_all(album.join(folder)).unwrap();
+    }
+    for file in [
+        "01.flac",
+        "cover.jpg",
+        ".thumb.jpg",
+        ".cache/cache.jpg",
+        ".cache/notes.txt",
+        "artwork/page.png",
+        "artwork/.thumb.jpg",
+    ] {
+        std::fs::write(album.join(file), b"fixture").unwrap();
+    }
+    for extras in [Extras::Images, Extras::All] {
+        let found = beside(album.to_str().unwrap(), extras, &[]).unwrap();
+        let found: Vec<_> = found.iter().map(PathBuf::from).collect();
+        assert_eq!(
+            found,
+            [
+                album.join("artwork").join("page.png"),
+                album.join("cover.jpg")
+            ]
+        );
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn copy_refuses_an_unrepresentable_companion_without_aliasing_a_valid_name() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let temp = crate::store_lock::test_support::Directory::new("non-utf8-companion");
+    let album = temp.path().join("Album");
+    std::fs::create_dir(&album).unwrap();
+    let audio = album.join("01.flac");
+    let invalid = album.join(std::ffi::OsString::from_vec(b"cover\xff.jpg".to_vec()));
+    let valid = album.join("cover\u{fffd}.jpg");
+    std::fs::write(&audio, b"audio").unwrap();
+    std::fs::write(&invalid, b"first image").unwrap();
+    std::fs::write(&valid, b"different image").unwrap();
+    let catalog = catalog_of(
+        &[(audio.to_str().unwrap(), "Album")],
+        &[temp.path().to_str().unwrap()],
+    );
+    let tracks = all_tracks(&catalog);
+    for extras in [Extras::Images, Extras::All] {
+        let result = plan(
+            &catalog,
+            &tracks,
+            &Recipe {
+                extras,
+                ..Default::default()
+            },
+        );
+        assert_eq!(result.rejected.len(), 1);
+        assert_eq!(result.rejected[0].source, invalid);
+        assert!(result.rejected[0].reason.contains("UTF-8"));
+    }
+
+    std::fs::remove_file(invalid).unwrap();
+    let result = plan(
+        &catalog,
+        &tracks,
+        &Recipe {
+            extras: Extras::Images,
+            ..Default::default()
+        },
+    );
+    assert!(result.rejected.is_empty());
+    assert!(result.items.iter().any(|item| item.source == valid));
 }
 
 #[test]
@@ -968,6 +1488,32 @@ fn a_float_source_cannot_be_planned_as_lossless_integer_flac() {
 }
 
 #[test]
+fn staged_preview_uses_the_member_filename_and_refuses_unsupported_conversions() {
+    let catalog = catalog_of(&[("/music/image.iso", "Example")], &["/music"]);
+    let mut member = catalog.files[0].clone();
+    member.properties.codec = "flac".into();
+    member.properties.lossless = true;
+    assert!(member.properties.container.is_empty());
+    assert_eq!(
+        staged_output_path(&member, "image.iso.files/01.flac", Some(Target::Flac)).unwrap(),
+        PathBuf::from("image.iso.files/01.flac")
+    );
+
+    member.properties.codec = "pcm_float".into();
+    member.properties.container = "wav".into();
+    member.properties.bit_depth = Some(32);
+    assert!(
+        staged_output_path(&member, "image.iso.files/02.wav", Some(Target::Flac))
+            .unwrap_err()
+            .contains("floating-point PCM")
+    );
+    assert_eq!(
+        staged_output_path(&member, "image.iso.files/02.wav", Some(Target::Wav)).unwrap(),
+        PathBuf::from("image.iso.files/02.wav")
+    );
+}
+
+#[test]
 fn serial_export_paths_follow_codec_rules_aliases_and_portable_name_limits() {
     assert_eq!(
         with_extension("Artist/Album/01.flac", "mp3"),
@@ -979,32 +1525,32 @@ fn serial_export_paths_follow_codec_rules_aliases_and_portable_name_limits() {
     file.properties.codec = "flac".into();
     file.properties.container = "flac".into();
     assert_eq!(
-        staged_output_path(file, "Artist/01.flac", Some(transcode::Target::Mp3)),
+        staged_output_path(file, "Artist/01.flac", Some(transcode::Target::Mp3)).unwrap(),
         PathBuf::from("Artist/01.mp3")
     );
     assert_eq!(
-        staged_output_path(file, "Artist/01.flac", Some(transcode::Target::Aac)),
+        staged_output_path(file, "Artist/01.flac", Some(transcode::Target::Aac)).unwrap(),
         PathBuf::from("Artist/01.m4a")
     );
     assert_eq!(
-        staged_output_path(file, "Artist/01.flac", None),
+        staged_output_path(file, "Artist/01.flac", None).unwrap(),
         PathBuf::from("Artist/01.flac")
     );
     file.properties.lossless = false;
     file.properties.codec = "aac".into();
     file.properties.container = "mp4".into();
     assert_eq!(
-        staged_output_path(file, "Artist/01.m4a", Some(transcode::Target::Mp3)),
+        staged_output_path(file, "Artist/01.m4a", Some(transcode::Target::Mp3)).unwrap(),
         PathBuf::from("Artist/01.m4a")
     );
     file.properties.lossless = true;
     file.properties.codec = "alac".into();
     assert_eq!(
-        staged_output_path(file, "Artist/01.m4a", Some(transcode::Target::Aac)),
+        staged_output_path(file, "Artist/01.m4a", Some(transcode::Target::Aac)).unwrap(),
         PathBuf::from("Artist/01.m4a")
     );
     let long = format!("{}.ape", "a".repeat(251));
-    let projected = staged_output_path(file, &long, Some(transcode::Target::Flac));
+    let projected = staged_output_path(file, &long, Some(transcode::Target::Flac)).unwrap();
     assert!(projected.to_str().unwrap().len() <= 255);
     assert_eq!(projected.extension().unwrap(), "flac");
     // Compare with the engine's ordinary one-file scan/copy placement, including long suffix changes.

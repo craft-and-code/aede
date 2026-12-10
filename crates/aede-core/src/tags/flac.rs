@@ -4,8 +4,9 @@
 //! Reference: <https://xiph.org/flac/format.html>
 
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 
-use super::bytes::{Cursor, read_at};
+use super::bytes::{Cursor, bitrate_kbps, read_at};
 use super::{RawTags, TagError};
 
 const BLOCK_STREAMINFO: u8 = 0;
@@ -33,12 +34,11 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     }
 
     let mut offset = start + 4;
-    let mut audio_start = offset;
-
-    loop {
+    let audio_start = loop {
         if offset + 4 > file_size {
-            break;
+            return Err(TagError::Malformed("unterminated FLAC metadata"));
         }
+        let first = offset == start + 4;
         let head = read_at(file, offset, 4)?;
         let is_last = head[0] & 0x80 != 0;
         let block_type = head[0] & 0x7F;
@@ -48,10 +48,19 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         if offset + length > file_size {
             return Err(TagError::Malformed("truncated FLAC metadata block"));
         }
+        if first && block_type != BLOCK_STREAMINFO {
+            return Err(TagError::Malformed("missing initial FLAC STREAMINFO"));
+        }
 
         match block_type {
             BLOCK_STREAMINFO => {
-                let body = read_at(file, offset, length.min(34) as usize)?;
+                if !first {
+                    return Err(TagError::Malformed("duplicate FLAC STREAMINFO"));
+                }
+                if length != 34 {
+                    return Err(TagError::Malformed("invalid FLAC STREAMINFO length"));
+                }
+                let body = read_at(file, offset, 34)?;
                 read_streaminfo(&body, &mut tags)?;
             }
             BLOCK_VORBIS_COMMENT => {
@@ -60,16 +69,17 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
                 let body = read_at(file, offset, capped)?;
                 parse_vorbis_comment(&body, &mut tags);
             }
-            BLOCK_PICTURE => tags.has_embedded_art = true,
+            BLOCK_PICTURE if !tags.has_embedded_art => {
+                tags.has_embedded_art = picture_has_data(file, offset, length)?;
+            }
             _ => {}
         }
 
         offset += length;
-        audio_start = offset;
         if is_last {
-            break;
+            break offset;
         }
-    }
+    };
 
     // Keep native comments first, then retain legacy ID3 fields and values.
     if start > 0 {
@@ -78,14 +88,39 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
 
     // Actual bitrate: size of the audio alone, excluding metadata.
     if let Some(ms) = tags.properties.duration_ms
-        && ms > 0
         && file_size > audio_start
     {
-        let audio_bytes = file_size - audio_start;
-        tags.properties.bitrate_kbps = Some(((audio_bytes * 8) / ms) as u32);
+        tags.properties.bitrate_kbps = bitrate_kbps(file_size - audio_start, ms);
     }
 
     Ok(tags)
+}
+
+// Read the three length fields rather than loading image bytes on every scan.
+pub(super) fn picture_has_data(
+    reader: &mut (impl Read + Seek),
+    offset: u64,
+    length: u64,
+) -> Result<bool, TagError> {
+    let Some(available) = length.checked_sub(32) else {
+        return Ok(false);
+    };
+    let mut size_at = |position| -> Result<u64, TagError> {
+        let mut bytes = [0; 4];
+        reader.seek(SeekFrom::Start(offset + position))?;
+        reader.read_exact(&mut bytes)?;
+        Ok(u64::from(u32::from_be_bytes(bytes)))
+    };
+    let mime_len = size_at(4)?;
+    let Some(available) = available.checked_sub(mime_len) else {
+        return Ok(false);
+    };
+    let description_len = size_at(8 + mime_len)?;
+    let Some(available) = available.checked_sub(description_len) else {
+        return Ok(false);
+    };
+    let data_len = size_at(28 + mime_len + description_len)?;
+    Ok(data_len != 0 && data_len <= available)
 }
 
 /// STREAMINFO: 34 bytes including a 64-bit field that packs sample rate

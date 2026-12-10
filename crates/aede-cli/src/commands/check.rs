@@ -97,12 +97,19 @@ pub fn check(args: &Args) -> Res {
         let pending = Mutex::new(batch.to_vec());
         let results: Mutex<Vec<(Id, IntegrityRecord)>> = Mutex::new(Vec::new());
         let batch_failures: Mutex<Vec<(Id, String, String)>> = Mutex::new(Vec::new());
+        let current = &catalog;
 
         std::thread::scope(|scope| {
             for _ in 0..threads.min(batch.len()) {
                 scope.spawn(|| {
                     while let Some((id, path)) = super::take_queued(&pending) {
-                        match integrity::check(&path) {
+                        let report = current
+                            .file(id)
+                            .ok_or(aede_core::tags::TagError::Malformed(
+                                "missing catalogued file",
+                            ))
+                            .and_then(|file| integrity::check_catalogued(current, file));
+                        match report {
                             Ok(report) => {
                                 let record = IntegrityRecord {
                                     verdict: report.verdict,

@@ -1,6 +1,62 @@
 use super::*;
 
 #[test]
+fn whitespace_only_playlist_lines_do_not_count_as_omitted_tracks() {
+    let mapping = BTreeMap::from([(
+        path_key("/music/Album/ 01.flac"),
+        PathBuf::from("Album/01.flac"),
+    )]);
+    let (rendered, omitted) = remap(
+        "#EXTM3U\r\n#EXTINF:1,First track\r\n \t \r\n 01.flac\r\n\t\nmissing.flac\n",
+        Some(Path::new("/music/Album/list.m3u")),
+        Path::new("Album/list.m3u"),
+        &mapping,
+    )
+    .unwrap();
+    assert_eq!(omitted, 1);
+    assert_eq!(rendered, "#EXTM3U\n#EXTINF:1,First track\n01.flac\n");
+}
+
+#[test]
+fn carriage_returns_outside_crlf_do_not_alias_selected_files() {
+    let mapping = BTreeMap::from([(
+        path_key("/music/Album/01.flac"),
+        PathBuf::from("Album/01.opus"),
+    )]);
+    let (rendered, omitted) = remap(
+        "#EXTM3U\r\n#EXTINF:1,Good\r\n01.flac\r\n\
+         #EXTINF:2,Extra CR\r\n01.flac\r\r\n#EXTINF:3,Final CR\r\n01.flac\r",
+        Some(Path::new("/music/Album/list.m3u")),
+        Path::new("Album/list.m3u"),
+        &mapping,
+    )
+    .unwrap();
+    assert_eq!(omitted, 2);
+    assert_eq!(rendered, "#EXTM3U\n#EXTINF:1,Good\n01.opus\n");
+}
+
+#[test]
+fn companion_remapping_cleans_comments_and_refuses_unrepresentable_destinations() {
+    let source = Some(Path::new("/music/Album/list.m3u"));
+    let output = Path::new("Album/list.m3u");
+    let entry = "#EXTM3U\n#EXTINF:1,First\0Part\n01\u{7f}.flac\n";
+    let mut mapping = BTreeMap::from([(
+        path_key("/music/Album/01\u{7f}.flac"),
+        PathBuf::from("Album/01_.flac"),
+    )]);
+    let (rendered, omitted) = remap(entry, source, output, &mapping).unwrap();
+    assert_eq!(rendered, "#EXTM3U\n#EXTINF:1,First Part\n01_.flac\n");
+    assert_eq!(omitted, 0);
+
+    mapping.insert(
+        path_key("/music/Album/01\u{7f}.flac"),
+        PathBuf::from("Album/01\u{7f}.flac"),
+    );
+    let error = remap(entry, source, output, &mapping).unwrap_err();
+    assert!(error.contains("cannot be represented in M3U"), "{error}");
+}
+
+#[test]
 fn drive_like_relative_entries_survive_playlist_generation_and_copy_remapping() {
     let mut failures = Vec::new();
     for drive in ["C:", "z:"] {
@@ -112,17 +168,24 @@ fn oversized_companion_playlists_are_refused_without_preparing_a_partial_plan() 
     let size = 16 * 1024 * 1024 + 1;
     file.set_len(size).unwrap();
     drop(file);
+    let valid = directory.path().join("valid.m3u8");
+    let valid_text = "#EXTM3U\nunselected.flac\n";
+    std::fs::write(&valid, valid_text).unwrap();
+    let companion = |source, relative, size| Item {
+        image_member: None,
+        sacd: None,
+        source,
+        relative: PathBuf::from(relative),
+        size,
+        kind: ItemKind::Other,
+        convert: None,
+        contents: None,
+    };
     let mut plan = Plan {
-        items: vec![Item {
-            image_member: None,
-            sacd: None,
-            source: path.clone(),
-            relative: PathBuf::from("large.m3u8"),
-            size,
-            kind: ItemKind::Other,
-            convert: None,
-            contents: None,
-        }],
+        items: vec![
+            companion(valid.clone(), "valid.m3u8", valid_text.len() as u64),
+            companion(path.clone(), "large.m3u8", size),
+        ],
         ..Default::default()
     };
     let before = plan.clone();
@@ -133,17 +196,22 @@ fn oversized_companion_playlists_are_refused_without_preparing_a_partial_plan() 
     );
     assert_eq!(plan, before);
     assert_eq!(std::fs::metadata(path).unwrap().len(), size);
+    assert_eq!(std::fs::read_to_string(valid).unwrap(), valid_text);
+
+    plan.items.pop();
+    assert_eq!(plan.remap_playlists().unwrap(), 1);
+    assert_eq!(plan.items[0].contents.as_deref(), Some("#EXTM3U\n"));
 }
 
 #[test]
 fn sidecars_follow_adapted_and_converted_paths_and_drop_unselected_entries() {
     let mapping = BTreeMap::from([
         (
-            "/music/Album:Live/01?.flac".into(),
+            path_key("/music/Album:Live/01?.flac"),
             PathBuf::from("Album_Live/01_.mp3"),
         ),
         (
-            "/music/Other/02.flac".into(),
+            path_key("/music/Other/02.flac"),
             PathBuf::from("Other/02.flac"),
         ),
     ]);
@@ -166,19 +234,19 @@ fn sidecars_follow_adapted_and_converted_paths_and_drop_unselected_entries() {
 fn remote_urls_cannot_become_selected_local_colon_paths() {
     let mapping = BTreeMap::from([
         (
-            "/music/Album/https:/example.invalid/song.flac".into(),
+            path_key("/music/Album/https:/example.invalid/song.flac"),
             PathBuf::from("Album/selected-local.flac"),
         ),
         (
-            "/music/Album/file:/example.invalid/song.flac".into(),
+            path_key("/music/Album/file:/example.invalid/song.flac"),
             PathBuf::from("Album/selected-file-uri-shaped.flac"),
         ),
         (
-            "/music/Album/file:track.flac".into(),
+            path_key("/music/Album/file:track.flac"),
             PathBuf::from("Album/file_track.flac"),
         ),
         (
-            "/music/Album/C:Interlude.flac".into(),
+            path_key("/music/Album/C:Interlude.flac"),
             PathBuf::from("Album/C_Interlude.flac"),
         ),
     ]);
@@ -217,7 +285,87 @@ fn remote_urls_cannot_become_selected_local_colon_paths() {
         .unwrap();
         assert_eq!(rendered, "01.opus\n01.opus\n", "{root}");
         assert_eq!(omitted, 0, "{root}");
+        if root.starts_with(r"\\") {
+            let (rendered, omitted) = remap(
+                &format!("{}\n", audio.replace('\\', "/")),
+                None,
+                Path::new("Album/list.m3u"),
+                &mapping,
+            )
+            .unwrap();
+            assert_eq!(rendered, "01.opus\n", "{root}");
+            assert_eq!(omitted, 0, "{root}");
+        }
     }
+}
+
+#[test]
+fn windows_playlist_remapping_matches_ordinary_drive_and_unc_paths_to_verbatim_paths() {
+    for (ordinary, verbatim) in [
+        (
+            r"C:\Music\Album\Track.flac",
+            r"\\?\C:\Music\Album\Track.flac",
+        ),
+        (
+            r"\\nas\music\Album\Track.flac",
+            r"\\?\UNC\nas\music\Album\Track.flac",
+        ),
+    ] {
+        for (stored, entry) in [(ordinary, verbatim), (verbatim, ordinary)] {
+            let mapping = BTreeMap::from([(path_key(stored), PathBuf::from("Album/01.opus"))]);
+            let (rendered, omitted) = remap(
+                &format!("{entry}\n"),
+                None,
+                Path::new("Album/list.m3u"),
+                &mapping,
+            )
+            .unwrap();
+            assert_eq!(rendered, "01.opus\n", "{stored} and {entry}");
+            assert_eq!(omitted, 0, "{stored} and {entry}");
+        }
+    }
+}
+
+#[test]
+fn a_verbatim_device_like_filename_has_no_ordinary_alias() {
+    let verbatim = r"\\?\C:\Music\Album\AUX.flac";
+    let mapping = BTreeMap::from([(path_key(verbatim), PathBuf::from("Album/AUX_.flac"))]);
+    let (rendered, omitted) = remap(
+        &format!("C:\\Music\\Album\\AUX.flac\n{verbatim}\n"),
+        None,
+        Path::new("Album/list.m3u"),
+        &mapping,
+    )
+    .unwrap();
+    assert_eq!(rendered, "AUX_.flac\n");
+    assert_eq!(omitted, 1);
+}
+
+#[test]
+fn windows_playlist_remapping_prefers_exact_case_and_omits_ambiguous_alternatives() {
+    let mapping = BTreeMap::from([
+        (
+            path_key(r"\\?\C:\Music\Album\Track.flac"),
+            PathBuf::from("Album/upper.opus"),
+        ),
+        (
+            path_key(r"C:\Music\Album\track.flac"),
+            PathBuf::from("Album/lower.opus"),
+        ),
+        (
+            path_key(r"C:\Music\Album\Only.flac"),
+            PathBuf::from("Album/only.opus"),
+        ),
+    ]);
+    let (rendered, omitted) = remap(
+        "Track.flac\ntrack.flac\nTRACK.flac\nONLY.FLAC\nC:/Music/Album/Track.flac\n",
+        Some(Path::new(r"C:\Music\Album\list.m3u")),
+        Path::new("Album/list.m3u"),
+        &mapping,
+    )
+    .unwrap();
+    assert_eq!(rendered, "upper.opus\nlower.opus\nonly.opus\nupper.opus\n");
+    assert_eq!(omitted, 1);
 }
 
 #[test]
@@ -238,7 +386,7 @@ fn windows_relative_playlists_resolve_without_changing_stored_source_paths() {
 
 #[test]
 fn playlist_paths_beginning_with_hash_are_not_comments() {
-    let mapping = BTreeMap::from([("/music/#first.flac".into(), PathBuf::from("#first.flac"))]);
+    let mapping = BTreeMap::from([(path_key("/music/#first.flac"), PathBuf::from("#first.flac"))]);
     let (rendered, _) = remap(
         "/music/#first.flac\n",
         None,
@@ -252,7 +400,7 @@ fn playlist_paths_beginning_with_hash_are_not_comments() {
 #[test]
 fn remapped_filename_bom_is_not_mistaken_for_a_playlist_encoding_mark() {
     let mapping = BTreeMap::from([(
-        "/music/\u{feff}first.flac".into(),
+        path_key("/music/\u{feff}first.flac"),
         PathBuf::from("\u{feff}first.flac"),
     )]);
     for input in [
@@ -406,25 +554,32 @@ fn initial_whitespace_survives_generated_and_remapped_playlists_with_repeated_tr
 
 #[test]
 fn a_drive_like_unix_filename_is_resolved_relative_to_its_playlist() {
-    let mapping = BTreeMap::from([(
-        "/music/Album/C:Interlude.flac".into(),
-        PathBuf::from("Album/C_Interlude.flac"),
-    )]);
-    let (rendered, removed) = remap(
-        "C:Interlude.flac\n",
-        Some(Path::new("/music/Album/list.m3u")),
-        Path::new("Album/list.m3u"),
-        &mapping,
-    )
-    .unwrap();
-    assert_eq!(rendered, "C_Interlude.flac\n");
-    assert_eq!(removed, 0);
+    for (entry, output) in [
+        ("C:Interlude.flac", "C_Interlude.flac"),
+        ("1:/01.flac", "1_/01.flac"),
+        ("@:/02.flac", "@_/02.flac"),
+        (r"1:\03.flac", "1__03.flac"),
+    ] {
+        let mapping = BTreeMap::from([(
+            path_key(&format!("/music/Album/{entry}")),
+            PathBuf::from(format!("Album/{output}")),
+        )]);
+        let (rendered, removed) = remap(
+            &format!("{entry}\n{entry}\n"),
+            Some(Path::new("/music/Album/list.m3u")),
+            Path::new("Album/list.m3u"),
+            &mapping,
+        )
+        .unwrap();
+        assert_eq!(rendered, format!("{output}\n{output}\n"), "{entry}");
+        assert_eq!(removed, 0, "{entry}");
+    }
 }
 
 #[test]
-fn adapted_line_break_names_and_titles_have_valid_selection_entries() {
+fn adapted_control_characters_in_names_and_titles_have_valid_selection_entries() {
     let mut file = crate::model::ScannedFile {
-        path: "/music/Album/First\nSecond.flac".into(),
+        path: "/music/Album/First\nSecond\u{7f}Third.flac".into(),
         size: 100,
         mtime: 0,
         tags: crate::tags::RawTags::default(),
@@ -453,8 +608,37 @@ fn adapted_line_break_names_and_titles_have_valid_selection_entries() {
             .lines()
             .filter(|line| !line.starts_with('#'))
             .collect::<Vec<_>>(),
-        vec!["Album/First_Second.flac"]
+        vec!["Album/First_Second_Third.flac"]
     );
+
+    let mut raw = super::super::plan(
+        &catalog,
+        &tracks,
+        &super::super::Recipe {
+            extras: super::super::Extras::None,
+            restrict_names: false,
+            ..Default::default()
+        },
+    );
+    let directory = crate::store_lock::test_support::Directory::new("copy-playlist-bad-output");
+    let companion = directory.path().join("sidecar.m3u8");
+    let original = "#EXTM3U\nunselected.flac\n";
+    std::fs::write(&companion, original).unwrap();
+    raw.items.push(Item {
+        image_member: None,
+        sacd: None,
+        source: companion.clone(),
+        relative: PathBuf::from("sidecar.m3u8"),
+        size: original.len() as u64,
+        kind: ItemKind::Other,
+        convert: None,
+        contents: None,
+    });
+    let before = raw.clone();
+    let error = raw.prepare_playlists(&catalog, &tracks).unwrap_err();
+    assert!(error.contains("cannot be represented in M3U"), "{error}");
+    assert_eq!(raw, before);
+    assert_eq!(std::fs::read_to_string(companion).unwrap(), original);
 }
 
 #[test]

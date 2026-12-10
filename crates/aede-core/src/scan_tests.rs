@@ -1,6 +1,91 @@
 use super::test_support::Sandbox;
 use super::*;
 
+#[test]
+fn a_damaged_analysis_report_is_reported_without_hiding_audio_or_unrelated_json() {
+    let sandbox = Sandbox::new();
+    let audio = sandbox.0.join("song.flac");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/track.flac"),
+        &audio,
+    )
+    .unwrap();
+    let broken = sandbox.0.join("damaged.json");
+    let document = r#"{"format":"flaccompagnon-report","version":1,"files":["#;
+    std::fs::write(&broken, document).unwrap();
+    std::fs::write(
+        sandbox.0.join("unrelated.json"),
+        r#"{"format":"another-tool","comment":"flaccompagnon-report"}"#,
+    )
+    .unwrap();
+
+    let (catalog, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        None,
+        &ScanOptions::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(catalog.files.len(), 1);
+    assert_eq!(report.reports, 0);
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].0, broken.to_str().unwrap());
+    assert!(report.failures[0].1.contains("not valid JSON"));
+    assert_eq!(std::fs::read_to_string(broken).unwrap(), document);
+}
+
+#[test]
+fn incremental_scan_rechecks_old_pcm_guesses_for_a_wav_missing_its_format() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("no-format.wav");
+    let bytes = b"RIFF\x0e\0\0\0WAVEdata\x02\0\0\0\0\0";
+    std::fs::write(&path, bytes).unwrap();
+    let metadata = std::fs::metadata(&path).unwrap();
+    let spelling = path.to_str().unwrap().to_owned();
+    let mut previous = model::build(
+        vec![ScannedFile {
+            path: spelling.clone(),
+            size: metadata.len(),
+            mtime: mtime_seconds(&metadata),
+            tags: RawTags {
+                properties: tags::AudioProperties {
+                    codec: "pcm".into(),
+                    container: "wav".into(),
+                    lossless: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![sandbox.0.to_str().unwrap().to_owned()],
+        0,
+        &[],
+    );
+    previous.file_metadata_revisions.insert(spelling.clone(), 3);
+    previous.file_mtime_subseconds.insert(
+        spelling.clone(),
+        cache_modification_fraction(&metadata).unwrap(),
+    );
+
+    let (fresh, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        Some(&previous),
+        &ScanOptions::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert!(fresh.files.is_empty());
+    assert_eq!((report.read, report.reused, report.removed), (1, 0, 1));
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].0, spelling);
+    assert!(report.failures[0].1.contains("missing WAV format chunk"));
+    assert_eq!(std::fs::read(path).unwrap(), bytes.as_slice());
+}
+
 #[cfg(unix)]
 #[test]
 fn special_files_with_audio_extensions_are_not_opened_as_tracks() {
@@ -116,6 +201,60 @@ fn a_file_replaced_during_tag_read_is_detected_even_with_equal_size_and_time() {
     assert!(
         matches!(outcome, Err(tags::TagError::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_in_place_rewrite_during_tag_read_is_detected_after_restoring_mtime() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.track("01.flac");
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let outcome = read_fresh(&path, false, |path| {
+        let tags = tags::read(path)?;
+        let mut bytes = std::fs::read(path)?;
+        bytes[0] ^= 1;
+        std::fs::write(path, bytes)?;
+        std::fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_times(std::fs::FileTimes::new().set_modified(modified))?;
+        Ok(tags)
+    });
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        modified
+    );
+    assert!(
+        matches!(outcome, Err(tags::TagError::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replaced_excluded_folder_stays_excluded_when_following_symlinks() {
+    let sandbox = Sandbox::new();
+    let excluded_track = sandbox.track("music/retired/01.flac");
+    let included_track = sandbox.track("music/retired-live/02.flac");
+    let root = sandbox.0.join("music");
+    let roots = std::slice::from_ref(&root);
+    let excluded = excluded_track.parent().unwrap();
+    let (previous, _) = scan(roots, None, &Default::default(), |_| {}).unwrap();
+    assert_eq!(previous.files.len(), 2);
+
+    let moved = sandbox.0.join("external");
+    std::fs::rename(excluded, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, excluded).unwrap();
+    let original = std::fs::read(moved.join("01.flac")).unwrap();
+    let options = ScanOptions {
+        excluded: vec![excluded.to_path_buf()],
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let (catalog, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert_eq!(catalog.files.len(), 1);
+    assert_eq!(Path::new(&catalog.files[0].path), included_track);
+    assert_eq!(report.removed_paths, [excluded_track.to_str().unwrap()]);
+    assert_eq!(std::fs::read(moved.join("01.flac")).unwrap(), original);
 }
 
 #[cfg(unix)]
@@ -284,6 +423,37 @@ fn cover_art_rank() {
     assert_eq!(cover_rank("scan-back.jpg"), Some(COVER_NAMES.len()));
     assert_eq!(cover_rank("notes.txt"), None);
     assert_eq!(cover_rank("no_extension"), None);
+}
+
+#[test]
+fn scan_reports_cover_attachment_changes_for_cached_audio() {
+    let sandbox = Sandbox::new();
+    let audio = sandbox.track("01.flac");
+    let root = std::slice::from_ref(&sandbox.0);
+    let (mut previous, _) = scan(root, None, &ScanOptions::default(), |_| {}).unwrap();
+    assert!(previous.releases[0].cover_path.is_none());
+
+    let cover = sandbox.0.join("cover.png");
+    let image = include_bytes!("../tests/fixtures/images/rgba.png");
+    for present in [true, false] {
+        if present {
+            std::fs::write(&cover, image).unwrap();
+        } else {
+            std::fs::remove_file(&cover).unwrap();
+        }
+        let (catalog, report) =
+            scan(root, Some(&previous), &ScanOptions::default(), |_| {}).unwrap();
+        assert_eq!(report.reused, 1);
+        assert_eq!(
+            catalog.releases[0].cover_path.as_deref().map(Path::new),
+            present.then_some(cover.as_path())
+        );
+        assert_eq!(report.changed_paths, [audio.to_str().unwrap()]);
+
+        let (_, unchanged) = scan(root, Some(&catalog), &ScanOptions::default(), |_| {}).unwrap();
+        assert!(unchanged.changed_paths.is_empty());
+        previous = catalog;
+    }
 }
 
 #[test]
@@ -846,7 +1016,7 @@ fn m0_audit_incremental_scan_refreshes_legacy_mp4_metadata_without_discarding_un
         old.files[0].properties.channels = Some(3);
         old.files[0].properties.bit_depth = Some(16);
         old.file_metadata_revisions
-            .insert(old.files[0].path.clone(), 2);
+            .insert(old.files[0].path.clone(), 4);
         old.files[0].integrity = Some(model::IntegrityRecord {
             verdict: crate::audit::integrity::Verdict::Intact,
             method: "original-file-check".into(),
@@ -870,6 +1040,7 @@ fn m0_audit_incremental_scan_refreshes_legacy_mp4_metadata_without_discarding_un
         .unwrap();
         assert!(report.failures.is_empty());
         assert_eq!(fresh.files.len(), 1);
+        assert_eq!(report.changed_paths, vec![old.files[0].path.clone()]);
         if report.read != 1 || report.reused != 0 {
             failures.push(format!(
                 "duration_changed={changed_duration}: read={} reused={}",
@@ -904,6 +1075,7 @@ fn m0_audit_incremental_scan_refreshes_legacy_mp4_metadata_without_discarding_un
         )
         .unwrap();
         assert!(report.failures.is_empty());
+        assert!(report.changed_paths.is_empty());
         if report.read != 0 || report.reused != 1 {
             failures.push(format!(
                 "duration_changed={changed_duration}: corrected metadata was not reused"

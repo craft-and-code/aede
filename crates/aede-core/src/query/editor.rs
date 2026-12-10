@@ -37,6 +37,17 @@ pub fn compile(document: &Value) -> Result<Value, String> {
     crate::collections::validate_smart_rule(&expression)?;
     inspect(&expression)
 }
+
+/// Render an ordinary parsed query as syntax that round-trips to the same terms and groups.
+pub fn condition_expression(query: &Query) -> Result<String, String> {
+    let mut remaining = 256;
+    let expression = emit(&node(query)?, 0, &mut remaining)?;
+    if parse(&expression).is_ok_and(|parsed| &parsed == query) {
+        Ok(expression)
+    } else {
+        Err("The expression cannot be represented without changing its meaning.".into())
+    }
+}
 fn reply(expression: &str, document: Value) -> Value {
     json!({"expression":expression,"document":document,"fields":terms::fields(),"browse_views":["search","artists","tracks","albums","boxsets","compilations","countries","genres","composers","rated","favourites","tags","label"]})
 }

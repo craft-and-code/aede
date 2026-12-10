@@ -73,6 +73,38 @@ fn forgetting_one_listen_preserves_other_zero_counters_and_their_relink_undo() {
 }
 
 #[test]
+fn forgetting_a_retained_listen_preserves_newer_counter_only_evidence() {
+    let mut held = UserData::default();
+    let visit = play("alice", 100);
+    held.record_play(visit.clone());
+    held.record_play(play("bob", 200));
+    let mut imported = UserData::default();
+    imported.counts.push(PlayCount {
+        owner: visit.owner.clone(),
+        track: visit.track.clone(),
+        count: 3,
+        completed_count: 3,
+        native_ms: None,
+        native_count: None,
+        last_played: 150,
+    });
+    merge(&mut held, from_json(&to_json(&imported)).unwrap());
+    assert!(held.forget_last_play(&visit.owner, &visit.track));
+    let restored = from_json(&to_json(&held)).unwrap();
+    let count = restored
+        .counts
+        .iter()
+        .find(|row| row.owner == "alice")
+        .unwrap();
+    assert_eq!(
+        (count.count, count.completed_count, count.last_played),
+        (2, 2, 150)
+    );
+    assert_eq!(restored.plays, [play("bob", 200)]);
+    assert_eq!(restored.play_count("bob", &visit.track), 1);
+}
+
+#[test]
 fn another_accounts_native_listens_never_evict_the_owners_recent_history() {
     let mut data = UserData::default();
     let alice = play("alice", 1);
@@ -405,6 +437,57 @@ fn legacy_completed_visits_seed_counters_but_partial_visits_and_scrobbles_do_not
 }
 
 #[test]
+fn importing_a_positioned_visit_does_not_change_a_separate_legacy_occurrence() {
+    let legacy = play("alice", 100);
+    let positioned = |position_ms| Play {
+        position_ms: Some(position_ms),
+        ..legacy.clone()
+    };
+    let document = |plays: Vec<Play>| {
+        let mut data = UserData::default();
+        for play in plays {
+            data.record_play(play);
+        }
+        from_json(&to_json(&data)).unwrap()
+    };
+    let mut held = document(vec![legacy.clone(), positioned(10_000)]);
+    let before = held.plays.clone();
+    let incoming = document(vec![positioned(10_000)]);
+    assert_eq!(merge(&mut held, incoming).plays, 0);
+    assert_eq!(held.plays, before);
+    assert_eq!(held.play_count("alice", &legacy.track), 2);
+
+    let mut held = document(vec![positioned(10_000)]);
+    let incoming = document(vec![positioned(20_000), positioned(10_000)]);
+    assert_eq!(merge(&mut held, incoming.clone()).plays, 1);
+    assert_eq!(held.plays, [positioned(10_000), positioned(20_000)]);
+    assert_eq!(merge(&mut held, incoming).plays, 0);
+    assert_eq!(held.plays, [positioned(10_000), positioned(20_000)]);
+}
+
+#[test]
+fn importing_two_distinct_known_positions_preserves_both_visits() {
+    let rows = |position_ms| {
+        let mut data = UserData::default();
+        data.record_play(Play {
+            position_ms: Some(position_ms),
+            ..play("alice", 100)
+        });
+        from_json(&to_json(&data)).unwrap()
+    };
+    for (first, second) in [(10_000, 20_000), (20_000, 10_000)] {
+        let mut held = rows(first);
+        let incoming = rows(second);
+        assert_eq!(merge(&mut held, incoming.clone()).plays, 1);
+        assert_eq!(merge(&mut held, incoming).plays, 0);
+        assert_eq!(
+            held.plays.iter().map(|p| p.position_ms).collect::<Vec<_>>(),
+            [Some(first), Some(second)]
+        );
+    }
+}
+
+#[test]
 fn consumed_positions_round_trip_and_enrich_a_legacy_visit_without_counting_twice() {
     let mut old = UserData::default();
     let visit = play("alice", 100);
@@ -419,6 +502,46 @@ fn consumed_positions_round_trip_and_enrich_a_legacy_visit_without_counting_twic
     assert_eq!(old.plays.len(), 1);
     assert_eq!(old.plays[0].position_ms, Some(90100));
     assert_eq!(old.counts[0].count, 1);
+}
+
+#[test]
+fn personal_history_refuses_unreadable_or_nontrack_references() {
+    use crate::json::Json;
+    let fixture = TemporaryUser::new();
+    for version in 1..=USER_FORMAT_VERSION {
+        for table in ["plays", "counts"] {
+            for bad in [
+                None,
+                Some("null"),
+                Some("3"),
+                Some("\"typo\""),
+                Some("\"track:\""),
+                Some("\"artist:someone\""),
+            ] {
+                let mut row = Json::obj();
+                if let Some(bad) = bad {
+                    row.set("track", crate::json::parse(bad).unwrap());
+                }
+                let mut document = Json::obj();
+                document.set("format_version", version.into());
+                document.set(table, Json::Arr(vec![row]));
+                let original = document.to_string_pretty();
+                std::fs::write(fixture.path(), &original).unwrap();
+                assert!(from_json(&document).is_err(), "v{version} {table}: {bad:?}");
+                assert!(load(&fixture.path()).is_err());
+                assert_eq!(std::fs::read_to_string(fixture.path()).unwrap(), original);
+            }
+        }
+    }
+    let track = EntityRef::new(EntityKind::Track, "/missing/not-yet-scanned.flac");
+    let mut held = UserData::default();
+    held.record_play(Play {
+        track: track.clone(),
+        ..play("alice", 100)
+    });
+    let restored = from_json(&to_json(&held)).unwrap();
+    assert_eq!(restored.plays, held.plays);
+    assert_eq!(restored.play_count("alice", &track), 1);
 }
 
 #[test]

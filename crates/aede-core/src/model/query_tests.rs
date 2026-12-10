@@ -318,6 +318,70 @@ fn recordings_and_works_are_found_by_title_or_external_identity() {
 }
 
 #[test]
+fn graph_detail_lookup_prefers_an_exact_id_and_respects_symbol_only_titles() {
+    let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let entries = [
+        (0, "Chosen composition", mbid),
+        (1, mbid, "another-id"),
+        (2, "?", "question-id"),
+    ];
+    let catalog = Catalog {
+        recordings: entries
+            .iter()
+            .map(|&(id, title, identity)| Recording {
+                id,
+                title: title.into(),
+                key: text::normalize(title),
+                mbid: Some(identity.into()),
+                ..Default::default()
+            })
+            .collect(),
+        works: entries
+            .iter()
+            .map(|&(id, title, identity)| Work {
+                id,
+                title: title.into(),
+                key: text::normalize(title),
+                mbid: identity.into(),
+                ..Default::default()
+            })
+            .collect(),
+        release_groups: entries
+            .iter()
+            .map(|&(id, title, identity)| ReleaseGroup {
+                id,
+                title: title.into(),
+                key: text::normalize(title),
+                mbid: identity.into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for (selector, expected) in [(mbid, &[0][..]), ("chosen", &[0]), ("?", &[2]), ("!", &[])] {
+        for ids in [
+            catalog
+                .find_recordings(selector)
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            catalog
+                .find_works(selector)
+                .into_iter()
+                .map(|row| row.id)
+                .collect(),
+            catalog
+                .find_release_groups(selector)
+                .into_iter()
+                .map(|row| row.id)
+                .collect(),
+        ] {
+            assert_eq!(ids, expected, "{selector}");
+        }
+    }
+}
+
+#[test]
 fn a_local_recording_can_be_opened_by_its_file_when_titles_collide() {
     let catalog = Catalog {
         files: vec![
@@ -531,6 +595,45 @@ fn every_track_sharing_a_title_is_returned() {
     assert_eq!(found.len(), 2, "both recordings are returned");
     let durations: Vec<Option<u64>> = found.iter().map(|t| t.duration_ms).collect();
     assert!(durations.contains(&Some(400_000)), "the live one is there");
+}
+
+#[test]
+fn symbol_only_titles_remain_reachable_on_track_and_album_pages() {
+    let c = build(
+        ["?", "!", "??", "Question?"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| {
+                track(
+                    &format!("/music/{index}/01.flac"),
+                    &[("title", title), ("album", title), ("artist", "Example")],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    for (query, expected) in [
+        (" ? ", vec!["?"]),
+        ("!", vec!["!"]),
+        ("???", vec![]),
+        (" ", vec![]),
+    ] {
+        let (tracks, track_match) = c.find_tracks(query);
+        let (albums, album_match) = c.find_releases(query);
+        assert_eq!(track_match, TitleMatch::Exact);
+        assert_eq!(album_match, TitleMatch::Exact);
+        assert_eq!(
+            tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            albums.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
+            expected
+        );
+    }
 }
 
 #[test]

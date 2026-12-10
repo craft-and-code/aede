@@ -91,7 +91,7 @@ impl AudioProperties {
 }
 
 /// Raw metadata read from a file, before any entity matching.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RawTags {
     /// Ordinary audio members of a data image; never used for SACD.
     pub data_image: Option<crate::data_image::Metadata>,
@@ -336,8 +336,7 @@ fn read_opened(
         tags.properties.bitrate_kbps = tags
             .properties
             .duration_ms
-            .and_then(|ms| (size * 8).checked_div(ms))
-            .map(|kbps| kbps as u32);
+            .and_then(|ms| bytes::bitrate_kbps(size, ms));
     }
     Ok(tags)
 }

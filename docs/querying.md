@@ -17,6 +17,14 @@ The search engine explores the entirety of the catalog's relational structure. F
 
 Use `*:"AC:DC"` or `*:"OR"` to search across fields without interpreting a colon or a keyword as query syntax. Text matching uses the same normalization as ordinary free text.
 
+A text term consisting only of punctuation or symbols is compared literally. `title:?` finds titles containing a question mark, while `title:=?` selects the exact title `?`. A contains term with only whitespace selects no tracks.
+
+For text fields, an equals sign at the start of a quoted value is part of the search text. `title:"=Live"` matches titles containing the quoted text. To require equality, put the comparison before the quotes as in `title:="=Live"`.
+
+A nonempty term quoted in full searches titles, artists and albums as text. Use `"OR"` to search for the word and `"title:Solo"` to search for that phrase.
+
+An apostrophe inside an unquoted name is part of the name, as in `artist:O'Connor`. An exact comparison needs a value after `:=`.
+
 A standalone empty quoted condition (`""` or `''`) means all tracks. It remains meaningful inside parentheses, `AND`, `OR` and negation: `NOT ("")` selects no tracks, and `("") AND title:Live` keeps the title condition. This is also the visual editor’s `all` node. Empty groups such as `()` and missing field values such as `title:` or `title:""` remain invalid.
 
 | Field                    | Type         | Description                   | Examples                                   |
@@ -49,6 +57,8 @@ A standalone empty quoted condition (`""` or `''`) means all tracks. It remains 
 | `note`                   | Text         | User Markdown note content    | `note:remaster`, `artist.note:concert`     |
 
 Text comparisons search the named field’s titles or names, including artist aliases. `album:13` matches any album title containing `13`, while `album:=13` requires the full title to be `13`. To compare a MusicBrainz identifier, use an explicit exact comparison such as `album.mbid:=<ID>` or `performer.mbid:=<ID>`. Existing rules that used identifiers as text can be updated to this syntax.
+
+Exact comparisons also use full names when checking the known genres, labels and people. If the catalogue contains `Acid Jazz`, `genre:jazz` finds it and `genre:="Acid Jazz"` selects it exactly. `genre:=jazz` requires a separate genre named `Jazz`.
 
 `ref:="track:…"` compares the complete stable track reference literally, preserving case, punctuation and image-member coordinates. `ref:TEXT` remains a text search; ordinary title/name comparisons retain their text normalization. Use the exact reference to select one known track.
 
@@ -113,6 +123,8 @@ aede track "Crazy Train" --lyrics
 
 Every annotation added via `aede note`, `aede rate`, or `aede tag` is immediately searchable.
 
+An empty or whitespace-only note is treated as absent at track, album and artist scope, including in older personal stores.
+
 ```sh
 aede query "tag:vinyl"              # tracks carrying that label
 aede query "album.tag:vinyl"        # tracks whose album carries it
@@ -131,8 +143,10 @@ Rather than failing silently, Aède detects when annotations exist at adjacent s
 $ aede query "rating"
 nothing matches "rating"
   1 track if you ask it of the album — that is where you wrote it
-  aede query "album.rating"
+  aede query -- 'album.rating'
 ```
+
+The suggested query keeps explicit album and artist conditions. It changes the scope of track annotations and retains the original grouping.
 
 ### The `loved` Inheritance Exception
 

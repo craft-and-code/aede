@@ -369,10 +369,7 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
             });
         }
 
-        let year = file
-            .first_tag("originaldate")
-            .or_else(|| file.first_tag("date"))
-            .and_then(text::extract_year);
+        let year = catalog.track_date(track).and_then(|(_, year)| year);
         match year {
             None => issues.push(Issue {
                 kind: IssueKind::MissingDate,
@@ -833,8 +830,7 @@ fn check_duplicate_albums(catalog: &Catalog, issues: &mut Vec<Issue>) {
     }
 }
 
-/// `true` when the tracks all come from releases the model already tied
-/// together, whichever way.
+/// `true` when each track comes from a distinct release already linked by the model.
 ///
 /// A copied album would otherwise be reported once per track, and so would a
 /// hi-res edition sitting beside its CD rip — which is not a defect at all. The
@@ -854,10 +850,11 @@ fn covered_by_the_album(catalog: &Catalog, cluster: &[(Id, u64)]) -> bool {
         .into_iter()
         .chain(catalog.related_releases(first, model::OTHER_EDITION))
         .collect();
+    let mut seen = BTreeSet::from([first]);
     releases
         .iter()
         .skip(1)
-        .all(|other| *other == first || linked.contains(other))
+        .all(|other| linked.contains(other) && seen.insert(*other))
 }
 
 /// Notes the albums kept in two encodings. Not a defect: a hi-res copy beside
@@ -982,7 +979,7 @@ fn check_same_audio(catalog: &Catalog, issues: &mut Vec<Issue>) {
 /// Filename-derived titles are not identity evidence. A group spans at most
 /// three seconds, so intermediate durations cannot join different versions.
 fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
-    let mut groups: BTreeMap<(String, String), Vec<(Id, u64)>> = BTreeMap::new();
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
 
     for track in &catalog.tracks {
         let Some(file) = catalog.file_of_track(track) else {
@@ -991,16 +988,25 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
         let Some(duration) = track.duration_ms.filter(|duration| *duration > 0) else {
             continue;
         };
-        let artist = file.first_tag("artist").unwrap_or("");
-        let title = file.first_tag("title").unwrap_or("");
-        let key = (text::normalize(artist), text::normalize(title));
-        if key.0.is_empty() || key.1.is_empty() {
+        let Some(title) = file.first_tag("title").and_then(text::SearchText::new) else {
+            continue;
+        };
+        let mut artists: Vec<_> = model::builder::credited(&file.tags, "artists", "artist")
+            .into_iter()
+            .filter_map(|name| text::SearchText::new(&name).map(|name| name.needle().to_owned()))
+            .collect();
+        if artists.is_empty() {
             continue;
         }
-        groups.entry(key).or_default().push((track.id, duration));
+        artists.sort_unstable();
+        artists.dedup();
+        groups
+            .entry((artists, title.needle().to_owned()))
+            .or_default()
+            .push((track.id, duration));
     }
 
-    for ((artist, title), mut entries) in groups {
+    for ((artists, title), mut entries) in groups {
         if entries.len() < 2 {
             continue;
         }
@@ -1008,8 +1014,8 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
 
         // Every member must be close to the shortest version. Comparing only
         // neighbours would chain studio and live performances into one group.
-        let mut cluster: Vec<(Id, u64)> = vec![entries[0]];
-        let mut clusters: Vec<Vec<(Id, u64)>> = Vec::new();
+        let mut cluster = vec![entries[0]];
+        let mut clusters = Vec::new();
         for &entry in &entries[1..] {
             let first = cluster.first().map(|&(_, d)| d).unwrap_or(0);
             if entry.1.abs_diff(first) <= 3_000 {
@@ -1046,7 +1052,8 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
             issues.push(Issue {
                 kind: IssueKind::DuplicateTrack,
                 detail: format!(
-                    "\"{title}\" by \"{artist}\" present {} times ({} recoverable)",
+                    "\"{title}\" by \"{}\" present {} times ({} recoverable)",
+                    artists.join(", "),
                     cluster.len(),
                     text::format_size(wasted)
                 ),
@@ -1093,6 +1100,13 @@ fn discs_by_album(catalog: &Catalog) -> BTreeMap<(String, Option<Id>), AlbumDisc
     out
 }
 
+#[derive(Default)]
+struct DiscTracks {
+    numbered: Vec<u32>,
+    unnumbered: usize,
+    announced: u32,
+}
+
 fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
     let discs_elsewhere = discs_by_album(catalog);
     for release in &catalog.releases {
@@ -1116,31 +1130,53 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         // 9 of 12 looks perfectly whole: there is nothing between 1 and 9 left
         // to be missing. That is exactly the shape an interrupted rip has, so
         // the check was blind to its most common case.
-        let mut by_disc: BTreeMap<u32, (Vec<u32>, u32)> = BTreeMap::new();
+        let mut by_disc: BTreeMap<u32, DiscTracks> = BTreeMap::new();
         for track in &tracks {
-            if let Some(no) = track.track_no {
-                let entry = by_disc
-                    .entry(track.disc_no.unwrap_or(1).max(1))
-                    .or_default();
-                entry.0.push(no);
-                if let Some(total) = announced_tags(catalog, track).and_then(announced_total) {
-                    entry.1 = entry.1.max(total);
-                }
+            let entry = by_disc
+                .entry(track.disc_no.unwrap_or(1).max(1))
+                .or_default();
+            match track.track_no {
+                Some(0) => (),
+                Some(no) => entry.numbered.push(no),
+                None => entry.unnumbered += 1,
+            }
+            if let Some(total) = announced_tags(catalog, track).and_then(announced_total) {
+                entry.announced = entry.announced.max(total);
             }
         }
-        for (disc, (mut numbers, announced)) in by_disc {
-            numbers.sort_unstable();
-            numbers.dedup();
-            let Some(&last) = numbers.last() else {
-                continue;
-            };
+        for (disc, mut tracks) in by_disc {
+            tracks.numbered.sort_unstable();
+            tracks.numbered.dedup();
             // A total smaller than what is present is a wrong tag, not a
             // missing track, so the ceiling is whichever of the two is larger.
-            let max = last.max(announced);
+            let max = tracks
+                .numbered
+                .last()
+                .copied()
+                .unwrap_or(0)
+                .max(tracks.announced);
+            if tracks.unnumbered > 0 {
+                // Any unnumbered track could occupy one of the missing positions.
+                let present = tracks.numbered.len() + tracks.unnumbered;
+                let missing = u64::from(max).saturating_sub(present as u64);
+                if missing > 0 {
+                    issues.push(Issue {
+                        kind: IssueKind::IncompleteAlbum,
+                        detail: format!(
+                            "\"{}\" disc {disc}: at least {missing} missing {} ({} without a track number)",
+                            release.title,
+                            if missing == 1 { "track" } else { "tracks" },
+                            tracks.unnumbered
+                        ),
+                        files: paths.clone(),
+                    });
+                }
+                continue;
+            }
             // Only twelve positions and an ellipsis are displayed. Totals
             // come from untrusted tags and must not allocate billions of rows.
             let missing: Vec<u32> = (1..=max)
-                .filter(|n| numbers.binary_search(n).is_err())
+                .filter(|n| tracks.numbered.binary_search(n).is_err())
                 .take(13)
                 .collect();
             if !missing.is_empty() {
@@ -1228,8 +1264,11 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .iter()
             .filter_map(|t| catalog.file_of_track(t))
             .collect();
-        let codecs: std::collections::BTreeSet<&str> =
-            files.iter().map(|f| f.properties.codec.as_str()).collect();
+        let codecs: BTreeSet<_> = files
+            .iter()
+            .map(|f| f.properties.codec.as_str())
+            .filter(|codec| !codec.trim().is_empty())
+            .collect();
         let rates: std::collections::BTreeSet<u32> = files
             .iter()
             .filter_map(|f| f.properties.sample_rate)

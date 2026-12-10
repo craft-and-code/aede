@@ -2,6 +2,8 @@
 
 note TYPE NOM lit la note actuelle sans option d’écriture/retrait. Une note par entité. --text fournit un texte court, --file lit un fichier UTF-8, --file - lit l’entrée d’un programme précédent. Choisir une source ; --from TYPE:NOM copie les annotations de la source, dont sa note.
 
+`--file CHEMIN` exige un fichier ordinaire. Le texte lu depuis un fichier ou l’entrée standard est limité à 64 Mio. Le magasin personnel complet doit lui aussi tenir dans sa limite de 64 Mio.
+
 Le nouveau texte remplace la note sauf --append, qui l’ajoute après une ligne vide. --remove efface et refuse les actions d’écriture contradictoires. Markdown, lignes vides, fins de lignes finales et formulation sont préservés, y compris LF/CRLF depuis un fichier ou un programme ; le terminal montre le texte source et un client graphique peut le rendre de façon sûre. La copie --from refuse --text, --file et --append plutôt que d’ignorer une autre action d’écriture.
 
 Exporter avec notes --export et sauvegarder user.json via backup. search --notes ou query album.note:TEXTE retrouvent la prose. Une note personnelle diffère du commentaire intégré à l’audio.

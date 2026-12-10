@@ -194,6 +194,41 @@ pub fn normalize(input: &str) -> String {
     strip_leading_article(&cleaned)
 }
 
+/// A textual search falls back to the original spelling when folding erases it.
+pub(crate) enum SearchText<'a> {
+    Folded(String),
+    Literal(&'a str),
+}
+
+impl<'a> SearchText<'a> {
+    pub(crate) fn new(value: &'a str) -> Option<Self> {
+        let value = value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        let folded = normalize(value);
+        Some(if folded.is_empty() {
+            Self::Literal(value)
+        } else {
+            Self::Folded(folded)
+        })
+    }
+
+    pub(crate) fn needle(&self) -> &str {
+        match self {
+            Self::Folded(text) => text,
+            Self::Literal(text) => text,
+        }
+    }
+
+    pub(crate) fn name_key<'b>(&self, name: &'b str) -> std::borrow::Cow<'b, str> {
+        match self {
+            Self::Folded(_) => normalize(name).into(),
+            Self::Literal(_) => name.trim().into(),
+        }
+    }
+}
+
 /// Shared album display order. Without a catalogue key, retain articles and put
 /// punctuation-led titles before alphanumeric titles, as in the album picker.
 pub fn album_title_sort_key(title: &str, catalogue_key: Option<&str>) -> String {

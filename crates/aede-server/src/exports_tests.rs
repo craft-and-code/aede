@@ -322,6 +322,45 @@ async fn export_preview_names_follow_conversion_policy_without_changing_original
 }
 
 #[tokio::test]
+async fn export_preview_refuses_incompatible_lossless_conversion_before_staging() {
+    let fixture = Fixture::new();
+    let installed = crate::playback_test_support::install_wav(&fixture, 400).await;
+    {
+        let mut held = fixture.0.catalog.write().await;
+        let catalog = held.as_mut().unwrap();
+        catalog.roots = vec![fixture.0.data_dir.to_str().unwrap().into()];
+        let properties = &mut catalog.files[0].properties;
+        properties.codec = "pcm_float".into();
+        properties.bit_depth = Some(32);
+    }
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let token = login(address, "alice");
+        for (format, expected) in [("flac", 400), ("original", 200), ("wav", 200)] {
+            let (status, response, _) = http(
+                address,
+                "POST",
+                "/api/me/v1/exports/plan",
+                Some(&token),
+                &json!({"references":[installed.reference],"format":format}).to_string(),
+            );
+            assert_eq!(status, expected, "{format}: {response}");
+            if status == 400 {
+                assert!(response.to_string().contains("floating-point PCM"));
+            } else {
+                assert_eq!(
+                    response["items"][0]["output_components"],
+                    json!(["remote-playback.wav"])
+                );
+            }
+        }
+    })
+    .await
+    .unwrap();
+    server.abort();
+}
+
+#[tokio::test]
 async fn data_image_exports_keep_member_bytes_ranges_names_and_revocable_authorization() {
     let source_root =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures");
@@ -556,6 +595,41 @@ async fn selected_sacd_exports_are_original_bit_dff_with_distinct_names_exact_ra
     }
     assert_eq!(std::fs::read(path).unwrap(), original_bytes);
     assert!(!aede_core::user::user_path(&fixture.0.data_dir).exists());
+}
+
+#[tokio::test]
+async fn desktop_preview_refuses_sacd_wav_beyond_the_riff_limit() {
+    let fixture = Fixture::new();
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+    let (_, references) =
+        crate::playback_test_support::install_native_fixture(&fixture, source, "album.iso").await;
+    let reference = EntityRef::parse_token(&references[0]).unwrap();
+    let mut held = fixture.0.catalog.write().await;
+    let catalog = held.as_mut().unwrap();
+    let track_id = reference.resolve(catalog).unwrap();
+    let track = &mut catalog.tracks[track_id as usize];
+    track.sacd.as_mut().unwrap().frames = 220_000;
+    catalog.files[track.file_id as usize].properties.channels = Some(6);
+    let plan_for = |target| {
+        plan_selection(
+            catalog,
+            &fixture.0.data_dir,
+            &references[..1],
+            std::slice::from_ref(&reference),
+            Some(target),
+            Extras::None,
+            None,
+        )
+    };
+    let refused = plan_for(copy::transcode::Target::Wav).unwrap_err();
+    assert_eq!(refused.into_response().status(), StatusCode::BAD_REQUEST);
+    let flac = plan_for(copy::transcode::Target::Flac).unwrap();
+    assert!(
+        flac["items"][0]["output_components"]
+            .to_string()
+            .contains(".flac")
+    );
 }
 
 #[tokio::test]

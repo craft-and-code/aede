@@ -166,11 +166,7 @@ fn print_album(
     artists: &aede_core::credit_artists::CreditArtists<'_>,
 ) -> super::navigation::Navigation {
     let mut navigation = super::navigation::Navigation::default();
-    let artist = release
-        .album_artist_id
-        .and_then(|id| catalog.artist(id))
-        .map(|a| a.name.clone())
-        .unwrap_or_else(|| "Various Artists".into());
+    let artist = super::album_artist_name(catalog, release);
     if let Some(artist_id) = release.album_artist_id {
         navigation.entity(catalog, "Album artist", EntityKind::Artist, artist_id);
     }
@@ -183,7 +179,7 @@ fn print_album(
             &super::album_listening_title(&release.title, listening_completed)
         ))
     );
-    println!("  {}", ui::bold(&ui::literal(&artist)));
+    println!("  {}", ui::bold(&artist));
     if let Some(year) = release.year {
         println!("  {year}");
     }
@@ -528,7 +524,7 @@ fn track_number(track: &aede_core::model::Track, discs: usize) -> String {
     match discs > 1 {
         // Zero-padded on a multi-disc set so the column lines up: `2-7` beside
         // `2-11` reads as two different widths of the same thing.
-        true => format!("{}-{number:02}", track.disc_no.unwrap_or(1)),
+        true => format!("{}-{number:02}", track.disc_no.unwrap_or(1).max(1)),
         false => number.to_string(),
     }
 }

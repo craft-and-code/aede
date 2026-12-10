@@ -285,6 +285,42 @@ fn named_ids(catalog: &Catalog, kind: EntityKind, name: &str) -> Vec<Id> {
             .map(|row| row.id)
             .collect(),
     };
+    // The CLI's graph finders prefer an exact identifier. The HTTP `name`
+    // selector still reports a collision with an exact title as ambiguous.
+    if matches!(
+        kind,
+        EntityKind::Recording | EntityKind::Work | EntityKind::ReleaseGroup
+    ) && found.iter().any(|&id| {
+        entity_mbid(catalog, kind, id)
+            .is_some_and(|mbid| aede_core::musicbrainz::same_id(mbid, name))
+    }) {
+        match kind {
+            EntityKind::Recording => found.extend(
+                catalog
+                    .recordings
+                    .iter()
+                    .filter(|row| row.key == normalized)
+                    .map(|row| row.id),
+            ),
+            EntityKind::Work => found.extend(
+                catalog
+                    .works
+                    .iter()
+                    .filter(|row| row.key == normalized)
+                    .map(|row| row.id),
+            ),
+            EntityKind::ReleaseGroup => found.extend(
+                catalog
+                    .release_groups
+                    .iter()
+                    .filter(|row| row.key == normalized)
+                    .map(|row| row.id),
+            ),
+            _ => {}
+        }
+        found.sort_unstable();
+        found.dedup();
+    }
     // The core finders for recordings/works/groups include partial matches.
     // Singular navigation narrows to exact names or identifiers before ambiguity.
     let exact: Vec<_> = found

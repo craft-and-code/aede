@@ -84,9 +84,8 @@ pub fn adapt(component: &str) -> Option<String> {
 fn rewrite(component: &str) -> String {
     let mut out: String = component
         .chars()
-        // Control characters are as unwritable as the punctuation, and far
-        // more likely to come from a damaged tag than from a title.
-        .map(|c| match FORBIDDEN.contains(&c) || (c as u32) < 0x20 {
+        // Keep names portable as both filesystem components and playlist entries.
+        .map(|c| match FORBIDDEN.contains(&c) || c.is_control() {
             true => REPLACEMENT,
             false => c,
         })

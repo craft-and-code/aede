@@ -75,18 +75,44 @@ impl<T> Part<T> {
         }
     }
 
+    fn write(
+        &self,
+        document: &mut Json,
+        omitted: &mut Vec<Json>,
+        key: &str,
+        encode: impl FnOnce(&T) -> Json,
+    ) {
+        let payload = match self {
+            Part::Held(value) => encode(value),
+            Part::Empty => Json::Null,
+            Part::Unreadable(_) => {
+                omitted.push(key.into());
+                Json::Null
+            }
+        };
+        document.set(key, payload);
+    }
+
     /// Reads one nested document, keeping the three states apart.
     ///
-    /// A missing key and a `null` are both "there was none": a store that did
-    /// not exist is written as `null` rather than left out, so that a reader
-    /// can tell a complete backup from a truncated one, and both spellings are
-    /// accepted because only one of them is this program's own.
+    /// Omitted stores use `null` for compatibility with older readers. Newer
+    /// readers distinguish them using the envelope's list of unreadable parts.
     fn read(
         value: &Json,
         key: &str,
         parse: impl Fn(&Json) -> Result<T, StoreError>,
     ) -> Result<Part<T>, StoreError> {
         match value.get(key) {
+            None | Some(Json::Null)
+                if value
+                    .get("unreadable_parts")
+                    .and_then(Json::as_arr)
+                    .is_some_and(|parts| parts.iter().any(|part| part.as_str() == Some(key))) =>
+            {
+                Ok(Part::Unreadable(
+                    "store was unreadable at backup time".into(),
+                ))
+            }
             None | Some(Json::Null) => Ok(Part::Empty),
             Some(document) => match parse(document) {
                 Ok(store) => Ok(Part::Held(store)),
@@ -151,71 +177,54 @@ impl Backup {
 /// The envelope, with independently restorable documents and photo originals.
 pub fn to_json(backup: &Backup) -> Json {
     let mut root = Json::obj();
-    root.set(
-        "physical_photos",
-        backup
-            .physical_photos
-            .held()
-            .map(|rows| crate::physical::value_json(serde_json::json!(rows)))
-            .unwrap_or(Json::Null),
-    );
     root.set("format_version", BACKUP_FORMAT_VERSION.into());
-    root.set(
-        "integrity",
-        backup.integrity.held().cloned().unwrap_or(Json::Null),
-    );
     root.set("made_at", backup.made_at.into());
     root.set("made_by", backup.made_by.clone().into());
-    // Written even when there is nothing to write, as `null`. A key that is
-    // simply absent cannot be told from a file that was cut short.
-    root.set(
-        "catalog",
-        match backup.catalog.held() {
-            Some(catalog) => crate::store::to_json(catalog),
-            None => Json::Null,
-        },
-    );
-    root.set(
+    let mut omitted = Vec::new();
+    backup
+        .physical_photos
+        .write(&mut root, &mut omitted, "physical_photos", |rows| {
+            crate::physical::value_json(serde_json::json!(rows))
+        });
+    backup
+        .integrity
+        .write(&mut root, &mut omitted, "integrity", Json::clone);
+    backup
+        .catalog
+        .write(&mut root, &mut omitted, "catalog", crate::store::to_json);
+    backup.conclusions.write(
+        &mut root,
+        &mut omitted,
         "conclusions",
-        match backup.conclusions.held() {
-            Some(conclusions) => crate::conclusions::to_json(conclusions),
-            None => Json::Null,
-        },
+        crate::conclusions::to_json,
     );
-    root.set(
-        "user",
-        match backup.user.held() {
-            Some(user) => crate::user::to_json(user),
-            None => Json::Null,
-        },
-    );
-    root.set(
-        "sources",
-        match backup.sources.held() {
-            Some(sources) => crate::sources::to_json(sources),
-            None => Json::Null,
-        },
-    );
-    root.set(
+    backup
+        .user
+        .write(&mut root, &mut omitted, "user", crate::user::to_json);
+    backup
+        .sources
+        .write(&mut root, &mut omitted, "sources", crate::sources::to_json);
+    backup.accounts.write(
+        &mut root,
+        &mut omitted,
         "accounts",
-        match backup.accounts.held() {
-            Some(accounts) => crate::accounts::to_json(accounts),
-            None => Json::Null,
-        },
+        crate::accounts::to_json,
     );
-    root.set(
+    backup.parental.write(
+        &mut root,
+        &mut omitted,
         "parental",
-        match backup.parental.held() {
-            Some(parental) => crate::parental::to_json(parental),
-            None => Json::Null,
-        },
+        crate::parental::to_json,
     );
+    if !omitted.is_empty() {
+        root.set("unreadable_parts", Json::Arr(omitted));
+    }
     root
 }
 
 /// Reads back what [`to_json`] wrote.
 ///
-/// Versions 1 through 4 are understood; other envelope shapes are refused rather
+/// Versions 1 through 6 are understood; other envelope shapes are refused rather
 /// than guessed at. A *store* inside a readable
 /// envelope is never fatal: it comes back as [`Part::Unreadable`] with what its
 /// own reader said, and the other stores remain restorable.

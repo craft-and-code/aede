@@ -17,7 +17,7 @@ const MAX_ENTRIES: usize = 100_000;
 const MAX_DEPTH: usize = 64;
 
 /// Cached audio metadata; its pathname remains the physical image pathname.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Metadata {
     /// The selected filesystem, independent of each member's audio container.
     pub filesystem: String,
@@ -36,7 +36,7 @@ impl Metadata {
 }
 
 /// One ordinary encoded audio file inside a data image.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     /// Slash-separated relative name, not an operating-system pathname.
     pub path: String,

@@ -93,6 +93,26 @@ fn catalog() -> Catalog {
 }
 
 #[test]
+fn label_ranking_counts_each_edition_once_even_with_repeated_catalogue_links() {
+    let mut catalog = catalog();
+    catalog.labels = ["First", "Second", "Unlinked"]
+        .into_iter()
+        .enumerate()
+        .map(|(id, name)| model::Label {
+            id: id as Id,
+            name: name.to_owned(),
+            key: crate::text::normalize(name),
+            ..Default::default()
+        })
+        .collect();
+    catalog.releases[0].label_ids = vec![0, 1, 0, 0];
+    catalog.releases[1].label_ids = vec![1];
+    let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    assert_eq!(catalog.releases[0].label_ids, [0, 1, 0, 0]);
+    assert_eq!(top_labels(&catalog, 10), [(1, 2), (0, 1), (2, 0)]);
+}
+
+#[test]
 fn m2_storage_bytes_audit_decade_totals_count_shared_physical_sources_once() {
     let entries = [
         ("Album A/01.flac", "Album A", "1991", 1000, 111),
@@ -174,6 +194,25 @@ fn m2_storage_bytes_audit_decade_totals_count_shared_physical_sources_once() {
 }
 
 #[test]
+fn year_coverage_counts_tracks_with_a_usable_date_of_their_own() {
+    let make = |path, album, date| track(path, "Artist", album, date, "flac", true, 16, 44_100);
+    let mut dated_album_track = make("/m/Album/01.flac", "Album", "1991");
+    dated_album_track.tags.insert("originaldate", "unknown");
+    let files = vec![
+        dated_album_track,
+        make("/m/Album/02.flac", "Album", ""),
+        make("/m/Album/03.flac", "Album", "unknown"),
+        make("/m/single.flac", "", "2000"),
+    ];
+    let catalog = model::build(files, vec!["/m".into()], 0, &[]);
+    assert_eq!(catalog.releases.len(), 1);
+    assert_eq!(catalog.releases[0].year, Some(1991));
+    let stats = compute(&catalog);
+    assert_eq!(stats.orphan_tracks, 1);
+    assert_eq!(stats.year_ratio, 0.5);
+}
+
+#[test]
 fn basic_counts() {
     let s = compute(&catalog());
     assert_eq!(s.files, 4);
@@ -211,6 +250,33 @@ fn quality_classes() {
         .find(|b| b.label.contains("CD"))
         .unwrap();
     assert_eq!(lossless.count, 2);
+}
+
+#[test]
+fn sample_rate_labels_distinguish_every_stored_hertz() {
+    let mut catalog = catalog();
+    for (file, rate) in catalog
+        .files
+        .iter_mut()
+        .zip([22_050, 22_049, 44_100, 48_000])
+    {
+        file.properties.sample_rate = Some(rate);
+    }
+    let stats = compute(&catalog);
+    let labels: Vec<_> = stats
+        .by_sample_rate
+        .iter()
+        .map(|bucket| (bucket.label.as_str(), bucket.count))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("22.049 kHz", 1),
+            ("22.05 kHz", 1),
+            ("44.1 kHz", 1),
+            ("48 kHz", 1)
+        ]
+    );
 }
 
 #[test]

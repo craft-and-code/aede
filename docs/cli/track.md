@@ -2,9 +2,13 @@
 
 track searches a local track title and presents its release position, file properties, credits, annotations and source evidence. --artist/--album/--comment narrow same-titled files before pagination. Put the title first: a name-valued option consumes following words until the next option.
 
+A `track:…` reference opens the exact placement. The links printed by search and graph pages use that reference, including when several tracks share a title.
+
 --lyrics displays embedded or .lrc sidecar words; it does not download anything. --json separates local credits, sourced recording/work credits, exact-edition credits and parent-work provenance. Imported analyses are attributed rather than presented as fresh measurements.
 
 JSON goes to standard output, or to the requested `--output` file while retaining the same detailed fields. All output formats use the same selected tracks after filtering and pagination.
+
+A disc number of zero is displayed as unspecified on the track page. Multi-disc album pages list these tracks under disc one. The track JSON retains the original zero.
 
 Continue links open the underlying recording, works, album and credited artists. A recording is a performance identity; a track is its placement within an edition. CSV/M3U outputs use the matching local files. If too many matches appear, add artist/album restrictions instead of assuming the first is the intended edition.
 
@@ -13,10 +17,10 @@ The **Yours** section displays personal marks and a positive track listening cou
 ## Syntax and arguments
 
 ```text
-aede track <title>
+aede track <title|track:REFERENCE>
 ```
 
-Track title first, then name-valued filters.
+Put the title or quoted reference first, followed by any filters.
 
 ## Options for this command
 

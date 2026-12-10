@@ -6,6 +6,8 @@ Le scan normal réutilise les fichiers inchangés. --full relit les métadonnée
 
 Le résumé indique fichiers, albums, artistes et problèmes de lecture. Un scan réussi produit un index, pas un verdict d’intégrité audio. Les rapports FlacCompagnon présents sont rattachés aux fichiers correspondants ; les fichiers modifiés rendent leurs anciennes conclusions obsolètes. L’audio et ses tags restent intacts.
 
+Un catalogue dans un format plus récent que la version d’Aède utilisée est refusé avant le scan, y compris avec `--dry-run`, `--full` ou `--replace`. Utilisez une version qui prend en charge ce format.
+
 En l’absence de tag titre, le titre provient du nom du fichier. Seul un préfixe reconnu comme numéro de piste est retiré : `01 - Intro.flac` devient `Intro`, tandis que `2024 - Retrospective.flac` conserve `2024 - Retrospective`. Les autres signes de ponctuation initiaux restent dans le titre. Un tag titre explicite reste prioritaire. La reconstruction normale du catalogue applique cette règle même lorsque les métadonnées des fichiers sont réutilisées.
 
 Les fichiers relus, y compris après leur réintroduction dans un catalogue existant, retrouvent les verdicts d’intégrité natifs et les empreintes acoustiques conservés si leur chemin, leur taille et leur horodatage complet de modification correspondent encore. Les analyses importées gardent les chemins déjà réassociés et la priorité de leurs dates de mesure.
@@ -14,11 +16,25 @@ Lorsque les informations précédentes des programmes sont disponibles, la récu
 
 Les paroles voisines acceptent le suffixe `.lrc` sans distinction de casse ASCII et conservent le nom réellement parcouru, même lorsque les métadonnées audio sont réutilisées. Si plusieurs variantes du suffixe coexistent, le nom exactement en minuscules est prioritaire ; sinon l’ordre natif trié des chemins décide.
 
+Le rapport de scan et `--dry-run` signalent aussi les changements de métadonnées indexées, notamment les chemins des paroles et pochettes associées, les tags audio actualisés et les sélections CUE APE, lorsque l’horodatage et la taille du fichier audio restent identiques.
+
+Un en-tête MP4 qui indique une durée indéfinie ou utilise une version non prise en charge laisse la durée inconnue. Le scan actualise automatiquement les métadonnées MP4 accessibles provenant d’anciens scans.
+
 ## Images APE accompagnées d’un CUE
 
 Un fichier CUE en UTF-8 placé à côté d’un APE stéréo 16 bits à 44,1 kHz permet d’indexer les pistes d’un même disque. La ligne `FILE` désigne le nom exact de l’APE dans le même dossier. Chaque `INDEX 01` fixe le début d’une piste. La piste suivante ou la fin de l’image fixe sa limite. Le CUE fournit les titres, les interprètes, la date et le genre lorsqu’ils sont renseignés. Les feuilles multi-fichiers et les autres formats gardent leur comportement de scan habituel. Une feuille APE invalide ou ambiguë laisse le fichier physique dans le catalogue et peut donner lieu à un diagnostic de scan.
 
 Le scan incrémental prend en compte les ajouts, les modifications et les suppressions du CUE. Chaque piste conserve sa référence propre et se lit directement dans l’APE, avec des positions relatives à cette piste. La préparation automatique du niveau album conserve le niveau de l’enregistrement en attendant une mesure propre à ces intervalles. Un M3U contenant uniquement des chemins et un export individuel du fichier original ne représentent pas une piste délimitée par un CUE. Les catalogues qui contiennent ces pistes utilisent le format 4 et exigent un moteur Aède compatible.
+
+Si une feuille déjà indexée est temporairement illisible, le scan signale l’erreur et conserve ses pistes tant que la taille et l’horodatage précis du fichier APE correspondent et qu’aucune autre feuille ne le décrit.
+
+L’indexation du CUE vérifie la taille de l’APE et la précision d’horodatage fournie par le système de fichiers. Un APE modifié pendant cette étape est signalé, afin de ne pas rattacher les limites des pistes à une autre version du fichier.
+
+Le FLAC natif exige un bloc STREAMINFO initial complet et une chaîne de métadonnées correctement terminée. Les conteneurs AIFF et AIFC exigent un bloc de description audio complet. Utilisez `scan --full` pour revérifier les fichiers déjà présents dans un ancien catalogue.
+
+Un débit estimé hors de la plage représentable reste inconnu. Utilisez `scan --full` pour actualiser les anciennes estimations.
+
+Les rapports d’analyse reconnus mais illisibles ou impossibles à importer figurent dans les erreurs par chemin. Le scan se poursuit avec les autres fichiers audio et rapports.
 
 ## Syntaxe et arguments
 

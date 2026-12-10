@@ -2,6 +2,8 @@
 
 release-group ouvre l’identité d’album commune aux éditions locales. Il liste les parutions/placements et leurs pages exactes, plutôt que traiter deux pressages comme deux albums sans lien.
 
+Dans la liste des éditions, sur la fiche piste et dans les résultats de recherche, `—` indique un artiste d’album inconnu. Une compilation sans artiste d’album nommé affiche `Various Artists`.
+
 Le MusicBrainz release-group identifie l’album commun ; release identifie une édition exacte. Employer ces identifiants distincts pour les homonymes. La page décrit seulement le graphe mémorisé sans réseau ni réécriture.
 
 Continue propose des commandes copiables vers les entités voisines. Ces pages n’ont ni CSV/JSON/M3U, pagination ou --output dans la CLI actuelle ; query/export fournissent sélections/graphe structurés.

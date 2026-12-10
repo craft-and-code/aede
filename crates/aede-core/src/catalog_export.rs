@@ -72,6 +72,18 @@ fn cell_json(name: &str, cell: &str) -> Value {
     Value::String(cell.to_string())
 }
 
+/// A named album artist or the display label for a known compilation.
+pub fn album_artist_label<'a>(
+    catalog: &'a Catalog,
+    release: &crate::model::Release,
+) -> Option<&'a str> {
+    release
+        .album_artist_id
+        .and_then(|id| catalog.artist(id))
+        .map(|artist| artist.name.as_str())
+        .or(release.is_compilation.then_some("Various Artists"))
+}
+
 /// One row per album: what a library looks like from above.
 ///
 /// Built once, so that the CSV and the JSON can never drift apart.
@@ -130,6 +142,11 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
         let formats: BTreeSet<&str> = properties.iter().map(|p| p.codec.as_str()).collect();
         let rates: BTreeSet<u32> = properties.iter().filter_map(|p| p.sample_rate).collect();
         let depths: BTreeSet<u16> = properties.iter().filter_map(|p| p.bit_depth).collect();
+        let lossless = if properties.iter().any(|p| !p.lossless) {
+            Some(false)
+        } else {
+            (!tracks.is_empty() && properties.len() == tracks.len()).then_some(true)
+        };
         let genres: Vec<String> = catalog
             .genres_of(EntityKind::Release, release.id)
             .into_iter()
@@ -143,11 +160,9 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             .collect();
 
         let row = [
-            release
-                .album_artist_id
-                .and_then(|id| catalog.artist(id))
-                .map(|a| a.name.clone())
-                .unwrap_or_else(|| "Various Artists".into()),
+            album_artist_label(catalog, release)
+                .unwrap_or_default()
+                .into(),
             release.title.clone(),
             release.year.map(|y| y.to_string()).unwrap_or_default(),
             release.date.clone().unwrap_or_default(),
@@ -158,7 +173,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             join(formats.iter().map(|c| c.to_string())),
             join(rates.iter().map(|r| r.to_string())),
             join(depths.iter().map(|d| d.to_string())),
-            bool_cell(properties.iter().all(|p| p.lossless)),
+            number(lossless),
             bool_cell(release.is_compilation),
             labels.join(" / "),
             release.catalog_number.clone().unwrap_or_default(),
@@ -235,7 +250,7 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
             number(properties.and_then(|p| p.bit_depth)),
             number(properties.and_then(|p| p.channels)),
             number(properties.and_then(|p| p.bitrate_kbps)),
-            bool_cell(properties.map(|p| p.lossless).unwrap_or(false)),
+            number(properties.map(|p| p.lossless)),
             integrity_of(&file.into_iter().collect::<Vec<_>>()).into(),
             track.isrc.clone().unwrap_or_default(),
             track.mbid.clone().unwrap_or_default(),

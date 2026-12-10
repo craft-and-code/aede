@@ -4,6 +4,8 @@ backup creates one versioned bundle containing readable catalog, conclusions, pe
 
 Each store is read independently. An unreadable separate conclusions file is reported and omitted from the bundle, without omitting a readable catalog or other readable stores. Its original bytes remain untouched; keep a separate copy if they need recovery.
 
+A partial archive records which stores were unreadable during capture. `restore` reports those omissions separately from stores that were absent.
+
 Version 3 includes salted account password verifiers, never sessions. A backup containing credentials requires private Unix permissions, including when replacing an existing destination (`chmod 600`). Older versions remain readable. See [accounts](accounts.md).
 
 Choose an explicit filename and keep a copy off the machine/NAS. If that file already exists, Aède asks before overwriting it; --yes bypasses that prompt. A completely empty data directory returns an error rather than writing a misleading empty backup.

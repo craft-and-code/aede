@@ -301,6 +301,14 @@ fn native_sacd_tracks_can_be_written_verified_resumed_and_compared_without_an_en
         );
         let path = directory.join(&item.relative);
         let original = std::fs::read(&path).unwrap();
+        assert_eq!(
+            write_one(item, &directory, false, false, false, &recipe(None), None).unwrap(),
+            copy::Wrote::Skipped
+        );
+        let mut stale = item.clone();
+        stale.sacd.as_mut().unwrap().first_frame += 1;
+        assert!(write_one(&stale, &directory, false, false, false, &recipe(None), None).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
         let mut altered = original.clone();
         *altered.last_mut().unwrap() ^= 1;
         std::fs::write(&path, &altered).unwrap();
@@ -405,6 +413,20 @@ fn image_member_copies_preserve_original_bytes_and_verify_resume_before_replacem
         let target = directory.join(&item.relative);
         assert_eq!(std::fs::read(&target).unwrap(), expected);
         assert_eq!(
+            write_one(&item, directory, false, false, false, &recipe(None), None).unwrap(),
+            copy::Wrote::Skipped
+        );
+        let mut stale = item.clone();
+        stale.image_member.as_mut().unwrap().path = "unavailable.flac".into();
+        assert!(write_one(&stale, directory, false, false, false, &recipe(None), None).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), expected);
+        let plan = Plan {
+            items: vec![item.clone()],
+            ..Default::default()
+        };
+        let verified = args(&["copy", "/out", "--verify-existing"]);
+        assert_eq!(pending_bytes(&plan, directory, &verified, 1).unwrap(), 0);
+        assert_eq!(
             write_one(&item, directory, true, false, true, &recipe(None), None).unwrap(),
             copy::Wrote::Skipped
         );
@@ -425,6 +447,27 @@ fn image_member_copies_preserve_original_bytes_and_verify_resume_before_replacem
     assert_eq!(std::fs::read_dir(directory).unwrap().count(), 6);
 }
 
+fn flac_image_member_for_wave_conversion() -> Item {
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/data-images/bridge.iso");
+    let metadata = aede_core::data_image::inspect(&source).unwrap();
+    let member = metadata
+        .entries
+        .iter()
+        .find(|entry| entry.tags.properties.codec == "flac")
+        .unwrap();
+    Item {
+        image_member: Some(member.selection()),
+        sacd: None,
+        source,
+        relative: PathBuf::from("output.wav"),
+        size: member.size,
+        kind: ItemKind::Audio,
+        convert: Some(Target::Wav),
+        contents: None,
+    }
+}
+
 #[test]
 fn image_member_conversion_preserves_pcm_and_cleans_failed_staging() {
     let Some(ffmpeg) = transcode::find_ffmpeg() else {
@@ -432,27 +475,11 @@ fn image_member_conversion_preserves_pcm_and_cleans_failed_staging() {
         return;
     };
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures");
-    let source = fixtures.parent().unwrap().join("data-images/bridge.iso");
-    let image_bytes = std::fs::read(&source).unwrap();
-    let metadata = aede_core::data_image::inspect(&source).unwrap();
-    let member = metadata
-        .entries
-        .iter()
-        .find(|entry| entry.tags.properties.codec == "flac")
-        .unwrap();
+    let mut item = flac_image_member_for_wave_conversion();
+    let image_bytes = std::fs::read(&item.source).unwrap();
     let scratch =
         copy::TemporaryOutput::new(&std::env::temp_dir().join("image-convert.wav")).unwrap();
     let directory = scratch.path().parent().unwrap();
-    let mut item = Item {
-        image_member: Some(member.selection()),
-        sacd: None,
-        source: source.clone(),
-        relative: PathBuf::from("output.wav"),
-        size: member.size,
-        kind: ItemKind::Audio,
-        convert: Some(Target::Wav),
-        contents: None,
-    };
     let policy = recipe(Some(Target::Wav));
     assert_eq!(
         write_one(&item, directory, true, false, false, &policy, Some(&ffmpeg)).unwrap(),
@@ -482,7 +509,34 @@ fn image_member_conversion_preserves_pcm_and_cleans_failed_staging() {
     item.image_member.as_mut().unwrap().size += 1;
     assert!(write_one(&item, directory, true, false, false, &policy, Some(&ffmpeg)).is_err());
     assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
-    assert_eq!(std::fs::read(&source).unwrap(), image_bytes);
+    assert_eq!(std::fs::read(&item.source).unwrap(), image_bytes);
+}
+
+#[test]
+#[ignore = "requires FFmpeg and AEDE_TEST_COPY_MOUNT on a disposable filesystem without hard links"]
+fn image_member_conversion_can_replace_and_verify_on_a_mount_without_hard_links() {
+    let base =
+        PathBuf::from(std::env::var_os("AEDE_TEST_COPY_MOUNT").expect("explicit test mount"));
+    let scratch = copy::TemporaryOutput::new(&base.join(".aede-member-conversion-test")).unwrap();
+    let directory = scratch.path().parent().unwrap();
+    assert!(copy::validate_new_publication(directory).is_err());
+
+    let ffmpeg = transcode::find_ffmpeg().expect("FFmpeg for PCM member conversion");
+    let item = flac_image_member_for_wave_conversion();
+    let before = std::fs::read(&item.source).unwrap();
+    let target = directory.join(&item.relative);
+    std::fs::write(&target, b"old disposable output").unwrap();
+    let policy = recipe(Some(Target::Wav));
+    assert_eq!(
+        write_one(&item, directory, true, true, false, &policy, Some(&ffmpeg)).unwrap(),
+        copy::Wrote::Copied
+    );
+    assert_eq!(
+        write_one(&item, directory, true, false, true, &policy, Some(&ffmpeg)).unwrap(),
+        copy::Wrote::Skipped
+    );
+    assert_eq!(std::fs::read(&item.source).unwrap(), before);
+    assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
 }
 
 #[test]

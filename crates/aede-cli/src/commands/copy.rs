@@ -88,7 +88,16 @@ pub fn copy(args: &Args) -> Res {
 
     let mut plan = copy::plan(&catalog, &tracks, &recipe);
     if let Some(failure) = plan.rejected.first() {
-        return Err(format!("{}: {}", failure.source.display(), failure.reason).into());
+        let source = failure
+            .source
+            .to_str()
+            .map_or_else(|| format!("{:?}", failure.source), str::to_owned);
+        return Err(format!("{source}: {}", failure.reason).into());
+    }
+    if !plan.items.iter().any(|item| item.kind == ItemKind::Audio) {
+        return Err(
+            "nothing to copy: no selected audio has a path relative to a watched folder".into(),
+        );
     }
     for item in &plan.items {
         copy::validate_source(&item.source)?;
@@ -125,9 +134,6 @@ pub fn copy(args: &Args) -> Res {
         );
         return Ok(());
     }
-    if plan.items.is_empty() {
-        return Err("nothing to copy".into());
-    }
     // Looked for once, before the first file rather than on each of nine
     // hundred — and before the first byte is written, so a missing encoder is
     // an error at the start rather than half a copy.
@@ -138,7 +144,10 @@ pub fn copy(args: &Args) -> Res {
                 let pending = item.convert.is_some()
                     && (args.has("replace")
                         || args.has("verify-existing")
-                        || !encoded_output_is_present(&destination.join(&item.relative)));
+                        || !destination
+                            .join(&item.relative)
+                            .try_exists()
+                            .map_err(|error| format!("{}: {error}", item.relative.display()))?);
                 Ok(needed || (pending && !native_wave(item)?))
             })?;
     let ffmpeg = match needs_encoder {
@@ -487,9 +496,7 @@ fn pending_bytes(
                 ));
             }
             Ok(_) if !args.has("replace") => {
-                if (item.convert.is_some() || item.sacd.is_some() || item.image_member.is_some())
-                    && args.has("verify-existing")
-                {
+                if (item.convert.is_some() || item.sacd.is_some()) && args.has("verify-existing") {
                     comparisons.push(item.size);
                 }
             }
@@ -740,11 +747,16 @@ fn write_one(
         {
             return Err("an image member export must not replace its physical source image".into());
         }
+        let mut source_guard =
+            aede_core::data_image::Reader::open(&item.source, member).map_err(|e| e.to_string())?;
         let existing = std::fs::symlink_metadata(&target).ok();
         if !replace
             && !verify_existing
             && let Some(metadata) = &existing
         {
+            source_guard
+                .validate_source(&item.source)
+                .map_err(|e| e.to_string())?;
             return if metadata.is_file()
                 && !metadata.file_type().is_symlink()
                 && if item.convert.is_some() {
@@ -760,8 +772,17 @@ fn write_one(
                 )
             };
         }
-        let source_guard =
-            aede_core::data_image::Reader::open(&item.source, member).map_err(|e| e.to_string())?;
+        if item.convert.is_none() && verify_existing && !replace && existing.is_some() {
+            let matches = copy::image_member_matches(&mut source_guard, &target)?;
+            source_guard
+                .validate_source(&item.source)
+                .map_err(|e| e.to_string())?;
+            return if matches {
+                Ok(copy::Wrote::Skipped)
+            } else {
+                Err("existing output differs from the selected image member".into())
+            };
+        }
         let temporary = copy::TemporaryOutput::new(&target)?;
         if item.convert.is_some() {
             let source =
@@ -776,6 +797,8 @@ fn write_one(
                     .file_name()
                     .ok_or("invalid staged output name")?,
             );
+            // This target is inside a fresh private directory. Only eventual
+            // publication to the user's destination needs the chosen policy.
             write_one(
                 &staged,
                 temporary
@@ -783,15 +806,17 @@ fn write_one(
                     .parent()
                     .ok_or("invalid staged output folder")?,
                 verify || verify_existing,
-                false,
+                true,
                 false,
                 recipe,
                 ffmpeg,
             )?;
         } else {
             copy::export_image_member(&item.source, member, temporary.path())?;
-            if verify || verify_existing {
-                transcode::verify(temporary.path(), None)?;
+            if (verify || verify_existing)
+                && !copy::image_member_matches(&mut source_guard, temporary.path())?
+            {
+                return Err("written output differs from the selected image member".into());
             }
         }
         source_guard
@@ -814,12 +839,13 @@ fn write_one(
             && !verify_existing
             && let Some(metadata) = &existing
         {
+            let current_size = copy::current_sacd_size(&item.source, selection)?;
             return if metadata.is_file()
                 && !metadata.file_type().is_symlink()
                 && if item.convert.is_some() {
                     metadata.len() > 0
                 } else {
-                    metadata.len() == item.size
+                    metadata.len() == current_size
                 } {
                 Ok(copy::Wrote::Skipped)
             } else {
@@ -928,7 +954,7 @@ fn native_wave(item: &Item) -> Result<bool, String> {
         == "dsd")
 }
 
-/// The nonempty ordinary-file resume heuristic, shared by preflight and workers.
+/// The nonempty ordinary-file resume heuristic.
 fn encoded_output_is_present(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
 }

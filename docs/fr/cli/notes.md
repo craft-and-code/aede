@@ -2,15 +2,23 @@
 
 notes liste les notes et peut filtrer les entités portant --tag ÉTIQUETTE. CSV/JSON exportent les lignes montrées, pagination incluse. --export écrit plutôt le document personnel portable complet ; --import le fusionne avec les données actuelles sans vider le magasin.
 
+`--tag` compare littéralement les étiquettes composées uniquement de signes ou de symboles. Pour celles qui contiennent des lettres ou des chiffres, la casse et les accents sont ignorés.
+
+Si l’identifiant d’une playlist importée appartient déjà à un autre propriétaire, Aède conserve la playlist locale et son propriétaire. Les autres entrées compatibles peuvent être importées.
+
 En conflit, la note la plus récente gagne et les remplacements sont signalés ; le plus grand compteur d’écoutes est conservé. Importer deux fois le même fichier n’ajoute rien, même après un déplacement de fichier démontré. Les références importées sont rapprochées avant fusion, avec les mêmes contrôles d’identité et d’ambiguïté ; un rattachement de piste annulé dans l’import ou le magasin actuel bloque toujours le déplacement déduit des preuves. L’export dépasse le simple texte Markdown car il garde la structure d’annotation permettant le rattachement.
 
 note TYPE NOM lit/écrit une note précise ; backup sauvegarde l’ensemble des données ; rules les décisions reproductibles de sources/graphe. Garder les exports privés : notes et références peuvent être personnelles. L’import utilise la même limite de 64 Mio d’octets bruts et la même validation que le magasin personnel, espaces compris. Sa représentation persistante normalisée doit aussi tenir dans cette limite, y compris les valeurs par défaut ajoutées aux anciens documents ; un dépassement refuse l’import sans remplacer les données actuelles.
 
 La lecture des annotations refuse les notes, étiquettes, favoris, notes chiffrées et dates non nulles dont le type est invalide, avant qu’une modification ou un import puisse remplacer les données actuelles. Les étiquettes doivent être des chaînes ; les dates, des entiers non signés ; les notes chiffrées doivent tenir dans leur type entier stocké. Les valeurs absentes/nulles des anciens documents et le bornage existant des notes entre 1 et 5 restent compatibles. Le même contrôle protège les notes de relations dans les paquets de règles ; les champs supplémentaires inconnus conservent leur compatibilité existante.
 
+Chaque annotation exige une référence d’entité ou de relation lisible. Si la référence manque ou est illisible, le document est refusé. Une référence valide vers une entité ou une relation absente du catalogue reste disponible pour un rattachement ultérieur.
+
 Les collections enregistrées exigent aussi des entiers non signés pour `created_at` et `updated_at` lorsque ces champs sont présents et non nuls. Une date invalide refuse le document personnel ou le paquet de règles avant fusion, en conservant l’entrée originale et les données actuelles. Les anciennes dates absentes/nulles et les dates explicitement à zéro conservent leurs valeurs par défaut et l’identité des collections.
 
 Les imports personnels complets valident aussi les preuves d’écoute natives ; voir [la lecture de l’historique](history.md). Une entrée de rattachement invalide ou une copie d’annulation illisible refuse le document personnel, au lieu de supprimer sa preuve d’audit ou d’annulation. Les identifiants d’origine et dates d’annulation non nuls doivent être des entiers non signés. Les anciens replis d’identifiant absent/nul/zéro, les dates d’annulation à zéro et les rattachements valides, annulés ou non, gardent leur comportement. Corriger le document original conservé ou récupérer une sauvegarde personnelle lisible avant de réessayer.
+
+Chaque rattachement possède un identifiant local unique. Un document contenant deux fois le même identifiant local est refusé pour que l’annulation désigne une seule entrée. L’import de documents valides distincts peut toujours réattribuer les identifiants en conflit. Si l’import signale l’annulation d’un rattachement déjà connu, Aède la conserve dans son historique sans la rejouer sur les données locales.
 
 Le déplacement automatique d’une référence de piste exige des preuves d’identité concordantes, dont les tags d’artiste et d’artiste d’album au singulier comme au pluriel. Une ancienne preuve incomplète ne démontre pas un déplacement : la référence reste en attente jusqu’à concordance ou rattachement explicite. Une réconciliation au chemin d’origine actualise les preuves avant un déplacement ultérieur.
 

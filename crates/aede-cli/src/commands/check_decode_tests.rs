@@ -9,10 +9,13 @@ impl Drop for Source {
     }
 }
 fn source(bytes: &[u8]) -> Source {
+    source_with_extension(bytes, "flac")
+}
+fn source_with_extension(bytes: &[u8], extension: &str) -> Source {
     use std::io::Write;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
-        "aede-analysis-integrity-{}-{}.flac",
+        "aede-analysis-integrity-{}-{}.{extension}",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
@@ -74,6 +77,45 @@ fn non_flac_decoding_does_not_invent_a_reference_md5() {
     let result = verify(&root.join("track.wav"), false).unwrap();
     assert!(!result.hash);
 }
+
+#[test]
+fn a_wave_header_without_pcm_cannot_receive_a_successful_decode_verdict() {
+    let bytes = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\0\0\0";
+    let wav = source_with_extension(bytes, "wav");
+    let error = verify(&wav.0, false).err().unwrap();
+    assert_eq!(error, "source contains no decodable audio frames");
+    assert_eq!(std::fs::read(&wav.0).unwrap().as_slice(), bytes);
+}
+
+#[test]
+#[cfg(unix)]
+fn replacing_the_decoded_file_with_the_same_length_and_mtime_invalidates_the_verdict() {
+    let mut bytes = std::fs::read(fixture()).unwrap();
+    let original = source(&bytes);
+    bytes[0] ^= 1;
+    let replacement = source(&bytes);
+    let before = std::fs::metadata(&original.0).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&replacement.0)
+        .unwrap()
+        .set_modified(before.modified().unwrap())
+        .unwrap();
+
+    let result = verify_source(&original.0, |path| {
+        let verdict = analysis_flac(path)?;
+        std::fs::rename(&replacement.0, path).unwrap();
+        let after = std::fs::metadata(path).unwrap();
+        assert_eq!(before.len(), after.len());
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        Ok(verdict)
+    });
+    assert_eq!(
+        result.err().as_deref(),
+        Some("source changed during verification")
+    );
+}
+
 #[test]
 fn structured_decode_results_preserve_distinct_verdicts_and_escape_exact_paths() {
     use aede_core::json::Json;

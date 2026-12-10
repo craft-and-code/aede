@@ -175,6 +175,16 @@ fn plan_selection(
         }
         let source =
             playback_api::source_from_catalog(catalog, reference).map_err(|_| unavailable())?;
+        if target == Some(copy::transcode::Target::Wav)
+            && let Some(sacd) = source.sacd
+        {
+            copy::sacd_wave_size_with_rate(
+                sacd,
+                source.file.properties.channels,
+                recipe.dsd_pcm_rate,
+            )
+            .map_err(invalid_query)?;
+        }
         let item = plan
             .items
             .iter()
@@ -195,7 +205,8 @@ fn plan_selection(
             .iter()
             .map(|part| copy::names::portable_key(part))
             .collect();
-        let output = copy::staged_output_path(&source.file, &components.join("/"), target);
+        let output = copy::staged_output_path(&source.file, &components.join("/"), target)
+            .map_err(invalid_query)?;
         let output_components: Vec<_> = output
             .components()
             .map(|part| {

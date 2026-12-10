@@ -21,6 +21,74 @@ fn imports_keep_distinct_snapshots_with_colliding_origin_sequences() {
 }
 
 #[test]
+fn imported_undo_evidence_updates_a_known_relink_without_replaying_it() {
+    let catalog = super::super::test_support::library(&["/new/a.flac"]);
+    let from = EntityRef::new(EntityKind::Track, "/old/a.flac");
+    let to = EntityRef::new(EntityKind::Track, "/new/a.flac");
+    let mut local = UserData::default();
+    local.entry(LOCAL_USER, &from, 1).note = Some("Keep this note".into());
+    let id = local.relink(LOCAL_USER, &from, &to, &catalog, 2).unwrap();
+    let active = UserData {
+        relinks: local.relinks.clone(),
+        ..Default::default()
+    };
+    let mut remote = local.clone();
+    remote.undo_relink(LOCAL_USER, id, 3).unwrap();
+    let undone = UserData {
+        relinks: remote.relinks,
+        ..Default::default()
+    };
+
+    merge(&mut local, undone.clone());
+    assert_eq!(local.relinks.len(), 1);
+    assert_eq!(local.relinks[0].id, id);
+    assert_eq!(local.relinks[0].undone_at, Some(3));
+    assert!(local.find(LOCAL_USER, &from).is_none());
+    assert_eq!(
+        local.find(LOCAL_USER, &to).unwrap().note.as_deref(),
+        Some("Keep this note")
+    );
+    let before = to_json(&local);
+    merge(&mut local, undone);
+    merge(&mut local, active);
+    assert_eq!(to_json(&local), before);
+}
+
+#[test]
+fn duplicate_local_relink_ids_are_refused_before_save_or_load() {
+    let catalog = super::super::test_support::library(&["/new/a.flac"]);
+    let from = EntityRef::new(EntityKind::Track, "/old/a.flac");
+    let to = EntityRef::new(EntityKind::Track, "/new/a.flac");
+    let mut valid = UserData::default();
+    for owner in [LOCAL_USER, "other"] {
+        valid.entry(owner, &from, 1).note = Some(owner.into());
+        valid.relink(owner, &from, &to, &catalog, 2).unwrap();
+    }
+    let fixture = super::super::test_support::TemporaryUser::new();
+    let path = fixture.path();
+    save(&valid, &path).unwrap();
+    let known_good = std::fs::read(&path).unwrap();
+    let restored = load(&path).unwrap().unwrap();
+    assert_eq!(restored.relinks.len(), 2);
+
+    for duplicate_across_owners in [true, false] {
+        let mut damaged = valid.clone();
+        if duplicate_across_owners {
+            damaged.relinks[1].id = damaged.relinks[0].id;
+        } else {
+            damaged.relinks.push(damaged.relinks[0].clone());
+        }
+        assert!(save(&damaged, &path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), known_good);
+        let bytes = to_json(&damaged).to_string_pretty();
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(load(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+        std::fs::write(&path, &known_good).unwrap();
+    }
+}
+
+#[test]
 fn manual_relink_moves_one_owners_data_and_round_trips_undo() {
     let catalog = super::super::test_support::library(&["/new/a.flac"]);
     let from = EntityRef::new(EntityKind::Track, "/old/a.flac");

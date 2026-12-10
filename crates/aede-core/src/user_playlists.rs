@@ -361,12 +361,17 @@ pub(super) fn merge(
     report: &mut Merge,
 ) {
     for playlist in playlists {
+        // IDs are unique across the store, including between different owners.
         match into
             .playlists
             .iter_mut()
-            .find(|known| known.owner == playlist.owner && known.id == playlist.id)
+            .find(|known| known.id == playlist.id)
         {
-            Some(known) if known.updated_at >= playlist.updated_at => report.kept += 1,
+            Some(known)
+                if known.owner != playlist.owner || known.updated_at >= playlist.updated_at =>
+            {
+                report.kept += 1;
+            }
             Some(known) => {
                 *known = playlist;
                 report.updated += 1;

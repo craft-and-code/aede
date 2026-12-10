@@ -437,6 +437,28 @@ fn detects_an_unreadable_duration() {
 }
 
 #[test]
+fn duplicate_tracks_within_one_album_are_not_hidden_by_album_deduplication() {
+    let fields = [("title", "Song"), ("artist", "Artist"), ("album", "Album")];
+    let catalog = model::build(
+        vec![
+            file("/m/Album/01.flac", &fields, Some(100_000), "flac"),
+            file("/m/Album/02.flac", &fields, Some(100_000), "flac"),
+        ],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    assert_eq!(catalog.releases.len(), 1);
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    assert_eq!(count(&issues, IssueKind::DuplicateAlbum), 0);
+    let duplicate = issues
+        .iter()
+        .find(|issue| issue.kind == IssueKind::DuplicateTrack)
+        .unwrap();
+    assert_eq!(duplicate.files, ["/m/Album/01.flac", "/m/Album/02.flac"]);
+}
+
+#[test]
 fn a_copied_album_is_reported_once_and_not_per_track() {
     // The same three tracks in two folders. Before, this produced three
     // "likely duplicate" lines saying the same thing.
@@ -479,6 +501,32 @@ fn a_copied_album_is_reported_once_and_not_per_track() {
         .unwrap();
     assert_eq!(album.files.len(), 2, "both folders are named");
     assert_eq!(album.severity(), Severity::Warning);
+}
+
+#[test]
+fn duplicate_tracks_follow_complete_credited_artists_before_the_display_tag() {
+    let make = |path, names: &[&str], display: Option<&str>| {
+        let mut fields = vec![("title", "Same Title")];
+        fields.extend(names.iter().map(|&name| ("artists", name)));
+        fields.extend(display.map(|name| ("artist", name)));
+        file(path, &fields, Some(50_000), "flac")
+    };
+    let catalog = model::build(
+        vec![
+            make("/m/01.flac", &["Alice", "Bob"], None),
+            make("/m/02.flac", &["Bob", "Alice"], Some("Shared billing")),
+            make("/m/03.flac", &["Bob", "Other"], Some("Shared billing")),
+        ],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let duplicates: Vec<_> = diagnose(&catalog, &crate::sources::Sources::default())
+        .into_iter()
+        .filter(|issue| issue.kind == IssueKind::DuplicateTrack)
+        .collect();
+    assert_eq!(duplicates.len(), 1);
+    assert_eq!(duplicates[0].files, ["/m/01.flac", "/m/02.flac"]);
 }
 
 #[test]
@@ -735,6 +783,37 @@ fn detects_an_incomplete_album() {
 }
 
 #[test]
+fn incomplete_discs_account_for_tracks_without_a_number() {
+    let make_track = |path, title, number: Option<&str>, total: Option<&str>| {
+        let mut fields = vec![("title", title), ("artist", "A"), ("album", "Album")];
+        fields.extend(number.map(|n| ("tracknumber", n)));
+        fields.extend(total.map(|n| ("tracktotal", n)));
+        file(path, &fields, Some(1000), "flac")
+    };
+    let first = make_track("/m/a/alpha.flac", "Alpha", Some("1"), None);
+    let third = make_track("/m/a/gamma.flac", "Gamma", Some("3"), None);
+    for (numbered, total, expected) in [
+        (vec![first.clone(), third], "3", None),
+        (vec![first], "4", Some("at least 2 missing tracks")),
+        (vec![], "2", Some("at least 1 missing track")),
+    ] {
+        let mut files = numbered;
+        files.push(make_track("/m/a/beta.flac", "Beta", None, Some(total)));
+        let catalog = model::build(files, vec!["/m".into()], 0, &[]);
+        let issues = diagnose(&catalog, &crate::sources::Sources::default());
+        assert_eq!(count(&issues, IssueKind::MissingTrackNumber), 1);
+        let gaps: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+            .collect();
+        assert_eq!(gaps.len(), usize::from(expected.is_some()));
+        if let Some(text) = expected {
+            assert!(gaps[0].detail.contains(text), "{}", gaps[0].detail);
+        }
+    }
+}
+
+#[test]
 fn detects_mixed_quality() {
     let track = |n: &'static str| {
         vec![
@@ -761,6 +840,39 @@ fn detects_mixed_quality() {
         ),
         1
     );
+}
+
+#[test]
+fn an_unknown_codec_is_not_a_second_format_in_an_album() {
+    let first = file(
+        "/m/a/01.flac",
+        &[("title", "One"), ("album", "Album"), ("artist", "A")],
+        Some(1000),
+        "flac",
+    );
+    let mut second = file(
+        "/m/a/02.flac",
+        &[("title", "Two"), ("album", "Album"), ("artist", "A")],
+        Some(2000),
+        "",
+    );
+    for (rate, expected) in [(None, 0), (Some(48_000), 1)] {
+        second.tags.properties.sample_rate = rate;
+        let catalog = model::build(
+            vec![first.clone(), second.clone()],
+            vec!["/m".into()],
+            0,
+            &[],
+        );
+        assert_eq!(catalog.releases.len(), 1);
+        assert_eq!(
+            count(
+                &diagnose(&catalog, &crate::sources::Sources::default()),
+                IssueKind::MixedQuality
+            ),
+            expected
+        );
+    }
 }
 
 #[test]

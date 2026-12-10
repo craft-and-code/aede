@@ -2,6 +2,8 @@
 
 note KIND NAME reads the current note when no write/remove option is supplied. There is one note per entity. --text supplies short text, --file reads a UTF-8 file, and --file - reads piped standard input. Choose one text source; --from KIND:NAME copies the source annotations, including its note.
 
+`--file PATH` requires an ordinary file. File and standard input text are capped at 64 MiB, and the complete personal store must still fit its own 64 MiB budget.
+
 New text replaces the note unless --append adds it separated by a blank line. --remove clears the note and refuses conflicting write actions. Markdown, blank lines, trailing line endings and wording are preserved, including LF/CRLF from a file or pipe; terminal output shows the source text, while a graphical client can render it safely. The --from copy refuses --text, --file and --append rather than ignoring another write action.
 
 Export personal annotations with notes --export and back up user.json through backup. Searching --notes or query album.note:TEXT finds your prose. A personal note is distinct from the comment metadata embedded in audio.

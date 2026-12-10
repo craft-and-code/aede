@@ -136,7 +136,9 @@ fn ensure_query_values(parsed: &query::Query, context: &query::Context<'_>) -> R
 }
 
 fn quoted_query_value(value: &str) -> String {
-    if value.contains(|ch: char| ch.is_whitespace() || matches!(ch, '\'' | '"' | '(' | ')')) {
+    if value.starts_with('=')
+        || value.contains(|ch: char| ch.is_whitespace() || matches!(ch, '\'' | '"' | '(' | ')'))
+    {
         // The grammar accepts adjacent quoted runs. Quote a literal double
         // quote with single quotes, rather than discarding it or introducing
         // an escaping convention the query tokenizer does not understand.
@@ -753,11 +755,7 @@ fn main_track_artist(catalog: &Catalog, track_id: Id) -> Option<String> {
 }
 
 fn album_artist_name(catalog: &Catalog, release: &Release) -> String {
-    release
-        .album_artist_id
-        .and_then(|id| catalog.artist(id))
-        .map(|artist| ui::literal(&artist.name))
-        .unwrap_or_else(|| "Various Artists".into())
+    ui::literal(aede_core::catalog_export::album_artist_label(catalog, release).unwrap_or("—"))
 }
 
 fn track_formats(catalog: &Catalog, tracks: &[Id]) -> String {

@@ -1,4 +1,4 @@
-//! The `track` command: one page per track, found by title.
+//! The `track` command: one page per track, found by title or exact reference.
 //!
 //! Same information as `file`, reached by the name of the music instead of the
 //! path of a file. It reads the catalog, never the disk, and therefore knows
@@ -12,6 +12,7 @@
 use aede_core::json::Json;
 use aede_core::model::{Catalog, EntityKind, Id, TitleMatch, Track};
 use aede_core::sources::{self, SourcedCreditLink};
+use aede_core::user::EntityRef;
 use aede_core::{lyrics, text};
 
 use super::{
@@ -37,7 +38,14 @@ pub fn show_track(args: &Args) -> Res {
         return Err("give a title: aede track \"Patient Number 9\"".into());
     }
 
-    let (found, kind) = catalog.find_tracks(&title);
+    let exact = EntityRef::parse_token(&title)
+        .filter(|reference| reference.kind == EntityKind::Track)
+        .and_then(|reference| reference.resolve(&catalog))
+        .and_then(|id| catalog.track(id));
+    let (found, kind) = exact.map_or_else(
+        || catalog.find_tracks(&title),
+        |track| (vec![track], TitleMatch::Exact),
+    );
     let before_filters = found.len();
 
     // The options are shorthand for the grammar here too: three hand-written
@@ -359,12 +367,10 @@ fn print_track(catalog: &Catalog, track: &Track) {
             None => release.title.clone(),
         };
         context.push(vec!["Album".into(), ui::literal(&album)]);
-        let artist = release
-            .album_artist_id
-            .and_then(|id| catalog.artist(id))
-            .map(|a| a.name.clone())
-            .unwrap_or_else(|| "Various Artists".into());
-        context.push(vec!["Album artist".into(), ui::literal(&artist)]);
+        context.push(vec![
+            "Album artist".into(),
+            super::album_artist_name(catalog, release),
+        ]);
     }
     if let Some(position) = position(track) {
         context.push(vec!["Position".into(), position]);
@@ -552,9 +558,9 @@ fn print_lyrics(catalog: &Catalog, track: &Track) {
     }
 }
 
-/// Disc and track number, spelled out; `None` when the tags gave neither.
+/// Disc and track number, spelled out; zero is an unspecified disc.
 fn position(track: &Track) -> Option<String> {
-    match (track.disc_no, track.track_no) {
+    match (track.disc_no.filter(|&disc| disc > 0), track.track_no) {
         (Some(disc), Some(no)) => Some(format!("disc {disc}, track {no}")),
         (None, Some(no)) => Some(format!("track {no}")),
         (Some(disc), None) => Some(format!("disc {disc}")),

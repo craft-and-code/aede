@@ -100,23 +100,30 @@ fn reference(raw: &str) -> Result<EntityRef, &'static str> {
 fn track(catalog: &Catalog, id: Id) -> Option<TrackCoverage> {
     let track = catalog.track(id)?;
     let file = catalog.file(track.file_id)?;
+    let mut revision = format!(
+        "{}:{}:{}:{}",
+        file.size,
+        file.mtime,
+        catalog
+            .file_mtime_subseconds
+            .get(&file.path)
+            .copied()
+            .unwrap_or(0),
+        catalog
+            .file_metadata_revisions
+            .get(&file.path)
+            .copied()
+            .unwrap_or(0)
+    );
+    if let Some((start, end)) = catalog
+        .image_entry(track)
+        .and_then(|member| member.cue_frames())
+    {
+        revision.push_str(&format!(":cue:{start}:{end}"));
+    }
     Some(TrackCoverage {
         reference: EntityRef::of(catalog, EntityKind::Track, id)?.to_token(),
-        revision: format!(
-            "{}:{}:{}:{}",
-            file.size,
-            file.mtime,
-            catalog
-                .file_mtime_subseconds
-                .get(&file.path)
-                .copied()
-                .unwrap_or(0),
-            catalog
-                .file_metadata_revisions
-                .get(&file.path)
-                .copied()
-                .unwrap_or(0)
-        ),
+        revision,
         spans: Vec::new(),
         end_us: None,
         limited: false,
@@ -125,6 +132,8 @@ fn track(catalog: &Catalog, id: Id) -> Option<TrackCoverage> {
 fn album_members(catalog: &Catalog, id: Id, selection: &AlbumSelection) -> Option<Vec<Id>> {
     let mut members = catalog.release(id)?.track_ids.clone();
     selection.retain_tracks(catalog, &mut members);
+    let mut seen = BTreeSet::new();
+    members.retain(|&id| seen.insert(id));
     Some(members)
 }
 fn members(
@@ -465,23 +474,32 @@ pub(crate) fn project_with_label_totals(
             .and_then(|target| members(catalog, target, &selection).ok());
         let title = title.filter(|_| !current.as_ref().is_some_and(Vec::is_empty));
         let current = current.filter(|tracks| !tracks.is_empty());
-        let completed = current.as_ref().map_or(0, |tracks| {
+        let (completed, progress_limited) = current.as_ref().map_or((0, false), |tracks| {
+            let saved: BTreeMap<_, _> = entry
+                .tracks
+                .iter()
+                .map(|saved| (saved.reference.as_str(), saved))
+                .collect();
             tracks
                 .iter()
-                .filter(|track| {
-                    entry.tracks.iter().any(|saved| {
-                        saved.reference == track.reference
-                            && saved.revision == track.revision
-                            && complete(saved)
-                    })
+                .filter_map(|track| {
+                    saved
+                        .get(track.reference.as_str())
+                        .copied()
+                        .filter(|saved| saved.revision == track.revision)
                 })
-                .count()
+                .fold((0, false), |(completed, limited), saved| {
+                    (
+                        completed + usize::from(complete(saved)),
+                        limited || saved.limited,
+                    )
+                })
         });
         if title.is_some() && target.is_some_and(|target| target.kind == EntityKind::Release) {
             selected_releases.insert(entry.reference.as_str());
             selected_ids.extend(id);
         }
-        let mut item = json!({"reference":entry.reference,"title":title,"available":title.is_some(),"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":entry.tracks.iter().any(|track|track.limited)});
+        let mut item = json!({"reference":entry.reference,"title":title,"available":title.is_some(),"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":progress_limited});
         if let Some(release) = release {
             item["release"] = json!(release.to_token());
         }
@@ -492,12 +510,16 @@ pub(crate) fn project_with_label_totals(
     }
     let mut by_artist = BTreeMap::<Id, BTreeSet<Id>>::new();
     let mut by_label = BTreeMap::<Id, (usize, usize)>::new();
+    let mut counted_labels = BTreeSet::new();
     for release in &catalog.releases {
         let selected = usize::from(selected_ids.contains(&release.id));
+        counted_labels.clear();
         for &label in &release.label_ids {
-            let (total, pending) = by_label.entry(label).or_default();
-            *total += 1;
-            *pending += selected;
+            if counted_labels.insert(label) {
+                let (total, pending) = by_label.entry(label).or_default();
+                *total += 1;
+                *pending += selected;
+            }
         }
         if let Some(artist) = release.album_artist_id {
             by_artist.entry(artist).or_default().insert(release.id);

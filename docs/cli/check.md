@@ -55,6 +55,10 @@ Detailed existing guide: [integrity.md](../integrity.md).
 
 `aede check --decode-test [file-or-folder…]` explicitly decodes the entire selection without playback or file writes. It always rereads sources. FLAC always calls `flaccompagnon_core::decode::verify_flac_md5`, the shared Rust integrity-only entry point. No external `flac` process is started. Non-FLAC sources use the existing native/fallback decoder. The report names the verifier and distinguishes a verified FLAC MD5 from decoding without one. Any unreadable, changed or rejected source makes the command fail, after reporting the other selected files. This mode does not replace cached container CRC verdicts or attributed analysis reports. An exact stored file path remains selectable after that file disappears: its `ko` row is retained alongside the other verdicts. Unknown missing paths and missing folder selectors are still refused; ordinary checks keep their existing selection rules.
 
+On Unix, the check compares the file's device and inode before and after decoding. A replacement at the same path fails even if the new file has the same size and modification time.
+
+A non-FLAC source must yield at least one audio frame. A WAV header with an empty audio payload receives a failure verdict.
+
 `--json` is supported only with `--decode-test`. It returns a version-1 object with a `files` array: exact `path`, `status` (`ok` for a verified digest, `no_hash` for successful decoding without a reference digest, `ko` for failure), `verifier`, and an optional failure `message`. Even a nonzero exit retains the complete per-file report. No result is written to the catalog.
 
 The report attributes FLAC verification to FlacCompagnon. Missing MD5, mismatch and malformed/truncated input retain distinct outcomes; no failed FLAC check is retried through another CLI or recovered as a successful prefix.

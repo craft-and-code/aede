@@ -4,6 +4,8 @@ backup crée un fichier versionné contenant catalogue, conclusions, données pe
 
 Chaque magasin est lu indépendamment. Un fichier séparé de conclusions illisible est signalé et omis de la sauvegarde, sans omettre un catalogue ni les autres magasins lisibles. Ses octets d’origine restent intacts ; en conserver une copie séparée si une récupération est nécessaire.
 
+Une archive partielle indique quels magasins étaient illisibles lors de la sauvegarde. `restore` les distingue des magasins qui étaient absents.
+
 La version 3 inclut les vérificateurs salés des mots de passe, jamais les sessions. Une sauvegarde avec identifiants exige des permissions Unix privées, y compris pour remplacer une destination existante (`chmod 600`). Les anciennes versions restent lisibles. Voir [accounts](accounts.md).
 
 Choisir un nom explicite et conserver une copie hors de l’ordinateur/NAS. Si ce fichier existe, Aède demande avant de l’écraser ; --yes évite cette question. Un dossier entièrement vide produit une erreur plutôt qu’une sauvegarde trompeuse.

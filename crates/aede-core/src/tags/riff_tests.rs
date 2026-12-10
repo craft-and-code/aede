@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn aiff_and_aifc_require_a_complete_common_chunk() {
+    let common = [
+        0, 1, 0, 0, 0, 1, 0, 16, 0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0,
+    ];
+    for (form, extension, size) in [(b"AIFF", "aiff", 16), (b"AIFC", "aifc", 18)] {
+        for (chunk, payload, expected) in [
+            (b"COMM", &common[..size], "truncated AIFF common chunk"),
+            (b"SSND", &[0; 8][..], "missing AIFF common chunk"),
+        ] {
+            let mut bytes = b"FORM".to_vec();
+            bytes.extend((12 + payload.len() as u32).to_be_bytes());
+            bytes.extend(form);
+            bytes.extend(chunk);
+            bytes.extend((payload.len() as u32).to_be_bytes());
+            bytes.extend(payload);
+            let fixture = super::super::test_support::BinaryFile::new(extension, &bytes);
+            for result in [fixture.read(), fixture.read_from_file()] {
+                assert!(
+                    matches!(&result, Err(TagError::Malformed(reason)) if *reason == expected),
+                    "{form:?}: {result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn aiff_unrepresentable_clocks_remain_unknown_without_losing_other_metadata() {
     let fixtures: &[(&str, &[u8])] = &[
         ("aiff", include_bytes!("../../tests/fixtures/track.aiff")),
@@ -220,6 +247,23 @@ fn truncated_or_undersized_wav_format_is_refused() {
     let mut format = format;
     format[16..18].copy_from_slice(&20u16.to_le_bytes());
     assert!(read_format(&format).is_err());
+}
+
+#[test]
+fn wav_without_a_format_chunk_is_refused_by_all_metadata_entry_points() {
+    let bytes = b"RIFF\x0e\0\0\0WAVEdata\x02\0\0\0\0\0";
+    let source = super::super::test_support::BinaryFile::new("wav", bytes);
+    for result in [
+        read_container(bytes, read_wav),
+        source.read(),
+        source.read_from_file(),
+    ] {
+        assert!(matches!(
+            result,
+            Err(TagError::Malformed("missing WAV format chunk"))
+        ));
+    }
+    assert_eq!(std::fs::read(source.path()).unwrap(), bytes.as_slice());
 }
 
 #[test]

@@ -30,22 +30,33 @@ pub(super) fn read(packets: &[Vec<u8>], tags: &mut RawTags) -> Result<(), TagErr
     for (kind, body) in blocks(packets) {
         match kind {
             4 => flac::parse_vorbis_comment(body, tags),
-            6 => tags.has_embedded_art = true,
+            6 if !tags.has_embedded_art => tags.has_embedded_art = picture_has_data(body)?,
             _ => {}
         }
     }
     Ok(())
 }
 
+pub(super) fn picture_has_data(body: &[u8]) -> Result<bool, TagError> {
+    flac::picture_has_data(&mut std::io::Cursor::new(body), 0, body.len() as u64)
+}
+
 pub(super) fn blocks(packets: &[Vec<u8>]) -> impl Iterator<Item = (u8, &[u8])> {
-    packets.iter().skip(1).scan(false, |done, packet| {
-        if *done || packet.first() == Some(&0xff) {
-            return None;
-        }
-        let header = packet.get(..4)?;
-        *done = header[0] & 0x80 != 0;
-        let size =
-            (usize::from(header[1]) << 16) | (usize::from(header[2]) << 8) | usize::from(header[3]);
-        Some((header[0] & 0x7f, &packet[4..packet.len().min(4 + size)]))
-    })
+    packets
+        .iter()
+        .skip(1)
+        .scan(false, |done, packet| {
+            if *done || packet.first() == Some(&0xff) {
+                return None;
+            }
+            let header = packet.get(..4)?;
+            *done = header[0] & 0x80 != 0;
+            let size = (usize::from(header[1]) << 16)
+                | (usize::from(header[2]) << 8)
+                | usize::from(header[3]);
+            // A clipped block must not supply a cover or tags. The last-block bit
+            // still bounds the metadata walk when a declared body is missing.
+            Some(packet.get(4..4 + size).map(|body| (header[0] & 0x7f, body)))
+        })
+        .flatten()
 }

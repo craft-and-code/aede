@@ -83,7 +83,7 @@ pub enum Style {
 /// dropped the tracks it could not make relative would be worse than one that
 /// names them the long way.
 ///
-/// Paths containing CR or LF cannot occupy one M3U line and are omitted. Use
+/// Paths containing unsupported control characters are omitted. Use
 /// [`try_render`] to refuse such a selection instead of producing a partial list.
 pub fn render(catalog: &Catalog, tracks: &[Id], base: Option<&Path>, style: Style) -> String {
     render_with_paths(catalog, tracks, style, |id| {
@@ -97,8 +97,8 @@ pub fn render(catalog: &Catalog, tracks: &[Id], base: Option<&Path>, style: Styl
 
 /// Renders a complete selection, refusing paths M3U cannot represent.
 ///
-/// A carriage return or newline in a file name could otherwise inject another
-/// entry or a directive. The CLI uses this before publishing any playlist.
+/// Literal tabs are supported. Other controls could create another entry or
+/// prevent the playlist from being reopened.
 pub fn try_render(
     catalog: &Catalog,
     tracks: &[Id],
@@ -118,10 +118,10 @@ pub fn try_render(
             .track(id)
             .filter(|track| track.sacd.is_none() && track.image_member.is_none())
             .and_then(|track| catalog.file(track.file_id))
-            && relative_to(&file.path, base).contains(['\r', '\n'])
+            && relative_to(&file.path, base).contains(unsupported_control)
         {
             return Err(format!(
-                "{:?}: M3U cannot represent a path containing a line break",
+                "{:?}: M3U cannot represent a path containing an unsupported control character",
                 file.path
             ));
         }
@@ -130,8 +130,8 @@ pub fn try_render(
 }
 
 /// Renders the same metadata with caller-supplied paths. Missing mappings are
-/// omitted before their EXTINF is written, as are paths containing line breaks;
-/// metadata line breaks become spaces.
+/// omitted before their EXTINF is written, as are paths with unsupported
+/// controls. Unsupported controls in metadata become spaces.
 pub(crate) fn render_with_paths(
     catalog: &Catalog,
     tracks: &[Id],
@@ -149,7 +149,7 @@ pub(crate) fn render_with_paths(
         let Some(path) = path(id) else {
             continue;
         };
-        if path.contains(['\r', '\n']) {
+        if path.contains(unsupported_control) {
             continue;
         }
         if style == Style::Extended {
@@ -165,8 +165,8 @@ pub(crate) fn render_with_paths(
                 Some(ms) => (ms / 1000 + u64::from(ms % 1000 >= 500)) as i64,
                 None => -1,
             };
-            let title = track.title.replace(['\r', '\n'], " ");
-            let artist = artist.replace(['\r', '\n'], " ");
+            let title = track.title.replace(unsupported_control, " ");
+            let artist = artist.replace(unsupported_control, " ");
             match artist.is_empty() {
                 true => out.push_str(&format!("#EXTINF:{seconds},{title}\n")),
                 false => out.push_str(&format!("#EXTINF:{seconds},{artist} - {title}\n")),
@@ -175,6 +175,10 @@ pub(crate) fn render_with_paths(
         push_path(&mut out, &path);
     }
     out
+}
+
+pub(crate) fn unsupported_control(ch: char) -> bool {
+    ch.is_control() && ch != '\t'
 }
 
 /// Writes a path without exposing its first character to M3U line formatting.
@@ -206,11 +210,10 @@ fn relative_to(path: &str, base: Option<&Path>) -> String {
 /// Recognize a Windows absolute spelling independently of the current host.
 pub(crate) fn windows_absolute(path: &str) -> bool {
     path.starts_with("\\\\")
-        || (path.as_bytes().get(1) == Some(&b':')
-            && path
-                .as_bytes()
-                .get(2)
-                .is_some_and(|c| matches!(c, b'/' | b'\\')))
+        || matches!(
+            path.as_bytes(),
+            [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()
+        )
 }
 
 /// Absolute M3U entries may name native or foreign source paths.

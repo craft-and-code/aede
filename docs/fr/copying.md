@@ -26,6 +26,8 @@ Le dossier de base doit déjà exister. `--query` emploie la [grammaire](../quer
 
 La pochette choisie évite d’embarquer automatiquement tous les gros spectrogrammes/livrets.
 
+Tous les modes de copie des annexes respectent les dossiers exclus, y compris si une pochette du catalogue y mène par un lien. La recherche d’annexes avec `images` et `all` ignore aussi les fichiers et dossiers dont le nom commence par un point, notamment les caches de vignettes. Si le chemin d’un fichier annexe demandé ne peut pas être représenté en UTF-8, la copie s’arrête pendant la préparation.
+
 <div id="navigating-fragile-filesystems" data-legacy-anchor></div>
 
 ## Noms et systèmes de fichiers
@@ -40,17 +42,31 @@ Les noms adaptés sont listés. Des compteurs déterministes distinguent les col
 
 L’export de membres d’images conserve la même séparation des dossiers que la copie de fichiers ordinaires. Deux images distinctes gardent leurs albums internes séparés, même si elles portent le même nom ou contiennent des dossiers de mêmes noms. Une image et un vrai dossier `<image>.files` gardent aussi des dossiers de sortie distincts, tout en partageant leur véritable dossier parent.
 
+L’aperçu des renommages liste les changements de chemin et d’extension des fichiers audio d’une image, à partir de leur nom d’origine dans l’arborescence prévue sous `<image>.files`.
+
 <div id="ensuring-it-arrives-intact" data-legacy-anchor></div>
 
 ## Vérifier l’arrivée
 
-Un nouveau fichier est écrit sous un nom temporaire avant publication. Les copies simples qui ont la même taille non nulle que la source actuelle sont ignorées sans comparaison de contenu. Si une copie doit être écrite et que la taille de sa source a changé depuis le scan, relancez `aede scan` avant de réessayer. Une conversion existante non vide l’est aussi. Taille/existence servent à reprendre, pas à prouver l’identité.
+Un nouveau fichier est écrit sous un nom temporaire avant publication. Les copies simples qui ont la même taille que la source actuelle sont ignorées sans comparaison de contenu. Une copie vide est ignorée uniquement si la taille prévue était également nulle. Si une copie doit être écrite et que la taille de sa source a changé depuis le scan, relancez `aede scan` avant de réessayer. Une conversion existante non vide l’est aussi. Taille/existence servent à reprendre, pas à prouver l’identité.
 
 Chaque sortie utilise un dossier temporaire privé créé exclusivement. Les anciens noms temporaires et liens symboliques de destination ne peuvent pas détourner l’écriture. Sans `--replace`, une copie simple de taille différente ou une conversion vide est conservée et signalée. La publication atomique refuse aussi un fichier créé entre-temps par un autre écrivain ; elle exige les liens physiques du système de fichiers, vérifiés avant les transferts concernés. FAT/exFAT et certains partages NAS ne les proposent pas : un `--replace` explicite permet alors la publication, mais autorise aussi le remplacement des fichiers existants. Une reprise qui ignore tous les fichiers déjà présents n’exige pas cette capacité. Ces contrôles ne protègent pas contre un processus qui remplace simultanément les dossiers parents.
 
 `--verify` relit les copies simples **nouvellement écrites** et compare leurs octets à ceux de la source avec une mémoire bornée après vidange applicable. Les fichiers ignorés ne sont pas relus. `--replace --verify` les réécrit et vérifie volontairement.
 
-L’espace estimé compte seulement les écritures restantes et les encodages temporaires nécessaires à `--verify-existing`. Une erreur de lecture des fichiers annexes demandés bloque le transfert ; un dossier illisible n’est pas considéré comme vide.
+La comparaison des octets exige deux fichiers ordinaires et les contrôle avant de comparer leurs tailles. Un dossier est signalé comme une entrée invalide.
+
+Un fichier prévu à zéro octet doit encore être vide au moment de la copie. Si un fichier annexe grandit après la planification, cette sortie est refusée et la copie déjà présente est conservée.
+
+L’espace estimé compte seulement les écritures restantes et les encodages temporaires nécessaires à `--verify-existing`. Pour une conversion avec perte dont la durée est inconnue ou arrondie à zéro, l’estimation utilise la taille du fichier source. Une erreur de lecture des fichiers annexes demandés bloque le transfert ; un dossier illisible n’est pas considéré comme vide.
+
+Les estimations de conversion sont plafonnées uniquement après le calcul du nombre final d’octets.
+
+La conversion d’une piste d’image utilise des fichiers temporaires privés. La vérification d’une conversion existante et son remplacement avec `--replace` fonctionnent sur une destination sans liens physiques.
+
+Pour une piste copiée sans conversion, la vérification compare les octets encodés directement avec ceux de l’image. `--verify-existing` vérifie la copie déjà présente sans écrire d’export temporaire.
+
+À la reprise d’une copie depuis une image de données ou un SACD, Aède vérifie que la piste sélectionnée existe encore dans l’image source. Relancez le scan si l’image a changé.
 
 Les sources audio et annexes doivent être des fichiers locaux ordinaires ; une entrée périmée pointant vers un FIFO ou périphérique est refusée même en aperçu. L’encodage utilise un chemin local canonique, sans interpréter le nom comme un protocole FFmpeg. Les appels directs de conversion publient aussi depuis un temporaire isolé et ne peuvent pas tronquer une source via une destination liée.
 
@@ -62,7 +78,7 @@ Le système peut répondre depuis son cache : cela ne prouve pas la conservation
 
 - Destination de base absente : un baladeur débranché ne doit pas devenir un dossier interne. Seuls les sous-dossiers d’une destination existante sont créés.
 - Chevauchement avec une racine suivie, à l’intérieur, à égalité ou au-dessus, même via lien symbolique.
-- Sélection vide, options contradictoires, format/qualité invalide.
+- Sélection vide ou sans piste audio située dans un dossier suivi, options contradictoires, format ou qualité invalide. La même vérification de la sélection s’applique à l’aperçu et à la création d’une playlist.
 - Espace prévu supérieur à celui disponible ; les tailles converties restent estimées et le disque peut encore se remplir ensuite.
 
 Les chemins enregistrés des racines et leurs emplacements actuellement résolus restent protégés. Déplacer un dossier suivi derrière un lien symbolique ne rend pas son contenu admissible comme destination de copie. Une racine indisponible conserve la protection de son chemin enregistré sans bloquer une destination externe distincte.
@@ -84,17 +100,27 @@ Cibles : `mp3`, `opus`, `aac` dans M4A, `vorbis` dans Ogg, `flac`, `wav`. Qualit
 
 Une conversion vers une cible sans perte exige une précision PCM connue ; sinon elle est refusée avant encodage plutôt que de réduire silencieusement les échantillons. La conversion explicite vers une cible avec perte reste possible.
 
+La conversion WAV accepte le PCM entier jusqu’à 32 bits et le PCM flottant de 32 ou 64 bits. La planification refuse les précisions non prises en charge dès `--dry-run`. Une source déjà en WAV peut toujours être copiée à l’identique.
+
 Les sources WavPack flottantes n’affichent pas de précision PCM entière ; leur conversion en FLAC/WAV est donc refusée. Ce refus s’applique aussi lorsque la représentation du premier bloc audio reste indéterminée après 64 en-têtes de blocs WavPack. La copie à l’identique ou le choix explicite d’une cible avec perte restent possibles.
 
 Seules les sources identifiées sans perte sont encodées. Les sources avec perte sont copiées telles quelles, même dans un autre codec cible. MP3 vers Opus reste donc MP3 ; MP3 vers FLAC n’invente pas une qualité sans perte.
 
-FFmpeg est requis à la conversion réelle. Une reprise qui ignore seulement des sorties converties déjà présentes et non vides n’a pas besoin de l’encodeur ; `--replace`, `--verify-existing` ou une sortie convertie absente l’exigent. Conversion parallèle automatiquement ; copie simple : un traitement par défaut. `--threads N` remplace ce choix. La prévision ne lance pas l’encodage.
+Si des métadonnées anciennes indiquent le codec FLAC sans préciser le conteneur, le nom `.flac` identifie une source FLAC native, y compris à l’intérieur d’une image disque. Un conteneur Ogg indiqué dans les métadonnées demande toujours une conversion vers le FLAC natif.
+
+FFmpeg est requis à la conversion réelle, sauf pour l’export natif DSD vers WAV. Par défaut, une reprise ignore les sorties converties non vides et signale les sorties converties vides sans appeler l’encodeur. Les autres fichiers du plan peuvent encore être copiés. Une sortie convertie absente, `--replace` ou `--verify-existing` exige l’encodeur correspondant. La conversion utilise plusieurs traitements en parallèle par défaut, et la copie simple en utilise un seul. `--threads N` remplace ce choix. La prévision ne lance pas l’encodage.
 
 Les diagnostics de l’encodeur sont lus entièrement, mais seule une fin de taille bornée est conservée : les erreurs répétées d’une source corrompue ne s’accumulent pas en mémoire. Un encodage en échec préserve tout fichier de destination préexistant.
 
+Une conversion qui ne produit aucun fichier ou produit un fichier de zéro octet échoue avant la publication, même si FFmpeg signale un succès.
+
 Les métadonnées traversent selon les limites du conteneur/FFmpeg, depuis le conteneur et la première piste audio (dont les commentaires Ogg-FLAC). Si une clé existe dans les deux, la valeur du conteneur est prioritaire. Images intégrées possibles dans les chemins MP3/AAC/FLAC choisis ; limitations WAV/Vorbis/Opus. WAV ne conserve pas tous les crédits/champs personnalisés. Les images annexes restent indépendamment sélectionnables.
 
+La conversion audio conserve les pochettes intégrées dans les formats qui les acceptent. Les pistes vidéo ordinaires sont écartées.
+
 Avec `--verify`, les lecteurs Aède vérifient la durée lisible du résultat nouvellement encodé et la comparent à la source si disponible, selon la tolérance du code. Les programmes PCM/WAV entiers ou flottants et FLAC de moins d’une milliseconde passent par un décodage natif borné : une durée arrondie à zéro n’est acceptée que si de vrais échantillons sont présents. Ce n’est pas une comparaison de tous les échantillons ni une preuve de transparence audible.
+
+Un résultat encodé peut dépasser la durée source de deux secondes au maximum. S’il est plus court que la source, l’écart toléré correspond à la moitié de la durée source, arrondie à la milliseconde supérieure et comprise entre 250 ms et deux secondes.
 
 <div id="a-final-note-on-data-philosophy" data-legacy-anchor></div>
 
@@ -108,7 +134,17 @@ Voir [copy](cli/copy.md) pour toutes les options, [backup](cli/backup.md) pour l
 
 `--verify-existing` compare les copies déjà présentes avec leur source. Pour une conversion, un nouvel encodage temporaire est comparé au fichier existant : une version d’encodeur ou des métadonnées non déterministes peuvent changer les octets malgré un audio équivalent. Un écart conserve le fichier existant et signale une erreur ; `--replace` autorise explicitement sa réécriture. FFmpeg et de l’espace temporaire sont nécessaires pour comparer une conversion.
 
+La vérification compare les octets jusqu’à la taille attendue. Une lecture qui s’arrête trop tôt invalide la comparaison même si les octets lus sont identiques.
+
+Si Aède détecte qu’un fichier source ordinaire a changé pendant sa copie ou son encodage, le résultat est refusé et la destination existante est conservée.
+
 `--playlists` crée `aede-selection.m3u8` dans l’ordre de sélection et adapte les M3U/M3U8 UTF-8 copiés avec `--extras all`. Les chemins suivent les noms adaptés et les extensions converties ; les entrées hors sélection, y compris les URL, sont omises et comptées. Une playlist existante différente reste intacte sans `--replace`.
+
+La génération ou l’adaptation d’une playlist refuse un chemin de destination contenant un caractère de contrôle autre qu’une tabulation littérale. Avec `--safe-names`, les caractères de contrôle dans les noms de destination deviennent des tirets bas. Dans les commentaires et les titres des playlists, les caractères de contrôle non pris en charge deviennent des espaces.
+
+Les fins de ligne LF et CRLF sont acceptées. Un chemin contenant un retour chariot en dehors de la fin de ligne est compté parmi les entrées omises.
+
+Pour les chemins Windows, la copie cherche d’abord la graphie exacte. Les chemins usuels de lecteurs et de partages réseau peuvent correspondre à leur forme verbatim lorsque les noms gardent la même graphie. La copie ignore la casse seulement si une seule source sélectionnée correspond. Les entrées ambiguës sont omises et comptées.
 
 Chaque M3U/M3U8 compagnon doit être un fichier ordinaire UTF-8 de 16 Mio au maximum, comme pour la lecture en ligne de commande. Un fichier trop volumineux ou illisible bloque explicitement la préparation ; il n’est pas ignoré silencieusement.
 
@@ -127,6 +163,8 @@ Les sources entières dépassant 24 bits exigent un encodeur FFmpeg prenant en c
 Phémios peut récupérer les originaux sélectionnés depuis un Aède local ou distant puis réutiliser le moteur de copie/conversion pour un lecteur connecté à sa machine. La capacité `original_exports` de `/api/v1/status` annonce cette API : `POST /api/me/v1/exports/plan` accepte 1 à 200 références de pistes distinctes dans `references` et retourne les composants du chemin relatif portable, la taille et un jeton de version du fichier. La capacité supplémentaire `export_conversion_plans` accepte le champ facultatif `format` et fournit `output_components` / `output_key`, noms et clés des fichiers de destination après conversion selon les règles du moteur. Les originaux déjà compressés gardent leur format ; le client doit refuser les collisions entre sorties, y compris entre plusieurs lots. Les composants et jetons originaux restent ceux des fichiers à récupérer. `GET /api/me/v1/exports/original?ref=<référence>&stamp=<jeton>` transmet le fichier catalogué exact ; une source modifiée est refusée.
 
 Ces opérations ne modifient ni le catalogue ni l’historique. Elles exigent une session utilisateur ou administrateur : accès anonyme, auditeur et contrôle parental actif sont refusés. Le transport revérifie la session et les règles pendant le transfert, y compris lorsque le destinataire cesse momentanément de lire. Aucune écriture vers un chemin fourni par le client n’est exposée sur le serveur. Il faut mettre à jour et redémarrer un ancien serveur Aède pour bénéficier de cette capacité ; la mise à jour de Phémios seule ne suffit pas.
+
+L’aperçu valide la conversion selon les propriétés et le nom du fichier audio à transférer. Il refuse les conversions sans perte incompatibles et les exports SACD vers WAV qui dépassent la limite RIFF avant de télécharger les originaux.
 
 Les titres décochés sont exclus des copies de l’utilisateur local et des nouveaux M3U. Les listes M3U copiées avec les fichiers sont adaptées aux seuls titres retenus, même sans demander de liste supplémentaire. Une sélection entièrement décochée est refusée avant toute écriture. La copie ne supprime pas de fichiers déjà présents sur le périphérique.
 

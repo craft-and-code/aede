@@ -58,6 +58,32 @@ fn a_line_break_in_a_path_cannot_inject_another_playlist_entry() {
 }
 
 #[test]
+fn unrepresentable_path_controls_are_refused_and_metadata_controls_are_replaced() {
+    let parent = std::env::temp_dir().join("aede-playlist-controls");
+    for control in ['\0', '\u{1b}', '\u{7f}', '\u{85}'] {
+        let path = parent.join(format!("Before{control}After.flac"));
+        let catalog = one_track(path.to_str().unwrap());
+        let id = catalog.tracks[0].id;
+        assert!(try_render(&catalog, &[id], Some(&parent), Style::Extended).is_err());
+        assert_eq!(
+            render(&catalog, &[id], Some(&parent), Style::Extended),
+            "#EXTM3U\n"
+        );
+    }
+
+    let path = parent.join("Track.flac");
+    let mut catalog = one_track(path.to_str().unwrap());
+    catalog.tracks[0].title = "Before\0Middle\u{85}After".into();
+    let tracks = [catalog.tracks[0].id];
+    let output = try_render(&catalog, &tracks, Some(&parent), Style::Extended).unwrap();
+    assert!(output.contains(",Before Middle After\n"));
+    assert_eq!(
+        selection::resolve(&catalog, &output, &parent).unwrap(),
+        tracks
+    );
+}
+
+#[test]
 fn relative_entries_with_initial_whitespace_resolve_without_renaming_files() {
     let parent = std::env::temp_dir().join("aede-playlist-whitespace");
     for relative in [

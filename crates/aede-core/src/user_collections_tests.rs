@@ -107,6 +107,57 @@ fn legacy_identity_is_repeatable_without_writes_then_persisted_across_rename() {
 }
 
 #[test]
+fn symbol_only_collection_names_keep_separate_definitions_on_save_import_and_removal() {
+    let mut held = UserData::default();
+    for (owner, name, expression) in [
+        (LOCAL_USER, "?", "genre:Jazz"),
+        (LOCAL_USER, "!", "genre:Rock"),
+        (LOCAL_USER, "Café", "loved"),
+        ("other", "?", "played:0"),
+    ] {
+        assert!(!held.save_collection(owner, name, expression, 1).unwrap());
+    }
+    assert!(
+        held.save_collection(LOCAL_USER, "cafe", "played:1", 2)
+            .unwrap()
+    );
+    let question_id = held.collection(LOCAL_USER, "?").unwrap().id.clone();
+    let mut held = from_json(&to_json(&held)).unwrap();
+    let mut incoming = UserData::default();
+    incoming
+        .save_collection(LOCAL_USER, " ? ", "genre:Blues", 3)
+        .unwrap();
+    incoming
+        .save_collection(LOCAL_USER, "??", "genre:Metal", 3)
+        .unwrap();
+    crate::user::merge(&mut held, from_json(&to_json(&incoming)).unwrap());
+
+    let question = held.collection(LOCAL_USER, "?").unwrap();
+    assert_eq!(question.id, question_id);
+    assert_eq!(question.expression, "genre:Blues");
+    assert_eq!(
+        held.collection(LOCAL_USER, "!").unwrap().expression,
+        "genre:Rock"
+    );
+    assert_eq!(
+        held.collection(LOCAL_USER, "??").unwrap().expression,
+        "genre:Metal"
+    );
+    assert_eq!(
+        held.collection(LOCAL_USER, "CAFÉ").unwrap().expression,
+        "played:1"
+    );
+    assert!(held.forget_collection(LOCAL_USER, " ? "));
+    assert!(held.collection(LOCAL_USER, "?").is_none());
+    assert!(held.collection(LOCAL_USER, "!").is_some());
+    assert!(held.collection(LOCAL_USER, "??").is_some());
+    assert_eq!(
+        held.collection("other", "?").unwrap().expression,
+        "played:0"
+    );
+}
+
+#[test]
 fn replacements_keep_identity_but_delete_and_recreate_does_not_rebind() {
     let mut data = UserData::default();
     data.save_collection(LOCAL_USER, "Jazz", "genre:Jazz", 10)

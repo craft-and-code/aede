@@ -41,6 +41,7 @@ fn ape_cue_tracks_follow_the_sheet_on_incremental_scans() {
     )
     .unwrap();
     assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(report.changed_paths, vec![original.files[0].path.clone()]);
     assert_eq!(catalog.files.len(), 1);
     assert_eq!(catalog.tracks.len(), 2);
     assert_eq!(catalog.releases.len(), 1);
@@ -148,13 +149,14 @@ fn cue_source_round_trips_and_decodes_its_exact_track_from_sqlite() {
         FileDecoder::open_image_member(&source, &member, Default::default(), Default::default())
             .is_err()
     );
-    let (updated, _) = scan(
+    let (updated, report) = scan(
         std::slice::from_ref(&folder.0),
         Some(&catalog),
         &ScanOptions::default(),
         |_| {},
     )
     .unwrap();
+    assert_eq!(report.changed_paths, vec![catalog.files[0].path.clone()]);
     assert_eq!(
         EntityRef::of(&updated, EntityKind::Track, updated.tracks[1].id).unwrap(),
         reference
@@ -162,13 +164,14 @@ fn cue_source_round_trips_and_decodes_its_exact_track_from_sqlite() {
     assert_eq!(updated.tracks[0].duration_ms, Some(1_013));
 
     fs::remove_file(&cue).unwrap();
-    let (ordinary, _) = scan(
+    let (ordinary, report) = scan(
         std::slice::from_ref(&folder.0),
         Some(&updated),
         &ScanOptions::default(),
         |_| {},
     )
     .unwrap();
+    assert_eq!(report.changed_paths, vec![updated.files[0].path.clone()]);
     assert_eq!(ordinary.tracks.len(), 1);
     assert!(ordinary.tracks[0].image_member.is_none());
 }

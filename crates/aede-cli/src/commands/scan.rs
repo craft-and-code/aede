@@ -56,12 +56,17 @@ fn run_scan(args: &Args, watched: Watched, on_progress: &mut (dyn FnMut(Progress
     // and say so.
     let stored = match store::load(&catalog_file) {
         Ok(value) => value,
-        Err(store::StoreError::Version { .. }) => {
+        Err(store::StoreError::Version { found, expected }) if found < expected => {
             eprintln!(
                 "{}",
                 ui::yellow("Catalog from an earlier version: full scan.")
             );
             None
+        }
+        Err(store::StoreError::Version { found, expected }) if found > expected => {
+            return Err(format!(
+                "catalog version {found} is newer than supported version {expected}; use a compatible Aède release"
+            ).into());
         }
         Err(e) => return Err(e.into()),
     };

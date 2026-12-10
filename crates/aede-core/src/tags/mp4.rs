@@ -192,20 +192,24 @@ fn read_mvhd(data: &[u8], tags: &mut RawTags) {
     let mut c = Cursor::new(data);
     let Some(version) = c.u8() else { return };
     c.skip(3); // flags
-    let (timescale, duration) = if version == 1 {
-        c.skip(16);
-        match (c.u32_be(), c.u64_be()) {
-            (Some(t), Some(d)) => (t, d),
-            _ => return,
+    let (timescale, duration) = match version {
+        0 => {
+            c.skip(8);
+            (
+                c.u32_be(),
+                c.u32_be().filter(|&value| value != u32::MAX).map(u64::from),
+            )
         }
-    } else {
-        c.skip(8);
-        match (c.u32_be(), c.u32_be()) {
-            (Some(t), Some(d)) => (t, d as u64),
-            _ => return,
+        1 => {
+            c.skip(16);
+            (c.u32_be(), c.u64_be().filter(|&value| value != u64::MAX))
         }
+        _ => return,
     };
-    if timescale > 0 && duration > 0 {
+    if let (Some(timescale), Some(duration)) = (timescale, duration)
+        && timescale > 0
+        && duration > 0
+    {
         tags.properties.duration_ms = duration_ms(duration, timescale);
     }
 }
@@ -557,8 +561,11 @@ fn apply_atom(key: &str, data_type: u32, value: &[u8], tags: &mut RawTags) {
             }
         }
         "compilation" => {
-            let flag = value.first().copied().unwrap_or(0);
-            if flag != 0 {
+            let enabled = match data_type {
+                21 | 22 => decode_integer(value, data_type == 21).is_some_and(|number| number != 0),
+                _ => value.first().is_some_and(|&byte| byte != 0),
+            };
+            if enabled {
                 tags.insert("compilation", "1");
             }
         }
@@ -572,25 +579,31 @@ fn apply_atom(key: &str, data_type: u32, value: &[u8], tags: &mut RawTags) {
 /// Ordinary and free-form scalars share the encoding declared by their data atom.
 fn decode_value(data_type: u32, value: &[u8]) -> String {
     match data_type {
-        // Types 21/22 declare 1–4-byte integers; a partial prefix cannot
-        // represent an oversized value, and an empty payload is not zero.
-        21 | 22 if value.is_empty() || value.len() > 4 => String::new(),
-        21 | 22 => {
-            let number = value
-                .iter()
-                .fold(0_i64, |number, &byte| (number << 8) | i64::from(byte));
-            if data_type == 21 && value.first().is_some_and(|&byte| byte & 0x80 != 0) {
-                (number - (1_i64 << (value.len() * 8))).to_string()
-            } else {
-                number.to_string()
-            }
-        }
+        21 | 22 => decode_integer(value, data_type == 21)
+            .map(|number| number.to_string())
+            .unwrap_or_default(),
         2 => {
             let (pairs, _) = value.as_chunks::<2>();
             let words: Vec<_> = pairs.iter().copied().map(u16::from_be_bytes).collect();
             String::from_utf16_lossy(&words)
         }
         _ => String::from_utf8_lossy(value).into_owned(),
+    }
+}
+
+fn decode_integer(value: &[u8], signed: bool) -> Option<i64> {
+    // Types 21/22 admit complete 1–4-byte integers.
+    let &[first, ..] = value else { return None };
+    if value.len() > 4 {
+        return None;
+    }
+    let number = value
+        .iter()
+        .fold(0_i64, |number, &byte| (number << 8) | i64::from(byte));
+    if signed && first & 0x80 != 0 {
+        Some(number - (1_i64 << (value.len() * 8)))
+    } else {
+        Some(number)
     }
 }
 

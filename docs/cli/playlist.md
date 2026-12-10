@@ -38,7 +38,7 @@ aede playlist "$HOME/Music/Jazz" --artists
 
 ## Result and errors
 
-A selected path containing a carriage return or newline is refused before any playlist is written, because M3U cannot represent it without introducing another entry. Selection exports with --m3u enforce the same rule.
+A selected path containing a control character other than a literal tab is refused before any playlist is written. Selection exports with `--m3u` apply the same rule. In extended playlists, unsupported control characters in titles and artist names are replaced by spaces.
 
 The summary distinguishes playlists to write, written, already up to date and failed. --dry-run lists at most the first 20 planned paths and counts the rest without writing; unchanged playlists retain their timestamps. Releases sharing a physical folder contribute to one combined playlist. Changed files are published from isolated temporary output only after a complete write. No selected catalog album returns an explanatory message and succeeds. Per-playlist filesystem errors are listed and counted, and any failure gives a nonzero exit status. Playlist output is UTF-8 text with a .m3u filename; the command copies no audio.
 

@@ -229,6 +229,59 @@ fn ogg_flac_unknown_header_count_and_unknown_total_use_bounded_comments_and_tail
     }
 }
 #[test]
+fn ogg_flac_cover_discovery_requires_complete_packets_and_nonempty_picture_data() {
+    let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    let pages = parse_pages(original);
+    let headers = reassemble_packets(&pages, pages[0].serial, 2);
+    let mut comments = headers[1].clone();
+    comments[0] &= 0x7f;
+    let png = include_bytes!("../../tests/fixtures/images/rgba.png");
+    let picture = |payload: &[u8], image_size: u32, extra_packet_bytes: u32| {
+        let mime = b"image/png";
+        let mut body = 3u32.to_be_bytes().to_vec();
+        body.extend_from_slice(&(mime.len() as u32).to_be_bytes());
+        body.extend_from_slice(mime);
+        for field in [0u32, 1, 1, 32, 0, image_size] {
+            body.extend_from_slice(&field.to_be_bytes());
+        }
+        body.extend_from_slice(payload);
+        let mut packet = vec![6];
+        packet.extend_from_slice(&(body.len() as u32 + extra_packet_bytes).to_be_bytes()[1..]);
+        packet.extend(body);
+        packet
+    };
+    let valid = picture(png, png.len() as u32, 0);
+    let empty = picture(b"", 0, 0);
+    let short_image = picture(png, png.len() as u32 + 1, 0);
+    let short_packet = picture(png, png.len() as u32, 1);
+    for (mut pictures, expected) in [
+        (vec![empty.clone()], false),
+        (vec![short_image.clone()], false),
+        (vec![short_packet.clone()], false),
+        (vec![empty, short_image, short_packet, valid.clone()], true),
+        (vec![valid], true),
+    ] {
+        let mut identification = headers[0].clone();
+        identification[7..9].copy_from_slice(&((pictures.len() + 1) as u16).to_be_bytes());
+        let mut file = page(7, 0, false, &[&identification]);
+        file.extend(page(7, 0, false, &[&comments]));
+        pictures.last_mut().unwrap()[0] |= 0x80;
+        for packet in pictures {
+            file.extend(page(7, 0, false, &[&packet]));
+        }
+        let fixture = super::super::test_support::BinaryFile::new("oga", &file);
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            assert_eq!(tags.first("title"), Some("Ogg catalogue reference"));
+            assert_eq!(tags.has_embedded_art, expected);
+        }
+        let mut opened = File::open(fixture.path()).unwrap();
+        let images = flac_pictures(&mut opened).unwrap().unwrap();
+        assert_eq!(images.len(), usize::from(expected));
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), file);
+    }
+}
+
+#[test]
 fn ogg_flac_mapping_rejects_inconsistent_identification_without_invented_properties() {
     let bytes = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
     let pages = parse_pages(bytes);

@@ -38,7 +38,7 @@ Singular exact-name selection applies the same UUID equivalence as its Core cand
 
 Track version previews and their relation links use the same explicit work-identity comparison as work cards. UUID case changes between local works and trusted sourced links cannot hide another recording in either direction. Opaque legacy identifiers remain literal, and trust, title independence, qualifiers and retained source spellings remain unchanged.
 
-Public query complexity follows the Core token and unary-negation rules. Hyphens within UUIDs and paths do not consume negation units; quoting a leading minus does not bypass the existing budget. GET/HEAD retain the same admitted selections and pagination.
+Public query complexity is counted by the Core tokenizer. Hyphens within UUIDs, paths and fully quoted terms are literal. A leading minus that the parser interprets as negation still consumes one part, including when a quoted fragment is joined to unquoted syntax. GET/HEAD retain the same admitted selections and pagination.
 
 Synchronous artist-display edits and selective source/analysis forgetting recheck the captured administrator after preparation, immediately before saving. Logout during a source read refuses publication and preserves the retained source, catalogue and conclusion bytes. This does not change the separate lifetime of accepted background jobs or cancel an atomic file replacement already in progress.
 

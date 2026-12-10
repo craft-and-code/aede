@@ -47,12 +47,14 @@ pub fn pictures(path: &Path) -> Result<Vec<(Kind, Vec<u8>)>, TagError> {
     }
     use std::io::{Seek, SeekFrom};
     file.seek(SeekFrom::Start(0))?;
-    let mut probe = lofty::probe::Probe::new(std::io::BufReader::new(file));
-    // Keep read_from_path's extension-based dispatch on the checked descriptor.
-    if let Some(file_type) = lofty::file::FileType::from_path(path) {
-        probe = probe.set_file_type(file_type);
-    }
-    let file = probe.read().map_err(|_| TagError::UnrecognizedFormat)?;
+    // Keep ordinary artwork extraction limited to recognized audio suffixes.
+    // Within that set the header takes precedence over the suffix.
+    let file_type = lofty::file::FileType::from_path(path).ok_or(TagError::UnrecognizedFormat)?;
+    let file = lofty::probe::Probe::new(std::io::BufReader::new(file))
+        .set_file_type(file_type)
+        .guess_file_type()?
+        .read()
+        .map_err(|_| TagError::UnrecognizedFormat)?;
     Ok(file
         .tags()
         .iter()

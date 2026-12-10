@@ -52,6 +52,131 @@ fn excessive_encoder_diagnostics_are_drained_and_bounded_without_publishing_outp
 }
 
 #[test]
+#[cfg(unix)]
+fn successful_encoder_with_empty_output_cannot_publish_or_replace_audio() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = crate::store_lock::test_support::Directory::new("empty-encoder-output");
+    let encoder = directory.path().join("encoder");
+    std::fs::write(
+        &encoder,
+        "#!/bin/sh\nfor output in \"$@\"; do :; done\n: > \"$output\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&encoder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/track.flac");
+    let target = directory.path().join("output.mp3");
+    for existing in [false, true] {
+        if existing {
+            std::fs::write(&target, b"previous output").unwrap();
+        }
+        let error = convert(
+            encoder.to_str().unwrap(),
+            &source,
+            &target,
+            Target::Mp3,
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("without producing a nonempty output"),
+            "{error}"
+        );
+        if existing {
+            assert_eq!(std::fs::read(&target).unwrap(), b"previous output");
+        } else {
+            assert!(!target.exists());
+        }
+    }
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_successful_encoder_writing_the_wrong_format_cannot_publish_or_replace_audio() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = crate::store_lock::test_support::Directory::new("wrong-encoder-format");
+    let encoder = directory.path().join("encoder");
+    std::fs::write(
+        &encoder,
+        r#"#!/bin/sh
+previous=''
+for argument in "$@"; do
+    if [ "$previous" = '-i' ]; then input=$argument; fi
+    previous=$argument
+done
+cp "$input" "$previous"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&encoder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/track.flac");
+    let target = directory.path().join("output.mp3");
+    for existing in [false, true] {
+        if existing {
+            std::fs::write(&target, b"previous output").unwrap();
+        }
+        let error = convert(
+            encoder.to_str().unwrap(),
+            &source,
+            &target,
+            Target::Mp3,
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("expected .mp3"), "{error}");
+        if existing {
+            assert_eq!(std::fs::read(&target).unwrap(), b"previous output");
+        } else {
+            assert!(!target.exists());
+        }
+    }
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn conversion_does_not_replace_a_destination_when_the_source_changes_during_encoding() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = crate::store_lock::test_support::Directory::new("changed-encoder-source");
+    let encoder = directory.path().join("encoder");
+    std::fs::write(
+        &encoder,
+        r#"#!/bin/sh
+set -e
+previous=''
+for argument in "$@"; do
+    if [ "$previous" = '-i' ]; then input=$argument; fi
+    previous=$argument
+done
+cp "$input" "$previous"
+printf 'changed' >> "$input"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&encoder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let source = directory.path().join("source.wav");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/track.wav");
+    std::fs::copy(fixture, &source).unwrap();
+    let target = directory.path().join("output.wav");
+    std::fs::write(&target, b"previous output").unwrap();
+
+    let error = convert(
+        encoder.to_str().unwrap(),
+        &source,
+        &target,
+        Target::Wav,
+        None,
+    )
+    .unwrap_err();
+    assert!(error.contains("source changed"), "{error}");
+    assert_eq!(std::fs::read(&target).unwrap(), b"previous output");
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 3);
+}
+
+#[test]
 fn conversion_through_a_destination_hard_link_keeps_the_original_audio() {
     let Some(ffmpeg) = find_ffmpeg() else {
         assert!(std::env::var_os("AEDE_REQUIRE_FFMPEG").is_none());
@@ -228,6 +353,97 @@ fn a_size_is_estimated_from_the_playing_time() {
     // And a bitrate that was asked for is the one used.
     let higher = estimated_size(Target::Opus, Some(Quality::Bitrate(256)), four_minutes, 0);
     assert!(higher > estimate * 3 / 2, "{higher} vs {estimate}");
+}
+
+#[test]
+fn conversion_estimates_keep_the_full_product_until_the_final_byte_count() {
+    let duration = u64::MAX / 64;
+    assert_eq!(
+        estimated_size(Target::Opus, None, duration, 0),
+        duration * 16
+    );
+    assert_eq!(estimated_size(Target::Opus, None, u64::MAX, 0), u64::MAX);
+    assert_eq!(
+        estimated_size(Target::Flac, None, 1, u64::MAX),
+        (u64::MAX / 5) * 3
+    );
+}
+
+#[test]
+fn audio_conversion_preserves_attached_art_without_mapping_motion_video() {
+    let Some(ffmpeg) = find_ffmpeg() else {
+        assert!(std::env::var_os("AEDE_REQUIRE_FFMPEG").is_none());
+        return;
+    };
+    let directory = crate::store_lock::test_support::Directory::new("transcode-video-art");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let audio = fixtures.join("track.wav");
+    let video_source = directory.path().join("movie.mkv");
+    let with_video = std::process::Command::new(&ffmpeg)
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(&audio)
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=16x16:r=10",
+            "-map",
+            "0:a:0",
+            "-map",
+            "1:v:0",
+            "-c:a",
+            "copy",
+            "-c:v",
+            "mpeg4",
+            "-shortest",
+        ])
+        .arg(&video_source)
+        .output()
+        .unwrap();
+    assert!(
+        with_video.status.success(),
+        "{}",
+        String::from_utf8_lossy(&with_video.stderr)
+    );
+
+    let art_source = directory.path().join("with-art.m4a");
+    let with_art = std::process::Command::new(&ffmpeg)
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(&audio)
+        .arg("-i")
+        .arg(fixtures.join("images/baseline.jpg"))
+        .args([
+            "-map",
+            "0:a:0",
+            "-map",
+            "1:v:0",
+            "-c:a",
+            "alac",
+            "-c:v",
+            "copy",
+            "-disposition:v:0",
+            "attached_pic",
+        ])
+        .arg(&art_source)
+        .output()
+        .unwrap();
+    assert!(
+        with_art.status.success(),
+        "{}",
+        String::from_utf8_lossy(&with_art.stderr)
+    );
+    assert!(crate::tags::read(&art_source).unwrap().has_embedded_art);
+
+    for (source, name, art) in [
+        (video_source, "movie.mp3", false),
+        (art_source, "with-art.mp3", true),
+    ] {
+        let destination = directory.path().join(name);
+        convert(&ffmpeg, &source, &destination, Target::Mp3, None).unwrap();
+        let tags = crate::tags::read(&destination).unwrap();
+        assert_eq!(tags.properties.codec, "mp3");
+        assert_eq!(tags.has_embedded_art, art);
+    }
 }
 
 #[test]
@@ -745,6 +961,16 @@ fn m0_audit_copy_verification_accepts_real_submillisecond_float_pcm_without_admi
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
     }
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 12);
+    let short = directory.path().join("short.wav");
+    std::fs::write(&short, wav(16, 80)).unwrap();
+    assert!(
+        verify(&short, Some(1_000)).is_err(),
+        "10 ms is a truncated 1 s source"
+    );
+    assert!(
+        verify(&short, Some(40)).is_ok(),
+        "allow small encoder delays and padding"
+    );
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 13);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

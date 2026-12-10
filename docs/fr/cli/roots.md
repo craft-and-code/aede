@@ -8,6 +8,8 @@ La liste sans option n’ajoute aucun dossier. Pour en ajouter un, employer scan
 
 Le retrait d’une racine et les changements d’exclusion identifient encore un dossier temporairement indisponible via un lien symbolique toujours présent, sans recréer sa cible. Une boucle de liens, un parent inconnu après un composant absent ou un fichier employé comme dossier est refusé avant enregistrement. Une ancienne règle dont le chemin ne peut plus être résolu reste supprimable en recopiant exactement le chemin enregistré ; aucune autre règle n’est retirée en devinant la cible.
 
+Pendant un scan, une entrée exclue reste ignorée si elle a été remplacée par un lien symbolique, y compris avec `--follow-symlinks`.
+
 ## Syntaxe et arguments
 
 ```text

@@ -36,6 +36,8 @@ La vérification exige le flux complet. Le lecteur actuel refuse plus de 2 Gio d
 
 Les verdicts sont dans `conclusions.json`, rattachés aux fichiers inchangés. Le scan ordinaire les garde ; un fichier modifié rend son ancien verdict inéligible. check normal saute les verdicts actuels mais affiche le rapport de toute la portée. `--full` les relit volontairement.
 
+Avant d’enregistrer un verdict, `check` compare la taille et la date de modification du fichier ouvert à celles du catalogue, avec la fraction de seconde lorsqu’elle est disponible. Relancez `aede scan` si elles diffèrent. Un changement détecté pendant la vérification empêche aussi l’enregistrement d’un nouveau verdict.
+
 ```sh
 aede check
 aede check "/path/to/music/album" --full

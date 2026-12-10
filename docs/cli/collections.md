@@ -2,6 +2,8 @@
 
 collections lists saved intelligent rules and manual collections, with the track count each definition selects now. Intelligent rules are reevaluated; manual membership is explicit and unavailable tracks remain stored. The Query column summarizes manual membership rather than printing its encoded definition. An empty list means no definitions were saved, and the command shows how to create one.
 
+A `?` in the Tracks column marks an unreadable rule or one that refers to a genre, label or credited name the current catalogue cannot resolve. A valid rule with no matches shows `0`.
+
 Open a definition with collection NAME, edit it by supplying --query, or remove it with --remove on that singular command. The plural collections takes no name, pagination or export format options. It never changes a definition or copies audio.
 
 ## Syntax and arguments

@@ -8,6 +8,8 @@ export décrit tout le catalogue sans nom/filtre d’entité. Par défaut : JSON
 
 Les champs techniques d’une piste décrivent le programme sélectionné, y compris un morceau dans une image disque. Les résumés de format, fréquence et profondeur des albums combinent ces programmes. Chemins, tailles et intégrité décrivent les fichiers physiques sources ; chaque image partagée compte une seule fois dans la taille d’un album. Les tableaux bruts JSON/CSV des requêtes suivent les mêmes règles.
 
+Si l’artiste d’album est inconnu, le champ est vide en CSV et vaut `null` en JSON. Les compilations identifiées sans artiste d’album nommé portent le libellé « Various Artists ».
+
 Les totaux de durée et d’octets des albums saturent à `u64::MAX` au lieu de revenir à zéro si la somme des mesures enregistrées dépasse cette plage. L’intégrité du tableau d’albums vaut `intact` seulement si chaque fichier sélectionné possède un verdict positif de contrôle du conteneur. Un mélange de fichiers contrôlés/non pris en charge, ou des rapports absents, donne `not_verified` ; tous non pris en charge donne `nothing_to_check`, et un verdict endommagé reste prioritaire. Ces libellés n’ajoutent pas une garantie de hash de l’audio décodé.
 
 Les tableaux bruts de résultats tels que `albums --json`, `query --json` et `collection --json` conservent exactement les cellules entières non signées sur 64 bits, y compris les totaux supérieurs à `2^53` et la valeur saturée `u64::MAX`. Leurs cellules numériques concordent avec le CSV ; les valeurs inconnues restent `null`, les indicateurs restent booléens et les textes conservent leurs caractères d’origine. Tris, pagination et écriture avec --output utilisent ce même rendu.

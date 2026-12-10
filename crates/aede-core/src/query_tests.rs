@@ -13,6 +13,128 @@ use crate::sources::{
 use crate::user::{EntityRef, LOCAL_USER, Play, UserData};
 
 #[test]
+fn symbol_only_text_filters_keep_their_literal_criterion() {
+    let mut catalog = catalog();
+    catalog.tracks[0].title = "??".into();
+    catalog.tracks[1].title = "!".into();
+    catalog.tracks[2].title = "Question?".into();
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    for (expression, expected) in [
+        ("title:?", &[0, 2][..]),
+        ("*:\"?\"", &[0, 2][..]),
+        ("title:=??", &[0][..]),
+        ("title:=!", &[1][..]),
+        ("title:★", &[][..]),
+        ("title:\" \"", &[][..]),
+        ("NOT title:?", &[1][..]),
+        ("title:question", &[2][..]),
+        ("\"\"", &[0, 1, 2][..]),
+    ] {
+        assert_eq!(
+            run(&parse(expression).unwrap(), &context).as_slice(),
+            expected,
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn quoted_free_text_keeps_keywords_and_punctuation_literal() {
+    let mut catalog = catalog();
+    for (track, title) in catalog
+        .tracks
+        .iter_mut()
+        .zip(["OR (live)", "Love AND", "title:Solo"])
+    {
+        track.title = title.into();
+    }
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    for (expression, expected) in [
+        (r#""OR""#, &[0][..]),
+        (r#""AND" OR 'title:Solo'"#, &[1, 2][..]),
+        (r#"title:live AND ("(" OR ")")"#, &[0][..]),
+        (r#"NOT ("AND" OR "title:Solo")"#, &[0][..]),
+        (r#"-"OR""#, &[1, 2][..]),
+        (r#"title:"OR""#, &[0][..]),
+    ] {
+        let query = parse(expression).unwrap();
+        assert_eq!(run(&query, &context).as_slice(), expected, "{expression}");
+    }
+}
+
+#[test]
+fn apostrophes_inside_unquoted_names_are_literal() {
+    let mut catalog = catalog();
+    for (track, title) in catalog
+        .tracks
+        .iter_mut()
+        .zip(["O'Connor", "Rock'n'Roll", "RocknRoll"])
+    {
+        track.title = title.into();
+    }
+    let data = UserData::default();
+    for (expression, expected) in [
+        ("O'Connor", "O'Connor"),
+        ("title:=O'Connor", "O'Connor"),
+        ("title:=Rock'n'Roll", "Rock'n'Roll"),
+        (r#"title:='Rock'"'"'n'"'"'Roll'"#, "Rock'n'Roll"),
+    ] {
+        assert_eq!(
+            titles(expression, &catalog, &data),
+            [expected],
+            "{expression}"
+        );
+    }
+    assert!(parse("title:'unclosed").is_err());
+}
+
+#[test]
+fn note_queries_treat_blank_legacy_notes_as_absent_at_each_scope() {
+    use crate::json::Json;
+
+    let catalog = catalog();
+    let release = catalog
+        .release(catalog.tracks[0].release_id.unwrap())
+        .unwrap();
+    for (field, kind, id) in [
+        ("note", EntityKind::Track, 0),
+        ("album.note", EntityKind::Release, release.id),
+        (
+            "artist.note",
+            EntityKind::Artist,
+            release.album_artist_id.unwrap(),
+        ),
+    ] {
+        for (text, present) in [("", false), (" \t\n ", false), ("A useful note\n", true)] {
+            let mut annotation = Json::obj();
+            annotation.set(
+                "target",
+                EntityRef::of(&catalog, kind, id).unwrap().to_token().into(),
+            );
+            annotation.set("rating", 4u32.into());
+            annotation.set("note", text.into());
+            let mut saved = crate::user::to_json(&UserData::default());
+            saved.set("annotations", Json::Arr(vec![annotation]));
+            let loaded = crate::user::from_json(&saved).unwrap();
+            let context = Context::new(&catalog, &loaded, LOCAL_USER);
+            let found = run(&parse(field).unwrap(), &context);
+            assert_eq!(
+                found,
+                if present { vec![0] } else { vec![] },
+                "{field}: {text:?}"
+            );
+            assert_eq!(
+                run(&parse(&format!("NOT {field}")).unwrap(), &context).contains(&0),
+                !present,
+                "{field}: {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn exact_membership_selects_an_entity_without_confusing_equal_display_names() {
     let catalog = catalog();
     let data = UserData::default();
@@ -1452,6 +1574,38 @@ fn album_sorting_keeps_disc_and_track_position_in_each_direction() {
 }
 
 #[test]
+fn album_sorting_places_zero_and_missing_disc_numbers_on_disc_one() {
+    let catalog = Catalog {
+        releases: vec![crate::model::Release {
+            id: 0,
+            title: "Album".into(),
+            ..Default::default()
+        }],
+        tracks: [(Some(0), 3), (None, 2), (Some(1), 1), (Some(2), 1)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (disc_no, track_no))| crate::model::Track {
+                id: id as Id,
+                release_id: Some(0),
+                disc_no,
+                track_no: Some(track_no),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    for (order, expected) in [("album", [2, 1, 0, 3]), ("album-", [3, 0, 1, 2])] {
+        let mut tracks = [0, 1, 2, 3];
+        sort(&mut tracks, Sort::parse(order).unwrap(), &context);
+        assert_eq!(tracks, expected, "{order}");
+    }
+    assert_eq!(catalog.tracks[0].disc_no, Some(0));
+    assert_eq!(catalog.tracks[1].disc_no, None);
+}
+
+#[test]
 fn an_empty_query_matches_everything_and_a_broken_one_says_why() {
     let c = catalog();
     let d = UserData::default();
@@ -1459,6 +1613,14 @@ fn an_empty_query_matches_everything_and_a_broken_one_says_why() {
     assert_eq!(titles("   ", &c, &d).len(), 3);
 
     assert!(parse("genre:").is_err(), "a field with nothing after it");
+    assert!(
+        parse("title:=").is_err(),
+        "an exact comparison needs a value"
+    );
+    assert!(
+        parse(r#"title:="""#).is_err(),
+        "an empty quoted exact value"
+    );
     assert!(parse("(genre:metal").is_err(), "an open bracket");
     assert!(parse("genre:metal)").is_err(), "a stray closing bracket");
     assert!(parse("\"unclosed").is_err(), "an open quotation mark");
@@ -2134,6 +2296,48 @@ fn m0_audit_local_credited_names_are_known_without_becoming_global_artist_aliase
     }
     assert_eq!(std::fs::read(path).unwrap(), before_sqlite);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn exact_vocabulary_checks_require_the_full_genre_label_or_credited_name() {
+    let catalog = model::build(
+        vec![model::tests::track(
+            "/music/01.flac",
+            &[
+                ("title", "One Song"),
+                ("album", "One Album"),
+                ("artist", "Ensemble"),
+                ("genre", "Acid Jazz"),
+                ("label", "Blue Note"),
+                ("composer", "Nina Simone"),
+            ],
+            1000,
+        )],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    for (field, vocabulary, full, partial) in [
+        ("genre", "genre", "Acid Jazz", "jazz"),
+        ("label", "label", "Blue Note", "note"),
+        ("composer", "artist", "Nina Simone", "simone"),
+    ] {
+        let missing = parse(&format!("{field}:={partial}")).unwrap();
+        assert_eq!(
+            unknown_values(&missing, &context),
+            [(vocabulary.to_owned(), partial.to_owned())]
+        );
+        for expression in [format!("{field}:{partial}"), format!("{field}:=\"{full}\"")] {
+            let query = parse(&expression).unwrap();
+            assert!(unknown_values(&query, &context).is_empty(), "{expression}");
+            assert_eq!(run(&query, &context), [0], "{expression}");
+        }
+    }
+    let other_role = parse("mainartist:=\"Nina Simone\"").unwrap();
+    assert!(unknown_values(&other_role, &context).is_empty());
+    assert!(run(&other_role, &context).is_empty());
 }
 
 #[test]

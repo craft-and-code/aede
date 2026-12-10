@@ -2,11 +2,17 @@
 
 history shows recorded listens newest first, alongside summary/count information. play records local playback automatically; played adds a listen made elsewhere. Pagination controls the displayed history, not the stored records.
 
+The most-played summary uses retained counters even when the corresponding individual listens are no longer in the history log.
+
 --remove asks to clear the whole personal listening history, not merely the page shown. --yes skips that confirmation. This differs from played TITLE --remove, which takes back the latest listen for one track. History clearing does not delete music or notes.
+
+`--limit`, `--offset` and `--all` apply only when listing history. A command that combines any of them with `--remove` is refused before confirmation or deletion.
 
 Clearing includes retained radio, podcast and video visits, including imported visits, and client scrobbles for the current owner. Confirmation and the final report count the same events. External cumulative totals and records that prevent duplicate retries retain their separate lifetime.
 
 Personal-store reads and complete personal imports refuse supplied non-null listening dates, durations and counts of the wrong type or outside their unsigned integer width, and completion flags that are not booleans. Malformed evidence cannot silently become an epoch date, a zero duration/count or an incomplete visit during a later save. Missing/null legacy zero/false defaults and completed-count recovery remain compatible.
+
+Each native listen or play counter requires a readable, nonempty track reference. A track missing from the current catalogue remains a valid waiting reference.
 
 There is no CSV/JSON/--output history export in the current CLI. Use backup if the history matters to you. It is private personal data, stored with annotations in user.json; the rules bundle deliberately excludes it.
 

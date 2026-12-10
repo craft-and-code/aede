@@ -237,7 +237,7 @@ fn error(message: impl Into<String>) -> QueryError {
 
 pub mod editor;
 mod parsing;
-pub use parsing::parse;
+pub use parsing::{parse, parse_with_part_limit};
 
 /// Every field, by the name it is typed under.
 const FIELD_NAMES: &[(&str, Field)] = &[
@@ -382,8 +382,7 @@ fn is_flag(field: &Field) -> bool {
 /// written. The suggestion is only ever a suggestion: the query itself keeps
 /// meaning exactly what it says.
 ///
-/// Fields that carry no scope are left alone, so a mixed expression such as
-/// `genre:metal rating` is rescoped only where rescoping means something.
+/// Terms outside the annotation's track scope keep their existing meaning.
 pub fn rescoped(query: &Query, scope: Scope) -> Query {
     match query {
         Query::Manual(tracks) => Query::Manual(tracks.clone()),
@@ -394,10 +393,10 @@ pub fn rescoped(query: &Query, scope: Scope) -> Query {
         Query::Not(inner) => Query::Not(Box::new(rescoped(inner, scope))),
         Query::Term(term) => Query::Term(Term {
             field: match &term.field {
-                Field::Rating(_) => Field::Rating(scope),
-                Field::Loved(_) => Field::Loved(scope),
-                Field::Tag(_) => Field::Tag(scope),
-                Field::Note(_) => Field::Note(scope),
+                Field::Rating(Scope::Track) => Field::Rating(scope),
+                Field::Loved(Scope::Track) => Field::Loved(scope),
+                Field::Tag(Scope::Track) => Field::Tag(scope),
+                Field::Note(Scope::Track) => Field::Note(scope),
                 other => other.clone(),
             },
             test: term.test.clone(),
@@ -500,12 +499,16 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
             if wanted.is_empty() {
                 return;
             }
+            let matches_key = |key: &str| match &term.test {
+                Test::Is(_) => key == wanted.as_str(),
+                _ => key.contains(&wanted),
+            };
             let known = match &term.field {
                 Field::Genre => context
                     .catalog
                     .genres
                     .iter()
-                    .any(|g| g.key.contains(&wanted)),
+                    .any(|genre| matches_key(&genre.key)),
                 Field::Label if by_mbid => context.catalog.labels.iter().any(|label| {
                     label
                         .mbid
@@ -521,7 +524,7 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                     .catalog
                     .labels
                     .iter()
-                    .any(|l| l.key.contains(&wanted)),
+                    .any(|label| matches_key(&label.key)),
                 // A role field names a person, and a person who is in the
                 // library but never credited that way is an empty result, not
                 // a misunderstanding.
@@ -537,17 +540,17 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                                 .as_deref()
                                 .is_some_and(|id| crate::musicbrainz::same_id(id, &wanted))
                         } else {
-                            a.key.contains(&wanted)
+                            matches_key(&a.key)
                                 || a.aliases
                                     .iter()
-                                    .any(|alias| text::normalize(alias).contains(&wanted))
+                                    .any(|alias| matches_key(&text::normalize(alias)))
                         }
                     }) || (!by_mbid
                         && context.catalog.credits.iter().any(|credit| {
                             credit
                                 .credited_as
                                 .as_deref()
-                                .is_some_and(|name| text::normalize(name).contains(&wanted))
+                                .is_some_and(|name| matches_key(&text::normalize(name)))
                         }))
                         || context
                             .sourced
@@ -559,10 +562,11 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                                 if by_mbid {
                                     crate::musicbrainz::same_id(&credit.artist_mbid, &wanted)
                                 } else {
-                                    text::normalize(&credit.artist_name).contains(&wanted)
-                                        || credit.credited_as.as_deref().is_some_and(|name| {
-                                            text::normalize(name).contains(&wanted)
-                                        })
+                                    matches_key(&text::normalize(&credit.artist_name))
+                                        || credit
+                                            .credited_as
+                                            .as_deref()
+                                            .is_some_and(|name| matches_key(&text::normalize(name)))
                                 }
                             })
                 }
@@ -786,10 +790,19 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
             }
         },
         Test::Contains(wanted) => {
-            let wanted = text::normalize(wanted);
+            let normalized = text::normalize(wanted);
+            // Punctuation alone can be meaningful text. An empty normalized
+            // needle would otherwise match every value of the field.
+            if normalized.is_empty() {
+                let literal = wanted.trim();
+                return !literal.is_empty()
+                    && values_of(&term.field, context, track, false)
+                        .iter()
+                        .any(|value| value.contains(literal));
+            }
             values_of(&term.field, context, track, false)
                 .iter()
-                .any(|value| text::normalize(value).contains(&wanted))
+                .any(|value| text::normalize(value).contains(&normalized))
         }
         Test::Is(wanted) if matches!(&term.field, Field::Member | Field::Reference) => {
             values_of(&term.field, context, track, false)
@@ -797,10 +810,16 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
                 .any(|value| value == wanted)
         }
         Test::Is(wanted) => {
-            let wanted = text::normalize(wanted);
+            let normalized = text::normalize(wanted);
             values_of(&term.field, context, track, false)
                 .iter()
-                .any(|value| text::normalize(value) == wanted)
+                .any(|value| {
+                    if normalized.is_empty() {
+                        value.trim() == wanted.trim()
+                    } else {
+                        text::normalize(value) == normalized
+                    }
+                })
         }
         Test::MusicBrainz(wanted) if supports_mbid(&term.field) => {
             values_of(&term.field, context, track, true)
@@ -1179,8 +1198,9 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
             .map(|a| a.tags.iter().cloned().collect())
             .unwrap_or_default(),
         Field::Note(scope) => annotation(*scope, context, track)
-            .and_then(|a| a.note.clone())
-            .map(|n| vec![n])
+            .and_then(|a| a.note.as_deref())
+            .filter(|note| !note.trim().is_empty())
+            .map(|note| vec![note.to_owned()])
             .unwrap_or_default(),
         // A bare word searches where a person would expect it to.
         Field::Anything => {

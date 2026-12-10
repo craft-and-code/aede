@@ -2,6 +2,8 @@
 
 collections liste les requêtes dynamiques enregistrées et le nombre de pistes qu’elles sélectionnent maintenant. C’est un aperçu des définitions, pas un magasin de playlists statiques. Une liste vide signifie qu’aucune définition n’est sauvée ; la création est indiquée.
 
+Un `?` dans la colonne des pistes signale une règle illisible ou qui mentionne un genre, un label ou un crédit inconnu dans le catalogue actuel. Une règle valide sans résultat affiche `0`.
+
 Ouvrir avec collection NOM, modifier avec --query, retirer avec --remove sur la commande singulière. collections au pluriel n’accepte ni nom, ni pagination, ni format d’export. Il ne modifie aucune définition et ne copie pas l’audio.
 
 ## Syntaxe et arguments

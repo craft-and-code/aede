@@ -6,6 +6,51 @@ use aede_core::json;
 use navigation_m0_support::Library;
 
 #[test]
+fn search_links_open_the_exact_track_when_titles_are_shared() {
+    use aede_core::model::EntityKind;
+    use aede_core::user::EntityRef;
+
+    let mut library = Library::new("Jazz");
+    let ids: Vec<_> = library
+        .catalog
+        .tracks
+        .iter_mut()
+        .filter(|track| matches!(track.title.as_str(), "Needle 11" | "Needle 21"))
+        .map(|track| {
+            track.title = "Shared Song".into();
+            track.id
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    aede_core::store::save(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+
+    let search = library.success(&["search", "Shared Song", "--all"]);
+    for id in ids {
+        let token = EntityRef::of(&library.catalog, EntityKind::Track, id)
+            .unwrap()
+            .to_token();
+        assert!(
+            search.contains(&format!("aede track '{token}'")),
+            "{search}"
+        );
+        let result = library.success(&["track", &token, "--json"]);
+        let result = json::parse(&result).unwrap();
+        let rows = result.as_arr().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].field_u32("id"), Some(id));
+    }
+    let title_matches = library.success(&["track", "Shared Song", "--json"]);
+    assert_eq!(
+        json::parse(&title_matches).unwrap().as_arr().unwrap().len(),
+        2
+    );
+}
+
+#[test]
 fn search_outputs_write_requested_files_and_refuse_an_export_without_a_format() {
     let library = Library::new("Jazz");
     let output = library.dir.join("search.json");
@@ -216,6 +261,138 @@ fn artist_genre_tags_display_literally_and_exports_keep_original_values() {
     actual.sort_unstable();
     expected.sort_unstable();
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn album_views_distinguish_unknown_artists_from_compilations() {
+    use aede_core::{model, store, tags::RawTags};
+
+    let library = Library::new("Jazz");
+    let files = [
+        ("Uncredited", None, false),
+        ("Sampler", None, true),
+        ("Signed", Some("Lead"), false),
+    ]
+    .map(|(title, artist, compilation)| {
+        let mut tags = RawTags::default();
+        tags.insert("album", title);
+        tags.insert("title", "Track");
+        tags.insert(
+            "musicbrainz_releasegroupid",
+            "d4c61052-1633-421c-a1d9-9542ec52ac30",
+        );
+        if let Some(artist) = artist {
+            tags.insert("artist", artist);
+        }
+        if compilation {
+            tags.insert("compilation", "1");
+        }
+        model::ScannedFile {
+            path: format!("/music/{title}/01.flac"),
+            size: 1,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }
+    });
+    let catalog = model::build(files.into(), vec!["/music".into()], 1, &[]);
+    store::save(&catalog, &store::catalog_path(&library.dir)).unwrap();
+    let report = json::parse(&library.success(&["albums", "--json"])).unwrap();
+    let rows = report.as_arr().unwrap();
+    for (title, artist) in [
+        ("Uncredited", None),
+        ("Sampler", Some("Various Artists")),
+        ("Signed", Some("Lead")),
+    ] {
+        let row = rows
+            .iter()
+            .find(|row| row.field_str("album").as_deref() == Some(title))
+            .unwrap();
+        let actual = row.get("album_artist").unwrap();
+        if let Some(artist) = artist {
+            assert_eq!(actual.as_str(), Some(artist));
+        } else {
+            assert_eq!(actual, &json::Json::Null);
+        }
+    }
+    let listing = library.success(&["albums"]);
+    assert_eq!(listing.matches("Various Artists").count(), 1, "{listing}");
+    let detail = library.success(&["album", "Uncredited"]);
+    assert!(!detail.contains("Various Artists"), "{detail}");
+
+    let group = library.success(&["release-group", "d4c61052-1633-421c-a1d9-9542ec52ac30"]);
+    assert!(group.contains("Uncredited"), "{group}");
+    assert!(group.contains("Sampler"), "{group}");
+    assert_eq!(group.matches("Various Artists").count(), 1, "{group}");
+    for (album, compilation) in [("Uncredited", false), ("Sampler", true)] {
+        let track = library.success(&["track", "Track", "--album", album]);
+        assert_eq!(track.contains("Various Artists"), compilation, "{track}");
+        let search = library.success(&["search", album, "--json"]);
+        let search = json::parse(&search).unwrap();
+        let row = search
+            .as_arr()
+            .unwrap()
+            .iter()
+            .find(|row| row.field_str("type").as_deref() == Some("release"))
+            .unwrap();
+        let expected = if compilation {
+            "Various Artists"
+        } else {
+            "—"
+        };
+        assert_eq!(row.field_str("context").as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn a_zero_disc_number_uses_the_unnumbered_track_display() {
+    let mut library = Library::new("Jazz");
+    for (title, disc) in [("Needle 11", 0), ("Needle 12", 2)] {
+        library
+            .catalog
+            .tracks
+            .iter_mut()
+            .find(|track| track.title == title)
+            .unwrap()
+            .disc_no = Some(disc);
+    }
+    aede_core::store::save(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+
+    let album = library.success(&["album", "Needle Album 1"]);
+    assert!(album.contains("1-01"), "{album}");
+    assert!(album.contains("2-02"), "{album}");
+    assert!(!album.contains("0-01"), "{album}");
+
+    let track = library.success(&["track", "Needle 11"]);
+    assert!(track.contains("track 1"), "{track}");
+    assert!(!track.contains("disc 0"), "{track}");
+    let track = json::parse(&library.success(&["track", "Needle 11", "--json"])).unwrap();
+    assert_eq!(track.as_arr().unwrap()[0].field_u64("disc_no"), Some(0));
+}
+
+#[test]
+fn genre_bars_use_the_largest_group_even_when_it_is_outside_the_page() {
+    let library = Library::new("Jazz");
+    for flags in [vec!["--sort=name"], vec!["--sort=name", "--limit=1"]] {
+        let mut args = vec!["genres"];
+        args.extend(flags);
+        let output = library.success(&args);
+        let facet = output
+            .lines()
+            .find(|line| line.contains("Facet 1"))
+            .unwrap();
+        assert_eq!(facet.matches('█').count(), 7, "{output}");
+        if let Some(jazz) = output.lines().find(|line| line.contains("Jazz")) {
+            assert_eq!(jazz.matches('█').count(), 20, "{output}");
+        }
+    }
 }
 
 #[test]

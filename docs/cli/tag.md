@@ -2,7 +2,7 @@
 
 tag KIND NAME LABEL[,LABEL] adds one or more personal labels. Quote the complete name so the final positional word is clearly the label list. These are personal categories, distinct from audio metadata tags such as album or title.
 
---remove with named labels removes only those. With no labels, --remove clears every personal label on that entity. Use a quoted name especially for a multiword title in that form. Ratings, notes and favorites remain.
+`--remove` with named labels removes only those. Omit the label argument to clear every personal label on that entity. An explicit empty list, such as `","`, is refused. Quote a multiword title in the clear-all form. Ratings, notes and favorites remain.
 
 query tag:LABEL targets track labels; album.tag:LABEL or artist.tag:LABEL selects those levels. Labels need no external taxonomy and can support your own curation.
 

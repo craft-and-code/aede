@@ -2,7 +2,7 @@
 
 tag TYPE NOM ÉTIQUETTE[,ÉTIQUETTE] ajoute des catégories personnelles. Citer le nom complet afin que le dernier argument désigne clairement les étiquettes. Elles diffèrent des tags audio album/titre.
 
---remove avec étiquettes retire seulement celles nommées. Sans étiquette, --remove les efface toutes sur cette entité. Citer le nom surtout pour un titre composé. Étoiles, notes et favoris restent présents.
+`--remove` retire les étiquettes nommées. Omettre l’argument des étiquettes pour les effacer toutes sur cette entité. Une liste explicitement vide, par exemple `","`, est refusée. Citer le nom s’il contient plusieurs mots. Étoiles, notes et favoris restent présents.
 
 query tag:ÉTIQUETTE cible les pistes ; album.tag:ÉTIQUETTE ou artist.tag:ÉTIQUETTE changent le niveau. Aucun vocabulaire externe n’est imposé.
 

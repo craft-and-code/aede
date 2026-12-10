@@ -98,7 +98,7 @@ pub struct ScanReport {
     pub preserved: usize,
     /// File paths newly entering the catalog, sorted by path.
     pub added_paths: Vec<String>,
-    /// Existing file paths whose size or precise timestamp changed.
+    /// Existing file paths whose stamp, source metadata or cover attachment changed.
     pub changed_paths: Vec<String>,
     /// Previously catalogued file paths absent from accessible scanned folders.
     pub removed_paths: Vec<String>,
@@ -210,8 +210,8 @@ pub fn scan(
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
-    // Revision 3 rejects unsupported QuickTime sound-description layouts.
-    const METADATA_REVISION: u32 = 3;
+    // Revision 5 rechecks MP4 durations, including an unknown movie clock.
+    const METADATA_REVISION: u32 = 5;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -365,9 +365,24 @@ pub fn scan(
     report.failures = failures.into_inner().unwrap_or_else(|e| e.into_inner());
     report.failures.extend(traversal_failures.iter().cloned());
     scanned.extend(reused);
-    crate::cue::attach(&mut scanned, &cue_sheets, &mut report.failures);
-    report.failures.sort();
-    report.failures.dedup();
+    crate::cue::attach(
+        &mut scanned,
+        &cue_sheets,
+        &mut report.failures,
+        &fractions,
+        |file| {
+            let old = cache.get(file.path.as_str()).copied()?;
+            let fraction = fractions.get(&file.path)?;
+            if old.size == file.size
+                && old.mtime == file.mtime
+                && previous?.file_mtime_subseconds.get(&file.path) == Some(fraction)
+            {
+                old.data_image.as_ref()
+            } else {
+                None
+            }
+        },
+    );
     // An unsuccessful walk cannot establish absence. Preserve only entries
     // below the failed paths, never excluded folders or intentionally removed
     // roots. An I/O failure while opening an audio file has the same meaning.
@@ -464,7 +479,9 @@ pub fn scan(
     }
     // Reports lying in the library are taken in, so that analysing a folder and
     // then scanning it works as well as the other way round.
-    report.reports = import_reports(&reports_found, &mut catalog);
+    report.reports = import_reports(&reports_found, &mut catalog, &mut report.failures);
+    report.failures.sort();
+    report.failures.dedup();
     // And whatever was waiting is given another chance now that the files are
     // known — including records naming the same file by another route, which
     // is what a report written against a symbolic link looks like.
@@ -485,7 +502,14 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
         )
         .map(
             |properties| match (properties.container.as_str(), properties.codec.as_str()) {
-                ("mp4", _) => 3,
+                ("wav", "pcm")
+                    if properties.channels.is_none()
+                        && properties.sample_rate.is_none()
+                        && properties.bit_depth.is_none() =>
+                {
+                    4
+                }
+                ("mp4", _) => 5,
                 ("mp3", _) => 2,
                 (_, "vorbis") => 1,
                 _ => 0,
@@ -526,7 +550,7 @@ pub fn same_programme_durations(
 // Zero in the unsigned second field also represents unavailable/pre-epoch
 // times. Omitting their precision prevents that fallback from becoming cache
 // evidence that two otherwise unrelated file versions are identical.
-fn cache_modification_fraction(metadata: &std::fs::Metadata) -> Option<u32> {
+pub(crate) fn cache_modification_fraction(metadata: &std::fs::Metadata) -> Option<u32> {
     metadata
         .modified()
         .ok()?
@@ -568,7 +592,8 @@ fn file_metadata(path: &Path, follow_symlinks: bool) -> std::io::Result<std::fs:
     Ok(metadata)
 }
 
-pub(crate) fn same_file_snapshot(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
+/// Compare size, timestamps and, on Unix, inode identity and status-change time.
+pub fn same_file_snapshot(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
     if before.len() != after.len()
         || before.modified().ok() != after.modified().ok()
         || before.created().ok() != after.created().ok()
@@ -578,7 +603,11 @@ pub(crate) fn same_file_snapshot(before: &std::fs::Metadata, after: &std::fs::Me
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if before.dev() != after.dev() || before.ino() != after.ino() {
+        if before.dev() != after.dev()
+            || before.ino() != after.ino()
+            || before.ctime() != after.ctime()
+            || before.ctime_nsec() != after.ctime_nsec()
+        {
             return false;
         }
     }
@@ -606,6 +635,12 @@ fn cached_file(file: &model::AudioFile, folder_cover: Option<String>) -> Scanned
 }
 
 fn record_changes(catalog: &Catalog, previous: Option<&Catalog>, report: &mut ScanReport) {
+    let old_covers = previous.map(cover_assignments).unwrap_or_default();
+    let covers = if previous.is_some() {
+        cover_assignments(catalog)
+    } else {
+        Vec::new()
+    };
     let old: HashMap<&str, &model::AudioFile> = previous
         .into_iter()
         .flat_map(|catalog| &catalog.files)
@@ -622,9 +657,16 @@ fn record_changes(catalog: &Catalog, previous: Option<&Catalog>, report: &mut Sc
             Some(old)
                 if old.size != file.size
                     || old.mtime != file.mtime
+                    || old.lyrics_path != file.lyrics_path
                     || previous
                         .and_then(|catalog| catalog.file_mtime_subseconds.get(&file.path))
-                        != catalog.file_mtime_subseconds.get(&file.path) =>
+                        != catalog.file_mtime_subseconds.get(&file.path)
+                    || old.properties != file.properties
+                    || old.tags != file.tags
+                    || old.has_embedded_art != file.has_embedded_art
+                    || old.data_image != file.data_image
+                    || old.sacd != file.sacd
+                    || cover_paths(&old_covers, old.id).ne(cover_paths(&covers, file.id)) =>
             {
                 report.changed_paths.push(file.path.clone());
             }
@@ -640,24 +682,59 @@ fn record_changes(catalog: &Catalog, previous: Option<&Catalog>, report: &mut Sc
     report.removed = report.removed_paths.len();
 }
 
+fn cover_assignments(catalog: &Catalog) -> Vec<(model::Id, &str)> {
+    // A physical source can supply several tracks or releases. Keep distinct
+    // paths in one sorted allocation, independent of track and release IDs.
+    let mut covers = Vec::new();
+    for release in &catalog.releases {
+        let Some(cover) = release.cover_path.as_deref() else {
+            continue;
+        };
+        for &id in &release.track_ids {
+            if let Some(track) = catalog.track(id) {
+                covers.push((track.file_id, cover));
+            }
+        }
+    }
+    covers.sort_unstable();
+    covers.dedup();
+    covers
+}
+
+fn cover_paths<'a>(
+    covers: &'a [(model::Id, &'a str)],
+    file: model::Id,
+) -> impl Iterator<Item = &'a str> {
+    let start = covers.partition_point(|(id, _)| *id < file);
+    covers[start..]
+        .iter()
+        .take_while(move |(id, _)| *id == file)
+        .map(|&(_, path)| path)
+}
+
 /// Reads the reports found while walking, and merges what they hold.
 ///
-/// Returns how many were actually reports. A file is only parsed once
-/// [`analysis::looks_like_a_report`] has recognised it, and one that turns out
-/// to be unreadable is passed over: a scan is not the place to fail over a
-/// sidecar file nobody asked about.
+/// Returns the number of admitted reports. Unreadable reports appear in the
+/// scan's per-path failures while unrelated JSON remains outside the report set.
 ///
 /// The records go through the same matching as `aede import` — the scan has no
 /// business being more trusting than the command whose whole job this is.
-fn import_reports(found: &[PathBuf], catalog: &mut Catalog) -> usize {
+fn import_reports(
+    found: &[PathBuf],
+    catalog: &mut Catalog,
+    failures: &mut Vec<(String, String)>,
+) -> usize {
     let mut count = 0;
     let now = now_seconds();
     for path in found {
-        let Ok(report) = analysis::read_report(path) else {
-            continue;
-        };
-        count += 1;
-        analysis::merge_into(catalog, report.files, now);
+        match analysis::read_report(path) {
+            Ok(report) => {
+                count += 1;
+                analysis::merge_into(catalog, report.files, now);
+            }
+            Err(analysis::ImportError::NotAReport { .. }) => {}
+            Err(error) => failures.push((path.to_string_lossy().into_owned(), error.to_string())),
+        }
     }
     count
 }
@@ -773,10 +850,9 @@ impl<'a> Walker<'a> {
         self.inaccessible.insert(path.to_path_buf());
     }
 
-    /// `true` when a folder is one the user asked never to read, or sits
-    /// inside one.
-    fn is_excluded(&self, canonical: &Path) -> bool {
-        let path = canonical.to_string_lossy();
+    /// `true` when a path names or sits inside an excluded folder.
+    fn is_excluded(&self, path: &Path) -> bool {
+        let path = path.to_string_lossy();
         self.options
             .excluded
             .iter()
@@ -784,6 +860,10 @@ impl<'a> Walker<'a> {
     }
 
     fn walk(&mut self, dir: &Path) -> std::io::Result<()> {
+        // A stored excluded path can later become a link to a different folder.
+        if self.is_excluded(dir) {
+            return Ok(());
+        }
         let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         // Tested on the canonical path, so a folder reached through a symbolic
         // link is excluded too — the same reason every comparison against a
@@ -845,6 +925,9 @@ impl<'a> Walker<'a> {
                 );
                 continue;
             }
+            if self.is_excluded(&path) {
+                continue;
+            }
             let file_type = match file_type {
                 Ok(file_type) => file_type,
                 Err(error) => {
@@ -896,7 +979,6 @@ impl<'a> Walker<'a> {
             } else if path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("cue"))
-                && !self.is_excluded(&path)
             {
                 self.cue_sheets.push(path);
             } else if name.to_ascii_lowercase().ends_with(".json")

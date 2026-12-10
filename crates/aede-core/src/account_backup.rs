@@ -1,6 +1,9 @@
 //! Portable personal snapshots, without installation data or other account owners.
 use crate::{json::Json, physical::assets, store::StoreError, user::UserData};
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 const OWNER: &str = "backup";
 /// Maximum serialized personal document, including original photographs.
@@ -146,6 +149,44 @@ fn invalid() -> StoreError {
     StoreError::Invalid("invalid personal account backup")
 }
 
+// IDs must remain unique across owners. Derive a stable replacement for a
+// collision so restoring the same document again keeps the recipient's links.
+fn replacement_ids<'a>(
+    retained: impl Iterator<Item = &'a str>,
+    incoming: impl Iterator<Item = &'a str>,
+    owner: &str,
+    prefix: &str,
+) -> Result<BTreeMap<String, String>, StoreError> {
+    use md5::{Digest, Md5};
+
+    let retained: BTreeSet<_> = retained.collect();
+    let incoming: Vec<_> = incoming.collect();
+    let mut reserved: BTreeSet<String> = retained
+        .iter()
+        .chain(&incoming)
+        .map(|&id| id.to_owned())
+        .collect();
+    let mut replacements = BTreeMap::new();
+    for id in incoming.into_iter().filter(|id| retained.contains(id)) {
+        let key = serde_json::to_vec(&(owner, id)).map_err(|_| invalid())?;
+        // These are identifiers, independent of the authentication mechanism.
+        let replacement = (0..=reserved.len())
+            .find_map(|attempt| {
+                let digest = Md5::new()
+                    .chain_update(b"aede:account-restore-id\0")
+                    .chain_update(&key)
+                    .chain_update((attempt as u64).to_be_bytes());
+                let left = digest.clone().chain_update([0]).finalize();
+                let right = digest.chain_update([1]).finalize();
+                let candidate = format!("{prefix}{left:x}{right:x}");
+                reserved.insert(candidate.clone()).then_some(candidate)
+            })
+            .ok_or_else(invalid)?;
+        replacements.insert(id.to_owned(), replacement);
+    }
+    Ok(replacements)
+}
+
 /// Validate one personal archive; full installation archives and foreign owners are refused.
 pub fn from_json(value: &Json) -> Result<Archive, StoreError> {
     let Json::Obj(fields) = value else {
@@ -208,6 +249,48 @@ pub fn prepare(
     restored.track_identities = shared_identities;
     let mut incoming = archive.personal;
     select(&mut incoming, &|found| found == OWNER, Some(owner));
+    let collection_ids = replacement_ids(
+        restored.collections.iter().map(|row| row.id.as_str()),
+        incoming.collections.iter().map(|row| row.id.as_str()),
+        owner,
+        "collection-",
+    )?;
+    for row in &mut incoming.collections {
+        if let Some(id) = collection_ids.get(&row.id) {
+            row.id = id.clone();
+        }
+    }
+    let playlist_ids = replacement_ids(
+        restored.playlists.iter().map(|row| row.id.as_str()),
+        incoming.playlists.iter().map(|row| row.id.as_str()),
+        owner,
+        "playlist-",
+    )?;
+    for playlist in incoming.playlists.iter_mut().chain(
+        incoming
+            .relinks
+            .iter_mut()
+            .flat_map(|row| &mut row.before.playlists),
+    ) {
+        if let Some(id) = playlist_ids.get(&playlist.id) {
+            playlist.id = id.clone();
+        }
+    }
+    // A reattachment ID is local to the original installation. Keep the
+    // imported origin evidence and assign a fresh local ID only on collision.
+    let retained_ids: BTreeSet<_> = restored.relinks.iter().map(|row| row.id).collect();
+    let mut next = retained_ids
+        .iter()
+        .copied()
+        .chain(incoming.relinks.iter().map(|row| row.id))
+        .max()
+        .unwrap_or(0);
+    for row in &mut incoming.relinks {
+        if retained_ids.contains(&row.id) {
+            next = next.checked_add(1).ok_or_else(invalid)?;
+            row.id = next;
+        }
+    }
     let UserData {
         physical_items,
         listen_later,

@@ -60,6 +60,37 @@ fn frame_detection_ignores_stray_bytes() {
 }
 
 #[test]
+fn mpeg_cbr_properties_require_a_complete_frame_before_the_id3v1_trailer() {
+    let header = header_128();
+    let frame_len = parse_frame_header(&header).unwrap().frame_len;
+    let title = b"Retained title";
+    let mut trailer = [0; 128];
+    trailer[..3].copy_from_slice(b"TAG");
+    trailer[3..3 + title.len()].copy_from_slice(title);
+
+    for (audio_len, expected) in [
+        (header.len(), None),
+        (frame_len - 1, None),
+        (frame_len, Some(26)),
+    ] {
+        let mut bytes = vec![0; audio_len];
+        bytes[..header.len()].copy_from_slice(&header);
+        bytes.extend(trailer);
+        let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            assert_eq!(tags.first("title"), Some("Retained title"));
+            assert_eq!(
+                tags.properties.duration_ms, expected,
+                "audio bytes: {audio_len}"
+            );
+            assert_eq!(tags.properties.sample_rate, expected.map(|_| 44_100));
+            assert_eq!(tags.properties.bitrate_kbps, expected.map(|_| 128));
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn real_mpeg_layer_two_is_not_labelled_as_layer_three() {
     let Some(ffmpeg) = crate::ffmpeg::find() else {
         assert!(

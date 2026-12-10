@@ -872,11 +872,7 @@ fn a_blank_note_leaves_no_key_for_an_import_to_read_back() {
 }
 
 #[test]
-fn one_broken_row_does_not_cost_every_note() {
-    // The opposite of the catalog rule, and deliberately so: a catalog with
-    // a broken row is a graph that does not hold together, and refusing is
-    // the safe answer. Here each row stands alone, and refusing the file
-    // would lose everything a user ever wrote over one bad line.
+fn an_unreadable_annotation_refuses_the_store_without_losing_other_notes() {
     use crate::json::Json;
     let mut root = Json::obj();
     root.set("format_version", USER_FORMAT_VERSION.into());
@@ -888,10 +884,21 @@ fn one_broken_row_does_not_cost_every_note() {
     broken.set("owner", LOCAL_USER.into());
     broken.set("target", "nonsense-without-a-kind".into());
     broken.set("loved", Json::Bool(true));
-    root.set("annotations", Json::Arr(vec![broken, good]));
+    root.set("annotations", Json::Arr(vec![broken, good.clone()]));
+    let fixture = super::test_support::TemporaryUser::new();
+    let original = root.to_string_pretty();
+    std::fs::write(fixture.path(), &original).unwrap();
+    assert!(matches!(
+        load(&fixture.path()),
+        Err(crate::store::StoreError::Invalid(
+            "invalid personal annotation target"
+        ))
+    ));
+    assert_eq!(std::fs::read_to_string(fixture.path()).unwrap(), original);
 
-    let data = from_json(&root).expect("the file still loads");
-    assert_eq!(data.annotations.len(), 1, "the readable row survives");
+    root.set("annotations", Json::Arr(vec![good]));
+    let data = from_json(&root).unwrap();
+    assert_eq!(data.annotations.len(), 1);
     assert_eq!(data.annotations[0].target.key, "deicide");
 }
 
@@ -1037,6 +1044,69 @@ fn a_record_set_aside_survives_the_round_trip_and_a_merge() {
     });
     merge(&mut into, other);
     assert_eq!(into.set_aside.len(), 2);
+}
+
+#[test]
+fn malformed_filing_metadata_cannot_be_replaced_with_defaults() {
+    use super::test_support::{TemporaryUser, owner_scoped_rows};
+    use crate::json::Json;
+
+    let fixture = TemporaryUser::new();
+    for (table, row) in owner_scoped_rows().into_iter().skip(5) {
+        let document = |row| {
+            let mut document = Json::obj();
+            document.set("format_version", USER_FORMAT_VERSION.into());
+            document.set(table, Json::Arr(vec![row]));
+            document
+        };
+        let bundle = |personal| {
+            let mut bundle =
+                crate::portable_rules::to_json(&UserData::default(), &Default::default());
+            bundle.set("user", personal);
+            bundle
+        };
+        for (field, invalid) in [
+            ("created_at", Json::Bool(false)),
+            ("created_at", "12".into()),
+            ("created_at", Json::Num(-1.0)),
+            ("created_at", Json::Num(1.5)),
+            ("title", Json::Bool(false)),
+        ] {
+            if field == "title" && table != "set_aside" {
+                continue;
+            }
+            let mut malformed = row.clone();
+            malformed.set(field, invalid);
+            let personal = document(malformed);
+            let before = personal.to_string_pretty();
+            std::fs::write(fixture.path(), &before).unwrap();
+            assert!(load(&fixture.path()).is_err(), "{table}.{field}: {before}");
+            assert!(
+                crate::portable_rules::parse(&bundle(personal)).is_err(),
+                "{before}"
+            );
+            assert_eq!(std::fs::read(fixture.path()).unwrap(), before.as_bytes());
+        }
+        for date in [
+            None,
+            Some(Json::Null),
+            Some(0u64.into()),
+            Some(12u64.into()),
+        ] {
+            let mut legacy = row.clone();
+            let expected = date.as_ref().and_then(Json::as_u64).unwrap_or(0);
+            if let Some(date) = date {
+                legacy.set("created_at", date);
+            }
+            let (loaded, _) = crate::portable_rules::parse(&bundle(document(legacy))).unwrap();
+            let actual = if table == "set_aside" {
+                loaded.set_aside[0].created_at
+            } else {
+                loaded.same_artist[0].created_at
+            };
+            assert_eq!(actual, expected);
+        }
+    }
 }
 
 #[test]
@@ -1433,6 +1503,53 @@ fn credit_annotations_keep_exact_owner_precedence_and_only_unique_identity_alias
             .remove_relation_in(&catalog, LOCAL_USER, &unrelated)
             .unwrap()
     );
+}
+
+#[test]
+fn malformed_annotation_references_refuse_the_document_without_dropping_rows() {
+    use super::test_support::{TemporaryUser, owner_scoped_rows};
+    use crate::json::Json;
+
+    let fixture = TemporaryUser::new();
+    for (table, row) in owner_scoped_rows().into_iter().take(2) {
+        let fields: &[(&str, &str)] = if table == "annotations" {
+            &[("target", r#""unknown:example""#)]
+        } else {
+            &[
+                ("source", r#""unknown:example""#),
+                ("target", r#""unknown:ensemble""#),
+                ("relation", "false"),
+                ("provenance", "false"),
+            ]
+        };
+        for (field, invalid) in fields {
+            for value in [None, Some("null"), Some(*invalid)] {
+                let mut candidate = row.clone();
+                if let Some(value) = value {
+                    candidate.set(field, crate::json::parse(value).unwrap());
+                } else if let Json::Obj(ref mut values) = candidate {
+                    values.remove(*field);
+                }
+                let mut document = Json::obj();
+                document.set("format_version", USER_FORMAT_VERSION.into());
+                document.set(table, Json::Arr(vec![row.clone(), candidate]));
+                let before = document.to_string_pretty();
+                std::fs::write(fixture.path(), &before).unwrap();
+                assert!(from_json(&document).is_err(), "{table}.{field}: {before}");
+                assert!(load(&fixture.path()).is_err(), "{table}.{field}: {before}");
+                assert_eq!(std::fs::read(fixture.path()).unwrap(), before.as_bytes());
+            }
+        }
+
+        let mut document = Json::obj();
+        document.set("format_version", USER_FORMAT_VERSION.into());
+        document.set(table, Json::Arr(vec![row]));
+        let loaded = from_json(&document).unwrap();
+        assert_eq!(
+            to_json(&loaded).get(table).unwrap().as_arr().unwrap().len(),
+            1
+        );
+    }
 }
 
 #[test]

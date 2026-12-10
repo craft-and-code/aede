@@ -3,7 +3,7 @@ use crate::args::Args;
 
 fn expression(words: &[&str]) -> String {
     let args = Args::parse(words.iter().map(|w| w.to_string()));
-    albums_query(&args).expect("a readable expression")
+    album_filter_expression(&args).expect("a readable expression")
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn every_filter_option_becomes_one_term() {
 #[test]
 fn a_year_that_is_not_one_is_refused_by_the_option_that_named_it() {
     let args = Args::parse(["albums", "--year", "abc"].iter().map(|w| w.to_string()));
-    let error = albums_query(&args).expect_err("not a year");
+    let error = album_filter_expression(&args).expect_err("not a year");
     assert!(
         error.to_string().contains("--year expects a year"),
         "the message names the option typed, not the grammar: {error}"

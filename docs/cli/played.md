@@ -4,6 +4,8 @@ played records one manual listen for a catalogued track heard outside Aède. It 
 
 --remove takes back the latest recorded listen for the selected track; it does not delete the whole history. Read history afterward or query played:0 for tracks with no recorded listen. A play count is a personal record, not a claim about all listening on other services.
 
+If the history has no retained listen for the selected track, `--remove` reports that and leaves personal data untouched.
+
 An unknown/ambiguous track must be resolved before a record can be added. Personal history lives in user.json and is included in backup, but excluded from the narrower rules bundle.
 
 ## Syntax and arguments

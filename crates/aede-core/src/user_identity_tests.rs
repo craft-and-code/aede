@@ -87,6 +87,33 @@ fn m1_audit_artist_alias_reconciliation_matches_direct_uuid_identity_resolution(
 }
 
 #[test]
+fn clearing_a_canonical_annotation_does_not_expose_a_retained_alias() {
+    let mut catalog = super::super::test_support::library(&["/m/Legion/01.flac"]);
+    let mbid = "47cf972a-9e90-4e27-836c-df4187e0303f";
+    catalog.artists[0].mbid = Some(mbid.into());
+    let alias = EntityRef::new(EntityKind::Artist, format!("mbid:{mbid}"));
+    let canonical = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    let mut data = UserData::default();
+    data.entry("first", &canonical, 1).loved = true;
+    data.entry("first", &alias, 2).rating = Some(3);
+    data.entry("second", &alias, 3).rating = Some(2);
+    reconcile(&mut data, &catalog);
+    assert_eq!(data.find("first", &alias).unwrap().rating, Some(3));
+    assert_eq!(data.find("second", &canonical).unwrap().rating, Some(2));
+
+    data.entry("first", &canonical, 4).loved = false;
+    let before = data.annotations.clone();
+    assert!(data.forget_empty_for_catalog(&catalog).is_err());
+    assert_eq!(data.annotations, before);
+
+    data.entry("first", &alias, 5).rating = None;
+    data.forget_empty_for_catalog(&catalog).unwrap();
+    assert!(data.find("first", &canonical).is_none());
+    assert!(data.find("first", &alias).is_none());
+    assert_eq!(data.find("second", &canonical).unwrap().rating, Some(2));
+}
+
+#[test]
 fn artist_mbid_aliases_reconcile_without_crossing_owners_or_ambiguous_identities() {
     let mut catalog = super::super::test_support::library(&["/m/Legion/01.flac"]);
     catalog.artists[0].mbid = Some("artist-id".into());
@@ -191,9 +218,57 @@ fn identity_with_a_fingerprint_requires_the_same_known_fingerprint() {
     });
     assert!(!identity.matches(&file));
     assert_eq!(
-        TrackIdentity::from_json(&identity.to_json()),
-        Some(identity)
+        TrackIdentity::from_json(&identity.to_json()).unwrap(),
+        identity
     );
+}
+
+#[test]
+fn personal_reads_refuse_damaged_relocation_evidence_before_a_move_can_use_it() {
+    let fixture = super::super::test_support::TemporaryUser::new();
+    let target = EntityRef::new(EntityKind::Track, "/old/song.flac");
+    let mut personal = UserData::default();
+    personal.entry(LOCAL_USER, &target, 1).note = Some("Keep this note".into());
+    let identity = TrackIdentity::of(&AudioFile {
+        path: target.key.clone(),
+        size: 100,
+        ..Default::default()
+    });
+    for version in 1..=USER_FORMAT_VERSION {
+        let mut document = super::super::to_json(&personal);
+        document.set("format_version", version.into());
+        for (field, invalid) in [
+            ("path", "null"),
+            ("duration_ms", "\"1000\""),
+            ("sample_rate", "4294967296"),
+            ("bit_depth", "65536"),
+            ("channels", "-1"),
+            ("fingerprint", "42"),
+            ("metadata", "{\"title\":[7]}"),
+        ] {
+            let mut row = identity.to_json();
+            row.set(field, crate::json::parse(invalid).unwrap());
+            document.set("track_identities", Json::Arr(vec![row]));
+            let original = document.to_string_pretty();
+            std::fs::write(fixture.path(), &original).unwrap();
+            assert!(
+                super::super::from_json(&document).is_err(),
+                "{version} {field}"
+            );
+            assert!(load(&fixture.path()).is_err(), "{version} {field}");
+            assert_eq!(std::fs::read_to_string(fixture.path()).unwrap(), original);
+        }
+
+        let mut row = identity.to_json();
+        row.set("fingerprint", Json::Null);
+        document.set("track_identities", Json::Arr(vec![row]));
+        let restored = super::super::from_json(&document).unwrap();
+        assert_eq!(restored.track_identities, vec![identity.clone()]);
+        assert_eq!(
+            restored.find(LOCAL_USER, &target),
+            personal.find(LOCAL_USER, &target)
+        );
+    }
 }
 
 #[test]

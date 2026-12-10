@@ -6,7 +6,7 @@ use aede_core::graph::{self, GraphEdge};
 use aede_core::json::Json;
 use aede_core::user::{self, LOCAL_USER, RelationAnnotation};
 
-use super::{Res, announce_window, data_dir, load, sources_held};
+use super::{Res, annotate::has_label, announce_window, data_dir, load, sources_held};
 use crate::args::Args;
 use crate::ui::{self, Table};
 
@@ -23,7 +23,7 @@ pub fn relations(args: &Args) -> Res {
     let user = user::load(&user::user_path(&data_dir(args)))?.unwrap_or_default();
     let wanted = aede_core::text::normalize(&args.positionals.join(" "));
     let source = args.value("source");
-    let tag = args.value("tag").map(aede_core::text::normalize);
+    let tag = args.value("tag");
     let mut edges = graph::edges(&catalog, &sources)
         .into_iter()
         .filter(|edge| source.is_none_or(|source| edge.reference.provenance == source))
@@ -35,13 +35,9 @@ pub fn relations(args: &Args) -> Res {
                 || edge.reference.id().starts_with(&wanted)
         })
         .filter(|edge| {
-            tag.as_ref().is_none_or(|wanted| {
-                annotation(&user, &catalog, edge).is_some_and(|annotation| {
-                    annotation
-                        .tags
-                        .iter()
-                        .any(|tag| aede_core::text::normalize(tag) == *wanted)
-                })
+            tag.is_none_or(|wanted| {
+                annotation(&user, &catalog, edge)
+                    .is_some_and(|annotation| has_label(&annotation.tags, wanted))
             })
         })
         .collect::<Vec<_>>();
@@ -198,16 +194,15 @@ fn change_annotation(
         let tags = parse_tags(tags)?;
         if args.has("remove") {
             for tag in tags {
-                entry.tags.retain(|held| {
-                    aede_core::text::normalize(held) != aede_core::text::normalize(&tag)
-                });
+                let matches = super::annotate::label_matcher(&tag);
+                entry.tags.retain(|held| !matches(held));
             }
         } else {
             entry.tags.extend(tags);
         }
     }
     entry.updated_at = now;
-    data.forget_empty()?;
+    data.forget_empty_for_catalog(catalog)?;
     Ok(())
 }
 

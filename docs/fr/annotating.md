@@ -63,6 +63,9 @@ Lorsque les deux jeux de données concernent la même entité :
 
 - **Notes :** la note la plus récente est conservée. Les remplacements sont comptés et signalés dans le bilan.
 - **Nombre d’écoutes :** le plus grand compteur est conservé ; importer une ancienne sauvegarde ne fait pas reculer ce nombre.
+- **Historique récent**. Deux écoutes dont les positions connues diffèrent restent distinctes même si leurs autres champs coïncident. L’import peut compléter une écoute ancienne à laquelle il manque cette position.
+
+Répéter une commande de favori, de note, de notation ou d’étiquette sans changer la valeur préserve la date de modification de l’annotation. L’import compare cette date à celle de la version sauvegardée.
 
 Importer une seconde fois la même sauvegarde ne change plus les données : les mêmes éléments ne créent pas de doublons.
 

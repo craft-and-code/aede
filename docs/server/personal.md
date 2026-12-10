@@ -14,7 +14,7 @@ curl --get 'http://127.0.0.1:8787/api/admin/v1/annotation' \
 
 Replace the illustrative token with a response's actual reference. Returns HTTP 200 `{reference,annotation}`. Annotation is null if no personal values were written; otherwise its fields are `reference,loved,rating,note,tags,created_at,updated_at`. The two dates use Unix seconds; absent rating/note are null and tags is an array. Public `/artist` or `/track` reads never include these private values. Invalid reference gives 400; a valid entity absent from the current catalog gives 404.
 
-Accepted alternate references (former album disc folders, local recording references after identification, and unambiguous artist MBIDs) address the current canonical entity. Reads and writes return its canonical `reference` and share one owner-scoped annotation. Reconciliation also recognizes previously stored unambiguous artist MBID aliases; an existing conflicting record for that owner is preserved rather than overwritten.
+Accepted alternate references (former album disc folders, local recording references after identification, and unambiguous artist MBIDs) address the current canonical entity. Reads and writes return its canonical `reference` and share one owner-scoped annotation. Reconciliation also recognizes previously stored unambiguous artist MBID aliases. If a change would empty the canonical annotation and expose a retained conflicting record for that owner, the server refuses it with `409 annotation_changed` and preserves both records.
 
 ### HEAD /api/admin/v1/annotation
 
@@ -445,6 +445,10 @@ The additive `account_backup_v1` capability exposes `GET /api/me/v1/backup?kind=
 An export returns the native-only document wrapper `{filename:"aede-account.json",document}`. The version-one `aede-account-backup` archive contains the canonical personal document, capture time and exact managed physical photos. Its inert portable owner is `backup`; the authenticated destination always supplies the real owner. Shared artist filing and file-relocation identities remain installation state. Missing original photos or an unreadable personal store refuse export. The document is limited to 64 MiB, with a smaller original-photo budget before hexadecimal encoding.
 
 Reattachment decisions include their original undo snapshots. Portable-owner conversion also applies to these snapshots, so an imported decision remains reversible under the destination owner while its records are unchanged. A supplied undo record that cannot be read refuses the archive instead of silently disappearing; this includes older exports with inconsistent snapshot owners. Exporting the retained source records again produces a consistent archive.
+
+If an imported reattachment ID is already in use by another account on the destination installation, Aède assigns the imported decision a new local ID and preserves its origin and undo snapshot.
+
+If a collection or playlist ID is already in use by another account, the restored record receives a stable new ID. Playlist undo snapshots use the same new ID. A retry of the same archive with the same retained records keeps the new IDs.
 
 Import accepts `{kind:"account",document,apply:false}` for a no-write preview. The result carries `revision`, `document_revision`, `summary`, `applied:false` and `reconnect_required:false`. Explicit application sends the identical document with `apply:true` and both revisions. Only the requesting owner's state determines the revision: unrelated account activity does not invalidate it, while a changed personal snapshot or destination returns 409. `preserve_local_admin:true`, foreign portable owners and installation archives are refused. Body admission shares the two inspection slots before buffering, with a bounded envelope and 30-second read deadline.
 

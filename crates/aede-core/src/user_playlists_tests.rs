@@ -105,6 +105,45 @@ fn native_history_removal_preserves_declared_listen_counts_and_last_time() {
 }
 
 #[test]
+fn an_imported_playlist_id_collision_keeps_the_local_owner_and_merges_other_data() {
+    let mut held = UserData::default();
+    let song = track("/m/original.flac");
+    let id = held
+        .create_playlist("alice", "Alice's list", vec![song.clone()], 10)
+        .unwrap();
+    let original = held.playlist("alice", &id).unwrap().clone();
+    let mut incoming = UserData::default();
+    let independent = incoming
+        .create_playlist("bob", "Bob's separate list", vec![], 20)
+        .unwrap();
+    incoming.playlists.push(Playlist {
+        owner: "bob".into(),
+        name: "Bob's conflicting list".into(),
+        updated_at: 20,
+        ..original.clone()
+    });
+    incoming.entry("bob", &song, 20).note = Some("An independent note".into());
+    let incoming = from_json(&to_json(&incoming)).unwrap();
+    let outcome = super::super::merge(&mut held, incoming.clone());
+    assert_eq!(outcome.kept, 1);
+    assert_eq!(outcome.added, 2);
+    assert_eq!(held.playlist("alice", &id), Some(&original));
+    assert!(held.playlist("bob", &id).is_none());
+    assert!(held.playlist("bob", &independent).is_some());
+    assert_eq!(
+        held.find("bob", &song).unwrap().note.as_deref(),
+        Some("An independent note")
+    );
+    let directory = crate::store_lock::test_support::Directory::new("playlist-import-collision");
+    let path = user_path(directory.path());
+    save(&held, &path).unwrap();
+    let mut reloaded = load(&path).unwrap().unwrap();
+    let before = to_json(&reloaded);
+    super::super::merge(&mut reloaded, incoming);
+    assert_eq!(to_json(&reloaded), before);
+}
+
+#[test]
 fn merged_playlist_limits_fail_save_before_replacing_recoverable_file() {
     let root = std::env::temp_dir().join(format!(
         "aede-playlist-limit-{}-{}",

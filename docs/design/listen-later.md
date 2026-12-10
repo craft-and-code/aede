@@ -10,6 +10,8 @@ A mutation is `{ "reference": "release:/music/Example", "selected": true }`. Exp
 
 With `listen_later_label_v1`, a label reference selects the editions issued by that label through one atomic update. Only album entries are stored. The optional `labels` projection reports which labels are fully or partly selected. SQLite reads these states using indexed counts for labels of pending editions.
 
+An edition counts once per label, and each eligible track placement counts once within its edition. Repeated associations retained by older catalogues leave these counts unchanged.
+
 With `collection_cover_actions_v1`, a mutation can instead supply `collection_id`, the saved definition's `revision`, and `selected`. Aède resolves the owner's current collection and removes their excluded tracks from the selection. When at least two matches cover every eligible track of the same edition, it stores that edition once. Partial editions and single matches use explicit track placements. Live radios do not become pending music. The existing 256-entry account limit counts the resulting targets. The summary and toggle use the same target calculation.
 
 With `listen_later_clear_v1`, the same POST accepts exactly `{"clear":true}`. It clears every pending entry for the authenticated account on that engine in a single locked update, including unavailable items. The response is the empty version-1 projection. This operation preserves completed listening proofs and does not read the catalogue. A cold or unreadable catalogue/conclusions snapshot cannot block this clear operation; selection updates still load their own coherent catalogue when needed.
@@ -27,6 +29,8 @@ The native socket ledger supplies original source-time microsecond intervals fro
 Existing millisecond history and individual full-visit counters retain their contract. Sub-millisecond source evidence can contribute without inventing a millisecond visit. A seeked or partial individual visit remains partial even when separate sessions collectively prove full source coverage.
 
 Coverage is bound to canonical track identity and catalogue size, mtime/subsecond and metadata revision. Changed evidence resets that queued source's old ranges. This is catalogue identity evidence, not a cryptographic checksum or proof of physical DAC output. Every eligible member of a pending edition must qualify. Newly scanned members acquire their own evidence, subject to the same budgets. An edition with no eligible members stays pending. Missing members/editions do not fabricate success.
+
+APE CUE coverage also records the start and end frames of the selected slice. Coverage and completion proofs saved before those bounds were recorded are excluded from current CUE progress. The limit indicator reflects only current source revisions.
 
 Completed tracks retain source-qualified private completion proofs after pending entries disappear. The shared album-completion projection can reuse these proofs without inventing a complete individual visit. Private Home dates use the proof confirmation time when available. History reset removes the owner's proofs and resets pending coverage, preserving membership; undo of a retained track visit conservatively retires its cumulative proof and pending source coverage. Previously retired selections are not recreated by undo/reset.
 

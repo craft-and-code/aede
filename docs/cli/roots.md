@@ -8,6 +8,8 @@ The ordinary no-option listing does not add folders. To add a watched folder, us
 
 Root removal and exclusion changes still identify a temporarily unavailable folder through a surviving symbolic link. They do not recreate the missing target. A link loop, an unknown parent after a missing component or a file used as a directory is refused before saving changes. An old rule with an unresolvable spelling can still be removed by naming that stored spelling exactly; this does not remove another rule by guessing its target.
 
+During a scan, an excluded directory entry stays excluded if it has been replaced by a symbolic link. This also applies with `--follow-symlinks`.
+
 ## Syntax and arguments
 
 ```text

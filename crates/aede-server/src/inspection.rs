@@ -82,7 +82,7 @@ fn required_text(params: &Parameters) -> Result<&str, ApiError> {
         .q
         .as_deref()
         .ok_or_else(|| invalid_query("q is required"))?;
-    if value.len() > MAX_TEXT_BYTES || text::normalize(value).is_empty() {
+    if value.len() > MAX_TEXT_BYTES || value.trim().is_empty() {
         return Err(invalid_query(format!(
             "q must contain text and be at most {MAX_TEXT_BYTES} bytes"
         )));
@@ -795,37 +795,8 @@ async fn search(
 }
 
 fn public_query(expression: &str) -> Result<query::Query, ApiError> {
-    // Bound tokens/parentheses/unary negations before the recursive core parser.
-    // Core removes quotes before interpreting leading minus signs. Quotes
-    // protect delimiters, but do not turn those signs into a token body.
-    let mut quote = None;
-    let mut body_started = false;
-    let mut parts = 0;
-    for ch in expression.chars() {
-        match quote {
-            Some(current) if current == ch => quote = None,
-            None if ch == '\'' || ch == '"' => {
-                quote = Some(ch);
-            }
-            None if ch == '(' || ch == ')' => {
-                parts += 1;
-                body_started = false;
-            }
-            None if ch.is_whitespace() => body_started = false,
-            _ if ch == '-' && !body_started => parts += 1,
-            _ if !body_started => {
-                parts += 1;
-                body_started = true;
-            }
-            _ => {}
-        }
-        if parts > MAX_QUERY_PARTS {
-            return Err(invalid_query(
-                "query has too many terms, parentheses or negations",
-            ));
-        }
-    }
-    let parsed = query::parse(expression).map_err(|failure| invalid_query(failure.to_string()))?;
+    let parsed = query::parse_with_part_limit(expression, MAX_QUERY_PARTS)
+        .map_err(|failure| invalid_query(failure.to_string()))?;
     let mut pending = vec![&parsed];
     while let Some(part) = pending.pop() {
         match part {

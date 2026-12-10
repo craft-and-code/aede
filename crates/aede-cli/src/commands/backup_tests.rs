@@ -263,9 +263,10 @@ fn a_readable_catalog_is_backed_up_even_when_separate_conclusions_are_unreadable
         .held()
         .expect("the readable catalog must be saved independently");
     assert_eq!(store::to_json(saved), store::to_json(&catalog));
-    // Unreadable source parts are reported by the command and omitted from
-    // the archive; their absence must not omit the independently valid stores.
-    assert!(matches!(held.conclusions, Part::Empty));
+    // The archive records why the conclusions were omitted while retaining
+    // the independently readable catalogue and personal data.
+    assert!(matches!(held.conclusions, Part::Unreadable(_)));
+    assert!(matches!(held.sources, Part::Empty));
     assert_eq!(
         user::to_json(held.user.held().unwrap()),
         user::to_json(&personal)

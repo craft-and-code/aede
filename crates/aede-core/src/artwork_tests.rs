@@ -109,6 +109,25 @@ fn a_picture_comes_back_out_of_every_container_it_went_into() {
 }
 
 #[test]
+fn artwork_uses_the_container_even_when_the_extension_names_another_format() {
+    let source = with_picture(
+        "mismatched_extension",
+        "track.flac",
+        lofty::picture::PictureType::CoverFront,
+    )
+    .expect("FLAC with a picture");
+    let directory = crate::store_lock::test_support::Directory::new("artwork-extension");
+    let renamed = directory.path().join("track.mp3");
+    std::fs::copy(&source, &renamed).unwrap();
+    std::fs::remove_file(source).unwrap();
+
+    let tags = crate::tags::read(&renamed).unwrap();
+    assert_eq!(tags.properties.codec, "flac");
+    assert!(tags.has_embedded_art);
+    assert_eq!(embedded(&renamed).unwrap().as_deref(), Some(PNG));
+}
+
+#[test]
 fn a_file_carrying_no_picture_answers_nothing() {
     // Not an error: most files have no artwork, and a failure there would make
     // the ordinary case look like a fault.

@@ -10,46 +10,87 @@ use super::*;
 ///
 /// Parentheses are words of their own so that `(a OR b)` needs no spaces around
 /// them, which nobody would remember to type.
-fn tokenize(input: &str) -> Result<Vec<String>, QueryError> {
-    let mut out: Vec<String> = Vec::new();
-    let mut current = String::new();
+fn tokenize(input: &str) -> Result<Vec<Word>, QueryError> {
+    let mut out = Vec::new();
+    let mut current = Word::default();
     let mut quote: Option<char> = None;
     let mut quoted = false;
     for ch in input.chars() {
         match quote {
             Some(q) if ch == q => quote = None,
-            Some(_) => current.push(ch),
-            None if ch == '"' || ch == '\'' => {
+            Some(_) => current.push(ch, true),
+            None if ch == '"' || (ch == '\'' && current.opens_single_quote(quoted)) => {
                 // Keep a unary prefix separate even when its quoted operand is empty.
-                if !quoted && !current.is_empty() && current.chars().all(|ch| ch == '-') {
+                if !quoted && !current.text.is_empty() && current.text.chars().all(|ch| ch == '-') {
                     out.push(std::mem::take(&mut current));
                 }
+                current.literal |= current.text.is_empty();
                 quote = Some(ch);
                 quoted = true;
             }
             None if ch.is_whitespace() => {
-                if !current.is_empty() || quoted {
+                if !current.text.is_empty() || quoted {
                     out.push(std::mem::take(&mut current));
                     quoted = false;
                 }
             }
             None if ch == '(' || ch == ')' => {
-                if !current.is_empty() || quoted {
+                if !current.text.is_empty() || quoted {
                     out.push(std::mem::take(&mut current));
                     quoted = false;
                 }
-                out.push(ch.to_string());
+                out.push(Word {
+                    text: ch.to_string(),
+                    ..Word::default()
+                });
             }
-            None => current.push(ch),
+            None => current.push(ch, false),
         }
     }
     if quote.is_some() {
         return Err(error("a quotation mark is left open"));
     }
-    if !current.is_empty() || quoted {
+    if !current.text.is_empty() || quoted {
         out.push(current);
     }
     Ok(out)
+}
+
+#[derive(Default)]
+struct Word {
+    text: String,
+    field_end: Option<usize>,
+    // A fully quoted token is free text, even when it resembles syntax.
+    literal: bool,
+    // Text comparisons distinguish title:"=Live" from title:="Live".
+    quoted_equality: bool,
+}
+
+impl Word {
+    fn opens_single_quote(&self, quoted: bool) -> bool {
+        // An apostrophe within an unquoted value belongs to the text. Once a
+        // quoted run starts, adjacent quoted runs can still join in one value.
+        quoted
+            || self.text.bytes().all(|byte| byte == b'-')
+            || self
+                .field_end
+                .is_some_and(|end| matches!(&self.text[end..], "" | "=" | "<" | ">" | "<=" | ">="))
+    }
+
+    fn push(&mut self, ch: char, quoted: bool) {
+        self.literal &= quoted;
+        if ch == '=' && quoted && self.field_end == Some(self.text.len()) {
+            self.quoted_equality = true;
+        }
+        self.text.push(ch);
+        if ch == ':' && self.field_end.is_none() {
+            self.field_end = Some(self.text.len());
+        }
+    }
+
+    fn syntax(&self) -> &str {
+        if self.literal { "" } else { &self.text }
+    }
 }
 
 /// Reads a query, rejecting incomplete operators and invalid numeric bounds.
@@ -64,6 +105,16 @@ fn tokenize(input: &str) -> Result<Vec<String>, QueryError> {
 /// assert!(parse("title:Track AND").is_err());
 /// ```
 pub fn parse(input: &str) -> Result<Query, QueryError> {
+    parse_input(input, None)
+}
+
+/// Parse a query with an additional token and unary-prefix budget for ordinary conditions.
+/// Manual and browse documents retain their own grammar and bounds.
+pub fn parse_with_part_limit(input: &str, limit: usize) -> Result<Query, QueryError> {
+    parse_input(input, Some(limit))
+}
+
+fn parse_input(input: &str, part_limit: Option<usize>) -> Result<Query, QueryError> {
     if input.starts_with(crate::collections::PREFIX) {
         return crate::collections::ManualCollection::decode(input)
             .map(|m| Query::Manual(m.tracks))
@@ -72,25 +123,46 @@ pub fn parse(input: &str) -> Result<Query, QueryError> {
     if let Some(value) = input.strip_prefix("browse-v1:") {
         return browse::parse(value).map(|filter| Query::Browse(Box::new(filter)));
     }
-    parse_conditions(input)
+    let words = tokenize(input)?;
+    if let Some(limit) = part_limit {
+        let parts: usize = words
+            .iter()
+            .map(|word| {
+                let syntax = word.syntax();
+                let rest = syntax.trim_start_matches('-');
+                let negations = syntax.len() - rest.len();
+                negations + usize::from(negations == 0 || !rest.is_empty())
+            })
+            .sum();
+        if parts > limit {
+            return Err(error("query has too many terms, parentheses or negations"));
+        }
+    }
+    parse_words(&words)
 }
 
 pub(super) fn parse_conditions(input: &str) -> Result<Query, QueryError> {
-    let words = tokenize(input)?;
+    parse_words(&tokenize(input)?)
+}
+
+fn parse_words(words: &[Word]) -> Result<Query, QueryError> {
     if words.is_empty() {
         return Ok(Query::All);
     }
     let mut at = 0usize;
-    let query = parse_or(&words, &mut at, 0)?;
+    let query = parse_or(words, &mut at, 0)?;
     if at < words.len() {
-        return Err(error(format!("\"{}\" is one bracket too many", words[at])));
+        return Err(error(format!(
+            "\"{}\" is one bracket too many",
+            words[at].text
+        )));
     }
     Ok(query)
 }
 
-fn parse_or(words: &[String], at: &mut usize, depth: usize) -> Result<Query, QueryError> {
+fn parse_or(words: &[Word], at: &mut usize, depth: usize) -> Result<Query, QueryError> {
     let mut parts = vec![parse_and(words, at, depth)?];
-    while *at < words.len() && is_or(&words[*at]) {
+    while *at < words.len() && is_or(words[*at].syntax()) {
         *at += 1;
         parts.push(parse_and(words, at, depth)?);
     }
@@ -105,19 +177,19 @@ fn is_or(word: &str) -> bool {
     word.eq_ignore_ascii_case("or") || word == "|" || word == "||"
 }
 
-fn parse_and(words: &[String], at: &mut usize, depth: usize) -> Result<Query, QueryError> {
+fn parse_and(words: &[Word], at: &mut usize, depth: usize) -> Result<Query, QueryError> {
     let mut parts: Vec<Query> = Vec::new();
-    while *at < words.len() && words[*at] != ")" && !is_or(&words[*at]) {
+    while *at < words.len() && words[*at].syntax() != ")" && !is_or(words[*at].syntax()) {
         // `AND` may be written, and is what juxtaposition already means.
-        if words[*at].eq_ignore_ascii_case("and") {
+        if words[*at].syntax().eq_ignore_ascii_case("and") {
             if parts.is_empty() {
                 return Err(error("AND needs an expression before it"));
             }
             *at += 1;
             if *at >= words.len()
-                || words[*at] == ")"
-                || is_or(&words[*at])
-                || words[*at].eq_ignore_ascii_case("and")
+                || words[*at].syntax() == ")"
+                || is_or(words[*at].syntax())
+                || words[*at].syntax().eq_ignore_ascii_case("and")
             {
                 return Err(error("AND needs an expression after it"));
             }
@@ -136,18 +208,19 @@ fn parse_and(words: &[String], at: &mut usize, depth: usize) -> Result<Query, Qu
     })
 }
 
-fn parse_unary(words: &[String], at: &mut usize, depth: usize) -> Result<Query, QueryError> {
+fn parse_unary(words: &[Word], at: &mut usize, depth: usize) -> Result<Query, QueryError> {
     let Some(word) = words.get(*at) else {
         return Err(error("an expression is missing"));
     };
-    parse_unary_word(words, at, depth, word)
+    parse_unary_word(words, at, depth, &word.text, word)
 }
 
 fn parse_unary_word(
-    words: &[String],
+    words: &[Word],
     at: &mut usize,
     depth: usize,
     word: &str,
+    token: &Word,
 ) -> Result<Query, QueryError> {
     if depth > 128 {
         return Err(error("a query exceeds 128 nested brackets or negations"));
@@ -155,6 +228,13 @@ fn parse_unary_word(
     if word.is_empty() {
         *at += 1;
         return Ok(Query::All);
+    }
+    if token.literal {
+        *at += 1;
+        return Ok(Query::Term(Term {
+            field: Field::Anything,
+            test: Test::Contains(word.to_string()),
+        }));
     }
     if word.eq_ignore_ascii_case("and") || is_or(word) {
         return Err(error(format!("{word} needs an expression on both sides")));
@@ -172,13 +252,13 @@ fn parse_unary_word(
         // `-genre:metal`, the common spelling, with no space after the sign.
         // Borrow the token suffix. Cloning all remaining words for every
         // negative term makes a flat, shallow query quadratic in its length.
-        let negated = parse_unary_word(words, at, depth + 1, rest)?;
+        let negated = parse_unary_word(words, at, depth + 1, rest, token)?;
         return Ok(Query::Not(Box::new(negated)));
     }
     if word == "(" {
         *at += 1;
         let inside = parse_or(words, at, depth + 1)?;
-        if *at >= words.len() || words[*at] != ")" {
+        if *at >= words.len() || words[*at].syntax() != ")" {
             return Err(error("a bracket is left open"));
         }
         *at += 1;
@@ -187,12 +267,12 @@ fn parse_unary_word(
     if word == ")" {
         return Err(error("a closing bracket has nothing to close"));
     }
-    let term = parse_term(word)?;
+    let term = parse_term(word, token.quoted_equality)?;
     *at += 1;
     Ok(Query::Term(term))
 }
 
-fn parse_term(word: &str) -> Result<Term, QueryError> {
+fn parse_term(word: &str, quoted_equality: bool) -> Result<Term, QueryError> {
     let Some((name, value)) = word.split_once(':') else {
         // A bare word is a question when it names a field that can be asked
         // one, and a search otherwise.
@@ -240,12 +320,12 @@ fn parse_term(word: &str) -> Result<Term, QueryError> {
             .ok_or_else(|| error("a MusicBrainz identifier requires an exact comparison (:=)"))?;
         Test::MusicBrainz(exact.to_owned())
     } else {
-        parse_test(&field, value)?
+        parse_test(&field, value, quoted_equality)?
     };
     Ok(Term { field, test })
 }
 
-fn parse_test(field: &Field, value: &str) -> Result<Test, QueryError> {
+fn parse_test(field: &Field, value: &str, quoted_equality: bool) -> Result<Test, QueryError> {
     if *field == Field::Member {
         let exact = value
             .strip_prefix('=')
@@ -312,7 +392,10 @@ fn parse_test(field: &Field, value: &str) -> Result<Test, QueryError> {
         };
         return Ok(Test::Compare(Compare::Equal, number));
     }
-    if let Some(exact) = value.strip_prefix('=') {
+    if !quoted_equality && let Some(exact) = value.strip_prefix('=') {
+        if exact.is_empty() {
+            return Err(error("an exact comparison needs a value"));
+        }
         return Ok(Test::Is(exact.to_string()));
     }
     Ok(Test::Contains(value.to_string()))

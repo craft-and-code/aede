@@ -42,6 +42,48 @@ fn imported_bit_depth_never_wraps_into_a_plausible_measurement() {
 }
 
 #[test]
+fn malformed_report_file_identity_cannot_fall_back_to_weaker_matching() {
+    for (field, valid, invalid) in [
+        ("path", "\"/music/test.flac\"", "\"\""),
+        ("path", "\"/music/test.flac\"", "true"),
+        ("size_bytes", "42", "-1"),
+        ("modified_unix", "12", "\"12\""),
+        ("file_md5", "null", "false"),
+        ("file_md5", "null", "\"invalid digest\""),
+    ] {
+        let report = |value| {
+            let fields = if field == "path" {
+                format!("\"path\":{value}")
+            } else {
+                format!("\"path\":\"/music/test.flac\",\"{field}\":{value}")
+            };
+            format!(
+                "{{\"format\":\"flaccompagnon-report\",\"report\":{{\"files\":[{{{fields}}}]}}}}"
+            )
+        };
+        assert_eq!(parse_report(&report(valid)).unwrap().files.len(), 1);
+        assert!(
+            parse_report(&report(invalid)).is_err(),
+            "{field}: {invalid}"
+        );
+    }
+}
+
+#[test]
+fn report_file_identity_keeps_integer_precision_before_legacy_decimal_admission() {
+    let report = |size| {
+        parse_report(&format!(
+            r#"{{"format":"flaccompagnon-report","report":{{"files":[{{"path":"/music/test.flac","size_bytes":{size},"modified_unix":9007199254740993}}]}}}}"#
+        ))
+    };
+    let exact = report("18446744073709551615").unwrap();
+    assert_eq!(exact.files[0].size_bytes, u64::MAX);
+    assert_eq!(exact.files[0].modified_unix, 9_007_199_254_740_993);
+    assert_eq!(report("42.0").unwrap().files[0].size_bytes, 42);
+    assert!(report("18446744073709551616").is_err());
+}
+
+#[test]
 fn report_rewrites_keep_per_entry_dates_and_legacy_reports_use_the_file_date() {
     let dir = TestDirectory::new("per_entry_dates");
     let date = 1_750_000_000_000_000_100_u64;
@@ -760,7 +802,7 @@ fn a_renamed_file_is_found_by_its_bytes_even_when_its_date_changes() {
     assert_eq!(file_md5(Path::new(&path)).unwrap(), digest);
     let mut catalog = catalog_holding(&path, 5, 20);
     let record = FileAnalysis {
-        file_md5: Some(digest.into()),
+        file_md5: Some(digest.to_ascii_uppercase()),
         ..record_for("/old-library/old-name.flac", 5, 10)
     };
 
@@ -768,6 +810,10 @@ fn a_renamed_file_is_found_by_its_bytes_even_when_its_date_changes() {
     assert_eq!(outcome.moved, 1);
     assert_eq!(catalog.analyses[0].path, path);
     assert_eq!(catalog.analyses[0].modified_unix, 20);
+    assert_eq!(
+        catalog.analyses[0].file_md5,
+        Some(digest.to_ascii_uppercase())
+    );
     assert_eq!(catalog.pending_analyses(), 0);
 }
 
@@ -784,6 +830,23 @@ fn a_matching_name_and_size_with_different_bytes_is_not_attached() {
     let outcome = merge_into(&mut catalog, vec![record], 0);
     assert_eq!(outcome.waiting, 1);
     assert_eq!(outcome.moved, 0);
+}
+
+#[test]
+fn a_digest_is_rejected_if_its_source_changes_while_reading() {
+    let dir = TestDirectory::new("changed_digest_source");
+    let path = dir.file("track.flac", b"hello");
+    let path = Path::new(&path);
+    let error = file_md5_snapshot(path, |file| {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        assert_eq!(bytes, b"hello");
+        std::fs::write(path, b"changed")?;
+        Ok(format!("{:x}", Md5::digest(bytes)))
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(std::fs::read(path).unwrap(), b"changed");
 }
 
 #[test]
@@ -814,7 +877,7 @@ fn a_waiting_digest_attaches_after_the_new_location_is_scanned() {
     let dir = TestDirectory::new("reconcile_digest");
     let path = dir.file("renamed.flac", b"hello");
     let record = FileAnalysis {
-        file_md5: Some("5d41402abc4b2a76b9719d911017c592".into()),
+        file_md5: Some("5D41402ABC4B2A76B9719D911017C592".into()),
         ..record_for("/old-library/track.flac", 5, 10)
     };
     let mut catalog = Catalog::default();
@@ -881,12 +944,28 @@ fn a_report_is_recognised_without_being_parsed() {
     // a report from any other .json without reading the whole of it.
     let report = write("aede_sniff_report.json", &example(""));
     let other = write("aede_sniff_other.json", r#"{"hello": "world"}"#);
+    let nested = write(
+        "aede_sniff_nested_format.json",
+        r#"{"comment":{"format":"flaccompagnon-report"},"abandoned":["#,
+    );
+    let reordered = write(
+        "aede_sniff_reordered_format.json",
+        r#"{"version":1,"format":"flaccompagnon\u002dreport","report":{"files":["#,
+    );
     let padded = write(
         "aede_sniff_padded.json",
         &format!("{}{}", " ".repeat(SNIFF_BYTES * 2), example("")),
     );
     assert!(looks_like_a_report(&report));
     assert!(!looks_like_a_report(&other), "someone else's JSON");
+    assert!(
+        !looks_like_a_report(&nested),
+        "a nested value is only commentary"
+    );
+    assert!(
+        looks_like_a_report(&reordered),
+        "the format can follow earlier fields"
+    );
     assert!(
         !looks_like_a_report(&padded),
         "the marker has to be near the head, or the sniff is not cheap"
@@ -895,7 +974,7 @@ fn a_report_is_recognised_without_being_parsed() {
         !looks_like_a_report(Path::new("/nowhere/at/all.json")),
         "an unreadable file is not a report"
     );
-    for path in [report, other, padded] {
+    for path in [report, other, nested, reordered, padded] {
         std::fs::remove_file(&path).ok();
     }
 }

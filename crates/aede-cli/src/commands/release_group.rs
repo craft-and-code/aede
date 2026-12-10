@@ -80,11 +80,6 @@ pub fn show_release_group(args: &Args) -> Res {
         }
         let (duration, size) = totals(&catalog, &release.track_ids);
         let formats = super::track_formats(&catalog, &release.track_ids);
-        let artist = release
-            .album_artist_id
-            .and_then(|id| catalog.artist(id))
-            .map(|artist| artist.name.clone())
-            .unwrap_or_else(|| "Various Artists".into());
         if let Some(artist_id) = release.album_artist_id
             && artists.insert(artist_id)
         {
@@ -98,7 +93,7 @@ pub fn show_release_group(args: &Args) -> Res {
                 .unwrap_or_else(|| "—".into()),
             super::album_booklet_title(&catalog, release, &ui::literal(&release.title)),
             ui::literal(&release.mbid.clone().unwrap_or_else(|| "local".into())),
-            ui::literal(&artist),
+            super::album_artist_name(&catalog, release),
             release.track_ids.len().to_string(),
             text::format_duration(duration),
             text::format_size(size),

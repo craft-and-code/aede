@@ -1,5 +1,29 @@
 use super::*;
 
+#[test]
+fn an_artist_alias_updates_the_existing_annotation() {
+    const MBID: &str = "47cf972a-9e90-4e27-836c-df4187e0303f";
+    let catalog = Catalog {
+        artists: vec![aede_core::model::Artist {
+            id: 0,
+            name: "Performer".into(),
+            key: "performer".into(),
+            mbid: Some(MBID.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let canonical = target(&["artist".into(), "Performer".into()], &catalog).unwrap();
+    let alias = target(&[format!("artist:mbid:{MBID}")], &catalog).unwrap();
+    let mut data = UserData::default();
+    data.entry(LOCAL_USER, &canonical, 10).loved = true;
+    data.entry(LOCAL_USER, &alias, 20).loved = false;
+    user::reconcile(&mut data, &catalog);
+    data.forget_empty_for_catalog(&catalog).unwrap();
+    assert_eq!(alias, canonical);
+    assert!(data.annotations.is_empty());
+}
+
 fn split(words: &[&str]) -> (String, Vec<String>) {
     let rest: Vec<String> = words.iter().map(|w| (*w).to_string()).collect();
     let (name, labels) = split_tags(&rest);

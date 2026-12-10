@@ -1,7 +1,7 @@
 //! Explicit reattachment with an owner-scoped, conflict-checked undo record.
 
 use super::*;
-use crate::json::Json;
+use crate::{json::Json, store::StoreError};
 
 /// A user's explicit decision to reattach personal data.
 #[derive(Debug, Clone)]
@@ -22,6 +22,19 @@ pub struct Relink {
     // distinguish successive decisions made in the same second on one store.
     pub(super) origin_id: u64,
     pub(crate) before: UserData,
+}
+
+pub(super) fn validate_ids(events: &[Relink]) -> Result<(), StoreError> {
+    let mut ids = BTreeSet::new();
+    if events
+        .iter()
+        .any(|event| event.id == 0 || !ids.insert(event.id))
+    {
+        return Err(StoreError::Invalid(
+            "invalid or duplicate personal reattachment ID",
+        ));
+    }
+    Ok(())
 }
 
 /// Counts of personal records moved by one explicit reattachment.

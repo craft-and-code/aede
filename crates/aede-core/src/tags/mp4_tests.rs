@@ -142,6 +142,35 @@ fn mvhd_version_0() {
 }
 
 #[test]
+fn movie_headers_with_undefined_durations_or_versions_keep_the_duration_unknown() {
+    for (version, width, timescale, duration) in [
+        (0, 4, 1_000u32, u64::from(u32::MAX)),
+        (1, 8, 1_000, u64::MAX),
+        (2, 4, 1_000, 30_000),
+    ] {
+        let mut header = vec![version, 0, 0, 0];
+        header.extend(vec![0; width * 2]);
+        header.extend(timescale.to_be_bytes());
+        header.extend(&duration.to_be_bytes()[8 - width..]);
+        let mut movie = box_with(b"mvhd", &header);
+        movie.extend(track_with_handler(b"soun", b"mp4a", &[0; 28]));
+        movie.extend(track_with_handler(b"vide", b"avc1", &[0; 78]));
+        let mut bytes = box_with(b"ftyp", b"M4A \0\0\0\0");
+        bytes.extend(box_with(b"moov", &movie));
+        let fixture = super::super::test_support::BinaryFile::new("m4a", &bytes);
+        let tags = fixture.read().unwrap();
+        assert_eq!(tags.properties.duration_ms, None, "mvhd version {version}");
+        assert_eq!(tags.properties.bitrate_kbps, None, "mvhd version {version}");
+        let mut file = File::open(fixture.path()).unwrap();
+        assert_eq!(
+            video_duration(&mut file, bytes.len() as u64).unwrap(),
+            None,
+            "mvhd version {version}"
+        );
+    }
+}
+
+#[test]
 fn long_mp4_durations_do_not_overflow_during_unit_conversion() {
     for (timescale, duration, expected) in [
         (1000u32, u64::MAX / 2, Some(u64::MAX / 2)),
@@ -815,6 +844,51 @@ fn m0_audit_mp4_signed_and_unsigned_integer_atoms_keep_their_declared_value() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn mp4_compilation_flags_use_the_complete_integer() {
+    let original = include_bytes!("../../tests/fixtures/track.m4a");
+    for (data_type, value, expected) in [
+        (0, &[1][..], true),
+        (21, &[1][..], true),
+        (21, &[0, 1][..], true),
+        (22, &[0, 0, 0, 1][..], true),
+        (22, &[0, 0, 0, 0][..], false),
+        (21, &[1, 0, 0, 0, 0][..], false),
+        (22, &[][..], false),
+    ] {
+        let mut ilst = box_with(b"\xa9nam", &data_box(1, b"Compilation track"));
+        ilst.extend(box_with(b"\xa9alb", &data_box(1, b"Compilation witness")));
+        ilst.extend(box_with(b"\xa9ART", &data_box(1, b"Example Artist")));
+        ilst.extend(box_with(b"cpil", &data_box(data_type, value)));
+        let bytes = replace_ilst(original, &ilst);
+        let fixture = super::super::test_support::BinaryFile::new("m4a", &bytes);
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            assert_eq!(
+                tags.first("compilation"),
+                expected.then_some("1"),
+                "{data_type} {value:02x?}"
+            );
+            let catalog = crate::model::build(
+                vec![crate::model::ScannedFile {
+                    path: fixture.path().to_str().unwrap().into(),
+                    size: bytes.len() as u64,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                Vec::new(),
+                1,
+                &[],
+            );
+            assert_eq!(catalog.releases[0].is_compilation, expected);
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
 }
 
 #[test]

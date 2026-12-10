@@ -4,6 +4,8 @@ played ajoute une écoute manuelle d’une piste cataloguée entendue ailleurs. 
 
 --remove retire la dernière écoute de cette piste, pas tout l’historique. Lire history ensuite ou query played:0 pour les pistes sans écoute enregistrée. Le compteur est un relevé personnel, pas toutes les écoutes sur des services externes.
 
+Si l’historique ne conserve aucune écoute pour la piste choisie, `--remove` le signale et laisse les données personnelles intactes.
+
 Une piste inconnue/ambiguë doit être précisée. L’historique est dans user.json et backup, mais exclu du fichier rules plus limité.
 
 ## Syntaxe et arguments

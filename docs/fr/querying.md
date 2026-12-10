@@ -19,6 +19,14 @@ aede query "lossless:false size:>50000000" # gros fichiers avec perte
 
 La recherche parcourt la structure relationnelle du catalogue. Un préfixe précise le niveau visé (`album.`, `artist.`, `track.`) ; sans préfixe, le contexte de la commande détermine le niveau.
 
+Les critères textuels composés uniquement de ponctuation ou de symboles sont comparés littéralement. `title:?` trouve les titres contenant un point d’interrogation et `title:=?` sélectionne le titre exact `?`. Une recherche de texte contenant uniquement des espaces ne sélectionne aucune piste.
+
+Dans un champ textuel, un signe égal au début d’une valeur entre guillemets fait partie du texte recherché. `title:"=Live"` cherche un titre contenant ce texte. Pour une correspondance exacte, placez le signe de comparaison avant les guillemets comme dans `title:="=Live"`.
+
+Un terme non vide entièrement entre guillemets est recherché comme du texte dans les titres, artistes et albums. Utilisez `"OR"` pour rechercher ce mot et `"title:Solo"` pour rechercher cette expression.
+
+Une apostrophe à l’intérieur d’un nom sans guillemets fait partie du nom, comme dans `artist:O'Connor`. Une comparaison exacte exige une valeur après `:=`.
+
 Une condition autonome entre guillemets vides (`""` ou `''`) désigne toutes les pistes. Elle se conserve dans les parenthèses et les combinaisons `AND`, `OR` et `NOT` : `NOT ("")` ne sélectionne aucune piste, tandis que `("") AND title:Live` conserve le critère de titre. Elle correspond aussi au nœud `all` de l’éditeur visuel. Les groupes vides comme `()` et les critères sans valeur comme `title:` ou `title:""` restent invalides.
 
 | Champ | Type | Description | Exemples |
@@ -51,6 +59,8 @@ Une condition autonome entre guillemets vides (`""` ou `''`) désigne toutes les
 | `note` | Texte | Texte de la note Markdown personnelle | `note:remaster`, `artist.note:concert` |
 
 Les comparaisons textuelles utilisent les titres ou les noms du champ choisi, y compris les alias d’artistes. `album:13` trouve les titres d’album contenant `13`, tandis que `album:=13` exige le titre exact `13`. Pour comparer un identifiant MusicBrainz, utilisez une comparaison exacte explicite comme `album.mbid:=<ID>` ou `performer.mbid:=<ID>`. Les règles existantes qui utilisaient des identifiants comme texte peuvent être adaptées à cette syntaxe.
+
+Les comparaisons exactes utilisent aussi les noms complets lors de la validation des genres, labels et personnes. Si le catalogue contient `Acid Jazz`, `genre:jazz` le trouve et `genre:="Acid Jazz"` le sélectionne exactement. `genre:=jazz` exige un genre nommé `Jazz`.
 
 `ref:="track:…"` compare littéralement la référence stable complète de la piste, en conservant casse, ponctuation et coordonnées d’un membre d’image. `ref:TEXTE` reste une recherche textuelle ; les comparaisons de titres et de noms gardent leur normalisation. Utiliser la référence exacte pour sélectionner une piste précise.
 
@@ -113,6 +123,8 @@ aede track "Crazy Train" --lyrics
 
 Les annotations ajoutées par `aede note`, `aede rate` ou `aede tag` sont immédiatement recherchables.
 
+Une note vide ou composée uniquement d’espaces est traitée comme absente au niveau de la piste, de l’album et de l’artiste, y compris dans les anciens fichiers de données personnelles.
+
 ```sh
 aede query "tag:vinyl"              # pistes portant cette étiquette
 aede query "album.tag:vinyl"        # pistes dont l’album porte cette étiquette
@@ -133,8 +145,10 @@ Aède détecte les annotations présentes à un niveau voisin et propose une ind
 $ aede query "rating"
 nothing matches "rating"
   1 track if you ask it of the album — that is where you wrote it
-  aede query "album.rating"
+  aede query -- 'album.rating'
 ```
+
+La requête proposée conserve les conditions explicites sur les albums et les artistes. Elle modifie la portée des annotations de piste et garde les groupes de la requête.
 
 <div id="the-loved-inheritance-exception" data-legacy-anchor></div>
 

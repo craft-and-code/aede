@@ -3,7 +3,7 @@
 //! Everything is computed on demand from the in-memory catalog: no aggregate
 //! value is stored, so none can drift out of sync.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::model::{self, Catalog, EntityKind, Id};
 
@@ -228,11 +228,10 @@ pub fn compute(catalog: &Catalog) -> Stats {
     let with_year = catalog
         .tracks
         .iter()
-        .filter(|t| {
-            t.release_id
-                .and_then(|id| catalog.release(id))
-                .map(|r| r.year.is_some())
-                .unwrap_or(false)
+        .filter(|track| {
+            catalog
+                .track_date(track)
+                .is_some_and(|(_, year)| year.is_some())
         })
         .count();
     stats.year_ratio = ratio(with_year, catalog.tracks.len());
@@ -297,12 +296,17 @@ pub fn top_genres(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
     )
 }
 
-/// The most present labels, by number of releases.
+/// The catalogue's labels, ranked by number of distinct releases.
 pub fn top_labels(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
-    let mut counts: BTreeMap<Id, usize> = BTreeMap::new();
+    let mut counts: BTreeMap<Id, usize> =
+        catalog.labels.iter().map(|label| (label.id, 0)).collect();
+    let mut counted = HashSet::new();
     for release in &catalog.releases {
+        counted.clear();
         for &label_id in &release.label_ids {
-            *counts.entry(label_id).or_insert(0) += 1;
+            if counted.insert(label_id) {
+                *counts.entry(label_id).or_insert(0) += 1;
+            }
         }
     }
     top(counts, limit)
@@ -337,11 +341,13 @@ fn ratio(part: usize, total: usize) -> f64 {
 }
 
 fn format_rate(rate: u32) -> String {
-    let khz = rate as f64 / 1000.0;
-    if khz.fract() == 0.0 {
-        format!("{} kHz", khz as u32)
+    let khz = rate / 1000;
+    let hz = rate % 1000;
+    if hz == 0 {
+        format!("{khz} kHz")
     } else {
-        format!("{khz:.1} kHz")
+        let fraction = format!("{hz:03}");
+        format!("{khz}.{} kHz", fraction.trim_end_matches('0'))
     }
 }
 

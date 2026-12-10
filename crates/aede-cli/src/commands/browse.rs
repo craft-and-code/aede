@@ -368,7 +368,7 @@ pub fn list_artists(args: &Args) -> Res {
 /// an album listing means the **album artist**, so it becomes `albumartist:`
 /// and not `artist:`. Mapping it to `artist:` would have quietly started
 /// listing every album Ozzy appears on as a guest under "albums by Ozzy".
-fn albums_query(args: &Args) -> Result<String, Box<dyn std::error::Error>> {
+fn album_filter_expression(args: &Args) -> Result<String, Box<dyn std::error::Error>> {
     // The two flags are opposites and cannot both be honoured.
     if args.has("compilations") && args.has("no-compilations") {
         return Err("--compilations and --no-compilations ask for opposite things".into());
@@ -399,15 +399,6 @@ fn albums_query(args: &Args) -> Result<String, Box<dyn std::error::Error>> {
     if args.has("no-compilations") {
         terms.push("compilation:false".into());
     }
-    // Whatever the options cannot say, the grammar can. Wrapped in brackets so
-    // that an expression holding an `OR` narrows *with* the options rather than
-    // swallowing them: `--artist X --query "a OR b"` must mean X and (a or b),
-    // and juxtaposition binding tighter than OR would otherwise make it
-    // (X and a) or b — a listing quietly wider than what was asked for.
-    if let Some(expression) = args.value("query") {
-        aede_core::query::parse(expression)?;
-        terms.push(format!("({expression})"));
-    }
     Ok(terms.join(" "))
 }
 
@@ -415,8 +406,16 @@ pub fn list_albums(args: &Args) -> Res {
     let catalog = load(args)?;
     let window = args.window(50)?;
 
-    let expression = albums_query(args)?;
-    let parsed = aede_core::query::parse(&expression)?;
+    let filters = album_filter_expression(args)?;
+    let expression = args.value("query");
+    // Browse and manual definitions are complete selections. Apply the named
+    // options to their tracks before projecting the result onto albums.
+    let parsed = aede_core::query::parse(expression.unwrap_or(&filters))?;
+    let extra_filters = if expression.is_some() && !filters.is_empty() {
+        Some(aede_core::query::parse(&filters)?)
+    } else {
+        None
+    };
     let data = super::user_data(args, &catalog)?;
     let held = super::sources_held(args)?;
     let context = aede_core::query::Context::new(&catalog, &data, aede_core::user::LOCAL_USER)
@@ -426,18 +425,27 @@ pub fn list_albums(args: &Args) -> Res {
     // empty result, and the two read differently. This is the distinction the
     // hand-written filter drew and the grammar now draws for everyone.
     super::ensure_query_values(&parsed, &context)?;
+    if let Some(filters) = &extra_filters {
+        super::ensure_query_values(filters, &context)?;
+    }
 
     // Without a selection this is an inventory, including empty editions.
     // A selected album is kept when any of its tracks answers: the coarser
     // question is a fold of the finer one, so the grammar evaluates over tracks.
     let matched: std::collections::BTreeSet<Id> = aede_core::query::run(&parsed, &context)
         .into_iter()
+        .filter(|&id| {
+            extra_filters
+                .as_ref()
+                .is_none_or(|filters| aede_core::query::matches(filters, &context, id))
+        })
         .filter_map(|id| catalog.track(id).and_then(|t| t.release_id))
         .collect();
+    let has_selection = expression.is_some() || !filters.is_empty();
     let mut rows: Vec<&aede_core::model::Release> = catalog
         .releases
         .iter()
-        .filter(|r| expression.is_empty() || matched.contains(&r.id))
+        .filter(|r| !has_selection || matched.contains(&r.id))
         .collect();
 
     let compilations_only = args.has("compilations");
@@ -601,7 +609,7 @@ pub fn list_genres(args: &Args) -> Res {
         "{}",
         ui::section(&format!("Genres ({} in total)", catalog.genres.len()))
     );
-    let max = top.first().map(|(_, n)| *n).unwrap_or(0);
+    let max = top.iter().map(|&(_, count)| count).max().unwrap_or(0);
     let mut t = Table::new(&["Genre", "Tracks", "Duration", "Size", ""])
         .align(1, Align::Right)
         .align(2, Align::Right)
@@ -685,7 +693,7 @@ pub fn list_labels(args: &Args) -> Res {
         "{}",
         ui::section(&format!("Labels ({} in total)", catalog.labels.len()))
     );
-    let max = top.first().map(|(_, n)| *n).unwrap_or(0);
+    let max = top.iter().map(|&(_, count)| count).max().unwrap_or(0);
     let mut t = Table::new(&["Label", "Albums", "Tracks", "Duration", "Size", ""])
         .align(1, Align::Right)
         .align(2, Align::Right)
@@ -896,7 +904,11 @@ pub fn list_countries(args: &Args) -> Res {
         return nothing_to_show_from(&catalog, asked, untrusted);
     }
 
-    let max = places.first().map(|p| p.artists.len()).unwrap_or(0);
+    let max = places
+        .iter()
+        .map(|place| place.artists.len())
+        .max()
+        .unwrap_or(0);
     // The short forms are columns and not a footnote: they are what a reader
     // will type, and an accepted spelling shown nowhere is a spelling nobody
     // has — the same rule that makes `--role "album artist"` work.

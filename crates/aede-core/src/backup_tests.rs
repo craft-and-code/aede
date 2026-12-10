@@ -415,6 +415,42 @@ fn the_three_stores_are_nested_exactly_as_they_write_themselves() {
 }
 
 #[test]
+fn a_partial_archive_distinguishes_unreadable_stores_from_absent_ones() {
+    let directory = crate::store_lock::test_support::Directory::new("backup-unreadable-parts");
+    let source = directory.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let catalogue = crate::store::catalog_path(&source);
+    crate::store::save_catalog_only(&catalog(), &catalogue).unwrap();
+    let personal = crate::user::user_path(&source);
+    let conclusions = crate::conclusions::conclusions_path(&source);
+    for path in [&personal, &conclusions] {
+        std::fs::write(path, b"unreadable store bytes").unwrap();
+    }
+    let captured = capture(&source);
+    assert!(matches!(captured.user, Part::Unreadable(_)));
+    assert!(matches!(captured.conclusions, Part::Unreadable(_)));
+
+    let archive = directory.path().join("archive.json");
+    write(&captured, &archive).unwrap();
+    let held = read(&archive).unwrap();
+    assert!(matches!(held.user, Part::Unreadable(_)));
+    assert!(matches!(held.conclusions, Part::Unreadable(_)));
+    assert!(matches!(held.sources, Part::Empty));
+    assert!(held.catalog.held().is_some());
+
+    let destination = directory.path().join("destination");
+    std::fs::create_dir(&destination).unwrap();
+    let restored_user = crate::user::user_path(&destination);
+    crate::user::save(&user(), &restored_user).unwrap();
+    let before = std::fs::read(&restored_user).unwrap();
+    assert_eq!(restore_to(&held, &destination).unwrap(), 1);
+    assert_eq!(std::fs::read(restored_user).unwrap(), before);
+    for path in [personal, conclusions] {
+        assert_eq!(std::fs::read(path).unwrap(), b"unreadable store bytes");
+    }
+}
+
+#[test]
 fn a_store_this_build_refuses_does_not_take_the_other_two_with_it() {
     // The reason the version check is not at the top. A backup written by an
     // Aède whose *catalog* format has since moved still holds the notes, which

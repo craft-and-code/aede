@@ -137,6 +137,8 @@ Track relocation remains a conservative heuristic, not a checksum or an external
 
 Track identity evidence includes plural `ARTISTS` and `ALBUMARTISTS` alongside their singular variants, matching the graph builder's plural-first interpretation. Different plural values prevent automatic relocation even when the basename and singular fallback tags agree. Older evidence lacking those retained fields stays waiting when the candidate has them; reconciliation while the original path is still present refreshes the evidence for a later move. This adds no store version or automatic source read.
 
+Personal-store reads and imports refuse malformed relocation evidence before a track can be matched. Optional fingerprint and stream properties may still be absent or null in older documents.
+
 ## Its own file, and it is the one worth backing up
 
 Not in `catalog.json`. Two reasons, and the second is the real one:
@@ -257,6 +259,8 @@ aede played "So What" --remove     # undo the last listen, log and counter toget
 aede history --remove              # forget the lot, after confirmation
 ```
 
+Undoing a retained visit keeps a newer last-listened date already held in the same owner's counter, including a date imported without its original visit.
+
 The two structures move together or not at all. The log is bounded and the
 counter is not, so a removal touching one only would leave a track "played
 three times" with two plays behind it and nothing on screen to say which was
@@ -324,6 +328,8 @@ API updates compare the correction's content revision before changing any annota
 Acknowledged network playback retains an optional `Play.position_ms`, derived from the same occurrence/source-clock cursor as interactive playback. It includes the original starting offset and excludes output tail padding; `ms_played` continues to count time actually consumed rather than infer a cursor after seeks. Missing legacy positions remain unknown, and client-declared/local records without a source cursor do not invent one. The optional JSON member is omitted when unknown, accepted without a format-version change and bounded to one year of milliseconds. Import can enrich an otherwise identical legacy visit without adding another play/count; existing known positions win conflicting supplemental evidence. Relinking, backups and owner-scoped retention preserve the field.
 
 Phémios uses this cursor for history-title playback through its existing initial-offset transport. Completed visits restart, while an old unknown cursor is explicitly labelled as starting from the beginning. No second timing ledger or analysis input is introduced.
+
+When several visits share a timestamp and elapsed duration, personal imports pair exact occurrences first, including their positions. A position already present on one matched visit cannot be copied to another occurrence whose position is unknown.
 
 Explicit export inclusion never clears `album_hidden`. The M3U publication contract advertises `include_hidden: true` through `m3u_track_visibility_override`; it applies consistently to the retained private selection and administrator-requested album/artist folder files. Original copies use the existing owner-neutral original plan/retrieval when inclusion is explicitly requested. Default copies retain the current omission partition and late per-file recheck. A client must retain the full canonical album selection until the export planner evaluates this choice; reusing already-filtered playback rows would make the override ineffective.
 

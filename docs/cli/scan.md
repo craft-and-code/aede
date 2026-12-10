@@ -6,6 +6,8 @@ The normal scan reuses unchanged files. --full rereads metadata but keeps the wa
 
 The summary reports scanned files, albums, artists and parse issues. A successful scan is an index, not an audio integrity verdict. Imported FlacCompagnon reports beside the scanned folders are attached to matching files; changed files invalidate stale conclusions. Audio and tags are never rewritten.
 
+A catalogue format newer than the running Aède release is refused before scanning, including in `--dry-run`, `--full` and `--replace` mode. Use a release that supports the saved format.
+
 When a title tag is absent, the filename supplies the title. Only a prefix admitted as a track number is removed: `01 - Intro.flac` becomes `Intro`, while `2024 - Retrospective.flac` retains `2024 - Retrospective`. Other initial punctuation remains part of the title. Explicit title tags keep their priority. The normal catalogue rebuild applies this rule even when file metadata is reused.
 
 Files read again, including files reintroduced into an existing catalogue, recover retained native integrity verdicts and acoustic fingerprints when their recorded path, size and complete modification timestamp still match. Imported analyses retain their reconciled paths and measurement-date priority.
@@ -14,11 +16,25 @@ When previous programme facts are available, fingerprint recovery also checks th
 
 Adjacent lyrics accept `.lrc` suffixes without regard to ASCII case, retaining the actual walked filename even when audio metadata is reused. If several suffix spellings coexist, the exact lowercase filename takes precedence; otherwise native sorted path order decides.
 
+The scan report and `--dry-run` also list changes to indexed source metadata, including attached lyrics and album cover paths, refreshed audio tags and APE CUE selections, when the audio file stamp stays the same.
+
+An MP4 movie header with an undefined duration or an unsupported version leaves its duration unknown. Accessible MP4 metadata from older scans is refreshed automatically.
+
 ## APE programmes with CUE sheets
 
 A regular UTF-8 CUE sheet beside a single stereo 16-bit 44.1 kHz APE programme gives that source distinct catalogue tracks. `FILE` names the APE by its exact basename. `INDEX 01` determines each start and the next track or the end of the source determines its end. Disc and track titles and performers come from the sheet, along with album date and genre when supplied. Other file formats and multiple-file sheets retain their ordinary scan behaviour. Invalid or ambiguous APE sheets leave the physical file indexed and appear in the scan diagnostics when recognized.
 
 An incremental scan picks up added, changed and removed sheets. Each track has a stable source reference and a relative PCM clock. Native playback seeks directly in the original APE. For these intervals, automatic album loudness preparation leaves the level unchanged until selection-scoped measurement is supported. Path-only M3U and individual original-file exports cannot represent an interval. Only catalogues with CUE selections use catalogue format 4. They require a compatible Aède engine.
+
+If a previously indexed sheet is temporarily unreadable, the scan reports the failure and keeps its existing track selections while the APE source stamp matches and no replacement sheet is available.
+
+CUE indexing checks the current APE size and complete modification timestamp when available. It reports an APE changed during indexing instead of attaching track boundaries from a different file version.
+
+Native FLAC requires a complete initial STREAMINFO block and a terminated metadata chain. AIFF and AIFC require a complete common chunk. Use `scan --full` to check files already present in an older catalogue against these rules.
+
+An estimated bitrate that does not fit the catalogue field is left unknown. Use `scan --full` to refresh old estimates.
+
+Recognized analysis reports that cannot be read or imported appear among the per-path errors. The scan continues using the remaining audio and reports.
 
 ## Syntax and arguments
 

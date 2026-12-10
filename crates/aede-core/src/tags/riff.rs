@@ -6,7 +6,7 @@
 
 use std::fs::File;
 
-use super::bytes::{Cursor, extended80_to_f64, read_at_most};
+use super::bytes::{Cursor, extended80_to_f64, read_at, read_at_most};
 use super::{RawTags, TagError};
 
 /// Maximum size of a metadata chunk loaded into memory.
@@ -21,8 +21,6 @@ const MAX_META_CHUNK: usize = 16 * 1024 * 1024;
 pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     let mut tags = RawTags::default();
     tags.properties.container = "wav".into();
-    tags.properties.codec = "pcm".into();
-    tags.properties.lossless = true;
 
     let mut byte_rate = 0u32;
     let mut offset = 12u64; // "RIFF" + size + "WAVE"
@@ -98,6 +96,9 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         offset = body + size + (size % 2);
     }
 
+    if tags.properties.codec.is_empty() {
+        return Err(TagError::Malformed("missing WAV format chunk"));
+    }
     if let Some(rate) = byte_rate.checked_mul(8)
         && rate > 0
     {
@@ -182,6 +183,9 @@ pub fn read_aiff(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     tags.properties.codec = "pcm".into();
     tags.properties.lossless = true;
 
+    let aifc = read_at(file, 8, 4)?.as_slice() == b"AIFC";
+    let common_size = if aifc { 22 } else { 18 };
+    let mut found_common = false;
     let mut offset = 12u64; // "FORM" + size + "AIFF"
 
     while offset + 8 <= file_size {
@@ -198,7 +202,14 @@ pub fn read_aiff(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
 
         match &id {
             b"COMM" => {
-                let data = read_at_most(file, body, size.min(64) as usize)?;
+                if size < common_size as u64 {
+                    return Err(TagError::Malformed("truncated AIFF common chunk"));
+                }
+                if found_common {
+                    return Err(TagError::Malformed("duplicate AIFF common chunk"));
+                }
+                found_common = true;
+                let data = read_at(file, body, common_size)?;
                 let mut c = Cursor::new(&data);
                 let channels = c.u16_be().unwrap_or(0);
                 let frames = c.u32_be().unwrap_or(0);
@@ -248,6 +259,9 @@ pub fn read_aiff(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         }
 
         offset = body + size + (size % 2);
+    }
+    if !found_common {
+        return Err(TagError::Malformed("missing AIFF common chunk"));
     }
     Ok(tags)
 }

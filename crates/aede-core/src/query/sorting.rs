@@ -195,5 +195,9 @@ fn album_position(context: &Context, track: Id) -> (String, u32, u32) {
         .and_then(|r| catalog.release(r))
         .map(|r| text::normalize(&r.title))
         .unwrap_or_default();
-    (title, row.disc_no.unwrap_or(1), row.track_no.unwrap_or(0))
+    (
+        title,
+        row.disc_no.unwrap_or(1).max(1),
+        row.track_no.unwrap_or(0),
+    )
 }

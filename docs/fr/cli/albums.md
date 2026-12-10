@@ -2,7 +2,9 @@
 
 albums liste les parutions/éditions locales. Combiner --artist, --year, --genre, --label, --comment et compilation par ET. --query garde les albums avec au moins une piste correspondante ; une annotation d’album exige album.rating/album.tag dans l’expression. Tris : name/title, artist, year, tracks, duration/length, size.
 
-Sans filtre de sélection, l’inventaire inclut les éditions valides sans piste. Le tri et la pagination portent sur cet inventaire complet. Les filtres, dont --query, gardent leur sélection par piste : l’édition doit contenir au moins une piste correspondante.
+Sans filtre de sélection, l’inventaire inclut les éditions valides sans piste. Le tri et la pagination portent sur cet inventaire complet. `--query` accepte aussi les définitions structurées de navigation et de collections manuelles. Les filtres nommés s’appliquent aux pistes sélectionnées avant leur regroupement par édition.
+
+Pour une édition sans propriétés audio, le champ `lossless` reste vide en CSV et vaut `null` en JSON.
 
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.
 

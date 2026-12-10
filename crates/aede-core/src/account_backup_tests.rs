@@ -156,6 +156,125 @@ fn m2_transitions_audit_personal_transfer_preserves_reattachment_history_and_und
 }
 
 #[test]
+fn replacing_an_account_keeps_both_relinks_when_their_local_ids_collide() {
+    use crate::model::{AudioFile, Catalog, Track};
+
+    let target = Directory::new("account-relink-collision");
+    let catalog = Catalog {
+        files: vec![AudioFile {
+            id: 0,
+            path: "/music/current.flac".into(),
+            ..Default::default()
+        }],
+        tracks: vec![Track {
+            id: 0,
+            file_id: 0,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let from = EntityRef::new(EntityKind::Track, "/old/moved.flac");
+    let to = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let make = |owner: &str| {
+        let mut data = UserData::default();
+        data.entry(owner, &from, 1).note = Some(owner.into());
+        data.relink(owner, &from, &to, &catalog, 2).unwrap();
+        data
+    };
+    let current = make("bob");
+    let original = current.relinks[0].id;
+    let archive = Archive {
+        personal: make(OWNER),
+        photos: Vec::new(),
+        made_at: 3,
+    };
+    assert_eq!(archive.personal.relinks[0].id, original);
+
+    let (mut restored, _) = prepare(&current, archive, "alice", target.path()).unwrap();
+    assert_eq!(restored.relinks.len(), 2);
+    assert_eq!(restored.relinks[0].id, original);
+    let imported = restored.relinks[1].id;
+    assert_ne!(imported, original);
+    let restored_document = user::to_json(&restored);
+    let rows = restored_document.get("relinks").unwrap().as_arr().unwrap();
+    assert_eq!(rows[1].field_u64("origin_id"), Some(original));
+    restored.undo_relink("alice", imported, 4).unwrap();
+    assert!(restored.find("alice", &from).is_some());
+    assert_eq!(
+        user::to_json(&for_owner(&restored, "bob")),
+        user::to_json(&for_owner(&current, "bob"))
+    );
+    assert_eq!(restored.track_identities, current.track_identities);
+}
+
+#[test]
+fn restoring_a_copy_of_an_account_keeps_collection_and_playlist_ids_distinct() {
+    use crate::model::{AudioFile, Catalog, Track};
+
+    let target = Directory::new("account-selection-id-collision");
+    let catalog = Catalog {
+        files: vec![AudioFile {
+            id: 0,
+            path: "/music/current.flac".into(),
+            ..Default::default()
+        }],
+        tracks: vec![Track {
+            id: 0,
+            file_id: 0,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let from = EntityRef::new(EntityKind::Track, "/old/moved.flac");
+    let to = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let mut current = UserData::default();
+    let playlist = current
+        .create_playlist("bob", "Tracks", vec![from.clone(), from.clone()], 1)
+        .unwrap();
+    current
+        .save_collection("bob", "Jazz", "genre:Jazz", 1)
+        .unwrap();
+    let collection = current.collections[0].id.clone();
+    let mut personal = current.clone();
+    personal.relink("bob", &from, &to, &catalog, 2).unwrap();
+    select(&mut personal, &|owner| owner == "bob", Some(OWNER));
+    let available_id = personal.create_playlist(OWNER, "Other", vec![], 3).unwrap();
+    let restore = |held: &UserData| {
+        let archive = Archive {
+            personal: personal.clone(),
+            photos: Vec::new(),
+            made_at: 4,
+        };
+        let archive = from_json(&to_json(&archive)).unwrap();
+        prepare(held, archive, "alice", target.path()).unwrap().0
+    };
+
+    let first = restore(&current);
+    let restored = for_owner(&first, "alice");
+    assert_ne!(restored.collections[0].id, collection);
+    assert_ne!(restored.playlists[0].id, playlist);
+    assert_eq!(restored.collections[0].expression, "genre:Jazz");
+    assert_eq!(restored.playlists[0].tracks, [to.clone(), to]);
+    assert_eq!(restored.playlists[1].id, available_id);
+    assert_eq!(
+        user::to_json(&for_owner(&first, "bob")),
+        user::to_json(&current)
+    );
+    let mut second = restore(&first);
+    assert_eq!(user::to_json(&second), user::to_json(&first));
+    second
+        .undo_relink("alice", restored.relinks[0].id, 5)
+        .unwrap();
+    assert_eq!(
+        second
+            .playlist("alice", &restored.playlists[0].id)
+            .unwrap()
+            .tracks,
+        [from.clone(), from]
+    );
+}
+
+#[test]
 fn snapshot_and_restore_preserve_other_accounts_and_never_carry_credentials() {
     let folder = Directory::new("private_account_backup");
     let original = seed(folder.path());

@@ -1,10 +1,6 @@
 //! Native original-bit track extraction, without source modifications or child processes.
 use crate::sacd::Selection;
-use std::{
-    fs::{File, OpenOptions},
-    io,
-    path::Path,
-};
+use std::{fs::OpenOptions, io, path::Path};
 /// Exact uncompressed DFF size for the selected original SACD frames.
 pub fn sacd_size(selection: Selection, channels: Option<u16>) -> Result<u64, String> {
     aede_audio::dsd::sacd_export::size(
@@ -13,12 +9,23 @@ pub fn sacd_size(selection: Selection, channels: Option<u16>) -> Result<u64, Str
     )
     .map_err(|e| e.to_string())
 }
+/// Validate the selected track against the current image before using its DFF size.
+pub fn current_sacd_size(source: &Path, selection: Selection) -> Result<u64, String> {
+    Ok(open_source(source, selection)?.len())
+}
+
+fn open_source(
+    source: &Path,
+    selection: Selection,
+) -> Result<aede_audio::dsd::sacd_export::Reader, String> {
+    let file = crate::tags::bytes::open_regular(source).map_err(|error| error.to_string())?;
+    aede_audio::dsd::sacd_export::Reader::new(file, selection.native())
+        .map_err(|error| error.to_string())
+}
+
 /// Write a newly created derivative; the caller owns atomic publication.
 pub fn export_sacd(source: &Path, selection: Selection, destination: &Path) -> Result<u64, String> {
-    super::validate_source(source)?;
-    let file = File::open(source).map_err(|e| e.to_string())?;
-    let mut reader = aede_audio::dsd::sacd_export::Reader::new(file, selection.native())
-        .map_err(|e| e.to_string())?;
+    let mut reader = open_source(source, selection)?;
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)

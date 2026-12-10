@@ -6,6 +6,66 @@ use aede_core::sources::{
 use aede_core::tags::RawTags;
 
 #[test]
+fn an_exact_sourced_work_id_wins_over_a_matching_local_title() {
+    let id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let path = "/music/01.flac";
+    let mut tags = RawTags::default();
+    tags.insert("title", "Movement");
+    tags.insert("musicbrainz_recordingid", "recording-id");
+    tags.insert("musicbrainz_workid", "local-work-id");
+    tags.insert("grouping", id);
+    let catalog = model::build(
+        vec![ScannedFile {
+            path: path.into(),
+            size: 1,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    assert_eq!(catalog.works[0].title, id);
+    let mut evidence = Sources::default();
+    evidence.set(SourceRecord {
+        key: path.into(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some("recording-id".into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Track(TrackFacts {
+            recording: Some("recording-id".into()),
+            works: vec![WorkLink {
+                mbid: id.into(),
+                title: "Sourced composition".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+    });
+    assert_eq!(evidence.find_sourced_works(&catalog, id).len(), 1);
+
+    let scratch = aede_core::copy::TemporaryOutput::new(
+        &std::env::temp_dir().join("work-identity-precedence"),
+    )
+    .unwrap();
+    let directory = scratch.path().parent().unwrap();
+    aede_core::store::save_catalog_only(&catalog, &aede_core::store::catalog_path(directory))
+        .unwrap();
+    sources::save(&evidence, &sources::sources_path(directory)).unwrap();
+    let args = Args::parse([
+        "work".into(),
+        id.into(),
+        format!("--data={}", directory.display()),
+    ]);
+    assert!(show_work(&args).is_ok());
+}
+
+#[test]
 fn m1_audit_work_recording_unions_compare_declared_uuid_identity_before_names() {
     let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
     for (local_id, source_id, same) in [

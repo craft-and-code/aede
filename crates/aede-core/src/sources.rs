@@ -2074,10 +2074,12 @@ impl Sources {
             .into_iter()
             .filter(|link| link.trusted)
             .filter(|link| {
-                let title = crate::text::normalize(&link.work.title);
-                crate::musicbrainz::same_id(&link.work.mbid, query)
-                    || title == key
-                    || title.contains(&key)
+                let title_matches = if key.is_empty() {
+                    !query.trim().is_empty() && link.work.title.trim() == query.trim()
+                } else {
+                    crate::text::normalize(&link.work.title).contains(&key)
+                };
+                crate::musicbrainz::same_id(&link.work.mbid, query) || title_matches
             })
         {
             let entry = grouped
@@ -2093,6 +2095,9 @@ impl Sources {
             if recording_work_asserted(&link.source, &link.work) && !entry.links.contains(&link) {
                 entry.links.push(link);
             }
+        }
+        if let Some(exact) = grouped.remove(crate::musicbrainz::id_key(query).as_ref()) {
+            return vec![exact];
         }
         grouped.into_values().collect()
     }

@@ -57,6 +57,9 @@ When both datasets contain information about the same entity, Aède resolves it 
 
 - **Notes:** The note written **last** wins. The overwritten note isn't silently deleted; it is respectfully counted and reported out loud.
 - **Play Counts:** Aède keeps the larger of the two numbers. Since counts always grow, neither dataset invalidates the other's listening sessions.
+- **Recent listening history:** Two visits with different known playback positions remain separate even if their other recorded fields coincide. A matching older visit without a position can acquire one when imported.
+
+Repeating an unchanged CLI favourite, rating, note or tag operation preserves the annotation's modification date. Import still compares that date with the saved version.
 
 And because it is built on solid, predictable logic, importing the exact same backup twice changes absolutely nothing. Peace of mind, guaranteed.
 

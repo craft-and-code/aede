@@ -67,6 +67,92 @@ fn table_json_preserves_wide_integer_cells_and_existing_scalar_types() {
 }
 
 #[test]
+fn lossless_export_is_unknown_without_audio_properties() {
+    use crate::model::{AudioFile, Release, Track};
+    use crate::tags::AudioProperties;
+
+    let catalog = Catalog {
+        releases: vec![
+            Release {
+                id: 0,
+                title: "Empty edition".into(),
+                ..Default::default()
+            },
+            Release {
+                id: 1,
+                track_ids: vec![0],
+                ..Default::default()
+            },
+            Release {
+                id: 2,
+                track_ids: vec![0, 1],
+                ..Default::default()
+            },
+            Release {
+                id: 3,
+                track_ids: vec![0, 1, 2],
+                ..Default::default()
+            },
+        ],
+        tracks: vec![
+            Track {
+                id: 0,
+                file_id: 0,
+                ..Default::default()
+            },
+            Track {
+                id: 1,
+                file_id: 2,
+                ..Default::default()
+            },
+            Track {
+                id: 2,
+                file_id: 1,
+                ..Default::default()
+            },
+        ],
+        files: vec![
+            AudioFile {
+                id: 0,
+                properties: AudioProperties {
+                    codec: "flac".into(),
+                    lossless: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            AudioFile {
+                id: 1,
+                properties: AudioProperties {
+                    codec: "mp3".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    for ((header, rows), expected) in [
+        (
+            album_rows(&catalog, &[0, 1, 2, 3]),
+            vec![None, Some(true), None, Some(false)],
+        ),
+        (
+            track_rows(&catalog, &[0, 1, 2]),
+            vec![Some(true), None, Some(false)],
+        ),
+    ] {
+        let column = header.iter().position(|&name| name == "lossless").unwrap();
+        let json: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+        for (index, expected) in expected.into_iter().enumerate() {
+            assert_eq!(rows[index][column], number(expected));
+            assert_eq!(json[index]["lossless"], serde_json::json!(expected));
+        }
+    }
+}
+
+#[test]
 fn graph_personal_scope_never_includes_another_owners_physical_collection() {
     let mut data = user::UserData::default();
     for (owner, digit) in [("one", '1'), ("two", '2')] {

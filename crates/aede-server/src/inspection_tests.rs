@@ -636,15 +636,15 @@ async fn m2_query_audit_literal_hyphens_do_not_consume_negation_budget() {
     assert!(public_query(&format!("{}title:Track", "-".repeat(MAX_QUERY_PARTS))).is_err());
     let negations = format!("{}title:Track", "-".repeat(MAX_QUERY_PARTS));
     let quoted_negations = format!("\"{negations}\"");
+    let literal = query::Query::Term(query::Term {
+        field: query::Field::Anything,
+        test: query::Test::Contains(negations.clone()),
+    });
+    assert_eq!(public_query(&quoted_negations).unwrap(), literal);
     assert_eq!(
-        query::parse(&quoted_negations).unwrap(),
-        query::parse(&negations).unwrap()
+        public_query(&format!("\"\"{quoted_negations}")).unwrap(),
+        literal
     );
-    assert!(
-        public_query(&quoted_negations).is_err(),
-        "quoted leading negations still consume the public complexity budget"
-    );
-    assert!(public_query(&format!("\"\"{quoted_negations}")).is_err());
     assert!(public_query(&format!("\"{}\"title:Track", "-".repeat(MAX_QUERY_PARTS))).is_err());
     assert_eq!(
         public_query("\"\"title:Track").unwrap(),
@@ -662,10 +662,9 @@ async fn m2_query_audit_literal_hyphens_do_not_consume_negation_budget() {
         );
     }
     for (count, allowed) in [(MAX_QUERY_PARTS, true), (MAX_QUERY_PARTS + 1, false)] {
-        assert_eq!(
-            public_query(&vec!["title:Track"; count].join(" ")).is_ok(),
-            allowed
-        );
+        for term in ["title:Track", "artist:O'Connor"] {
+            assert_eq!(public_query(&vec![term; count].join(" ")).is_ok(), allowed);
+        }
     }
     let app = routes().with_state(fixture.state.clone());
     let mut baseline = None;
@@ -941,6 +940,17 @@ fn a_conclusions_only_restore_updates_track_details_without_restarting_the_serve
             "the same running API must expose the restored conclusion: {}",
             observed[1]
         );
+    });
+}
+
+#[test]
+fn inspection_accepts_literal_symbol_searches_and_quoted_symbol_queries() {
+    with_server(|address, _| {
+        let query = json_response(address, "/api/v1/query?q=%22%3F%22");
+        assert!(query["items"].is_array());
+        let search = json_response(address, "/api/v1/search?q=%3F&comments=true");
+        assert!(search["items"].is_array());
+        error_response(address, "/api/v1/query?q=%20%20", 400, "invalid_query");
     });
 }
 

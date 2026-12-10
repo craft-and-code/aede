@@ -1,8 +1,8 @@
 //! Catalogue selections for CD-quality APE programmes with a sibling CUE sheet.
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -11,7 +11,7 @@ use aede_audio::native::ApePcm16Decoder;
 use crate::{
     data_image::{Entry, Metadata},
     model::ScannedFile,
-    tags::RawTags,
+    tags::{RawTags, TagError},
 };
 
 const FRAMES_PER_SECTOR: u64 = 588;
@@ -230,26 +230,26 @@ fn sectors(text: &str) -> Option<u64> {
     (s < 60 && f < 75).then_some((m * 60 + s) * 75 + f)
 }
 
-fn read_sheet(path: &Path) -> Result<Option<Sheet>, String> {
-    let before = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+fn read_sheet(path: &Path) -> Result<Option<Sheet>, TagError> {
+    let before = fs::symlink_metadata(path)?;
     if !before.is_file() || before.len() > MAX_SHEET {
-        return Err("CUE must be a small regular file".into());
+        return Err(TagError::Malformed("CUE must be a small regular file"));
     }
-    let input = crate::tags::bytes::open_regular(path).map_err(|e| e.to_string())?;
-    let opened = input.metadata().map_err(|e| e.to_string())?;
+    let input = crate::tags::bytes::open_regular(path)?;
+    let opened = input.metadata()?;
     let mut text = String::new();
-    (&input)
-        .take(MAX_SHEET + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    let after = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    let read = (&input).take(MAX_SHEET + 1).read_to_string(&mut text);
+    let after = fs::symlink_metadata(path)?;
     if !crate::scan::same_file_snapshot(&before, &opened)
         || !crate::scan::same_file_snapshot(&opened, &after)
         || text.len() as u64 > MAX_SHEET
     {
-        return Err("CUE changed while it was read".into());
+        return Err(
+            io::Error::new(io::ErrorKind::Interrupted, "CUE changed while it was read").into(),
+        );
     }
-    parse(&text).map_err(String::from)
+    read?;
+    parse(&text).map_err(TagError::Malformed)
 }
 
 impl Sheet {
@@ -293,14 +293,27 @@ fn decoder(input: File) -> Result<(ApePcm16Decoder, u64), String> {
     Ok((decoder, frames))
 }
 
-fn metadata(path: &Path, sheet: Sheet, file: &ScannedFile) -> Result<Metadata, String> {
-    let source =
-        crate::tags::bytes::open_regular(Path::new(&file.path)).map_err(|e| e.to_string())?;
+fn metadata(
+    path: &Path,
+    sheet: Sheet,
+    file: &ScannedFile,
+    fraction: Option<u32>,
+) -> Result<Metadata, String> {
+    let source_path = Path::new(&file.path);
+    let source = crate::tags::bytes::open_regular(source_path).map_err(|e| e.to_string())?;
     let physical = source.metadata().map_err(|e| e.to_string())?;
-    if physical.len() != file.size || crate::clock::mtime_seconds(&physical) != file.mtime {
+    if physical.len() != file.size
+        || crate::clock::mtime_seconds(&physical) != file.mtime
+        || (fraction.is_some() && crate::scan::cache_modification_fraction(&physical) != fraction)
+    {
         return Err("APE changed during scan".into());
     }
-    let (_, total) = decoder(source)?;
+    let decoded = decoder(source);
+    let after = fs::metadata(source_path).map_err(|e| e.to_string())?;
+    if !crate::scan::same_file_snapshot(&physical, &after) {
+        return Err("APE changed during scan".into());
+    }
+    let (_, total) = decoded?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -367,13 +380,25 @@ fn metadata(path: &Path, sheet: Sheet, file: &ScannedFile) -> Result<Metadata, S
     })
 }
 
-pub(crate) fn attach(
+pub(crate) fn attach<'a>(
     files: &mut [ScannedFile],
     sheets: &[PathBuf],
     failures: &mut Vec<(String, String)>,
+    fractions: &BTreeMap<String, u32>,
+    previous: impl Fn(&ScannedFile) -> Option<&'a Metadata>,
 ) {
-    let folders: std::collections::HashSet<_> =
-        sheets.iter().filter_map(|path| path.parent()).collect();
+    attach_with_reader(files, sheets, failures, fractions, previous, read_sheet);
+}
+
+fn attach_with_reader<'a>(
+    files: &mut [ScannedFile],
+    sheets: &[PathBuf],
+    failures: &mut Vec<(String, String)>,
+    fractions: &BTreeMap<String, u32>,
+    previous: impl Fn(&ScannedFile) -> Option<&'a Metadata>,
+    mut read: impl FnMut(&Path) -> Result<Option<Sheet>, TagError>,
+) {
+    let folders: HashSet<_> = sheets.iter().filter_map(|path| path.parent()).collect();
     let mut eligible = HashMap::new();
     for (index, file) in files.iter_mut().enumerate() {
         if file
@@ -391,10 +416,10 @@ pub(crate) fn attach(
             eligible.insert(path.to_path_buf(), index);
         }
     }
-    let eligible_folders: std::collections::HashSet<_> =
-        eligible.keys().filter_map(|file| file.parent()).collect();
+    let eligible_folders: HashSet<_> = eligible.keys().filter_map(|file| file.parent()).collect();
     let mut selected = HashMap::<PathBuf, (PathBuf, Sheet)>::new();
-    let mut ambiguous = std::collections::HashSet::new();
+    let mut ambiguous = HashSet::new();
+    let mut unreadable = HashSet::new();
     for path in sheets {
         let Some(folder) = path
             .parent()
@@ -402,7 +427,7 @@ pub(crate) fn attach(
         else {
             continue;
         };
-        match read_sheet(path) {
+        match read(path) {
             Ok(Some(sheet)) => {
                 let source = folder.join(&sheet.source);
                 if !eligible.contains_key(&source) {
@@ -416,10 +441,17 @@ pub(crate) fn attach(
                 }
             }
             Ok(_) => {}
-            Err(error) => failures.push((path.to_string_lossy().into_owned(), error)),
+            Err(error) => {
+                if matches!(&error, TagError::Io(error)
+                    if !matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput))
+                {
+                    unreadable.insert(path.as_path());
+                }
+                failures.push((path.to_string_lossy().into_owned(), error.to_string()));
+            }
         }
     }
-    for (source, (path, sheet)) in selected {
+    for (source, index) in eligible {
         if ambiguous.contains(&source) {
             failures.push((
                 source.to_string_lossy().into_owned(),
@@ -427,14 +459,18 @@ pub(crate) fn attach(
             ));
             continue;
         }
-        if let Some(file) = eligible
-            .get(&source)
-            .and_then(|index| files.get_mut(*index))
-        {
-            match metadata(&path, sheet, file) {
+        let file = &mut files[index];
+        if let Some((path, sheet)) = selected.remove(&source) {
+            match metadata(&path, sheet, file, fractions.get(&file.path).copied()) {
                 Ok(image) => file.tags.data_image = Some(image),
                 Err(error) => failures.push((path.to_string_lossy().into_owned(), error)),
             }
+        } else if !unreadable.is_empty()
+            && let Some(image) = previous(file).filter(|image| image.filesystem == FORMAT)
+            && let Some(range) = image.entries.first().and_then(|entry| entry.cue.as_ref())
+            && unreadable.contains(source.with_file_name(&range.sheet).as_path())
+        {
+            file.tags.data_image = Some(image.clone());
         }
     }
 }
@@ -452,7 +488,9 @@ impl Playback {
             return Err("invalid CUE selection".into());
         }
         let cue = path.with_file_name(&range.sheet);
-        let sheet = read_sheet(&cue)?.ok_or("missing APE CUE selection")?;
+        let sheet = read_sheet(&cue)
+            .map_err(|error| error.to_string())?
+            .ok_or("missing APE CUE selection")?;
         if path.file_name().and_then(|name| name.to_str()) != Some(sheet.source.as_str()) {
             return Err("CUE audio source changed; scan again".into());
         }
@@ -510,3 +548,7 @@ impl Playback {
         Ok(Some(pcm))
     }
 }
+
+#[cfg(test)]
+#[path = "cue_tests.rs"]
+mod tests;

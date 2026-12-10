@@ -68,7 +68,7 @@ pub(super) fn print(
 
     if dry_run {
         paths("Would add", &report.added_paths);
-        paths("Would reread changed files", &report.changed_paths);
+        paths("Would update", &report.changed_paths);
         paths("Would remove", &report.removed_paths);
     }
     if !report.failures.is_empty() {

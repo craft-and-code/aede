@@ -17,6 +17,15 @@ pub fn valid_collection_id(id: &str) -> bool {
     })
 }
 
+pub(super) fn name_key(name: &str) -> String {
+    let key = text::normalize(name);
+    if key.is_empty() {
+        name.trim().to_owned()
+    } else {
+        key
+    }
+}
+
 impl UserData {
     /// Resolve an immutable collection ID only within its owner's namespace.
     pub fn collection_by_id(&self, owner: &str, id: &str) -> Option<&Collection> {
@@ -36,7 +45,7 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
         }
         if !valid_collection_id(&row.id)
             || !ids.insert(&row.id)
-            || !names.insert((&row.owner, text::normalize(&row.name)))
+            || !names.insert((&row.owner, name_key(&row.name)))
         {
             return Err(StoreError::Invalid(
                 "invalid or duplicate collection identity",
@@ -105,9 +114,11 @@ pub(super) fn merge(into: &mut UserData, incoming: Vec<Collection>, report: &mut
         // Existing local identity wins a name collision. A renamed backup row
         // matches by ID first, but cannot overwrite another collection's name.
         let same_id = into.collections.iter().position(|c| c.id == row.id);
-        let same_name = into.collections.iter().position(|c| {
-            c.owner == row.owner && text::normalize(&c.name) == text::normalize(&row.name)
-        });
+        let key = name_key(&row.name);
+        let same_name = into
+            .collections
+            .iter()
+            .position(|c| c.owner == row.owner && name_key(&c.name) == key);
         if same_id.is_some_and(|i| into.collections[i].owner != row.owner)
             || (same_id.is_some() && same_name.is_some() && same_id != same_name)
         {

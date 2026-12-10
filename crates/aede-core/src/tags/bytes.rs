@@ -137,6 +137,12 @@ pub(super) fn duration_ms(units: u64, rate: u32) -> Option<u64> {
     u64::try_from(milliseconds).ok()
 }
 
+/// Average encoded bitrate in kbit/s, if it fits the catalogue field.
+pub(super) fn bitrate_kbps(bytes: u64, milliseconds: u64) -> Option<u32> {
+    let bitrate = (u128::from(bytes) * 8).checked_div(u128::from(milliseconds))?;
+    u32::try_from(bitrate).ok()
+}
+
 /// Converts an 80-bit "extended" float (used by AIFF) into an `f64`.
 pub fn extended80_to_f64(bytes: &[u8]) -> Option<f64> {
     if bytes.len() < 10 {

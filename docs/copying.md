@@ -21,6 +21,8 @@ The destination base folder must already exist. `--query` uses the [query gramma
 
 The default cover selection avoids automatically copying every large spectrogram or booklet image. The selected catalog cover is more precise than a generic image-extension filter.
 
+All companion modes respect excluded folders, including when a catalogued cover resolves through a link into an excluded folder. Companion discovery for `images` and `all` also skips files and folders whose names start with a dot, including thumbnail caches. A selected companion path that cannot be represented in UTF-8 is reported before copying starts.
+
 ## Navigating Fragile Filesystems
 
 Destination name restrictions depend on the filesystem and mount. Aède probes the destination and can adapt forbidden characters, trailing names and reserved device names. `--safe-names` forces adaptation; `--raw-names` keeps original characters and may fail on a restrictive destination. Collision counters can still distinguish otherwise equivalent names. Those two options are incompatible.
@@ -33,19 +35,35 @@ Adapted names are listed. Files and folders share conservative matching keys tha
 
 Image-member exports retain the same directory separation as ordinary files. Distinct images keep their internal albums separate even when they share the same filename or internal folder names. An image and a real `<image>.files` folder also keep separate output directories while sharing their actual parent folder.
 
+The rename preview lists path and extension changes for audio members, based on their original names within the projected `<image>.files` tree.
+
 `--dry-run` creates no probe or temporary output. Without an explicit name option it conservatively plans adapted names; pass `--safe-names` or `--raw-names` to use the same explicit policy for both preview and transfer.
 
 ## Ensuring It Arrives Intact
 
-A new file is written in an exclusively created private temporary directory beside its destination, then published. Pre-existing temporary filenames cannot redirect an output. Symbolic links in destination files or subfolders are refused; choose an ordinary destination tree. Plain copies matching the current source’s nonzero size are skipped without a content comparison. If a copy needs to be written and its source size has changed since the catalogue was built, run `aede scan` before retrying. Converted outputs already present and nonempty are also skipped. Size/existence is a resume heuristic, not proof of identity.
+A new file is written in an exclusively created private temporary directory beside its destination, then published. Pre-existing temporary filenames cannot redirect an output. Symbolic links in destination files or subfolders are refused; choose an ordinary destination tree. Plain copies matching the current source’s size are skipped without a content comparison. An empty copy is skipped only when the planned size was also zero. If a copy needs to be written and its source size has changed since the catalogue was built, run `aede scan` before retrying. Converted outputs already present and nonempty are also skipped. Size/existence is a resume heuristic, not proof of identity.
 
 Without `--replace`, a different-size plain output or an empty converted output is preserved and reported, rather than repaired silently. Publication of new files is atomic and refuses a destination created by another writer. This requires filesystem hard links; a real run checks that capability before transfers that need it. FAT/exFAT destinations and some NAS shares lack it and require an intentional `--replace`, which permits replacing existing files as well as publishing new ones. An existing-only resume does not need this publication capability. These checks do not protect against a process concurrently replacing ancestor directories.
+
+A plain file planned at zero bytes must still be empty when written. If a previously empty companion grows after planning, that output is refused and any existing copy is preserved.
 
 Audio sources and requested companions must be ordinary local files; stale catalog entries pointing to a FIFO or device are refused even in a preview. Encoding uses canonical local input paths, so a filename cannot be interpreted as an FFmpeg protocol. Direct conversion calls use isolated publication too and cannot truncate a source through a linked destination.
 
 `--verify` rereads **newly written** plain files and compares their bytes with the source using bounded buffers, after the applicable flush. Skipped existing files are not reread with that flag. `--verify-existing` compares existing plain outputs with their source before skipping them. A mismatch preserves the existing destination and reports an error; `--replace --verify` explicitly refreshes it.
 
+Verification requires matching bytes through the full expected length. A short read cannot confirm a copy even if both reads have returned identical bytes so far.
+
+If Aède detects that a regular source changed while it was being copied or encoded, it refuses the result and preserves the existing destination.
+
+Byte comparisons open only ordinary files and check both inputs before comparing their sizes. A directory is reported as an invalid input.
+
 For converted outputs, `--verify-existing` produces a fresh temporary encode using the current recipe and compares its bytes with the existing output. A different encoder version or nondeterministic metadata can produce different bytes despite equivalent audio; a mismatch requires an explicit replacement. This mode needs temporary space and the applicable encoder; native DSD-to-WAV comparison needs no FFmpeg.
+
+Converting a track from a data image uses private temporary files. Checking an existing conversion or replacing it with `--replace` works on a destination without hard links.
+
+For an original audio member copied without conversion, verification compares encoded bytes directly with the image. `--verify-existing` checks an existing copy without writing a temporary export.
+
+A resumed image-member or SACD-track export first checks that the track selection still exists in the source image. Rerun the scan if the image changed.
 
 The operating system may serve the read-back from cache; it is not proof of durable media contents or a substitute for a later independent read. Copy verification is distinct from [container-integrity checking](integrity.md).
 
@@ -53,12 +71,14 @@ The operating system may serve the read-back from cache; it is not proof of dura
 
 - Create a missing base destination: an unplugged player must not become a new internal-disk folder. Aède creates needed subfolders only inside an existing destination.
 - Use a destination inside, equal to, or above a watched root: both overlap directions are refused after path canonicalization, including a path reached through a symbolic link.
-- Continue with an empty selection, conflicting selection/name options or invalid quality/format settings.
+- Continue with an empty selection, a selection with no audio under a watched folder, conflicting selection/name options or invalid quality/format settings. The same selection checks apply to previews and playlist generation.
 - Begin a transfer whose planned space requirement exceeds the available space; conversion sizes remain estimates, so the disk can still fill during work.
 
 Both recorded root paths and their current resolved locations remain protected. Moving a watched folder behind a symbolic link does not make its contents a valid copy destination. An unavailable root retains the protection of its recorded path without blocking a separate external destination.
 
-The space estimate counts pending writes, excludes skipped files, and includes temporary encodes needed by `--verify-existing`. Failures while enumerating requested sidecars are reported and prevent the transfer; an unreadable folder is never treated as an empty folder.
+The space estimate counts pending writes, excludes skipped files, and includes temporary encodes needed by `--verify-existing`. For lossy conversions with no positive duration in the catalogue, it uses the encoded source size as a fallback estimate. Failures while enumerating requested sidecars are reported and prevent the transfer; an unreadable folder is never treated as an empty folder.
+
+Conversion estimates are capped only after their final byte count is calculated.
 
 The final report counts written, already-present and failed files. Failures return an error after retaining completed work. Repeating a command can resume skipped work; `--replace` intentionally writes it again.
 
@@ -75,19 +95,29 @@ Targets: `mp3`, `opus`, `aac` in M4A, `vorbis` in Ogg, `flac`, `wav`. MP3 accept
 
 Only sources identified as lossless are encoded. Already-lossy files are copied unchanged even if their codec differs from the requested target. MP3-to-Opus therefore remains a copied MP3; MP3-to-FLAC does not invent lossless quality.
 
+For older metadata with a known FLAC codec and no container field, a `.flac` filename identifies a native FLAC source. This includes a filename inside a data image. A recorded Ogg container still requires conversion to native FLAC.
+
 Floating-point PCM can be preserved in WAV. Conversion to FLAC is refused for floating-point sources, including during preview: FLAC stores integer samples and would quantize them.
+
+WAV conversion accepts integer PCM up to 32 bits and floating-point PCM at 32 or 64 bits. Planning rejects unsupported precision during `--dry-run` as well. A source already in WAV can still be copied byte for byte.
 
 Except for the explicit filtered DSD profile below, conversion to a lossless target requires known source PCM precision; an unknown depth is refused before encoding rather than silently quantized. Explicit conversion to a lossy target remains available. Integer sources above 24 bits require FFmpeg's 32-bit FLAC encoding support; an incapable encoder is refused. Newly encoded lossless files are checked for preserved precision, sample rate and channel count before publication, even without `--verify`.
 
 Floating-point WavPack sources have no advertised integer PCM precision, so their FLAC/WAV conversion is refused. The same refusal applies when the first audio block's representation cannot be established within 64 WavPack block headers. Copying the source unchanged or choosing an explicit lossy target remains available.
 
-FFmpeg must be installed for actual conversions except native DSD-to-WAV export. A resume that only skips existing nonempty converted outputs does not need the encoder; `--replace`, `--verify-existing` or a missing converted output does. Conversion workers use an automatic parallel count by default, while a plain copy defaults to one worker; `--threads N` can override it. A conversion dry-run plans the work without encoding.
+FFmpeg must be installed for actual conversions except native DSD-to-WAV export. By default, a resume skips nonempty converted outputs and reports empty ones without calling the encoder. Other files in the plan can still be copied. A missing converted output, `--replace` or `--verify-existing` requires the applicable encoder. Conversion workers use an automatic parallel count by default, while a plain copy defaults to one worker. `--threads N` can override it. A conversion dry-run plans the work without encoding.
 
 Encoder diagnostics are drained completely while only a bounded tail is retained, so repeated errors from a corrupt source do not accumulate in memory. Failed encodes leave any previous destination file intact.
 
+A conversion that produces no file or a zero-byte file fails before publication, including when FFmpeg reports success.
+
 For ordinary PCM conversions, metadata is carried where the destination container and FFmpeg support it, from both container-level and first-audio-stream tags (including Ogg-FLAC comments). Container-level values take precedence when both supply the same key. Embedded cover handling is supported by the selected MP3/AAC/FLAC paths, while WAV/Vorbis/Opus conversion has image limitations. WAV's metadata mapping is limited; do not assume every original credit/custom tag is preserved. Sidecar artwork remains selectable independently.
 
+Audio conversions carry only cover-art streams as embedded images. Ordinary video streams are omitted.
+
 Before conversion, sizes are estimates. With `--verify`, Aède's own parsers check the newly encoded result's readable duration and compare it with source duration when available, using the implementation's tolerance. Integer or floating PCM/WAV and FLAC shorter than one millisecond receive bounded native decoding to distinguish real samples from empty audio when the duration rounds down to zero. This catches incomplete output; it is not a full decoded sample comparison or proof of audible transparency.
+
+An encode may be at most two seconds longer than its source. For shorter outputs, the tolerance is half the source duration, rounded up to a millisecond and limited to 250 ms through two seconds.
 
 ### A Final Note on Data Philosophy
 
@@ -100,6 +130,12 @@ For every option, argument and beginner example, use the [copy command reference
 Bulk copies omit the local owner's unchecked tracks with the same retained-annotation precedence as [playlist generation](cli/playlist.md). Original audio, saved notes and other owners' choices are unchanged.
 
 `--playlists` adds an `aede-selection.m3u8` playlist in selection order, with paths relative to the destination. If a companion already reserves that name, a deterministic suffix keeps both distinct. With `--extras all`, copied UTF-8 M3U/M3U8 companions are remapped to the adapted filenames and converted extensions. References outside the selected audio, including remote URLs, are omitted and counted. Original playlists remain untouched. A differing existing destination playlist is preserved and reported unless `--replace` is supplied.
+
+A destination path containing a control character other than a literal tab is refused when building or remapping a playlist. With `--safe-names`, control characters in destination names become underscores. Unsupported controls in playlist comments and titles become spaces.
+
+Both LF and CRLF line endings are accepted. A path containing a carriage return outside the line ending is counted as omitted.
+
+For Windows paths, a copied playlist first uses the exact spelling. Ordinary drive and network-share paths can match their verbatim equivalents when the names keep the same spelling. A case-insensitive match is accepted when only one selected source matches. Ambiguous entries are omitted and counted.
 
 Each source M3U/M3U8 companion must be a regular UTF-8 file no larger than 16 MiB, the same input limit used by CLI playback. Oversized or unreadable input refuses preparation explicitly; it is not silently skipped.
 
@@ -117,6 +153,8 @@ aede copy /Volumes/Player --collection Road --verify-existing
 ## Desktop original export
 
 Phémios can retrieve selected originals from a local or remote Aède before using this same copy/conversion engine for a portable destination. The bearer-session API advertises `original_exports` in `/api/v1/status`. `POST /api/me/v1/exports/plan` accepts an explicit `references` array of 1–200 distinct track references, with no query parameters. An optional `format` selects `original` or a supported conversion target; other unsupported JSON fields remain refused. It returns version 1, the scan epoch, watched roots and per-track portable relative path components, byte size and an opaque source stamp. It does not create a server-side export or modify the catalogue. The additive `export_conversion_plans` capability advertises `output_components` / `output_key`: projected destination names for each isolated staged file, using the core codec-aware conversion and portable-name rules. Original `components`, sizes and stamps still identify downloaded inputs. Lossy originals keep their format; clients must reject output file/file and file/directory collisions across batches rather than silently replacing them.
+
+The preview validates conversion against the staged audio's properties and filename. It refuses incompatible lossless conversions and selected SACD WAV outputs beyond the RIFF size limit before downloading the originals.
 
 The additive `export_track_visibility` capability admits an optional `omit_hidden: true` field on that plan. Ordered `items` then exclude the requesting owner's unchecked tracks; `omitted_references` identifies every skipped input. Clients validate that the two outputs form a complete partition, and refuse an all-omitted copy before writing. Phémios always uses this contract for bulk copies, including retained selections and conversions. Its subsequent original requests use `omit_hidden=true` too, so a later uncheck refuses that original and requires a refreshed preview. Omitting the option preserves the legacy direct-file export contract.
 

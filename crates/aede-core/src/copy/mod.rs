@@ -24,11 +24,12 @@ pub mod names;
 mod output;
 mod playlists;
 mod sacd;
-pub use data_image::export_image_member;
+pub use data_image::{export_image_member, image_member_matches};
 pub use dsd_pcm::{
     export_sacd_pcm, export_sacd_pcm_with_rate, sacd_pcm_size, sacd_pcm_size_with_rate,
+    sacd_wave_size_with_rate,
 };
-pub use sacd::{export_sacd, sacd_size};
+pub use sacd::{current_sacd_size, export_sacd, sacd_size};
 pub mod transcode;
 pub use output::{
     TemporaryOutput, file_matches_bytes, files_match, validate_destination,
@@ -135,10 +136,10 @@ impl Item {
     }
 }
 
-/// A name the destination could not have taken as it stood.
+/// A planned path change due to naming rules, collisions or conversion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renamed {
-    /// The path as it is in the library.
+    /// The source name in its projected destination tree before changes.
     pub from: PathBuf,
     /// The path as it will be written.
     pub to: PathBuf,
@@ -149,7 +150,7 @@ pub struct Renamed {
 pub struct Plan {
     /// The files to write, in a stable order.
     pub items: Vec<Item>,
-    /// Every component the destination filesystem forced a change to.
+    /// Names that change in the destination tree.
     pub renamed: Vec<Renamed>,
     /// Selected files sitting under no watched root, which therefore have no
     /// tree to keep. Reported rather than dropped, and rather than invented a
@@ -228,11 +229,12 @@ pub struct Recipe {
 /// encoded and its lossy half untouched, which is what somebody filling a phone
 /// wants and never has to ask for.
 fn conversion_for(
-    file: &crate::model::AudioFile,
+    properties: &crate::tags::AudioProperties,
+    path: &str,
     target: Option<transcode::Target>,
 ) -> Option<transcode::Target> {
     let target = target?;
-    if !file.properties.lossless {
+    if !properties.lossless {
         return None;
     }
     // A container extension does not identify its codec: lossless ALAC in
@@ -240,35 +242,38 @@ fn conversion_for(
     // as .wave already hold WAV and can be copied without re-encoding.
     let already = match target {
         transcode::Target::Flac => {
-            file.properties.codec.eq_ignore_ascii_case("flac")
-                && (file.properties.container.eq_ignore_ascii_case("flac")
-                    || (file.properties.container.is_empty()
-                        && Path::new(&file.path)
+            properties.codec.eq_ignore_ascii_case("flac")
+                && (properties.container.eq_ignore_ascii_case("flac")
+                    || (properties.container.is_empty()
+                        && Path::new(path)
                             .extension()
                             .is_some_and(|extension| extension.eq_ignore_ascii_case("flac"))))
         }
-        transcode::Target::Wav => file.properties.container.eq_ignore_ascii_case("wav"),
-        transcode::Target::Mp3 => file.properties.codec.eq_ignore_ascii_case("mp3"),
-        transcode::Target::Opus => file.properties.codec.eq_ignore_ascii_case("opus"),
-        transcode::Target::Aac => file.properties.codec.eq_ignore_ascii_case("aac"),
-        transcode::Target::Vorbis => file.properties.codec.eq_ignore_ascii_case("vorbis"),
+        transcode::Target::Wav => properties.container.eq_ignore_ascii_case("wav"),
+        transcode::Target::Mp3 => properties.codec.eq_ignore_ascii_case("mp3"),
+        transcode::Target::Opus => properties.codec.eq_ignore_ascii_case("opus"),
+        transcode::Target::Aac => properties.codec.eq_ignore_ascii_case("aac"),
+        transcode::Target::Vorbis => properties.codec.eq_ignore_ascii_case("vorbis"),
     };
     (!already).then_some(target)
 }
 
 /// Project the output of one already-placed portable source, as used by serial desktop exports.
-/// This reuses codec-aware conversion and single-file placement without touching the filesystem.
+/// This checks conversion eligibility and single-file placement without touching the filesystem.
 /// The caller must reject collisions between projected outputs from different staged sources.
 pub fn staged_output_path(
     file: &crate::model::AudioFile,
     relative: &str,
     target: Option<transcode::Target>,
-) -> PathBuf {
-    let renamed = match conversion_for(file, target) {
-        Some(target) => with_extension(relative, target.extension()),
+) -> Result<PathBuf, String> {
+    let renamed = match conversion_for(&file.properties, relative, target) {
+        Some(target) => {
+            transcode::validate_conversion(&file.properties, target)?;
+            with_extension(relative, target.extension())
+        }
         None => relative.to_owned(),
     };
-    Placement::default().place(&renamed, relative, true)
+    Ok(Placement::default().place(&renamed, relative, true))
 }
 
 /// Works out what copying these tracks would mean. Writes nothing, and reads
@@ -341,13 +346,17 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                 .release(*release_id)
                 .and_then(|r| r.cover_path.as_deref())
             {
-                wanted.push((cover.to_string(), ItemKind::Cover));
+                match companion_is_excluded(Path::new(cover), &catalog.excluded) {
+                    Ok(false) => wanted.push((cover.to_string(), ItemKind::Cover)),
+                    Ok(true) => {}
+                    Err(failure) => out.rejected.push(failure),
+                }
             }
         }
     }
     if matches!(extras, Extras::Images | Extras::All) {
         for folder in &folders {
-            match beside(folder, extras) {
+            match beside(folder, extras, &catalog.excluded) {
                 Ok(paths) => wanted.extend(paths.into_iter().map(|path| (path, ItemKind::Other))),
                 Err(failure) => out.rejected.push(failure),
             }
@@ -376,7 +385,9 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
         let file = files.get(path.as_str()).copied();
         // Only the audio is ever encoded: a cover is a cover on any device.
         let convert = match kind {
-            ItemKind::Audio => file.and_then(|f| conversion_for(f, recipe.convert)),
+            ItemKind::Audio => {
+                file.and_then(|f| conversion_for(&f.properties, &f.path, recipe.convert))
+            }
             _ => None,
         };
         // Said once, before anything is written, rather than left for a
@@ -451,38 +462,40 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .ok_or("invalid SACD output name")?;
+            // A title is metadata, so its slashes must stay inside one filename.
+            let title = track.title.replace('/', "_");
             let original_name = format!(
-                "{stem} - {:02} - {}.{}",
+                "{stem} - {:02} - {title}.{}",
                 track.track_no.unwrap_or(u32::from(selection.track) + 1),
-                track.title,
                 recipe.convert.map_or("dff", Target::extension)
             );
             let name = names::adapt(&original_name).unwrap_or(original_name);
             relative.set_file_name(name);
+            let size = match recipe.convert {
+                None => sacd_size(selection, file.properties.channels)?,
+                Some(Target::Flac) => {
+                    sacd_pcm_size_with_rate(
+                        selection,
+                        file.properties.channels,
+                        recipe.dsd_pcm_rate,
+                    )?
+                    .saturating_mul(11)
+                        / 10
+                        + 16_384
+                }
+                Some(_) => dsd_pcm::sacd_wave_size_with_rate(
+                    selection,
+                    file.properties.channels,
+                    recipe.dsd_pcm_rate,
+                )?,
+            };
             let placed = placement.place(&relative.to_string_lossy(), path, restrict_names);
             Ok(Item {
                 image_member: None,
                 sacd: Some(selection),
                 source: PathBuf::from(path),
                 relative: placed,
-                size: match recipe.convert {
-                    None => sacd_size(selection, file.properties.channels)?,
-                    Some(Target::Flac) => {
-                        sacd_pcm_size_with_rate(
-                            selection,
-                            file.properties.channels,
-                            recipe.dsd_pcm_rate,
-                        )?
-                        .saturating_mul(11)
-                            / 10
-                            + 16_384
-                    }
-                    Some(_) => sacd_pcm_size_with_rate(
-                        selection,
-                        file.properties.channels,
-                        recipe.dsd_pcm_rate,
-                    )?,
-                },
+                size,
                 kind: ItemKind::Audio,
                 convert: recipe.convert,
                 contents: None,
@@ -508,11 +521,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             out.rootless.push(PathBuf::from(path));
             continue;
         };
-        let view = crate::model::AudioFile {
-            properties: member.tags.properties.clone(),
-            ..Default::default()
-        };
-        let convert = conversion_for(&view, recipe.convert);
+        let convert = conversion_for(&member.tags.properties, &member.path, recipe.convert);
         if let Some(target) = convert
             && let Err(reason) = transcode::validate_conversion(&member.tags.properties, target)
         {
@@ -550,6 +559,12 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             format!("{}/{}", file.path, member.path)
         };
         let placed = placement.place(&relative, &source_path, restrict_names);
+        if placed != Path::new(&original) {
+            out.renamed.push(Renamed {
+                from: PathBuf::from(original),
+                to: placed.clone(),
+            });
+        }
         out.items.push(Item {
             image_member: Some(member.selection()),
             sacd: None,
@@ -574,26 +589,32 @@ fn estimated_audio_size(
         Some(target)
             if properties.codec == "dsd" && matches!(target, Target::Wav | Target::Flac) =>
         {
-            let duration = properties.duration_ms.unwrap_or(0).saturating_add(1);
-            let channels = u64::from(properties.channels.unwrap_or(6));
-            let pcm = duration
-                .saturating_mul(u64::from(recipe.dsd_pcm_rate.hz()))
-                .div_ceil(1000)
-                .saturating_mul(channels)
-                .saturating_mul(3)
-                .saturating_add(69);
-            if target == Target::Flac {
-                pcm.saturating_mul(11) / 10 + 16_384
+            let duration = u128::from(properties.duration_ms.unwrap_or(0)) + 1;
+            let channels = u128::from(properties.channels.unwrap_or(6));
+            let pcm =
+                (duration * u128::from(recipe.dsd_pcm_rate.hz())).div_ceil(1000) * channels * 3
+                    + 69;
+            let bytes = if target == Target::Flac {
+                pcm * 11 / 10 + 16_384
             } else {
                 pcm
+            };
+            u64::try_from(bytes).unwrap_or(u64::MAX)
+        }
+        Some(target) => {
+            if target == Target::Wav
+                && let Some(bytes) = transcode::estimated_wave_size(properties)
+            {
+                bytes
+            } else {
+                transcode::estimated_size(
+                    target,
+                    recipe.quality,
+                    properties.duration_ms.unwrap_or(0),
+                    encoded_size,
+                )
             }
         }
-        Some(target) => transcode::estimated_size(
-            target,
-            recipe.quality,
-            properties.duration_ms.unwrap_or(0),
-            encoded_size,
-        ),
         None => encoded_size,
     }
 }
@@ -639,10 +660,10 @@ impl Plan {
 ///
 /// An unreadable requested folder is an error: reporting a complete copy while
 /// silently omitting selected companions would not honour `extras`.
-fn beside(folder: &str, extras: Extras) -> Result<Vec<String>, Failed> {
+fn beside(folder: &str, extras: Extras, excluded: &[String]) -> Result<Vec<String>, Failed> {
     let folder = Path::new(folder);
     let mut found: Vec<String> = Vec::new();
-    let folders = add_files_of(folder, extras, &mut found)?;
+    let folders = add_files_of(folder, extras, excluded, &mut found)?;
     // Aède writes what it draws or keeps beside a track into a subfolder of
     // its own rather than into the album folder directly — `spectrograms/`
     // today, and both `Extras::Images` and `Extras::All` are documented to
@@ -651,7 +672,7 @@ fn beside(folder: &str, extras: Extras) -> Result<Vec<String>, Failed> {
     // folder inside `spectrograms/` would not be Aède's, and guessing at its
     // shape is not this function's business.
     for folder in folders {
-        add_files_of(&folder, extras, &mut found)?;
+        add_files_of(&folder, extras, excluded, &mut found)?;
     }
     found.sort();
     Ok(found)
@@ -666,12 +687,22 @@ fn beside(folder: &str, extras: Extras) -> Result<Vec<String>, Failed> {
 fn add_files_of(
     folder: &Path,
     extras: Extras,
+    excluded: &[String],
     found: &mut Vec<String>,
 ) -> Result<Vec<PathBuf>, Failed> {
+    if companion_is_excluded(folder, excluded)? {
+        return Ok(Vec::new());
+    }
     let entries = std::fs::read_dir(folder).map_err(|error| extra_error(folder, error))?;
     let mut folders = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| extra_error(folder, error))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // Hidden entries can contain OS metadata or thumbnail caches.
+        if name.starts_with('.') {
+            continue;
+        }
         let kind = entry
             .file_type()
             .map_err(|error| extra_error(&entry.path(), error))?;
@@ -683,13 +714,6 @@ fn add_files_of(
             continue;
         }
         let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        // A dotfile beside an album is the operating system's business —
-        // `.DS_Store`, thumbnail caches — and never something to carry onto a
-        // player.
-        if name.starts_with('.') {
-            continue;
-        }
         // Audio is already in the plan through the catalog, with its size and
         // its kind; picking it up again here would put it in twice under a
         // vaguer name.
@@ -699,10 +723,28 @@ fn add_files_of(
         if extras == Extras::Images && !is_image(&name) {
             continue;
         }
-        found.push(path.to_string_lossy().to_string());
+        let source = path.to_str().ok_or_else(|| Failed {
+            source: path.clone(),
+            reason: "companion path is not valid UTF-8".into(),
+        })?;
+        found.push(source.to_owned());
     }
     folders.sort();
     Ok(folders)
+}
+
+fn companion_is_excluded(path: &Path, excluded: &[String]) -> Result<bool, Failed> {
+    if excluded.is_empty() {
+        return Ok(false);
+    }
+    let is_excluded = |path: &Path| excluded.iter().any(|root| path.starts_with(root));
+    if is_excluded(path) {
+        return Ok(true);
+    }
+    let resolved = path
+        .canonicalize()
+        .map_err(|error| extra_error(path, error))?;
+    Ok(is_excluded(&resolved))
 }
 
 fn extra_error(path: &Path, error: std::io::Error) -> Failed {
@@ -874,6 +916,7 @@ pub fn copy_one(
 ///
 /// A mismatching existing output is retained and reported as an error; explicit
 /// replacement is required to refresh it. Verification has fixed memory use.
+/// A pending write must match the planned `expected_size`, including zero bytes.
 pub fn copy_one_checked(
     source: &Path,
     destination: &Path,
@@ -882,7 +925,8 @@ pub fn copy_one_checked(
     replace: bool,
     verify_existing: bool,
 ) -> Result<Wrote, String> {
-    let source_size = output::regular_source(source)?.len();
+    let source_snapshot = output::regular_source(source)?;
+    let source_size = source_snapshot.len();
     if let (Ok(source_path), Ok(destination_path)) =
         (source.canonicalize(), destination.canonicalize())
         && source_path == destination_path
@@ -899,7 +943,9 @@ pub fn copy_one_checked(
     };
     if let Some(existing) = &existing {
         if verify_existing {
-            return match files_match(source, destination)? {
+            let matches = files_match(source, destination)?;
+            output::validate_source_snapshot(source, &source_snapshot)?;
+            return match matches {
                 true => Ok(Wrote::Skipped),
                 false => Err(format!(
                     "{}: existing content does not match the source; use --replace to refresh it",
@@ -907,11 +953,11 @@ pub fn copy_one_checked(
                 )),
             };
         }
-        if existing.len() == source_size && source_size > 0 {
+        if existing.len() == source_size && (source_size > 0 || expected_size == 0) {
             return Ok(Wrote::Skipped);
         }
     }
-    if expected_size > 0 && source_size != expected_size {
+    if source_size != expected_size {
         return Err(format!(
             "{}: source size changed from {expected_size} to {source_size} bytes; run aede scan and retry",
             source.display()
@@ -926,7 +972,7 @@ pub fn copy_one_checked(
     let temporary = TemporaryOutput::new(destination)?;
     let written = std::fs::copy(source, temporary.path())
         .map_err(|error| format!("{} → {}: {error}", source.display(), destination.display()))?;
-    if written != expected_size && expected_size > 0 {
+    if written != expected_size {
         return Err(format!(
             "{}: {written} bytes written where {expected_size} were expected",
             destination.display()
@@ -956,6 +1002,7 @@ pub fn copy_one_checked(
             ));
         }
     }
+    output::validate_source_snapshot(source, &source_snapshot)?;
     if replace {
         temporary.publish()?;
     } else {

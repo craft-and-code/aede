@@ -153,7 +153,10 @@ pub fn open_command(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<Strin
                     .unwrap_or_else(|| release.title.clone()),
             )
         }
-        EntityKind::Track => ("track", catalog.track(id)?.title.clone()),
+        EntityKind::Track => (
+            "track",
+            aede_core::user::EntityRef::of(catalog, kind, id)?.to_token(),
+        ),
         EntityKind::Recording => {
             let identity = aede_core::user::EntityRef::of(catalog, EntityKind::Recording, id)?.key;
             ("recording", identity)

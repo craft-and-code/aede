@@ -1,6 +1,15 @@
 //! Exact original-byte exports over the shared read-only image filesystem.
 use std::{io, path::Path};
 
+/// Compare a member positioned at its beginning with an ordinary output file.
+pub fn image_member_matches(
+    member: &mut crate::data_image::Reader,
+    destination: &Path,
+) -> Result<bool, String> {
+    let size = member.len();
+    super::output::file_matches_reader(member, size, destination)
+}
+
 /// Create one complete encoded member; the caller owns atomic publication.
 pub fn export_image_member(
     source: &Path,

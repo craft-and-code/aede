@@ -3,6 +3,7 @@
 use super::*;
 use crate::json::Json;
 use crate::model::AudioFile;
+use crate::store::{StoreError, stored_fields};
 
 /// Last observed identity evidence for a file named by personal data.
 ///
@@ -116,9 +117,40 @@ impl TrackIdentity {
         row
     }
 
-    pub(super) fn from_json(row: &Json) -> Option<Self> {
-        let Json::Obj(fields) = row.get("metadata")? else {
-            return None;
+    pub(super) fn from_json(row: &Json) -> Result<Self, StoreError> {
+        const INVALID: &str = "invalid track relocation evidence";
+        let invalid = || StoreError::Invalid(INVALID);
+        // A damaged optional value must not weaken a future match by becoming absent.
+        stored_fields(
+            row,
+            &["duration_ms"],
+            |value| value.as_u64().is_some(),
+            INVALID,
+        )?;
+        stored_fields(
+            row,
+            &["sample_rate"],
+            |value| value.as_u32().is_some(),
+            INVALID,
+        )?;
+        stored_fields(
+            row,
+            &["bit_depth", "channels"],
+            |value| {
+                value
+                    .as_u32()
+                    .is_some_and(|number| u16::try_from(number).is_ok())
+            },
+            INVALID,
+        )?;
+        stored_fields(
+            row,
+            &["fingerprint"],
+            |value| value.as_str().is_some(),
+            INVALID,
+        )?;
+        let Some(Json::Obj(fields)) = row.get("metadata") else {
+            return Err(invalid());
         };
         let metadata = fields
             .iter()
@@ -132,11 +164,12 @@ impl TrackIdentity {
                         .collect::<Option<Vec<_>>>()?,
                 ))
             })
-            .collect::<Option<BTreeMap<_, _>>>()?;
-        Some(Self {
-            path: row.field_str("path")?,
-            size: row.field_u64("size")?,
-            codec: row.field_str("codec")?,
+            .collect::<Option<BTreeMap<_, _>>>()
+            .ok_or_else(invalid)?;
+        Ok(Self {
+            path: row.field_str("path").ok_or_else(invalid)?,
+            size: row.field_u64("size").ok_or_else(invalid)?,
+            codec: row.field_str("codec").ok_or_else(invalid)?,
             duration_ms: row.field_u64("duration_ms"),
             sample_rate: row.field_u32("sample_rate"),
             bit_depth: row.field_u32("bit_depth").and_then(|n| n.try_into().ok()),
@@ -412,13 +445,13 @@ pub(super) fn resolve_release(reference: &EntityRef, catalog: &Catalog) -> Optio
 
 /// Resolution for a reconciliation pass, including artist MBIDs and legacy recording aliases.
 /// Building once keeps a referenced library from being walked for every record.
-struct ReferenceIndex {
+pub(super) struct ReferenceIndex {
     current: BTreeMap<EntityRef, (Id, usize)>,
     artist_mbids: BTreeMap<String, (Id, usize)>,
 }
 
 impl ReferenceIndex {
-    fn new(catalog: &Catalog, kinds: BTreeSet<EntityKind>) -> Self {
+    pub(super) fn new(catalog: &Catalog, kinds: BTreeSet<EntityKind>) -> Self {
         let mut current: BTreeMap<EntityRef, (Id, usize)> = BTreeMap::new();
         let mut artist_mbids: BTreeMap<String, (Id, usize)> = BTreeMap::new();
         for kind in kinds {
@@ -475,7 +508,7 @@ impl ReferenceIndex {
         }
     }
 
-    fn resolve(&self, target: &EntityRef) -> Option<Id> {
+    pub(super) fn resolve(&self, target: &EntityRef) -> Option<Id> {
         if let Some((id, _)) = self.current.get(target) {
             return Some(*id);
         }

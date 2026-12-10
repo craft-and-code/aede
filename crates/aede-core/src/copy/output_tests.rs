@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn copy_comparison_cannot_accept_matching_prefixes_after_a_short_read() {
+    struct ShortSource<'a> {
+        destination: &'a Path,
+        read_prefix: bool,
+    }
+    impl std::io::Read for ShortSource<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if self.read_prefix {
+                return Ok(0);
+            }
+            self.read_prefix = true;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(self.destination)?
+                .set_len(1)?;
+            buffer[0] = b'a';
+            Ok(1)
+        }
+    }
+    let directory = crate::store_lock::test_support::Directory::new("copy_short_read");
+    let destination = directory.path().join("destination.flac");
+    std::fs::write(&destination, b"abc").unwrap();
+    let source = ShortSource {
+        destination: &destination,
+        read_prefix: false,
+    };
+    assert!(!file_matches_reader(source, 3, &destination).unwrap());
+}
+
+#[test]
 fn planned_byte_comparison_checks_boundaries_lengths_and_errors_without_writing() {
     let directory = crate::store_lock::test_support::Directory::new("planned_byte_comparison");
     let path = directory.path().join("playlist.m3u8");
@@ -173,6 +203,31 @@ fn streaming_comparison_checks_bytes_beyond_the_first_buffer() {
     std::fs::write(&right, &bytes).unwrap();
     assert!(!files_match(&left, &right).unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn file_comparisons_reject_directories_on_either_side_before_comparing_sizes() {
+    let directory = crate::store_lock::test_support::Directory::new("compare-ordinary-files");
+    let left = directory.path().join("source");
+    let right = directory.path().join("destination");
+    let folder = directory.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&left, b"copy bytes").unwrap();
+    std::fs::write(&right, b"copy bytes").unwrap();
+    assert!(files_match(&left, &right).unwrap());
+    // Ensure the old implementation would take its length-mismatch shortcut.
+    let different_length = u64::from(std::fs::metadata(&folder).unwrap().len() == 0);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&right)
+        .unwrap()
+        .set_len(different_length)
+        .unwrap();
+    assert!(!files_match(&left, &right).unwrap());
+    assert!(files_match(&folder, &right).is_err());
+    assert!(files_match(&right, &folder).is_err());
+    assert!(file_matches_bytes(&folder, b"").is_err());
+    assert_eq!(std::fs::read(left).unwrap(), b"copy bytes");
 }
 
 #[test]

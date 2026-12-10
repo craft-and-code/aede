@@ -2,6 +2,8 @@
 
 release-group opens the album identity shared across local editions. It lists the release/edition placements and links to their exact album pages, rather than treating two pressings as two unrelated album identities.
 
+In the edition list, track page and search results, an unknown album artist appears as `—`. A release marked as a compilation with no named album artist appears as `Various Artists`.
+
 A MusicBrainz release-group ID identifies the common album; a release ID identifies one exact edition. Use those distinct IDs when navigating same-titled releases. The page only describes held graph data and never downloads or rewrites a tag.
 
 The Continue section provides copyable commands for adjacent entities. These graph pages have no CSV/JSON/M3U, paging or --output options in the current CLI; use query/export for machine-readable selections or graph data.

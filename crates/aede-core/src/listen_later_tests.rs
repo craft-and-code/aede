@@ -300,6 +300,111 @@ fn changed_source_bytes_retire_prior_coverage_and_exact_generation_survives_json
         vec![[500_000, 1_000_000]]
     );
 }
+
+#[test]
+fn moving_cue_boundaries_retires_coverage_and_completion_for_the_previous_slice() {
+    let (mut catalog, first, _, _) = fixtures::library();
+    let id = first.resolve(&catalog).unwrap() as usize;
+    let file = catalog.tracks[id].file_id as usize;
+    let member = "cue-track-01";
+    catalog.tracks[id].image_member = Some(member.into());
+    catalog.files[file].data_image = Some(crate::data_image::Metadata {
+        filesystem: crate::cue::FORMAT.into(),
+        entries: vec![crate::data_image::Entry {
+            path: member.into(),
+            size: catalog.files[file].size,
+            tags: Default::default(),
+            cue: Some(crate::cue::Range {
+                sheet: "disc.cue".into(),
+                number: 1,
+                start: 0,
+                end: 44_100,
+            }),
+        }],
+    });
+    let target = EntityRef::of(&catalog, EntityKind::Track, id as Id).unwrap();
+    let move_cue = |catalog: &mut Catalog| {
+        let range = catalog.files[file].data_image.as_mut().unwrap().entries[0]
+            .cue
+            .as_mut()
+            .unwrap();
+        range.start += 588;
+        range.end += 588;
+    };
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &target, true, 1).unwrap();
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &target,
+        2,
+        &[[0, 500_000]],
+        None,
+    );
+    data.listen_later[0].tracks[0].limited = true;
+    assert_eq!(
+        project(&catalog, &data, "owner")["items"][0]["progress_limited"],
+        true
+    );
+
+    move_cue(&mut catalog);
+    assert_eq!(
+        project(&catalog, &data, "owner")["items"][0]["progress_limited"],
+        false
+    );
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &target,
+        3,
+        &[[500_000, 1_000_000]],
+        Some(1_000_000),
+    );
+    assert_eq!(data.listen_later[0].tracks[0].spans, [[500_000, 1_000_000]]);
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &target,
+        4,
+        &[[0, 500_000]],
+        None,
+    );
+    assert!(data.listen_later.is_empty());
+    assert!(completion_times(&catalog, &data, "owner").contains_key(&target));
+
+    move_cue(&mut catalog);
+    assert!(completion_times(&catalog, &data, "owner").is_empty());
+}
+
+#[test]
+fn repeated_catalogue_links_do_not_prevent_album_selection_or_complete_a_label_badge() {
+    let mut catalog = fixtures::collection_library();
+    catalog.labels.push(crate::model::Label {
+        id: 0,
+        name: "Label".into(),
+        key: "label".into(),
+        ..Default::default()
+    });
+    catalog.releases[0].label_ids = vec![0, 0];
+    catalog.releases[1].label_ids = vec![0];
+    let first = catalog.releases[0].track_ids[0];
+    catalog.releases[0].track_ids.push(first);
+    let target = EntityRef::of(&catalog, EntityKind::Release, catalog.releases[0].id).unwrap();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &target, true, 1).unwrap();
+    assert_eq!(data.listen_later[0].tracks.len(), 3);
+    let totals = BTreeMap::from([(0, 2)]);
+    for response in [
+        project(&catalog, &data, "owner"),
+        project_with_label_totals(&catalog, &data, "owner", &totals),
+    ] {
+        assert_eq!(response["labels"][0]["selected"], false);
+        assert_eq!(response["labels"][0]["partial"], true);
+    }
+}
 #[test]
 fn artist_selection_uses_owned_discography_and_can_be_removed_atomically() {
     let (catalog, _, _, _) = fixtures::library();

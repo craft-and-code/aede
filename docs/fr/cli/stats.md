@@ -4,6 +4,10 @@ stats décrit tout le catalogue : pistes, albums, artistes, durée, espace et ca
 
 Après le premier scan, vérifier que les volumes correspondent aux dossiers attendus. La pagination s’applique séparément à chaque liste secondaire (formats, qualité, fréquences, décennies, pays, rôles et classements), en affichage humain comme en JSON. Les totaux et proportions de la bibliothèque restent complets. --json fournit un rapport structuré ; stats ne possède pas d’option d’export --output. La redirection du terminal peut enregistrer sa sortie.
 
+En JSON, `top.artists` classe les interprètes, `top.writers` les auteurs et producteurs, et `top.genres` les genres. Chaque ligne donne le nom (`name`) et le nombre de pistes (`tracks`).
+
+La complétude des années mesure la part des pistes dont les propres métadonnées fournissent une année exploitable, y compris les pistes hors album.
+
 Le poids du dossier de données inclut `catalog.json`, `conclusions.json`, `user.json` et `sources.json`. Les durées et tailles cumulées plafonnent au plus grand entier pris en charge si des mesures malformées ou importées dépassent cette capacité ; les valeurs usuelles sont additionnées exactement.
 
 Aucune métadonnée ni musique n’est modifiée. Si un nombre surprend, consulter roots et doctor, puis refaire un scan. Un catalogue absent demande un scan ; --data ne désigne pas le dossier musical à lire.

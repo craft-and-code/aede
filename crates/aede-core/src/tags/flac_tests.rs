@@ -49,6 +49,81 @@ fn vorbis_block(entries: &[(&str, &str)]) -> Vec<u8> {
 }
 
 #[test]
+fn native_flac_rejects_missing_streaminfo_and_unterminated_metadata() {
+    let original = include_bytes!("../../tests/fixtures/track.flac");
+    let streaminfo_end = 4 + 4 + 34;
+    let mut unterminated = original[..streaminfo_end].to_vec();
+    unterminated[4] &= 0x7f;
+    let mut missing = b"fLaC\x81\0\0\0".to_vec();
+    missing.extend_from_slice(&original[streaminfo_end..]);
+    let mut short = b"fLaC\x80\0\0\x12".to_vec();
+    short.extend_from_slice(&original[8..26]);
+    let mut repeated = unterminated.clone();
+    repeated.extend(b"\x80\0\0\x22");
+    repeated.extend_from_slice(&original[8..streaminfo_end]);
+    for (bytes, expected) in [
+        (unterminated, "unterminated FLAC metadata"),
+        (missing, "missing initial FLAC STREAMINFO"),
+        (short, "invalid FLAC STREAMINFO length"),
+        (repeated, "duplicate FLAC STREAMINFO"),
+    ] {
+        let fixture = super::super::test_support::BinaryFile::new("flac", &bytes);
+        for result in [fixture.read(), fixture.read_from_file()] {
+            assert!(
+                matches!(&result, Err(TagError::Malformed(reason)) if *reason == expected),
+                "{result:?}"
+            );
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn native_flac_picture_flags_require_a_complete_nonempty_payload() {
+    let original = include_bytes!("../../tests/fixtures/track.flac");
+    let picture_body = |payload: &[u8], declared: u32| {
+        let mime = b"image/png";
+        let description = b"Front";
+        let mut body = 3u32.to_be_bytes().to_vec();
+        body.extend_from_slice(&(mime.len() as u32).to_be_bytes());
+        body.extend_from_slice(mime);
+        body.extend_from_slice(&(description.len() as u32).to_be_bytes());
+        body.extend_from_slice(description);
+        for field in [1u32, 1, 32, 0, declared] {
+            body.extend_from_slice(&field.to_be_bytes());
+        }
+        body.extend_from_slice(payload);
+        body
+    };
+    let png = include_bytes!("../../tests/fixtures/images/rgba.png");
+    let valid = picture_body(png, png.len() as u32);
+    let empty = picture_body(b"", 0);
+    let incomplete = picture_body(b"", 1);
+    for (blocks, expected) in [
+        (vec![&[][..]], false),
+        (vec![empty.as_slice()], false),
+        (vec![incomplete.as_slice()], false),
+        (vec![empty.as_slice(), valid.as_slice()], true),
+        (vec![valid.as_slice(), incomplete.as_slice()], true),
+    ] {
+        let streaminfo_end = 4 + 4 + 34;
+        let mut bytes = original[..streaminfo_end].to_vec();
+        for block in blocks {
+            bytes.push(BLOCK_PICTURE);
+            bytes.extend_from_slice(&(block.len() as u32).to_be_bytes()[1..]);
+            bytes.extend_from_slice(block);
+        }
+        bytes.extend_from_slice(&original[streaminfo_end..]);
+        let fixture = super::super::test_support::BinaryFile::new("flac", &bytes);
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            assert_eq!(tags.has_embedded_art, expected);
+            assert_eq!(tags.first("title"), Some("So What"));
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn vorbis_comments() {
     let block = vorbis_block(&[
         ("ARTIST", "Miles Davis"),

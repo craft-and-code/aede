@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn a_quoted_leading_equal_sign_round_trips_as_contains_text() {
+    let document = json!({
+        "version": 1,
+        "root": {"kind": "term", "field": "title", "operator": "contains", "value": "=Live"},
+    });
+    let compiled = compile(&document).unwrap();
+    assert_eq!(compiled["document"], document);
+    assert_eq!(compiled["expression"], r#"title:"=Live""#);
+
+    let contains = Query::Term(Term {
+        field: Field::Title,
+        test: Test::Contains("=Live".into()),
+    });
+    let exact = Query::Term(Term {
+        field: Field::Title,
+        test: Test::Is("=Live".into()),
+    });
+    assert_eq!(parse("title:'=Live'").unwrap(), contains);
+    assert_eq!(
+        parse(r#"-title:"=Live""#).unwrap(),
+        Query::Not(Box::new(contains))
+    );
+    assert_eq!(parse(r#"title:="=Live""#).unwrap(), exact);
+    assert_eq!(
+        parse("title:=Live").unwrap(),
+        Query::Term(Term {
+            field: Field::Title,
+            test: Test::Is("Live".into())
+        })
+    );
+}
+
+#[test]
 fn all_conditions_round_trip_inside_boolean_groups_and_browse_criteria() {
     let all = json!({"kind":"all"});
     let term = json!({"kind":"term","field":"title","operator":"contains","value":"Alpha"});
@@ -201,12 +234,15 @@ fn new_conditions_keep_the_original_browse_filters_through_editing_and_removal()
 fn invalid_or_ambiguous_visual_documents_are_not_silently_simplified() {
     for node in [
         serde_json::json!({"kind":"term","field":"bogus","operator":"contains","value":"x"}),
-        serde_json::json!({"kind":"term","field":"title","operator":"contains","value":"=exact"}),
+        serde_json::json!({"kind":"term","field":"title","operator":"is","value":""}),
         serde_json::json!({"kind":"term","field":"title","operator":"mbid","value":"123"}),
         serde_json::json!({"kind":"and","children":[]}),
         serde_json::json!({"kind":"term","field":"title","operator":"contains","value":"x","unknown":true}),
     ] {
-        assert!(compile(&serde_json::json!({"version":1,"root":node})).is_err());
+        assert!(
+            compile(&serde_json::json!({"version":1,"root":node})).is_err(),
+            "{node}"
+        );
     }
 }
 

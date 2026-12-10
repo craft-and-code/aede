@@ -64,7 +64,7 @@ impl Index {
             // Native paths may contain colons, but URI-shaped entries never become files.
             if entry.contains("://")
                 || entry.starts_with("file:")
-                || entry.chars().any(|ch| ch.is_control() && ch != '\t')
+                || entry.contains(super::unsupported_control)
             {
                 return Err(format!("M3U line {} is not a catalogued file", index + 1));
             }

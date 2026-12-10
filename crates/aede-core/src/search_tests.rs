@@ -5,6 +5,53 @@ use crate::{
 };
 
 #[test]
+fn symbol_only_search_reaches_catalogue_entities_and_keeps_saved_results() {
+    let catalog = model::build(
+        ["?", "Live?", "!"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| {
+                model::tests::track(
+                    &format!("/music/{index}/track.flac"),
+                    &[("title", title), ("album", title), ("artist", "Artist")],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let mut data = UserData::default();
+    data.save_collection("alice", "?", "played:>=0", 1).unwrap();
+    data.save_collection("bob", "?", "played:>=0", 1).unwrap();
+    let context = Context::new(&catalog, &data, "alice");
+    let matches = catalogue(&context, " ? ");
+    let titles = matches
+        .tracks
+        .iter()
+        .map(|&id| catalog.track(id).unwrap().title.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["?", "Live?"]);
+    assert_eq!(matches.albums.len(), 2);
+    assert_eq!(matches.collections.len(), 1);
+    assert_eq!(data.collections[matches.collections[0]].owner, "alice");
+    let names = catalog.search("?", 100);
+    assert!(names.iter().any(|hit| hit.name == "?"));
+    assert!(!names.iter().any(|hit| hit.name == "!"));
+    let recordings = musical(&context, "?", CollectionScope::Recordings);
+    assert!(recordings.iter().any(|hit| hit.title == "?"));
+    assert!(!recordings.iter().any(|hit| hit.title == "!"));
+    let saved = collection_expression("?", CollectionScope::Tracks).unwrap();
+    assert_eq!(
+        query::run(&query::parse(&saved).unwrap(), &context),
+        matches.tracks
+    );
+    assert!(catalogue(&context, "  ").tracks.is_empty());
+    assert!(collection_expression("  ", CollectionScope::Tracks).is_none());
+}
+
+#[test]
 fn m2_collections_audit_global_artist_search_keeps_local_and_projected_names() {
     use crate::sources::{self, ArtistFacts, Confidence, Facts, SourceRecord, Sources};
 

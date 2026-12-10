@@ -4773,6 +4773,53 @@ fn a_failed_full_check_removes_the_previous_reusable_verdict() {
 }
 
 #[test]
+fn integrity_check_requires_rescan_when_the_catalogued_source_has_changed() {
+    let sandbox = Sandbox::new("check_changed_source");
+    let root = temporary_path("aede_e2e_check_changed_source");
+    std::fs::create_dir_all(&root).unwrap();
+    let audio = root.join("track.flac");
+    std::fs::copy(library_flac(), &audio).unwrap();
+    let original = std::fs::read(&audio).unwrap();
+    let set_fraction = |fraction| {
+        std::fs::File::options()
+            .write(true)
+            .open(&audio)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(
+                std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, fraction),
+            ))
+            .unwrap();
+    };
+    set_fraction(100_000_000);
+    let (out, err, ok) = sandbox.run(&["scan", root.to_str().unwrap()]);
+    assert!(ok, "scan: {out}\n{err}");
+    let (out, err, ok) = sandbox.run(&["check"]);
+    assert!(ok, "check: {out}\n{err}");
+    let catalog_path = aede_core::store::catalog_path(&sandbox.dir);
+    let load = || aede_core::store::load(&catalog_path).unwrap().unwrap();
+    assert!(load().files[0].integrity.is_some());
+
+    // The bytes and whole seconds still agree. Only the newer catalogue's
+    // precise timestamp distinguishes this snapshot from the recorded one.
+    set_fraction(200_000_000);
+    let (out, err, ok) = sandbox.run(&["check", "--full"]);
+    assert!(ok, "per-file refusal remains in the report: {out}\n{err}");
+    assert!(out.contains("run aede scan"), "{out}\n{err}");
+    assert!(load().files[0].integrity.is_none());
+
+    let (out, err, ok) = sandbox.run(&["scan"]);
+    assert!(ok, "rescan: {out}\n{err}");
+    let (out, err, ok) = sandbox.run(&["check"]);
+    assert!(ok, "check after rescan: {out}\n{err}");
+    assert!(matches!(
+        load().files[0].integrity.as_ref().unwrap().verdict,
+        aede_core::audit::integrity::Verdict::Intact
+    ));
+    assert_eq!(std::fs::read(&audio).unwrap(), original);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn checking_can_be_restricted_to_one_folder() {
     // Verifying a whole library is a long job; being able to try it on a corner
     // first is what makes it approachable.
@@ -5591,6 +5638,40 @@ fn reports_are_looked_for_in_every_folder_underneath() {
     assert!(err.contains("no .json report"), "stderr: {err}");
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn copy_refuses_a_selection_with_no_transferable_audio_even_with_playlists() {
+    let sandbox = Sandbox::new("copy_unplaced_selection");
+    let source = Sandbox::new("copy_unplaced_source");
+    let destination = Sandbox::new("copy_unplaced_destination");
+    let audio = source.dir.join("track.flac");
+    std::fs::copy(library_flac(), &audio).unwrap();
+    let original = std::fs::read(&audio).unwrap();
+    let (out, err, ok) = sandbox.run(&["scan", source.dir.to_str().unwrap()]);
+    assert!(ok, "scan: {out}\n{err}");
+    let path = aede_core::store::catalog_path(&sandbox.dir);
+    let mut catalog = aede_core::store::load(&path).unwrap().unwrap();
+    assert_eq!(catalog.tracks.len(), 1);
+    catalog.roots.clear();
+    aede_core::store::save_catalog_only(&catalog, &path).unwrap();
+
+    for flags in [
+        &[][..],
+        &["--dry-run"][..],
+        &["--playlists"][..],
+        &["--dry-run", "--playlists"][..],
+    ] {
+        let mut args = vec!["copy", destination.dir.to_str().unwrap(), "--safe-names"];
+        args.extend_from_slice(flags);
+        let (out, err, ok) = sandbox.run(&args);
+        assert!(
+            !ok && err.contains("nothing to copy"),
+            "{flags:?}: {out}\n{err}"
+        );
+        assert_eq!(std::fs::read_dir(&destination.dir).unwrap().count(), 0);
+    }
+    assert_eq!(std::fs::read(&audio).unwrap(), original);
 }
 
 #[test]

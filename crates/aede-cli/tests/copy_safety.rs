@@ -76,7 +76,7 @@ impl Drop for Fixture {
 
 #[cfg(unix)]
 #[test]
-fn copy_rename_and_playlist_previews_display_literal_paths_without_writing() {
+fn copy_rename_previews_and_playlist_refusals_display_literal_paths_without_writing() {
     let fixture = Fixture::new("literal_previews");
     let folder = "Album\u{1b}[31mred\u{1b}[0m";
     let relative = format!("{folder}/01?\u{1b}[32mgreen\u{1b}[0m.flac");
@@ -94,21 +94,19 @@ fn copy_rename_and_playlist_previews_display_literal_paths_without_writing() {
         .map(|name| std::fs::read(fixture.data.join(name)).ok())
     };
     let before = snapshot();
+    let shown = relative.replace('\u{1b}', "\\u{1b}");
     let mut failures = Vec::new();
     for color in [false, true] {
-        for (words, wanted) in [
-            (vec!["playlist", "--dry-run"], folder.to_string()),
-            (
-                vec![
-                    "copy",
-                    fixture.output.to_str().unwrap(),
-                    "--dry-run",
-                    "--safe-names",
-                    "--extras",
-                    "none",
-                ],
-                relative.clone(),
-            ),
+        for words in [
+            vec!["playlist", "--dry-run"],
+            vec![
+                "copy",
+                fixture.output.to_str().unwrap(),
+                "--dry-run",
+                "--safe-names",
+                "--extras",
+                "none",
+            ],
         ] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
             command
@@ -129,16 +127,26 @@ fn copy_rename_and_playlist_previews_display_literal_paths_without_writing() {
                 command.env("NO_COLOR", "1");
             }
             let result = command.output().unwrap();
-            assert!(result.status.success(), "{words:?}: {result:?}");
-            assert!(result.stderr.is_empty(), "{result:?}");
-            let output = String::from_utf8(result.stdout).unwrap();
-            let shown = wanted.replace('\u{1b}', "\\u{1b}");
+            let output = if words[0] == "playlist" {
+                assert!(!result.status.success(), "{words:?}: {result:?}");
+                assert!(result.stdout.is_empty(), "{result:?}");
+                let error = String::from_utf8(result.stderr).unwrap();
+                assert!(error.contains("unsupported control character"), "{error}");
+                assert!(!error.contains(&relative));
+                assert_eq!(error.contains('\u{1b}'), color);
+                error
+            } else {
+                assert!(result.status.success(), "{words:?}: {result:?}");
+                assert!(result.stderr.is_empty(), "{result:?}");
+                let output = String::from_utf8(result.stdout).unwrap();
+                assert_eq!(output.contains('\u{1b}'), color);
+                output
+            };
             if !output.contains(&shown) {
                 failures.push(format!(
                     "color={color}, {words:?}: preview lost literal path {shown:?}: {output:?}"
                 ));
             }
-            assert_eq!(output.contains('\u{1b}'), color);
             assert_eq!(snapshot(), before);
             assert_eq!(std::fs::read(&source).unwrap(), original);
             assert!(std::fs::read_dir(&fixture.output).unwrap().next().is_none());
@@ -616,7 +624,7 @@ fn converted_copy_resumes_without_ffmpeg_when_no_encoding_is_pending() {
                 "--compress",
                 "mp3",
                 "--extras",
-                "none",
+                "all",
                 "--safe-names",
             ])
             .args(options)
@@ -640,6 +648,20 @@ fn converted_copy_resumes_without_ffmpeg_when_no_encoding_is_pending() {
         assert!(String::from_utf8_lossy(&refused.stderr).contains("ffmpeg"));
         assert_eq!(std::fs::read(&target).unwrap(), existing);
     }
+
+    std::fs::write(&target, b"").unwrap();
+    let report = b"the copied report";
+    std::fs::write(source.with_extension("log"), report).unwrap();
+    let empty = run(&[]);
+    assert!(!empty.status.success());
+    assert!(String::from_utf8_lossy(&empty.stdout).contains("existing encoded output is empty"));
+    assert!(!String::from_utf8_lossy(&empty.stderr).contains("ffmpeg"));
+    assert_eq!(std::fs::read(&target).unwrap(), b"");
+    assert_eq!(
+        std::fs::read(fixture.output.join("Album/01.log")).unwrap(),
+        report
+    );
+
     std::fs::remove_file(&target).unwrap();
     let missing = run(&[]);
     assert!(!missing.status.success());

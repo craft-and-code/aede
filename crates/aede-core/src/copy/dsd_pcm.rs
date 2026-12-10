@@ -32,6 +32,18 @@ pub fn sacd_pcm_size_with_rate(
         usize::from(channels.ok_or("missing SACD channel count")?),
     )
 }
+
+/// Exact WAV output size after admission to the RIFF size limit.
+pub fn sacd_wave_size_with_rate(
+    selection: crate::sacd::Selection,
+    channels: Option<u16>,
+    rate: aede_audio::dsd::ListeningRate,
+) -> Result<u64, String> {
+    let length = sacd_pcm_size_with_rate(selection, channels, rate)?;
+    riff_size(length)?;
+    Ok(length)
+}
+
 fn wave_size(frames: u64, channels: usize) -> Result<u64, String> {
     if frames == 0 || !(1..=6).contains(&channels) {
         return Err("invalid PCM export dimensions".into());
@@ -42,10 +54,13 @@ fn wave_size(frames: u64, channels: usize) -> Result<u64, String> {
         .and_then(|n| n.checked_add(HEADER + (n & 1)))
         .ok_or_else(|| "PCM export size overflow".into())
 }
+fn riff_size(length: u64) -> Result<u32, &'static str> {
+    u32::try_from(length - 8).map_err(|_| "WAV exceeds the RIFF 4 GiB limit; choose FLAC")
+}
+
 fn wave_header(frames: u64, channels: usize, mask: u32, rate: u32) -> Result<Vec<u8>, String> {
     let length = wave_size(frames, channels)?;
-    let riff =
-        u32::try_from(length - 8).map_err(|_| "WAV exceeds the RIFF 4 GiB limit; choose FLAC")?;
+    let riff = riff_size(length)?;
     let bytes =
         u32::try_from(frames * channels as u64 * 3).map_err(|_| "WAV payload exceeds RIFF")?;
     let align = channels as u16 * 3;
@@ -326,6 +341,7 @@ pub(super) fn encode_with_rate(
     let properties = crate::tags::read(destination)
         .map_err(|e| e.to_string())?
         .properties;
+    target.validate_encoded_format(&properties)?;
     if properties.sample_rate != Some(rate.hz())
         || properties.bit_depth != Some(24)
         || properties.channels != Some(info.channels as u16)

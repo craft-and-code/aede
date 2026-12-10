@@ -1,7 +1,7 @@
 //! The `stats` command: library-wide figures.
 
 use aede_core::json::Json;
-use aede_core::model::Catalog;
+use aede_core::model::{Catalog, Id};
 use aede_core::stats;
 use aede_core::text;
 
@@ -387,29 +387,41 @@ fn stats_to_json(
     root.set("completeness", completeness);
 
     let mut top = Json::obj();
+    let artist_name = |id| catalog.artist(id).map(|artist| artist.name.as_str());
     top.set(
         "artists",
-        Json::Arr(
-            stats::top_artists(catalog, usize::MAX)
-                .into_iter()
-                .skip(window.offset)
-                .take(window.limit)
-                .map(|(id, count)| {
-                    let mut o = Json::obj();
-                    o.set(
-                        "name",
-                        catalog
-                            .artist(id)
-                            .map(|a| a.name.clone())
-                            .unwrap_or_default()
-                            .into(),
-                    );
-                    o.set("tracks", count.into());
-                    o
-                })
-                .collect(),
-        ),
+        ranking_to_json(stats::top_artists(catalog, usize::MAX), window, artist_name),
+    );
+    top.set(
+        "writers",
+        ranking_to_json(stats::top_writers(catalog, usize::MAX), window, artist_name),
+    );
+    top.set(
+        "genres",
+        ranking_to_json(stats::top_genres(catalog, usize::MAX), window, |id| {
+            catalog.genre(id).map(|genre| genre.name.as_str())
+        }),
     );
     root.set("top", top);
     root
+}
+
+fn ranking_to_json<'a>(
+    ranking: Vec<(Id, usize)>,
+    window: Window,
+    name: impl Fn(Id) -> Option<&'a str>,
+) -> Json {
+    Json::Arr(
+        ranking
+            .into_iter()
+            .skip(window.offset)
+            .take(window.limit)
+            .map(|(id, tracks)| {
+                let mut row = Json::obj();
+                row.set("name", name(id).unwrap_or_default().into());
+                row.set("tracks", tracks.into());
+                row
+            })
+            .collect(),
+    )
 }

@@ -749,7 +749,7 @@ fn locked_update<T>(
     ) {
         eprintln!("Private achievement projection retained after failure: {failure}");
     }
-    data.forget_empty().map_err(|_| {
+    data.forget_empty_for_catalog(&catalog).map_err(|_| {
         error(
             StatusCode::CONFLICT,
             "annotation_changed",

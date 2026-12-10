@@ -5,7 +5,7 @@
 
 use std::fs::File;
 
-use super::bytes::{Cursor, read_at_most};
+use super::bytes::{Cursor, bitrate_kbps, read_at_most};
 use super::{RawTags, TagError};
 
 /// Reads the tags and the audio properties of an open MPEG audio file.
@@ -86,10 +86,24 @@ fn analyze_stream(
 ) -> Result<(), TagError> {
     // 64 KiB is far more than enough to find the first valid frame, even with
     // stray bytes at the start.
-    let window = read_at_most(file, audio_start, 64 * 1024)?;
+    let payload_len = audio_end.saturating_sub(audio_start);
+    let window = read_at_most(file, audio_start, payload_len.min(64 * 1024) as usize)?;
     let Some((offset, header)) = find_first_frame(&window) else {
         return Ok(());
     };
+
+    let frame = &window[offset..];
+    let audio_len = payload_len.saturating_sub(offset as u64);
+    let vbr = read_vbr_header(frame, &header);
+    // Keep complete VBR metadata in damaged audio, but an isolated frame
+    // header cannot establish CBR stream properties.
+    if audio_len < header.frame_len as u64
+        && !vbr
+            .as_ref()
+            .is_some_and(|info| info.frames > 0 || info.gapless.is_some())
+    {
+        return Ok(());
+    }
 
     tags.properties.codec = match header.layer {
         1 => "mp1",
@@ -100,10 +114,7 @@ fn analyze_stream(
     tags.properties.sample_rate = Some(header.sample_rate);
     tags.properties.channels = Some(header.channels);
 
-    let frame = &window[offset..];
-    let audio_len = audio_end.saturating_sub(audio_start + offset as u64);
-
-    if let Some(vbr) = read_vbr_header(frame, &header) {
+    if let Some(vbr) = vbr {
         if vbr.frames > 0 {
             let samples = vbr.frames as u64 * header.samples_per_frame as u64;
             let duration_ms = samples * 1000 / header.sample_rate as u64;
@@ -113,9 +124,7 @@ fn analyze_stream(
             } else {
                 audio_len
             };
-            tags.properties.bitrate_kbps = (stream_bytes * 8)
-                .checked_div(duration_ms)
-                .map(|kbps| kbps as u32);
+            tags.properties.bitrate_kbps = bitrate_kbps(stream_bytes, duration_ms);
         }
         if let Some((delay, padding)) = vbr.gapless {
             // Kept for the future playback engine: without these two values,
@@ -126,7 +135,8 @@ fn analyze_stream(
     } else if header.bitrate_kbps > 0 {
         // Constant bitrate: the duration follows from the size.
         tags.properties.bitrate_kbps = Some(header.bitrate_kbps);
-        tags.properties.duration_ms = Some(audio_len * 8 / header.bitrate_kbps as u64);
+        tags.properties.duration_ms =
+            u64::try_from((u128::from(audio_len) * 8) / u128::from(header.bitrate_kbps)).ok();
     }
     Ok(())
 }

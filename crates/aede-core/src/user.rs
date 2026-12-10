@@ -659,18 +659,60 @@ impl UserData {
     /// Refuses cleanup if deleting the first exact legacy record would expose
     /// another retained annotation. The error leaves both tables untouched.
     pub fn forget_empty(&mut self) -> Result<(), crate::store::StoreError> {
+        self.forget_empty_checked(None)
+    }
+
+    /// Also refuses cleanup that would expose a retained catalogue alias.
+    pub fn forget_empty_for_catalog(
+        &mut self,
+        catalog: &Catalog,
+    ) -> Result<(), crate::store::StoreError> {
+        self.forget_empty_checked(Some(catalog))
+    }
+
+    fn forget_empty_checked(
+        &mut self,
+        catalog: Option<&Catalog>,
+    ) -> Result<(), crate::store::StoreError> {
         {
             let mut first = BTreeMap::new();
             for annotation in &self.annotations {
                 let empty = annotation.is_empty();
                 if *first
-                    .entry((&annotation.owner, &annotation.target))
+                    .entry((annotation.owner.as_str(), &annotation.target))
                     .or_insert(empty)
                     && !empty
                 {
                     return Err(crate::store::StoreError::Invalid(
                         "clearing annotations would expose retained duplicates",
                     ));
+                }
+            }
+            if let Some(catalog) = catalog {
+                let kinds: BTreeSet<_> = first
+                    .iter()
+                    .filter_map(|((_, target), empty)| {
+                        (*empty
+                            && matches!(
+                                target.kind,
+                                EntityKind::Artist | EntityKind::Release | EntityKind::Recording
+                            ))
+                        .then_some(target.kind)
+                    })
+                    .collect();
+                if !kinds.is_empty() {
+                    let index = identity::ReferenceIndex::new(catalog, kinds);
+                    for (&(owner, target), &empty) in &first {
+                        if !empty
+                            && let Some(id) = index.resolve(target)
+                            && let Some(canonical) = EntityRef::of(catalog, target.kind, id)
+                            && first.get(&(owner, &canonical)) == Some(&true)
+                        {
+                            return Err(crate::store::StoreError::Invalid(
+                                "clearing annotations would expose retained alternate references",
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -888,21 +930,23 @@ impl UserData {
                 .completed_count
                 .saturating_sub(u32::from(removed.completed));
             listening_totals::undo(counter, &removed);
-            // The last-played date now belongs to whatever play is newest of
-            // those left, and to nothing at all when none is.
-            counter.last_played = self
-                .plays
-                .iter()
-                .filter(|p| p.owner == owner && &p.track == track)
-                .map(|p| p.at)
-                .chain(
-                    self.scrobbles
-                        .iter()
-                        .filter(|p| p.owner == owner && &p.track == track)
-                        .map(|p| p.at_ms / 1000),
-                )
-                .max()
-                .unwrap_or(0);
+            // An imported total can carry a newer date than any retained row.
+            // Recompute only if the removed visit could account for the date.
+            if counter.last_played <= removed.at {
+                counter.last_played = self
+                    .plays
+                    .iter()
+                    .filter(|p| p.owner == owner && &p.track == track)
+                    .map(|p| p.at)
+                    .chain(
+                        self.scrobbles
+                            .iter()
+                            .filter(|p| p.owner == owner && &p.track == track)
+                            .map(|p| p.at_ms / 1000),
+                    )
+                    .max()
+                    .unwrap_or(0);
+            }
         }
         self.counts
             .retain(|c| c.count > 0 || c.owner != owner || &c.track != track);
@@ -1009,10 +1053,10 @@ impl UserData {
     /// somebody typing `aede collection Metal` means the one they saved as
     /// "metal".
     pub fn collection(&self, owner: &str, name: &str) -> Option<&Collection> {
-        let wanted = text::normalize(name);
+        let wanted = collections::name_key(name);
         self.collections
             .iter()
-            .find(|c| c.owner == owner && text::normalize(&c.name) == wanted)
+            .find(|c| c.owner == owner && collections::name_key(&c.name) == wanted)
     }
 
     /// Saves a query under a name, replacing one of the same name.
@@ -1027,11 +1071,11 @@ impl UserData {
         expression: &str,
         now: u64,
     ) -> Result<bool, String> {
-        let wanted = text::normalize(name);
+        let wanted = collections::name_key(name);
         if let Some(existing) = self
             .collections
             .iter_mut()
-            .find(|c| c.owner == owner && text::normalize(&c.name) == wanted)
+            .find(|c| c.owner == owner && collections::name_key(&c.name) == wanted)
         {
             existing.expression = expression.to_string();
             existing.updated_at = now;
@@ -1055,10 +1099,10 @@ impl UserData {
 
     /// Drops a saved query; `false` when there was none by that name.
     pub fn forget_collection(&mut self, owner: &str, name: &str) -> bool {
-        let wanted = text::normalize(name);
+        let wanted = collections::name_key(name);
         let before = self.collections.len();
         self.collections
-            .retain(|c| !(c.owner == owner && text::normalize(&c.name) == wanted));
+            .retain(|c| !(c.owner == owner && collections::name_key(&c.name) == wanted));
         self.collections.len() != before
     }
 
@@ -1109,6 +1153,7 @@ pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store:
     }
     crate::physical::validate(&data.physical_items)?;
     collections::validate(data)?;
+    relink::validate_ids(&data.relinks)?;
     preferences::validate(&data.client_preferences)?;
     history::validate(data)?;
     playlists::validate(data)?;
@@ -1356,13 +1401,19 @@ fn read_owner(row: &crate::json::Json) -> Result<UserRef, crate::store::StoreErr
     }
 }
 
+fn read_filing_date(row: &crate::json::Json) -> Result<u64, crate::store::StoreError> {
+    match row.get("created_at") {
+        None | Some(crate::json::Json::Null) => Ok(0),
+        Some(value) => value.as_u64().ok_or(crate::store::StoreError::Invalid(
+            "invalid personal filing date",
+        )),
+    }
+}
+
 /// Reads the document back.
 ///
-/// A legacy row whose target cannot be parsed is **skipped rather than fatal**: one
-/// corrupted line must not cost the user every note they ever wrote, which is
-/// the opposite of the catalog's rule, where a broken row means the graph does
-/// not hold together and refusing is the safe answer. Here there is no graph —
-/// only statements, each standing alone.
+/// Invalid annotation or listening targets and damaged track relocation
+/// evidence fail admission to preserve the original document.
 /// Missing optional tables remain compatible with old stores. A present table
 /// of the wrong JSON type is refused before a later write can empty it.
 /// New static-playlist and scrobble rows are strictly validated: malformed or
@@ -1454,8 +1505,8 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
             .and_then(crate::json::Json::as_arr)
             .unwrap_or(&[])
             .iter()
-            .filter_map(TrackIdentity::from_json)
-            .collect(),
+            .map(TrackIdentity::from_json)
+            .collect::<Result<_, _>>()?,
         relinks: value
             .get("relinks")
             .and_then(crate::json::Json::as_arr)
@@ -1473,6 +1524,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
             .collect::<Result<_, _>>()?,
         ..Default::default()
     };
+    relink::validate_ids(&data.relinks)?;
     (data.external_listens, data.external_totals) = external::read(value)?;
     data.radio_history = external::read_history(value, "radio_history")?;
     data.podcast_history = external::read_history(value, "podcast_history")?;
@@ -1498,12 +1550,10 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
             |value| value.as_u32().is_some(),
             "invalid personal rating",
         )?;
-        let Some(target) = row
+        let target = row
             .field_str("target")
             .and_then(|t| EntityRef::parse_token(&t))
-        else {
-            continue;
-        };
+            .ok_or(StoreError::Invalid("invalid personal annotation target"))?;
         data.annotations.push(Annotation {
             owner: read_owner(row)?,
             target: target.clone(),
@@ -1586,7 +1636,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
                 .and_then(|value| EntityRef::parse_token(&value)),
             row.field_str("provenance"),
         ) else {
-            continue;
+            return Err(StoreError::Invalid("invalid personal relation reference"));
         };
         let annotation = RelationAnnotation {
             owner: read_owner(row)?,
@@ -1629,12 +1679,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
             |value| value.as_bool().is_some(),
             "invalid personal listening completion",
         )?;
-        let Some(track) = row
-            .field_str("track")
-            .and_then(|t| EntityRef::parse_token(&t))
-        else {
-            continue;
-        };
+        let track = history::read_track(row)?;
         data.plays.push(Play {
             position_ms: match row.get("position_ms") {
                 None | Some(crate::json::Json::Null) => None,
@@ -1674,12 +1719,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
             |value| value.as_u64().is_some(),
             "invalid personal last-listened date",
         )?;
-        let Some(track) = row
-            .field_str("track")
-            .and_then(|t| EntityRef::parse_token(&t))
-        else {
-            continue;
-        };
+        let track = history::read_track(row)?;
         let owner = read_owner(row)?;
         let completed_count = match row.get("completed_count") {
             Some(value) => value.as_u32().ok_or(crate::store::StoreError::Invalid(
@@ -1714,11 +1754,17 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
         let Some(release_group) = row.field_str("release_group") else {
             continue;
         };
+        crate::store::stored_fields(
+            row,
+            &["title"],
+            |value| value.as_str().is_some(),
+            "invalid set-aside release title",
+        )?;
         data.set_aside.push(SetAside {
             owner: read_owner(row)?,
             release_group,
             title: row.field_str("title").unwrap_or_default(),
-            created_at: row.field_u64("created_at").unwrap_or(0),
+            created_at: read_filing_date(row)?,
         });
     }
     for row in value
@@ -1746,7 +1792,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
             owner: read_owner(row)?,
             spelling,
             filed_as,
-            created_at: row.field_u64("created_at").unwrap_or(0),
+            created_at: read_filing_date(row)?,
         });
     }
     // Older writers stored arrival order. Normalize in memory so readers and
@@ -1785,10 +1831,9 @@ pub struct Merge {
 /// one that lost is reported rather than dropped in silence. Play counters take
 /// the larger of the two, since a count is a total and neither side ever
 /// counted the other's listens.
-/// Recent listening events are merged as a multiset of their complete values:
-/// simultaneous identical events keep their multiplicity, and reimporting a
-/// backup does not append them again. Relink history remains an audit trail;
-/// importing it never replays reattachment or undo commands.
+/// Recent listening events reserve exact matches before pairing compatible
+/// occurrences, retaining their multiplicity and making reimports idempotent.
+/// Importing relink history preserves the audit trail without replaying commands.
 /// Native-player profiles are imported only when absent locally: an import
 /// never rewinds an existing device checkpoint, even if its timestamp is older.
 pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
@@ -1860,7 +1905,7 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
         }
     }
     for mut event in incoming.relinks {
-        let known = into.relinks.iter().any(|known| {
+        let known = into.relinks.iter_mut().find(|known| {
             known.origin_id == event.origin_id
                 && known.owner == event.owner
                 && known.from == event.from
@@ -1874,7 +1919,9 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
                 && known.before.scrobbles == event.before.scrobbles
                 && known.before.client_queues == event.before.client_queues
         });
-        if known {
+        if let Some(known) = known {
+            // An older copy of the audit record cannot erase an observed undo.
+            known.undone_at = known.undone_at.or(event.undone_at);
             continue;
         }
         if into.relinks.iter().any(|known| known.id == event.id) {
@@ -1927,33 +1974,11 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
         }
     }
 
-    // Equal-time listens can be distinct, including repeated identical events.
-    // Consume only the multiplicity already present, so restoring a backup
-    // keeps every listen while importing that same backup again is idempotent.
-    let play_key = |play: &Play| {
-        (
-            play.owner.clone(),
-            play.track.clone(),
-            play.at,
-            play.ms_played,
-            play.completed,
-        )
-    };
-    let mut available = BTreeMap::new();
-    for play in &into.plays {
-        *available.entry(play_key(play)).or_insert(0usize) += 1;
-    }
-    for play in incoming.plays {
-        let copies = available.entry(play_key(&play)).or_default();
-        if *copies > 0 {
-            *copies -= 1;
-            if let Some(position) = play.position_ms
-                && let Some(existing) = into.plays.iter_mut().find(|existing| {
-                    existing.position_ms.is_none() && play_key(existing) == play_key(&play)
-                })
-            {
-                existing.position_ms = Some(position);
-            }
+    let matched = history::match_plays(&into.plays, &incoming.plays);
+    for (play, held) in incoming.plays.into_iter().zip(matched) {
+        if let Some(index) = held {
+            let existing = &mut into.plays[index];
+            existing.position_ms = existing.position_ms.or(play.position_ms);
         } else {
             if previous_native_owners.contains(&play.owner) {
                 changed_native_owners.insert(play.owner.clone());

@@ -103,20 +103,69 @@ pub fn check(path: &Path) -> Result<Report, TagError> {
     check_with_limit(path, MAX_BYTES)
 }
 
+/// Verify an ordinary file only while it matches the catalogue row that will own the verdict.
+pub fn check_catalogued(
+    catalog: &crate::model::Catalog,
+    file: &crate::model::AudioFile,
+) -> Result<Report, TagError> {
+    let fraction = catalog.file_mtime_subseconds.get(&file.path).copied();
+    check_source(Path::new(&file.path), MAX_BYTES, |metadata| {
+        let matches_time = metadata
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .is_ok_and(|modified| {
+                modified.as_secs() == file.mtime
+                    && fraction.is_none_or(|expected| modified.subsec_nanos() == expected)
+            });
+        if metadata.len() != file.size || !matches_time {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "file changed since the scan; run aede scan before checking it",
+            )
+            .into());
+        }
+        Ok(())
+    })
+}
+
 fn check_with_limit(path: &Path, max_bytes: usize) -> Result<Report, TagError> {
+    check_source(path, max_bytes, |_| Ok(()))
+}
+
+fn check_source(
+    path: &Path,
+    max_bytes: usize,
+    admit: impl FnOnce(&std::fs::Metadata) -> Result<(), TagError>,
+) -> Result<Report, TagError> {
     let mut file = crate::tags::bytes::open_regular(path)?;
-    let head = read_at_most(&mut file, 0, 4)?;
+    let before = file.metadata()?;
+    admit(&before)?;
+    let report = check_opened(&mut file, max_bytes);
+    if !crate::scan::same_file_snapshot(&before, &file.metadata()?)
+        || !crate::scan::same_file_snapshot(&before, &std::fs::metadata(path)?)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "file changed during checksum verification; run aede scan before checking it again",
+        )
+        .into());
+    }
+    report
+}
+
+fn check_opened(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagError> {
+    let head = read_at_most(file, 0, 4)?;
     if head.len() < 4 {
         return Err(TagError::UnrecognizedFormat);
     }
     if &head[..4] == b"OggS" {
-        return check_ogg(&mut file, max_bytes);
+        return check_ogg(file, max_bytes);
     }
     // A FLAC stream may sit behind an ID3v2 tag, which is where `fLaC` lands.
-    let start = crate::tags::id3::skip_id3v2(&mut file)?;
-    let signature = read_at_most(&mut file, start, 4)?;
+    let start = crate::tags::id3::skip_id3v2(file)?;
+    let signature = read_at_most(file, start, 4)?;
     if signature.len() == 4 && &signature[..] == b"fLaC" {
-        return check_flac(&mut file, max_bytes);
+        return check_flac(file, max_bytes);
     }
     Ok(Report::nothing())
 }

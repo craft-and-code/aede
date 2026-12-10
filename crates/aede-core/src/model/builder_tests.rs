@@ -344,6 +344,38 @@ fn m0_audit_member_artist_evidence_matches_ordinary_files_without_ignored_cue_ta
 }
 
 #[test]
+fn a_malformed_original_date_does_not_hide_a_usable_edition_date() {
+    let path = "/music/date-fallback/01.flac";
+    let catalog = build(
+        vec![track(
+            path,
+            &[
+                ("title", "Track"),
+                ("artist", "Example Artist"),
+                ("album", "Example Edition"),
+                ("originaldate", "undated"),
+                ("date", "2001-02"),
+            ],
+            1000,
+        )],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let release = &catalog.releases[0];
+    assert_eq!(release.year, Some(2001));
+    assert_eq!(release.date.as_deref(), Some("2001-02"));
+    assert!(
+        !crate::doctor::diagnose(&catalog, &crate::sources::Sources::default())
+            .iter()
+            .any(|issue| {
+                issue.kind == crate::doctor::IssueKind::MissingDate
+                    && issue.files.iter().any(|file| file == path)
+            })
+    );
+}
+
+#[test]
 fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue_fallbacks() {
     let entries = [
         (
@@ -361,6 +393,12 @@ fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue
         ("03.flac", "Date member edition", None, Some("1992-03")),
         ("04.flac", "Original member edition", Some("1993-07"), None),
         ("05.flac", "Undated member edition", None, None),
+        (
+            "06.flac",
+            "Malformed original member date",
+            Some("undated"),
+            Some("2003-05"),
+        ),
     ]
     .into_iter()
     .map(|(path, album, original, date)| {
@@ -474,6 +512,12 @@ fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue
                 Some("1960-05"),
             ),
             cue("/music/cue-date/disc.ape", "CUE date fallback", None, None),
+            cue(
+                "/music/cue-invalid-date/disc.ape",
+                "CUE malformed date",
+                Some("undated"),
+                Some("1995-10"),
+            ),
         ],
         vec!["/music".into()],
         7,
@@ -495,10 +539,15 @@ fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue
         ("Date member edition", (Some("1992-03"), Some(1992))),
         ("Original member edition", (Some("1993-07"), Some(1993))),
         ("Undated member edition", (None, None)),
+        (
+            "Malformed original member date",
+            (Some("2003-05"), Some(2003)),
+        ),
         ("Ordinary edition", (Some("1987-05"), Some(1987))),
         ("CUE member edition", (Some("2001-02"), Some(2001))),
         ("CUE original fallback", (Some("1960-05"), Some(1960))),
         ("CUE date fallback", (Some("1961-06"), Some(1961))),
+        ("CUE malformed date", (Some("1995-10"), Some(1995))),
     ]
     .into_iter()
     .collect::<std::collections::BTreeMap<_, _>>();

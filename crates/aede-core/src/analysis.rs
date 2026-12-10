@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 
-use crate::json::{self, Json};
+use crate::json::Json;
 use crate::model::Catalog;
 use md5::{Digest, Md5};
 
@@ -330,7 +330,7 @@ fn resolve_records(
                 None => {
                     if let Some(digest) = &record.file_md5 {
                         if let Some(&(path, mtime)) =
-                            by_digest.get(&(record.size_bytes, digest.clone()))
+                            by_digest.get(&(record.size_bytes, digest.to_ascii_lowercase()))
                         {
                             record.path = path.to_string();
                             record.modified_unix = mtime;
@@ -415,7 +415,9 @@ pub fn reconcile(catalog: &mut Catalog) -> usize {
                 continue;
             }
             let candidate = if let Some(digest) = &record.file_md5 {
-                by_digest.get(&(record.size_bytes, digest.clone())).copied()
+                by_digest
+                    .get(&(record.size_bytes, digest.to_ascii_lowercase()))
+                    .copied()
             } else {
                 by_name_size
                     .get(&(record.file_name(), record.size_bytes))
@@ -524,31 +526,51 @@ fn file_md5_index<'a>(
 }
 
 fn file_md5(path: &Path) -> std::io::Result<String> {
-    // Refuse static special paths before opening them. Rechecking the
-    // descriptor preserves this rule but does not close path-replacement races.
-    if !std::fs::metadata(path)?.is_file() {
+    file_md5_snapshot(path, |file| {
+        let mut digest = Md5::new();
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            digest.update(&buffer[..count]);
+        }
+        Ok(format!("{:x}", digest.finalize()))
+    })
+}
+
+fn file_md5_snapshot(
+    path: &Path,
+    hash: impl FnOnce(&mut std::fs::File) -> std::io::Result<String>,
+) -> std::io::Result<String> {
+    // Refuse static special paths before opening them, then bind the digest to
+    // both the retained descriptor and the current pathname.
+    let before = std::fs::metadata(path)?;
+    if !before.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "analysis hash source must be a regular file",
         ));
     }
     let mut file = std::fs::File::open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "analysis hash source must be a regular file",
-        ));
+    let opened = file.metadata()?;
+    let changed = || {
+        std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "analysis hash source changed during reading",
+        )
+    };
+    if !opened.is_file() || !crate::scan::same_file_snapshot(&before, &opened) {
+        return Err(changed());
     }
-    let mut digest = Md5::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        digest.update(&buffer[..count]);
+    let digest = hash(&mut file)?;
+    if !crate::scan::same_file_snapshot(&opened, &file.metadata()?)
+        || !crate::scan::same_file_snapshot(&opened, &std::fs::metadata(path)?)
+    {
+        return Err(changed());
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(digest)
 }
 
 /// Stores the latest dated result for one path and source. Equal or unknown
@@ -699,18 +721,24 @@ pub fn parse_report(text: &str) -> Result<Report, ImportError> {
 /// A present [`RESULT_DATE_FIELD`] is a decimal `u64` string, including zero for
 /// an explicitly undated result; ordinary upstream reports use the fallback.
 pub fn parse_report_at(text: &str, report_date: u64) -> Result<Report, ImportError> {
-    let value = json::parse(text).map_err(|e| ImportError::Json(e.to_string()))?;
+    use serde_json::Value;
 
-    let format = value.field_str("format").unwrap_or_default();
+    let value: Value = serde_json::from_str(text).map_err(|e| ImportError::Json(e.to_string()))?;
+
+    let format = value["format"].as_str().unwrap_or_default();
     if format != FLACCOMPAGNON_FORMAT {
-        return Err(ImportError::NotAReport { found: format });
+        return Err(ImportError::NotAReport {
+            found: format.to_owned(),
+        });
     }
     let version = match value.get("version") {
         // Preserve the reader's legacy absent-version fallback.
         None => 0,
-        Some(value) => value.as_u32().ok_or(ImportError::Malformed(
-            "version must be an unsigned 32-bit integer",
-        ))?,
+        Some(value) => report_count(value)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or(ImportError::Malformed(
+                "version must be an unsigned 32-bit integer",
+            ))?,
     };
     if version > SUPPORTED_VERSION {
         return Err(ImportError::Version { found: version });
@@ -718,27 +746,40 @@ pub fn parse_report_at(text: &str, report_date: u64) -> Result<Report, ImportErr
 
     let report = value
         .get("report")
-        .filter(|report| matches!(report, Json::Obj(_)))
+        .filter(|report| report.is_object())
         .ok_or(ImportError::Malformed("report must be an object"))?;
-    let root = report.field_str("root").unwrap_or_default();
+    let root = report["root"].as_str().unwrap_or_default().to_owned();
     let entries = report
         .get("files")
-        .and_then(|f| f.as_arr())
+        .and_then(Value::as_array)
         .ok_or(ImportError::Malformed("report.files must be an array"))?;
 
     // An entry without a path cannot be attached to anything, ever: it is
     // dropped here rather than stored as a record about no file in particular.
-    let files = entries
-        .iter()
-        .filter(|item| item.field_str("path").is_some())
-        .map(|item| from_json(item, version, report_date))
-        .collect::<Result<_, _>>()?;
+    let mut files = Vec::new();
+    for item in entries {
+        let Some(value) = item.get("path").filter(|value| !value.is_null()) else {
+            continue;
+        };
+        let path = value
+            .as_str()
+            .filter(|path| !path.is_empty() && !path.contains('\0'))
+            .ok_or(ImportError::Malformed("path must be a nonempty filename"))?;
+        files.push(from_json(item, path, version, report_date)?);
+    }
 
     Ok(Report {
         root,
         version,
         files,
     })
+}
+
+fn report_count(value: &serde_json::Value) -> Option<u64> {
+    // Read integer tokens before applying the existing integral decimal rule.
+    value
+        .as_u64()
+        .or_else(|| Json::Num(value.as_f64()?).as_u64())
 }
 
 /// Bytes read from a file to decide whether it is worth parsing.
@@ -755,24 +796,71 @@ pub fn looks_like_a_report(path: &Path) -> bool {
 }
 
 fn report_marker(path: &Path) -> std::io::Result<bool> {
-    let mut file = flaccompagnon_core::report::open_regular_file(path)?;
-    let mut head = [0u8; SNIFF_BYTES];
-    let read = file.read(&mut head)?;
-    // The peek may cut a multi-byte character; the marker is plain ASCII.
-    Ok(String::from_utf8_lossy(&head[..read]).contains(FLACCOMPAGNON_FORMAT))
+    let file = flaccompagnon_core::report::open_regular_file(path)?;
+    let mut head = Vec::with_capacity(SNIFF_BYTES);
+    file.take(SNIFF_BYTES as u64).read_to_end(&mut head)?;
+    Ok(report_format(&head).as_deref() == Some(FLACCOMPAGNON_FORMAT))
+}
+
+fn report_format(head: &[u8]) -> Option<String> {
+    fn take_value<T: serde::de::DeserializeOwned>(input: &mut &[u8]) -> Option<T> {
+        let bytes = *input;
+        let mut values = serde_json::Deserializer::from_slice(bytes).into_iter::<T>();
+        let value = values.next()?.ok()?;
+        *input = &bytes[values.byte_offset()..];
+        Some(value)
+    }
+
+    // The rest of a genuine report may be truncated or outside the sniff
+    // window. Read only enough top-level fields to determine its format.
+    let mut input = head.trim_ascii_start().strip_prefix(b"{")?;
+    loop {
+        let key = take_value::<String>(&mut input)?;
+        input = input.trim_ascii_start().strip_prefix(b":")?;
+        if key == "format" {
+            return take_value(&mut input);
+        }
+        take_value::<serde::de::IgnoredAny>(&mut input)?;
+        input = input.trim_ascii_start().strip_prefix(b",")?;
+    }
 }
 
 /// Maps one entry of a report onto [`FileAnalysis`].
-fn from_json(item: &Json, version: u32, report_date: u64) -> Result<FileAnalysis, ImportError> {
-    let detections = item.get("detections");
-    let clipping = item.get("clipping");
-    let md5 = item.get("flac_md5");
+fn from_json(
+    item: &serde_json::Value,
+    path: &str,
+    version: u32,
+    report_date: u64,
+) -> Result<FileAnalysis, ImportError> {
+    use serde_json::Value;
 
-    let real_bit_depth = match item.get("real_bit_depth") {
-        None | Some(Json::Null) => None,
-        Some(value) => Some(
+    let detections = &item["detections"];
+    let clipping = &item["clipping"];
+    let md5 = &item["flac_md5"];
+    let text = |item: &Value, key| item[key].as_str().map(str::to_owned);
+    let file_md5 = match &item["file_md5"] {
+        Value::Null => None,
+        value => Some(
             value
-                .as_u32()
+                .as_str()
+                .filter(|hash| {
+                    hash.len() == 32 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+                .ok_or(ImportError::Malformed("file_md5 must be a hexadecimal MD5"))?
+                .to_owned(),
+        ),
+    };
+    let identity_count = |key| match &item[key] {
+        Value::Null => Ok(0),
+        value => report_count(value).ok_or(ImportError::Malformed(
+            "size_bytes and modified_unix must be unsigned 64-bit integers",
+        )),
+    };
+
+    let real_bit_depth = match &item["real_bit_depth"] {
+        Value::Null => None,
+        value => Some(
+            report_count(value)
                 .and_then(|value| u16::try_from(value).ok())
                 .ok_or(ImportError::Malformed(
                     "real_bit_depth must fit an unsigned 16-bit integer",
@@ -791,49 +879,47 @@ fn from_json(item: &Json, version: u32, report_date: u64) -> Result<FileAnalysis
     };
 
     Ok(FileAnalysis {
-        path: item.field_str("path").unwrap_or_default(),
+        path: path.to_owned(),
         source: "flaccompagnon".to_string(),
         source_version: version,
         imported_at: 0,
         result_at_ns,
-        size_bytes: item.field_u64("size_bytes").unwrap_or(0),
-        modified_unix: item.field_u64("modified_unix").unwrap_or(0),
-        file_md5: item.field_str("file_md5"),
+        size_bytes: identity_count("size_bytes")?,
+        modified_unix: identity_count("modified_unix")?,
+        file_md5,
 
-        md5_state: md5.and_then(|m| m.field_str("state")),
-        md5_detail: md5.and_then(|m| m.field_str("detail")),
+        md5_state: text(md5, "state"),
+        md5_detail: text(md5, "detail"),
 
         real_bit_depth,
-        requant_rate: item.field_f64("requant_rate"),
-        fake_stereo: item.field_optional_bool("fake_stereo"),
-        ext_mismatch: item.field_optional_bool("ext_mismatch"),
+        requant_rate: item["requant_rate"].as_f64(),
+        fake_stereo: item["fake_stereo"].as_bool(),
+        ext_mismatch: item["ext_mismatch"].as_bool(),
 
-        transcoding: detections
-            .and_then(|d| d.get("transcoding"))
-            .and_then(|value| match value {
-                Json::Bool(true) => Some("detected".to_string()),
-                Json::Bool(false) => Some("none".to_string()),
-                Json::Str(value) => Some(value.clone()),
-                _ => None,
-            }),
-        upscaling: detections.and_then(|d| d.field_optional_bool("upscaling")),
-        upsampling: detections.and_then(|d| d.field_optional_bool("upsampling")),
-        summary: detections.and_then(|d| d.field_str("summary")),
-        detail: detections.and_then(|d| d.field_str("detail")),
+        transcoding: match &detections["transcoding"] {
+            Value::Bool(true) => Some("detected".to_string()),
+            Value::Bool(false) => Some("none".to_string()),
+            Value::String(value) => Some(value.clone()),
+            _ => None,
+        },
+        upscaling: detections["upscaling"].as_bool(),
+        upsampling: detections["upsampling"].as_bool(),
+        summary: text(detections, "summary"),
+        detail: text(detections, "detail"),
 
-        cutoff_hz: item.field_f64("cutoff_hz"),
-        cutoff_ratio: item.field_f64("cutoff_ratio"),
+        cutoff_hz: item["cutoff_hz"].as_f64(),
+        cutoff_ratio: item["cutoff_ratio"].as_f64(),
 
-        dr_db: item.field_f64("dr_db"),
-        peak_dbfs: clipping.and_then(|c| c.field_f64("peak_dbfs")),
-        true_peak_dbtp: clipping.and_then(|c| c.field_f64("true_peak_dbtp")),
-        integrated_lufs: item.field_f64("integrated_lufs"),
-        clipped_samples: clipping.and_then(|c| c.field_u64("clipped_samples")),
-        clip_events: clipping.and_then(|c| c.field_u64("clip_events")),
-        clipped: clipping.and_then(|c| c.field_optional_bool("clipped")),
+        dr_db: item["dr_db"].as_f64(),
+        peak_dbfs: clipping["peak_dbfs"].as_f64(),
+        true_peak_dbtp: clipping["true_peak_dbtp"].as_f64(),
+        integrated_lufs: item["integrated_lufs"].as_f64(),
+        clipped_samples: report_count(&clipping["clipped_samples"]),
+        clip_events: report_count(&clipping["clip_events"]),
+        clipped: clipping["clipped"].as_bool(),
 
-        error: item.field_str("error"),
-        source_data: Some(item.clone()),
+        error: text(item, "error"),
+        source_data: Some(crate::physical::value_json(item.clone())),
     })
 }
 

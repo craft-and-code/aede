@@ -126,6 +126,60 @@ fn album_json_retains_exact_totals_after_loading_and_windowing() {
 }
 
 #[test]
+fn albums_accepts_saved_selection_formats_and_combines_them_with_named_filters() {
+    let library = PersonalLibrary::new();
+    let browse = r#"browse-v1:{"view":"tracks","reverse":true,"mode":"none","years":[0,9999],"alphabet":[0,26],"includeUnknownYear":true,"query":"Song"}"#;
+    let manual = aede_core::collections::ManualCollection {
+        tracks: [library.track.clone()].into(),
+        ..Default::default()
+    }
+    .encode()
+    .unwrap();
+    for expression in [browse, manual.as_str(), "title:Song OR title:Other"] {
+        for (filter, count) in [
+            (None, 1),
+            (Some("--no-compilations"), 1),
+            (Some("--compilations"), 0),
+        ] {
+            let mut args = vec!["albums", "--query", expression, "--json"];
+            args.extend(filter);
+            let result = library.run(&args);
+            assert!(result.status.success(), "{expression}: {result:?}");
+            let output = json::parse(&String::from_utf8_lossy(&result.stdout)).unwrap();
+            let rows = output.as_arr().unwrap();
+            assert_eq!(rows.len(), count, "{expression}: {filter:?}");
+            if let Some(row) = rows.first() {
+                assert_eq!(row.field_str("album").as_deref(), Some("Album"));
+            }
+        }
+    }
+}
+
+#[test]
+fn collection_query_edit_refuses_a_raw_manual_definition_before_writing() {
+    let library = PersonalLibrary::new();
+    let mut current = library.data();
+    current
+        .save_collection(LOCAL_USER, "Road", "title:Song", 1)
+        .unwrap();
+    library.save(&current);
+    let before = library.bytes();
+    let manual = aede_core::collections::ManualCollection {
+        tracks: [library.track.clone()].into(),
+        ..Default::default()
+    }
+    .encode()
+    .unwrap();
+
+    for name in ["Road", "New"] {
+        let result = library.run(&["collection", name, "--query", &manual]);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("intelligent rule"));
+        assert_eq!(library.bytes(), before);
+    }
+}
+
+#[test]
 fn nested_all_conditions_keep_query_exports_and_saved_collections_consistent() {
     use aede_core::store;
     let mut failures = Vec::new();
@@ -467,6 +521,105 @@ fn flag_values_are_refused_before_confirmation_help_or_personal_mutation() {
 }
 
 #[test]
+fn unchanged_marks_do_not_refresh_the_annotation_timestamp() {
+    let library = PersonalLibrary::new();
+    let mut personal = library.data();
+    let entry = personal.entry(LOCAL_USER, &library.track, 1);
+    entry.loved = true;
+    entry.rating = Some(4);
+    entry.tags.insert("vinyl".into());
+    let album = EntityRef::of(&library.catalog, EntityKind::Release, 0).unwrap();
+    personal.entry(LOCAL_USER, &album, 1).rating = Some(3);
+    library.save(&personal);
+    let before = library.bytes();
+    for args in [
+        vec!["love", "track", "Song"],
+        vec!["love", "album", "Album", "--remove"],
+        vec!["rate", "track", "Song", "--stars=4"],
+        vec!["tag", "track", "Song", "vinyl"],
+        vec!["tag", "track", "Song", "unknown", "--remove"],
+        vec!["tag", "album", "Album", "--remove"],
+        vec!["note", "track", "Song", "--text=preserve this note"],
+        vec!["note", "album", "Album", "--remove"],
+    ] {
+        let result = library.run(&args);
+        assert!(result.status.success(), "{args:?}: {result:?}");
+        assert_eq!(library.bytes(), before, "{args:?}");
+    }
+    let changed = library.run(&["rate", "track", "Song", "--remove"]);
+    assert!(changed.status.success(), "{changed:?}");
+    let personal = library.data();
+    let entry = personal.find(LOCAL_USER, &library.track).unwrap();
+    assert_eq!(entry.rating, None);
+    assert!(entry.updated_at > 1);
+    assert_eq!(entry.note.as_deref(), Some("preserve this note"));
+}
+
+#[test]
+fn played_remove_without_a_listen_does_not_create_personal_data() {
+    let library = PersonalLibrary::new();
+    let personal = aede_core::user::user_path(&library.dir);
+    std::fs::remove_file(&personal).unwrap();
+
+    let result = library.run(&["played", "Song", "--remove"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("has no listen on record"));
+    assert!(!personal.exists());
+}
+
+#[test]
+fn history_shows_retained_counts_without_individual_listens() {
+    use aede_core::user::PlayCount;
+
+    let library = PersonalLibrary::new();
+    let mut personal = library.data();
+    personal.counts.push(PlayCount {
+        owner: LOCAL_USER.into(),
+        track: library.track.clone(),
+        count: 2,
+        last_played: 1,
+        ..Default::default()
+    });
+    personal.counts.push(PlayCount {
+        owner: "another-owner".into(),
+        track: library.track.clone(),
+        count: 99,
+        last_played: 1,
+        ..Default::default()
+    });
+    library.save(&personal);
+    let before = library.bytes();
+    let result = library.run(&["history"]);
+    assert!(result.status.success(), "{result:?}");
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(text.contains("most played: Song (2 times)"), "{text}");
+    assert!(
+        !text.contains("99 times") && !text.contains("nothing has been played"),
+        "{text}"
+    );
+    assert_eq!(library.bytes(), before);
+}
+
+#[test]
+fn history_removal_refuses_paging_and_preserves_every_listen() {
+    let library = PersonalLibrary::new();
+    for _ in 0..2 {
+        assert!(library.run(&["played", "Song"]).status.success());
+    }
+    let before = library.bytes();
+    for option in ["--limit=1", "--offset=0", "--all"] {
+        let listing = library.run(&["history", option]);
+        assert!(listing.status.success(), "{option}: {listing:?}");
+
+        let removal = library.run(&["history", "--remove", "--yes", option]);
+        assert!(!removal.status.success(), "{option}: {removal:?}");
+        let error = String::from_utf8(removal.stderr).unwrap();
+        assert!(error.contains("pagination"), "{error}");
+        assert_eq!(library.bytes(), before, "{option}");
+    }
+}
+
+#[test]
 fn an_empty_favourites_export_keeps_its_shape_and_excludes_other_owners() {
     let library = PersonalLibrary::new();
     let mut data = library.data();
@@ -577,6 +730,33 @@ fn collection_edits_refuse_listing_options_instead_of_silently_ignoring_them() {
 }
 
 #[test]
+fn collection_listing_distinguishes_unavailable_rules_from_empty_selections() {
+    let library = PersonalLibrary::new();
+    for (name, rule) in [
+        ("Unavailable", "genre:Absent OR title:Song"),
+        ("Empty", "title:Missing"),
+        ("Available", "title:Song"),
+    ] {
+        let saved = library.run(&["collection", name, "--query", rule]);
+        assert!(saved.status.success(), "{saved:?}");
+    }
+    let before = library.bytes();
+    let result = library.run(&["collections"]);
+    assert!(result.status.success(), "{result:?}");
+    let listing = String::from_utf8(result.stdout).unwrap();
+    for (name, expected) in [("Unavailable", "?"), ("Empty", "0"), ("Available", "1")] {
+        let row = listing
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(name))
+            .unwrap();
+        assert_eq!(row.split_whitespace().nth(1), Some(expected), "{listing}");
+    }
+    let refused = library.run(&["collection", "Unavailable", "--json"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(library.bytes(), before);
+}
+
+#[test]
 fn favourites_show_a_filled_heart_and_removed_favourites_show_no_heart() {
     let library = PersonalLibrary::new();
     for (kind, command, name) in [
@@ -652,6 +832,158 @@ fn query_and_collection_exports_honour_and_validate_the_requested_window() {
         }
     }
     assert_eq!(library.bytes(), before);
+}
+
+#[test]
+fn a_scope_hint_keeps_grouped_values_and_explicit_artist_filters() {
+    let library = PersonalLibrary::new();
+    for args in [
+        ["note", "album", "Album", "--text=evening draft"],
+        ["tag", "artist", "Artist", "keep"],
+    ] {
+        let result = library.run(&args);
+        assert!(result.status.success(), "{result:?}");
+    }
+
+    let asked = r#"(note:"evening draft") AND artist.tag:keep"#;
+    let result = library.run(&["query", asked]);
+    assert!(result.status.success(), "{result:?}");
+    let output = String::from_utf8(result.stdout).unwrap();
+    let expression = output
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("aede query -- '")?
+                .strip_suffix('\'')
+        })
+        .expect("a runnable scoped query");
+    let result = library.run(&["query", expression, "--json"]);
+    assert!(result.status.success(), "{result:?}");
+    let rows = json::parse(&String::from_utf8(result.stdout).unwrap()).unwrap();
+    assert_eq!(rows.as_arr().unwrap().len(), 1);
+
+    let asked = r#"note:"evening draft" AND artist.note:"evening draft""#;
+    let result = library.run(&["query", asked]);
+    assert!(result.status.success(), "{result:?}");
+    let output = String::from_utf8(result.stdout).unwrap();
+    assert!(output.contains("nothing matches"), "{output}");
+    assert!(!output.contains("that is where you wrote it"), "{output}");
+}
+
+#[test]
+fn explicit_empty_labels_do_not_remove_every_tag() {
+    let library = PersonalLibrary::new();
+    let reference = library.track.to_token();
+    let added = library.run(&["tag", &reference, "jazz,evening"]);
+    assert!(added.status.success(), "{added:?}");
+    let before = library.bytes();
+
+    for target in [&[reference.as_str()][..], &["track", "Song"][..]] {
+        for empty in ["", ",", ", , "] {
+            let mut args = vec!["tag"];
+            args.extend_from_slice(target);
+            args.extend([empty, "--remove"]);
+            let result = library.run(&args);
+            assert!(!result.status.success(), "{args:?}: {result:?}");
+            assert_eq!(library.bytes(), before, "{args:?}");
+        }
+    }
+
+    let cleared = library.run(&["tag", &reference, "--remove"]);
+    assert!(cleared.status.success(), "{cleared:?}");
+    let data = library.data();
+    let entry = data.find(LOCAL_USER, &library.track).unwrap();
+    assert!(entry.tags.is_empty());
+    assert_eq!(entry.note.as_deref(), Some("preserve this note"));
+}
+
+#[test]
+fn annotation_tag_filters_distinguish_symbol_labels() {
+    let library = PersonalLibrary::new();
+    let mut data = library.data();
+    for (kind, tag, note) in [
+        (EntityKind::Track, "?", "question"),
+        (EntityKind::Release, "!", "exclamation"),
+        (EntityKind::Artist, "Été", "summer"),
+    ] {
+        let target = EntityRef::of(&library.catalog, kind, 0).unwrap();
+        let entry = data.entry(LOCAL_USER, &target, 1);
+        entry.tags.insert(tag.into());
+        entry.note = Some(note.into());
+    }
+    let edge = aede_core::graph::edges(&library.catalog, &Default::default())
+        .into_iter()
+        .next()
+        .unwrap()
+        .reference;
+    let entry = data.relation_entry(LOCAL_USER, &edge, 1);
+    entry.tags.extend(["?", "Été"].map(String::from));
+    library.save(&data);
+    let before = library.bytes();
+    let id = edge.id();
+
+    for (tag, note, relation) in [
+        ("?", Some("question"), Some(id.as_str())),
+        ("!", Some("exclamation"), None),
+        ("ete", Some("summer"), Some(id.as_str())),
+        ("★", None, None),
+    ] {
+        let filter = format!("--tag={tag}");
+        for (command, key, expected) in [("notes", "note", note), ("relations", "id", relation)] {
+            let result = library.run(&[command, &filter, "--json"]);
+            assert!(result.status.success(), "{command} {filter}: {result:?}");
+            let rows = json::parse(&String::from_utf8(result.stdout).unwrap()).unwrap();
+            let rows = rows.as_arr().unwrap();
+            assert_eq!(
+                rows.len(),
+                usize::from(expected.is_some()),
+                "{command} {filter}"
+            );
+            let first = rows.first().and_then(|row| row.field_str(key));
+            assert_eq!(first.as_deref(), expected, "{command} {filter}");
+        }
+    }
+    assert_eq!(library.bytes(), before);
+}
+
+#[test]
+fn relation_tag_removal_distinguishes_symbols_and_preserves_the_note() {
+    let library = PersonalLibrary::new();
+    let edge = aede_core::graph::edges(&library.catalog, &Default::default())
+        .into_iter()
+        .next()
+        .unwrap()
+        .reference;
+    let mut data = library.data();
+    let entry = data.relation_entry(LOCAL_USER, &edge, 1);
+    entry.tags.extend(["?", "!", "★", "Été"].map(String::from));
+    entry.note = Some("Keep this relationship note".into());
+    data.relation_entry("another-owner", &edge, 1)
+        .tags
+        .insert("?".into());
+    library.save(&data);
+
+    let id = edge.id();
+    for (label, expected) in [
+        ("--tag=?", &["!", "Été", "★"][..]),
+        ("--tag=ete", &["!", "★"]),
+    ] {
+        let result = library.run(&["relation", &id, label, "--remove"]);
+        assert!(result.status.success(), "{result:?}");
+        let data = library.data();
+        let saved = data
+            .find_relation_in(&library.catalog, LOCAL_USER, &edge)
+            .unwrap();
+        assert_eq!(saved.note.as_deref(), Some("Keep this relationship note"));
+        assert_eq!(
+            saved.tags.iter().map(String::as_str).collect::<Vec<_>>(),
+            expected
+        );
+        let other = data
+            .find_relation_in(&library.catalog, "another-owner", &edge)
+            .unwrap();
+        assert!(other.tags.contains("?"));
+    }
 }
 
 #[test]

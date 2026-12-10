@@ -234,8 +234,8 @@ impl Builder {
             Some(_) => text::folder(&file_folder).to_string(),
             None => file_folder,
         };
-        let artist_names = credited(tags, "artists", "artist");
-        let album_artist_names = credited(tags, "albumartists", "albumartist");
+        let artist_names = credited(&tags.fields, "artists", "artist");
+        let album_artist_names = credited(&tags.fields, "albumartists", "albumartist");
 
         let artist_ids: Vec<Id> = artist_names
             .iter()
@@ -603,7 +603,7 @@ impl Builder {
             // restates the others can only be asked of the list it belongs to,
             // and `PERFORMER` is where a collaboration is habitually written
             // out twice — once per musician, then once as the joint credit.
-            for name in credited_under(&item.tags, role) {
+            for name in credited_under(item.tags.all(role)) {
                 let id = self.intern_artist(&name);
                 self.push_credit(id, EntityKind::Track, track_id, role);
             }
@@ -619,7 +619,7 @@ impl Builder {
             .filter(|key| key.starts_with("performer:") && key.len() > "performer:".len())
         {
             let instrument = key["performer:".len()..].trim();
-            for (order, name) in credited_under(&item.tags, key).into_iter().enumerate() {
+            for (order, name) in credited_under(item.tags.all(key)).into_iter().enumerate() {
                 let id = self.intern_artist(&name);
                 let credited_as = self
                     .catalog
@@ -651,7 +651,7 @@ impl Builder {
         }
         if let Some(rid) = entities.release_id {
             for &(tag, role) in ALBUM_ROLE_TAGS {
-                for name in credited_under(&item.tags, tag) {
+                for name in credited_under(item.tags.all(tag)) {
                     let id = self.intern_artist(&name);
                     self.push_credit(id, EntityKind::Release, rid, role);
                 }
@@ -934,7 +934,7 @@ fn named_tags(tags: &RawTags) -> Vec<super::identity::Said> {
         // Resolved exactly as the credit itself is, or the two would disagree
         // about how many artists a file names — and this pre-pass would call a
         // collaboration one artist while the walk called it two.
-        let names = credited(tags, plural, single);
+        let names = credited(&tags.fields, plural, single);
         let (Some(mbid), [name]) = (only_one(tags.all(tag)), names.as_slice()) else {
             continue;
         };
@@ -962,11 +962,16 @@ fn named_tags(tags: &RawTags) -> Vec<super::identity::Said> {
 /// Each value still goes through [`text::split_artists`], because a tagger that
 /// writes `ARTISTS` as one joined value is not rare either, and splitting a
 /// value that holds one name gives that name back.
-fn credited(tags: &RawTags, plural: &str, single: &str) -> Vec<String> {
-    let named = credited_under(tags, plural);
+pub(crate) fn credited(
+    tags: &std::collections::BTreeMap<String, Vec<String>>,
+    plural: &str,
+    single: &str,
+) -> Vec<String> {
+    let names = |key| tags.get(key).map_or(&[][..], Vec::as_slice);
+    let named = credited_under(names(plural));
     match named.is_empty() {
         false => named,
-        true => credited_under(tags, single),
+        true => credited_under(names(single)),
     }
 }
 
@@ -977,8 +982,8 @@ fn credited(tags: &RawTags, plural: &str, single: &str) -> Vec<String> {
 /// judges a name against the *rest of its own tag*, so the list has to be
 /// gathered before anything is dropped from it. See that function for why a
 /// joint credit sitting beside its members is a duplicate rather than a band.
-fn credited_under(tags: &RawTags, tag: &str) -> Vec<String> {
-    text::without_restatements(split_all(tags.all(tag)))
+fn credited_under(values: &[String]) -> Vec<String> {
+    text::without_restatements(split_all(values))
 }
 
 /// The only value there is, when there is exactly one.
@@ -1032,19 +1037,9 @@ fn finalize(catalog: &mut Catalog) {
         let Some(rid) = track.release_id else {
             continue;
         };
-        let file = &catalog.files[track.file_id as usize];
-        let raw = match catalog.image_entry(track) {
-            Some(entry) if !entry.is_cue() => entry.tags.first_of(&["originaldate", "date"]),
-            cue => cue
-                .and_then(|entry| entry.tags.first("date"))
-                .or_else(|| file.first_tag("originaldate"))
-                .or_else(|| file.first_tag("date")),
-        }
-        .unwrap_or("");
-        if raw.is_empty() {
+        let Some((raw, year)) = catalog.track_date(track) else {
             continue;
-        }
-        let year = text::extract_year(raw);
+        };
         let entry = years.entry(rid).or_insert((None, None));
         if entry.1.is_none() || (year.is_some() && year < entry.1) {
             *entry = (Some(raw.to_string()), year);

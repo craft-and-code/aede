@@ -18,16 +18,18 @@ pub fn show_work(args: &Args) -> Res {
     let held = sources::load(&sources::sources_path(&data_dir(args)))?.unwrap_or_default();
     let artists = aede_core::credit_artists::CreditArtists::new(&catalog, &held);
     let family = held.work_parent_links(&catalog);
-    let found = catalog.find_works(&query);
+    let mut found = catalog.find_works(&query);
     let mut sourced = held.find_sourced_works(&catalog, &query);
     sourced.retain(|work| !found.iter().any(|local| same_id(&local.mbid, &work.mbid)));
     let wanted = text::normalize(&query);
     let mut parent_only: BTreeMap<String, (String, String)> = BTreeMap::new();
     for link in family.iter().filter(|link| link.trusted) {
-        let title = text::normalize(&link.parent.title);
-        if same_id(&link.parent.mbid, &query)
-            || (!wanted.is_empty() && (title == wanted || title.contains(&wanted)))
-        {
+        let title_matches = if wanted.is_empty() {
+            link.parent.title.trim() == query.trim()
+        } else {
+            text::normalize(&link.parent.title).contains(&wanted)
+        };
+        if same_id(&link.parent.mbid, &query) || title_matches {
             let (mbid, title) = parent_only
                 .entry(id_key(&link.parent.mbid).into_owned())
                 .or_insert_with(|| (link.parent.mbid.clone(), String::new()));
@@ -43,6 +45,15 @@ pub fn show_work(args: &Args) -> Res {
         !found.iter().any(|work| same_id(&work.mbid, mbid))
             && !sourced.iter().any(|work| same_id(&work.mbid, mbid))
     });
+    let exact = |id: &str| same_id(id, &query);
+    if found.iter().any(|work| exact(&work.mbid))
+        || sourced.iter().any(|work| exact(&work.mbid))
+        || parent_only.values().any(|(mbid, _)| exact(mbid))
+    {
+        found.retain(|work| exact(&work.mbid));
+        sourced.retain(|work| exact(&work.mbid));
+        parent_only.retain(|_, (mbid, _)| exact(mbid));
+    }
     let count = found.len() + sourced.len() + parent_only.len();
     if count == 0 {
         return Err(format!("no work matches \"{query}\"").into());

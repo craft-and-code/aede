@@ -27,6 +27,7 @@ impl Library {
                 tags.insert("album", artist);
                 tags.insert("title", artist);
                 tags.insert("producer", artist);
+                tags.insert("genre", ["Ambient", "Jazz", "Rock"][i]);
                 if i == 0 {
                     tags.insert("composer", artist);
                 }
@@ -86,6 +87,18 @@ fn pagination_applies_to_human_and_json_lists_without_changing_totals() {
         artists[0].get("name").and_then(|v| v.as_str()),
         Some("Beta")
     );
+    for (key, name) in [("writers", "Beta"), ("genres", "Jazz")] {
+        let rows = report
+            .get("top")
+            .unwrap()
+            .get(key)
+            .unwrap()
+            .as_arr()
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{key}: {out}");
+        assert_eq!(rows[0].field_str("name").as_deref(), Some(name));
+        assert_eq!(rows[0].field_u64("tracks"), Some(1));
+    }
     let formats = report.get("by_codec").unwrap().as_arr().unwrap();
     assert_eq!(formats.len(), 1);
     assert_eq!(
@@ -119,16 +132,16 @@ fn pagination_applies_to_human_and_json_lists_without_changing_totals() {
         3
     );
     let beyond = json::parse(&library.run(&["--offset=100", "--json"])).unwrap();
-    assert!(
-        beyond
+    for key in ["artists", "writers", "genres"] {
+        let rows = beyond
             .get("top")
             .unwrap()
-            .get("artists")
+            .get(key)
             .unwrap()
             .as_arr()
-            .unwrap()
-            .is_empty()
-    );
+            .unwrap();
+        assert!(rows.is_empty(), "{key}: {rows:?}");
+    }
 }
 
 #[test]
@@ -317,6 +330,11 @@ fn labels_sort_track_and_album_counts_independently_with_stable_pages() {
         !human.contains("Alpha Label") && !human.contains("Beta Label"),
         "{human}"
     );
+    let gamma = human
+        .lines()
+        .find(|line| line.contains("Gamma Label"))
+        .unwrap();
+    assert_eq!(gamma.matches('█').count(), 10, "{human}");
 }
 
 #[test]
@@ -413,6 +431,12 @@ fn sourced_country_exports_keep_sorted_windows_and_numeric_totals() {
     let human = text(&["--sort=name", "--offset=1", "--limit=1"]);
     assert!(human.contains("United Kingdom"));
     assert!(!human.contains("France"));
+    let human = text(&["--sort=name-", "--limit=1"]);
+    let uk = human
+        .lines()
+        .find(|line| line.contains("United Kingdom") && line.contains('█'))
+        .unwrap();
+    assert_eq!(uk.matches('█').count(), 10, "{human}");
     for (sort, expected) in [
         ("name", ["France", "United Kingdom"]),
         ("name-", ["United Kingdom", "France"]),
@@ -578,7 +602,7 @@ fn genre_and_label_exports_honour_and_validate_track_windows_before_output() {
 }
 
 #[test]
-fn m0_audit_human_navigation_reports_the_selected_programme_quality() {
+fn m0_audit_navigation_and_search_use_selected_programme_metadata() {
     let source =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/data-images/bridge.iso");
     let source_before = std::fs::read(&source).unwrap();
@@ -619,19 +643,24 @@ fn m0_audit_human_navigation_reports_the_selected_programme_quality() {
             }
             entry.tags.insert("tracknumber", (index + 1).to_string());
         }
+        metadata.entries[0]
+            .tags
+            .insert("comment", "Réédition témoin");
+        let mut image_tags = tags::RawTags {
+            data_image: Some(metadata),
+            properties: tags::AudioProperties {
+                codec: "data-image".into(),
+                container: "iso".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        image_tags.insert("comment", "Container-only gloss");
         let image = ScannedFile {
             path: "/music/disc.iso".into(),
             size: 20_000_000,
             mtime: 1,
-            tags: tags::RawTags {
-                data_image: Some(metadata),
-                properties: tags::AudioProperties {
-                    codec: "data-image".into(),
-                    container: "iso".into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
+            tags: image_tags,
             folder_cover: None,
             sidecar: None,
             integrity: None,
@@ -656,6 +685,7 @@ fn m0_audit_human_navigation_reports_the_selected_programme_quality() {
             ("album", "Ordinary album"),
             ("title", "Third"),
             ("tracknumber", "1"),
+            ("comment", "Standalone observation"),
         ] {
             ordinary_tags.insert(key, value);
         }
@@ -733,6 +763,38 @@ fn m0_audit_human_navigation_reports_the_selected_programme_quality() {
             let text = String::from_utf8(output.stdout).unwrap();
             if text.contains("DATA-IMAGE") || expected.iter().any(|label| !text.contains(label)) {
                 failures.push(format!("sqlite={sqlite}, {arguments:?}: expected selected qualities {expected:?}; output:\n{text}"));
+            }
+        }
+        for (term, expected) in [
+            ("reedition temoin", Some(("First", "Réédition témoin"))),
+            ("container-only gloss", None),
+            (
+                "standalone observation",
+                Some(("Third", "Standalone observation")),
+            ),
+        ] {
+            let result = Command::new(env!("CARGO_BIN_EXE_aede"))
+                .args(["search", term, "--comments", "--json"])
+                .arg("--data")
+                .arg(&library.0)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "sqlite={sqlite}, {term}: {result:?}"
+            );
+            let text = String::from_utf8(result.stdout).unwrap();
+            let json = json::parse(&text).unwrap();
+            let rows = json.as_arr().unwrap();
+            assert_eq!(
+                rows.len(),
+                usize::from(expected.is_some()),
+                "{term}: {text}"
+            );
+            if let Some((title, comment)) = expected {
+                assert_eq!(rows[0].field_str("found_in").as_deref(), Some("comment"));
+                assert_eq!(rows[0].field_str("name").as_deref(), Some(title));
+                assert_eq!(rows[0].field_str("context").as_deref(), Some(comment));
             }
         }
         for (name, bytes) in snapshots {

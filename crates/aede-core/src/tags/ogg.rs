@@ -153,6 +153,9 @@ pub(crate) fn flac_pictures(
     let packets = reassemble_packets(&parse_pages(&head), serial, limit);
     let mut images = Vec::new();
     for (_, body) in flac_mapping::blocks(&packets).filter(|(kind, _)| *kind == 6) {
+        if !flac_mapping::picture_has_data(body)? {
+            continue;
+        }
         let (picture, _) = lofty::picture::Picture::from_flac_bytes(
             body,
             false,

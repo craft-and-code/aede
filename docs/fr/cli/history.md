@@ -2,13 +2,19 @@
 
 history affiche les écoutes de la plus récente à la plus ancienne, avec résumé/compteurs. play enregistre automatiquement ; played ajoute une écoute extérieure. La pagination règle l’affichage, pas les enregistrements mémorisés.
 
+Le résumé de la piste la plus écoutée s’appuie sur les compteurs conservés, même si les écoutes individuelles correspondantes ne figurent plus dans le journal.
+
 --remove demande l’effacement de tout l’historique, pas seulement la page visible. --yes évite la confirmation. played TITRE --remove retire plutôt la dernière écoute d’une seule piste. Effacer l’historique ne supprime ni musique ni notes.
+
+`--limit`, `--offset` et `--all` servent à consulter l’historique. Toute commande qui combine l’une de ces options avec `--remove` est refusée avant la confirmation ou l’effacement.
 
 L’effacement inclut les visites radio, podcast et vidéo conservées, y compris après import, ainsi que les scrobbles clients du propriétaire courant. La confirmation et le bilan comptent les mêmes événements. Les totaux cumulés externes et les enregistrements qui évitent les doublons lors des nouvelles tentatives gardent leur durée de vie distincte.
 
 La CLI actuelle n’exporte pas history en CSV/JSON/--output. Utiliser backup pour le préserver. Données personnelles dans user.json ; rules les exclut volontairement.
 
 La lecture du magasin personnel et les imports personnels complets refusent les dates, durées et compteurs non nuls de type invalide ou hors de leur plage entière non signée, ainsi que les indicateurs de fin d’écoute qui ne sont pas booléens. Une preuve invalide ne peut donc pas devenir silencieusement une date à zéro, une durée ou un compteur nul, ou une écoute incomplète lors d’une sauvegarde ultérieure. Les valeurs zéro/faux par défaut des anciens champs absents ou nuls et la récupération des compteurs d’écoutes terminées restent compatibles.
+
+Chaque écoute native ou compteur doit indiquer une référence de piste lisible et non vide. Une piste absente du catalogue actuel conserve une référence valide en attente de rattachement.
 
 ## Syntaxe et arguments
 

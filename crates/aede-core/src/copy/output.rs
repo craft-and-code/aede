@@ -23,6 +23,20 @@ pub(super) fn regular_source(source: &Path) -> Result<std::fs::Metadata, String>
     Ok(metadata)
 }
 
+pub(super) fn validate_source_snapshot(
+    source: &Path,
+    before: &std::fs::Metadata,
+) -> Result<(), String> {
+    let after = regular_source(source)?;
+    if !crate::scan::same_file_snapshot(before, &after) {
+        return Err(format!(
+            "{}: source changed during transfer; retry when stable",
+            source.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Tests hard-link publication inside an isolated directory, before transfer.
 ///
 /// Call only for a real transfer with new outputs and without explicit
@@ -271,8 +285,7 @@ impl Drop for TemporaryOutput {
 /// An unrelated destination must not be allocated in full to resume a playlist.
 pub fn file_matches_bytes(path: &Path, mut expected: &[u8]) -> Result<bool, String> {
     use std::io::BufRead;
-    validate_source(path)?;
-    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let file = open_comparison_input(path)?;
     if file.metadata().map_err(|error| error.to_string())?.len() != expected.len() as u64 {
         return Ok(false);
     }
@@ -294,23 +307,41 @@ pub fn file_matches_bytes(path: &Path, mut expected: &[u8]) -> Result<bool, Stri
     }
 }
 
-/// Compares file contents using fixed-size buffers, independent of file size.
+fn open_comparison_input(path: &Path) -> Result<std::fs::File, String> {
+    crate::tags::bytes::open_regular(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Compares ordinary file contents using fixed-size buffers, independent of file size.
 pub fn files_match(left: &Path, right: &Path) -> Result<bool, String> {
+    let left = open_comparison_input(left)?;
+    let size = left.metadata().map_err(|error| error.to_string())?.len();
+    file_matches_reader(left, size, right)
+}
+
+pub(super) fn file_matches_reader(
+    mut left: impl std::io::Read,
+    size: u64,
+    right: &Path,
+) -> Result<bool, String> {
     use std::io::Read;
-    let mut left = std::fs::File::open(left).map_err(|error| error.to_string())?;
-    let mut right = std::fs::File::open(right).map_err(|error| error.to_string())?;
-    if left.metadata().map_err(|error| error.to_string())?.len()
-        != right.metadata().map_err(|error| error.to_string())?.len()
-    {
+    let mut right = open_comparison_input(right)?;
+    if size != right.metadata().map_err(|error| error.to_string())?.len() {
         return Ok(false);
     }
     let mut a = vec![0; 1 << 20];
     let mut b = vec![0; 1 << 20];
+    let mut remaining = size;
     loop {
         let n = left.read(&mut a).map_err(|error| error.to_string())?;
         if n == 0 {
-            return Ok(right.read(&mut b).map_err(|error| error.to_string())? == 0);
+            return Ok(
+                remaining == 0 && right.read(&mut b).map_err(|error| error.to_string())? == 0
+            );
         }
+        let Some(unread) = remaining.checked_sub(n as u64) else {
+            return Ok(false);
+        };
+        remaining = unread;
         right
             .read_exact(&mut b[..n])
             .map_err(|error| error.to_string())?;

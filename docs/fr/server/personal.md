@@ -308,6 +308,8 @@ La capacité `podcast_history_v1` ajoute `podcast=true` au même historique. Le 
 
 `GET`/`POST /api/me/v1/listen-later` (`listen_later_v1`) partagent les sélections privées de pistes/albums et les albums principaux ou collaborations interprétées d’un artiste. Le corps `{reference,selected}` rend les relances idempotentes ; le propriétaire vient uniquement du compte et les auditeurs ne peuvent pas modifier la liste. Le retrait automatique exige toutes les portions audio depuis l’ajout, éventuellement sur plusieurs sessions, et une vraie fin de source acquittée. Les anciennes écoutes et les sauts ne remplissent pas les portions manquantes. Voir [le contrat du cœur](../../design/listen-later.md) pour la conservation, les limites et les changements de source.
 
+Pour une piste délimitée par un CUE APE, les portions écoutées et l’achèvement sont liés aux positions de début et de fin. Les anciennes données sans ces positions sont exclues de la progression actuelle. Un lien répété dans le catalogue compte une seule fois pour la sélection d’un album ou d’un label.
+
 Les classements `home_statistics_v2` acceptent tous 5, 10, 25, 50 et 100 résultats (20 reste compatible). `last_compilation` distingue la dernière compilation du dernier album hors compilation.
 
 
@@ -426,6 +428,8 @@ La capacité `account_backup_v1` ajoute `GET /api/me/v1/backup?kind=account` et 
 Le fichier `aede-account.json`, au format `aede-account-backup` version 1, contient favoris, annotations, notes, étoiles, historiques, listes de lecture, collections, éditions préférées, exclusions, préférences et objets physiques du compte, avec leurs photos originales. Les choix communs de classement et les identités de fichiers restent propres à l’installation. Un magasin illisible ou une photo originale manquante empêche un export incomplet. Le document est limité à 64 Mio et les originaux ont une borne inférieure avant encodage.
 
 Les décisions de rattachement conservent leurs instantanés d’annulation. Le changement de propriétaire portable s’applique aussi à ces instantanés : une décision importée reste réversible pour le compte destinataire tant que ses données sont inchangées. Un enregistrement d’annulation illisible refuse l’archive au lieu de disparaître silencieusement, y compris dans les anciens exports dont les propriétaires imbriqués sont incohérents. Réexporter les données conservées à la source produit une archive cohérente.
+
+Lorsqu’un autre compte détient déjà l’identifiant d’une collection ou d’une playlist, l’élément restauré reçoit un nouvel identifiant stable. Les instantanés d’annulation utilisent le même identifiant pour les playlists concernées. Restaurer la même archive avec les mêmes données conservées réutilise ces identifiants.
 
 Le POST reçoit `{kind:"account",document,apply:false}` pour préparer un aperçu sans écriture. L’application explicite du même document utilise `apply:true`, `revision` et `document_revision` renvoyées par cet aperçu. Une modification des données du compte ou un changement de destination invalide l’aperçu avec 409 ; l’activité d’un autre compte ne l’invalide pas. Une archive globale, un propriétaire portable étranger ou `preserve_local_admin:true` est refusé. La capacité de traitement est réservée avant la lecture du corps, bornée à trente secondes.
 

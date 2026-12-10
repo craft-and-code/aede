@@ -117,6 +117,29 @@ impl Target {
         self.row().2
     }
 
+    pub(super) fn validate_encoded_format(
+        self,
+        properties: &crate::tags::AudioProperties,
+    ) -> Result<(), String> {
+        let container = properties.container.as_str();
+        let codec = properties.codec.as_str();
+        if matches!(
+            (self, container, codec),
+            (Self::Mp3, "mp3", "mp3")
+                | (Self::Opus, "ogg", "opus")
+                | (Self::Aac, "mp4", "aac")
+                | (Self::Vorbis, "ogg", "vorbis")
+                | (Self::Flac, "flac", "flac")
+                | (Self::Wav, "wav", "pcm" | "pcm_float")
+        ) {
+            return Ok(());
+        }
+        Err(format!(
+            "encoded output contains {codec:?} in {container:?}, expected .{}",
+            self.extension()
+        ))
+    }
+
     /// Whether a cover embedded in the source can travel into this target at
     /// all. `false` here is not this code declining to carry it — ffmpeg
     /// itself refuses to mux a picture stream into `wav`, `opus` or `vorbis`
@@ -282,14 +305,20 @@ pub fn estimated_size(
     source: u64,
 ) -> u64 {
     match target.nominal_kbps(quality) {
+        // The metadata can omit a duration or round it down to zero. Use the
+        // known input size as a fallback estimate for a nonempty conversion.
+        Some(_) if duration_ms == 0 => source,
         // kbps is kilobits per second, so a millisecond holds kbps/8 bytes:
         // ms × kbps ÷ 8. Dividing by 8000 instead — seconds and bits confused
         // in one step — made every estimate a thousand times too small, and a
         // card that could "obviously" hold the whole library. A test caught it.
-        Some(kbps) => duration_ms.saturating_mul(kbps as u64) / 8,
+        Some(kbps) => {
+            let bytes = u128::from(duration_ms) * u128::from(kbps) / 8;
+            u64::try_from(bytes).unwrap_or(u64::MAX)
+        }
         // Lossless from lossless: FLAC lands around 60 % of PCM on real music,
         // and PCM from FLAC around the inverse.
-        None if target == Target::Flac => source.saturating_mul(3) / 5,
+        None if target == Target::Flac => (u128::from(source) * 3 / 5) as u64,
         None => source.saturating_mul(2),
     }
 }
@@ -327,6 +356,9 @@ pub fn validate_conversion(
         return Err(
             "cannot preserve unknown source PCM precision in a lossless conversion; copy the source unchanged or choose an explicit lossy target".into(),
         );
+    }
+    if target == Target::Wav && properties.codec != "dsd" {
+        wav_encoding(properties)?;
     }
     Ok(())
 }
@@ -383,15 +415,19 @@ pub fn convert_with_dsd_rate(
             return Err("quality is not supported by the selected encoder".into());
         }
     }
-    super::validate_source(source)?;
     // Absolute input prevents a literal filename such as `pipe:123` from
     // becoming an ffmpeg protocol, and keeps local conversion local.
-    let source = source.canonicalize().map_err(|error| error.to_string())?;
-    if destination.canonicalize().is_ok_and(|path| path == source) {
+    let admitted = source.canonicalize().map_err(|error| error.to_string())?;
+    let source_snapshot = super::output::regular_source(&admitted)?;
+    if destination
+        .canonicalize()
+        .is_ok_and(|path| path == admitted)
+    {
         return Err("source and destination are the same file".into());
     }
     let temporary = super::TemporaryOutput::new(destination)?;
-    encode(ffmpeg, &source, temporary.path(), target, quality, rate)?;
+    encode(ffmpeg, &admitted, temporary.path(), target, quality, rate)?;
+    super::output::validate_source_snapshot(source, &source_snapshot)?;
     temporary.publish()
 }
 
@@ -445,12 +481,13 @@ fn encode(
         .arg(source)
         .args(["-map", "0:a"]);
 
-    // The cover, where the container holds one. `?` makes the stream optional,
-    // so a file without art is converted rather than refused.
+    // Map optional covers without copying ordinary video streams into audio.
     if target.keeps_embedded_art() {
         command.args([
             "-map",
             "0:v?",
+            "-map",
+            "-0:V?",
             "-c:v",
             "copy",
             "-disposition:v:0",
@@ -500,12 +537,16 @@ fn encode(
         .map_err(|error| format!("ffmpeg could not be reaped: {error}"))?;
     let diagnostic = diagnostic.map_err(|error| format!("cannot read ffmpeg errors: {error}"))?;
     if status.success() {
+        if super::output::regular_destination(destination)?.is_none_or(|file| file.len() == 0) {
+            return Err("ffmpeg finished without producing a nonempty output".into());
+        }
+        let written = crate::tags::read(destination)
+            .map_err(|error| format!("cannot read encoded output: {error}"))?
+            .properties;
+        target.validate_encoded_format(&written)?;
         if target.lossless() {
             let source = crate::tags::read(source)
                 .map_err(|error| format!("cannot read source precision: {error}"))?
-                .properties;
-            let written = crate::tags::read(destination)
-                .map_err(|error| format!("cannot read encoded precision: {error}"))?
                 .properties;
             verify_lossless_properties(&source, &written)?;
         }
@@ -564,27 +605,41 @@ fn wav_codec(source: &Path) -> Result<&'static str, String> {
     let properties = crate::tags::read(source)
         .map_err(|error| format!("cannot determine source PCM precision: {error}"))?
         .properties;
+    wav_encoding(&properties).map(|(codec, _)| codec)
+}
+
+fn wav_encoding(properties: &crate::tags::AudioProperties) -> Result<(&'static str, u8), String> {
     if matches!(properties.codec.as_str(), "pcm_float" | "fl32" | "fl64") {
         return match properties.bit_depth {
-            Some(32) => Ok("pcm_f32le"),
-            Some(64) => Ok("pcm_f64le"),
+            Some(32) => Ok(("pcm_f32le", 4)),
+            Some(64) => Ok(("pcm_f64le", 8)),
             _ => Err("cannot preserve unsupported floating-point WAV precision".into()),
         };
     }
     match properties.bit_depth {
-        Some(1..=16) => Ok("pcm_s16le"),
-        Some(17..=24) => Ok("pcm_s24le"),
-        Some(25..=32) => Ok("pcm_s32le"),
+        Some(1..=16) => Ok(("pcm_s16le", 2)),
+        Some(17..=24) => Ok(("pcm_s24le", 3)),
+        Some(25..=32) => Ok(("pcm_s32le", 4)),
         _ => Err("cannot preserve unknown or unsupported source PCM precision in WAV".into()),
     }
 }
 
-/// Longest a converted file's playing time may differ from its source.
-///
-/// Encoders pad and trim: an MP3 frame is 1152 samples and the encoder delay is
-/// real, so an exact match would fail on correct output. Two seconds is far
-/// larger than any of that and far smaller than a truncated encode.
+pub(super) fn estimated_wave_size(properties: &crate::tags::AudioProperties) -> Option<u64> {
+    let rate = properties.sample_rate.filter(|&rate| rate > 0)?;
+    let channels = properties.channels.filter(|&channels| channels > 0)?;
+    let (_, bytes_per_sample) = wav_encoding(properties).ok()?;
+    // The catalogue can round down to whole milliseconds. WAV still needs
+    // every output sample slot regardless of how well the source compresses.
+    let duration = u128::from(properties.duration_ms?) + 1;
+    let frames = (duration * u128::from(rate)).div_ceil(1000);
+    let bytes = frames * u128::from(channels) * u128::from(bytes_per_sample) + 44;
+    Some(u64::try_from(bytes).unwrap_or(u64::MAX))
+}
+
+/// Maximum allowance for encoder delay, padding or differing duration estimates.
 const DURATION_TOLERANCE_MS: u64 = 2_000;
+/// Retain a modest allowance for trimming on tracks shorter than a second.
+const SHORT_TRACK_MIN_TRIM_TOLERANCE_MS: u64 = 250;
 
 /// Checks a converted file the only way a converted file can be checked.
 ///
@@ -611,11 +666,16 @@ pub fn verify(destination: &Path, expected_ms: Option<u64>) -> Result<(), String
     let Some(expected) = expected_ms.filter(|ms| *ms > 0) else {
         return Ok(());
     };
-    if written.abs_diff(expected) > DURATION_TOLERANCE_MS {
+    // Applying the full two-second shortfall to short tracks could accept
+    // an output containing only one frame of the original programme.
+    let trim_tolerance = expected
+        .div_ceil(2)
+        .clamp(SHORT_TRACK_MIN_TRIM_TOLERANCE_MS, DURATION_TOLERANCE_MS);
+    if expected.saturating_sub(written) > trim_tolerance
+        || written.saturating_sub(expected) > DURATION_TOLERANCE_MS
+    {
         return Err(format!(
-            "the result lasts {} where the source lasts {}: the encode was cut short",
-            crate::text::format_duration(written),
-            crate::text::format_duration(expected)
+            "encoded audio lasts {written} ms, outside the tolerance for a source of {expected} ms"
         ));
     }
     Ok(())

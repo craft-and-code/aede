@@ -2,9 +2,13 @@
 
 track cherche un titre local et montre position dans l’édition, propriétés, crédits, annotations et preuves externes. --artist/--album/--comment limitent les homonymes avant pagination. Mettre le titre d’abord : une option de nom absorbe les mots suivants jusqu’à la prochaine option.
 
+Une référence `track:…` ouvre la piste exacte. Les liens de recherche et de navigation l’utilisent aussi lorsque plusieurs pistes portent le même titre.
+
 --lyrics affiche les paroles intégrées ou .lrc sans rien télécharger. --json sépare crédits locaux, crédits sourcés d’enregistrement/œuvre, édition exacte et provenance d’œuvre parente. Les analyses importées sont attribuées, pas présentées comme fraîchement mesurées.
 
 Le JSON est écrit dans le terminal, ou dans le fichier demandé avec `--output`, avec les mêmes champs détaillés. Tous les formats utilisent les mêmes pistes sélectionnées après filtrage et pagination.
+
+Un numéro de disque égal à zéro est traité comme non renseigné sur la fiche piste. Dans la liste des pistes d’un album à plusieurs disques, ces pistes sont affichées sous le disque 1. Le JSON de la fiche piste conserve le zéro d’origine.
 
 Continue ouvre enregistrement, œuvres, album et artistes. Un enregistrement identifie une interprétation ; une piste la place dans une édition. CSV/M3U utilisent les fichiers correspondants. Ajouter artiste/album devant trop d’homonymes plutôt que supposer la première bonne édition.
 
@@ -13,10 +17,10 @@ La section **Yours** affiche les marques personnelles et un compteur positif d�
 ## Syntaxe et arguments
 
 ```text
-aede track <title>
+aede track <title|track:REFERENCE>
 ```
 
-Titre de piste d’abord, puis filtres de noms.
+Indiquer d’abord le titre ou la référence entre guillemets, puis les éventuels filtres.
 
 ## Options de cette commande
 

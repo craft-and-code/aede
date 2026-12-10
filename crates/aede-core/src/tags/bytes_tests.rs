@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn bitrate_estimates_do_not_wrap_above_the_catalogue_range() {
+    let largest_multiple = u64::from(u32::MAX) / 8;
+    for (bytes, ms, expected) in [
+        (16_000, 1_000, Some(128)),
+        (largest_multiple, 1, Some(u32::MAX - 7)),
+        (largest_multiple + 1, 1, None),
+        (u64::MAX, u64::MAX, Some(8)),
+        (16_000, 0, None),
+    ] {
+        assert_eq!(
+            bitrate_kbps(bytes, ms),
+            expected,
+            "{bytes} bytes in {ms} ms"
+        );
+    }
+}
+
+#[test]
 fn cursor_bounds_reads() {
     let data = [1u8, 2, 3];
     let mut c = Cursor::new(&data);

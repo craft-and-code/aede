@@ -58,6 +58,55 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn a_catalogue_from_a_newer_version_is_preserved_in_preview_and_on_scan() {
+    let sandbox = Sandbox::new();
+    let song = sandbox.fixture("music/song.flac");
+    let root = song.parent().unwrap().to_str().unwrap();
+    let source_before = std::fs::read(&song).unwrap();
+    let data = sandbox.0.join("data");
+    sandbox.run(&data, &[root, "--json"]);
+    let catalog = aede_core::store::catalog_path(&data);
+    let mut future = json::parse(&std::fs::read_to_string(&catalog).unwrap()).unwrap();
+    let version = aede_core::store::FORMAT_VERSION + 1;
+    future.set("format_version", version.into());
+    future.set("future_field", "preserve this evidence".into());
+    let unchanged = future.to_string_pretty();
+    std::fs::write(&catalog, &unchanged).unwrap();
+    let snapshot = || {
+        [
+            "catalog.json",
+            "conclusions.json",
+            "sources.json",
+            "user.json",
+        ]
+        .map(|name| std::fs::read(data.join(name)).ok())
+    };
+    let before = snapshot();
+
+    for flags in [
+        &["--dry-run", "--json"][..],
+        &["--full"][..],
+        &["--replace"][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_aede"))
+            .arg("--data")
+            .arg(&data)
+            .args(["scan", root])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{flags:?}: {output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains(&format!("version {version}")) && error.contains("newer"),
+            "{error}"
+        );
+        assert_eq!(snapshot(), before, "{flags:?}");
+    }
+    assert_eq!(std::fs::read(song).unwrap(), source_before);
+}
+
+#[test]
 #[cfg(unix)]
 fn scan_previews_display_literal_changes_and_failures_without_rewriting_stores() {
     use std::io::Write;
@@ -150,6 +199,41 @@ fn scan_previews_display_literal_changes_and_failures_without_rewriting_stores()
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
     assert!(failures.is_empty(), "literal scan reports: {failures:#?}");
+}
+
+#[test]
+fn scan_preview_reports_added_and_removed_lyrics_while_reusing_audio_metadata() {
+    let sandbox = Sandbox::new();
+    let audio = sandbox.fixture("music/song.flac");
+    let root = audio.parent().unwrap().to_str().unwrap();
+    let data = sandbox.0.join("data");
+    sandbox.run(&data, &[root, "--json"]);
+    let catalogue = aede_core::store::catalog_path(&data);
+    let sidecar = audio.with_extension("LRC");
+    let original_audio = std::fs::read(&audio).unwrap();
+    let expected = Json::Arr(vec![audio.to_str().unwrap().into()]);
+
+    for add in [true, false] {
+        if add {
+            std::fs::write(&sidecar, "[00:01.00]Words").unwrap();
+        } else {
+            std::fs::remove_file(&sidecar).unwrap();
+        }
+        let before = std::fs::read(&catalogue).unwrap();
+        let preview = sandbox.run(&data, &["--dry-run", "--json"]);
+        assert_eq!(preview.get("changed"), Some(&expected));
+        assert_eq!(preview.get("counts").unwrap().field_u64("reused"), Some(1));
+        assert_eq!(std::fs::read(&catalogue).unwrap(), before);
+
+        let published = sandbox.run(&data, &["--json"]);
+        assert_eq!(published.get("changed"), Some(&expected));
+        let saved = aede_core::store::load(&catalogue).unwrap().unwrap();
+        assert_eq!(
+            saved.files[0].lyrics_path.as_deref().map(Path::new),
+            add.then_some(sidecar.as_path())
+        );
+    }
+    assert_eq!(std::fs::read(&audio).unwrap(), original_audio);
 }
 
 #[test]

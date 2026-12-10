@@ -105,23 +105,29 @@ fn structured(rows: &[FileResult<'_>]) -> aede_core::json::Json {
 }
 
 fn verify(path: &Path, flac: bool) -> Result<Verification, String> {
+    verify_source(path, |path| {
+        if flac {
+            analysis_flac(path)
+        } else {
+            native(path)
+        }
+    })
+}
+
+fn verify_source(
+    path: &Path,
+    decode: impl FnOnce(&Path) -> Result<Verification, String>,
+) -> Result<Verification, String> {
     let before = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !before.is_file() {
         return Err("source must be a regular file, not a link".into());
     }
-    let method = if flac {
-        analysis_flac(path)?
-    } else {
-        native(path)?
-    };
+    let verdict = decode(path)?;
     let after = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if !after.is_file()
-        || before.len() != after.len()
-        || before.modified().ok() != after.modified().ok()
-    {
+    if !after.is_file() || !aede_core::scan::same_file_snapshot(&before, &after) {
         return Err("source changed during verification".into());
     }
-    Ok(method)
+    Ok(verdict)
 }
 
 // The analysis crate owns integrity-only policy; the CLI never selects an external verifier.
@@ -150,11 +156,17 @@ fn native(path: &Path) -> Result<Verification, String> {
         return Err("unsupported channel count".into());
     }
     let mut buffer = vec![0.0; 4096 * channels];
-    while decoder
+    let mut frames = decoder
         .read_frames(&mut buffer)
-        .map_err(|e| e.to_string())?
-        != 0
-    {}
+        .map_err(|e| e.to_string())?;
+    if frames == 0 {
+        return Err("source contains no decodable audio frames".into());
+    }
+    while frames != 0 {
+        frames = decoder
+            .read_frames(&mut buffer)
+            .map_err(|e| e.to_string())?;
+    }
     match decoder.flac_md5_status() {
         Some(FlacMd5Status::Verified) => Ok(Verification {
             method: "Rust · FLAC MD5 verified",
