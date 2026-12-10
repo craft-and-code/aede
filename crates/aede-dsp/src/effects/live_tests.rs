@@ -190,6 +190,63 @@ fn unchanged_pipeline_preserves_existing_protection_and_sample_results() {
     }
 }
 #[test]
+fn a_new_filter_request_at_the_fade_boundary_replaces_an_unstarted_target() {
+    const RATE: u32 = 48_000;
+    let profile = |gain_db| {
+        let mut profile = Profile::default();
+        profile.equalizer.enabled = true;
+        profile.equalizer.bands[0].frequency_hz = 1000.;
+        profile.equalizer.bands[0].gain_db = gain_db;
+        profile
+    };
+    let first = profile(3.);
+    let stale = profile(-12.);
+    let latest = profile(6.);
+    let fade = RATE as usize / 50;
+    let input: Vec<_> = (0..3 * fade + 79)
+        .map(|n| {
+            let sample = 0.125 * (std::f64::consts::TAU * n as f64 / 48.).sin();
+            [sample, -sample]
+        })
+        .collect();
+
+    let render = |queue_stale, empty_block, chunk| {
+        let mut pipeline = LivePipeline::new(RATE, &Profile::default()).unwrap();
+        pipeline.transition_to(first.clone()).unwrap();
+        let mut output = pipeline.push(&input[..1]).unwrap().to_vec();
+        if queue_stale {
+            pipeline.transition_to(stale.clone()).unwrap();
+        }
+        output.extend_from_slice(pipeline.push(&input[1..fade]).unwrap());
+        if empty_block {
+            assert!(pipeline.push(&[]).unwrap().is_empty());
+        }
+        pipeline.transition_to(latest.clone()).unwrap();
+        for block in input[fade..].chunks(chunk) {
+            output.extend_from_slice(pipeline.push(block).unwrap());
+        }
+        output.extend_from_slice(pipeline.finish().unwrap());
+        assert_eq!(output.len(), input.len());
+        assert_eq!(pipeline.requested_profile(), &latest);
+        output
+    };
+
+    let expected = render(false, false, 257);
+    for chunk in [1, 257, input.len()] {
+        for empty_block in [false, true] {
+            let actual = render(true, empty_block, chunk);
+            for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+                assert_eq!(
+                    actual.map(f64::to_bits),
+                    expected.map(f64::to_bits),
+                    "frame {index}, empty block: {empty_block}, chunk: {chunk}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn impulse_transition_aligns_original_frames_across_different_filter_quanta() {
     let mut live = LivePipeline::new(48000, &Profile::default()).unwrap();
     let input: Vec<_> = (0..2200)

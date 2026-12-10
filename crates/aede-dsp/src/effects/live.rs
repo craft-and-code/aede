@@ -124,7 +124,10 @@ impl LivePipeline {
             self.queued = Some(profile);
             return Ok(());
         }
-        self.begin(profile)
+        self.begin(profile)?;
+        // A request made at the exact end of a fade supersedes an unstarted target.
+        self.queued = None;
+        Ok(())
     }
     fn begin(&mut self, profile: Profile) -> Result<(), Error> {
         let gain = (self.reference_bound / profile.playback_filter_bound(self.rate)?).min(1.);
@@ -187,6 +190,10 @@ impl LivePipeline {
     pub fn push(&mut self, frames: &[[f64; 2]]) -> Result<&[[f64; 2]], Error> {
         if self.finished {
             return Err(Error::Finished);
+        }
+        if frames.is_empty() {
+            self.output.clear();
+            return Ok(&self.output);
         }
         super::validate(frames)?;
         // A coalesced target must start at the same input frame regardless of
