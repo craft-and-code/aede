@@ -6,7 +6,8 @@ use std::collections::VecDeque;
 pub(super) struct ChannelPost {
     channels: usize,
     pairs: Vec<PostProcessor>,
-    limiter: Option<LinkedLimiter<8>>,
+    // Keep the two multichannel detector histories out of the session's stack moves.
+    limiter: Option<Box<LinkedLimiter<8>>>,
     ready: VecDeque<[f64; 8]>,
     guarded: u64,
     finished: bool,
@@ -51,7 +52,7 @@ impl ChannelPost {
             limiter: if channels > 2 {
                 profile
                     .ceiling_db
-                    .map(|db| LinkedLimiter::new(rate, db))
+                    .map(|db| LinkedLimiter::new(rate, db).map(Box::new))
                     .transpose()
                     .map_err(|e| e.to_string())?
             } else {
