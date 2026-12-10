@@ -8,6 +8,15 @@ pub struct NativeMediaProcessor {
     scratch: Vec<f64>,
 }
 impl NativeMediaProcessor {
+    /// Explicitly adapt known source speakers to a stereo endpoint, at the source clock.
+    pub fn with_stereo_downmix(
+        input: PcmFormat,
+        profile: PlaybackProfile,
+        volume: f64,
+    ) -> Result<Self, String> {
+        Self::create(input, ChannelLayout::STEREO, profile, volume)
+    }
+
     /// Preserve input clock and all source speakers on an admitted output layout.
     pub fn new(
         input: PcmFormat,
@@ -21,6 +30,14 @@ impl NativeMediaProcessor {
         {
             return Err("Native media requires all source speakers.".into());
         }
+        Self::create(input, layout, profile, volume)
+    }
+    fn create(
+        input: PcmFormat,
+        layout: ChannelLayout,
+        profile: PlaybackProfile,
+        volume: f64,
+    ) -> Result<Self, String> {
         let mut profile = profile;
         profile.normalize = super::Normalization::Off;
         profile.legacy = false;

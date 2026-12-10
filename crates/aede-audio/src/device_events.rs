@@ -194,23 +194,103 @@ pub fn pcm_configuration_preserving_source(
     required: bool,
     minimum_bits: u16,
 ) -> Result<cpal::SupportedStreamConfig, String> {
+    source_precision_configuration(
+        device,
+        source_channels,
+        requested,
+        required,
+        minimum_bits,
+        false,
+    )
+}
+/// Explicit opt-in for a rendered stereo mix when no native-width output preserves precision.
+/// The returned configuration always retains the selected clock and minimum precision.
+pub fn pcm_configuration_adapting_source(
+    device: &cpal::Device,
+    source_channels: u16,
+    requested: Option<u32>,
+    required: bool,
+    minimum_bits: u16,
+) -> Result<cpal::SupportedStreamConfig, String> {
+    source_precision_configuration(
+        device,
+        source_channels,
+        requested,
+        required,
+        minimum_bits,
+        true,
+    )
+}
+fn source_precision_configuration(
+    device: &cpal::Device,
+    source_channels: u16,
+    requested: Option<u32>,
+    required: bool,
+    minimum_bits: u16,
+    stereo_fallback: bool,
+) -> Result<cpal::SupportedStreamConfig, String> {
     use cpal::traits::DeviceTrait;
     if !(1..=64).contains(&minimum_bits) {
         return Err("Unsupported source PCM precision.".into());
     }
-    let chosen = pcm_configuration_for_source(device, source_channels, requested, required)?;
+    let chosen = pcm_configuration_for_source(device, source_channels, requested, required)
+        .or_else(|error| {
+            if stereo_fallback && (3..=8).contains(&source_channels) {
+                // A stereo programme may use the front pair of a wider interface.
+                pcm_configuration_for_source(device, 2, requested, required)
+            } else {
+                Err(error)
+            }
+        })?;
     if preserves_source(chosen, source_channels, minimum_bits) {
         return Ok(chosen);
     }
     let configs = device
         .supported_output_configs()
         .map_err(|e| e.to_string())?;
-    precision_configuration(chosen, configs, source_channels, minimum_bits).ok_or_else(|| {
-        "The output cannot preserve the source PCM clock, channels and precision.".into()
-    })
+    let result = if stereo_fallback {
+        precision_configuration_adapting_channels(chosen, configs, source_channels, minimum_bits)
+    } else {
+        precision_configuration(chosen, configs, source_channels, minimum_bits)
+    };
+    result.ok_or_else(|| format!("The output cannot preserve the source PCM format: {} Hz, {source_channels} channels, at least {minimum_bits} significant bits{}.", chosen.sample_rate(), if stereo_fallback { ", including a stereo adaptation" } else { "" }))
 }
 fn preserves_source(config: cpal::SupportedStreamConfig, channels: u16, bits: u16) -> bool {
     config.channels() >= channels && pcm_precision_bits(config.sample_format()) >= bits
+}
+fn precision_configuration_adapting_channels(
+    chosen: cpal::SupportedStreamConfig,
+    configs: impl IntoIterator<Item = cpal::SupportedStreamConfigRange>,
+    source_channels: u16,
+    minimum_bits: u16,
+) -> Option<cpal::SupportedStreamConfig> {
+    let configs: Vec<_> = configs.into_iter().collect();
+    precision_configuration(
+        chosen,
+        configs.iter().cloned(),
+        source_channels,
+        minimum_bits,
+    )
+    .or_else(|| {
+        if source_channels <= 2 {
+            return None;
+        }
+        let stereo = source_configuration(
+            configs.iter().cloned(),
+            2,
+            chosen.sample_rate(),
+            chosen.sample_format(),
+        )
+        .or_else(|| {
+            padded_stereo_configuration(
+                chosen,
+                configs.iter().cloned(),
+                Some(chosen.sample_rate()),
+                true,
+            )
+        })?;
+        precision_configuration(stereo, configs, 2, minimum_bits)
+    })
 }
 fn precision_configuration(
     chosen: cpal::SupportedStreamConfig,

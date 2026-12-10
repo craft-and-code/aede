@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn explicit_native_stereo_adaptation_keeps_clock_f64_words_and_frame_count() {
+    let layout = ChannelLayout::Mask(0x60f);
+    for rate in [44100, 48000, 96000, 192000] {
+        let input = PcmFormat::with_layout(rate, layout).unwrap();
+        assert!(
+            NativeMediaProcessor::new(input, ChannelLayout::STEREO, PlaybackProfile::neutral(), 1.)
+                .is_err()
+        );
+        let mut processor =
+            NativeMediaProcessor::with_stereo_downmix(input, PlaybackProfile::neutral(), 1.)
+                .unwrap();
+        let source = [
+            0.125 + 2_f64.powi(-45),
+            -0.25,
+            0.0625,
+            0.5,
+            0.03125,
+            -0.0625,
+        ];
+        let mut bus = [0.; 8];
+        bus[..6].copy_from_slice(&source);
+        let mut expected = [0.; 2];
+        crate::dsp::StereoDownmixer::new(layout)
+            .unwrap()
+            .process(&source, &mut expected)
+            .unwrap();
+        let mut actual = processor.push(&[bus; 17], 1.).unwrap();
+        actual.extend(processor.finish(1.).unwrap());
+        assert_eq!(actual.len(), 17);
+        for frame in actual {
+            assert_eq!(frame[..2], expected);
+            assert!(frame[2..].iter().all(|v| *v == 0.));
+            assert_ne!(frame[0], f64::from(frame[0] as f32));
+        }
+        assert_eq!(processor.diagnostics().sample_rate, rate);
+        assert_eq!(processor.diagnostics().output_channels, 2);
+    }
+}
+
+#[test]
 fn explicit_center_mono_correction_keeps_native_clock_precision_and_speaker_position() {
     for rate in [44100, 96000, 192000, 384000] {
         let input = PcmFormat::with_layout(rate, ChannelLayout::Mask(0x4)).unwrap();

@@ -1,4 +1,20 @@
 use super::*;
+
+#[test]
+fn explicit_channel_adaptation_prefers_surround_and_keeps_stereo_clock_and_precision() {
+    let stereo = config(2, 48000).with_sample_rate(48000);
+    let surround = config(6, 48000);
+    let output =
+        precision_configuration_adapting_channels(stereo, [config(2, 48000)], 6, 24).unwrap();
+    assert_eq!(output.channels(), 2);
+    assert_eq!(output.sample_rate(), 48000);
+    assert!(pcm_precision_bits(output.sample_format()) >= 24);
+    let output =
+        precision_configuration_adapting_channels(stereo, [config(2, 48000), surround], 6, 24)
+            .unwrap();
+    assert_eq!(output.channels(), 6);
+    assert!(precision_configuration_adapting_channels(stereo, [config(2, 96000)], 6, 32).is_none());
+}
 fn config(channels: u16, rate: u32) -> cpal::SupportedStreamConfigRange {
     cpal::SupportedStreamConfigRange::new(
         channels,
