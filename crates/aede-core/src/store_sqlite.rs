@@ -40,6 +40,42 @@ fn exists(path: &Path) -> Result<bool, StoreError> {
     }
 }
 
+fn require_no_journal(path: &Path) -> Result<(), StoreError> {
+    // An unreadable header cannot establish that leftover pages are retired.
+    // Never let an old WAL/rollback journal be replayed over a repaired file.
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        match std::fs::symlink_metadata(sidecar) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => {
+                return Err(StoreError::Invalid(
+                    "missing or unreadable SQLite catalog has pending journal files; close SQLite connections and recover the journal before publishing a catalog",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn preflight_repair(path: &Path) -> Result<(), StoreError> {
+    use std::io::Read;
+    if exists(path)? {
+        let mut header = [0; 16];
+        let sqlite = std::fs::File::open(path)
+            .and_then(|mut file| file.read_exact(&mut header))
+            .is_ok()
+            && &header == b"SQLite format 3\0";
+        // SQLite recovery may discard an invalid journal while discovering that
+        // the main file is not a database. Preserve it for explicit recovery.
+        if !sqlite {
+            require_no_journal(path)?;
+        }
+    }
+    Ok(())
+}
+
 fn connection(path: &Path, mode: OpenFlags) -> Result<Connection, StoreError> {
     exists(path)?;
     let parent = path
@@ -75,12 +111,12 @@ pub fn migrate(data_dir: &Path) -> Result<bool, StoreError> {
     }
     let legacy = data_dir.join(CATALOG_FILE);
     let catalog = if exists(&legacy)? {
-        super::load(&legacy)?
+        super::load_catalog_only(&legacy)?
     } else {
         None
     };
     if let Some(catalog) = &catalog {
-        super::preserve_conclusions(catalog, &database)?;
+        super::migrate_conclusions(catalog, &database)?;
     }
     save(&database, catalog.as_ref(), false)?;
     Ok(true)
@@ -137,6 +173,7 @@ fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreEr
 
 /// A confirmed backup replacement may repair a catalogue whose revision is unreadable.
 pub(super) fn restore(path: &Path, catalog: &Catalog) -> Result<(), StoreError> {
+    preflight_repair(path)?;
     let previous = previous_revision(path, true)?;
     publish(path, Some(catalog), true, previous, true)
 }
@@ -148,7 +185,12 @@ fn publish(
     previous: i64,
     repair: bool,
 ) -> Result<(), StoreError> {
-    if replace && exists(path)? {
+    let existing = exists(path)?;
+    if !existing {
+        // A missing main file does not retire its WAL or rollback evidence.
+        // Do not publish a new database underneath those orphaned pages.
+        require_no_journal(path)?;
+    } else if replace {
         let sql = connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE);
         match sql {
             Ok(sql) => {
@@ -159,7 +201,9 @@ fn publish(
                     ));
                 }
             }
-            Err(_) if repair => {} // Explicit restore may repair an unreadable catalogue.
+            // Explicit repair may replace an unreadable catalogue, but not
+            // while pending pages could later overwrite the replacement.
+            Err(_) if repair => require_no_journal(path)?,
             Err(error) => return Err(error),
         }
     }
@@ -291,6 +335,7 @@ fn load_on(connection: &Connection) -> Result<Option<Catalog>, StoreError> {
     let Json::Obj(mut catalog) = json::parse(&payload).map_err(StoreError::Parse)? else {
         return Err(StoreError::Invalid("invalid SQLite catalog header"));
     };
+    header_clock(connection, catalog.get("scanned_at").and_then(Json::as_u64))?;
     let mut statement =
         connection.prepare("SELECT kind,ordinal,payload FROM catalog_row ORDER BY kind,ordinal")?;
     let mut rows = statement.query([])?;
@@ -315,6 +360,22 @@ fn load_on(connection: &Connection) -> Result<Option<Catalog>, StoreError> {
         ));
     }
     Ok(Some(catalog))
+}
+
+// Full graph loads and indexed readers must admit the same publication metadata.
+// In particular, migration must refuse an invalid source before its schema commits.
+fn header_clock(connection: &Connection, expected: Option<u64>) -> Result<(i64, u64), StoreError> {
+    let (revision, scanned_at): (i64, i64) = connection.query_row(
+        "SELECT revision,scanned_at FROM catalog_header WHERE singleton=1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let scanned_at =
+        u64::try_from(scanned_at).map_err(|_| StoreError::Invalid("invalid SQLite scan date"))?;
+    if expected != Some(scanned_at) {
+        return Err(StoreError::Invalid("inconsistent SQLite scan date"));
+    }
+    Ok((revision, scanned_at))
 }
 
 fn catalog_header(connection: &Connection) -> Result<Option<(String, i64)>, StoreError> {

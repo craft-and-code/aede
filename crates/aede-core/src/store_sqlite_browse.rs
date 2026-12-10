@@ -326,16 +326,7 @@ impl Reader {
                 expected: super::super::FORMAT_VERSION,
             });
         }
-        let (revision, scanned_at): (i64, i64) = sql.query_row(
-            "SELECT revision,scanned_at FROM catalog_header WHERE singleton=1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let scanned_at = u64::try_from(scanned_at)
-            .map_err(|_| StoreError::Invalid("invalid SQLite scan date"))?;
-        if header.field_u64("scanned_at") != Some(scanned_at) {
-            return Err(StoreError::Invalid("inconsistent SQLite scan date"));
-        }
+        let (revision, scanned_at) = header_clock(&sql, header.field_u64("scanned_at"))?;
         let reader = Self {
             sql,
             header,

@@ -106,7 +106,7 @@ pub(super) fn upgrade(path: &Path) -> Result<bool, StoreError> {
     validate(&transaction)?;
     if let Some(catalog) = &catalog {
         verify_rows(&transaction, catalog)?;
-        super::super::preserve_conclusions_from(catalog, path, Some(catalog))?;
+        super::super::migrate_conclusions(catalog, path)?;
     } else if catalog_header(&transaction)?.is_some() {
         return Err(StoreError::Invalid(
             "catalogue migration changed the empty header",

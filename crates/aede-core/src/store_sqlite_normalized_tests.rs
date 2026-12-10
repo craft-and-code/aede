@@ -115,11 +115,8 @@ fn future_or_invalid_legacy_catalogue_is_unchanged() {
     }
 }
 
-#[test]
-fn all_graph_families_and_ordered_links_survive_upgrade() {
+fn connected_catalog() -> Catalog {
     use crate::model::{Genre, GenreLink, Label, ReleaseGroup, Work};
-    let dir = Directory::new("normalized_graph");
-    let path = dir.path().join(FILE);
     let mut catalog = tests::sample();
     catalog.artists[0].aliases = vec!["Alias second".into(), "Alias first".into()];
     catalog.labels.push(Label {
@@ -163,6 +160,14 @@ fn all_graph_families_and_ordered_links_survive_upgrade() {
         recording.work_ids = vec![0, 0];
         recording.track_ids.reverse();
     }
+    catalog
+}
+
+#[test]
+fn all_graph_families_and_ordered_links_survive_upgrade() {
+    let dir = Directory::new("normalized_graph");
+    let path = dir.path().join(FILE);
+    let catalog = connected_catalog();
     let expected = super::super::to_json(&catalog);
     super::super::from_json(&expected).unwrap();
     legacy(&path, &catalog);
@@ -387,5 +392,367 @@ fn publication_refuses_to_replace_invalid_source_identifiers_with_row_ordinals()
         }
         assert!(save(&path, Some(&catalog), true).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+}
+
+#[test]
+fn migration_preserves_existing_independent_conclusions_without_rewriting_them() {
+    use crate::{
+        analysis::FileAnalysis,
+        conclusions::{self, Conclusions},
+        fingerprint::Fingerprint,
+        model::IntegrityRecord,
+    };
+    for sqlite in [false, true] {
+        let dir = Directory::new("migration_existing_conclusions");
+        let catalog = tests::sample();
+        if sqlite {
+            legacy(&dir.path().join(FILE), &catalog);
+        } else {
+            std::fs::write(
+                dir.path().join(CATALOG_FILE),
+                super::super::to_json(&catalog).to_string_compact(),
+            )
+            .unwrap();
+        }
+        let mut measured = catalog.clone();
+        measured.files[0].integrity = Some(IntegrityRecord {
+            verdict: crate::audit::integrity::Verdict::Intact,
+            method: "fixture-verification".into(),
+            checked_at: 200,
+        });
+        // Independent evidence can await a newer file version than the catalogue.
+        measured.files[1].mtime += 1;
+        measured.files[1].fingerprint = Some(Fingerprint {
+            data: "retained acoustic result".into(),
+            seconds: 42,
+        });
+        measured.analyses.push(FileAnalysis {
+            path: "/library/absent.flac".into(),
+            source: "flaccompagnon".into(),
+            summary: Some("Retained report".into()),
+            ..Default::default()
+        });
+        let retained = Conclusions::from_catalog(&measured);
+        let path = conclusions::conclusions_path(dir.path());
+        let mut encoded = conclusions::to_json(&retained);
+        encoded.set("future_field", Json::Null);
+        let before = format!("\n{}\n", encoded.to_string_pretty());
+        std::fs::write(&path, &before).unwrap();
+        assert!(migrate(dir.path()).unwrap());
+        let actual = conclusions::load(&path).unwrap().unwrap();
+        assert_eq!(
+            conclusions::to_json(&actual),
+            conclusions::to_json(&retained),
+            "format sqlite={sqlite} must preserve matching and pending evidence"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before,
+            "the independent JSON must stay byte-for-byte unchanged"
+        );
+    }
+}
+
+#[test]
+fn migration_preserves_all_personal_entity_links_and_account_backup_scope() {
+    use crate::{
+        account_backup,
+        user::{self, ClientPreference, EntityRef, Play, UserData},
+    };
+    for sqlite in [false, true] {
+        let dir = Directory::new("migration_personal_graph");
+        let catalog = connected_catalog();
+        if sqlite {
+            legacy(&dir.path().join(FILE), &catalog);
+        } else {
+            std::fs::write(
+                dir.path().join(CATALOG_FILE),
+                super::super::to_json(&catalog).to_string_compact(),
+            )
+            .unwrap();
+        }
+        let kinds = [
+            EntityKind::Artist,
+            EntityKind::Release,
+            EntityKind::Track,
+            EntityKind::Recording,
+            EntityKind::Work,
+            EntityKind::ReleaseGroup,
+            EntityKind::Label,
+            EntityKind::Genre,
+        ];
+        let targets: Vec<_> = kinds
+            .into_iter()
+            .map(|kind| EntityRef::of(&catalog, kind, 0).unwrap())
+            .collect();
+        let waiting = EntityRef::new(EntityKind::Track, "/library/absent.flac");
+        let track = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+        let mut personal = UserData::default();
+        for (index, owner) in [user::LOCAL_USER, "second-account"].into_iter().enumerate() {
+            for target in targets.iter().chain(std::iter::once(&waiting)) {
+                let note = personal.entry(owner, target, 10);
+                note.note = Some(format!("Private {owner}: café 🎵"));
+                note.loved = index == 0;
+                note.rating = Some((5 - index) as u8);
+                note.tags.insert("personal label".into());
+            }
+            personal.client_preferences.push(ClientPreference {
+                owner: owner.into(),
+                key: "phemios.home".into(),
+                value: format!(r#"{{"owner":"{owner}","unknown":null}}"#),
+            });
+            personal
+                .save_collection(owner, "My selection", "genre:Rock", 10)
+                .unwrap();
+            personal
+                .create_playlist(
+                    owner,
+                    "Ordered selection",
+                    vec![track.clone(), waiting.clone(), track.clone()],
+                    10,
+                )
+                .unwrap();
+            personal.record_play(Play {
+                owner: owner.into(),
+                track: track.clone(),
+                at: 10,
+                ms_played: 1000,
+                position_ms: Some(1000),
+                completed: false,
+            });
+        }
+        let user_path = user::user_path(dir.path());
+        user::save(&personal, &user_path).unwrap();
+        let mut document = user::to_json(&personal);
+        document.set("future_field", Json::Null);
+        let original = format!("\n{}\n", document.to_string_pretty());
+        std::fs::write(&user_path, &original).unwrap();
+        let before: Vec<_> = [user::LOCAL_USER, "second-account"]
+            .into_iter()
+            .map(|owner| {
+                user::to_json(
+                    account_backup::capture(dir.path(), owner)
+                        .unwrap()
+                        .personal(),
+                )
+            })
+            .collect();
+        let database = dir.path().join(FILE);
+        if sqlite {
+            Connection::open(&database)
+                .unwrap()
+                .execute_batch("CREATE TABLE file(blocker TEXT)")
+                .unwrap();
+        } else {
+            std::fs::create_dir(&database).unwrap();
+        }
+        assert!(migrate(dir.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&user_path).unwrap(), original);
+        if sqlite {
+            Connection::open(&database)
+                .unwrap()
+                .execute_batch("DROP TABLE file")
+                .unwrap();
+        } else {
+            std::fs::remove_dir(&database).unwrap();
+        }
+        assert!(migrate(dir.path()).unwrap());
+        assert!(!migrate(dir.path()).unwrap());
+        assert_eq!(std::fs::read_to_string(&user_path).unwrap(), original);
+        let restored = user::load(&user_path).unwrap().unwrap();
+        assert_eq!(user::to_json(&restored), user::to_json(&personal));
+        let migrated = load(&dir.path().join(FILE)).unwrap().unwrap();
+        for target in &targets {
+            assert_eq!(target.resolve(&catalog), Some(0));
+            assert_eq!(target.resolve(&migrated), Some(0));
+        }
+        assert!(waiting.resolve(&migrated).is_none());
+        for (index, owner) in [user::LOCAL_USER, "second-account"].into_iter().enumerate() {
+            let archive = account_backup::capture(dir.path(), owner).unwrap();
+            assert_eq!(user::to_json(archive.personal()), before[index]);
+            assert_eq!(archive.personal().annotations.len(), targets.len() + 1);
+            for target in &targets {
+                assert_eq!(restored.find(owner, target).unwrap().loved, index == 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_legacy_publication_metadata_is_refused_before_any_schema_change() {
+    for corruption in [
+        "UPDATE catalog_header SET scanned_at=scanned_at+1",
+        "UPDATE catalog_header SET revision='invalid'",
+    ] {
+        let dir = Directory::new("migration_header_preflight");
+        let path = dir.path().join(FILE);
+        legacy(&path, &tests::sample());
+        let sql = Connection::open(&path).unwrap();
+        sql.execute_batch(corruption).unwrap();
+        drop(sql);
+        let before = std::fs::read(&path).unwrap();
+        assert!(migrate(dir.path()).is_err());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "refused input must remain schema 1"
+        );
+        assert!(!dir.path().join("catalog-v1-0.sqlite3.bak").exists());
+    }
+}
+
+#[test]
+fn a_refused_commit_keeps_the_legacy_catalogue_and_independent_json_for_retry() {
+    use crate::{
+        analysis::FileAnalysis,
+        conclusions::{self, Conclusions},
+        user::{self, EntityRef, UserData},
+    };
+    let dir = Directory::new("migration_refused_commit");
+    let path = dir.path().join(FILE);
+    let catalog = tests::sample();
+    legacy(&path, &catalog);
+    let conclusions_path = conclusions::conclusions_path(dir.path());
+    let retained = Conclusions {
+        analyses: vec![FileAnalysis {
+            path: catalog.files[0].path.clone(),
+            source: "flaccompagnon".into(),
+            detail: Some("Retain this measured result".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    conclusions::save(&retained, &conclusions_path).unwrap();
+    let mut personal = UserData::default();
+    let target = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    personal.entry(user::LOCAL_USER, &target, 1).loved = true;
+    personal.entry(user::LOCAL_USER, &target, 1).note = Some("Keep this favourite and note".into());
+    let user_path = user::user_path(dir.path());
+    user::save(&personal, &user_path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let measured = std::fs::read(&conclusions_path).unwrap();
+    let private = std::fs::read(&user_path).unwrap();
+    let reader = read_connection(&path).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    assert!(load_on(&reader).unwrap().is_some());
+    assert!(
+        matches!(migrate(dir.path()),Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code,_))) if code.code==rusqlite::ErrorCode::DatabaseBusy)
+    );
+    assert!(std::fs::read(&path).unwrap() == original);
+    assert_eq!(std::fs::read(&conclusions_path).unwrap(), measured);
+    assert_eq!(std::fs::read(&user_path).unwrap(), private);
+    drop(reader);
+    assert!(migrate(dir.path()).unwrap());
+    assert_eq!(std::fs::read(&conclusions_path).unwrap(), measured);
+    assert_eq!(std::fs::read(&user_path).unwrap(), private);
+    assert_eq!(target.resolve(&load(&path).unwrap().unwrap()), Some(0));
+}
+
+#[test]
+fn restoring_an_unreadable_schema_never_replaces_a_catalogue_with_a_live_wal() {
+    let dir = Directory::new("migration_restore_live_wal");
+    let path = dir.path().join(FILE);
+    let catalog = tests::sample();
+    save(&path, Some(&catalog), false).unwrap();
+    let writer = Connection::open(&path).unwrap();
+    writer.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+    writer
+        .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let wal = dir.path().join("catalog.sqlite3-wal");
+    let pending = std::fs::read(&wal).unwrap();
+    let mut replacement = catalog.clone();
+    replacement.tracks[0].title = "Restored title".into();
+    assert!(
+        restore(&path, &replacement).is_err(),
+        "an unreadable header must not bypass live-journal admission"
+    );
+    assert!(std::fs::read(&path).unwrap() == original);
+    assert!(std::fs::read(&wal).unwrap() == pending);
+    drop(writer);
+    restore(&path, &replacement).unwrap();
+    assert_eq!(
+        super::super::to_json(&load(&path).unwrap().unwrap()),
+        super::super::to_json(&replacement)
+    );
+}
+
+#[test]
+fn unreadable_catalogue_repair_retains_pending_recovery_files() {
+    for suffix in ["-journal", "-shm"] {
+        let dir = Directory::new("migration_restore_pending_journal");
+        let path = dir.path().join(FILE);
+        std::fs::write(&path, b"unreadable catalogue").unwrap();
+        let journal = dir.path().join(format!("{FILE}{suffix}"));
+        std::fs::write(&journal, b"retained recovery evidence").unwrap();
+        assert!(restore(&path, &tests::sample()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"unreadable catalogue");
+        assert_eq!(
+            std::fs::read(&journal).unwrap(),
+            b"retained recovery evidence"
+        );
+    }
+}
+
+#[test]
+fn missing_catalogue_publication_retains_orphaned_wal_recovery_files() {
+    for operation in ["save", "migrate", "restore"] {
+        let dir = Directory::new("migration_missing_main_wal");
+        let path = dir.path().join(FILE);
+        let catalog = tests::sample();
+        save(&path, Some(&catalog), false).unwrap();
+        let writer = Connection::open(&path).unwrap();
+        writer.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+        writer
+            .execute(
+                "UPDATE track SET title='Pending old title' WHERE ordinal=0",
+                [],
+            )
+            .unwrap();
+        let wal = dir.path().join(format!("{FILE}-wal"));
+        let shm = dir.path().join(format!("{FILE}-shm"));
+        let pending = std::fs::read(&wal).unwrap();
+        let shared = std::fs::read(&shm).unwrap();
+        drop(writer);
+        // Recreate a missing-main recovery case without deleting an open file,
+        // which Windows does not permit. These are real committed WAL pages.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&wal, &pending).unwrap();
+        std::fs::write(&shm, &shared).unwrap();
+        let mut replacement = catalog.clone();
+        replacement.tracks[0].title = "Restored title".into();
+        let legacy = dir.path().join(CATALOG_FILE);
+        super::super::save_catalog_only(&replacement, &legacy).unwrap();
+        let publish = || match operation {
+            "save" => save(&path, Some(&replacement), true),
+            "migrate" => migrate(dir.path()).map(|_| ()),
+            _ => restore(&path, &replacement),
+        };
+        assert!(
+            publish().is_err(),
+            "{operation} must retain recovery files when the main catalogue is missing"
+        );
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(&wal).unwrap(), pending);
+        assert_eq!(std::fs::read(&shm).unwrap(), shared);
+        assert_eq!(
+            std::fs::read_to_string(&legacy).unwrap(),
+            super::super::to_json(&replacement).to_string_compact()
+        );
+        // Retire only this fixture's synthetic evidence, as an explicit recovery
+        // step. A refused attempt must not prevent a later legitimate publication.
+        std::fs::remove_file(&wal).unwrap();
+        std::fs::remove_file(&shm).unwrap();
+        publish().unwrap();
+        assert_eq!(
+            super::super::to_json(&load(&path).unwrap().unwrap()),
+            super::super::to_json(&replacement)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&legacy).unwrap(),
+            super::super::to_json(&replacement).to_string_compact()
+        );
     }
 }

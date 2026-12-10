@@ -20,13 +20,15 @@ Accounts, preferences, ratings, personal notes, favourites, playlists, physical 
 
 New publications write the graph and derived indexes into a private staging database with foreign keys enabled, check integrity and atomically publish it. The data-directory writer lock remains required. Catalogue mutations still replace the complete database: allow room for the staging file and migration backup. An external WAL connection must release the catalogue before file replacement; failure to leave WAL mode refuses replacement instead of publishing over a live WAL.
 
+A missing main database does not make its remaining WAL, shared-memory or rollback-journal files safe to reuse. Normal catalogue saves, JSON migration and explicit restoration refuse to publish a new main file while those recovery files remain. Repair of an unreadable main follows the same rule. The retained files are left untouched for explicit recovery.
+
 ### Upgrade an existing SQLite catalogue
 
 `migrate-sqlite` and server startup upgrade schema 1 under the writer lock. Read-only operations can still load schema 1 but do not migrate it. The upgrader first validates the complete source graph and supported portable format. It takes an immediate SQLite transaction to exclude concurrent writers, then uses SQLite's online backup API to publish a protected `catalog-v1-N.sqlite3.bak` snapshot, including committed WAL pages. Existing backups are never overwritten. Only the catalogue is copied; personal data stays in JSON beside it.
 
 The upgrade replaces the generic rows and indexes in one SQLite transaction. It retains header/revision values, validates every canonical field, ordered list and row count against the source, and checks foreign keys and SQLite integrity before commit. Verification streams rows rather than retaining a second complete graph and two JSON trees. Foreign-key child indexes are created before bulk insertion so later parent inserts do not repeatedly scan all children. Unknown row families and future/corrupt formats are refused. A failed schema or validation step rolls back; its already-published backup remains available. Retrying is safe, and an already-upgraded database is unchanged. Earlier engines refuse schema 2. Restore the retained schema-1 snapshot only with all engine and SQLite sessions closed; it represents the catalogue before migration and does not roll back personal JSON.
 
-An interrupted index transaction may leave a hot rollback journal. Protected preparation and replacement recover only SQLite's `SQLITE_READONLY_ROLLBACK` case through a writable connection, then repeat validation. Pure readers remain read-only. Independent analysis evidence is preserved through the existing conclusions store rather than being folded into catalogue tables.
+An interrupted index transaction may leave a hot rollback journal. Protected preparation and replacement recover only SQLite's `SQLITE_READONLY_ROLLBACK` case through a writable connection, then repeat validation. Pure readers remain read-only. Independent analysis evidence is preserved through the existing conclusions store rather than being folded into catalogue tables. An existing `conclusions.json` is validated but kept byte-for-byte unchanged, including results waiting for a different file version, missing-media analyses and unknown fields. Only a missing conclusions store is initialized from legacy inline evidence. Storage migration never treats an older catalogue snapshot as a newer measurement. The publication date and revision types are checked before upgrading, using the same metadata admission as indexed reads.
 
 The server opens the catalogue header and starts without decoding the full graph. The library summary, presentation pages for artists, albums and global tracks, and label reads select their rows from SQLite. They use the existing presentation rules, including live artwork availability and source evidence. Other routes still load the graph on demand where required, including supervised-account projections.
 
@@ -38,24 +40,80 @@ The Tracks view reads its page and initial counts from the same SQLite revision.
 
 A single private collection definition reads the account store alone. A private Listen Later queue with no entries also needs no catalogue. For an unrestricted account with only tracks queued, one SQLite snapshot supplies their sources and album references. Queues containing albums still need the artist-discography and performing-credit graph for their artist selection state.
 
+## Inspect with DB Browser for SQLite
+
+Use a current [DB Browser for SQLite](https://sqlitebrowser.org/dl/) build. The engine bundled in the tool must support STRICT tables (SQLite 3.37 or newer). After rebuilding and starting the updated Aède engine, stop it before inspecting its catalogue, or inspect a coherent offline copy. Open `catalog.sqlite3` with **Open Database → Read Only**. Do not copy only the main file while an engine owns active WAL pages; stop the engine first or use its online snapshot.
+
+The **Database Structure** tab shows the physical `artist`, `release` (album editions), `release_group`, `track`, `recording`, `file`, `label` and `genre` tables and their ordered links. `catalog_row` and `catalog_*` are compatibility views. In **Browse Data**, choose a physical table. In **Execute SQL**, run the [read-only inspection queries](sqlite-inspect.sql) one statement at a time. `PRAGMA user_version` returns 2 after migration; version 1 still uses generic rows. Integrity checks return `ok` and no foreign-key violations. Never change `user_version` by hand to select a schema.
+
+Account credentials, parental settings, preferences, notes and favourites remain separate JSON stores; their absence from these SQL tables is intentional. Close DB Browser before restarting a writer so its transactions cannot delay recovery or catalogue publication. Confirmed repair of an unreadable catalogue refuses pending WAL/rollback/shared-memory sidecars instead of replacing the main file beneath them. Such files must be recovered by SQLite with all competing connections closed; they must not be deleted to force restoration.
+
 ## Normalized storage qualification, 2026-12-09
 
 A synthetic fixture from `catalog_bench generate 10000` contains 10,000 tracks, 834 editions and 84 artists. Upgrading an existing indexed schema-1 snapshot with the development CLI completed in about 25 seconds in one local run while other verification was active. This is a functional volume check, not a release-performance target. No music, user account, installed App or real library was used.
 
-Read-only SQL probes used the same SQLite 3.54.0 runtime for both databases, nine warm samples per query and exact canonical JSON/result hashes. All six result hashes matched. Plans seek the typed primary keys or named indexes rather than extracting the filtering scalar from a stored row payload.
+An optimized CLI follow-up used a fresh copy of the same indexed schema-1 fixture, with no concurrent compilation. Migration completed in 5.471 seconds and reached 242,384,896 bytes (231.2 MiB) maximum RSS, measured by macOS `time -lp`. Seven subsequent no-op CLI invocations on the migrated directory had a median of 9.363 ms (maximum 11.194 ms); this is a storage-preparation/CLI measurement, not Phémios UI startup.
+
+A separate development process was killed after the main database had changed with a hot rollback journal present. The optimized engine recovered and completed migration in 5.183 seconds. An independent SQLite reader compared all 115,954 canonical rows and the complete header/revision against the original; retained schema-1 snapshots also matched. Personal/account/source/conclusions JSON bytes remained identical. This exercises process interruption and SQLite recovery, not a physical power-loss or drive-failure campaign.
+
+Read-only SQL probes used the same SQLite 3.54.0 runtime for both databases, 30 warm samples per query and exact canonical JSON/result hashes. All six result hashes matched. Plans seek the typed primary keys or named indexes rather than extracting the filtering scalar from a stored row payload.
 
 | Probe | Schema 1 median | Schema 2 median |
 | --- | ---: | ---: |
-| Last 50 track JSON rows | 0.018 ms | 0.079 ms |
-| Exact artist JSON row | 0.008 ms | 0.008 ms |
-| Four artist edition JSON rows | 0.009 ms | 0.031 ms |
-| Exact source-file JSON row | 0.007 ms | 0.012 ms |
-| Edition count for a year interval | 0.683 ms | 0.032 ms |
-| Track count joined to edition years | 10.360 ms | 0.423 ms |
+| Last 50 track JSON rows | 0.017 ms | 0.080 ms |
+| Exact artist JSON row | 0.006 ms | 0.008 ms |
+| Four artist edition JSON rows | 0.009 ms | 0.032 ms |
+| Exact source-file JSON row | 0.007 ms | 0.010 ms |
+| Edition count for a year interval | 0.686 ms | 0.029 ms |
+| Track count joined to edition years | 10.235 ms | 0.407 ms |
 
 Reconstructing JSON adds work to simple row reads; these results do not claim every request is faster. Typed filtering avoids repeatedly decoding row JSON. The fixture used 41,533,440 bytes before migration and 30,003,200 bytes of live pages afterwards (about 28% less). The in-place upgrade retained free pages: its physical file was 44,380,160 bytes, including 14,376,960 reusable bytes. The next normal atomic catalogue publication creates a fresh database; migration itself does not run an expensive post-commit `VACUUM`. Allow disk space for the retained backup and upgrade pages.
 
 These SQL probes exclude HTTP, UI rendering, cold caches, NAS and million-track acceptance. Historical measurements below retain their original scope and schema version.
+
+## Larger-library and native-client qualification, 2026-12-09
+
+The follow-up uses 100,000 synthetic tracks, 8,334 editions, 834 artists and 1,159,204 catalogue rows, ten times the preceding fixture's track count. No installed application data or actual media files are opened. The optimized current CLI serves both legacy JSON and schema 2; the same development build of Phémios' existing native `probe --snapshot-only` client connects to both. The HTTP listener is restricted to loopback and uses disposable named account sessions. Three fresh server/client processes per storage mode run in interleaved order. OS caches are not purged; these are local software measurements, not cold-disk or WebView rendering timings.
+
+### Data and personal references
+
+Independent SQLite/Python reads compare every catalogue row, including its ordinal and all canonical JSON fields, against the source JSON. Both direct JSON-to-schema-2 conversion and schema-1 upgrade match all 1,159,204 rows and the complete header. The schema-1 revision and its retained online-backup snapshot also match. `quick_check` and `foreign_key_check` pass. The 50 targeted SQLite regressions pass, including refused commits, interrupted recovery, retained conclusions and all personal entity-reference families.
+
+The large fixture also contains nine shared artist/edition/track targets near the beginning, middle and end of the catalogue, with different private notes and ratings for two accounts and a favourite on every target. Authenticated `/api/me/v1/annotations` reads recover all 18 owner-scoped records with their exact notes, stars, favourite flags, tags and dates in every measured run. An unavailable track's note remains stored without becoming a visible current card. Independent account/personal JSON, including an unknown personal extension, remains byte-for-byte unchanged through both migrations and the API/client reads. The six first/last 50-row artist, album and track API projections have identical contents in every storage mode. All 167 focused personal-server regressions also pass; their loopback sockets require execution outside the network-restricted sandbox.
+
+One-time optimized migration takes 43.419 seconds from JSON (1,743,536,128 bytes peak RSS) and 57.484 seconds from schema 1 (1,480,949,760 bytes peak RSS). These costs are not paid on ordinary launches. The preserved source JSON occupies 218,106,795 bytes. Schema 1 occupies 419,557,376 bytes; migrated schema 2 occupies 450,953,216 physical bytes, including 148,209,664 reusable free bytes. Its 302,743,552 live bytes are about 28% fewer than schema 1, but exceed the raw JSON because the database includes indexes and search/navigation data. Allow room for the original, online backup and rollback/staging pages during migration.
+
+### What Phémios gains
+
+Medians of the three runs:
+
+| Operation | JSON without a database | Current schema 2 |
+| --- | ---: | ---: |
+| Engine start to listening HTTP socket | 3.288 s | 0.016 s |
+| Native Phémios probe, including login, snapshot, cache publication and logout | 23.674 s | 0.032 s |
+| Snapshot HTTP synchronization alone | 22.263 s | 0.003 s |
+| Private catalogue-cache publication | 1.268 s | 0.003 s |
+| Native catalogue-cache size | 51,401,059 bytes | 283 bytes |
+| Median of server peak RSS values | 1,230.5 MiB | 49.3 MiB |
+| First 50 artists, authenticated HTTP request | 77.4 ms | 64.5 ms |
+| First 50 albums, authenticated HTTP request | 88.9 ms | 56.7 ms |
+| First 50 tracks, authenticated HTTP request | 2.8 ms | 5.0 ms |
+
+The millisecond synchronization means that Phémios is ready to request catalogue pages, not that it has downloaded all 100,000 tracks. JSON sends the complete catalogue and publishes a large local snapshot; indexed SQLite negotiates a tiny summary and defers rows until needed. The measured first/last page requests confirm that those deferred rows remain available with the same contents. This is a substantial startup/synchronization and engine-memory benefit. It does not imply a 740-fold improvement in scrolling, cover loading, playback startup or the full visible application startup, none of which this probe measures. The legacy JSON track projection is already in memory and remains slightly faster for these small page requests.
+
+An additional historical schema-1 release executable has a 39 ms median native probe and a 283-byte cache on the same fixture. It is a secondary reference, not an isolated comparison of code outside storage. The large JSON-to-SQLite benefit therefore comes principally from indexed/deferred access; normalization is not responsible for all of that gain.
+
+Separate read-only SQL probes use the same SQLite 3.54.1 runtime for both schema versions, 30 warm samples per query and identical canonical result hashes:
+
+| SQL operation | Schema 1 median | Schema 2 median |
+| --- | ---: | ---: |
+| Last 50 track JSON rows | 0.020 ms | 0.078 ms |
+| Edition count for a year interval | 6.991 ms | 0.217 ms |
+| Track count joined to edition years | 111.034 ms | 4.376 ms |
+
+Typed filtering is roughly 25–32 times faster in these probes. JSON reconstruction adds overhead to simple row reads; for example, the measured first album HTTP page costs 56.7 ms in schema 2 versus 36.1 ms with the historical indexed schema-1 executable. These results support the transition without claiming a universal speedup. Full-graph operations, supervised catalogue synchronization, scans, personal-JSON rewrites, physical disk failures and million-track schema-2 acceptance remain separate workloads.
+
+To reproduce, build the release CLI and `catalog_bench`, generate `catalog_bench generate 100000 <disposable-json-directory>/catalog.json`, initialize two disposable accounts, and retain separate source/candidate directories. Run `migrate-sqlite` with the updated executable, compare ordered canonical rows/header and personal-file hashes, and then run the native Phémios probe against each loopback server. Supply the disposable credentials on stdin as described below, never in arguments. Repeat fresh processes in alternating storage order and measure paginated HTTP requests separately from deferred synchronization; do not time the one-time migration as ordinary startup.
 
 ## Reproduce a complete server startup measurement
 

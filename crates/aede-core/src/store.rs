@@ -222,16 +222,6 @@ pub fn save(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
 }
 
 fn preserve_conclusions(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
-    preserve_conclusions_from(catalog, path, None)
-}
-
-// A migration already holds the complete previous graph. Reopening its database
-// after cache spill would deadlock against the migration's own exclusive lock.
-fn preserve_conclusions_from(
-    catalog: &Catalog,
-    path: &Path,
-    previous: Option<&Catalog>,
-) -> Result<(), StoreError> {
     let conclusions_path = conclusions::conclusions_path(path.parent().unwrap_or(Path::new(".")));
     let existing = conclusions::load(&conclusions_path)?;
     let had_store = existing.is_some();
@@ -240,16 +230,12 @@ fn preserve_conclusions_from(
         // Keep conclusions for files absent from the new scan, too. An
         // incompatible catalog remains rebuildable; other read errors must
         // not hide data that this write would otherwise discard.
-        if let Some(previous) = previous {
-            gathered.merge_legacy(previous);
-        } else {
-            match load_catalog_only(path) {
-                Ok(Some(legacy)) => {
-                    gathered.merge_legacy(&legacy);
-                }
-                Ok(None) | Err(StoreError::Version { .. }) => {}
-                Err(error) => return Err(error),
+        match load_catalog_only(path) {
+            Ok(Some(legacy)) => {
+                gathered.merge_legacy(&legacy);
             }
+            Ok(None) | Err(StoreError::Version { .. }) => {}
+            Err(error) => return Err(error),
         }
     }
     gathered.update_from_catalog(catalog);
@@ -260,6 +246,21 @@ fn preserve_conclusions_from(
         || !gathered.loudness_programmes.is_empty()
     {
         conclusions::save(&gathered, &conclusions_path)?;
+    }
+    Ok(())
+}
+
+// A storage migration does not establish a newer media identity or new results.
+// Keep an existing independent document verbatim, including pending evidence and
+// unknown fields. With no store yet, extract the complete legacy snapshot already
+// held by the writer; reopening SQLite after cache spill would block on our lock.
+fn migrate_conclusions(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
+    let path = conclusions::conclusions_path(path.parent().unwrap_or(Path::new(".")));
+    if conclusions::load(&path)?.is_none() {
+        let retained = conclusions::Conclusions::from_catalog(catalog);
+        if !retained.files.is_empty() || !retained.analyses.is_empty() {
+            conclusions::save(&retained, &path)?;
+        }
     }
     Ok(())
 }
