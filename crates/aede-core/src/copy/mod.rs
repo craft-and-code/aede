@@ -882,7 +882,7 @@ pub fn copy_one_checked(
     replace: bool,
     verify_existing: bool,
 ) -> Result<Wrote, String> {
-    validate_source(source)?;
+    let source_size = output::regular_source(source)?.len();
     if let (Ok(source_path), Ok(destination_path)) =
         (source.canonicalize(), destination.canonicalize())
         && source_path == destination_path
@@ -892,7 +892,12 @@ pub fn copy_one_checked(
             destination.display()
         ));
     }
-    if !replace && let Some(existing) = output::regular_destination(destination)? {
+    let existing = if replace {
+        None
+    } else {
+        output::regular_destination(destination)?
+    };
+    if let Some(existing) = &existing {
         if verify_existing {
             return match files_match(source, destination)? {
                 true => Ok(Wrote::Skipped),
@@ -902,9 +907,17 @@ pub fn copy_one_checked(
                 )),
             };
         }
-        if existing.len() == expected_size && expected_size > 0 {
+        if existing.len() == source_size && source_size > 0 {
             return Ok(Wrote::Skipped);
         }
+    }
+    if expected_size > 0 && source_size != expected_size {
+        return Err(format!(
+            "{}: source size changed from {expected_size} to {source_size} bytes; run aede scan and retry",
+            source.display()
+        ));
+    }
+    if existing.is_some() {
         return Err(format!(
             "{}: existing size differs from the source; use --replace to refresh it",
             destination.display()

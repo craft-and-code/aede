@@ -44,7 +44,7 @@ L’export de membres d’images conserve la même séparation des dossiers que 
 
 ## Vérifier l’arrivée
 
-Un nouveau fichier est écrit sous un nom temporaire avant publication. Les copies simples déjà présentes à la taille attendue non nulle sont ignorées sans comparaison de contenu. Une conversion existante non vide l’est aussi. Taille/existence servent à reprendre, pas à prouver l’identité.
+Un nouveau fichier est écrit sous un nom temporaire avant publication. Les copies simples qui ont la même taille non nulle que la source actuelle sont ignorées sans comparaison de contenu. Si une copie doit être écrite et que la taille de sa source a changé depuis le scan, relancez `aede scan` avant de réessayer. Une conversion existante non vide l’est aussi. Taille/existence servent à reprendre, pas à prouver l’identité.
 
 Chaque sortie utilise un dossier temporaire privé créé exclusivement. Les anciens noms temporaires et liens symboliques de destination ne peuvent pas détourner l’écriture. Sans `--replace`, une copie simple de taille différente ou une conversion vide est conservée et signalée. La publication atomique refuse aussi un fichier créé entre-temps par un autre écrivain ; elle exige les liens physiques du système de fichiers, vérifiés avant les transferts concernés. FAT/exFAT et certains partages NAS ne les proposent pas : un `--replace` explicite permet alors la publication, mais autorise aussi le remplacement des fichiers existants. Une reprise qui ignore tous les fichiers déjà présents n’exige pas cette capacité. Ces contrôles ne protègent pas contre un processus qui remplace simultanément les dossiers parents.
 

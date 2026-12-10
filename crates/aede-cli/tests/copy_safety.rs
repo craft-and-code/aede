@@ -388,6 +388,37 @@ fn a_destination_subfolder_link_cannot_replace_library_audio() {
 }
 
 #[test]
+fn resuming_a_plain_copy_uses_the_current_source_size() {
+    let fixture = Fixture::new("changed_source_size");
+    let source = fixture.audio("Album/01.flac");
+    let original = std::fs::read(&source).unwrap();
+    fixture.scan();
+    let options = ["--extras", "none"];
+    let first = fixture.copy(&options);
+    assert!(first.status.success(), "{first:?}");
+    let target = fixture.output.join("Album").join("01.flac");
+    assert_eq!(std::fs::read(&target).unwrap(), original);
+
+    let replacement = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/hires.flac"),
+    )
+    .unwrap();
+    assert_ne!(replacement.len(), original.len());
+    std::fs::write(&source, &replacement).unwrap();
+    let stale = fixture.copy(&options);
+    assert!(!stale.status.success(), "old copy accepted: {stale:?}");
+    assert!(String::from_utf8_lossy(&stale.stdout).contains("aede scan"));
+    assert_eq!(std::fs::read(&target).unwrap(), original);
+    assert_eq!(std::fs::read(&source).unwrap(), replacement);
+
+    fixture.scan();
+    let refresh = fixture.copy(&["--extras", "none", "--replace", "--verify"]);
+    assert!(refresh.status.success(), "{refresh:?}");
+    assert_eq!(std::fs::read(&target).unwrap(), replacement);
+    assert!(fixture.copy(&options).status.success());
+}
+
+#[test]
 fn existing_byte_verification_preserves_mismatches_until_explicit_replacement() {
     let fixture = Fixture::new("existing");
     let source = fixture.audio("Album/01.flac");

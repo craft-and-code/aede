@@ -8,6 +8,10 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 /// Refuses missing or special sources without opening a potentially blocking
 /// FIFO/device. Source symlinks may resolve to an ordinary readable file.
 pub fn validate_source(source: &Path) -> Result<(), String> {
+    regular_source(source).map(|_| ())
+}
+
+pub(super) fn regular_source(source: &Path) -> Result<std::fs::Metadata, String> {
     let metadata =
         std::fs::metadata(source).map_err(|error| format!("{}: {error}", source.display()))?;
     if !metadata.is_file() {
@@ -16,7 +20,7 @@ pub fn validate_source(source: &Path) -> Result<(), String> {
             source.display()
         ));
     }
-    Ok(())
+    Ok(metadata)
 }
 
 /// Tests hard-link publication inside an isolated directory, before transfer.
