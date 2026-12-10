@@ -5,6 +5,8 @@ use super::{
     lease::{Backend, Lease},
 };
 
+#[cfg(feature = "device-events")]
+use std::{collections::BTreeMap, time::Instant};
 use std::{
     sync::{Mutex, MutexGuard},
     time::Duration,
@@ -14,6 +16,8 @@ use std::{
 // HAL ownership is PID-scoped; this also refuses a second session in the PID.
 static PREPARATION: Mutex<()> = Mutex::new(());
 static RETIRED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+#[cfg(feature = "device-events")]
+static PCM_SETTLING: Mutex<BTreeMap<u32, Instant>> = Mutex::new(BTreeMap::new());
 pub(super) fn control_guard() -> Result<MutexGuard<'static, ()>, String> {
     PREPARATION
         .lock()
@@ -58,7 +62,7 @@ fn admit_shared_clock(rate: u32, owner: Option<i32>) -> Result<(), String> {
 
 /// Shared PCM changes only the nominal clock; no exclusive lease or hardware gain is taken.
 #[cfg(feature = "device-events")]
-pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<(), String> {
+pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<Duration, String> {
     admit_shared_clock(rate, None)?;
     let _guard = control_guard()?;
     let device = available_device(uid)?;
@@ -69,8 +73,48 @@ pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<(), String> {
             .then(|| api::get(device, hog))
             .transpose()?,
     )?;
-    api::set_confirmed(device, Property::global(b"nsrt"), f64::from(rate))
-        .map_err(|error| format!("CoreAudio PCM clock preparation: {error}"))
+    let previous = api::set_confirmed(device, Property::global(b"nsrt"), f64::from(rate))
+        .map_err(|error| format!("CoreAudio PCM clock preparation: {error}"))?;
+    let mut settling = PCM_SETTLING
+        .lock()
+        .map_err(|_| "CoreAudio PCM settling state is poisoned")?;
+    Ok(pcm_clock_settling(
+        &mut settling,
+        device,
+        uid,
+        previous,
+        rate,
+        Instant::now(),
+    ))
+}
+
+#[cfg(feature = "device-events")]
+fn pcm_clock_settling(
+    deadlines: &mut BTreeMap<u32, Instant>,
+    device: u32,
+    uid: &str,
+    before: f64,
+    after: u32,
+    now: Instant,
+) -> Duration {
+    deadlines.retain(|_, deadline| *deadline > now);
+    if after != 96_000
+        || !uid.starts_with("AppleUSBAudioEngine:Apogee Electronics Corp:Duet 3:")
+        || !matches!(before, 48_000. | 96_000.)
+    {
+        deadlines.remove(&device);
+        return Duration::ZERO;
+    }
+    // Duet 3 can shift its analogue programme several seconds after this HAL
+    // notification. The nominal/actual readings already match by then.
+    if before == 48_000. {
+        deadlines.insert(device, now + Duration::from_secs(6));
+    }
+    // A replacement may open at the same clock while the previous stream
+    // is still settling. Use the existing deadline instead of restarting it.
+    deadlines.get(&device).map_or(Duration::ZERO, |deadline| {
+        deadline.saturating_duration_since(now)
+    })
 }
 
 pub(super) struct HalDevice {
@@ -240,19 +284,19 @@ impl Backend for HalDevice {
         api::get(self.device, Property::global(b"nsrt"))
     }
     fn set_rate(&mut self, value: f64) -> Result<(), String> {
-        api::set_confirmed(self.device, Property::global(b"nsrt"), value)
+        api::set_confirmed(self.device, Property::global(b"nsrt"), value).map(|_| ())
     }
     fn physical(&self) -> Result<Description, String> {
         api::get(self.stream, Property::global(b"pft "))
     }
     fn set_physical(&mut self, value: Description) -> Result<(), String> {
-        api::set_confirmed(self.stream, Property::global(b"pft "), value)
+        api::set_confirmed(self.stream, Property::global(b"pft "), value).map(|_| ())
     }
     fn virtual_format(&self) -> Result<Description, String> {
         api::get(self.stream, Property::global(b"sfmt"))
     }
     fn set_virtual(&mut self, value: Description) -> Result<(), String> {
-        api::set_confirmed(self.stream, Property::global(b"sfmt"), value)
+        api::set_confirmed(self.stream, Property::global(b"sfmt"), value).map(|_| ())
     }
     fn health(&self) -> Result<(), String> {
         if api::get::<u32>(self.device, Property::global(b"livn"))? != 1

@@ -16,6 +16,48 @@ fn shared_pcm_clock_preparation_cannot_retune_an_exclusively_owned_device() {
 }
 
 #[test]
+#[cfg(feature = "device-events")]
+fn pcm_settling_covers_only_the_qualified_duet_clock_change() {
+    let duet = "AppleUSBAudioEngine:Apogee Electronics Corp:Duet 3:1:1,2";
+    let now = Instant::now();
+    for (uid, previous, next) in [
+        (duet, 96_000., 96_000),
+        (duet, 96_000., 48_000),
+        (duet, 44_100., 96_000),
+        (duet, 48_000., 192_000),
+        (
+            "AppleUSBAudioEngine:Apogee Electronics Corp:Duet 30:1:1,2",
+            48_000.,
+            96_000,
+        ),
+        ("unrelated-device", 48_000., 96_000),
+    ] {
+        assert_eq!(
+            pcm_clock_settling(&mut BTreeMap::new(), 1, uid, previous, next, now),
+            Duration::ZERO,
+        );
+    }
+    let mut deadlines = BTreeMap::new();
+    let mut observe = |device, previous, next, seconds| {
+        pcm_clock_settling(
+            &mut deadlines,
+            device,
+            duet,
+            previous,
+            next,
+            now + Duration::from_secs(seconds),
+        )
+    };
+    assert_eq!(observe(1, 48_000., 96_000, 0), Duration::from_secs(6));
+    assert_eq!(observe(2, 96_000., 96_000, 1), Duration::ZERO);
+    assert_eq!(observe(1, 96_000., 96_000, 2), Duration::from_secs(4));
+    assert_eq!(observe(1, 96_000., 96_000, 6), Duration::ZERO);
+    assert_eq!(observe(1, 48_000., 96_000, 7), Duration::from_secs(6));
+    assert_eq!(observe(1, 96_000., 48_000, 8), Duration::ZERO);
+    assert_eq!(observe(1, 44_100., 96_000, 9), Duration::ZERO);
+}
+
+#[test]
 fn exclusive_inventory_and_admission_require_the_same_dedicated_stream_topology() {
     assert!(dedicated_streams(&[42], &[], 42, false));
     for (outputs, inputs, selected) in [

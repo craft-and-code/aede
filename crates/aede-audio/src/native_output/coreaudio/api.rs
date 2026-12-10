@@ -232,14 +232,15 @@ unsafe extern "C" fn property_changed(
 
 /// Confirm asynchronous format/clock writes under the device control guard.
 /// Apple's AudioObjectSetPropertyData contract requires the notification as
-/// well as readback. Unchanged values need no setter or notification.
+/// well as readback. Return the previous value. An unchanged value needs no setter or notification.
 pub(super) fn set_confirmed<T: Value + PartialEq>(
     id: u32,
     property: Property,
     value: T,
-) -> Result<(), String> {
-    if get_initialized(id, property, value)? == value {
-        return Ok(());
+) -> Result<T, String> {
+    let previous = get_initialized(id, property, value)?;
+    if previous == value {
+        return Ok(previous);
     }
     let token = CHANGES.issue()?;
     let opaque = ptr::without_provenance_mut(token);
@@ -262,7 +263,7 @@ pub(super) fn set_confirmed<T: Value + PartialEq>(
         "remove property change observer",
     );
     match (result, removed) {
-        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Ok(())) => Ok(previous),
         (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
         (Err(error), Err(cleanup)) => Err(format!("{error}; {cleanup}")),
     }

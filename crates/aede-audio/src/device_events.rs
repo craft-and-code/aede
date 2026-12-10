@@ -11,6 +11,16 @@ pub fn recoverable(kind: cpal::ErrorKind) -> bool {
 /// hosts retain CPAL's own clock preparation. Original-bit routes use their lease.
 #[cfg(any(feature = "dop-output", feature = "integer-output"))]
 pub fn prepare_pcm_clock(device: &cpal::Device, rate: u32) -> Result<(), String> {
+    prepare_pcm_clock_with_settling(device, rate).map(|_| ())
+}
+
+/// Confirm the PCM clock and return the remaining qualified settling interval.
+/// The caller can supply silence without consuming source audio during this interval.
+#[cfg(any(feature = "dop-output", feature = "integer-output"))]
+pub fn prepare_pcm_clock_with_settling(
+    device: &cpal::Device,
+    rate: u32,
+) -> Result<std::time::Duration, String> {
     #[cfg(target_os = "macos")]
     {
         use cpal::traits::DeviceTrait;
@@ -18,11 +28,13 @@ pub fn prepare_pcm_clock(device: &cpal::Device, rate: u32) -> Result<(), String>
         let uid = id
             .strip_prefix("coreaudio:")
             .ok_or("invalid CoreAudio device identity")?;
-        crate::native_output::coreaudio::prepare_pcm_clock(uid, rate)?;
+        crate::native_output::coreaudio::prepare_pcm_clock(uid, rate)
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (device, rate);
-    Ok(())
+    {
+        let _ = (device, rate);
+        Ok(std::time::Duration::ZERO)
+    }
 }
 
 /// Negotiate the actual stereo/mono clock. Explicit rates never fall back silently.
