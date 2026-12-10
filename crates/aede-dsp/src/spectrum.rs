@@ -7,15 +7,17 @@ use crate::{DspError, PcmFormat};
 /// Number of logarithmic display bands between 45 Hz and min(Nyquist, 16 kHz).
 pub const SPECTRUM_BANDS: usize = 24;
 const WINDOW: usize = 2048;
+const INDEPENDENT_CHANNELS: usize = 8;
 
 /// Twenty-four smoothed frequency-band levels from interleaved PCM.
 ///
 /// The values are display levels in `0..=1`, not loudness measurements. Each
-/// completed window uses a Hann taper and a real-input FFT. The source PCM is
-/// only read; playback sends the same samples to the output device.
+/// completed window uses a Hann taper and averages spectral power across up to
+/// eight independent channels. Wider count-only formats retain a display mix
+/// to bound the analysis window. The source PCM is only read.
 pub struct Spectrum {
     format: PcmFormat,
-    samples: [f64; WINDOW],
+    samples: Vec<[f64; WINDOW]>,
     taper: [f64; WINDOW],
     filled: usize,
     levels: [f64; SPECTRUM_BANDS],
@@ -27,11 +29,18 @@ impl Spectrum {
     pub fn new(format: PcmFormat) -> Self {
         let mut taper = [0.0; WINDOW];
         for (index, weight) in taper.iter_mut().enumerate() {
-            *weight = 0.5 * (1.0 - (TAU * index as f64 / (WINDOW - 1) as f64).cos());
+            *weight =
+                0.5 * (1.0 - (TAU * index as f64 / (WINDOW - 1) as f64).cos()) / WINDOW as f64;
         }
+        let channels = usize::from(format.channels());
+        let analyzed = if channels <= INDEPENDENT_CHANNELS {
+            channels
+        } else {
+            1
+        };
         Self {
             format,
-            samples: [0.0; WINDOW],
+            samples: vec![[0.0; WINDOW]; analyzed],
             taper,
             filled: 0,
             levels: [0.0; SPECTRUM_BANDS],
@@ -53,14 +62,15 @@ impl Spectrum {
         }
         let mut latest = None;
         for frame in samples.chunks_exact(channels) {
-            // Giving the first channel a larger weight keeps opposite-phase
-            // stereo from cancelling into silence in this display mix.
-            self.samples[self.filled] = if channels == 1 {
-                frame[0]
+            if self.samples.len() == channels {
+                for (window, &sample) in self.samples.iter_mut().zip(frame) {
+                    window[self.filled] = sample;
+                }
             } else {
-                let others = frame[1..].iter().copied().sum::<f64>() / (channels - 1) as f64;
-                frame[0] * 0.75 + others * 0.25
-            };
+                let weight = 0.25 / (channels - 1) as f64;
+                self.samples[0][self.filled] =
+                    0.75 * frame[0] + frame[1..].iter().map(|sample| sample * weight).sum::<f64>();
+            }
             self.filled += 1;
             if self.filled == WINDOW {
                 self.analyze();
@@ -74,29 +84,52 @@ impl Spectrum {
     fn analyze(&mut self) {
         let mut real = [0.0; WINDOW];
         let mut imaginary = [0.0; WINDOW];
-        for ((out, sample), taper) in real.iter_mut().zip(&self.samples).zip(&self.taper) {
-            *out = sample * taper;
+        let mut power = [0.0; WINDOW / 2];
+        for pair in self.samples.chunks(2) {
+            for ((out, sample), taper) in real.iter_mut().zip(&pair[0]).zip(&self.taper) {
+                *out = sample * taper;
+            }
+            let stereo = if let Some(right) = pair.get(1) {
+                for ((out, sample), taper) in imaginary.iter_mut().zip(right).zip(&self.taper) {
+                    *out = sample * taper;
+                }
+                true
+            } else {
+                imaginary.fill(0.0);
+                false
+            };
+            fft(&mut real, &mut imaginary);
+            for (index, sum) in power.iter_mut().enumerate().skip(1) {
+                let bin = real[index].powi(2) + imaginary[index].powi(2);
+                *sum += if stereo {
+                    // The two mirrored bins of a packed real pair give the
+                    // sum of both channel powers without their phase cross-term.
+                    let mirror = WINDOW - index;
+                    0.5 * (bin + real[mirror].powi(2) + imaginary[mirror].powi(2))
+                } else {
+                    bin
+                };
+            }
         }
-        fft(&mut real, &mut imaginary);
 
         let high = (self.format.sample_rate() as f64 / 2.0).min(16_000.0);
         let mut peaks = [0.0_f64; SPECTRUM_BANDS];
         if high > 45.0 {
             let logarithmic_width = (high / 45.0).ln() / SPECTRUM_BANDS as f64;
-            for index in 1..WINDOW / 2 {
+            let scale = 16.0 / self.samples.len() as f64;
+            for (index, power) in power.into_iter().enumerate().skip(1) {
                 let hz = index as f64 * self.format.sample_rate() as f64 / WINDOW as f64;
                 if !(45.0..=high).contains(&hz) {
                     continue;
                 }
                 let band =
                     (((hz / 45.0).ln() / logarithmic_width) as usize).min(SPECTRUM_BANDS - 1);
-                let amplitude = real[index].hypot(imaginary[index]) * 4.0 / WINDOW as f64;
-                peaks[band] = peaks[band].max(amplitude);
+                peaks[band] = peaks[band].max(power * scale);
             }
         }
         for (level, peak) in self.levels.iter_mut().zip(peaks) {
             let target = if peak > 0.0 {
-                ((20.0 * peak.log10() + 60.0) / 50.0).clamp(0.0, 1.0)
+                ((10.0 * peak.log10() + 60.0) / 50.0).clamp(0.0, 1.0)
             } else {
                 0.0
             };

@@ -57,6 +57,38 @@ fn analysis_keeps_its_window_across_pcm_blocks() {
 }
 
 #[test]
+fn audible_bands_survive_opposite_polarity_and_channel_reordering() {
+    let waveform = tone(375., 2048);
+    let format = PcmFormat::new(48000, 2).unwrap();
+    let levels = |left, right| {
+        let samples: Vec<_> = waveform
+            .iter()
+            .flat_map(|x| [left * x, right * x])
+            .collect();
+        Spectrum::new(format).push(&samples).unwrap().unwrap()
+    };
+    // The asymmetric mono mix produced exact silence for this real stereo signal.
+    assert!(levels(0.25, -0.75).iter().any(|&v| v > 0.4));
+    for (left, right) in levels(1., 0.).into_iter().zip(levels(0., 1.)) {
+        assert!((left - right).abs() < 1e-12);
+    }
+    for (in_phase, opposite) in levels(1., 1.).into_iter().zip(levels(1., -1.)) {
+        assert!((in_phase - opposite).abs() < 1e-12);
+    }
+    let format = PcmFormat::new(48000, 7).unwrap();
+    let mono_at = |index| {
+        let samples: Vec<_> = waveform
+            .iter()
+            .flat_map(|&x| std::array::from_fn::<_, 7, _>(|ch| if ch == index { x } else { 0. }))
+            .collect();
+        Spectrum::new(format).push(&samples).unwrap().unwrap()
+    };
+    for (front, rear) in mono_at(0).into_iter().zip(mono_at(6)) {
+        assert!((front - rear).abs() < 1e-12);
+    }
+}
+
+#[test]
 fn rejected_frames_do_not_replace_or_advance_a_partial_analysis_window() {
     let format = PcmFormat::new(48_000, 2).expect("stereo");
     let samples = tone(400.0, 2_048)
