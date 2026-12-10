@@ -584,6 +584,7 @@ fn invalid_legacy_publication_metadata_is_refused_before_any_schema_change() {
     for corruption in [
         "UPDATE catalog_header SET scanned_at=scanned_at+1",
         "UPDATE catalog_header SET revision='invalid'",
+        "UPDATE catalog_header SET revision=-1",
     ] {
         let dir = Directory::new("migration_header_preflight");
         let path = dir.path().join(FILE);
@@ -599,6 +600,73 @@ fn invalid_legacy_publication_metadata_is_refused_before_any_schema_change() {
             "refused input must remain schema 1"
         );
         assert!(!dir.path().join("catalog-v1-0.sqlite3.bak").exists());
+    }
+}
+
+#[test]
+fn negative_catalogue_revision_is_refused_by_full_and_indexed_readers() {
+    let dir = Directory::new("negative_catalogue_revision");
+    let path = dir.path().join(FILE);
+    let catalogue = tests::sample();
+    save(&path, Some(&catalogue), false).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("UPDATE catalog_header SET revision=-1")
+        .unwrap();
+    let original = std::fs::read(&path).unwrap();
+    for (operation, rejected) in [
+        ("full load", load(&path).is_err()),
+        ("indexed reader", browse::Reader::open(&path).is_err()),
+        ("track window", track_window(&path, 0, 1, "").is_err()),
+        (
+            "ordinary publication",
+            save(&path, Some(&catalogue), true).is_err(),
+        ),
+    ] {
+        assert!(
+            rejected,
+            "{operation} accepted a negative catalogue revision"
+        );
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+
+    restore(&path, &catalogue).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    assert!(reader.revision > 0);
+}
+
+#[test]
+fn preparation_rebuilds_an_incomplete_navigation_index_family() {
+    use crate::query::browse::TrackFilter;
+
+    for missing in ["browse_track_bins", "browse_biography_name"] {
+        let dir = Directory::new("partial_navigation_indexes");
+        let path = dir.path().join(FILE);
+        let catalogue = tests::sample();
+        save(&path, Some(&catalogue), false).unwrap();
+        let revision = browse::Reader::open(&path).unwrap().unwrap().revision;
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!("DROP TABLE {missing}"))
+            .unwrap();
+
+        browse::prepare(&path).unwrap();
+        browse::prepare(&path).unwrap();
+        let reader = browse::Reader::open(&path).unwrap().unwrap();
+        let filter = TrackFilter::from_browse(
+            r#"{"view":"tracks","mode":"none","years":[0,9999],"alphabet":[0,26],"includeUnknownYear":true,"query":""}"#,
+        )
+        .unwrap();
+        let (page, histogram) = reader
+            .tracks_filtered(dir.path(), 0, 1, &filter, true)
+            .unwrap();
+        assert_eq!(page.total, catalogue.tracks.len());
+        assert!(histogram.is_some());
+        assert_eq!(reader.revision, revision);
+        assert_eq!(
+            load(&path).unwrap().unwrap().files.len(),
+            catalogue.files.len()
+        );
     }
 }
 

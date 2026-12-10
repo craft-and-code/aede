@@ -19,7 +19,12 @@ pub(super) fn install(sql: &Connection) -> Result<(), StoreError> {
             .and_then(|value| title_base(&value).map(str::to_owned)))
     })?;
     sql.execute_batch(
-        "CREATE TABLE browse_track_navigation(id INTEGER PRIMARY KEY, year INTEGER, initial INTEGER NOT NULL);
+        "DROP TABLE IF EXISTS browse_track_bins;
+         DROP TABLE IF EXISTS browse_track_navigation;
+         DROP TABLE IF EXISTS browse_biography_name;
+         DROP INDEX IF EXISTS browse_file_path;
+         DROP INDEX IF EXISTS browse_artist_mbid;
+         CREATE TABLE browse_track_navigation(id INTEGER PRIMARY KEY, year INTEGER, initial INTEGER NOT NULL);
          INSERT INTO browse_track_navigation
            SELECT t.ordinal,r.year,aede_initial(t.title)
            FROM catalog_track t LEFT JOIN catalog_release r

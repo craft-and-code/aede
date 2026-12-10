@@ -93,7 +93,11 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_composer_release'),
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_principal_artist'),
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_artist_genre'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_biography_name')",
+                (SELECT count(*) FROM sqlite_schema
+                 WHERE (type='table' AND name IN
+                        ('browse_track_navigation','browse_track_bins','browse_biography_name'))
+                    OR (type='index' AND name IN
+                        ('browse_track_year_initial','browse_file_path','browse_track_file','browse_artist_mbid')))=7",
         [],
         |row| {
             Ok((

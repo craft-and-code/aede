@@ -146,13 +146,12 @@ pub(super) fn save(
 fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreError> {
     let read = || {
         if exists(path)? {
-            read_connection(path)?
-                .query_row(
-                    "SELECT coalesce(max(revision),0) FROM catalog_header",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(StoreError::from)
+            let revision = read_connection(path)?.query_row(
+                "SELECT coalesce(max(revision),0) FROM catalog_header",
+                [],
+                |row| row.get(0),
+            )?;
+            catalogue_revision(revision)
         } else {
             Ok(0)
         }
@@ -375,7 +374,14 @@ fn header_clock(connection: &Connection, expected: Option<u64>) -> Result<(i64, 
     if expected != Some(scanned_at) {
         return Err(StoreError::Invalid("inconsistent SQLite scan date"));
     }
-    Ok((revision, scanned_at))
+    Ok((catalogue_revision(revision)?, scanned_at))
+}
+
+fn catalogue_revision(revision: i64) -> Result<i64, StoreError> {
+    if revision < 0 {
+        return Err(StoreError::Invalid("invalid SQLite catalogue revision"));
+    }
+    Ok(revision)
 }
 
 fn catalog_header(connection: &Connection) -> Result<Option<(String, i64)>, StoreError> {
@@ -511,7 +517,7 @@ fn track_window_on(
         total,
         scanned_at: u64::try_from(scanned_at)
             .map_err(|_| StoreError::Invalid("invalid SQLite scan date"))?,
-        revision,
+        revision: catalogue_revision(revision)?,
     })
 }
 
