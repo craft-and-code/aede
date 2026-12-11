@@ -171,6 +171,7 @@ Available to an administrator account session, or the optional `AEDE_ADMIN_TOKEN
 | `POST /api/admin/v1/label-logo` | Label `reference` and optional PNG/JPEG `bytes`. | Explicit provider lookup or local import. See [label logo API](../../docs/server/jobs.md#label-logos). |
 | `POST /api/admin/v1/artist-artwork` | Artist `reference`, `kind` and selected PNG/JPEG `bytes`. | Administrator-only import to the canonical artist folder without replacement. See [artwork imports](../../docs/server/presentation.md). |
 | `POST /api/admin/v1/file-tags/read` | Exact `references`, optional `cached`. | Named-administrator tag preview; cached rows have no writable revision. |
+| `POST /api/admin/v1/file-tags/pictures` | Exact track `references` for the inventory, or one `reference`, `role` and `id` for the original. | Named-administrator embedded artwork inspection in read-only mode. See the [library tools API](../../docs/server/library-tools.md). |
 | `POST /api/admin/v1/file-tags/write` | `confirmed:true`, `changes` with reference/revision/fields; secondary administrators supply `approval_password`. | Reviewed file publication with original backups and encoded-media verification; partial success is explicit. |
 | `POST /api/admin/v1/file-tags/musicbrainz` | Exact edition `release_id`. | Attributed tag proposals only; requires `fetch`. |
 | `POST /api/admin/v1/file-tags/identify` | `operation:analyze` with one reference, or `operation:editions` with recording ID and offset. | Bounded acoustic candidates/edition choices only; requires `fetch`. |

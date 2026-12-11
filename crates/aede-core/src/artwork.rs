@@ -36,14 +36,26 @@ use crate::tags::TagError;
 /// fish all being, for the purpose of putting a file in a music folder, simply
 /// another image.
 pub fn pictures(path: &Path) -> Result<Vec<(Kind, Vec<u8>)>, TagError> {
+    Ok(read_pictures(path)?
+        .into_iter()
+        .map(|picture| (kind_of(picture.pic_type()), picture.into_data()))
+        .collect())
+}
+
+/// Read embedded pictures in file order with their original ID3/FLAC role codes.
+pub(crate) fn typed_pictures(path: &Path) -> Result<Vec<(u8, Vec<u8>)>, TagError> {
+    Ok(read_pictures(path)?
+        .into_iter()
+        .map(|picture| (picture.pic_type().as_u8(), picture.into_data()))
+        .collect())
+}
+
+fn read_pictures(path: &Path) -> Result<Vec<lofty::picture::Picture>, TagError> {
     use lofty::file::TaggedFileExt;
 
     let mut file = crate::tags::bytes::open_regular(path)?;
     if let Some(pictures) = crate::tags::ogg::flac_pictures(&mut file)? {
-        return Ok(pictures
-            .into_iter()
-            .map(|picture| (kind_of(picture.pic_type()), picture.data().to_vec()))
-            .collect());
+        return Ok(pictures);
     }
     use std::io::{Seek, SeekFrom};
     file.seek(SeekFrom::Start(0))?;
@@ -59,7 +71,7 @@ pub fn pictures(path: &Path) -> Result<Vec<(Kind, Vec<u8>)>, TagError> {
         .tags()
         .iter()
         .flat_map(|tag| tag.pictures())
-        .map(|picture| (kind_of(picture.pic_type()), picture.data().to_vec()))
+        .cloned()
         .collect())
 }
 

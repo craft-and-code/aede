@@ -13,6 +13,8 @@ mod identify;
 #[cfg(feature = "fetch")]
 #[path = "file_tags_musicbrainz.rs"]
 pub(crate) mod musicbrainz;
+#[path = "file_tags_pictures.rs"]
+mod pictures;
 #[cfg(test)]
 #[path = "file_tags_tests.rs"]
 mod tests;
@@ -43,6 +45,7 @@ struct Write {
 pub(super) fn routes() -> Router<ApiState> {
     let routes = Router::new()
         .route("/api/admin/v1/file-tags/read", post(read))
+        .route("/api/admin/v1/file-tags/pictures", post(pictures::read))
         .route("/api/admin/v1/file-tags/write", post(write));
     #[cfg(feature = "fetch")]
     let routes = routes

@@ -112,6 +112,17 @@ fn standard(key: ItemKey) -> bool {
         ]
         .contains(&key)
 }
+/// Read typed embedded images under the same file admission as text tags, without hashing audio.
+pub fn read_pictures(path: &Path) -> Result<Vec<(u8, Vec<u8>)>, String> {
+    regular(path)?;
+    let stamp = crate::integrity_sources::stamp(path)?;
+    let pictures = crate::artwork::typed_pictures(path).map_err(|error| error.to_string())?;
+    if crate::integrity_sources::stamp(path)? != stamp {
+        return Err("file changed while reading pictures".into());
+    }
+    Ok(pictures)
+}
+
 /// Read actual tags and a full-file optimistic revision without writing anything.
 pub fn read(path: &Path) -> Result<Snapshot, String> {
     let stamp = crate::integrity_sources::stamp(path)?;

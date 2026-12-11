@@ -207,6 +207,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("file_tags_review_v1");
         capabilities.push("file_tags_videos_v1");
         capabilities.push("file_tags_cache_v1");
+        capabilities.push("file_tag_pictures_v1");
         if cfg!(feature = "fetch") {
             capabilities.push("file_tags_identify_v1");
         }
