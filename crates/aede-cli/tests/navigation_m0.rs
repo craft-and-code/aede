@@ -110,6 +110,38 @@ fn search_links_keep_album_titles_that_look_like_options() {
 }
 
 #[test]
+fn compilation_track_exports_use_the_same_album_artist_as_the_album() {
+    let mut library = Library::new("Jazz");
+    let compilation = &mut library.catalog.releases[0];
+    compilation.is_compilation = true;
+    compilation.album_artist_id = None;
+    aede_core::store::save_catalog_only(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+
+    for (args, expected) in [
+        (["album", "Needle Album 1", "--json"], "Various Artists"),
+        (["track", "Needle 11", "--json"], "Various Artists"),
+        (["album", "Needle Album 2", "--json"], "Lead"),
+        (["track", "Needle 21", "--json"], "Lead"),
+    ] {
+        let output = library.success(&args);
+        let result = json::parse(&output).unwrap();
+        let rows = result.as_arr().unwrap();
+        assert!(!rows.is_empty(), "{output}");
+        for row in rows {
+            assert_eq!(
+                row.get("album_artist").and_then(json::Json::as_str),
+                Some(expected),
+                "{args:?}: {output}"
+            );
+        }
+    }
+}
+
+#[test]
 fn search_outputs_write_requested_files_and_refuse_an_export_without_a_format() {
     let library = Library::new("Jazz");
     let output = library.dir.join("search.json");

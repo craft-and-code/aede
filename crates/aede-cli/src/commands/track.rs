@@ -618,9 +618,7 @@ fn as_json(
     o.set(
         "album_artist",
         release
-            .and_then(|r| r.album_artist_id)
-            .and_then(|id| catalog.artist(id))
-            .map(|a| a.name.clone())
+            .and_then(|r| aede_core::catalog_export::album_artist_label(catalog, r))
             .unwrap_or_default()
             .into(),
     );

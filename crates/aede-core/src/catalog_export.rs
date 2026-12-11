@@ -230,10 +230,9 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
         let row = [
             performers.join(" / "),
             release
-                .and_then(|r| r.album_artist_id)
-                .and_then(|id| catalog.artist(id))
-                .map(|a| a.name.clone())
-                .unwrap_or_default(),
+                .and_then(|r| album_artist_label(catalog, r))
+                .unwrap_or_default()
+                .into(),
             release.map(|r| r.title.clone()).unwrap_or_default(),
             release
                 .and_then(|r| r.year)

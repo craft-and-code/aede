@@ -8,7 +8,7 @@ export describes the whole catalog and takes no entity name/filter. The default 
 
 Track technical fields describe the selected programme, including an audio member inside an image. Album format/rate/depth summaries combine those programmes. Paths, byte counts and integrity describe their physical source files; each shared image counts once in an album's byte total. The same rules apply to raw JSON/CSV query tables.
 
-Without a known album artist, the album-artist field is empty in CSV and `null` in JSON. Known compilations use “Various Artists” when they have no named album artist.
+Without a known album artist, the album-artist field is empty in CSV and `null` in raw JSON tables. Album and track rows use “Various Artists” for compilations without a named album artist.
 
 Album duration/byte totals saturate at `u64::MAX` instead of wrapping if persisted measures exceed that range in aggregate. Album-table integrity is `intact` only when every selected file has a positive container-check verdict. Mixed checked/unsupported or missing reports yield `not_verified`; all unsupported yields `nothing_to_check`, and any damaged verdict takes priority. These labels do not add a decoded-audio hash guarantee.
 
