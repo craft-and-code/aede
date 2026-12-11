@@ -142,6 +142,53 @@ fn compilation_track_exports_use_the_same_album_artist_as_the_album() {
 }
 
 #[test]
+fn exports_distinguish_missing_codec_properties_from_known_lossy_audio() {
+    let mut library = Library::new("Jazz");
+    for (file_id, codec, lossless) in [(1, "flac", true), (3, "mp3", false)] {
+        let properties = &mut library.catalog.files[file_id].properties;
+        properties.codec = codec.into();
+        properties.lossless = lossless;
+    }
+    aede_core::store::save_catalog_only(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+
+    let albums = json::parse(&library.success(&["albums", "--all", "--json"])).unwrap();
+    let album = |title| {
+        albums
+            .as_arr()
+            .unwrap()
+            .iter()
+            .find(|row| row.get("album").and_then(json::Json::as_str) == Some(title))
+            .unwrap()
+    };
+    let first = album("Needle Album 1");
+    assert_eq!(first.get("lossless"), Some(&json::Json::Null), "{first:?}");
+    assert_eq!(first.field_str("formats").as_deref(), Some("flac"));
+    assert_eq!(
+        album("Needle Album 2")
+            .get("lossless")
+            .and_then(json::Json::as_bool),
+        Some(false)
+    );
+
+    let tracks = json::parse(&library.success(&["album", "Needle Album 1", "--json"])).unwrap();
+    let tracks = tracks.as_arr().unwrap();
+    assert_eq!(tracks[0].get("lossless"), Some(&json::Json::Null));
+    assert_eq!(
+        tracks[1].get("lossless").and_then(json::Json::as_bool),
+        Some(true)
+    );
+    let details = json::parse(&library.success(&["track", "Needle 11", "--json"])).unwrap();
+    assert_eq!(
+        details.as_arr().unwrap()[0].get("lossless"),
+        Some(&json::Json::Null)
+    );
+}
+
+#[test]
 fn search_outputs_write_requested_files_and_refuse_an_export_without_a_format() {
     let library = Library::new("Jazz");
     let output = library.dir.join("search.json");

@@ -55,6 +55,11 @@ pub struct AudioProperties {
 }
 
 impl AudioProperties {
+    /// Whether the identified audio encoding is lossless.
+    pub fn known_losslessness(&self) -> Option<bool> {
+        (!self.codec.trim().is_empty()).then_some(self.lossless)
+    }
+
     /// `true` if the stream goes beyond CD format (44.1 kHz / 16 bits).
     pub fn is_hi_res(&self) -> bool {
         self.lossless

@@ -139,13 +139,25 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             .filter_map(|t| t.duration_ms)
             .fold(0, u64::saturating_add);
         let size = files.iter().map(|f| f.size).fold(0, u64::saturating_add);
-        let formats: BTreeSet<&str> = properties.iter().map(|p| p.codec.as_str()).collect();
+        let formats: BTreeSet<&str> = properties
+            .iter()
+            .map(|p| p.codec.as_str())
+            .filter(|codec| !codec.trim().is_empty())
+            .collect();
         let rates: BTreeSet<u32> = properties.iter().filter_map(|p| p.sample_rate).collect();
         let depths: BTreeSet<u16> = properties.iter().filter_map(|p| p.bit_depth).collect();
-        let lossless = if properties.iter().any(|p| !p.lossless) {
+        let lossless = if properties
+            .iter()
+            .any(|p| p.known_losslessness() == Some(false))
+        {
             Some(false)
         } else {
-            (!tracks.is_empty() && properties.len() == tracks.len()).then_some(true)
+            (!tracks.is_empty()
+                && properties.len() == tracks.len()
+                && properties
+                    .iter()
+                    .all(|p| p.known_losslessness() == Some(true)))
+            .then_some(true)
         };
         let genres: Vec<String> = catalog
             .genres_of(EntityKind::Release, release.id)
@@ -249,7 +261,7 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
             number(properties.and_then(|p| p.bit_depth)),
             number(properties.and_then(|p| p.channels)),
             number(properties.and_then(|p| p.bitrate_kbps)),
-            number(properties.map(|p| p.lossless)),
+            number(properties.and_then(|p| p.known_losslessness())),
             integrity_of(&file.into_iter().collect::<Vec<_>>()).into(),
             track.isrc.clone().unwrap_or_default(),
             track.mbid.clone().unwrap_or_default(),

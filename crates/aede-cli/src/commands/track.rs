@@ -812,7 +812,7 @@ fn as_json(
         o.set("bit_depth", file.properties.bit_depth.map(u32::from).into());
         o.set("channels", file.properties.channels.map(u32::from).into());
         o.set("bitrate_kbps", file.properties.bitrate_kbps.into());
-        o.set("lossless", file.properties.lossless.into());
+        o.set("lossless", file.properties.known_losslessness().into());
         let mut tags = Json::obj();
         for (key, values) in &file.tags {
             tags.set(key, values.join(" / ").into());

@@ -10,6 +10,8 @@ Track technical fields describe the selected programme, including an audio membe
 
 Without a known album artist, the album-artist field is empty in CSV and `null` in raw JSON tables. Album and track rows use “Various Artists” for compilations without a named album artist.
 
+An unidentified codec leaves `lossless` empty in CSV and `null` in JSON. An album with at least one known lossy track is marked `false`. A nonempty album is marked `true` when every track is known to be lossless.
+
 Album duration/byte totals saturate at `u64::MAX` instead of wrapping if persisted measures exceed that range in aggregate. Album-table integrity is `intact` only when every selected file has a positive container-check verdict. Mixed checked/unsupported or missing reports yield `not_verified`; all unsupported yields `nothing_to_check`, and any damaged verdict takes priority. These labels do not add a decoded-audio hash guarantee.
 
 Raw result tables such as `albums --json`, `query --json` and `collection --json` retain unsigned 64-bit integer cells exactly, including totals above `2^53` and the saturated `u64::MAX` value. Their numeric cells agree with CSV; unknown values remain `null`, flags remain booleans and text retains its original characters. Sorting, pagination and writing with --output use the same table rendering.
