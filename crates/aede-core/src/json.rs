@@ -17,8 +17,10 @@ pub enum Json {
     Null,
     /// The `true` and `false` literals.
     Bool(bool),
-    /// A number: JSON knows only one numeric type, kept here as a double.
+    /// A number decoded by the legacy parser or constructed as a double.
     Num(f64),
+    /// An exact unsigned number for generated reports.
+    Unsigned(u64),
     /// A text string, already unescaped: the characters it denotes, not its written form.
     Str(String),
     /// An ordered sequence of values, the JSON array; a table of the schema is one of these.
@@ -61,10 +63,11 @@ impl Json {
         self.as_str().map(|s| s.to_string())
     }
 
-    /// Reads a number as stored, with no conversion or rounding.
+    /// Reads a number as a double. Use `as_u64` to preserve exact unsigned integers.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Json::Num(n) => Some(*n),
+            Json::Unsigned(n) => Some(*n as f64),
             _ => None,
         }
     }
@@ -72,6 +75,9 @@ impl Json {
     /// Reads an integral, finite count in the `u64` range. Fractional and
     /// out-of-range values are refused instead of being rounded or clamped.
     pub fn as_u64(&self) -> Option<u64> {
+        if let Json::Unsigned(n) = self {
+            return Some(*n);
+        }
         self.as_f64().and_then(|n| {
             // u64::MAX rounds up to 2^64 as f64, so the upper bound is strict.
             if n.is_finite() && n >= 0.0 && n < u64::MAX as f64 && n.fract() == 0.0 {
@@ -238,6 +244,9 @@ impl Json {
             Json::Null => out.push_str("null"),
             Json::Bool(true) => out.push_str("true"),
             Json::Bool(false) => out.push_str("false"),
+            Json::Unsigned(n) => {
+                let _ = write!(out, "{n}");
+            }
             Json::Num(n) => {
                 if n.is_finite() {
                     if n.fract() == 0.0 && n.abs() < 9.0e15 {

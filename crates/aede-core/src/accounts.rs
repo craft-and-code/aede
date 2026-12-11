@@ -133,7 +133,7 @@ pub fn from_json(root: &Json) -> Result<Accounts, StoreError> {
 }
 
 // Keep the existing parser and public Json API at the persistence boundary.
-// Its numbers are f64; translating the tree never reparses or rounds a value.
+// Translating the tree never reparses or rounds a value.
 fn to_value(value: &Json, depth: usize) -> Result<serde_json::Value, StoreError> {
     use serde_json::Value;
     if depth >= 128 && matches!(value, Json::Arr(_) | Json::Obj(_)) {
@@ -146,6 +146,7 @@ fn to_value(value: &Json, depth: usize) -> Result<serde_json::Value, StoreError>
         Json::Bool(value) => Value::Bool(*value),
         // Json's writer also emits null for a non-finite programmatic number.
         Json::Num(value) => serde_json::Number::from_f64(*value).map_or(Value::Null, Value::Number),
+        Json::Unsigned(value) => Value::Number((*value).into()),
         Json::Str(value) => Value::String(value.clone()),
         Json::Arr(values) => Value::Array(
             values

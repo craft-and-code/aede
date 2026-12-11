@@ -336,8 +336,8 @@ fn stats_to_json(
     root.set("album_artists", s.album_artists.into());
     root.set("labels", s.labels.into());
     root.set("genres", s.genres.into());
-    root.set("duration_ms", s.total_duration_ms.into());
-    root.set("bytes", s.total_bytes.into());
+    root.set("duration_ms", Json::Unsigned(s.total_duration_ms));
+    root.set("bytes", Json::Unsigned(s.total_bytes));
     root.set("tracks_without_album", s.orphan_tracks.into());
 
     let buckets = |list: &[stats::Bucket]| {
@@ -347,7 +347,7 @@ fn stats_to_json(
                     let mut o = Json::obj();
                     o.set("label", b.label.clone().into());
                     o.set("count", b.count.into());
-                    o.set("bytes", b.bytes.into());
+                    o.set("bytes", Json::Unsigned(b.bytes));
                     o
                 })
                 .collect(),

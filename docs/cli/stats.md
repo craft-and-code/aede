@@ -8,7 +8,7 @@ In JSON, `top.artists`, `top.writers` and `top.genres` report performers, writer
 
 Year completeness counts tracks whose own metadata supplies a usable year, including tracks outside an album.
 
-The data-folder weight includes `catalog.json`, `conclusions.json`, `user.json` and `sources.json`. Aggregate durations and sizes saturate at the largest supported integer if malformed or imported measures would overflow it; ordinary library values are summed exactly.
+The data-folder weight includes `catalog.json`, `conclusions.json`, `user.json` and `sources.json`. Aggregate durations and sizes saturate at the largest supported integer if malformed or imported measures would overflow it; ordinary library values are summed exactly. The JSON report writes duration and byte totals as exact unsigned integers.
 
 No metadata or music is changed. When a count surprises you, inspect roots and doctor, then scan again. A missing catalog means scanning is needed, not that stats should be pointed at the music with --data.
 

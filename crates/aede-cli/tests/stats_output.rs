@@ -145,6 +145,49 @@ fn pagination_applies_to_human_and_json_lists_without_changing_totals() {
 }
 
 #[test]
+fn json_statistics_preserve_exact_bytes_and_duration() {
+    let library = Library::new();
+    let mut catalog = store::load(&store::catalog_path(&library.0))
+        .unwrap()
+        .unwrap();
+
+    for backend in [store::CATALOG_FILE, store::sqlite::FILE] {
+        let path = library.0.join(backend);
+        for (measures, total) in [([(1 << 53), 1, 0], (1 << 53) + 1), ([3 << 61; 3], u64::MAX)] {
+            for (file, measure) in catalog.files.iter_mut().zip(measures) {
+                file.size = measure;
+                file.properties.codec = "flac".into();
+                file.properties.sample_rate = Some(44_100);
+            }
+            for (track, measure) in catalog.tracks.iter_mut().zip(measures) {
+                track.duration_ms = Some(measure);
+            }
+            store::save_catalog_only(&catalog, &path).unwrap();
+            assert_eq!(store::catalog_path(&library.0), path);
+            let output = library.run(&["--json", "--all"]);
+            // Parse the integer literals directly so an f64-based reader cannot mask lost precision.
+            let numbers = |field: &str| {
+                let key = format!("\"{field}\": ");
+                output
+                    .lines()
+                    .filter_map(|line| line.trim().strip_prefix(&key))
+                    .map(|literal| {
+                        literal
+                            .trim_end_matches(',')
+                            .parse::<u64>()
+                            .unwrap_or_else(|_| {
+                                panic!("invalid unsigned {field} in the report: {literal}")
+                            })
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(numbers("duration_ms"), [total], "{backend}");
+            assert_eq!(numbers("bytes"), [total; 5], "{backend}: {output}");
+        }
+    }
+}
+
+#[test]
 fn data_weight_includes_the_conclusions_store() {
     let library = Library::new();
     let mut saved = conclusions::to_json(&conclusions::Conclusions::default());
