@@ -356,12 +356,16 @@ fn remote_https_refuses_work_when_the_admission_budget_is_full() {
     runtime.block_on(async {
         let fixture = CertificateFixture::new();
         let account_fixture = accounts_test_support::Fixture::new();
-        let mut state = account_fixture.0.clone();
+        let state = account_fixture.0.clone();
         let accounts = account_fixture.accounts();
         let (principal, _) =
             auth::start_session(&state, &accounts, accounts.find("operator").unwrap()).unwrap();
         let token = auth::session_token(&principal).to_owned();
-        state.remote_request_slots = Arc::new(Semaphore::new(0));
+        let occupied = state
+            .remote_request_slots
+            .clone()
+            .try_acquire_many_owned(MAX_REMOTE_REQUESTS as u32)
+            .unwrap();
         let (address, server) = start_tls(state.clone(), &fixture).await;
 
         let response = https_request(
@@ -375,6 +379,34 @@ fn remote_https_refuses_work_when_the_admission_budget_is_full() {
         .await;
         assert!(status(&response).starts_with("HTTP/1.1 503"), "{response}");
         assert!(response.contains("request_limit"), "{response}");
+
+        let scan = request(
+            "POST",
+            "/api/admin/v1/scan",
+            AUTHORITY,
+            None,
+            Some("application/json"),
+            "{}",
+        )
+        .replace(
+            "Connection: close",
+            &format!("Authorization: Bearer {token}\r\nConnection: close"),
+        );
+        let next_task = state.next_task_id.load(AtomicOrdering::Relaxed);
+        let response = https_request(address, &fixture, &scan).await;
+        assert!(status(&response).starts_with("HTTP/1.1 503"), "{response}");
+        assert!(response.contains("request_limit"), "{response}");
+        assert_eq!(state.next_task_id.load(AtomicOrdering::Relaxed), next_task);
+
+        drop(occupied);
+        let response = https_request(address, &fixture, &scan).await;
+        assert!(status(&response).starts_with("HTTP/1.1 202"), "{response}");
+        assert!(response.contains(&format!("/api/admin/v1/tasks/{next_task}")));
+        assert_eq!(
+            state.next_task_id.load(AtomicOrdering::Relaxed),
+            next_task + 1
+        );
+        jobs::wait_for_jobs(&state).await;
 
         state.shutdown.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(3), server)
