@@ -35,11 +35,8 @@ impl Navigation {
     fn identified_entity(&mut self, relation: impl Into<String>, command: &str, mbid: &str) {
         self.add_with_key(
             relation,
-            format!("aede {command} {}", shell_arg(mbid)),
-            format!(
-                "aede {command} {}",
-                shell_arg(aede_core::musicbrainz::id_key(mbid).as_ref())
-            ),
+            entity_command(command, mbid),
+            entity_command(command, aede_core::musicbrainz::id_key(mbid).as_ref()),
         );
     }
 
@@ -178,7 +175,12 @@ pub fn open_command(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<Strin
         EntityKind::Label => ("label", catalog.label(id)?.name.clone()),
         EntityKind::Genre => ("genre", catalog.genres.get(id as usize)?.name.clone()),
     };
-    Some(format!("aede {command} {}", shell_arg(&value)))
+    Some(entity_command(command, &value))
+}
+
+fn entity_command(command: &str, value: &str) -> String {
+    let separator = if value.starts_with('-') { "-- " } else { "" };
+    format!("aede {command} {separator}{}", shell_arg(value))
 }
 
 /// One POSIX-shell argument, safe even when a catalog name contains a quote.

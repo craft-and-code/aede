@@ -94,6 +94,22 @@ fn search_links_open_only_the_selected_album_when_names_or_ids_are_shared() {
 }
 
 #[test]
+fn search_links_keep_album_titles_that_look_like_options() {
+    let mut library = Library::new("Jazz");
+    library.catalog.releases[0].title = "--help".into();
+    library.catalog.releases[0].key = "help".into();
+    aede_core::store::save_catalog_only(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+    let search = library.success(&["search", "help", "--all"]);
+    assert!(search.contains("aede album -- '--help'"), "{search}");
+    let result = library.success(&["album", "--json", "--", "--help"]);
+    assert_eq!(json::parse(&result).unwrap().as_arr().unwrap().len(), 2);
+}
+
+#[test]
 fn search_outputs_write_requested_files_and_refuse_an_export_without_a_format() {
     let library = Library::new("Jazz");
     let output = library.dir.join("search.json");

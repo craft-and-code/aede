@@ -53,9 +53,9 @@ impl Library {
 
     pub fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_aede"))
-            .args(args)
             .arg("--data")
             .arg(&self.dir)
+            .args(args)
             .env("NO_COLOR", "1")
             .output()
             .unwrap()
