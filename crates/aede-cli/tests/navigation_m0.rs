@@ -299,6 +299,68 @@ fn artist_role_filters_apply_to_the_matched_tracks_and_their_album_credits() {
 }
 
 #[test]
+fn genre_inventory_keeps_genres_that_are_attached_to_trackless_editions() {
+    use aede_core::model::{EntityKind, Genre, GenreLink, Release};
+    use aede_core::store;
+
+    let mut library = Library::new("Jazz");
+    let genre_id = library.catalog.genres.len() as u32;
+    let release_id = library.catalog.releases.len() as u32;
+    library.catalog.genres.push(Genre {
+        id: genre_id,
+        name: "Empty edition genre".into(),
+        key: "empty edition genre".into(),
+    });
+    library.catalog.releases.push(Release {
+        id: release_id,
+        title: "Empty edition".into(),
+        key: "empty edition".into(),
+        folder: "/music/Empty edition".into(),
+        ..Default::default()
+    });
+    library.catalog.genre_links.push(GenreLink {
+        genre_id,
+        entity_kind: EntityKind::Release,
+        entity_id: release_id,
+    });
+    let count = library.catalog.genres.len();
+    for backend in [store::CATALOG_FILE, store::sqlite::FILE] {
+        let path = library.dir.join(backend);
+        store::save_catalog_only(&library.catalog, &path).unwrap();
+        assert_eq!(store::catalog_path(&library.dir), path);
+        let before = std::fs::read(&path).unwrap();
+        for options in [
+            vec!["--all"],
+            vec!["--limit=1", "--sort=tracks"],
+            vec!["--limit=1", "--sort=tracks-", "--offset=4"],
+        ] {
+            let mut args = vec!["genres", "--json"];
+            args.extend_from_slice(&options);
+            let output = library.success(&args);
+            let report = json::parse(&output).unwrap();
+            let rows = report.as_arr().unwrap();
+            let expected = if options.contains(&"--all") { count } else { 1 };
+            assert_eq!(rows.len(), expected, "{backend}: {args:?}: {output}");
+            let empty = rows
+                .iter()
+                .find(|row| {
+                    row.get("genre").and_then(json::Json::as_str) == Some("Empty edition genre")
+                })
+                .unwrap();
+            for key in ["tracks", "duration_ms", "size_bytes"] {
+                assert_eq!(empty.field_u64(key), Some(0), "{key}: {empty:?}");
+            }
+        }
+        assert!(
+            library
+                .success(&["genre", "Empty edition genre"])
+                .contains("Empty edition")
+        );
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
 fn search_outputs_write_requested_files_and_refuse_an_export_without_a_format() {
     let library = Library::new("Jazz");
     let output = library.dir.join("search.json");

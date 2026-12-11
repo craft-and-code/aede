@@ -2,7 +2,7 @@
 
 genres groups catalogued genre tags and gives their track/duration/size totals. It does not infer musical genres from sound or replace your file tags with a public taxonomy. Sort by name/title, tracks, duration/length or size. Open genre NAME to explore one group.
 
-A genre attached to an edition applies to its tracks, as in genre queries. Counts and genre completeness deduplicate tracks carrying both direct and edition membership. Empty editions and genres attached only to other entity types do not add tracks; shared image files retain their physical-byte deduplication.
+A genre attached to an edition applies to its tracks, as in genre queries. Counts and genre completeness deduplicate tracks carrying both direct and edition membership. The inventory includes genres with zero tracks, such as genres attached only to empty editions or to other entity types. Shared image files retain their physical-byte deduplication.
 
 This plural command takes no positional entity name. Use the singular/detail command to open one item rather than appending a name to the list. The displayed order is deterministic. Where pagination is offered, --offset counts skipped rows from zero, --limit must be positive and --all cannot be combined with --limit. CSV/JSON exports contain the filtered, paged result shown, not automatically the whole library. Add --all when supported for a complete export. The listing is read-only.
 

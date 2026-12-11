@@ -588,6 +588,14 @@ pub fn list_genres(args: &Args) -> Res {
     // Ranked in full, cut at display: the notice below can only be honest if
     // the count of what was left out is known.
     let mut top = stats::top_genres(&catalog, usize::MAX);
+    let ranked: BTreeSet<_> = top.iter().map(|&(id, _)| id).collect();
+    top.extend(
+        catalog
+            .genres
+            .iter()
+            .filter(|genre| !ranked.contains(&genre.id))
+            .map(|genre| (genre.id, 0)),
+    );
     const GENRE_ORDERS: &[Order] = &[Order::Name, Order::Tracks, Order::Duration, Order::Size];
     if let Some(ordering) = order(args, GENRE_ORDERS)? {
         put_in_order(&mut top, ordering, |&(id, count)| {

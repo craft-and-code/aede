@@ -381,7 +381,7 @@ fn m0_audit_genre_listing_counts_match_edition_query_membership_before_paging() 
             2,
             "the edition genre already selects both tracks"
         );
-        for (offset, limit) in [(0, 10), (1, 1), (9, 1)] {
+        for (offset, limit) in [(0, 10), (1, 1), (2, 1), (3, 1), (9, 1)] {
             let args = Args::parse(vec![
                 "genres".into(),
                 "--json".into(),
@@ -408,7 +408,9 @@ fn m0_audit_genre_listing_counts_match_edition_query_membership_before_paging() 
                 })
                 .collect();
             let all = [
+                ("Empty".to_owned(), 0, 0, 0),
                 ("Jazz".to_owned(), 2, 3000, 300),
+                ("Other".to_owned(), 0, 0, 0),
                 ("Rock".to_owned(), 1, 3000, 300),
             ];
             let expected: Vec<_> = all.into_iter().skip(offset).take(limit).collect();
