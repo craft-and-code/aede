@@ -1,6 +1,8 @@
 //! Flat listings: artists, albums, genres, labels, years, countries.
 
-use aede_core::model::Id;
+use std::collections::BTreeSet;
+
+use aede_core::model::{EntityKind, Id};
 use aede_core::stats;
 use aede_core::text;
 
@@ -218,10 +220,9 @@ pub fn list_artists(args: &Args) -> Res {
         }
     };
 
-    // Whatever the options cannot say, the grammar can — the same addition
-    // `albums` received, and the same rule: an artist is kept when any track
-    // the expression matches is credited to them. The coarser question is a
-    // fold of the finer one, which is why the grammar evaluates over tracks.
+    // Project the matched tracks onto their credited artists. When a role is
+    // requested, keep the credit and match together, including roles carried
+    // by the matched track's edition.
     let matched: Option<std::collections::BTreeSet<Id>> = match args.value("query") {
         None => None,
         Some(expression) => {
@@ -232,13 +233,30 @@ pub fn list_artists(args: &Args) -> Res {
                 aede_core::query::Context::new(&catalog, &data, aede_core::user::LOCAL_USER)
                     .with_sources(&held);
             super::ensure_query_values(&parsed, &context)?;
-            let mut artists: std::collections::BTreeSet<Id> = Default::default();
-            for track in aede_core::query::run(&parsed, &context) {
-                for (artist, _) in catalog.credits_on(aede_core::model::EntityKind::Track, track) {
-                    artists.insert(artist.id);
-                }
-            }
-            Some(artists)
+            let tracks: BTreeSet<_> = aede_core::query::run(&parsed, &context)
+                .into_iter()
+                .collect();
+            let releases: BTreeSet<_> = if role.is_some() {
+                tracks
+                    .iter()
+                    .filter_map(|&id| catalog.track(id).and_then(|track| track.release_id))
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            Some(
+                catalog
+                    .credits
+                    .iter()
+                    .filter(|credit| role.as_deref().is_none_or(|key| credit.role == key))
+                    .filter(|credit| match credit.entity_kind {
+                        EntityKind::Track => tracks.contains(&credit.entity_id),
+                        EntityKind::Release => releases.contains(&credit.entity_id),
+                        _ => false,
+                    })
+                    .map(|credit| credit.artist_id)
+                    .collect(),
+            )
         }
     };
 

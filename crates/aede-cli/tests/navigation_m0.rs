@@ -189,6 +189,75 @@ fn exports_distinguish_missing_codec_properties_from_known_lossy_audio() {
 }
 
 #[test]
+fn artist_role_filters_apply_to_the_matched_tracks_and_their_album_credits() {
+    use aede_core::model::{Artist, Credit, EntityKind};
+
+    let mut library = Library::new("Jazz");
+    let guest = library
+        .catalog
+        .artists
+        .iter()
+        .find(|row| row.name == "Guest")
+        .unwrap()
+        .id;
+    let template = library.catalog.credits[0].clone();
+    let producer = library.catalog.artists.len() as u32;
+    let album_artist = producer + 1;
+    for (id, name) in [
+        (producer, "Actual producer"),
+        (album_artist, "Other album artist"),
+    ] {
+        library.catalog.artists.push(Artist {
+            id,
+            name: name.into(),
+            key: aede_core::text::normalize(name),
+            sort_name: name.into(),
+            ..Default::default()
+        });
+    }
+    for (artist_id, entity_kind, entity_id, role) in [
+        (guest, EntityKind::Track, 2, "producer"),
+        (producer, EntityKind::Track, 0, "producer"),
+        (album_artist, EntityKind::Release, 0, "album"),
+    ] {
+        library.catalog.credits.push(Credit {
+            artist_id,
+            entity_kind,
+            entity_id,
+            role: role.into(),
+            ..template.clone()
+        });
+    }
+    aede_core::store::save_catalog_only(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+    for (role, expected) in [
+        ("producer", &["Actual producer"][..]),
+        ("album", &["Lead", "Other album artist"][..]),
+    ] {
+        let output = library.success(&[
+            "artists",
+            "--role",
+            role,
+            "--query",
+            "title:=\"Needle 11\"",
+            "--json",
+        ]);
+        let result = json::parse(&output).unwrap();
+        let mut names = result
+            .as_arr()
+            .unwrap()
+            .iter()
+            .map(|row| row.field_str("artist").unwrap())
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, expected, "{role}: {output}");
+    }
+}
+
+#[test]
 fn search_outputs_write_requested_files_and_refuse_an_export_without_a_format() {
     let library = Library::new("Jazz");
     let output = library.dir.join("search.json");

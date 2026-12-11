@@ -2,6 +2,8 @@
 
 artists lists the local artists and counts/durations of their catalogued participation. --role filters credits, --query projects a track expression onto artists and --country uses fetched MusicBrainz origin, not a guessed tag. Fetch artist data first for origins; run countries to see available names. Sort by name/title, tracks, albums, duration/length or size.
 
+When `--role` and `--query` are combined, the selected role must be credited on a matching track or its edition.
+
 This plural command takes no positional entity name. Use the singular/detail command to open one item rather than appending a name to the list. The displayed order is deterministic. Where pagination is offered, --offset counts skipped rows from zero, --limit must be positive and --all cannot be combined with --limit. CSV/JSON exports contain the filtered, paged result shown, not automatically the whole library. Add --all when supported for a complete export. The listing is read-only.
 
 ## Syntax and arguments
