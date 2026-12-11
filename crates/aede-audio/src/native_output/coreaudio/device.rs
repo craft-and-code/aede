@@ -132,22 +132,24 @@ fn pcm_clock_settling(
     }
     // Duet 3 can shift its analogue programme several seconds after this HAL
     // notification. The nominal/actual readings already match by then.
-    match (before, after) {
-        (48_000., 96_000) | (96_000., 48_000) => {
-            let duration = Duration::from_secs(6);
-            deadlines.insert(
-                device,
-                ClockWarmup {
-                    rate: after,
-                    deadline: now + duration,
-                    pilot: (after == 48_000).then(|| DuetPilot::new(duration)),
-                },
-            );
-        }
-        _ if before == f64::from(after) => {}
-        _ => {
-            deadlines.remove(&device);
-        }
+    let warmup = match (before, after) {
+        (48_000., 96_000) => Some((6, false)),
+        (96_000., 44_100) => Some((2, true)),
+        (96_000., 48_000) => Some((6, true)),
+        _ => None,
+    };
+    if let Some((seconds, uses_pilot)) = warmup {
+        let duration = Duration::from_secs(seconds);
+        deadlines.insert(
+            device,
+            ClockWarmup {
+                rate: after,
+                deadline: now + duration,
+                pilot: uses_pilot.then(|| DuetPilot::new(duration)),
+            },
+        );
+    } else if before != f64::from(after) {
+        deadlines.remove(&device);
     }
     // A same-clock replacement inherits the silence deadline. A pilot interrupted
     // by mute or retirement remains pending until a complete sequence was emitted.
