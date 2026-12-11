@@ -2,7 +2,7 @@
 
 Without an argument, roots lists watched roots and excluded folders. A root is a folder Aède remembers for future scans; it is not the folder holding catalog.json. Existing music remains on disk when a root is removed.
 
-Use roots --remove FOLDER to stop watching it, roots --exclude FOLDER to keep a subfolder out, and roots --exclude FOLDER --remove to undo that exclusion. Changes normally trigger a scan immediately. --no-scan records the change but leaves the currently visible catalog until a later scan. Removing the final root handles the now-empty catalog without deleting personal annotations.
+Use roots --remove FOLDER to stop watching it, roots --exclude FOLDER to keep a subfolder out, and roots --exclude FOLDER --remove to undo that exclusion. Changes normally trigger a scan immediately. Add --no-scan to one of these changes to keep the current catalog results visible until a later scan. Removing the final root handles the now-empty catalog without deleting personal annotations.
 
 The ordinary no-option listing does not add folders. To add a watched folder, use scan FOLDER. Trying to remove a folder that is not watched or undo an exclusion that does not exist returns an error.
 

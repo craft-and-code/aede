@@ -440,6 +440,35 @@ fn a_second_cli_writer_waits_for_the_first_writer() {
     assert!(!catalog.exists(), "the writer proceeds after lock release");
 }
 
+#[test]
+fn listing_roots_does_not_use_the_catalogue_writer_lock() {
+    let sandbox = Sandbox::new("roots_read_only");
+    let data = aede_core::store::catalog_path(&sandbox.dir);
+    let music = std::fs::canonicalize(library()).unwrap();
+    let catalog = aede_core::model::build(Vec::new(), vec![music.to_str().unwrap().into()], 1, &[]);
+    aede_core::store::save_catalog_only(&catalog, &data).unwrap();
+    let before = std::fs::read(&data).unwrap();
+    let lock = sandbox.dir.join(".aede.lock");
+
+    let (out, err, ok) = sandbox.run(&["roots"]);
+    assert!(ok && out.contains("Watched folders"), "{out}{err}");
+    assert!(!lock.exists(), "listing roots created the writer lock");
+    assert_eq!(std::fs::read(&data).unwrap(), before);
+
+    let (out, err, ok) = sandbox.run(&["roots", "--remove", music.to_str().unwrap(), "--no-scan"]);
+    assert!(ok && out.contains("no longer watching"), "{out}{err}");
+    assert!(lock.is_file(), "editing roots must take the writer lock");
+}
+
+#[test]
+fn roots_no_scan_requires_a_folder_change() {
+    let sandbox = Sandbox::new("roots_no_scan_requires_action");
+    let (out, err, ok) = sandbox.run(&["scan", library().to_str().unwrap()]);
+    assert!(ok, "{out}{err}");
+    let (out, err, ok) = sandbox.run(&["roots", "--no-scan"]);
+    assert!(!ok && err.contains("--no-scan requires"), "{out}{err}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_delegated_writer_finishes_after_its_cli_disconnects() {

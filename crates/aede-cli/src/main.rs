@@ -224,6 +224,13 @@ fn main() {
             std::process::exit(2);
         }
     }
+    if args.has("no-scan") && !args.has("remove") && !args.has("exclude") {
+        eprintln!(
+            "{} --no-scan requires --remove or --exclude.",
+            ui::red("Error:")
+        );
+        std::process::exit(2);
+    }
 
     // A command that reads no positional must refuse one rather than answer as
     // though nothing had been typed. `aede artists ozzy --role producer` used
@@ -376,6 +383,7 @@ fn mutates_store_with_args(command: &str, args: &args::Args) -> bool {
         return false;
     }
     match command {
+        "roots" => return args.has("remove") || args.has("exclude"),
         "sources" => return args.has("import") || args.has("forget"),
         "review" => {
             return ["accept", "reject", "undo", "interactive"]
@@ -922,7 +930,7 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
     (
         "no-scan",
         &["roots"],
-        "leave the catalog untouched until the next scan",
+        "record the folder change without rescanning",
     ),
     ("follow-symlinks", &["scan"], "follow symbolic links"),
     ("include-hidden", &["scan"], "walk hidden files"),
