@@ -405,14 +405,6 @@ fn check_integrity(catalog: &Catalog, issues: &mut Vec<Issue>) {
     }
 }
 
-/// Reports what an imported analysis found and Aède cannot see.
-///
-/// An MD5 mismatch is an **error**, even when Aède's own check said the file
-/// was intact: the two look at different things. The frame checksums prove the
-/// container was not corrupted; the MD5 proves the decoded audio is the audio
-/// that was encoded. A file can pass the first and fail the second — a stream
-/// re-encoded by a non-conforming tool — and that case is exactly what Aède
-/// cannot see before it decodes anything itself.
 /// Where a source and the tags say different things about one release.
 ///
 /// Only releases for now, and on purpose: an artist's country has no tag to
@@ -746,7 +738,10 @@ fn check_sources(catalog: &Catalog, sources: &crate::sources::Sources, issues: &
     }
 }
 
+/// Report retained MD5 mismatches against the separate STREAMINFO signature.
 fn check_imported_analyses(catalog: &Catalog, issues: &mut Vec<Issue>) {
+    use crate::audit::integrity::{FLAC_METHOD, Verdict};
+
     let files: BTreeMap<&str, &model::AudioFile> =
         catalog.files.iter().map(|f| (f.path.as_str(), f)).collect();
     for record in &catalog.analyses {
@@ -762,22 +757,15 @@ fn check_imported_analyses(catalog: &Catalog, issues: &mut Vec<Issue>) {
         }
 
         if record.md5_failed() {
-            let contradiction = matches!(
-                file.integrity.as_ref().map(|r| &r.verdict),
-                Some(crate::audit::integrity::Verdict::Intact)
+            let mut detail = format!(
+                "{} found the audio does not match the file's own MD5",
+                record.source
             );
-            let detail = if contradiction {
-                format!(
-                    "{} decoded the audio and it does not match the file's own MD5, \
-                     although the frame checksums are valid: the stream was re-encoded",
-                    record.source
-                )
-            } else {
-                format!(
-                    "{} found the audio does not match the file's own MD5",
-                    record.source
-                )
-            };
+            if file.integrity.as_ref().is_some_and(|result| {
+                result.method == FLAC_METHOD && result.verdict == Verdict::Intact
+            }) {
+                detail.push_str(". FLAC frame checksums passed.");
+            }
             issues.push(Issue {
                 kind: IssueKind::Md5Mismatch,
                 detail,

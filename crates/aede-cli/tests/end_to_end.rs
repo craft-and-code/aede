@@ -5281,7 +5281,8 @@ fn another_tools_analysis_can_be_taken_in_and_given_back() {
         out.contains("does not match its MD5"),
         "a failed MD5 is an error even when the checksums passed:\n{out}"
     );
-    assert!(out.contains("re-encoded"), "and it says why:\n{out}");
+    assert!(out.contains("FLAC frame checksums passed"), "{out}");
+    assert!(!out.contains("re-encoded"), "{out}");
     // Doctor reports the failed MD5 as a fact, but does not promote the
     // source's spectral inference into Aède's own warning.
     for word in ["transcod", "upscal", "upsampl", "lossy"] {

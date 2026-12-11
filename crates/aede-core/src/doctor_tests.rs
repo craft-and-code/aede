@@ -960,10 +960,8 @@ fn analysis_of(c: &Catalog) -> crate::analysis::FileAnalysis {
 
 #[test]
 fn a_failed_md5_is_an_error_even_when_the_checksums_passed() {
-    // The two checks answer different questions: the frame CRCs prove the
-    // container was not corrupted, the MD5 proves the audio is the audio
-    // that was encoded. Passing the first and failing the second is not a
-    // contradiction to arbitrate but a finding to report.
+    // The MD5 is stored outside the encoded frames. It can differ while
+    // all encoded frames still match their checksums.
     let mut c = catalog_of_one();
     c.files[0].integrity = Some(IntegrityRecord {
         verdict: crate::audit::integrity::Verdict::Intact,
@@ -983,10 +981,11 @@ fn a_failed_md5_is_an_error_even_when_the_checksums_passed() {
         .unwrap();
     assert_eq!(issue.kind.severity(), Severity::Error);
     assert!(
-        issue.detail.contains("re-encoded"),
-        "the disagreement is explained, not hidden: {}",
+        issue.detail.contains("FLAC frame checksums passed"),
+        "the report retains both results: {}",
         issue.detail
     );
+    assert!(!issue.detail.contains("re-encoded"), "{}", issue.detail);
     assert!(
         issue.detail.contains("flaccompagnon"),
         "and attributed: {}",
