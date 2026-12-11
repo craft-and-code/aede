@@ -148,10 +148,11 @@ pub(super) fn warm(state: &ApiState) {
         .as_ref()
         .map_or(&state.catalog, |scope| &scope.shared_catalog)
         .clone();
-    let epoch = shared_catalog
-        .try_read()
-        .ok()
-        .and_then(|c| c.as_ref().map(signature));
+    let epoch = shared_catalog.try_read().ok().and_then(|c| {
+        c.as_ref()
+            .filter(|catalog| catalog.files.len() <= MAX_FILES)
+            .map(signature)
+    });
     // The catalogue stamp alone cannot detect replacement or removal of an
     // original between scans. Revalidate even when the catalogue is unchanged.
     if epoch.is_none() || state.audio_features.warming.swap(true, Ordering::AcqRel) {
@@ -284,7 +285,23 @@ pub(super) fn coverage(state: &ApiState, catalog: &Catalog, facts: &Facts) -> se
         .iter()
         .filter(|f| current(facts, catalog, f.id).is_some())
         .count();
-    serde_json::json!({"profile":aede_moods::PROFILE,"ready":ready,"missing":catalog.files.len()-ready,"cache_errors":facts.cache_errors,"warming":state.audio_features.warming.load(Ordering::Acquire)})
+    // A recheck of an existing snapshot should not make a client poll for a new one.
+    let warming = state.audio_features.warming.load(Ordering::Acquire)
+        && state
+            .parental_scope
+            .as_ref()
+            .map_or_else(
+                || Some(signature(catalog)),
+                |scope| {
+                    scope
+                        .shared_catalog
+                        .try_read()
+                        .ok()
+                        .and_then(|c| c.as_ref().map(signature))
+                },
+            )
+            .is_none_or(|epoch| facts.epoch != Some(epoch));
+    serde_json::json!({"profile":aede_moods::PROFILE,"ready":ready,"missing":catalog.files.len()-ready,"cache_errors":facts.cache_errors,"warming":warming})
 }
 #[cfg(test)]
 #[path = "ae016_tests.rs"]

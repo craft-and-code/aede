@@ -18,6 +18,8 @@ pub(crate) struct RuleView {
     name: String,
     pub(crate) tags: Vec<String>,
     pub(crate) genres: Vec<String>,
+    #[serde(skip)]
+    pub(crate) starter: bool,
 }
 impl From<Rule> for RuleView {
     fn from(rule: Rule) -> Self {
@@ -26,6 +28,7 @@ impl From<Rule> for RuleView {
             name: rule.name,
             tags: rule.tags,
             genres: rule.genres,
+            starter: true,
         }
     }
 }
@@ -88,6 +91,30 @@ pub(crate) struct Evidence {
     pub(crate) genres: Vec<String>,
     pub(crate) scope: TagScope,
 }
+
+pub(crate) fn scope_name(scope: TagScope) -> &'static str {
+    match scope {
+        TagScope::Track | TagScope::File => "track",
+        TagScope::Album => "album",
+        TagScope::Artist => "artist",
+        TagScope::Genre => "genre",
+    }
+}
+
+fn embedded_moods(catalog: &Catalog, track: &aede_core::model::Track) -> Vec<String> {
+    let Some(file) = catalog.file_of_track(track) else {
+        return Vec::new();
+    };
+    file.tags
+        .get("mood")
+        .into_iter()
+        .flatten()
+        .flat_map(|tag| tag.split(';'))
+        .map(text::normalize)
+        .filter(|tag| !tag.is_empty())
+        .collect()
+}
+
 // Build shared indexes once, and expand presentation rows only for the visible page.
 pub(crate) fn evidence(
     catalog: &Catalog,
@@ -145,14 +172,27 @@ pub(crate) fn evidence(
         let mut own_genres = Vec::new();
         for (index, key) in refs.map(|reference| reference.to_token()).enumerate() {
             layers[index].extend(tags.get(&key).into_iter().flatten().cloned());
-            own_genres.extend(genres.get(&key).into_iter().flatten().cloned());
+            // Release genres can aggregate different tracks. Use them only when the track has none.
+            if own_genres.is_empty()
+                && let Some(values) = genres.get(&key)
+            {
+                own_genres.clone_from(values);
+            }
         }
-        let scope = selector.scope([&layers[0], &layers[1], &layers[2]]);
+        let mut scope = selector.scope([&layers[0], &layers[1], &layers[2]]);
         let own_tags = match scope {
             TagScope::Track => std::mem::take(&mut layers[0]),
             TagScope::Album => std::mem::take(&mut layers[1]),
             TagScope::Artist => std::mem::take(&mut layers[2]),
-            TagScope::Genre => Vec::new(),
+            TagScope::File | TagScope::Genre => {
+                let embedded = embedded_moods(catalog, track);
+                if selector.recognizes(&embedded) {
+                    scope = TagScope::File;
+                    embedded
+                } else {
+                    Vec::new()
+                }
+            }
         };
         rows.push(Evidence {
             file_id: track.file_id,
@@ -206,12 +246,7 @@ fn legacy_projection(
             total = selected.len();
             for (evidence, reason, scope) in selected.into_iter().skip(offset).take(limit) {
                 let mut row = crate::presentation::playback_track_row(catalog, evidence.track_id)?;
-                let scope = match scope {
-                    TagScope::Track => "track",
-                    TagScope::Album => "album",
-                    TagScope::Artist => "artist",
-                    TagScope::Genre => "genre",
-                };
+                let scope = scope_name(scope);
                 row["reason"] =
                     serde_json::json!({"tag":reason.tag,"genre":reason.genre,"scope":scope});
                 items.push(row);

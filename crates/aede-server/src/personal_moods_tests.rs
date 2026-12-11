@@ -361,6 +361,110 @@ fn explicit_track_mood_overrides_inherited_artist_atmosphere() {
 }
 
 #[test]
+fn mood_presets_use_the_tracks_own_genres_before_inheriting_album_genres() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+    use aede_core::{model, tags::RawTags};
+
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let files = [
+            ("Night drive", "Mixed album", "Trip-Hop"),
+            ("Amplifiers", "Mixed album", "Metal"),
+            ("Ordinary rock", "Mixed album", "Rock"),
+            ("Dance floor", "Mixed album", "Dance-Pop"),
+            ("Level one", "Game music", "Game Soundtrack"),
+            ("Level two", "Game music", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (title, album, genre))| {
+            let mut tags = RawTags::default();
+            tags.insert("title", title);
+            tags.insert("album", album);
+            tags.insert("artist", "Example artist");
+            if !genre.is_empty() {
+                tags.insert("genre", genre);
+            }
+            model::ScannedFile {
+                path: format!("/music/{album}/{index}.flac"),
+                size: 42,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+        let catalog = model::build(files, vec!["/music".into()], 100, &[]);
+        store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        *fixture.0.catalog.write().await = Some(catalog);
+
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        for audio in [false, true] {
+            for (mood, genre, titles) in [
+                ("energy", "metal", &["Amplifiers"][..]),
+                ("calm", "trip hop", &["Night drive"][..]),
+                ("party", "dance pop", &["Dance floor"][..]),
+                ("focus", "game soundtrack", &["Level one", "Level two"][..]),
+            ] {
+                let route = format!("/api/me/v1/moods?mood={mood}&audio={audio}");
+                let (status, page, _) = http(address, "GET", &route, Some(&token), "");
+                assert_eq!(status, 200, "{page}");
+                assert_eq!(page["total"], titles.len(), "{route}");
+                for (item, title) in page["items"].as_array().unwrap().iter().zip(titles) {
+                    assert_eq!(item["title"], *title, "{route}");
+                    assert_eq!(item["reason"]["scope"], "genre");
+                    assert_eq!(item["reason"]["genre"], genre);
+                }
+            }
+        }
+        server.abort();
+    });
+}
+
+#[test]
+fn embedded_mood_labels_outrank_genres_and_defer_to_personal_annotations() {
+    let state = crate::test_support::sample_state();
+    let mut guard = state.catalog.try_write().unwrap();
+    let catalog = guard.as_mut().unwrap();
+    catalog.files[0]
+        .tags
+        .insert("mood".into(), vec!["Triste; inconnu".into()]);
+    catalog.genres[0].name = "Metal".into();
+
+    let presets = aede_moods::presets();
+    let energy = &presets[1];
+    let melancholy = &presets[4];
+    let mut data = UserData::default();
+    let own = evidence(catalog, &data, "one").unwrap();
+    assert_eq!(
+        matches(&own, melancholy)[0].1.tag.as_deref(),
+        Some("triste")
+    );
+    assert!(matches(&own, energy).is_empty());
+
+    data.entry("one", &own[0].reference, 1)
+        .tags
+        .insert("energy".into());
+    let own = evidence(catalog, &data, "one").unwrap();
+    assert_eq!(matches(&own, energy)[0].2, TagScope::Track);
+    assert!(matches(&own, melancholy).is_empty());
+    let other = evidence(catalog, &data, "two").unwrap();
+    assert_eq!(matches(&other, melancholy).len(), 1);
+
+    catalog.files[0]
+        .tags
+        .insert("mood".into(), vec!["Pas triste".into()]);
+    let other = evidence(catalog, &data, "two").unwrap();
+    assert!(matches(&other, melancholy).is_empty());
+    assert_eq!(matches(&other, energy)[0].1.genre.as_deref(), Some("metal"));
+}
+
+#[test]
 fn mood_results_rank_specific_evidence_before_stable_chronological_ties() {
     let rule = aede_moods::presets().remove(0);
     let rows: Vec<_> = [

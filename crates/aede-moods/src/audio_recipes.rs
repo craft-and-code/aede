@@ -38,6 +38,35 @@ pub fn audio_recipes() -> [AudioRecipe; 4] {
 pub fn is_audio_recipe_id(id: &str) -> bool {
     audio_recipes().iter().any(|recipe| recipe.id == id)
 }
+
+/// Measurement evidence for a built-in listening suggestion.
+/// Relaxation can use a low, stable spectral centre when no tempo was established.
+pub fn starter_measure(id: &str, features: &Features) -> Option<(f32, &'static str)> {
+    if !features.usable() {
+        return None;
+    }
+    if id == "calm"
+        && features.tempo_bpm.is_none()
+        && (40.0..=600.0).contains(&features.centroid_hz.mean)
+        && features.centroid_hz.deviation <= 180.
+        && features.rolloff_hz.mean <= 1200.
+    {
+        return Some((features.centroid_hz.mean, "hz"));
+    }
+    let tempo = features.tempo_bpm?;
+    let periodicity = features.periodicity?;
+    if periodicity < 0.65 {
+        return None;
+    }
+    let suggested = match id {
+        "calm" => tempo <= 88. && features.centroid_hz.mean <= 1600.,
+        "energy" => tempo >= 135.,
+        "party" => (108.0..=128.0).contains(&tempo) && periodicity >= 0.75,
+        _ => false,
+    };
+    suggested.then_some((tempo, "bpm"))
+}
+
 impl AudioRecipe {
     /// A matching measurement with its physical unit; missing/silent evidence never matches.
     pub fn measure(&self, features: &Features) -> Option<(f32, &'static str)> {

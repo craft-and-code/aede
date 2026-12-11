@@ -185,6 +185,33 @@ async fn finish_warming(state: &ApiState) {
 }
 
 #[test]
+fn acoustic_page_reports_cold_warmup_without_restarting_polling_for_current_facts() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        finish_warming(&fixture.0).await;
+        let worker = ReservedWorker::new(&fixture.0);
+        warm(&fixture.0);
+        let is_warming = || {
+            let catalog = fixture.0.catalog.try_read().unwrap();
+            let facts = fixture.0.audio_features.facts.lock().unwrap();
+            coverage(&fixture.0, catalog.as_ref().unwrap(), &facts)["warming"] == true
+        };
+        let unchanged = is_warming();
+
+        fixture.0.catalog.write().await.as_mut().unwrap().scanned_at += 1;
+        warm(&fixture.0);
+        let changed = is_warming();
+        drop(worker);
+        finish_warming(&fixture.0).await;
+        assert!(!unchanged, "revalidation must expose the current snapshot");
+        assert!(
+            changed,
+            "a revised catalogue must report its initial warmup"
+        );
+    });
+}
+
+#[test]
 fn disjoint_catalogues_bound_resident_facts_and_preserve_reusable_durable_records() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

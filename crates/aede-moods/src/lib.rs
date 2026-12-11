@@ -2,7 +2,7 @@
 //! No network, decoder or mastering-to-emotion inference is involved.
 #![warn(missing_docs)]
 mod audio_recipes;
-pub use audio_recipes::{AudioRecipe, audio_recipes, is_audio_recipe_id};
+pub use audio_recipes::{AudioRecipe, audio_recipes, is_audio_recipe_id, starter_measure};
 pub mod background;
 mod model;
 pub use model::AcousticModel;
@@ -65,25 +65,50 @@ pub fn presets() -> Vec<Rule> {
             "calm",
             "Relaxation",
             vec!["calm", "calme", "relaxation", "relax"],
-            vec!["ambient", "downtempo", "new age"],
+            vec![
+                "ambient",
+                "chill out",
+                "chillout",
+                "downtempo",
+                "new age",
+                "trip hop",
+            ],
         ),
         (
             "energy",
             "Energy",
             vec!["energy", "energie", "sport", "workout", "intense"],
-            vec!["metal", "hard rock", "punk"],
+            vec![
+                "metal",
+                "hard rock",
+                "punk",
+                "black metal",
+                "heavy metal",
+                "punk rock",
+                "thrash metal",
+            ],
         ),
         (
             "focus",
             "Focus",
             vec!["focus", "concentration", "study", "travail", "instrumental"],
-            vec!["minimal"],
+            vec![
+                "minimal",
+                "minimalism",
+                "instrumental",
+                "game soundtrack",
+                "game soundtracks",
+                "video game music",
+                "video game soundtrack",
+                "video game soundtracks",
+                "video games",
+            ],
         ),
         (
             "party",
             "Party",
             vec!["party", "fete", "soiree", "dance"],
-            vec!["dance", "disco"],
+            vec!["dance", "dance pop", "disco", "eurodance", "funk", "house"],
         ),
         (
             "melancholy",

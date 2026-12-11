@@ -42,6 +42,16 @@ fn silence_unknown_tempo_and_nonfinite_audio_are_not_fabricated_measurements() {
     assert!(read.push(&[f32::NAN, 0.], || Ok(())).is_err());
 }
 #[test]
+fn relaxation_requires_more_than_a_dc_offset_or_subsonic_tone() {
+    let dc = analyze(&vec![0.4; RATE as usize * 2], 1, 4096);
+    let rumble = analyze(&tone(18., 2, 0.4, false), 1, 4096);
+    let audible = analyze(&tone(440., 2, 0.4, false), 1, 4096);
+    assert!(starter_measure("calm", &dc).is_none());
+    assert!(starter_measure("calm", &rumble).is_none());
+    assert!(starter_measure("calm", &audible).is_some());
+}
+
+#[test]
 fn rhythmic_pulses_produce_a_bounded_tempo_estimate_without_gain_bias() {
     let pulse = |gain| {
         (0..RATE as usize * 18)

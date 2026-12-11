@@ -1,6 +1,12 @@
 use super::*;
-use crate::personal::moods::{Evidence, RuleView, domain};
+use crate::personal::moods::{Evidence, RuleView, domain, scope_name};
 use aede_moods::{AcousticModel, TagScope};
+use std::hash::{Hash, Hasher};
+
+const NEIGHBOR_PRIORITY: u8 = TagScope::Genre as u8;
+const GENRE_PRIORITY: u8 = NEIGHBOR_PRIORITY + 1;
+const SUGGESTION_PRIORITY: u8 = GENRE_PRIORITY + 1;
+
 enum Reason {
     Known(aede_moods::Match, &'static str),
     Neighbor { distance: f32, examples: usize },
@@ -42,6 +48,7 @@ fn personal<'a>(
     rule: &RuleView,
     retain: bool,
 ) -> (usize, Vec<Selected<'a>>, Option<AcousticModel>) {
+    let starter = rule.starter;
     let rule = domain(rule);
     let mut seen = std::collections::BTreeSet::new();
     let seeds = rows
@@ -68,15 +75,9 @@ fn personal<'a>(
             rule.matches(&row.tags, &[])
         };
         if let Some(reason) = tag {
-            let scope = match row.scope {
-                TagScope::Track => "track",
-                TagScope::Album => "album",
-                TagScope::Artist => "artist",
-                TagScope::Genre => "genre",
-            };
             add(Selected {
                 evidence: row,
-                reason: Reason::Known(reason, scope),
+                reason: Reason::Known(reason, scope_name(row.scope)),
                 priority: row.scope as u8,
                 distance: 0.,
             });
@@ -96,7 +97,7 @@ fn personal<'a>(
                         distance,
                         examples: model.examples(),
                     },
-                    priority: 3,
+                    priority: NEIGHBOR_PRIORITY,
                     distance,
                 });
             }
@@ -104,7 +105,18 @@ fn personal<'a>(
             add(Selected {
                 evidence: row,
                 reason: Reason::Known(reason, "genre"),
-                priority: 4,
+                priority: GENRE_PRIORITY,
+                distance: 0.,
+            });
+        } else if starter
+            && model.is_none()
+            && let Some((value, unit)) = descriptor(facts, catalog, row)
+                .and_then(|features| aede_moods::starter_measure(&rule.id, features))
+        {
+            add(Selected {
+                evidence: row,
+                reason: Reason::Descriptor { value, unit },
+                priority: SUGGESTION_PRIORITY,
                 distance: 0.,
             });
         }
@@ -154,7 +166,7 @@ pub(crate) fn projection(
         expected,
     } = window;
     let facts = facts(state)?;
-    let revision = selection_revision(catalog, rows, rules, facts.revision);
+    let revision = selection_revision(catalog, rows, rules, &facts);
     if expected.is_some_and(|token| token != revision) {
         return Err(error(
             StatusCode::CONFLICT,
@@ -206,19 +218,40 @@ fn selection_revision(
     catalog: &Catalog,
     rows: &[Evidence],
     rules: &[RuleView],
-    acoustic: u64,
+    facts: &Facts,
 ) -> String {
-    use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     signature(catalog).hash(&mut hash);
-    acoustic.hash(&mut hash);
+    facts.revision.hash(&mut hash);
     for row in rows {
         (&row.reference.key, &row.tags, &row.genres, row.scope as u8).hash(&mut hash);
+        // The same in-memory revision can represent different descriptors after a restart.
+        let features = descriptor(facts, catalog, row);
+        features.is_some().hash(&mut hash);
+        if let Some(features) = features {
+            hash_features(features, &mut hash);
+        }
     }
     for row in rules {
-        (&row.id, &row.tags, &row.genres).hash(&mut hash);
+        (&row.id, &row.tags, &row.genres, row.starter).hash(&mut hash);
     }
     format!("{:016x}", hash.finish())
+}
+
+fn hash_features(features: &aede_moods::Features, hash: &mut impl Hasher) {
+    (features.profile, features.frames, features.windows).hash(hash);
+    for stats in [
+        &features.centroid_hz,
+        &features.rolloff_hz,
+        &features.flatness,
+    ] {
+        (stats.mean.to_bits(), stats.deviation.to_bits()).hash(hash);
+    }
+    features.zero_crossing.to_bits().hash(hash);
+    features.chroma.map(f32::to_bits).hash(hash);
+    features.tempo_bpm.map(f32::to_bits).hash(hash);
+    features.periodicity.map(f32::to_bits).hash(hash);
+    features.rms_dbfs.map(f32::to_bits).hash(hash);
 }
 #[cfg(test)]
 #[path = "projection_tests.rs"]

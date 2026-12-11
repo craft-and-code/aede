@@ -13,7 +13,9 @@ pub enum TagScope {
     Album,
     /// Annotation inherited from its principal album artist.
     Artist,
-    /// Catalog genre fallback, when no recognized personal tag exists.
+    /// Mood tag embedded in the track's scanned metadata.
+    File,
+    /// Catalog fallback, when no recognized mood tag exists.
     Genre,
 }
 
@@ -31,6 +33,10 @@ impl TagSelector {
                 .collect(),
         }
     }
+    /// Whether a set of tags carries an exact mood label from the current rule vocabulary.
+    pub fn recognizes(&self, tags: &[String]) -> bool {
+        tags.iter().any(|tag| self.recognized.contains(tag))
+    }
     /// Return the strongest recognized personal layer. A conflicting less specific layer is ignored.
     /// Complete normalized spellings are required; substrings and guest annotations never qualify.
     pub fn scope(&self, layers: [&[String]; 3]) -> TagScope {
@@ -39,7 +45,7 @@ impl TagSelector {
                 .into_iter()
                 .zip([TagScope::Track, TagScope::Album, TagScope::Artist])
         {
-            if tags.iter().any(|tag| self.recognized.contains(tag)) {
+            if self.recognizes(tags) {
                 return scope;
             }
         }
