@@ -427,6 +427,76 @@ fn mood_presets_use_the_tracks_own_genres_before_inheriting_album_genres() {
 }
 
 #[test]
+fn metadata_mood_revision_rejects_an_equal_sized_selection_change() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+    use aede_core::{model, tags::RawTags};
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let files = ["Rock", "Jazz"]
+            .into_iter()
+            .map(|genre| {
+                let mut tags = RawTags::default();
+                tags.insert("title", genre);
+                tags.insert("album", "Sampler");
+                tags.insert("artist", "Example artist");
+                tags.insert("genre", genre);
+                model::ScannedFile {
+                    path: format!("/music/{genre}.flac"),
+                    size: 42,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect();
+        let catalog = model::build(files, vec!["/music".into()], 100, &[]);
+        store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        *fixture.0.catalog.write().await = Some(catalog);
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let route = "/api/me/v1/moods";
+        let view = "/api/me/v1/moods?mood=review&limit=1";
+        let save = |genre| {
+            let body =
+                serde_json::json!({"id":"review","name":"Review","tags":[],"genres":[genre]});
+            assert_eq!(
+                http(address, "PUT", route, Some(&token), &body.to_string()).0,
+                200
+            );
+        };
+        save("rock");
+        let (status, before, _) = http(address, "GET", view, Some(&token), "");
+        assert_eq!(status, 200, "{before}");
+        assert_eq!(before["total"], 1);
+        let tokenized = format!(
+            "{view}&revision={}",
+            before["selection_revision"]
+                .as_str()
+                .expect("metadata revision")
+        );
+        assert_eq!(http(address, "GET", &tokenized, Some(&token), "").1, before);
+
+        save("jazz");
+        let (status, after, _) = http(address, "GET", view, Some(&token), "");
+        assert_eq!(status, 200, "{after}");
+        assert_eq!(after["scanned_at"], before["scanned_at"]);
+        assert_eq!(after["total"], before["total"]);
+        assert_ne!(
+            after["items"][0]["reference"],
+            before["items"][0]["reference"]
+        );
+        let (status, conflict, _) = http(address, "GET", &tokenized, Some(&token), "");
+        assert_eq!(status, 409, "{conflict}");
+        assert_eq!(conflict["error"]["code"], "selection_changed");
+        server.abort();
+    });
+}
+
+#[test]
 fn mood_criteria_from_preferences_use_the_same_matching_keys_as_the_editor() {
     use crate::accounts_test_support::{Fixture, http, login};
     use crate::test_support::{start_server, test_runtime};

@@ -1,5 +1,5 @@
 use super::*;
-use crate::personal::moods::{Evidence, RuleView, domain, scope_name};
+use crate::personal::moods::{Evidence, RuleView, domain, require_matching_revision, scope_name};
 use aede_moods::{AcousticModel, TagScope};
 use std::hash::{Hash, Hasher};
 
@@ -166,14 +166,8 @@ pub(crate) fn projection(
         expected,
     } = window;
     let facts = facts(state)?;
-    let revision = selection_revision(catalog, rows, rules, &facts);
-    if expected.is_some_and(|token| token != revision) {
-        return Err(error(
-            StatusCode::CONFLICT,
-            "selection_changed",
-            "acoustic selection changed; restart paging",
-        ));
-    }
+    let revision = selection_revision(catalog, rows, rules, Some(&facts));
+    require_matching_revision(expected, &revision)?;
     let mut summaries = Vec::new();
     let mut items = Vec::new();
     let mut total = 0;
@@ -214,22 +208,35 @@ pub(crate) fn projection(
     )
 }
 
+pub(crate) fn metadata_revision(
+    catalog: &Catalog,
+    rows: &[Evidence],
+    rules: &[RuleView],
+) -> String {
+    selection_revision(catalog, rows, rules, None)
+}
+
 fn selection_revision(
     catalog: &Catalog,
     rows: &[Evidence],
     rules: &[RuleView],
-    facts: &Facts,
+    facts: Option<&Facts>,
 ) -> String {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     signature(catalog).hash(&mut hash);
-    facts.revision.hash(&mut hash);
+    match facts {
+        Some(facts) => facts.revision.hash(&mut hash),
+        None => "metadata".hash(&mut hash),
+    }
     for row in rows {
         (&row.reference.key, &row.tags, &row.genres, row.scope as u8).hash(&mut hash);
         // The same in-memory revision can represent different descriptors after a restart.
-        let features = descriptor(facts, catalog, row);
-        features.is_some().hash(&mut hash);
-        if let Some(features) = features {
-            hash_features(features, &mut hash);
+        if let Some(facts) = facts {
+            let features = descriptor(facts, catalog, row);
+            features.is_some().hash(&mut hash);
+            if let Some(features) = features {
+                hash_features(features, &mut hash);
+            }
         }
     }
     for row in rules {

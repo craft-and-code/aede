@@ -281,15 +281,12 @@ async fn read(
     let owner = PersonalOwner::from_request(&state, &request)?;
     let query = parsed_query(input)?;
     if query.revision.as_ref().is_some_and(|value| {
-        !query.audio
-            || value.len() != 16
+        value.len() != 16
             || !value
                 .bytes()
                 .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
     }) {
-        return Err(invalid_query(
-            "revision requires an acoustic selection token",
-        ));
+        return Err(invalid_query("invalid atmosphere selection revision"));
     }
     if query.audio {
         super::super::audio_features::warm(&state);
@@ -321,14 +318,19 @@ async fn read(
                     },
                 )?
             } else {
-                legacy_projection(
+                let revision =
+                    super::super::audio_features::metadata_revision(catalog, &evidence, &rules);
+                require_matching_revision(query.revision.as_deref(), &revision)?;
+                let mut response = legacy_projection(
                     catalog,
                     &evidence,
                     &rules,
                     query.mood.as_deref(),
                     offset,
                     limit,
-                )?
+                )?;
+                response["selection_revision"] = serde_json::json!(revision);
+                response
             };
             if !reserved.is_empty() {
                 response["reserved_rule_ids"] = serde_json::json!(reserved);
@@ -345,6 +347,21 @@ async fn read(
         )
     })?
 }
+
+pub(crate) fn require_matching_revision(
+    expected: Option<&str>,
+    revision: &str,
+) -> Result<(), ApiError> {
+    if expected.is_some_and(|token| token != revision) {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "selection_changed",
+            "atmosphere selection changed; restart paging",
+        ));
+    }
+    Ok(())
+}
+
 async fn write(
     State(state): State<ApiState>,
     request: Request,

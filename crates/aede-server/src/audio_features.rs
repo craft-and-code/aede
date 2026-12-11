@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 mod projection;
 mod worker;
-pub(super) use projection::{Window, projection};
+pub(super) use projection::{Window, metadata_revision, projection};
 pub(super) const MAX_FILES: usize = 16384;
 #[derive(Default)]
 pub(super) struct Facts {
