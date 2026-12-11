@@ -104,8 +104,8 @@ fn is_duet_3(uid: &str) -> bool {
 
 #[cfg(feature = "device-events")]
 pub(crate) fn pcm_eof_silence(uid: &str, rate: u32) -> Duration {
-    if rate == 96_000 && is_duet_3(uid) {
-        // Duet 3 loopback can replay 250 ms-old PCM at 96 kHz on stream stop.
+    if matches!(rate, 44_100 | 96_000) && is_duet_3(uid) {
+        // Duet 3 loopback can replay 250 ms-old PCM at either clock on stream stop.
         // Supply zeros through that interval, with margin for callback timing.
         Duration::from_millis(270)
     } else {
