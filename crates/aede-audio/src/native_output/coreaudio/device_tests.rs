@@ -2,6 +2,25 @@ use super::*;
 
 #[test]
 #[cfg(feature = "device-events")]
+fn pcm_eof_silence_targets_only_the_duet_3_at_96_khz() {
+    let uid = "AppleUSBAudioEngine:Apogee Electronics Corp:Duet 3:1:1,2";
+    assert_eq!(pcm_eof_silence(uid, 96_000), Duration::from_millis(270));
+    for (device, rate) in [
+        (uid, 44_100),
+        (uid, 48_000),
+        (uid, 192_000),
+        (
+            "AppleUSBAudioEngine:Apogee Electronics Corp:Duet 30:1:1,2",
+            96_000,
+        ),
+        ("other-device", 96_000),
+    ] {
+        assert_eq!(pcm_eof_silence(device, rate), Duration::ZERO);
+    }
+}
+
+#[test]
+#[cfg(feature = "device-events")]
 fn shared_pcm_clock_preparation_cannot_retune_an_exclusively_owned_device() {
     for rate in [8000, 44100, 48000, 176400, 192000, 384000] {
         assert!(admit_shared_clock(rate, None).is_ok());

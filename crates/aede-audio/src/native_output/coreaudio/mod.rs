@@ -17,7 +17,7 @@ mod lease;
 pub(crate) use callback::Session;
 #[cfg(target_os = "macos")]
 pub(crate) use device::inventory;
-#[cfg(all(target_os = "macos", feature = "device-events"))]
-pub(crate) use device::prepare_pcm_clock;
 #[cfg(all(target_os = "macos", feature = "integer-output"))]
 pub(crate) use device::{check_integer_device, integer_inventory};
+#[cfg(all(target_os = "macos", feature = "device-events"))]
+pub(crate) use device::{pcm_eof_silence, prepare_pcm_clock};

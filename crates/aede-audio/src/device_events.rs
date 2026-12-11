@@ -114,6 +114,27 @@ pub fn prepare_pcm_clock_with_warmup(
     }
 }
 
+/// Additional zero output before retiring a qualified device at natural PCM EOF.
+#[cfg(any(feature = "dop-output", feature = "integer-output"))]
+pub fn pcm_eof_silence(device: &cpal::Device, rate: u32) -> Duration {
+    #[cfg(target_os = "macos")]
+    {
+        use cpal::traits::DeviceTrait;
+        let Ok(id) = device.id() else {
+            return Duration::ZERO;
+        };
+        id.to_string()
+            .strip_prefix("coreaudio:")
+            .map(|uid| crate::native_output::coreaudio::pcm_eof_silence(uid, rate))
+            .unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (device, rate);
+        Duration::ZERO
+    }
+}
+
 /// Negotiate the actual stereo/mono clock. Explicit rates never fall back silently.
 pub fn pcm_configuration(
     device: &cpal::Device,

@@ -64,7 +64,16 @@ impl Quiescence {
     }
     /// Terminal silence was observed and all predicted audio deadlines elapsed.
     pub fn ready(&self, now: Duration) -> bool {
-        self.silent.load(Ordering::Acquire) && nanos(now) >= self.until.load(Ordering::Acquire)
+        self.ready_after(now, Duration::ZERO)
+    }
+    /// Keep a device running in silence beyond the last predicted audio deadline.
+    /// A stream that rendered only silence already satisfies the device margin.
+    pub fn ready_after(&self, now: Duration, terminal_silence: Duration) -> bool {
+        if !self.silent.load(Ordering::Acquire) {
+            return false;
+        }
+        let last_audio = self.until.load(Ordering::Acquire);
+        last_audio == 0 || nanos(now) >= last_audio.saturating_add(nanos(terminal_silence))
     }
 }
 #[cfg(test)]

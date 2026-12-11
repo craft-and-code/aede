@@ -76,3 +76,47 @@ fn unknown_driver_timing_keeps_a_conservative_host_allowance() {
         assert!(state.ready(Duration::from_millis(115)));
     }
 }
+
+#[test]
+fn terminal_silence_extends_the_last_audio_deadline_without_delaying_an_empty_stream() {
+    let ms = Duration::from_millis;
+    let state = Quiescence::default();
+    let silent = Rendered {
+        audio: false,
+        silent_tail: true,
+    };
+    state.observe(ms(1), silent, true, ms(5), ms(5));
+    assert!(state.ready_after(ms(1), ms(270)));
+
+    state.observe(
+        ms(5),
+        Rendered {
+            audio: true,
+            silent_tail: false,
+        },
+        false,
+        ms(8),
+        ms(5),
+    );
+    assert!(!state.ready_after(ms(288), ms(270)));
+    state.observe(ms(10), silent, true, ms(8), ms(5));
+    assert!(
+        state.ready(ms(18)),
+        "the ordinary pause deadline is unchanged"
+    );
+    assert!(!state.ready_after(ms(287), ms(270)));
+    assert!(state.ready_after(ms(288), ms(270)));
+
+    state.observe(
+        ms(22),
+        Rendered {
+            audio: true,
+            silent_tail: true,
+        },
+        true,
+        ms(8),
+        ms(5),
+    );
+    assert!(!state.ready_after(ms(304), ms(270)));
+    assert!(state.ready_after(ms(305), ms(270)));
+}

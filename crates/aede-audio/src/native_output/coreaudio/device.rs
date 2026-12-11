@@ -98,6 +98,22 @@ pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<PcmClockWarmup, 
 }
 
 #[cfg(feature = "device-events")]
+fn is_duet_3(uid: &str) -> bool {
+    uid.starts_with("AppleUSBAudioEngine:Apogee Electronics Corp:Duet 3:")
+}
+
+#[cfg(feature = "device-events")]
+pub(crate) fn pcm_eof_silence(uid: &str, rate: u32) -> Duration {
+    if rate == 96_000 && is_duet_3(uid) {
+        // Duet 3 loopback can replay 250 ms-old PCM at 96 kHz on stream stop.
+        // Supply zeros through that interval, with margin for callback timing.
+        Duration::from_millis(270)
+    } else {
+        Duration::ZERO
+    }
+}
+
+#[cfg(feature = "device-events")]
 fn pcm_clock_settling(
     deadlines: &mut BTreeMap<u32, ClockWarmup>,
     device: u32,
@@ -110,7 +126,7 @@ fn pcm_clock_settling(
         Some(pilot) => !pilot.complete(),
         None => warmup.deadline > now,
     });
-    if !uid.starts_with("AppleUSBAudioEngine:Apogee Electronics Corp:Duet 3:") {
+    if !is_duet_3(uid) {
         deadlines.remove(&device);
         return PcmClockWarmup::None;
     }
