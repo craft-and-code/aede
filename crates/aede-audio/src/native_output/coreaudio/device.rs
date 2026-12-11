@@ -6,6 +6,8 @@ use super::{
 };
 
 #[cfg(feature = "device-events")]
+use crate::device_events::{DuetPilot, PcmClockWarmup};
+#[cfg(feature = "device-events")]
 use std::{collections::BTreeMap, time::Instant};
 use std::{
     sync::{Mutex, MutexGuard},
@@ -17,7 +19,14 @@ use std::{
 static PREPARATION: Mutex<()> = Mutex::new(());
 static RETIRED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 #[cfg(feature = "device-events")]
-static PCM_SETTLING: Mutex<BTreeMap<u32, Instant>> = Mutex::new(BTreeMap::new());
+static PCM_SETTLING: Mutex<BTreeMap<u32, ClockWarmup>> = Mutex::new(BTreeMap::new());
+
+#[cfg(feature = "device-events")]
+struct ClockWarmup {
+    rate: u32,
+    deadline: Instant,
+    pilot: Option<DuetPilot>,
+}
 pub(super) fn control_guard() -> Result<MutexGuard<'static, ()>, String> {
     PREPARATION
         .lock()
@@ -62,7 +71,7 @@ fn admit_shared_clock(rate: u32, owner: Option<i32>) -> Result<(), String> {
 
 /// Shared PCM changes only the nominal clock; no exclusive lease or hardware gain is taken.
 #[cfg(feature = "device-events")]
-pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<Duration, String> {
+pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<PcmClockWarmup, String> {
     admit_shared_clock(rate, None)?;
     let _guard = control_guard()?;
     let device = available_device(uid)?;
@@ -90,31 +99,53 @@ pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<Duration, String
 
 #[cfg(feature = "device-events")]
 fn pcm_clock_settling(
-    deadlines: &mut BTreeMap<u32, Instant>,
+    deadlines: &mut BTreeMap<u32, ClockWarmup>,
     device: u32,
     uid: &str,
     before: f64,
     after: u32,
     now: Instant,
-) -> Duration {
-    deadlines.retain(|_, deadline| *deadline > now);
-    if after != 96_000
-        || !uid.starts_with("AppleUSBAudioEngine:Apogee Electronics Corp:Duet 3:")
-        || !matches!(before, 48_000. | 96_000.)
-    {
+) -> PcmClockWarmup {
+    deadlines.retain(|_, warmup| match &warmup.pilot {
+        Some(pilot) => !pilot.complete(),
+        None => warmup.deadline > now,
+    });
+    if !uid.starts_with("AppleUSBAudioEngine:Apogee Electronics Corp:Duet 3:") {
         deadlines.remove(&device);
-        return Duration::ZERO;
+        return PcmClockWarmup::None;
     }
     // Duet 3 can shift its analogue programme several seconds after this HAL
     // notification. The nominal/actual readings already match by then.
-    if before == 48_000. {
-        deadlines.insert(device, now + Duration::from_secs(6));
+    match (before, after) {
+        (48_000., 96_000) | (96_000., 48_000) => {
+            let duration = Duration::from_secs(6);
+            deadlines.insert(
+                device,
+                ClockWarmup {
+                    rate: after,
+                    deadline: now + duration,
+                    pilot: (after == 48_000).then(|| DuetPilot::new(duration)),
+                },
+            );
+        }
+        _ if before == f64::from(after) => {}
+        _ => {
+            deadlines.remove(&device);
+        }
     }
-    // A replacement may open at the same clock while the previous stream
-    // is still settling. Use the existing deadline instead of restarting it.
-    deadlines.get(&device).map_or(Duration::ZERO, |deadline| {
-        deadline.saturating_duration_since(now)
-    })
+    // A same-clock replacement inherits the silence deadline. A pilot interrupted
+    // by mute or retirement remains pending until a complete sequence was emitted.
+    let Some(warmup) = deadlines.get(&device).filter(|warmup| warmup.rate == after) else {
+        return PcmClockWarmup::None;
+    };
+    let silence = warmup.deadline.saturating_duration_since(now);
+    match &warmup.pilot {
+        Some(pilot) => PcmClockWarmup::DuetPilot {
+            silence,
+            pilot: pilot.clone(),
+        },
+        None => PcmClockWarmup::Silence(silence),
+    }
 }
 
 pub(super) struct HalDevice {

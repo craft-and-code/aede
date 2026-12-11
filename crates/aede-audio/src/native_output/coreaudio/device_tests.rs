@@ -22,7 +22,6 @@ fn pcm_settling_covers_only_the_qualified_duet_clock_change() {
     let now = Instant::now();
     for (uid, previous, next) in [
         (duet, 96_000., 96_000),
-        (duet, 96_000., 48_000),
         (duet, 44_100., 96_000),
         (duet, 48_000., 192_000),
         (
@@ -32,10 +31,10 @@ fn pcm_settling_covers_only_the_qualified_duet_clock_change() {
         ),
         ("unrelated-device", 48_000., 96_000),
     ] {
-        assert_eq!(
+        assert!(matches!(
             pcm_clock_settling(&mut BTreeMap::new(), 1, uid, previous, next, now),
-            Duration::ZERO,
-        );
+            PcmClockWarmup::None,
+        ));
     }
     let mut deadlines = BTreeMap::new();
     let mut observe = |device, previous, next, seconds| {
@@ -48,13 +47,71 @@ fn pcm_settling_covers_only_the_qualified_duet_clock_change() {
             now + Duration::from_secs(seconds),
         )
     };
-    assert_eq!(observe(1, 48_000., 96_000, 0), Duration::from_secs(6));
-    assert_eq!(observe(2, 96_000., 96_000, 1), Duration::ZERO);
-    assert_eq!(observe(1, 96_000., 96_000, 2), Duration::from_secs(4));
-    assert_eq!(observe(1, 96_000., 96_000, 6), Duration::ZERO);
-    assert_eq!(observe(1, 48_000., 96_000, 7), Duration::from_secs(6));
-    assert_eq!(observe(1, 96_000., 48_000, 8), Duration::ZERO);
-    assert_eq!(observe(1, 44_100., 96_000, 9), Duration::ZERO);
+    assert_eq!(
+        observe(1, 48_000., 96_000, 0).duration(),
+        Duration::from_secs(6)
+    );
+    assert!(matches!(
+        observe(2, 96_000., 96_000, 1),
+        PcmClockWarmup::None
+    ));
+    assert_eq!(
+        observe(1, 96_000., 96_000, 2).duration(),
+        Duration::from_secs(4)
+    );
+    assert!(matches!(
+        observe(1, 96_000., 96_000, 6),
+        PcmClockWarmup::None
+    ));
+    assert_eq!(
+        observe(1, 48_000., 96_000, 7).duration(),
+        Duration::from_secs(6)
+    );
+    assert!(matches!(
+        observe(1, 96_000., 48_000, 8),
+        PcmClockWarmup::DuetPilot { .. }
+    ));
+    assert!(matches!(
+        observe(1, 44_100., 96_000, 9),
+        PcmClockWarmup::None
+    ));
+}
+
+#[test]
+#[cfg(feature = "device-events")]
+fn descending_duet_pcm_holds_the_programme_at_the_requested_clock() {
+    let uid = "AppleUSBAudioEngine:Apogee Electronics Corp:Duet 3:1:1,2";
+    let mut deadlines = BTreeMap::new();
+    let now = Instant::now();
+    let PcmClockWarmup::DuetPilot { silence, pilot } =
+        pcm_clock_settling(&mut deadlines, 1, uid, 96_000., 48_000, now)
+    else {
+        panic!("missing initial pilot");
+    };
+    assert_eq!(silence, Duration::from_secs(6));
+    assert_eq!(pilot.duration(), Duration::from_secs(6));
+    let reopen = |deadlines: &mut _, seconds| {
+        pcm_clock_settling(
+            deadlines,
+            1,
+            uid,
+            48_000.,
+            48_000,
+            now + Duration::from_secs(seconds),
+        )
+    };
+    assert_eq!(reopen(&mut deadlines, 2).duration(), Duration::from_secs(4),);
+    let PcmClockWarmup::DuetPilot {
+        silence,
+        pilot: reopened,
+    } = reopen(&mut deadlines, 10)
+    else {
+        panic!("elapsed silence must not acknowledge an interrupted pilot");
+    };
+    assert_eq!(silence, Duration::ZERO);
+    reopened.mark_complete();
+    assert!(pilot.complete());
+    assert!(matches!(reopen(&mut deadlines, 12), PcmClockWarmup::None));
 }
 
 #[test]

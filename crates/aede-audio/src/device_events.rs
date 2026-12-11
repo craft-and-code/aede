@@ -1,4 +1,69 @@
 //! CPAL notification policy shared by all native output adapters.
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+/// Device preparation for the new native PCM stream, before source frames are consumed.
+#[derive(Clone, Debug, Default)]
+pub enum PcmClockWarmup {
+    #[default]
+    None,
+    Silence(Duration),
+    DuetPilot {
+        silence: Duration,
+        pilot: DuetPilot,
+    },
+}
+
+impl PcmClockWarmup {
+    pub fn duration(&self) -> Duration {
+        match *self {
+            Self::None => Duration::ZERO,
+            Self::Silence(duration)
+            | Self::DuetPilot {
+                silence: duration, ..
+            } => duration,
+        }
+    }
+}
+
+/// One Duet clock change awaiting a continuous pilot from a native PCM stream.
+#[derive(Clone, Debug)]
+pub struct DuetPilot {
+    duration: Duration,
+    complete: Arc<AtomicBool>,
+}
+
+impl DuetPilot {
+    pub fn new(duration: Duration) -> Self {
+        Self {
+            duration,
+            complete: Arc::default(),
+        }
+    }
+
+    pub fn duration(&self) -> Duration {
+        self.duration
+    }
+
+    /// A callback may acknowledge the pilot after handing off its final frame.
+    pub fn mark_complete(&self) {
+        self.complete.store(true, Ordering::Release);
+    }
+
+    #[cfg(all(
+        target_os = "macos",
+        any(feature = "dop-output", feature = "integer-output")
+    ))]
+    pub(crate) fn complete(&self) -> bool {
+        self.complete.load(Ordering::Acquire)
+    }
+}
+
 /// Recoverable driver deadline/reroute notifications leave the live stream usable.
 /// This classification never clears a previously latched terminal stream failure.
 pub fn recoverable(kind: cpal::ErrorKind) -> bool {
@@ -21,6 +86,18 @@ pub fn prepare_pcm_clock_with_settling(
     device: &cpal::Device,
     rate: u32,
 ) -> Result<std::time::Duration, String> {
+    prepare_pcm_clock_with_warmup(device, rate).map(|warmup| match warmup {
+        PcmClockWarmup::Silence(duration) => duration,
+        _ => Duration::ZERO,
+    })
+}
+
+/// Confirm the clock and report the qualified warmup for the destination.
+#[cfg(any(feature = "dop-output", feature = "integer-output"))]
+pub fn prepare_pcm_clock_with_warmup(
+    device: &cpal::Device,
+    rate: u32,
+) -> Result<PcmClockWarmup, String> {
     #[cfg(target_os = "macos")]
     {
         use cpal::traits::DeviceTrait;
@@ -33,7 +110,7 @@ pub fn prepare_pcm_clock_with_settling(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (device, rate);
-        Ok(std::time::Duration::ZERO)
+        Ok(PcmClockWarmup::None)
     }
 }
 
