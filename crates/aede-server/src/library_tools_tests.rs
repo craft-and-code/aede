@@ -379,11 +379,6 @@ fn m2_documents_audit_exports_read_only_the_stores_required_by_the_selected_kind
                 let (address, server) = start_server(fixture.0.clone()).await;
                 let admin = login(address, "operator");
                 for kind in ["sources", "rules", "catalog", "albums", "tracks", "source_template", "graph"] {
-                    let catalogue_kind = matches!(kind, "catalog" | "albums" | "tracks" | "source_template");
-                    // This change does not redefine the catalogue loader's conclusions contract.
-                    if damaged == "conclusions" && catalogue_kind {
-                        continue;
-                    }
                     if sqlite {
                         *fixture.0.catalog.write().await = None;
                     }
@@ -391,7 +386,8 @@ fn m2_documents_audit_exports_read_only_the_stores_required_by_the_selected_kind
                         "sources" => if damaged == "sources" { 500 } else { 200 },
                         "rules" => if matches!(damaged, "user" | "sources") { 500 } else { 200 },
                         "graph" => 500,
-                        _ => if damaged == "catalog" { 500 } else { 200 },
+                        "catalog" => if damaged == "catalog" { 500 } else { 200 },
+                        _ => if matches!(damaged, "catalog" | "conclusions") { 500 } else { 200 },
                     };
                     let (status, reply, _) = http(address, "GET", &format!("{ROOT}/documents?kind={kind}"), Some(&admin), "");
                     let hydrated = sqlite && fixture.0.catalog.read().await.is_some();

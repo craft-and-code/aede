@@ -119,6 +119,44 @@ fn read_backup_and_graph_export_preserve_legacy_conclusions_without_migrating_th
 }
 
 #[test]
+fn structural_catalogue_export_survives_unreadable_independent_conclusions() {
+    for sqlite in [false, true] {
+        let library = LegacyLibrary::new();
+        if sqlite {
+            library.run(&["migrate-sqlite"]);
+        }
+        let baseline = library.run(&["export", "--json"]).stdout;
+        let catalogue = store::catalog_path(&library.data);
+        let original = std::fs::read(&catalogue).unwrap();
+        let conclusions = conclusions::conclusions_path(&library.data);
+        let damaged = b"{broken conclusions";
+        std::fs::write(&conclusions, damaged).unwrap();
+
+        assert_eq!(library.run(&["export"]).stdout, baseline);
+        let output = library.root.join("export.json");
+        library.run(&["export", "--json", "--output", output.to_str().unwrap()]);
+        assert_eq!(std::fs::read(output).unwrap(), baseline);
+
+        for args in [["export", "--graph"], ["export", "--csv"]] {
+            let result = Command::new(env!("CARGO_BIN_EXE_aede"))
+                .args(args)
+                .arg("--data")
+                .arg(&library.data)
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success() && result.stdout.is_empty(),
+                "{args:?}: {result:?}"
+            );
+            assert!(error.contains("unreadable conclusions"), "{error}");
+        }
+        assert_eq!(std::fs::read(catalogue).unwrap(), original);
+        assert_eq!(std::fs::read(conclusions).unwrap(), damaged);
+    }
+}
+
+#[test]
 fn a_first_full_scan_migrates_legacy_conclusions_without_losing_them() {
     let library = LegacyLibrary::new();
     library.run(&["scan", "--full"]);

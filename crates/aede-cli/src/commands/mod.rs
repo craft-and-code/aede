@@ -350,15 +350,21 @@ pub fn migrate_sqlite(args: &Args) -> Res {
 }
 
 fn load(args: &Args) -> Result<Catalog, Box<dyn Error>> {
-    let path = store::catalog_path(&data_dir(args));
-    match store::load(&path)? {
-        Some(catalog) => Ok(catalog),
-        None => Err(format!(
+    load_catalog(args, store::load)
+}
+
+fn load_catalog(
+    args: &Args,
+    read: fn(&Path) -> Result<Option<Catalog>, store::StoreError>,
+) -> Result<Catalog, Box<dyn Error>> {
+    let directory = data_dir(args);
+    read(&store::catalog_path(&directory))?.ok_or_else(|| {
+        format!(
             "no catalog in {}.\nRun this first: aede scan <folder>",
-            data_dir(args).display()
+            directory.display()
         )
-        .into()),
-    }
+        .into()
+    })
 }
 
 /// What the user wrote, reattached to this catalog.

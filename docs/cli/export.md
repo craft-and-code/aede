@@ -1,6 +1,6 @@
 # export — Export the catalog as JSON or a table
 
-export describes the whole catalog and takes no entity name/filter. The default is structural catalog JSON. --json makes that choice explicit. --csv instead produces one row per album; --tracks requires --csv and switches to one row per track.
+export describes the whole catalog and takes no entity name/filter. The default is structural catalog JSON. --json makes that choice explicit. This export reads the catalog independently of the conclusions store. --csv instead produces one row per album; --tracks requires --csv and switches to one row per track.
 
 --graph produces a versioned aede-graph JSON bundle joining catalog, conclusions, sources, personal information, decisions and materialized attributed edges. It is mutually exclusive with CSV and retains provenance. This is useful to inspect relationships outside Aède, but backup remains the intended restore format.
 

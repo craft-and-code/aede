@@ -146,9 +146,13 @@ fn export_document(
             )
         }
         Kind::Catalog | Kind::Albums | Kind::Tracks | Kind::SourceTemplate => {
-            let catalog = store::load(&store::catalog_path(&state.data_dir))
-                .map_err(|_| storage())?
-                .ok_or_else(unavailable)?;
+            let path = store::catalog_path(&state.data_dir);
+            let catalog = match kind {
+                Kind::Catalog => store::load_catalog_only(&path),
+                _ => store::load(&path),
+            }
+            .map_err(|_| storage())?
+            .ok_or_else(unavailable)?;
             match kind {
                 Kind::Catalog => (
                     store::to_json(&catalog).to_string_pretty(),

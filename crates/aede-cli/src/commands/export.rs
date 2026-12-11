@@ -41,6 +41,10 @@ pub fn export(args: &Args) -> Res {
         .into());
     }
 
+    if !args.has("csv") && !args.has("graph") {
+        let catalog = super::load_catalog(args, store::load_catalog_only)?;
+        return emit(args, &store::to_json(&catalog).to_string_pretty());
+    }
     let catalog = load(args)?;
     if args.has("graph") {
         if args.has("csv") || args.has("tracks") {
@@ -48,18 +52,13 @@ pub fn export(args: &Args) -> Res {
         }
         return export_graph(args, &catalog);
     }
-    // `--csv` flattens the graph into one table; without it the dump is the
-    // faithful one, and `--json` on `export` asks for exactly that.
-    if args.has("csv") {
-        return if args.has("tracks") {
-            let all: Vec<Id> = catalog.tracks.iter().map(|t| t.id).collect();
-            tracks_table(&catalog, &all, args)
-        } else {
-            let all: Vec<Id> = catalog.releases.iter().map(|r| r.id).collect();
-            albums_table(&catalog, &all, args)
-        };
+    if args.has("tracks") {
+        let all: Vec<Id> = catalog.tracks.iter().map(|t| t.id).collect();
+        tracks_table(&catalog, &all, args)
+    } else {
+        let all: Vec<Id> = catalog.releases.iter().map(|r| r.id).collect();
+        albums_table(&catalog, &all, args)
     }
-    emit(args, &store::to_json(&catalog).to_string_pretty())
 }
 
 /// Exports the complete local-first graph: derived catalog, attributed source
