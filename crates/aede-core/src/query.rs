@@ -1043,10 +1043,16 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
             .and_then(|id| catalog.release_group(id))
             .map(|group| vec![if mbids { &group.mbid } else { &group.title }.clone()])
             .unwrap_or_default(),
-        Field::AlbumArtist => release
-            .and_then(|r| r.album_artist_id)
-            .map(|a| artist_values(catalog, a, mbids))
-            .unwrap_or_default(),
+        Field::AlbumArtist => {
+            release.map_or_else(Vec::new, |release| match release.album_artist_id {
+                Some(artist) => artist_values(catalog, artist, mbids),
+                None if !mbids => crate::catalog_export::album_artist_label(catalog, release)
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+                None => Vec::new(),
+            })
+        }
         Field::Genre => {
             let mut names: Vec<String> = context
                 .local

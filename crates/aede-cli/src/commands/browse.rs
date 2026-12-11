@@ -491,8 +491,10 @@ pub fn list_albums(args: &Args) -> Res {
             let artist = release
                 .album_artist_id
                 .and_then(|id| catalog.artist(id))
-                .map(|a| a.sort_name.clone())
-                .unwrap_or_default();
+                .map(|a| a.sort_name.as_str())
+                .or_else(|| aede_core::catalog_export::album_artist_label(&catalog, release))
+                .unwrap_or_default()
+                .to_owned();
             (
                 release.title.clone(),
                 artist,

@@ -189,6 +189,47 @@ fn exports_distinguish_missing_codec_properties_from_known_lossy_audio() {
 }
 
 #[test]
+fn compilation_album_artist_can_be_used_to_filter_and_sort_the_inventory() {
+    let mut library = Library::new("Jazz");
+    library.catalog.releases[0].is_compilation = true;
+    library.catalog.releases[0].album_artist_id = None;
+    library.catalog.releases[1].is_compilation = true;
+    library.catalog.releases[2].album_artist_id = None;
+    aede_core::store::save_catalog_only(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+
+    let albums = |option: &str| {
+        let output = library.success(&["albums", "--json", "--all", option]);
+        json::parse(&output)
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .iter()
+            .map(|row| row.field_str("album").unwrap())
+            .collect::<Vec<_>>()
+    };
+    for filter in [
+        "--artist=Various Artists",
+        "--artist=Various",
+        "--query=albumartist:=\"Various Artists\"",
+    ] {
+        assert_eq!(albums(filter), ["Needle Album 1"], "{filter}");
+    }
+    assert_eq!(albums("--artist=Lead"), ["Needle Album 2"]);
+    assert_eq!(
+        albums("--sort=artist"),
+        ["Needle Album 3", "Needle Album 2", "Needle Album 1"]
+    );
+    assert_eq!(
+        albums("--sort=artist-"),
+        ["Needle Album 1", "Needle Album 2", "Needle Album 3"]
+    );
+}
+
+#[test]
 fn artist_role_filters_apply_to_the_matched_tracks_and_their_album_credits() {
     use aede_core::model::{Artist, Credit, EntityKind};
 
