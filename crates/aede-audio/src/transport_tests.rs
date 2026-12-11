@@ -43,6 +43,26 @@ fn an_explicit_pause_keeps_the_last_value_then_reaches_exact_silence() {
 }
 
 #[test]
+fn a_short_queued_stop_finishes_one_envelope_and_reads_no_more_pcm() {
+    let mut transport = Transport::with_ramp_ms(8000, Arc::default(), 1).unwrap();
+    transport.fade_in();
+    assert_eq!(transport.sample(Some([0.75; 2]), false), [0.; 2]);
+    assert!(!transport.wants_stop_frame());
+    assert_eq!(transport.sample(Some([0.75; 2]), false), [0.09375; 2]);
+    assert!(transport.wants_stop_frame());
+
+    assert_eq!(transport.sample(Some([-0.5; 2]), true), [-0.0625; 2]);
+    assert_eq!(transport.sample(None, true), [-0.059814453125; 2]);
+    assert!(!transport.wants_stop_frame());
+    for _ in 2..8 {
+        transport.sample(None, true);
+        assert!(!transport.pause_fade_complete());
+    }
+    assert_eq!(transport.sample(None, true), [0.; 2]);
+    assert!(transport.pause_fade_complete());
+}
+
+#[test]
 fn a_continuous_pcm_album_is_bitwise_identical_across_arbitrary_track_cuts() {
     let mut whole = Transport::new(44100, Arc::default());
     let mut split = Transport::new(44100, Arc::default());
