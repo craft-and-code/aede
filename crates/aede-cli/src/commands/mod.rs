@@ -252,7 +252,7 @@ pub fn scope_from(folders: &[String], catalog: &Catalog) -> Result<Vec<String>, 
     for raw in folders {
         let path = Path::new(raw);
         if !path.exists() {
-            return Err(format!("\"{raw}\" does not exist").into());
+            return Err(format!("\"{}\" does not exist", ui::literal(raw)).into());
         }
         let resolved = path_key(&canonical(path))?;
         if !catalog
@@ -279,11 +279,21 @@ fn unknown_folder(raw: &str, catalog: &Catalog) -> String {
         0 => "this catalog has never been scanned".to_string(),
         at => format!("this catalog was scanned {}", ui::since(at)),
     };
+    let folder = ui::literal(raw);
+    let add = if folder != raw {
+        "Pass the folder as an argument to aede scan.".into()
+    } else if cfg!(unix) {
+        format!("Add it: aede scan -- {}", navigation::shell_arg(raw))
+    } else if raw.contains(['"', '$', '`', '%', '!']) || raw.ends_with('\\') {
+        "Pass the folder as an argument to aede scan.".into()
+    } else {
+        format!("Add it: aede scan -- \"{raw}\"")
+    };
     format!(
-        "no file in the catalog is under \"{raw}\".\n\
+        "no file in the catalog is under \"{folder}\".\n\
          It is on disk, so {age} and has not seen it — a folder added since is \
          not in it yet.\n\
-         Add it: aede scan \"{raw}\""
+         {add}"
     )
 }
 

@@ -8102,7 +8102,7 @@ fn every_command_taking_a_folder_refuses_one_the_catalog_has_never_seen() {
     assert!(ok, "stdout: {out}\nstderr: {err}");
 
     // Real, and holding nothing the catalog has ever seen.
-    let elsewhere = sandbox.dir.join("added-yesterday");
+    let elsewhere = sandbox.dir.join("yesterday's $edition");
     std::fs::create_dir_all(&elsewhere).unwrap();
     let unknown = elsewhere.to_str().unwrap();
 
@@ -8118,6 +8118,27 @@ fn every_command_taking_a_folder_refuses_one_the_catalog_has_never_seen() {
             said.contains("aede scan"),
             "{command} must name what fixes it: {said}"
         );
+        #[cfg(unix)]
+        {
+            let hint = said
+                .lines()
+                .find_map(|line| line.strip_prefix("Add it: "))
+                .expect("scan command");
+            let captured = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    &format!("aede() {{ printf '%s\\n' \"$@\"; }}\n{hint}"),
+                ])
+                .env("edition", "expanded value")
+                .output()
+                .expect("parse the printed continuation");
+            assert!(captured.status.success(), "{captured:?}");
+            assert_eq!(
+                String::from_utf8(captured.stdout).unwrap(),
+                format!("scan\n--\n{unknown}\n"),
+                "{command} must give the shell the exact folder"
+            );
+        }
     }
 
     // And the folder that *is* in the catalog still works, in all five: a guard
