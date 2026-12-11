@@ -53,7 +53,12 @@ pub fn show_doctor(args: &Args) -> Res {
     let summary = doctor::summary(&issues);
     println!("{}", ui::section("Diagnosis"));
     if issues.is_empty() {
-        println!("  {}", ui::green("No issue found."));
+        let message = if args.has("severity") {
+            "No issue found at this severity."
+        } else {
+            "No issue found."
+        };
+        println!("  {}", ui::green(message));
         print_unverified(&catalog);
         print_waiting_analyses(&catalog);
         return Ok(());

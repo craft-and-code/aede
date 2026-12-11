@@ -174,6 +174,14 @@ fn severity_filter_and_pagination_select_the_same_human_and_json_issues() {
     );
     let beyond = json::parse(&library.text(&["--offset=100", "--json"])).unwrap();
     assert!(beyond.as_arr().unwrap().is_empty());
+
+    let no_errors = library.text(&["--severity=error"]);
+    assert!(
+        no_errors.contains("No issue found at this severity."),
+        "{no_errors}"
+    );
+    let json_no_errors = json::parse(&library.text(&["--severity=error", "--json"])).unwrap();
+    assert!(json_no_errors.as_arr().unwrap().is_empty());
 }
 
 #[test]
