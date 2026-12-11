@@ -8150,6 +8150,32 @@ fn every_command_taking_a_folder_refuses_one_the_catalog_has_never_seen() {
     }
 }
 
+#[test]
+fn check_saturates_the_size_of_the_pending_verification() {
+    let sandbox = Sandbox::new("check_size_overflow");
+    let music = sandbox.dir.join("music");
+    std::fs::create_dir(&music).unwrap();
+    let files = [music.join("first.flac"), music.join("second.flac")];
+    for file in &files {
+        std::fs::copy(library_flac(), file).unwrap();
+    }
+    let (out, err, ok) = sandbox.run(&["scan", music.to_str().unwrap()]);
+    assert!(ok, "{out}{err}");
+    let path = aede_core::store::catalog_path(&sandbox.dir);
+    let mut catalog = aede_core::store::load(&path).unwrap().unwrap();
+    assert_eq!(catalog.files.len(), files.len());
+    for file in &mut catalog.files {
+        file.size = 1 << 63;
+    }
+    aede_core::store::save(&catalog, &path).unwrap();
+
+    let (out, err, ok) = sandbox.run(&["check", "--full"]);
+    assert!(ok, "{out}{err}");
+    let total = aede_core::text::format_size(u64::MAX);
+    assert!(out.contains(&format!("2 files to read, {total}")), "{out}");
+    assert!(out.contains("Unreadable files"), "{out}");
+}
+
 /// `--lang` is a statement of intent, and the locale is a guess about one.
 ///
 /// The machinery to prefer a reader's language existed from the first version —

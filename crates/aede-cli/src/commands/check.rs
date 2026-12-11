@@ -193,7 +193,7 @@ fn announce(catalog: &Catalog, queue: &[(Id, PathBuf)]) {
         .iter()
         .filter_map(|(id, _)| catalog.file(*id))
         .map(|f| f.size)
-        .sum();
+        .fold(0, u64::saturating_add);
     println!(
         "{} {}",
         ui::bold("Verifying"),
