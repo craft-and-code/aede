@@ -32,6 +32,16 @@ impl From<Rule> for RuleView {
         }
     }
 }
+impl RuleView {
+    fn normalize_criteria(&mut self, preserve_unmatchable: bool) {
+        for value in self.tags.iter_mut().chain(&mut self.genres) {
+            let normalized = text::normalize(value);
+            if !normalized.is_empty() || !preserve_unmatchable {
+                *value = normalized;
+            }
+        }
+    }
+}
 pub(crate) fn domain(row: &RuleView) -> Rule {
     Rule {
         id: row.id.clone(),
@@ -62,7 +72,7 @@ fn resolved_rules(data: &UserData, owner: &str) -> Result<(Vec<RuleView>, Vec<St
         if custom.len() > 32 {
             return Err(invalid_query("stored mood rules are invalid"));
         }
-        for row in custom {
+        for mut row in custom {
             // Legacy collisions remain in preferences until an explicit replacement.
             if aede_moods::is_audio_recipe_id(&row.id) {
                 if !reserved.contains(&row.id) {
@@ -73,6 +83,8 @@ fn resolved_rules(data: &UserData, owner: &str) -> Result<(Vec<RuleView>, Vec<St
             if !domain(&row).valid() {
                 return Err(invalid_query("stored mood rules are invalid"));
             }
+            // Legacy preferences may include inert punctuation-only criteria.
+            row.normalize_criteria(true);
             if let Some(existing) = result.iter_mut().find(|known| known.id == row.id) {
                 *existing = row;
             } else {
@@ -341,16 +353,7 @@ async fn write(
     owner.require_mutation()?;
     no_query(&request)?;
     let mut row: RuleView = json_body(request).await?;
-    row.tags = row
-        .tags
-        .iter()
-        .map(|value| text::normalize(value))
-        .collect();
-    row.genres = row
-        .genres
-        .iter()
-        .map(|value| text::normalize(value))
-        .collect();
+    row.normalize_criteria(false);
     if !domain(&row).valid() {
         return Err(invalid_query("invalid atmosphere criteria"));
     }

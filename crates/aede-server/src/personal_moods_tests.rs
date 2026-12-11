@@ -427,6 +427,51 @@ fn mood_presets_use_the_tracks_own_genres_before_inheriting_album_genres() {
 }
 
 #[test]
+fn mood_criteria_from_preferences_use_the_same_matching_keys_as_the_editor() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let alice = login(address, "alice");
+        let preferences = "/api/me/v1/preferences";
+        let value = serde_json::json!({"values":{"phemios.moods":[
+            {"id":"evening","name":"Evening","tags":[" ÉNERGIE "],"genres":[" Róck "]},
+            {"id":"legacy","name":"Legacy","tags":["???"],"genres":[]},
+        ]}});
+        let (status, _, _) = http(
+            address,
+            "PATCH",
+            preferences,
+            Some(&alice),
+            &value.to_string(),
+        );
+        assert_eq!(status, 200);
+        for audio in [false, true] {
+            let route = format!("/api/me/v1/moods?mood=evening&audio={audio}");
+            let (status, page, _) = http(address, "GET", &route, Some(&alice), "");
+            assert_eq!(status, 200, "{page}");
+            assert_eq!(page["total"], 1, "{page}");
+            assert_eq!(page["items"][0]["reason"]["genre"], "rock");
+            let rules = page["moods"].as_array().unwrap();
+            let rule = &rules
+                .iter()
+                .find(|row| row["rule"]["id"] == "evening")
+                .unwrap()["rule"];
+            assert_eq!(rule["tags"], serde_json::json!(["energie"]));
+            assert_eq!(rule["genres"], serde_json::json!(["rock"]));
+            let legacy = rules
+                .iter()
+                .find(|row| row["rule"]["id"] == "legacy")
+                .unwrap();
+            assert_eq!(legacy["count"], 0);
+        }
+        assert_eq!(http(address, "GET", preferences, Some(&alice), "").1, value);
+        server.abort();
+    });
+}
+
+#[test]
 fn embedded_mood_labels_outrank_genres_and_defer_to_personal_annotations() {
     let state = crate::test_support::sample_state();
     let mut guard = state.catalog.try_write().unwrap();
