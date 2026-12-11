@@ -357,6 +357,7 @@ fn frame_key(id: &str) -> Option<&'static str> {
         "TPUB" | "TPB" => "label",
         "TSRC" | "TRC" => "isrc",
         "TBPM" | "TBP" => "bpm",
+        "TMOO" => "mood",
         "TCMP" | "TCP" => "compilation",
         "TDRC" | "TYER" | "TYE" => "date",
         // Legacy DDMM frames contain no year. Keep that information without

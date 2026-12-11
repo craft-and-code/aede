@@ -210,8 +210,8 @@ pub fn scan(
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
-    // Revision 5 rechecks MP4 durations, including an unknown movie clock.
-    const METADATA_REVISION: u32 = 5;
+    // Revision 6 refreshes MPEG tags to include the ID3 mood frame.
+    const METADATA_REVISION: u32 = 6;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -510,7 +510,7 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
                     4
                 }
                 ("mp4", _) => 5,
-                ("mp3", _) => 2,
+                ("mp3", _) => 6,
                 (_, "vorbis") => 1,
                 _ => 0,
             },

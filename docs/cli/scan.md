@@ -22,6 +22,8 @@ The scan report and `--dry-run` also list changes to indexed source metadata, in
 
 An MP4 movie header with an undefined duration or an unsupported version leaves its duration unknown. Accessible MP4 metadata from older scans is refreshed automatically.
 
+MPEG audio imports the ID3v2.4 mood field as `mood`. An ordinary scan rereads older MPEG entries once to pick up this field. [ID3v2.4 frame specification](https://id3.org/id3v2.4.0-frames)
+
 ## APE programmes with CUE sheets
 
 A regular UTF-8 CUE sheet beside a single stereo 16-bit 44.1 kHz APE programme gives that source distinct catalogue tracks. `FILE` names the APE by its exact basename. `INDEX 01` determines each start and the next track or the end of the source determines its end. Disc and track titles and performers come from the sheet, along with album date and genre when supplied. Other file formats and multiple-file sheets retain their ordinary scan behaviour. Invalid or ambiguous APE sheets leave the physical file indexed and appear in the scan diagnostics when recognized.

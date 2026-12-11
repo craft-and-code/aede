@@ -994,6 +994,39 @@ fn m0_audit_incremental_scan_refreshes_legacy_mpeg_metadata_without_discarding_u
 }
 
 #[test]
+fn incremental_scan_imports_the_standard_id3_mood_frame_from_existing_mp3s() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("tagged.mp3");
+    let programme = include_bytes!("../tests/fixtures/track.mp3");
+    let previous_tag_len = programme[6..10]
+        .iter()
+        .fold(0_usize, |size, &byte| (size << 7) | usize::from(byte));
+    let mood = b"\x03Calme\0Triste";
+    let mut bytes = vec![b'I', b'D', b'3', 4, 0, 0, 0, 0, 0, (mood.len() + 10) as u8];
+    bytes.extend(b"TMOO");
+    bytes.extend((mood.len() as u32).to_be_bytes());
+    bytes.extend([0, 0]);
+    bytes.extend(mood);
+    bytes.extend(&programme[10 + previous_tag_len..]);
+    std::fs::write(&path, &bytes).unwrap();
+
+    let options = ScanOptions::default();
+    let roots = std::slice::from_ref(&sandbox.0);
+    let (mut old, _) = scan(roots, None, &options, |_| {}).unwrap();
+    old.files[0].tags.remove("mood");
+    old.file_metadata_revisions
+        .insert(old.files[0].path.clone(), 5);
+
+    let (fresh, report) = scan(roots, Some(&old), &options, |_| {}).unwrap();
+    assert_eq!((report.read, report.reused), (1, 0));
+    assert_eq!(fresh.files[0].tags["mood"], ["Calme", "Triste"]);
+    assert_eq!(fresh.files[0].properties, old.files[0].properties);
+    let (_, second) = scan(roots, Some(&fresh), &options, |_| {}).unwrap();
+    assert_eq!((second.read, second.reused), (0, 1));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn m0_audit_incremental_scan_refreshes_legacy_mp4_metadata_without_discarding_unchanged_evidence() {
     let mut failures = Vec::new();
     for changed_duration in [false, true] {
@@ -1088,7 +1121,7 @@ fn m0_audit_incremental_scan_refreshes_legacy_mp4_metadata_without_discarding_un
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 
-    // MPEG revision 2 and Vorbis revision 1 already satisfy their own reader
+    // MPEG revision 6 and Vorbis revision 1 already satisfy their own reader
     // thresholds. A MP4-only refresh must not reread either format.
     let sandbox = Sandbox::new();
     let mp3 = include_bytes!("../tests/fixtures/track.mp3").to_vec();
@@ -1101,7 +1134,7 @@ fn m0_audit_incremental_scan_refreshes_legacy_mp4_metadata_without_discarding_un
     assert_eq!(old.files.len(), 2);
     for file in &old.files {
         let revision = match file.properties.codec.as_str() {
-            "mp3" => 2,
+            "mp3" => 6,
             "vorbis" => 1,
             codec => panic!("unexpected control codec {codec}"),
         };
