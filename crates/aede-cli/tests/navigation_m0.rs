@@ -51,6 +51,49 @@ fn search_links_open_the_exact_track_when_titles_are_shared() {
 }
 
 #[test]
+fn search_links_open_only_the_selected_album_when_names_or_ids_are_shared() {
+    use aede_core::model::EntityKind;
+    use aede_core::user::EntityRef;
+
+    let mut library = Library::new("Jazz");
+    let path = aede_core::store::catalog_path(&library.dir);
+    for mbid in [None, Some("abcdefab-cdef-4abc-8def-abcdefabcdef")] {
+        for release in library.catalog.releases.iter_mut().take(2) {
+            release.title = "Shared edition".into();
+            release.key = "shared edition".into();
+            release.mbid = mbid.map(str::to_owned);
+        }
+        aede_core::store::save_catalog_only(&library.catalog, &path).unwrap();
+        let search = library.success(&["search", "Shared edition", "--all"]);
+        for release in library.catalog.releases.iter().take(2) {
+            let token = EntityRef::of(&library.catalog, EntityKind::Release, release.id)
+                .unwrap()
+                .to_token();
+            assert!(
+                search.contains(&format!("aede album '{token}'")),
+                "{search}"
+            );
+            let result = library.success(&["album", &token, "--json"]);
+            let result = json::parse(&result).unwrap();
+            let titles: Vec<_> = result
+                .as_arr()
+                .unwrap()
+                .iter()
+                .map(|row| row.field_str("title").unwrap())
+                .collect();
+            let expected: Vec<_> = release
+                .track_ids
+                .iter()
+                .map(|&id| library.catalog.track(id).unwrap().title.clone())
+                .collect();
+            assert_eq!(titles, expected);
+        }
+        let result = library.success(&["album", mbid.unwrap_or("Shared edition"), "--json"]);
+        assert_eq!(json::parse(&result).unwrap().as_arr().unwrap().len(), 4);
+    }
+}
+
+#[test]
 fn search_outputs_write_requested_files_and_refuse_an_export_without_a_format() {
     let library = Library::new("Jazz");
     let output = library.dir.join("search.json");

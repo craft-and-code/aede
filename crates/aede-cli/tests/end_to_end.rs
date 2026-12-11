@@ -9256,6 +9256,10 @@ fn cli_output_snapshots_match_the_real_binary() {
                 &format!("<MUSIC>/{}", name.to_str().expect("snapshot fixture name")),
             );
         }
+        for folder in [&canonical_music, &music] {
+            let release_folder = format!("|{}'", folder.to_str().expect("snapshot music folder"));
+            output = output.replace(&release_folder, "|<MUSIC>'");
+        }
         if output == output_before_normalization {
             output
         } else {

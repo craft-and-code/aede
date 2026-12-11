@@ -3,6 +3,7 @@
 use aede_core::model::{Catalog, EntityKind, Id, Release, TitleMatch};
 use aede_core::sources;
 use aede_core::text;
+use aede_core::user::EntityRef;
 
 use super::{Res, data_dir, load, role_label, selection_output};
 use crate::args::Args;
@@ -15,8 +16,14 @@ pub fn show_album(args: &Args) -> Res {
     if title.trim().is_empty() {
         return Err("give a title: aede album \"Kind of Blue\"".into());
     }
-    let (found, kind) = catalog.find_releases(&title);
-    let mut matches: Vec<&Release> = found;
+    let exact = EntityRef::parse_token(&title)
+        .filter(|reference| reference.kind == EntityKind::Release)
+        .and_then(|reference| reference.resolve(&catalog))
+        .and_then(|id| catalog.release(id));
+    let (mut matches, kind) = exact.map_or_else(
+        || catalog.find_releases(&title),
+        |release| (vec![release], TitleMatch::Exact),
+    );
     if matches.is_empty()
         && let Some(hit) = catalog
             .search(&title, 1)

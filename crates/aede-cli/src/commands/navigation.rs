@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use aede_core::model::{Catalog, EntityKind, Id};
+use aede_core::user::EntityRef;
 
 use crate::ui::{self, Table};
 
@@ -145,13 +146,24 @@ pub fn open_command(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<Strin
         }
         EntityKind::Release => {
             let release = catalog.release(id)?;
-            (
-                "album",
-                release
-                    .mbid
-                    .clone()
-                    .unwrap_or_else(|| release.title.clone()),
-            )
+            let opens_only_this_release = |query| {
+                let (releases, _) = catalog.find_releases(query);
+                matches!(releases.as_slice(), [found] if found.id == id)
+            };
+            let identity = release
+                .mbid
+                .as_deref()
+                .filter(|mbid| opens_only_this_release(mbid))
+                .or_else(|| {
+                    opens_only_this_release(&release.title).then_some(release.title.as_str())
+                })
+                .map(str::to_owned)
+                .or_else(|| {
+                    EntityRef::of(catalog, kind, id)
+                        .filter(|reference| reference.resolve(catalog) == Some(id))
+                        .map(|reference| reference.to_token())
+                })?;
+            ("album", identity)
         }
         EntityKind::Track => (
             "track",

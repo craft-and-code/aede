@@ -17,8 +17,8 @@ Artists
 
 Continue
 
-  Relation         Command                       
-  ───────────────  ──────────────────────────────
+  Relation         Command
+  ───────────────  ────────────────────────────────────────────────────────────
   Filtered albums  aede albums --label='Columbia'
-  Edition          aede album 'Kind of Blue'
+  Edition          aede album 'release:miles davis sextet|kind of blue|<MUSIC>'
   Artist           aede artist 'Miles Davis'
