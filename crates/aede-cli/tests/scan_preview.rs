@@ -58,6 +58,57 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn an_explicit_hidden_root_survives_scans_of_its_watched_parent() {
+    let sandbox = Sandbox::new();
+    let visible = sandbox.fixture("music/visible/main.flac");
+    let explicit = sandbox.fixture("music/.archive/album/track.flac");
+    let implicit = sandbox.fixture("music/.elsewhere/track.flac");
+    let parent = sandbox.0.join("music");
+    let visible_root = visible.parent().unwrap().to_str().unwrap();
+    let selected = explicit.parent().unwrap().to_str().unwrap();
+    let expected_roots = Json::Arr(vec![parent.to_str().unwrap().into(), selected.into()]);
+    let expected_added = Json::Arr(vec![explicit.to_str().unwrap().into()]);
+
+    for (backend, sqlite) in [("json", false), ("sqlite", true)] {
+        let data = sandbox.0.join(backend);
+        if sqlite {
+            let migration = Command::new(env!("CARGO_BIN_EXE_aede"))
+                .arg("--data")
+                .arg(&data)
+                .arg("migrate-sqlite")
+                .output()
+                .unwrap();
+            assert!(migration.status.success(), "{migration:?}");
+        }
+        sandbox.run(&data, &[parent.to_str().unwrap(), "--json"]);
+        let path = aede_core::store::catalog_path(&data);
+        let before = std::fs::read(&path).unwrap();
+        let preview = sandbox.run(&data, &[visible_root, selected, "--dry-run", "--json"]);
+        assert_eq!(preview.get("added"), Some(&expected_added), "{backend}");
+        assert_eq!(preview.get("roots"), Some(&expected_roots), "{backend}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{backend}");
+
+        sandbox.run(&data, &[selected, "--json"]);
+        let inclusive = sandbox.run(&data, &["--include-hidden", "--json"]);
+        assert_eq!(inclusive.get("roots"), Some(&expected_roots), "{backend}");
+        let normal = sandbox.run(&data, &["--json"]);
+        assert_eq!(normal.get("roots"), Some(&expected_roots), "{backend}");
+        assert_eq!(
+            normal.get("removed"),
+            Some(&Json::Arr(vec![implicit.to_str().unwrap().into()])),
+            "{backend}"
+        );
+        let stored = aede_core::store::load(&path).unwrap().unwrap();
+        assert!(
+            stored
+                .files
+                .iter()
+                .any(|file| file.path == explicit.to_str().unwrap())
+        );
+    }
+}
+
+#[test]
 fn a_catalogue_from_a_newer_version_is_preserved_in_preview_and_on_scan() {
     let sandbox = Sandbox::new();
     let song = sandbox.fixture("music/song.flac");

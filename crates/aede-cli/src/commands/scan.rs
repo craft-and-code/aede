@@ -294,17 +294,25 @@ fn resolve_roots(
     Ok(dedupe_roots(roots))
 }
 
-/// Removes duplicates and folders already covered by another root, so a file
-/// is never walked twice.
+/// Removes duplicates and roots covered by an ordinary parent traversal.
+/// An explicit root reached through a hidden directory must stay watched even
+/// when the parent skips hidden entries on a subsequent scan.
 fn dedupe_roots(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    let covers = |parent: &Path, child: &Path| {
+        child.strip_prefix(parent).is_ok_and(|suffix| {
+            !suffix.components().any(|part| {
+                matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
+            })
+        })
+    };
     roots.sort();
     roots.dedup();
     let mut kept: Vec<PathBuf> = Vec::new();
     for root in roots {
-        if kept.iter().any(|k| root.starts_with(k)) {
+        if kept.iter().any(|parent| covers(parent, &root)) {
             continue;
         }
-        kept.retain(|k| !k.starts_with(&root));
+        kept.retain(|child| !covers(&root, child));
         kept.push(root);
     }
     kept
