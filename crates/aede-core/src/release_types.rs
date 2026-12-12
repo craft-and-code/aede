@@ -1,5 +1,5 @@
 //! Publication types for owned editions; never inferred from a title, duration or track count.
-use crate::model::{Catalog, EntityKind, Id};
+use crate::model::{Catalog, EntityKind, Id, Release};
 use crate::sources::{Facts, Sources};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,13 +67,19 @@ impl ReleaseCategory {
         }
     }
 }
+pub(crate) fn type_tokens(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .split([';', '/', '\\', ','])
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+}
+
 fn classify<'a>(values: impl IntoIterator<Item = &'a str>, compilation: bool) -> ReleaseCategory {
     use ReleaseCategory::*;
     let tokens: BTreeSet<_> = values
         .into_iter()
-        .flat_map(|value| value.split([';', '/', '\\', ',']))
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| !value.is_empty())
+        .flat_map(type_tokens)
+        .map(str::to_ascii_lowercase)
         .collect();
     let primary: Vec<_> = ["album", "ep", "single", "broadcast", "other"]
         .into_iter()
@@ -105,6 +111,47 @@ fn classify<'a>(values: impl IntoIterator<Item = &'a str>, compilation: bool) ->
     }
     Unknown
 }
+
+pub(crate) fn local_type_tags<'a>(
+    catalog: &'a Catalog,
+    release: &'a Release,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    release
+        .track_ids
+        .iter()
+        .filter_map(|&id| catalog.track(id))
+        .filter_map(|track| {
+            let file = catalog.file(track.file_id)?;
+            // CUE tracks partition one physical programme from the same edition.
+            let tags = match catalog.image_entry(track) {
+                Some(entry) if !entry.is_cue() => &entry.tags.fields,
+                _ => &file.tags,
+            };
+            Some((tags, file.path.as_str()))
+        })
+        .flat_map(|(tags, path)| {
+            [
+                "releasetype",
+                "albumtype",
+                "musicbrainz_albumtype",
+                "musicbrainz_releasetype",
+                "release_type",
+                "release type",
+                "album type",
+                "musicbrainz album type",
+                "musicbrainz release type",
+                "musicbrainzalbumtype",
+                "musicbrainzreleasetype",
+                "musicbrainz_release_type",
+            ]
+            .into_iter()
+            .filter_map(|key| tags.get(key))
+            .flatten()
+            .map(move |value| (value.as_str(), path))
+        })
+        .filter(|(value, _)| !value.trim().is_empty())
+}
+
 type Claims = BTreeMap<Id, (u64, BTreeSet<ReleaseCategory>)>;
 fn claim(claims: &mut Claims, id: Id, fetched: u64, category: ReleaseCategory) {
     let entry = claims
@@ -198,34 +245,10 @@ pub fn categories_for_releases(
     releases
         .into_iter()
         .map(|release| {
-            let local: Vec<_> = release
-                .track_ids
-                .iter()
-                .filter_map(|id| catalog.track(*id))
-                .filter_map(|track| catalog.file(track.file_id))
-                .flat_map(|file| {
-                    [
-                        "releasetype",
-                        "albumtype",
-                        "musicbrainz_albumtype",
-                        "musicbrainz_releasetype",
-                        "release_type",
-                        "release type",
-                        "album type",
-                        "musicbrainz album type",
-                        "musicbrainz release type",
-                        "musicbrainzalbumtype",
-                        "musicbrainzreleasetype",
-                        "musicbrainz_release_type",
-                    ]
-                    .into_iter()
-                    .filter_map(|key| file.tags.get(key))
-                    .flatten()
-                })
-                .map(String::as_str)
-                .filter(|value| !value.trim().is_empty())
-                .collect();
-            let category = if !local.is_empty() || release.is_compilation {
+            let mut local = local_type_tags(catalog, release)
+                .map(|(value, _)| value)
+                .peekable();
+            let category = if local.peek().is_some() || release.is_compilation {
                 classify(local, release.is_compilation)
             } else {
                 direct

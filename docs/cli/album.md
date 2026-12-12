@@ -2,6 +2,8 @@
 
 album opens one local release/edition, showing ordered tracks, technical facts, local tags, credited people, personal annotations and separately attributed external claims. Album artwork and source links are contextual evidence; nothing is retagged by opening the page.
 
+The source panel uses the same [release comparisons as doctor](doctor.md) for type, label and date.
+
 Use a MusicBrainz release ID to distinguish exact editions with the same title. The release group links equivalent album identities and other local editions. Classical work/grouping and movement tags stay separate from a sourced parent work; personnel remain separate from composition credits.
 
 Open commands use a local release reference when a title or MusicBrainz ID selects multiple catalog entries. Copy the full command to open the edition shown in that row.

@@ -974,19 +974,7 @@ fn compared(
             }
         }
         Facts::Release(r) => {
-            let release = entity
-                .resolve(catalog)
-                .and_then(|id| catalog.release(id))
-                .cloned();
-            let tag = |name: &str| -> Option<String> {
-                release.as_ref().and_then(|rel| {
-                    rel.track_ids
-                        .first()
-                        .and_then(|&t| catalog.track(t))
-                        .and_then(|t| catalog.file(t.file_id))
-                        .and_then(|f| f.first_tag(name).map(str::to_string))
-                })
-            };
+            let release = entity.resolve(catalog).and_then(|id| catalog.release(id));
 
             if let Some(primary) = &r.primary_type {
                 let mut shown = primary.clone();
@@ -996,33 +984,28 @@ fn compared(
                 rows.push((
                     "release type",
                     shown,
-                    Some(aede_core::sources::verdict(
-                        primary,
-                        tag("releasetype").as_deref(),
-                    )),
+                    Some(release.map_or(Verdict::NothingToCompare, |edition| {
+                        sources::verdict_release_type(catalog, edition, primary).0
+                    })),
                 ));
             } else if !r.secondary_types.is_empty() {
                 rows.push(("release type", r.secondary_types.join(" · "), None));
             }
             if let Some(date) = &r.first_released {
-                let yours = release.as_ref().and_then(|rel| rel.date.clone());
+                let yours = release.and_then(|edition| edition.date.as_deref());
                 rows.push((
                     "first released",
                     date.clone(),
-                    Some(aede_core::sources::verdict_date(date, yours.as_deref())),
+                    Some(sources::verdict_date(date, yours)),
                 ));
             }
             if let Some(label) = &r.label {
-                let yours = release.as_ref().and_then(|rel| {
-                    rel.label_ids
-                        .first()
-                        .and_then(|&id| catalog.label(id))
-                        .map(|l| l.name.clone())
-                });
                 rows.push((
                     "label",
                     label.clone(),
-                    Some(aede_core::sources::verdict(label, yours.as_deref())),
+                    Some(release.map_or(Verdict::NothingToCompare, |edition| {
+                        sources::verdict_release_label(catalog, edition, label)
+                    })),
                 ));
             }
             for (field, value) in [

@@ -2,6 +2,8 @@
 
 album ouvre une parution/édition locale avec pistes ordonnées, détails techniques, tags, crédits, annotations et déclarations externes attribuées séparément. Images et liens apportent le contexte ; ouvrir la page ne retague rien.
 
+Le panneau des sources applique [les mêmes comparaisons que doctor](doctor.md) pour le type, le label et la date de l’édition.
+
 Un identifiant MusicBrainz de parution distingue des éditions homonymes. Le groupe de parution relie l’identité d’album et les autres éditions locales. Tags œuvre/groupement/mouvement restent distincts d’une œuvre parente sourcée ; interprètes et compositeurs sont séparés.
 
 Un album daté peut afficher les membres de l’artiste à cette époque selon la source. Les appartenances insuffisamment datées sont comptées séparément, même si personne ne peut être situé dans cette année ; elles ne désignent pas des interprètes confirmés sur l’album.

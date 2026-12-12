@@ -17,7 +17,7 @@
 
 use crate::graph::RelationRef;
 use crate::json::Json;
-use crate::model::{CreditAttribute, EntityKind, Id};
+use crate::model::{Catalog, CreditAttribute, EntityKind, Id, Release};
 use crate::user::EntityRef;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -2493,6 +2493,56 @@ pub fn verdict(theirs: &str, yours: Option<&str>) -> Verdict {
     }
 }
 
+/// Compares an external release type with the edition's track tags and returns
+/// the physical path supplying the local value when they disagree.
+pub fn verdict_release_type<'a>(
+    catalog: &'a Catalog,
+    release: &'a Release,
+    theirs: &str,
+) -> (Verdict, Option<&'a str>) {
+    let mut tags = crate::release_types::local_type_tags(catalog, release);
+    let Some((first, path)) = tags.next() else {
+        return (Verdict::NothingToCompare, None);
+    };
+    let normalized = crate::text::normalize(theirs);
+    let agrees = |tag| {
+        crate::release_types::type_tokens(tag)
+            .any(|token| crate::text::normalize(token) == normalized)
+    };
+    if agrees(first) || tags.any(|(tag, _)| agrees(tag)) {
+        return (Verdict::Agrees, None);
+    }
+    let verdict = verdict(theirs, Some(first));
+    let path = matches!(verdict, Verdict::Differs { .. }).then_some(path);
+    (verdict, path)
+}
+
+/// One external label can agree with any complete label name on the edition.
+pub fn verdict_release_label(catalog: &Catalog, release: &Release, theirs: &str) -> Verdict {
+    let labels: Vec<_> = release
+        .label_ids
+        .iter()
+        .filter_map(|&id| catalog.label(id))
+        .map(|label| label.name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if labels.is_empty() {
+        return Verdict::NothingToCompare;
+    }
+    let normalized = crate::text::normalize(theirs);
+    if labels
+        .iter()
+        .any(|name| crate::text::normalize(name) == normalized)
+    {
+        Verdict::Agrees
+    } else {
+        Verdict::Differs {
+            theirs: theirs.trim().into(),
+            yours: labels.join(", "),
+        }
+    }
+}
+
 /// The verdict for a field that holds a **set**, not a value: genres.
 ///
 /// Comparing sets as strings is what produced the first false alarm of this
@@ -2539,9 +2589,8 @@ pub fn verdict_set(theirs: &[String], yours: &[String]) -> Verdict {
 /// `1973`, and reporting that as a disagreement would fill the report with
 /// noise on the first run and teach the reader to stop looking.
 ///
-/// So when either side gives only a year, only the years are compared. When
-/// both are precise, they are compared as they are — two full dates that
-/// differ really are a disagreement.
+/// A bare year compares at year precision. An ISO year and month also agrees
+/// with a full date in that month. Two full dates still compare day by day.
 pub fn verdict_date(theirs: &str, yours: Option<&str>) -> Verdict {
     let Some(yours) = yours.map(str::trim).filter(|y| !y.is_empty()) else {
         return Verdict::NothingToCompare;
@@ -2552,6 +2601,25 @@ pub fn verdict_date(theirs: &str, yours: Option<&str>) -> Verdict {
         let head = text.get(..4)?;
         head.chars().all(|c| c.is_ascii_digit()).then_some(head)
     }
+    fn same_month(month: &str, date: &str) -> bool {
+        let Some(number) = month.get(4..).and_then(|part| part.strip_prefix('-')) else {
+            return false;
+        };
+        let Some(day) = date
+            .strip_prefix(month)
+            .and_then(|part| part.strip_prefix('-'))
+        else {
+            return false;
+        };
+        let valid = |value: &str, max| {
+            value.len() == 2
+                && value.bytes().all(|byte| byte.is_ascii_digit())
+                && value
+                    .parse::<u8>()
+                    .is_ok_and(|value| (1..=max).contains(&value))
+        };
+        valid(number, 12) && valid(day, 31)
+    }
     let (Some(mine), Some(other)) = (year(theirs), year(yours)) else {
         return verdict(theirs, Some(yours));
     };
@@ -2561,7 +2629,11 @@ pub fn verdict_date(theirs: &str, yours: Option<&str>) -> Verdict {
     let bare = theirs.len() == 4 || yours.len() == 4;
     let same = match bare {
         true => mine == other,
-        false => crate::text::normalize(theirs) == crate::text::normalize(yours),
+        false => {
+            same_month(theirs, yours)
+                || same_month(yours, theirs)
+                || crate::text::normalize(theirs) == crate::text::normalize(yours)
+        }
     };
     match same {
         true => Verdict::Agrees,

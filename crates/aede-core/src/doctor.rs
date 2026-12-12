@@ -686,7 +686,7 @@ fn check_source_disagreements(
 }
 
 fn check_sources(catalog: &Catalog, sources: &crate::sources::Sources, issues: &mut Vec<Issue>) {
-    use crate::sources::{Facts, Verdict};
+    use crate::sources::{self, Facts, Verdict};
     use crate::user::EntityRef;
 
     for record in &sources.records {
@@ -701,62 +701,51 @@ fn check_sources(catalog: &Catalog, sources: &crate::sources::Sources, issues: &
             continue;
         };
 
-        // The first file of the release answers for its tags: `RELEASETYPE`
-        // and `LABEL` belong to the edition, not to one track of it.
-        let tag = |name: &str| -> Option<String> {
-            release
-                .track_ids
-                .first()
-                .and_then(|&t| catalog.track(t))
-                .and_then(|t| catalog.file(t.file_id))
-                .and_then(|f| f.first_tag(name).map(str::to_string))
-        };
-
-        let label_tag = release
-            .label_ids
-            .first()
-            .and_then(|&id| catalog.label(id))
-            .map(|l| l.name.clone());
-
         let comparisons = [
             (
                 "release type",
-                facts.primary_type.as_deref(),
-                tag("releasetype"),
-                false,
+                facts
+                    .primary_type
+                    .as_deref()
+                    .map(|value| sources::verdict_release_type(catalog, release, value)),
             ),
             (
                 "date",
-                facts.first_released.as_deref(),
-                release.date.clone(),
-                true,
+                facts
+                    .first_released
+                    .as_deref()
+                    .map(|value| (sources::verdict_date(value, release.date.as_deref()), None)),
             ),
-            ("label", facts.label.as_deref(), label_tag, false),
+            (
+                "label",
+                facts.label.as_deref().map(|value| {
+                    (
+                        sources::verdict_release_label(catalog, release, value),
+                        None,
+                    )
+                }),
+            ),
         ];
 
-        for (what, theirs, yours, is_date) in comparisons {
-            let Some(theirs) = theirs else { continue };
-            let verdict = match is_date {
-                true => crate::sources::verdict_date(theirs, yours.as_deref()),
-                false => crate::sources::verdict(theirs, yours.as_deref()),
-            };
-            let Verdict::Differs { theirs, yours } = verdict else {
+        for (what, comparison) in comparisons {
+            let Some((Verdict::Differs { theirs, yours }, tag_path)) = comparison else {
                 continue;
             };
+            let path = tag_path.or_else(|| {
+                release
+                    .track_ids
+                    .iter()
+                    .filter_map(|&id| catalog.track(id))
+                    .find_map(|track| catalog.file(track.file_id))
+                    .map(|file| file.path.as_str())
+            });
             issues.push(Issue {
                 kind: IssueKind::SourceDisagrees,
                 detail: format!(
                     "\"{}\": {} says the {what} is \"{theirs}\", the tags say \"{yours}\"",
                     release.title, record.source
                 ),
-                files: release
-                    .track_ids
-                    .iter()
-                    .filter_map(|&t| catalog.track(t))
-                    .filter_map(|t| catalog.file(t.file_id))
-                    .map(|f| f.path.clone())
-                    .take(1)
-                    .collect(),
+                files: path.into_iter().map(str::to_owned).collect(),
             });
         }
     }

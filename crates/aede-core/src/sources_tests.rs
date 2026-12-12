@@ -1383,6 +1383,27 @@ fn a_year_and_a_full_date_are_not_a_disagreement() {
 }
 
 #[test]
+fn release_dates_compare_the_month_the_two_values_share() {
+    for (partial, precise) in [("1959-08", "1959-08-17"), (" 2001-02 ", "2001-02-01")] {
+        assert_eq!(verdict_date(partial, Some(precise)), Verdict::Agrees);
+        assert_eq!(verdict_date(precise, Some(partial)), Verdict::Agrees);
+    }
+    for (left, right) in [
+        ("1959-08", "1959-09-17"),
+        ("1959-08", "1960-08-17"),
+        ("1959-08-01", "1959-08-17"),
+        ("1959-08", "1959-08-00"),
+        ("1959-08", "1959-08-demo"),
+        ("1959-17", "1959-17-10"),
+    ] {
+        assert!(
+            matches!(verdict_date(left, Some(right)), Verdict::Differs { .. }),
+            "{left}, {right}"
+        );
+    }
+}
+
+#[test]
 fn genres_are_compared_as_sets_and_not_as_sentences() {
     // The first false alarm this layer produced, kept as a test: MusicBrainz
     // answered `pop, dance-pop, electropop, europop`, the files said

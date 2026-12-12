@@ -85,6 +85,121 @@ fn a_source_contradicting_a_tag_is_reported_and_not_resolved() {
 }
 
 #[test]
+fn any_retained_edition_label_can_agree_with_a_source() {
+    let mut catalog = catalog_with("Columbia", "1959");
+    catalog.labels.push(model::Label {
+        id: 1,
+        name: "CBS / Sony".into(),
+        key: "cbs sony".into(),
+        mbid: None,
+    });
+    catalog.releases[0].label_ids.push(1);
+
+    for (name, disagreement) in [("CBS / Sony", false), ("CBS", true), ("Blue Note", true)] {
+        let sources = said(
+            &catalog,
+            ReleaseFacts {
+                label: Some(name.into()),
+                ..Default::default()
+            },
+        );
+        let issues = diagnose(&catalog, &sources);
+        let issue = issues
+            .iter()
+            .find(|issue| issue.kind == IssueKind::SourceDisagrees);
+        assert_eq!(issue.is_some(), disagreement, "{name}: {issues:?}");
+        if let Some(issue) = issue {
+            assert!(
+                issue.detail.contains("Columbia, CBS / Sony"),
+                "{}",
+                issue.detail
+            );
+        }
+    }
+}
+
+#[test]
+fn release_type_evidence_comes_from_a_tagged_track_in_its_own_edition() {
+    use crate::data_image::{Entry, Metadata};
+    use crate::model::{ScannedFile, build};
+    use crate::release_types::{ReleaseCategory, categories_for_releases};
+    use crate::tags::RawTags;
+
+    let base = catalog_with("Columbia", "1959");
+    let first = RawTags {
+        fields: base.files[0].tags.clone(),
+        ..Default::default()
+    };
+    let mut second = first.clone();
+    second.fields.insert("tracknumber".into(), vec!["2".into()]);
+    second.insert("releasetype", "EP");
+    let source_file = |path: &str, tags| ScannedFile {
+        path: path.into(),
+        size: 10,
+        mtime: 1,
+        tags,
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    let first_path = "/music/edition/first.flac";
+    let second_path = "/music/edition/second.flac";
+    let image_path = "/music/edition/disc.iso";
+    let image = RawTags {
+        fields: std::collections::BTreeMap::from([("releasetype".into(), vec!["Album".into()])]),
+        data_image: Some(Metadata {
+            filesystem: "iso9660".into(),
+            entries: [first.clone(), second.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, tags)| Entry {
+                    path: format!("{}.flac", i + 1),
+                    size: 5,
+                    tags,
+                    cue: None,
+                })
+                .collect(),
+        }),
+        ..Default::default()
+    };
+
+    for (files, evidence_path) in [
+        (
+            vec![
+                source_file(first_path, first),
+                source_file(second_path, second),
+            ],
+            second_path,
+        ),
+        (vec![source_file(image_path, image)], image_path),
+    ] {
+        let catalog = build(files, base.roots.clone(), 1, &[]);
+        assert_eq!(catalog.releases.len(), 1);
+        for (primary, disagreement) in [("Album", true), ("EP", false)] {
+            let sources = said(
+                &catalog,
+                ReleaseFacts {
+                    primary_type: Some(primary.into()),
+                    ..Default::default()
+                },
+            );
+            let issues = diagnose(&catalog, &sources);
+            let issue = issues
+                .iter()
+                .find(|issue| issue.kind == IssueKind::SourceDisagrees);
+            assert_eq!(issue.is_some(), disagreement, "{primary}: {issues:?}");
+            if let Some(issue) = issue {
+                assert!(issue.detail.contains("the tags say \"EP\""));
+                assert_eq!(issue.files, [evidence_path]);
+            }
+        }
+        let categories = categories_for_releases(&catalog, &Sources::default(), &[0]);
+        assert_eq!(categories[&0], ReleaseCategory::Ep);
+    }
+}
+
+#[test]
 fn m1_coverage_audit_incomplete_credit_advice_distinguishes_local_identity_from_trust() {
     use crate::model::builder::{ScannedFile, build};
     use crate::sources::SourceReview;

@@ -420,6 +420,42 @@ fn a_release_field_is_judged_against_the_tag_that_answers_it() {
 }
 
 #[test]
+fn album_source_panel_recognises_local_type_tags_a_co_label_and_a_month_only_date() {
+    let mut catalog = catalog_with("Jazz", "Columbia");
+    catalog.files[0]
+        .tags
+        .insert("albumtype".into(), vec!["Album; Compilation".into()]);
+    catalog.labels.push(aede_core::model::Label {
+        id: 1,
+        name: "CBS / Sony".into(),
+        key: "cbs sony".into(),
+        mbid: None,
+    });
+    catalog.releases[0].label_ids.push(1);
+    catalog.releases[0].date = Some("1959-08".into());
+
+    let rows = compared(
+        &catalog,
+        &release_of(&catalog),
+        &Facts::Release(ReleaseFacts {
+            primary_type: Some("Album".into()),
+            label: Some("CBS / Sony".into()),
+            first_released: Some("1959-08-17".into()),
+            ..Default::default()
+        }),
+    );
+    for field in ["release type", "first released", "label"] {
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.0 == field)
+                .and_then(|row| row.2.as_ref()),
+            Some(&Verdict::Agrees),
+            "{field}: {rows:?}"
+        );
+    }
+}
+
+#[test]
 fn a_genre_is_compared_with_the_one_your_files_carry() {
     // A genre lives on the tracks, not on the artist, so "what do my files
     // call this artist" is answered by the files they appear on.
