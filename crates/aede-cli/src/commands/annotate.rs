@@ -1009,15 +1009,10 @@ pub fn collection(args: &Args) -> Res {
     }
 
     if let Some(expression) = args.value("query") {
-        // Refused before it is saved rather than the next time it is run: a
-        // collection that only fails when somebody opens it is a trap left for
-        // later.
-        if matches!(
-            aede_core::query::parse(expression)?,
-            aede_core::query::Query::Manual(_)
-        ) {
+        if expression.starts_with(aede_core::collections::PREFIX) {
             return Err("--query requires an intelligent rule; edit manual membership in Phémios or through the personal API".into());
         }
+        aede_core::collections::validate_smart_rule(expression)?;
         let replaced = data.save_collection(&owner, &name, expression, now)?;
         write(args, &mut data, &catalog)?;
         println!(

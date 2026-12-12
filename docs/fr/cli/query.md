@@ -4,6 +4,8 @@ query sélectionne des pistes avec le langage d’expression Aède. L’espace c
 
 Champs texte : title, artist, album, genre, label, comment, lyrics, path. Les nombres acceptent comparaisons/intervalles, par exemple year:1990..1999, duration:..4:00 et rating:>=4. Le graphe propose recording, work, releasegroup, instrument, producer, composer, performing, guest, contributor. Une entité précise inexistante peut provoquer une erreur plutôt qu’un faux résultat vide.
 
+`artist:` retrouve aussi le nom imprimé dans un crédit de piste ou d’édition. Le nom imprimé sur une édition reste propre à ce crédit.
+
 rating/tag/note seuls ciblent les pistes ; album.rating ou artist.note changent le niveau. loved hérite des favoris piste, album ou artiste ; track.loved le limite. Les paroles viennent des tags/.lrc. Les liens de sources de confiance participent ; propositions en attente/refusées restent seulement preuves.
 
 Enregistrer les questions récurrentes avec collection. --m3u exporte les chemins ; --csv/--json les lignes sélectionnées ; la pagination affecte l’export. Tris : title, artist, album, year, duration, size, rating, played, catalog, suffixe - pour inverser. Le guide lié fait référence pour tous les champs/opérateurs.

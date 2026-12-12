@@ -2341,6 +2341,87 @@ fn exact_vocabulary_checks_require_the_full_genre_label_or_credited_name() {
 }
 
 #[test]
+fn artist_queries_match_a_printed_edition_credit_only_on_that_edition() {
+    let mut built = model::build(
+        [
+            ("First", "Side One"),
+            ("Second", "Side One"),
+            ("Elsewhere", "Different Edition"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (title, album))| {
+            model::tests::track(
+                &format!("/music/{album}/{index}.flac"),
+                &[
+                    ("title", title),
+                    ("album", album),
+                    ("artist", "Canonical Name"),
+                    ("albumartist", "Canonical Name"),
+                ],
+                1000,
+            )
+        })
+        .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let edition = built
+        .releases
+        .iter()
+        .find(|row| row.title == "Side One")
+        .unwrap();
+    let selected: Vec<_> = built
+        .tracks
+        .iter()
+        .filter(|track| track.release_id == Some(edition.id))
+        .map(|track| track.id)
+        .collect();
+    let printed = built
+        .credits
+        .iter_mut()
+        .find(|credit| credit.entity_kind == EntityKind::Release && credit.entity_id == edition.id);
+    printed.expect("an edition credit").credited_as = Some("Printed Name".into());
+
+    let raw = crate::store::to_json(&built);
+    let json = crate::store::from_json(&raw).unwrap();
+    let directory = crate::store_lock::test_support::Directory::new("printed_edition_credit");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let data = UserData::default();
+    for (phase, catalog) in [("built", &built), ("JSON", &json), ("SQLite", &sqlite)] {
+        let context = Context::new(catalog, &data, LOCAL_USER);
+        for expression in [
+            "artist:\"Printed Name\"",
+            "artist:=\"Printed Name\"",
+            "\"Printed Name\"",
+        ] {
+            assert_eq!(
+                run(&parse(expression).unwrap(), &context),
+                selected,
+                "{phase}: {expression}"
+            );
+        }
+        let rule = crate::search::collection_expression(
+            "Printed Name",
+            crate::search::CollectionScope::Tracks,
+        )
+        .unwrap();
+        assert_eq!(run(&parse(&rule).unwrap(), &context), selected);
+        assert_eq!(
+            run(&parse("artist:=\"Canonical Name\"").unwrap(), &context).len(),
+            3
+        );
+        assert!(catalog.find_artists("Printed Name").0.is_empty());
+        assert_eq!(crate::store::to_json(catalog), raw);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
 fn m0_audit_explicit_catalog_sort_uses_ordinals_after_a_reversed_selection() {
     let built = model::build(
         (0..3)

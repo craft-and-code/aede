@@ -480,7 +480,12 @@ pub fn unknown_values(query: &Query, context: &Context) -> Vec<(String, String)>
 
 fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, String)>) {
     match query {
-        Query::Manual(_) | Query::Browse(_) | Query::All => {}
+        Query::Manual(_) | Query::All => {}
+        Query::Browse(filter) => {
+            if let Some(criteria) = &filter.criteria {
+                collect_unknown(criteria, context, out);
+            }
+        }
         Query::And(parts) | Query::Or(parts) => {
             for part in parts {
                 collect_unknown(part, context, out);
@@ -954,32 +959,7 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
     let release = track_row.release_id.and_then(|r| catalog.release(r));
     match field {
         Field::Title => vec![track_row.title.clone()],
-        Field::Artist => {
-            let mut values = Vec::new();
-            for credit in context
-                .local
-                .credits(context.catalog, EntityKind::Track, track)
-                .iter()
-            {
-                extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
-                if !mbids && let Some(credited_as) = &credit.credited_as {
-                    push_unique(&mut values, credited_as.clone());
-                }
-            }
-            if let Some(release_id) = track_row.release_id {
-                for credit in context
-                    .local
-                    .credits(context.catalog, EntityKind::Release, release_id)
-                    .iter()
-                {
-                    extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
-                }
-            }
-            for credit in sourced_credits(context, track) {
-                extend_sourced_credit_values(context, credit, &mut values, mbids);
-            }
-            values
-        }
+        Field::Artist => credit_values(context, track, mbids, |_, _| true),
         Field::Album => release
             .and_then(|r| name_or_mbid(&r.title, r.mbid.as_deref(), mbids))
             .map(str::to_owned)

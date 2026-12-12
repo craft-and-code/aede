@@ -2,6 +2,8 @@
 
 collection NOM --query EXPRESSION enregistre une question nommée après validation syntaxique. Il garde la formule, pas les fichiers du jour. collection NOM la réévalue selon catalogue et annotations actuels.
 
+Une règle créée ou remplacée doit contenir une expression non blanche de 8 192 octets UTF-8 au maximum, comme dans Phémios. Pour enregistrer une règle qui sélectionne toutes les pistes, utilisez la condition vide explicite `--query '""'`.
+
 Les noms composés uniquement de ponctuation ou de symboles sont comparés exactement, en ignorant les espaces autour du nom. `?` et `!` désignent ainsi deux collections distinctes.
 
 --remove supprime seulement la définition, pas musique ni favoris. --query et --remove sont incompatibles. Sans ces options, il affiche les pistes et accepte CSV/JSON/M3U, pagination et tris de query : title, artist, album, year, duration, size, rating, played, catalog (suffixe - inverse).

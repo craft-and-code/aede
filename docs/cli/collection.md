@@ -2,6 +2,8 @@
 
 collection NAME --query EXPRESSION saves a named question after syntax validation. It stores the expression, not today’s file list. Running collection NAME later reevaluates it against the current catalog and personal annotations.
 
+New or replaced rules must contain a nonblank expression of at most 8192 UTF-8 bytes, as in Phémios. To deliberately save a rule matching every track, pass an explicit quoted-empty condition with `--query '""'`.
+
 Names made entirely of punctuation or symbols are matched by exact spelling after trimming surrounding whitespace. For example, `?` and `!` name separate collections.
 
 --remove deletes only that saved definition, not tracks or favorites. --query and --remove are incompatible. Without either, the command displays current tracks and supports the same CSV/JSON/M3U, pagination and sorting as query: title, artist, album, year, duration, size, rating, played, catalog (suffix - reverses).

@@ -10,6 +10,86 @@ use aede_core::user::{
 use support::PersonalLibrary;
 
 #[test]
+fn saved_browsing_criteria_use_the_same_unknown_values_as_ordinary_queries() {
+    for sqlite in [false, true] {
+        let library = PersonalLibrary::new();
+        if sqlite {
+            aede_core::store::sqlite::migrate(&library.dir).unwrap();
+        }
+        let browse = |criteria: &str| {
+            format!(
+                r#"browse-v1:{{"view":"tracks","mode":"none","years":[0,9999],"alphabet":[0,26],"includeUnknownYear":true,"query":"","criteria":"{criteria}"}}"#
+            )
+        };
+        for (name, criteria) in [
+            ("Unknown", "NOT genre:Misspelled"),
+            ("Matching", "title:Song"),
+        ] {
+            let saved = library.run(&["collection", name, "--query", &browse(criteria)]);
+            assert!(saved.status.success(), "{saved:?}");
+        }
+        let before = library.bytes();
+        let graph = aede_core::store::catalog_path(&library.dir);
+        let graph_bytes = std::fs::read(&graph).unwrap();
+        let plain = library.run(&["query", "NOT genre:Misspelled", "--json"]);
+        assert!(!plain.status.success(), "{plain:?}");
+        let output = library.run(&["collection", "Unknown", "--json"]);
+        let listed = library.run(&["collections"]);
+        assert!(listed.status.success(), "{listed:?}");
+        let table = String::from_utf8(listed.stdout).unwrap();
+        let count = |name| {
+            table.lines().find_map(|line| {
+                let mut cells = line.split_whitespace();
+                (cells.next() == Some(name)).then(|| cells.next()).flatten()
+            })
+        };
+        let matching = library.run(&["collection", "Matching", "--json"]);
+        assert!(matching.status.success(), "{matching:?}");
+        assert!(String::from_utf8_lossy(&matching.stdout).contains("Song"));
+        assert_eq!(count("Matching"), Some("1"));
+        assert_eq!(library.bytes(), before);
+        assert_eq!(std::fs::read(graph).unwrap(), graph_bytes);
+        assert!(!output.status.success(), "{output:?}; {table}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("no genre matches"));
+        assert_eq!(count("Unknown"), Some("?"), "{table}");
+    }
+}
+
+#[test]
+fn cli_collection_saves_share_the_application_rule_budget() {
+    let library = PersonalLibrary::new();
+    let original = library.run(&["collection", "Road", "--query", "title:Song"]);
+    assert!(original.status.success(), "{original:?}");
+    let before = library.bytes();
+    let oversized = format!("title:Song{}", " OR title:Song".repeat(600));
+    let mut failures = Vec::new();
+    for (name, expression) in [
+        ("Road", "  "),
+        ("Road", oversized.as_str()),
+        ("New", oversized.as_str()),
+    ] {
+        let output = library.run(&["collection", name, "--query", expression]);
+        let unchanged = library.bytes() == before;
+        if output.status.success() || !unchanged {
+            failures.push(format!(
+                "{name} expression of {} bytes: success={}, store preserved={unchanged}",
+                expression.len(),
+                output.status.success()
+            ));
+        }
+        if !unchanged {
+            std::fs::write(user::user_path(&library.dir), &before).unwrap();
+        }
+    }
+    let explicit_all = library.run(&["collection", "Everything", "--query", "\"\""]);
+    assert!(explicit_all.status.success(), "{explicit_all:?}");
+    let matching = library.run(&["collection", "Everything", "--json"]);
+    assert!(matching.status.success(), "{matching:?}");
+    assert!(String::from_utf8_lossy(&matching.stdout).contains("Song"));
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
 fn personal_and_rules_import_refuse_malformed_collection_dates_before_publication() {
     let mut failures = Vec::new();
     for sqlite in [false, true] {

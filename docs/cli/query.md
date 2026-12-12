@@ -4,6 +4,8 @@ query selects tracks using Aède’s expression language. Space combines conditi
 
 Text fields include title, artist, album, genre, label, comment, lyrics and path. Numeric fields support comparisons/ranges, for example year:1990..1999, duration:..4:00 and rating:>=4. Graph fields include recording, work, releasegroup, instrument, producer, composer, performing, guest and contributor. A precise nonexistent entity can return an error rather than an apparently valid empty result.
 
+`artist:` also matches the name printed in a track or edition credit. A name printed on one edition does not become an alias for the artist's other editions.
+
 Bare rating/tag/note concern tracks. Use album.rating or artist.note for those levels. Bare loved inherits track, album or artist favorites; track.loved restricts it. Lyrics come from tags/.lrc sidecars. Trusted sourced graph links participate; pending/rejected claims remain evidence only.
 
 Save recurring questions with collection. --m3u exports local track paths; --csv/--json return the selected rows; pagination affects that output. Supported sorting: title, artist, album, year, duration, size, rating, played and catalog, with a trailing - to reverse. The linked grammar guide is the authoritative field/operator reference.
