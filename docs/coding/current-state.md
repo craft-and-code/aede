@@ -1,5 +1,7 @@
 # Aède — Current state
 
+M0 follow-up verification (2026-12-12). The locked offline default workspace passes 5,012 Rust tests with nine ignored cases on Apple Silicon macOS. The patched Vorbis suite passes six tests separately. FFmpeg conversion coverage is required in this run. See [the catalogue, query and copy corrections](m0-review.md).
+
 Linked true-peak workload (2026-12-10). The detector uses a mirrored history to avoid moving samples, and skips reconstruction only for channels whose full tap history is silent. Linked attack updates operate on contiguous gain slices. The limiter reports dB from retained linear observations and skips duplicate validation of already admitted samples. The reconstruction order, rendered words, finite tails and reported peak/reduction values have exact differential coverage. See [audio-chain qualification](audio-qualification.md#true-peak-throughput-without-signal-reduction).
 
 Live DSP target admission (2026-12-10). A failing regression reproduces an older queued EQ profile resuming after a newer request made exactly at the end of a fade. Once a newer target starts, the shared processor discards the obsolete request. An empty input block cannot start the queued transition. The regression compares complete PCM across one-frame, uneven and bulk submissions with a reference that never queued the older profile. See [prepared live filter transitions](../design/playback-effects.md#prepared-live-filter-transitions).

@@ -74,6 +74,8 @@ CLI scopes include catalogue paths reached through followed aliases, including m
 
 CLI conclusion attachment shares Core's programme-duration/member-identity guard. A retained prefix fingerprint rejected by a metadata refresh cannot reappear through `conclusions.json`, in normal or full scans. Same-programme recovery, reintroduced paths and unchanged-byte integrity retain their prior rules; publication removes the obsolete fingerprint before the next cached scan. Real chained Vorbis exercises JSON and SQLite orchestration.
 
+Acoustic fingerprinting checks the scanned identity before launching the helper and rejects observable source changes during measurement. Successful observations update only the affected rows in the independent conclusions store, carrying forward legacy inline evidence if necessary. JSON and SQLite keep the same catalogue bytes and publication revision during fingerprint collection.
+
 Release barcodes and media descriptions follow the other optional edition facts: later track metadata fills an absent field while the first known value remains authoritative. Ordinary files and image-member metadata share this behavior. Graph rebuilding applies it from retained tags, with JSON/SQLite persistence and input-order controls.
 
 The retained `background_vocals` credit is a performance, with guest/compilation participation, collaborations and performing selections. Composing/producing remain non-performing. Relation rule 7 rebuilds older complete JSON/SQLite graphs in memory without rereading audio or changing credits; a normal scan republishes those relations into existing indexed SQL views.
@@ -104,6 +106,8 @@ APE CUE indexing checks the complete scan timestamp when available and verifies 
 
 Exact conventional cover names take priority over prefixed variants during scans and direct folder lookup. Cached scans report a change when an exact name replaces the previous cover selection. The ordering among exact names and the deterministic tie-break within a rank remain in use.
 
+A partial scan keeps cached folder covers only where the walk cannot check their presence. Retaining audio from one disc cannot restore a deleted cover from a readable sibling disc, and the change report reflects the updated release attachment. A file that disappears after the tag read has started follows the existing temporary-unavailability path. A later successful listing can still establish its removal.
+
 The album mixed-quality diagnostic also consumes selected-programme codecs/sample rates. A real ISO's FLAC and PCM members must produce the warning in both human and JSON CLI output; retained rate differences remain visible. Ordinary albums and homogeneous ISO/CUE/SACD programmes retain their existing results and physical report paths. This diagnostic needs no rescan because it reuses retained member facts.
 
 SACD missing-title and duplicate diagnostics read the selected entry from the cached track table. Two titled tracks on the same disc no longer match just because they share the disc title. Absence of track text is reported even when the disc is titled. The change applies to existing catalogues with a retained SACD track table.
@@ -113,6 +117,8 @@ Missing-album diagnostics follow actual catalogue membership, including SACDs gr
 Cover completeness and missing-cover diagnostics share retained per-edition presence: member artwork belongs to its own internal album, while ordinary, sidecar and CUE evidence keep their established scopes. Missing-track/disc diagnostics read an ordinary image member's own declared totals. CUE retains physical APE totals, which are not copied into every programme tag record.
 
 Cross-folder missing-disc diagnosis groups explicit edition identifiers independently of title and artist spellings. Unidentified halves require a shared title and a known album artist. Symbol-only titles retain literal identity. Conflicting explicit identifiers remain separate even inside one release group. Discs are indexed once and diagnosis preserves catalogue and store bytes.
+
+Release type comparisons and browsing categories share the edition's retained track evidence. Ordinary disc-image members supply their own tags, and CUE selections retain their shared source type. `doctor` and the CLI album source panel recognise all retained labels by complete name and compare a year-month with a full date at month precision. Positive and negative cases cover a sparse release, a disc image, a co-label with punctuation and a different month or day.
 
 `check` verifies that the opened file still has the catalogue's size and modification timestamp before computing a persistent verdict. It uses stored subsecond precision when available. The final descriptor and pathname snapshot checks also catch changes observed during verification. A failed recheck clears the previous verdict while preserving independent conclusions.
 
@@ -146,7 +152,11 @@ Catalogue construction applies the same first-disc rule when establishing editio
 
 Export and positional-backup guards reserve unresolved ASCII case aliases of private stores/locks before any mutation or parent creation. At the first differing component, only two NotFound prefixes qualify as an ambiguous future name; observed existing names keep their platform comparison. A new USER.JSON must not become an absent user.json on a case-insensitive volume.
 
+Explicit file exports, positional backups and copy plans share the same reserved paths. The guard checks parent components as well as final paths, so an output cannot occupy a future store as a directory. It also reserves numbered schema-1 SQLite snapshots in the data directory. A copy with a colliding companion refuses before any final output, even during preview or with replacement selected.
+
 Explicit exports reuse protected atomic writes. Unix reports start with owner-only permissions and retain their existing permissions on replacement. Exports and positional backups reserve the managed photograph directory and its descendants. During restoration, a selected SQLite file with an unreadable header and pending recovery files refuses the archive before changing the current integrity references or any other store.
+
+Restore publishes a held catalogue before its integrity references, preserving the previous references if a WAL reader blocks replacement. A JSON migration rejects orphaned SQLite recovery files before materializing legacy inline conclusions. Backup reads use the shared file snapshot comparison, including Unix status-change time, to detect in-place archive rewrites even when length and modification time match.
 
 The shared CLI CSV separator parser refuses quote, CR and LF before report publication or notes relinking. Cell text, quoting and valid comma/semicolon/tab/custom separators remain unchanged. Genre album pages use the catalogue's direct-edition/track union, retaining valid empty editions while track exports keep their actual track-only selection.
 
@@ -167,6 +177,10 @@ Raw JSON tables admit integer cells before fractional numeric conversion, retain
 Quoted-empty query conditions retain explicit All semantics inside boolean groups and negation. The visual rule codec preserves all nodes within ordinary and browse conditions; direct queries, JSON/CSV exports and saved collections share the same selection. Empty groups, missing boolean operands and fields lacking a value, such as `title:""`, retain their refusals. Existing rule, depth and field-validation budgets are unchanged; evaluation preserves retained catalogue and personal bytes.
 
 The closed vocabulary for role text includes retained local relationship names (`credited_as`) already consumed by query evaluation. These names do not become global artist aliases. Known people absent from a requested role remain empty selections; unknown names and explicit identifier comparisons retain their existing admission.
+
+General artist conditions and literal track search also match the printed wording of a local edition credit, with the same scope as the credit itself. Added criteria in saved browsing rules share direct query vocabulary validation, so an unknown field value under a negation cannot be reported as a successful CLI collection selection.
+
+New and replaced CLI collection rules use the shared smart-rule admission, including the 8192-byte budget and nonblank input. Previously retained definitions remain readable, and the explicit quoted-empty All condition remains available.
 
 The CLI artist inventory includes credits from both the matching tracks and their editions, with or without a role selector. A recognised role absent from the catalogue returns an empty inventory, including an empty JSON array or a CSV header with no rows.
 
