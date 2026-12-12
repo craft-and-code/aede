@@ -28,6 +28,8 @@ The scan report and `--dry-run` also list changes to indexed source metadata, in
 
 Exact cover names such as `cover.jpg`, `folder.png` and `front.jpg` take priority over longer names such as `cover-back.jpg`. A regular scan updates the selected cover using cached audio metadata.
 
+For multi-disc releases, a scan can update or remove a cover in a readable disc folder even while another disc is unavailable. A cached cover in an unavailable folder can still be retained.
+
 The embedded artwork indicator counts image data stored in the file. The scan skips link-only picture entries and unreadable or empty picture comments. Use `scan --full` to refresh artwork indicators stored by earlier scans.
 
 An MP4 movie header with an undefined duration or an unsupported version leaves its duration unknown. Accessible MP4 metadata from older scans is refreshed automatically.

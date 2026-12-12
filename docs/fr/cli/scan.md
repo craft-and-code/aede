@@ -26,6 +26,8 @@ Le rapport de scan et `--dry-run` signalent aussi les changements de métadonné
 
 Les noms de pochette exacts comme `cover.jpg`, `folder.png` et `front.jpg` sont prioritaires sur les variantes comme `cover-back.jpg`. Un scan ordinaire actualise la pochette en réutilisant les métadonnées audio en cache.
 
+Pour une édition sur plusieurs disques, le scan peut actualiser ou retirer la pochette située dans un dossier accessible même si un autre disque est indisponible. Une pochette en cache située dans un dossier indisponible peut être conservée.
+
 L’indicateur de pochette intégrée compte les images stockées dans le fichier. Le scan ignore les simples liens, ainsi que les champs d’image vides ou illisibles. Utilisez `scan --full` pour actualiser les indicateurs conservés par les scans précédents.
 
 Un en-tête MP4 qui indique une durée indéfinie ou utilise une version non prise en charge laisse la durée inconnue. Le scan actualise automatiquement les métadonnées MP4 accessibles provenant d’anciens scans.

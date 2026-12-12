@@ -389,17 +389,18 @@ pub fn scan(
     // roots. An I/O failure while opening an audio file has the same meaning.
     let unavailable = unavailable.into_inner().unwrap_or_else(|e| e.into_inner());
     if let Some(previous) = previous {
+        let walk_incomplete = |path: &Path| {
+            path.ancestors()
+                .take_while(|ancestor| !enumerated.contains(*ancestor))
+                .any(|ancestor| inaccessible.contains(ancestor))
+        };
         let present: HashSet<&str> = scanned.iter().map(|file| file.path.as_str()).collect();
         let retained: Vec<&model::AudioFile> = previous
             .files
             .iter()
             .filter(|file| {
                 !present.contains(file.path.as_str())
-                    && (Path::new(&file.path)
-                        .ancestors()
-                        .take_while(|ancestor| !enumerated.contains(*ancestor))
-                        .any(|ancestor| inaccessible.contains(ancestor))
-                        || unavailable.contains(&file.path))
+                    && (walk_incomplete(Path::new(&file.path)) || unavailable.contains(&file.path))
                     && !exclusions.contains_file(&file.path)
             })
             .collect();
@@ -419,10 +420,18 @@ pub fn scan(
             if let Some(fraction) = previous.file_mtime_subseconds.get(&file.path) {
                 fractions.insert(file.path.clone(), *fraction);
             }
-            scanned.push(cached_file(
-                file,
-                covers.get(&file.id).map(|path| (*path).to_owned()),
-            ));
+            let path = Path::new(&file.path);
+            let cover = cover_for(&folder_covers, path).or_else(|| {
+                let cover = *covers.get(&file.id)?;
+                let cover_path = Path::new(cover);
+                // A release can span several folders. Retaining audio from one
+                // disc cannot carry a deleted cover from a readable sibling.
+                (path.parent() == cover_path.parent()
+                    && walk_incomplete(cover_path)
+                    && !exclusions.contains_file(cover))
+                .then(|| cover.to_owned())
+            });
+            scanned.push(cached_file(file, cover));
             report.preserved += 1;
         }
     }
@@ -568,13 +577,21 @@ fn read_fresh(
 ) -> Result<(std::fs::Metadata, RawTags), tags::TagError> {
     let before = file_metadata(path, follow_symlinks)?;
     let tags = read_tags(path);
-    let after = file_metadata(path, follow_symlinks)?;
-    if !same_file_snapshot(&before, &after) {
-        return Err(std::io::Error::new(
+    let changed = || {
+        std::io::Error::new(
             std::io::ErrorKind::Interrupted,
             "file changed while its tags were read; scan again once it is stable",
         )
-        .into());
+    };
+    let after = file_metadata(path, follow_symlinks).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            changed()
+        } else {
+            error
+        }
+    })?;
+    if !same_file_snapshot(&before, &after) {
+        return Err(changed().into());
     }
     tags.map(|tags| (after, tags))
 }

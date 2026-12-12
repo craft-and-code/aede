@@ -180,6 +180,26 @@ fn a_concurrent_rewrite_is_not_misreported_as_permanent_audio_corruption() {
     );
 }
 
+#[test]
+fn a_file_that_disappears_during_tag_read_is_temporarily_unavailable() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.track("01.flac");
+    let outcome = read_fresh(&path, false, |path| {
+        let tags = tags::read(path)?;
+        std::fs::rename(path, path.with_extension("pending"))?;
+        Ok(tags)
+    });
+    assert!(
+        matches!(outcome, Err(tags::TagError::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)
+    );
+
+    // A later scan can confirm the removal when the path is already absent.
+    let outcome = read_fresh(&path, false, tags::read);
+    assert!(
+        matches!(outcome, Err(tags::TagError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound)
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_replaced_during_tag_read_is_detected_even_with_equal_size_and_time() {
@@ -767,6 +787,74 @@ fn unmounted_empty_directory_keeps_tracks_until_volume_returns() {
     assert!(
         mounted_empty.files.is_empty(),
         "an available empty volume is actually empty"
+    );
+}
+
+#[test]
+fn an_offline_disc_cannot_preserve_a_cover_removed_from_another_disc() {
+    let sandbox = Sandbox::new();
+    let first = sandbox.track("Album/Disc 1/01.flac");
+    let second = sandbox.track("Album/Disc 2/01.flac");
+    let first_folder = first.parent().unwrap();
+    let second_folder = second.parent().unwrap();
+    let cover = second_folder.join("cover.jpg");
+    std::fs::write(
+        &cover,
+        include_bytes!("../tests/fixtures/images/baseline.jpg"),
+    )
+    .unwrap();
+    let roots = std::slice::from_ref(&sandbox.0);
+    let (previous, _) = scan(roots, None, &ScanOptions::default(), |_| {}).unwrap();
+    assert_eq!(previous.releases.len(), 1);
+    assert_eq!(
+        previous.releases[0].cover_path.as_deref().map(Path::new),
+        Some(cover.as_path())
+    );
+
+    std::fs::remove_file(&cover).unwrap();
+    let options = ScanOptions {
+        unavailable_roots: vec![first_folder.to_path_buf()],
+        ..Default::default()
+    };
+    let (without, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert_eq!(report.preserved, 1);
+    assert_eq!(report.removed, 0);
+    assert_eq!(
+        report.changed_paths,
+        [first.to_str().unwrap(), second.to_str().unwrap()]
+    );
+    assert!(without.releases[0].cover_path.is_none());
+
+    let replacement = second_folder.join("front.jpg");
+    std::fs::write(
+        &replacement,
+        include_bytes!("../tests/fixtures/images/baseline.jpg"),
+    )
+    .unwrap();
+    let (with_replacement, _) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert_eq!(
+        with_replacement.releases[0]
+            .cover_path
+            .as_deref()
+            .map(Path::new),
+        Some(replacement.as_path())
+    );
+
+    // When the cover belongs to the unavailable disc, preserve that evidence.
+    std::fs::remove_file(&replacement).unwrap();
+    let offline_cover = first_folder.join("cover.jpg");
+    std::fs::write(
+        &offline_cover,
+        include_bytes!("../tests/fixtures/images/baseline.jpg"),
+    )
+    .unwrap();
+    let (mounted, _) = scan(roots, None, &ScanOptions::default(), |_| {}).unwrap();
+    std::fs::remove_file(&offline_cover).unwrap();
+    let (offline, report) = scan(roots, Some(&mounted), &options, |_| {}).unwrap();
+    assert!(report.changed_paths.is_empty());
+    assert_eq!(
+        offline.releases[0].cover_path.as_deref().map(Path::new),
+        Some(offline_cover.as_path())
     );
 }
 
