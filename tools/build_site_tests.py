@@ -144,6 +144,14 @@ class LinkTests(unittest.TestCase):
                     self.assertEqual(mapping[contents[language].title_id], contents[other].title_id)
                     self.assertEqual(mapping[contents[language].headings[0][1]], contents[other].headings[0][1])
 
+    def test_language_switch_recognizes_shared_anchors_in_uneven_guides(self):
+        english = builder.Markdown().render('# Server\n\n## Details\n\n<div id="configuration" data-legacy-anchor></div>\n\n## Setup')
+        french = builder.Markdown().render('# Serveur\n\n<div id="configuration" data-legacy-anchor></div>\n\n## Installation')
+        page = {'slug':'server/start', 'section':'server', 'title':{'en':'Server','fr':'Serveur'}, 'description':{'en':'Guide','fr':'Guide'}}
+        rendered = builder.document_shell(page, "en", english, [page], counterpart_content=french)
+        mapping = json.loads(unescape(re.search(r'data-fragment-map="([^"]+)"', rendered)[1]))
+        self.assertEqual(mapping, {"server": "serveur", "main": "main", "configuration": "configuration"})
+
     def test_external_and_fragment_links_remain_unchanged(self):
         for href in ('#usage','https://example.test/a#b','mailto:hello@example.test'):
             self.assertEqual(href,builder.rewrite_link(href,'docs/library.md','docs/en/manual/library.html','en',self.pages))
@@ -173,64 +181,60 @@ class HomeTests(unittest.TestCase):
             self.assertIn('href="server/reference/desktop.html"', source)
         self.assertNotIn("guide-app-intro", builder.overview([], "fr").html)
 
-    def test_playback_and_md5_images_are_shared_with_bilingual_guides(self):
+    def test_fanzine_home_links_to_localized_guides_and_credits_the_artwork(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "publication"
             builder.build(destination=destination)
-            for language, home, default, pending, boundary in (
-                ("fr", "index.html", "Sans effets est le mode par défaut", "restent à réaliser", "Aucun signal de retour du DAC n’est haché"),
-                ("en", "en/index.html", "Without effects is the default", "remain pending", "No returned DAC signal is hashed"),
+            for language, home, features, credit in (
+                ("fr", "index.html", ("64 bits flottants de bout en bout", "Lecture gapless", "Rampe de gain", "Bit-perfect strict"),
+                 "Texture de papier journal créée avec ImageGen."),
+                ("en", "en/index.html", ("64-bit floating point from end to end", "Gapless playback", "Gain ramp", "Strict bit-perfect"),
+                 "Newsprint texture created with ImageGen."),
             ):
                 with self.subTest(language=language):
                     source = (destination / home).read_text(encoding="utf-8")
-                    section = re.search(r'<section id="ae-dsp"\s.*?</section>', source, re.S)[0]
-                    for text in (default, pending, boundary, "--playback=without-effects", "--playback=bit-perfect", "--playback=dsp"):
-                        self.assertIn(text, section)
-                    self.assertEqual(5, len(re.findall(r'<img\b', section)))
-                    for page in (home, f"docs/{language}/dsp/start.html", f"docs/{language}/cli/reference/integrity.html"):
-                        content = (destination / page).read_text(encoding="utf-8")
-                        for image in re.findall(r'<img\b[^>]*>', content):
-                            src = re.search(r'\bsrc="([^"]+)"', image)[1]
-                            self.assertTrue((destination / page).parent.joinpath(src).is_file(), src)
-                    if language == "en":
-                        self.assertNotIn("Trois modes", section)
-                        self.assertNotIn("Comparer à la fin", section)
-                        self.assertIn('alt="Without effects:', section)
-                        self.assertIn('alt="Strict bit-perfect:', section)
-                        self.assertIn('alt="FLAC supplies a STREAMINFO reference;', section)
+                    self.assertIn("assets/fanzine/social.png", source)
+                    self.assertTrue((destination / "assets/fanzine/social.png").is_file())
+                    self.assertIn(credit, source)
+                    self.assertNotIn("file://", source)
+                    self.assertNotIn("data:image", source)
+                    for feature in features:
+                        self.assertIn(feature, source)
+                    self.assertIn('href="https://github.com/craft-and-code/aede/releases/latest"', source)
+                    anchors = checker.Page(source).ids
+                    for anchor in ("ae-audio-formats", "ae-pcm-features", "ae-native-effects", "ae-gui", "ae-launch-form"):
+                        self.assertIn(anchor, anchors)
+                    for license_url in ("https://creativecommons.org/licenses/by-sa/2.0/",
+                                        "https://creativecommons.org/licenses/by-sa/4.0/"):
+                        self.assertIn(f'href="{license_url}"', source)
+                    for guide in ("index", "manual/install", "manual/catalog", "manual/privacy", "dsp/start", "dsp/formats", "dsp/effects",
+                                  "mcp/install", "server/start", "server/subsonic", "cli/cast"):
+                        path = f"docs/{language}/{guide}.html"
+                        prefix = "../" if language == "en" else ""
+                        self.assertIn(f'href="{prefix}{path}"', source)
+                        self.assertTrue((destination / path).is_file(), path)
             self.assertEqual([], checker.check(destination))
 
-    def test_home_publishes_compatibility_logos_and_verified_client_scope_in_both_languages(self):
+    def test_published_guides_keep_playback_and_md5_diagrams_and_client_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "publication"
             builder.build(destination=destination)
-            for language, home, label, key, scope in (
-                ("fr", "index.html", "Compatible avec", "clé par application", "compatibilité à vérifier selon le lecteur"),
-                ("en", "en/index.html", "Compatible with", "key for each application", "check which features your player supports"),
+            for language, without_effects, md5_alt, experimental in (
+                ("fr", "Échantillons sans correction choisie", "Le FLAC fournit une référence STREAMINFO", "expérimental"),
+                ("en", "Uncorrected samples", "FLAC STREAMINFO supplies a reference", "experimental"),
             ):
                 with self.subTest(language=language):
-                    source = (destination / home).read_text(encoding="utf-8")
-                    section = re.search(r'<section id="ae-server"\s.*?</section>', source, re.S)
-                    self.assertIsNotNone(section)
-                    section = section[0]
-                    self.assertIn("Subsonic/OpenSubsonic", section)
-                    self.assertIn("Submariner", section)
-                    self.assertIn(key, section)
-                    self.assertIn(scope, section)
-                    self.assertIn(label, section)
-                    images = re.findall(r'<img\b[^>]*>', section)
-                    self.assertLessEqual({"Subsonic", "OpenSubsonic", "SlimProto", "UPnP", "OpenHome"}, {re.search(r'\balt="([^"]+)"', tag)[1] for tag in images})
-                    self.assertIn("validation sur appareils réels à compléter" if language == "fr" else "real-device validation pending", section)
-                    self.assertIn("Google Cast™", section)
-                    self.assertIn("profil expérimental" if language == "fr" else "experimental Aède sender", section)
-                    self.assertIn("Google Cast est une marque de Google LLC." if language == "fr" else "Google Cast is a trademark of Google LLC.", section)
-                    self.assertNotIn('alt="Google Cast"', section)
-                    for tag in images:
-                        src = re.search(r'\bsrc="([^"]+)"', tag)[1]
-                        self.assertTrue((destination / home).parent.joinpath(src).is_file(), src)
-                    self.assertNotIn("server/subsonic.html", section)
-                    if language == "en":
-                        self.assertNotIn("Configurer un lecteur", section)
+                    dsp = (destination / f"docs/{language}/dsp/start.html").read_text(encoding="utf-8")
+                    self.assertIn(f'alt="{without_effects}', dsp)
+                    for asset in ("without-effects.svg", "bit-perfect.svg"):
+                        self.assertIn(asset, dsp)
+                    integrity = (destination / f"docs/{language}/cli/reference/integrity.html").read_text(encoding="utf-8")
+                    self.assertIn(f'alt="{md5_alt}', integrity)
+                    self.assertIn("flac-md5.svg", integrity)
+                    subsonic = (destination / f"docs/{language}/server/subsonic.html").read_text(encoding="utf-8")
+                    self.assertIn("Submariner", subsonic)
+                    cast = (destination / f"docs/{language}/cli/cast.html").read_text(encoding="utf-8")
+                    self.assertIn(experimental, cast)
 
     def test_exact_text_localization_preserves_nested_markup_and_code(self):
         source = '<html lang="fr"><head><title>Bonjour</title><meta name="description" content="Texte français"></head><body><p> Bonjour <strong>musique</strong> ! </p><button aria-label="Aller">Aller</button><script>const value="Bonjour";</script></body></html>'
@@ -343,7 +347,7 @@ class PublishTests(unittest.TestCase):
             self.assertIn('href="../dsp/start.html#usage"',french)
             self.assertIn('aria-current="page"',french)
             self.assertIn('data-nav-section="cli" open',french)
-            self.assertIn('href="../"', (destination/'en/index.html').read_text(encoding="utf-8"))
+            self.assertIn('class="ae-language" href="../index.html"', (destination/'en/index.html').read_text(encoding="utf-8"))
             self.assertIn('>FR</a>', (destination/'en/index.html').read_text(encoding="utf-8"))
             # A revised animation must load even when a browser caches the old script.
             home = (destination/'index.html').read_text(encoding="utf-8")

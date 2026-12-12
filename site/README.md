@@ -61,47 +61,27 @@ The first Markdown H1 supplies the article title fragment; manifest metadata sup
 
 The dedicated **MCP — AI assistants** section is registered in `docs/site-mcp.json`: overview/profiles, installation, and commands/playback/troubleshooting. The original `server/mcp` URL remains stable while moving into this navigation section; its Markdown is not duplicated. Maintain both languages and the CLI-versus-Phémios player boundary together.
 
-## Landing-page languages
+## Homepage
 
-`site/index.html` is the single French landing-page source. `site/home-translations.json` maps exact French strings to their English equivalents. The build translates text nodes, human-readable attributes and JSON-LD strings while preserving the HTML structure. `site/translations.js` uses the generated `home-strings.js` dictionary for dynamic landing-page labels; there is no second handwritten translation list. The generated English home uses localized documentation links and assets relative to its `/en/` path.
+`site/index.html` is the French homepage source and `site/home.css` is its stylesheet. Pair reader-facing strings with their English equivalents in `site/home-translations.json`. The build translates text nodes, human-readable attributes and JSON-LD strings. Use relative `docs/fr/` links to generated guides so the English build can select `docs/en/` and resolve assets from `/en/`.
 
-The initial **Listen** illustration is Sillons: a pointer-reactive 3D ring surface, with a finite impulse on click, Enter or Space. Arrow keys move the relief; Escape restores its resting shape. The **Explore** graph and **Preserve** copy illustration retain their existing selectors and behaviour. `sillons.js` owns only the Sillons surface, independently of the remaining homepage interactions in `app.js`.
+The homepage links to the catalogue, audio processing and MCP guides. Keep the scope of native floating-point DSP, CLI playback policies and strict bit-perfect output distinct. The detailed compatibility and physical validation notes are in the linked guides.
 
-Three.js 0.180.0 is pinned under `vendor/three-0.180.0/`, with its upstream MIT license and provenance. It is loaded only when the illustration is visible, from the site's own origin; visitors do not contact a CDN. A projected Canvas 2D version remains interactive if the module or WebGL is unavailable, including during context loss. Rendering stops when the illustration is hidden, the document is hidden or the gesture has settled. Reduced motion applies changes immediately without spring or impulse animation. This is an illustration, not a visualization of real playback or a microphone input.
+The collage assets live in `assets/fanzine/`. The footer identifies the album artwork, its source licences and the resized WebP versions. The newsprint texture was created with ImageGen. Barlow Condensed and Geist are served locally with their SIL Open Font License notices. The home social card has its own image and localized descriptions.
 
-Language choices are explicit on documentation pages, point to the same guide in the other language, and save the shared `aede-language` preference. Navigation uses ordinary page links; scripts enhance the page but are not required to read it.
+The bare site URL follows the saved `aede-language` preference or the browser language. The explicit French `index.html` link also works with browser storage disabled. Both homepage versions share section IDs, so switching languages keeps the current section.
 
-Repository references use the published `main` branch, declared once as `REPOSITORY_BRANCH` in the publisher. The Markdown source link opens GitHub's editor for the page's selected language; unpublished local source changes become available there when pushed to that branch.
+Documentation language links open the same guide in the other language. When a matching anchor is available, the link keeps the current section. It opens the top of the translated guide when the section has no matching anchor.
 
-## Audio formats and DSP availability
-
-The DSP landing section links to the bilingual `dsp/formats` and `dsp/effects` guides registered in `docs/site-server-dsp.json`. Keep file decoding, CLI policies, native Phémios controls and physical output claims distinct. Implemented shared effects must not be presented as future research; their presence does not settle Premium pricing or update an installed application. The format engineering matrix and native effects design remain the technical references. Keep every new French landing-page string paired with English in `home-translations.json`.
-
-## Compatibility logos
-
-The server section displays supported protocols in `.ae-compatibility-logos`. Add a list item with a locally stored logo and an accessible brand name when another compatibility is implemented. The row wraps automatically; keep the shared logo dimensions and preserve each asset's proportions. These marks identify protocol compatibility, whose supported methods and client validation remain described in the server guide.
-
-Official assets are stored unchanged under `assets/compatibility/`:
-
-- `subsonic.png`: the [Subsonic pictogram](https://www.subsonic.org/pages/inc/img/subsonic_logo.png) used beside the name on the [official website](https://www.subsonic.org/pages/index.jsp), originally 512 × 406 pixels. No asset-specific license was identified on that website.
-- `opensubsonic.svg`: the [OpenSubsonic logo](https://github.com/opensubsonic/open-subsonic-api/blob/main/assets/icons/logo.svg), originally 400 × 400 pixels. The upstream repository uses Apache-2.0; its license is retained in `assets/compatibility/LICENSE-OpenSubsonic.txt`.
-- `openhome.png`: the unchanged 48 × 48 [OpenHome Player icon](https://github.com/openhome/ohPlayer/blob/master/linux/OpenHome-48x48.png). The upstream [license notice](https://github.com/openhome/ohPlayer/blob/master/License.txt) refers to MIT; `MitLicense.txt` is retained as `assets/compatibility/LICENSE-OpenHome.txt`. This is OpenHome audio, not the unrelated Open Home Foundation.
-
-`slimproto.svg` and `upnp.svg` are Aède-authored protocol pictograms under the repository license, not official brand marks. SlimProto identifies the [Squeezebox wire protocol](https://lyrion.org/reference/slimproto-protocol/), without claiming the complete Lyrion server API. The UPnP pictogram does not reproduce the [certification mark](https://openconnectivity.org/certification/upnp-certification/). The homepage labels the three M4 profiles as initial implementations pending real-device validation; it does not claim certification, complete protocol coverage or measured gapless behavior.
-
-The browser loads the logos from Aède's own site, without contacting those projects.
-
-Google Cast currently has a factual experimental-profile note and trademark attribution, without an official logo or badge. Before adding a badge, validate a real receiver and review Google's [app/badge guidelines](https://developers.google.com/cast/docs/ux_guidelines) and [brand approval requirements](https://partnermarketinghub.withgoogle.com/brands/google-cast/legal-and-trademarks/legal-requirements/). An official Cast badge must remain unchanged, have the required spacing/size/link and attribution, and must not be replaced by the UI Cast button. Do not invent a Google logo or imply certification. The first Rust controller is not the official Sender SDK; SDK/design-checklist compliance cannot be assumed from software protocol tests.
+Repository references use the published `main` branch, declared once as `REPOSITORY_BRANCH` in the publisher. The Markdown source link opens GitHub's editor for the page's selected language.
 
 ## Navigation behaviour
 
-`guide.js` stores the sidebar's scroll position and expanded groups in session storage before navigation and restores them after layout. It opens the active page's group without resetting the menu to its top, making only the smallest scroll adjustment if the active item would otherwise fall outside the visible menu (on a first visit or after changing language). Ordinary menu links retain the exact saved position. Searching filters command/topic labels without losing the pre-search expanded-group state. The mobile menu supports keyboard focus and Escape. Fragment navigation opens any enclosing `details` elements before scrolling. Code blocks offer clipboard copying when the browser permits it, with a terminal header for shell examples.
+`guide.js` stores the sidebar's scroll position and expanded groups in session storage before navigation and restores them after layout. It opens the active page's group without resetting the menu to its top, making only the smallest scroll adjustment if the active item would otherwise fall outside the visible menu (on a first visit or after changing language). Ordinary menu links retain the exact saved position. Search matches commands, topics and section names without losing the pre-search expanded-group state. The mobile menu supports keyboard focus and Escape. Fragment navigation opens any enclosing `details` elements before scrolling. Code blocks offer clipboard copying when the browser permits it, with a terminal header for shell examples.
 
 ## DSP illustrations
 
-The homepage presents the three **local CLI** playback policies with authored, language-independent SVG images under `assets/audio/`. Captions and alt text are translated through the home dictionary. The same images appear in the Markdown DSP introduction and decoded-FLAC integrity reference; the publisher resolves and copies their source assets. The strict card distinguishes implemented software from pending native Linux and digital-return acceptance. The MD5 diagram branches at original decoded integer PCM and compares only at complete EOF; it never claims a DAC-return checksum or a WAV/MP3 FLAC signature.
-
-The small sample-transfer animations enhance static images, stop outside the viewport or when the document is hidden, and disappear with reduced motion. The homepage MD5 diagram switches to a vertical image on small screens so its complete path remains visible. The diagrams use synthetic values, do not play audio and do not control the Rust player.
+The Markdown DSP introduction illustrates the three local CLI playback policies with authored SVG images under `assets/audio/`. The decoded-FLAC integrity reference shows the MD5 comparison at complete EOF and the original decoded integer PCM used for it. The publisher resolves and copies the source assets for each guide.
 
 `explainers.js` provides synthetic interactive models for the PCM path, normalization/headroom, source intersample peaks, broad shelves, stereo downmix, rate conversion, integer dither, compatible or reset track joins and peak/spectrum observation. Controls update explanatory values and accessible readouts. The illustrations never play audio, access user files or claim to reproduce every internal detail of the Rust engine. They animate only while visible, stop when the document is hidden, and become static under `prefers-reduced-motion` while retaining interactive controls.
 
@@ -133,4 +113,4 @@ Rendering uses Smetana and the SANDBOX security profile; source diagrams are not
 
 ## Link sharing preview
 
-Open Graph and Twitter image metadata use localized 1200×630 PNG cards (`assets/og-image-v2.png` and `assets/og-image-v2-en.png`), with current vector wordmark and site artwork. The editable SVG sources live alongside them. To regenerate after editing, use an SVG renderer such as `rsvg-convert` (an optional authoring tool, not a site build dependency). The publisher writes the same localized image metadata on home and documentation pages; it never captures an App or contacts a remote image service. A new filename avoids reusing the earlier image URL. Sharing services can retain an already fetched page preview until their next rescrape; updating authored files alone does not deploy the site.
+The homepage uses `assets/fanzine/social.png`, a 1200×630 PNG with localized Open Graph and Twitter descriptions. Documentation pages use `assets/og-image-v2.png` and `assets/og-image-v2-en.png`. The documentation cards have editable SVG sources alongside them. Sharing services can retain an already fetched preview until their next rescrape.

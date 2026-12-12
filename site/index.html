@@ -1,241 +1,226 @@
 <!doctype html>
-<html lang="fr"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Aède — Lecteur audio, bibliothèque musicale et DSP</title>
-<meta name="description" content="Aède, lecteur audio local et gestionnaire de musique : paroles, crédits, relations entre artistes, recherche, copie vérifiée et DSP. Découvrez la CLI, le serveur et le manuel.">
-<meta name="theme-color" content="#111213">
-<link rel="canonical" href="https://craft-and-code.github.io/aede/">
-<link rel="alternate" hreflang="fr" href="https://craft-and-code.github.io/aede/">
-<link rel="alternate" hreflang="en" href="https://craft-and-code.github.io/aede/en/">
-<link rel="alternate" hreflang="x-default" href="https://craft-and-code.github.io/aede/en/">
-<meta property="og:type" content="website"><meta property="og:site_name" content="Aède">
-<meta property="og:title" content="Aède — Lecteur audio, bibliothèque musicale et DSP">
-<meta property="og:description" content="Aède, lecteur audio local et gestionnaire de musique : paroles, crédits, relations entre artistes, recherche, copie vérifiée et DSP. Découvrez la CLI, le serveur et le manuel.">
-<meta property="og:url" content="https://craft-and-code.github.io/aede/">
-<meta property="og:locale" content="fr_FR">
-<!-- aede-social-image -->
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Aède — Lecteur audio, bibliothèque musicale et DSP"><meta name="twitter:description" content="Aède, lecteur audio local et gestionnaire de musique : paroles, crédits, relations entre artistes, recherche, copie vérifiée et DSP. Découvrez la CLI, le serveur et le manuel.">
-<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-<link rel="stylesheet" href="styles.css">
-<script src="language.js"></script><script defer src="home-strings.js"></script><script defer src="translations.js"></script><script defer src="sillons.js"></script><script defer src="app.js"></script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Aède", "url": "https://craft-and-code.github.io/aede/", "applicationCategory": "MultimediaApplication", "operatingSystem": "macOS, Linux, Windows", "description": "Aède, lecteur audio local et gestionnaire de musique : paroles, crédits, relations entre artistes, recherche, copie vérifiée et DSP. Découvrez la CLI, le serveur et le manuel.", "license": "https://www.mozilla.org/MPL/2.0/", "codeRepository": "https://github.com/craft-and-code/aede"}</script>
-</head><body>
-<a class="skip-link" href="#main">Aller au contenu</a>
-<div id="aede-motion-concepts">
-  <header class="ae-header">
-    <a class="ae-logo cursor-interaction" href="#ae-top" aria-label="Aède, accueil"><img class="ae-wordmark" src="assets/wordmark.svg" alt="aède."></a>
-    <nav aria-label="Navigation principale">
-      <a href="https://github.com/craft-and-code/aede" target="_blank" rel="noopener noreferrer">Le projet</a>
-      <a href="docs/fr/index.html">Documentation</a>
-      <a class="ae-language" href="en/" lang="en" hreflang="en" data-lang="en" aria-label="Read in English">EN</a>
-    </nav>
-  </header>
-  <div class="ae-page">
-    <main id="main">
-      <section id="ae-top" class="ae-hero" aria-label="Aède — présentation">
-        <p class="ae-eyebrow">LECTEUR AUDIO · BIBLIOTHÈQUE LOCALE</p>
-        <h1>Votre musique.<br><span id="ae-tagline">Toute une galaxie.</span></h1>
-        <p class="ae-deck">Écouter. Explorer. Préserver.</p>
-        <div class="ae-stage" aria-label="Illustrations des fonctions">
-          <div class="ae-scene ae-sound">
-            <button id="ae-sillons" class="ae-sillons cursor-interaction" type="button" aria-label="Sillons, sculpture interactive en 3D. Déplacez le pointeur pour soulever les anneaux. Cliquez ou appuyez sur Entrée pour une impulsion. Les flèches déplacent le relief, Échap le réinitialise.">
-              <canvas class="ae-sillons-fallback" aria-hidden="true"></canvas>
-            </button>
-            <p class="ae-scene-foot">Sillons · Effleurez le relief, cliquez pour une impulsion.</p>
-          </div>
-          <div class="ae-scene ae-graph" hidden>
-            <canvas id="ae-graph-canvas" role="img" aria-label="Relations entre un album, un artiste, un musicien, un producteur, une piste, une œuvre et son compositeur"></canvas>
-            <div class="ae-graph-nodes" role="group" aria-label="Explorer les relations musicales"></div>
-            <p class="ae-scene-foot">Exemple fictif · Sélectionnez une relation</p>
-          </div>
-          <div class="ae-scene ae-preserve" hidden>
-            <div class="ae-copy-flow">
-              <div class="ae-file"><div class="ae-file-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6m-9 4v6m-4-4v2m8-3v4"/></svg>Original</div><strong>Lisières.flac</strong><div class="ae-file-wave" aria-hidden="true"></div><code>CRC32 · 9AC4 D021</code></div>
-              <div class="ae-transfer" aria-hidden="true"><span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></div>
-              <div class="ae-file ae-file-copy"><div class="ae-file-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6m-9 4v6m-4-4v2m8-3v4"/></svg>Copie</div><strong>Lisières.flac</strong><div class="ae-file-wave" aria-hidden="true"></div><code>CRC32 · 9AC4 D021</code></div>
-            </div>
-            <p class="ae-verified"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Copie vérifiée. Original intact.</p>
-            <p class="ae-scene-foot">Illustration d’une copie sans conversion</p>
-          </div>
-        </div>
-        <div class="ae-modes" role="group" aria-label="Fonctions d’Aède">
-          <button type="button" data-mode="0" aria-pressed="true" class="cursor-interaction">Écouter</button>
-          <button type="button" data-mode="1" aria-pressed="false" class="cursor-interaction">Explorer</button>
-          <button type="button" data-mode="2" aria-pressed="false" class="cursor-interaction">Préserver</button>
-        </div>
-        <p class="ae-detail" aria-live="polite">Vos fichiers, vos paroles. Une écoute à votre mesure.</p>
-      </section>
-      <aside class="ae-origin" aria-label="L’origine du nom Aède"><div><span class="ae-logo ae-origin-word"><img class="ae-wordmark" src="assets/wordmark.svg" alt="aède."></span><small>nom masculin · du grec aoidós, « chanteur »</small></div><p>Dans la Grèce antique, un poète qui composait et chantait des récits épiques.<br><span>Aujourd’hui, votre musique et les histoires qu’elle porte.</span></p></aside>
-      <nav class="ae-index" aria-label="Les quatre parties d’Aède">
-        <a href="#ae-cli" class="ae-jump ae-jump-cli cursor-interaction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 8 4 4-4 4m6 0h4"/></svg><strong>CLI</strong><small>Explorer & préserver</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></a>
-        <a href="#ae-server" class="ae-jump ae-jump-server cursor-interaction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v6M5 17v-4h14v4"/></svg><strong>Serveur</strong><small>Un catalogue commun</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></a>
-        <a href="#ae-dsp" class="ae-jump ae-jump-dsp cursor-interaction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10v4m4-7v10m5-14v18m5-14v10m4-7v4"/></svg><strong>DSP</strong><small>Façonner l’écoute</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></a>
-        <a href="#ae-gui" class="ae-jump ae-jump-gui cursor-interaction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 8h18M9 8v13"/></svg><strong>Interface</strong><small>Rencontrer Phémios</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></a>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Aède relie les albums, les artistes et les crédits de votre discothèque locale. Découvrez son traitement audio et son accès via MCP.">
+  <title>Aède — Votre musique, en profondeur</title>
+  <meta name="theme-color" content="#151513">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Aède">
+  <meta property="og:title" content="Aède — Votre musique, en profondeur">
+  <meta property="og:description" content="Aède relie les albums, les artistes et les crédits de votre discothèque locale. Découvrez son traitement audio et son accès via MCP.">
+  <meta property="og:url" content="https://craft-and-code.github.io/aede/">
+  <meta property="og:locale" content="fr_FR">
+  <!-- aede-home-social-image -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Aède — Votre musique, en profondeur">
+  <meta name="twitter:description" content="Aède relie les albums, les artistes et les crédits de votre discothèque locale. Découvrez son traitement audio et son accès via MCP.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="home.css">
+  <script src="language.js"></script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Aède", "url": "https://craft-and-code.github.io/aede/", "applicationCategory": "MultimediaApplication", "operatingSystem": "macOS, Linux, Windows", "description": "Aède relie les albums, les artistes et les crédits de votre discothèque locale. Découvrez son traitement audio et son accès via MCP.", "license": "https://www.mozilla.org/MPL/2.0/", "codeRepository": "https://github.com/craft-and-code/aede"}</script>
+</head>
+<body id="accueil">
+  <a class="skip" href="#contenu">Aller au contenu</a>
+  <header class="top">
+    <div class="top-row wrap">
+      <a class="brand" href="#accueil" aria-current="page"><span class="brand-mark" aria-hidden="true">✷</span>AÈDE</a>
+      <nav aria-label="Principale">
+        <a href="#bibliotheque">Bibliothèque</a>
+        <a href="#dsp">DSP</a>
+        <a href="#mcp">MCP</a>
+        <a class="doc" href="docs/fr/index.html">Documentation</a>
+        <a class="ae-language" href="en/" lang="en" hreflang="en" data-lang="en" aria-label="EN — Read in English">EN</a>
       </nav>
-      <section id="ae-cli" class="ae-section ae-reveal">
-        <div class="ae-section-copy">
-          <p class="ae-eyebrow">01 / LA CLI</p>
-          <h2>Une commande.<br><span class="ae-section-ink">Pour les contrôler tous.</span></h2>
-          <p>Du premier scan à l’écoute, Aède donne une prise directe sur votre collection. Croisez les crédits, retrouvez vos favoris, enrichissez le contexte et préparez vos fichiers pour la route.</p>
-          <div class="ae-terminal-tabs" role="group" aria-label="Choisir un exemple de commande">
-            <button type="button" data-cli="scan" aria-pressed="true" class="cursor-interaction"><span>Cataloguer<small>scan</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
-            <button type="button" data-cli="query" aria-pressed="false" class="cursor-interaction"><span>Retrouver<small>query</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
-            <button type="button" data-cli="fetch" aria-pressed="false" class="cursor-interaction"><span>Enrichir<small>fetch</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
-            <button type="button" data-cli="play" aria-pressed="false" class="cursor-interaction"><span>Écouter<small>play</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
-            <button type="button" data-cli="copy" aria-pressed="false" class="cursor-interaction"><span>Emporter<small>copy</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
-            <button type="button" data-cli="check" aria-pressed="false" class="cursor-interaction"><span>Vérifier<small>check</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
-          </div>
-          <p class="ae-question">« Comment commencer avec mon dossier Musique ? »</p>
-          <a class="ae-text-link" href="docs/fr/cli/options.html">Découvrir les commandes <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
-        </div>
-        <div class="ae-terminal" aria-label="Exemples de commandes">
-          <div class="ae-terminal-top"><span class="ae-terminal-dots" aria-hidden="true"><b></b><b></b><b></b></span><span>aède / votre collection</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 8 4 4-4 4m6 0h4"/></svg></div>
-          <p class="ae-terminal-comment" id="ae-terminal-comment"># Tout commence avec votre dossier Musique.</p>
-          <pre class="ae-terminal-command"><code id="ae-command">$ aede scan ~/Music</code></pre>
-          <pre id="ae-command-result" aria-live="polite">Lecture des fichiers…
-Construction du catalogue…
+    </div>
+  </header>
 
- 3 albums
- 9 pistes
- 4 artistes
+  <main id="main">
+    <section class="hero wrap" id="ae-top">
+      <div>
+        <p class="marker">Logiciel libre · Bibliothèque musicale locale</p>
+        <h1 id="contenu" tabindex="-1">Votre musique. <span>En profondeur.</span></h1>
+        <p class="hero-lead">Aède relie vos albums, vos artistes et leurs crédits. Retrouvez un disque, ajustez le son à l’écoute ou interrogez votre collection depuis un assistant compatible MCP.</p>
+        <div class="actions">
+          <a class="button button-impact" id="telechargement" href="https://github.com/craft-and-code/aede/releases/latest">Télécharger Aède <span aria-hidden="true">↗</span></a>
+          <a class="jump" href="#bibliotheque">Découvrir les fonctions <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <figure class="collage">
+        <img class="clippings" src="assets/fanzine/newsprint.webp" width="1000" height="750" alt="" fetchpriority="high">
+        <span class="record" aria-hidden="true"></span>
+        <img class="sleeve sleeve-rock" src="assets/fanzine/animal-instinct.webp" width="800" height="800" alt="Pochette d’Animal Instinct, Luis Cardenas">
+        <img class="sleeve sleeve-jazz" src="assets/fanzine/understory.webp" width="660" height="660" alt="Pochette d’Understory, Ben Wendel">
+        <span class="tape" aria-hidden="true"></span>
+        <figcaption><a href="#credits-visuels">Crédits des pochettes</a></figcaption>
+      </figure>
+    </section>
 
-Audio et tags inchangés.</pre>
-          <p id="ae-command-caption">Vos dossiers deviennent un catalogue de liens musicaux.</p>
-          <div class="ae-terminal-footer"><span>Exemple illustratif</span><span>Originaux intacts</span></div>
+    <nav class="feature-index" aria-label="Fonctions">
+      <ul class="wrap">
+        <li><a href="#bibliotheque"><strong>Bibliothèque</strong><span class="arrow" aria-hidden="true">↘</span><small>Albums, artistes et crédits reliés</small></a></li>
+        <li><a href="#dsp"><strong>DSP</strong><span class="arrow" aria-hidden="true">↘</span><small>Le son se règle pendant l’écoute</small></a></li>
+        <li><a href="#mcp"><strong>MCP</strong><span class="arrow" aria-hidden="true">↘</span><small>La bibliothèque accessible à un assistant</small></a></li>
+      </ul>
+    </nav>
+
+    <section class="band library" id="bibliotheque">
+      <div class="pair wrap">
+        <div class="copy">
+          <p class="marker">Bibliothèque</p>
+          <h2>Remontez le fil des crédits.</h2>
+          <p>Partez d’un album, suivez le batteur, retrouvez ses autres participations dans votre collection. Aède distingue une édition, ses pistes et les personnes qui y ont contribué.</p>
+          <ul class="capabilities">
+            <li>Recherchez dans vos dossiers et vérifiez l’intégrité des fichiers.</li>
+            <li>Gardez vos favoris, notes et sélections.</li>
+            <li id="ae-gui">Suivez vos vinyles, CD et prêts dans Phémios.</li>
+          </ul>
+          <div class="copy-links" id="ae-cli">
+            <a class="jump" href="docs/fr/manual/catalog.html">Voir le guide du catalogue <span aria-hidden="true">→</span></a>
+            <a class="jump" id="ae-integrity" href="docs/fr/cli/reference/integrity.html">Vérifier ses fichiers <span aria-hidden="true">→</span></a>
+          </div>
         </div>
-        <div class="ae-section-more ae-cli-depth">
-          <article><span class="ae-mini-label">CRÉDITS & RELATIONS</span><h3>Qui joue avec qui ?</h3><p>Musiciens, compositeurs, producteurs, groupes et membres : suivez les contributions à un album et les liens entre artistes. Pour le classique, explorez aussi les œuvres et leurs mouvements.</p></article>
-          <article><span class="ae-mini-label">PAROLES & DÉCOUVERTE</span><h3>Les histoires autour du son.</h3><p>Paroles, biographies, pochettes et portraits complètent votre catalogue à la demande. Comparez une discographie récupérée à votre collection pour repérer les albums manquants.</p></article>
-          <article><span class="ae-mini-label">RECHERCHE & QUERY</span><h3>Posez la bonne question.</h3><p>Retrouvez un titre, une parole ou une note. Combinez années, genres, formats, étoiles et rôles musicaux dans une requête, puis exportez la sélection en M3U, CSV ou JSON.</p></article>
-          <article><span class="ae-mini-label">VOTRE REGARD</span><h3>Une collection personnelle.</h3><p>Favoris, étoiles, tags et notes Markdown restent séparés des fichiers audio. Vos collections enregistrées se mettent à jour selon leurs critères ; l’historique garde la trace de vos écoutes.</p></article>
-          <article><span class="ae-mini-label">COPIE & INTÉGRITÉ</span><h3>Préserver. Puis emporter.</h3><p><code>check</code> contrôle les sommes intégrées aux trames FLAC et aux pages Ogg. Les copies identiques peuvent être relues et comparées ; après conversion, Aède vérifie la structure et la durée.</p><small>Conversion des sources sans perte. Les fichiers avec perte sont copiés sans réencodage.</small></article>
-          <article><span class="ae-mini-label">ÉCOUTE & ANALYSES</span><h3>Votre FLAC, vérifié à l’écoute.</h3><p>Dans le Terminal ou via le flux PCM natif, Aède contrôle le MD5 de l’audio FLAC décodé avant tout traitement, sans modifier vos fichiers.</p><small>Validation à la fin du décodage, si une somme est présente. <a class="ae-inline-link" href="#ae-integrity">Voir le parcours du MD5</a>.</small><small>Lancez aussi une analyse avec <code>analyze</code> ou importez un rapport <a class="ae-inline-link" href="https://craft-and-code.github.io/FlacCompagnon/" target="_blank" rel="noopener noreferrer">FlacCompagnon</a> pour retrouver ses mesures dans les détails des pistes.</small></article>
-        </div>
-      </section>
-      <section id="ae-server" class="ae-section ae-reveal">
-        <div class="ae-section-copy">
-          <p class="ae-eyebrow">02 / LE SERVEUR</p><h2>Votre collection.<br><span class="ae-section-ink">Un point de rencontre.</span></h2>
-          <p>Le serveur local expose le catalogue aux clients et centralise les tâches de scan et de récupération d’informations.</p>
-          <p class="ae-status">API, comptes et HTTPS disponibles</p>
-          <p>Deux façons de démarrer : la CLI pour vos scripts, ou l’application Aède pour ajouter vos dossiers et lancer un serveur HTTPS local relié à Phémios.</p>
-          <p class="ae-future">CLI et application serveur · Téléchargements séparés.</p>
-          <a class="ae-text-link" href="docs/fr/server/reference/desktop.html">Découvrir l’application serveur <span aria-hidden="true">→</span></a>
-          <ul class="ae-feature-list"><li>Un catalogue partagé entre les clients.</li><li>Des scans et récupérations suivis au même endroit.</li><li>Catalogue, audio original, favoris et playlists via Subsonic/OpenSubsonic.</li><li>Une base pour les futures interfaces.</li></ul>
-          <p class="ae-future">Une clé par application. Navigation et lecture FLAC vérifiées avec Submariner sur macOS ; compatibilité à vérifier selon le lecteur.</p>
-          <div class="ae-compatibility">
-            <p class="ae-compatibility-label">Compatible avec</p>
-            <ul class="ae-compatibility-logos" aria-label="Protocoles compatibles">
-              <li><img src="assets/compatibility/subsonic.png" alt="Subsonic" width="40" height="40" loading="lazy"><span aria-hidden="true">Subsonic</span></li>
-              <li><img src="assets/compatibility/opensubsonic.svg" alt="OpenSubsonic" width="40" height="40" loading="lazy"><span aria-hidden="true">OpenSubsonic</span></li>
-              <li><img src="assets/compatibility/slimproto.svg" alt="SlimProto" width="40" height="40" loading="lazy"><span aria-hidden="true">SlimProto</span></li>
-              <li><img src="assets/compatibility/upnp.svg" alt="UPnP" width="40" height="40" loading="lazy"><span aria-hidden="true">UPnP</span></li>
-              <li><img src="assets/compatibility/openhome.png" alt="OpenHome" width="40" height="40" loading="lazy"><span aria-hidden="true">OpenHome</span></li>
-            </ul>
-            <p class="ae-future">SlimProto, UPnP et OpenHome : premiers profils disponibles, validation sur appareils réels à compléter.</p>
-            <p class="ae-future">Google Cast™ : profil expérimental côté Aède, avec découverte et lecture des originaux ; validation sur appareil réel à compléter.</p>
-            <p class="ae-future">Google Cast est une marque de Google LLC.</p>
+        <section class="card-entry catalogue-example" aria-labelledby="fiche-album">
+          <p class="marker">Exemple de fiche album</p>
+          <div class="album-head">
+            <img src="assets/fanzine/understory.webp" width="660" height="660" alt="" loading="lazy">
+            <div><h3 id="fiche-album" lang="en">Understory: Live at the Village Vanguard</h3><span>Ben Wendel · Edition Records · 2024</span></div>
           </div>
-          <p class="ae-future">NAS, Raspberry Pi et lecteurs mobiles : à valider.</p>
-          <a class="ae-text-link" href="docs/fr/server/start.html">Comprendre le serveur <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
-        </div>
-        <div class="ae-server-visual" aria-label="Parcours du catalogue local, des fichiers à Aède puis à la CLI ; Phémios est un client natif">
-          <div class="ae-server-source"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="10" width="18" height="10" rx="2"/><path d="m3 11 3-7h12l3 7m-5 4h2m-11 0h1"/></svg><span>Vos fichiers</span></div>
-          <div class="ae-server-wire" aria-hidden="true"><span class="ae-packet ae-packet-source"></span></div>
-          <div class="ae-server-center"><span class="ae-logo"><img class="ae-wordmark" src="assets/wordmark.svg" alt="aède."></span><small>CATALOGUE · API LOCALE</small></div>
-          <div class="ae-server-branches"><div class="ae-server-cli"><span class="ae-packet ae-packet-client" aria-hidden="true"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 8 4 4-4 4m6 0h4"/></svg><strong>CLI</strong><small>Disponible</small></div><div class="ae-server-planned"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><strong>Phémios</strong><small>Client natif</small></div></div>
-          <div class="ae-server-steps" aria-label="Scan, catalogage, consultation"><span>Scan</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Catalogue</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Consultation</span></div>
-        </div>
-      </section>
-      <section id="ae-dsp" class="ae-section ae-reveal">
-        <div class="ae-section-copy"><p class="ae-eyebrow">03 / LE DSP</p><h2>Le son.<br><span class="ae-section-ink">À votre mesure.</span></h2><p>Sans effets au quotidien, bit-perfect strict pour préserver les échantillons, ou DSP pour ajuster le son. Dans chaque mode, vos fichiers audio restent intacts.</p><ul class="ae-feature-list"><li>Normalisation par piste ou par album.</li><li>Réglages graves / aigus avec désactivation à plat.</li><li>Réserve de niveau, suivi des crêtes et spectre.</li><li>Adaptation à la fréquence et au format de la sortie.</li><li>Formats sans perte, avec perte, DSD et ISO SACD.</li><li>Rampes des commandes réglables de 0 à 100 ms.</li></ul><div class="ae-analysis-path"><span><a class="ae-inline-link" href="https://craft-and-code.github.io/FlacCompagnon/" target="_blank" rel="noopener noreferrer">FlacCompagnon</a><small>Analyser ou importer un rapport</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Aède<small>Comprendre et ajuster l’écoute</small></span></div><a class="ae-text-link" href="https://craft-and-code.github.io/FlacCompagnon/" target="_blank" rel="noopener noreferrer">Avec FlacCompagnon</a></div>
-        <div class="ae-dsp-panel"><div class="ae-panel-heading"><span>Graves / aigus</span><span>DSP ACTUEL</span></div><canvas id="ae-eq-canvas" role="img" aria-label="Courbe illustrative du réglage graves et aigus"></canvas><div class="ae-tone-controls"><label>Graves <output id="ae-bass-value">0 dB</output><input id="ae-bass" type="range" min="-6" max="6" step="1" value="0" aria-label="Graves"></label><label>Aigus <output id="ae-treble-value">0 dB</output><input id="ae-treble" type="range" min="-6" max="6" step="1" value="0" aria-label="Aigus"></label></div><p>Courbe illustrative · Le fichier original reste intact.</p></div>
-        <div class="ae-section-more ae-dsp-depth"><a class="ae-text-link ae-dsp-guide" href="docs/fr/dsp/start.html">Explorer la chaîne audio en détail <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
-          <div id="ae-playback" class="ae-depth-heading"><span class="ae-mini-label">TROIS MODES DE LECTURE</span><h3>Adapter. Préserver. Façonner.</h3><p class="ae-playback-intro">Pour la lecture locale avec la CLI, choisissez le comportement du signal. Sans effets est le mode par défaut.</p></div>
-          <div class="ae-playback-grid">
-            <article class="ae-playback-card ae-policy-default">
-              <div class="ae-policy-heading"><span>01 / SANS EFFETS</span><span class="ae-policy-badge">PAR DÉFAUT</span></div>
-              <figure class="ae-audio-visual"><div class="ae-audio-trace"><img src="assets/audio/without-effects.svg" width="480" height="240" loading="lazy" alt="Sans effets : échantillons sans correction choisie, avec adaptation à la sortie si nécessaire."><span class="ae-audio-packet" aria-hidden="true"></span></div><figcaption>Source → adaptation si nécessaire → sortie</figcaption></figure>
-              <h3>Écouter simplement.</h3><p>Normalisation désactivée, graves et aigus à plat. Aède privilégie la fréquence source et une représentation exacte des échantillons.</p><p class="ae-policy-detail">Si la sortie le demande, fréquence, canaux ou précision peuvent être adaptés. Les interventions sont signalées : ce mode ne garantit pas une sortie bit-perfect.</p>
-              <code>--playback=without-effects</code>
-            </article>
-            <article class="ae-playback-card ae-policy-strict">
-              <div class="ae-policy-heading"><span>02 / BIT-PERFECT</span><span class="ae-policy-badge">STRICT</span></div>
-              <figure class="ae-audio-visual"><div class="ae-audio-trace"><img src="assets/audio/bit-perfect.svg" width="480" height="240" loading="lazy" alt="Bit-perfect strict : mêmes valeurs PCM, même fréquence, mêmes canaux, sans traitement."><span class="ae-audio-packet" aria-hidden="true"></span></div><figcaption>Source → échantillons préservés → sortie</figcaption></figure>
-              <h3>Préserver les échantillons.</h3><p>Aucun gain, égalisation, rééchantillonnage, mélange des canaux ou dither. Une source ou une sortie incompatible est refusée.</p><p class="ae-policy-detail">FLAC natif et WAV PCM entier, 16/24/32 bits, mono/stéréo. ALSA directe sur Linux glibc ou USB CoreAudio entier exclusif sur macOS ; périphérique admissible à choisir explicitement.</p>
-              <code>--playback=bit-perfect</code>
-            </article>
-            <article class="ae-playback-card ae-policy-dsp">
-              <div class="ae-policy-heading"><span>03 / DSP</span><span class="ae-policy-badge">AVEC RÉGLAGES</span></div>
-              <figure class="ae-audio-visual"><div class="ae-audio-trace"><img src="assets/audio/dsp.svg" width="480" height="240" loading="lazy" alt="DSP : les échantillons PCM sont volontairement modifiés par le niveau et la tonalité."><span class="ae-audio-packet" aria-hidden="true"></span></div><figcaption>Source → traitement choisi → sortie</figcaption></figure>
-              <h3>Façonner votre écoute.</h3><p>Normalisation par piste ou album, graves et aigus, réserve de niveau et protection de sortie. Le signal change ; vos fichiers restent intacts.</p><p class="ae-policy-detail">Choisissez ce mode explicitement ou activez un réglage non neutre. En DSP, la normalisation automatique suit la sélection, sauf désactivation.</p>
-              <code>--playback=dsp</code>
-            </article>
-          </div>
-          <p class="ae-playback-status">Bit-perfect : chemin logiciel implémenté et testé. Qualification des plateformes, essais sur périphérique et comparaison par capture numérique restent à réaliser. Windows et les builds musl statiques ne disposent pas de route stricte admise.</p>
-          <p class="ae-visual-note">Schémas synthétiques. Les trois modes concernent la CLI locale ; les clients réseau suivent leur propre chaîne de lecture.</p>
-          <a class="ae-text-link ae-policy-guide" href="docs/fr/cli/play.html#playback-policies-and-strict-output">Choisir un mode et une sortie <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
-          <div class="ae-depth-heading"><span class="ae-mini-label">DANS LE MODE DSP</span><h3>Chaque étape a son rôle.</h3></div>
-          <div class="ae-signal-chain" aria-label="Mesures, niveau, tonalité, sortie"><span>Mesures<small>Tags · <a class="ae-inline-link" href="https://craft-and-code.github.io/FlacCompagnon/" target="_blank" rel="noopener noreferrer">FlacCompagnon</a> · cache</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Niveau<small>Gain · réserve de niveau</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Tonalité<small>Graves · aigus</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Sortie<small>Fréquence · format</small></span></div>
-          <div class="ae-info-grid">
-            <article><h3>Un volume cohérent.</h3><p>ReplayGain et Opus R128, puis les mesures de sonie et de crête vraie de <a class="ae-inline-link" href="https://craft-and-code.github.io/FlacCompagnon/" target="_blank" rel="noopener noreferrer">FlacCompagnon</a> quand elles sont disponibles. Le mode album conserve les écarts de niveau entre ses pistes ; le mode piste convient aux sélections mélangées.</p></article>
-            <article><h3>Des réglages lisibles.</h3><p>Les graves et les aigus travaillent sur le signal décodé, avec une réserve de niveau pour les hausses de gain. Les étapes actives, les crêtes et les interventions de la protection de sortie sont indiquées.</p></article>
-            <article><h3>Une sortie adaptée.</h3><p>En mode DSP, le signal est converti si la sortie demande une autre fréquence. La quantification vers une sortie entière utilise du dither. Le spectre décrit le PCM transmis, sans mesurer le signal physique du DAC.</p></article>
-          </div>
-          <div id="ae-audio-formats" class="ae-depth-heading"><span class="ae-mini-label">FORMATS AUDIO</span><h3>Vos fichiers, décodés nativement.</h3></div><p class="ae-playback-intro">Ces capacités décrivent les sources vérifiées. Leur disponibilité dépend de la version de l’application et du moteur. Les fichiers et leurs tags restent intacts.</p>
-<div class="ae-info-grid ae-format-grid"><article><h3>FLAC et Ogg FLAC.</h3><p>Décodage natif jusqu’à 32 bits, y compris la stéréo corrélée. Contrôle MD5 du FLAC sur les entiers originaux, avant DSP.</p></article><article><h3>WAV, AIFF et AIFC.</h3><p>PCM entier et flottant 32/64 bits. Les positions des canaux multicanaux sont conservées et vérifiées.</p></article><article><h3>ALAC.</h3><p>16, 20, 24 ou 32 bits, jusqu’à huit canaux. Option explicite pour supposer l’ordre Apple si la disposition manque.</p></article><article><h3>AAC et MPEG audio.</h3><p>AAC-LC en M4A/MP4 ou ADTS, HE-AAC v1/v2 en M4A. Couches MPEG I, II et III, dont MP3.</p></article><article><h3>Vorbis et Opus.</h3><p>Ogg Vorbis et Opus natifs. Chaînes Vorbis séquentielles à fréquence et canaux constants, avec rognage propre à chaque maillon. Opus multistream jusqu’à huit canaux.</p></article><article><h3>APE, WavPack et Musepack.</h3><p>Monkey’s Audio entier, flottant et multicanal ; WavPack PCM entier/flottant et base hybride ; Musepack SV7/SV8.</p></article><article><h3>DSF, DFF et DST.</h3><p>DSD64, 128, 256 et 512, un à six canaux nommés. DST64/128/256 natif. PCM filtré à 88,2 kHz par défaut, 176,4/352,8 kHz au choix ; DoP distinct.</p></article><article><h3>Images ISO SACD.</h3><p>DSD brut et DST lus nativement, pistes séparées dans le catalogue. Export individuel DFF ou conversion FLAC/WAV en PCM24 à 88,2/176,4/352,8 kHz.</p></article><article><h3>Matroska et WebM.</h3><p>Lecture de la piste audio prise en charge : FLAC, ALAC, AAC, PCM, Vorbis, Opus ou MPEG. Le codec réel détermine la compatibilité.</p></article></div>
-<p class="ae-roadmap-note">Décoder un fichier est distinct du format envoyé au DAC. Les profils de codec, les canaux et la sortie sont vérifiés ; le navigateur et les lecteurs réseau gardent leur propre compatibilité.</p>
-<a class="ae-text-link" href="docs/fr/dsp/formats.html">Voir tous les profils et leurs limites</a>
-<p class="ae-roadmap-note">Pour le DSD, le profil PCM choisi ne force pas la fréquence du DAC : la sortie reste négociée avec le périphérique. Les trois profils conservent le même filtre d’écoute à 30 kHz. <a class="ae-inline-link" href="docs/fr/dsp/resampling.html#dsd-distinguish-three-clocks">Comprendre les fréquences DSD et de sortie</a>.</p>
-<div id="ae-pcm-features" class="ae-depth-heading"><span class="ae-mini-label">CONTINUITÉ ET SORTIE</span><h3>Des transitions maîtrisées.</h3></div><div class="ae-info-grid"><article><h3>Une rampe à votre choix.</h3><p>5 ms par défaut, réglable de 0 à 100 ms dans la CLI et Phémios. Zéro désactive la rampe des commandes. Les jonctions naturelles compatibles restent sans fondu ajouté.</p></article><article><h3>Du PCM prêt à temps.</h3><p>Décodage progressif et tampon natif réglable de 250 à 4 000 ms, 500 ms par défaut. La réserve de démarrage/reprise vaut un cinquième du tampon, sauf source courte déjà terminée.</p></article><article><h3>Une chaîne lisible.</h3><p>Conversion de fréquence filtrée si nécessaire, positions des canaux vérifiées, dither TPDF lors de la quantification entière et diagnostics du signal transmis.</p></article></div>
-<a class="ae-text-link" href="docs/fr/dsp/continuity.html">Comprendre les rampes et les tampons</a>
-<div id="ae-native-effects" class="ae-depth-heading"><span class="ae-mini-label">DANS PHÉMIOS NATIF</span><h3>Les effets partagés, en option.</h3></div><div class="ae-info-grid"><article><h3>Protection true peak.</h3><p>Gain lié sur tous les canaux de sortie admis et plafond −1 dBTP par défaut. Anticipation de 5 ms et gain préventif à partir des mesures disponibles.</p></article><article><h3>Convolution WAV.</h3><p>Impulsion locale mono ou stéréo indépendante, jusqu’à 65 536 coefficients par canal. Gain, retard et queue du filtre conservés ; aucune correction de pièce automatique.</p></article><article><h3>Crossfeed et fondu enchaîné.</h3><p>Crossfeed casque modéré à intensité réglable et fondu enchaîné DSP optionnel de 0 à 10 secondes. À zéro, les enchaînements naturels compatibles restent continus sans chevauchement.</p></article></div>
-<p class="ae-roadmap-note">Profils et préréglages DSP partagés avec la CLI et la préécoute FlacCompagnon. CD, DoP et HQPlayer gardent leurs routes distinctes. Les mesures logicielles ne mesurent pas la sortie physique du DAC.</p>
-<a class="ae-text-link" href="docs/fr/dsp/effects.html">Réglages disponibles et chaîne active</a>
-          <div id="ae-integrity" class="ae-integrity-panel">
-            <div class="ae-depth-heading"><span class="ae-mini-label">INTÉGRITÉ / MD5 AUDIO FLAC</span><h3>Trois modes. Un même contrôle de la source.</h3><p>Le MD5 porte sur l’audio original décodé, avant toute conversion ou correction. Le DSP peut ensuite modifier le son sans modifier cette référence.</p></div>
-            <figure class="ae-md5-visual"><img class="ae-md5-desktop" src="assets/audio/flac-md5.svg" width="960" height="360" loading="lazy" alt="Le FLAC fournit une référence STREAMINFO ; le PCM entier décodé alimente le calcul MD5 avant DSP et sortie. Les deux sommes sont comparées à la fin du fichier."><img class="ae-md5-mobile" src="assets/audio/flac-md5-mobile.svg" width="360" height="496" loading="lazy" alt="Le FLAC fournit une référence STREAMINFO ; le PCM entier décodé alimente le calcul MD5 avant DSP et sortie. Les deux sommes sont comparées à la fin du fichier."><figcaption>La branche MD5 s’arrête au décodage. Aucun signal de retour du DAC n’est haché.</figcaption></figure>
-            <ol class="ae-md5-steps"><li><strong>Lire la référence.</strong><span>Le bloc STREAMINFO du FLAC contient une somme audio, lorsqu’elle est renseignée.</span></li><li><strong>Décoder et calculer.</strong><span>Aède accumule le MD5 sur tous les échantillons entiers originaux, pendant le décodage qui alimente l’écoute.</span></li><li><strong>Comparer à la fin.</strong><span>Le verdict arrive lorsque le fichier entier a été décodé. Arrêter ou passer au morceau suivant avant cette fin laisse le contrôle en attente.</span></li></ol>
-            <div class="ae-md5-statuses"><div><strong>En cours</strong><span>Référence présente, décodage incomplet.</span></div><div><strong>Concordant</strong><span>Somme calculée identique à la référence.</span></div><div><strong>Sans signature</strong><span>MD5 absent ou nul : aucun verdict MD5 vérifié.</span></div><div><strong>Divergence</strong><span>Erreur de décodage : la lecture s’arrête. L’audio déjà transmis ne peut pas être rappelé.</span></div></div>
-            <p class="ae-md5-boundary">Un MD5 concordant vérifie la cohérence de la source décodée. Il ne prouve pas que le mélangeur système, le pilote ou le DAC a conservé les échantillons. WAV et MP3 ne portent pas cette signature FLAC.</p>
-            <p class="ae-md5-check">La commande <code>check</code> contrôle séparément la structure et les sommes du conteneur FLAC/Ogg ; elle ne décode pas l’audio pour vérifier ce MD5.</p>
-            <a class="ae-text-link" href="docs/fr/cli/reference/integrity.html#flac-audio-md5-during-playback">Comprendre la vérification et ses limites <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
-          </div>
-          <div class="ae-depth-heading ae-premium-heading"><div><span class="ae-mini-label">DSP PREMIUM · EN PRÉPARATION</span><h3>Plus loin dans votre écoute.</h3></div><p>Des pistes de développement progressives.<br>Périmètre, financement et calendrier à définir.</p></div>
-          <div class="ae-info-grid ae-roadmap">
-            <article><span class="ae-roadmap-no">01</span><h3>Égaliseur paramétrique.</h3><p>Choisir fréquence, gain et largeur de chaque filtre. Combiner corrections en cloche, plateaux et filtres passe-haut / passe-bas, avec préréglages et désactivation individuelle.</p></article>
-            <article><span class="ae-roadmap-no">02</span><h3>Profils par appareil.</h3><p>Conserver des réglages différents pour un casque, des enceintes ou une sortie. Importer, exporter et identifier clairement le profil utilisé pour l’écoute.</p></article>
-            <article><span class="ae-roadmap-no">03</span><h3>Correction multiposition.</h3><p>Étendre la correction guidée déjà disponible par import ou capture microphone à plusieurs positions et à la phase. La validation acoustique sur matériel reste à réaliser.</p></article>
-          </div>
-          <div class="ae-premium-groups">
-            <details name="ae-premium-plan" class="ae-premium cursor-interaction"><summary>Casque & confort d’écoute</summary><dl><dt>Correction par modèle de casque</dt><dd>Des profils optionnels, dépendant des mesures disponibles et des droits sur ces données.</dd><dt>Mode nuit</dt><dd>Étudier une compression optionnelle pour réduire les écarts entre passages calmes et forts.</dd></dl></details>
-            <details name="ae-premium-plan" class="ae-premium cursor-interaction"><summary>Installation & acoustique</summary><dl><dt>Réglages par canal</dt><dd>Ajuster niveau, balance, délai et polarité.</dd><dt>Gestion du grave</dt><dd>Préparer une répartition vers un caisson avec coupure et alignement, sur une sortie adaptée.</dd><dt>Correction de pièce</dt><dd>Une piste assistée par mesures, nécessitant un microphone calibré et une validation acoustique.</dd><dt>Égalisation dynamique</dt><dd>Explorer une correction qui évolue avec le contenu ou le niveau d’écoute.</dd></dl></details>
-            <details name="ae-premium-plan" class="ae-premium cursor-interaction"><summary>Pistes à explorer</summary><dl><dt>Largeur stéréo & mid/side</dt><dd>Des contrôles créatifs avec vérification de la compatibilité mono.</dd><dt>Vitesse & hauteur</dt><dd>Des outils pour la pratique et l’écoute, à valider sur les transitoires.</dd><dt>Spatialisation binaurale</dt><dd>Une piste de recherche pour restituer certains contenus multicanaux au casque.</dd></dl></details>
-          </div>
-          <p class="ae-roadmap-note">Toutes les fonctions Premium ci-dessus sont envisagées. Leurs priorités et leur disponibilité restent à confirmer.</p>
-        </div>
-      </section>
-      <section id="ae-gui" class="ae-gui-section ae-reveal">
-        <div class="ae-gui-heading"><div><p class="ae-eyebrow">04 / L’INTERFACE GRAPHIQUE</p><h2>Phémios<span class="ae-accent">.</span></h2></div><p>L’interface d’Aède.<br>Un projet client, un même univers musical.<small>Client natif Aède · Illustration de l’interface</small></p></div>
-        <p class="ae-name-story">Phémios est un aède de l’<em>Odyssée</em>, qui chante dans le palais d’Ulysse, à Ithaque. Un nom pour donner un visage à Aède.</p>
-        <div class="ph-app" aria-label="Concept d’interface Phémios">
-          <header class="ph-header"><span class="ph-logo">phémios<span>.</span></span><span>CATALOGUE AÈDE · DONNÉES FICTIVES</span></header>
-          <div class="ph-body">
-            <aside class="ph-sidebar"><span>VOTRE MUSIQUE</span><button type="button" data-app-nav="collection" aria-pressed="true" class="cursor-interaction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M6 12a6 6 0 0 1 6-6m6 6a6 6 0 0 1-6 6"/></svg>Collection</button><button type="button" data-app-nav="artists" aria-pressed="false" class="cursor-interaction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2m1-17a3 3 0 0 1 0 6m2 5a5 5 0 0 1 3 4v2"/></svg>Artistes</button><button type="button" data-app-nav="favorites" aria-pressed="false" class="cursor-interaction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>Favoris</button></aside>
-            <div class="ph-content">
-              <div id="ph-album"><div class="ph-album-top"><div class="ph-cover" role="img" aria-label="Pochette abstraite de l’album fictif Échos"><span>TRIO ASTER<br>ÉCHOS</span></div><div><p>ALBUM · 2024</p><h3>Échos</h3><span>Trio Aster</span><div class="ph-album-tools"><button type="button" id="ph-favorite" aria-pressed="false" class="cursor-interaction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg><span>Favori</span></button><span>FLAC · 24 bits / 96 kHz</span></div></div></div>
-              <div class="ph-tabs" role="group" aria-label="Détails de l’album"><button type="button" data-app-tab="tracks" aria-pressed="true" class="cursor-interaction">Pistes</button><button type="button" data-app-tab="credits" aria-pressed="false" class="cursor-interaction">Crédits</button><button type="button" data-app-tab="lyrics" aria-pressed="false" class="cursor-interaction">Paroles</button><button type="button" data-app-tab="analysis" aria-pressed="false" class="cursor-interaction">Analyses</button></div>
-              <div class="ph-detail" id="ph-detail" aria-live="polite"></div></div>
-              <div id="ph-artists" hidden><p class="ph-small">LES LIENS DE VOTRE COLLECTION</p><h3>Artistes</h3><div class="ph-artist-row"><span class="ph-avatar">TA</span><div><strong>Trio Aster</strong><small>Artiste de l’album Échos</small></div></div><div class="ph-artist-row"><span class="ph-avatar">NV</span><div><strong>Nora Vale</strong><small>Guitare · Lisières</small></div></div><div class="ph-artist-row"><span class="ph-avatar">AM</span><div><strong>A. Morel</strong><small>Production · Échos</small></div></div></div>
-              <div id="ph-favorites" hidden><p class="ph-small">VOTRE SÉLECTION</p><h3>Favoris</h3><p id="ph-favorite-status"></p><button type="button" class="ph-back cursor-interaction">Revenir à Échos</button></div>
+          <details name="album" open>
+            <summary>Crédits</summary>
+            <dl>
+              <div><dt>Gerald Clayton</dt><dd>Piano</dd></div>
+              <div><dt>Obed Calvaire</dt><dd>Batterie</dd></div>
+              <div><dt>Linda May Han Oh</dt><dd>Contrebasse et voix</dd></div>
+            </dl>
+          </details>
+          <details name="album">
+            <summary>Pistes</summary>
+            <p><span lang="en">Lu</span>, <span lang="en">Proof</span> et <span lang="en">On the Trail</span> figurent sur l’album.</p>
+          </details>
+          <details name="album">
+            <summary>Édition</summary>
+            <p>Enregistré en public au Village Vanguard en novembre 2022 et publié chez Edition Records en 2024.</p>
+          </details>
+          <a class="example-source" href="https://editionrecords.com/releases/ben-wendel-understory-live-at-the-village-vanguard/">Source de la fiche · Edition Records</a>
+        </section>
+      </div>
+    </section>
+
+    <section class="band dsp" id="dsp">
+      <div class="pair wrap" id="ae-dsp">
+        <div class="copy">
+          <p class="marker">DSP · Traitement audio</p>
+          <h2>Réglez le son à l’écoute.</h2>
+          <p>Le moteur partagé avec Phémios applique vos réglages pendant la lecture. Vos fichiers d’origine restent intacts.</p>
+          <dl class="dsp-facts" id="ae-pcm-features">
+            <div>
+              <dt>64 bits flottants de bout en bout</dt>
+              <dd>Sur la chaîne native, le signal reste en 64 bits flottants après décodage, jusqu’à sa conversion finale vers le format du périphérique.</dd>
             </div>
+            <div>
+              <dt>Lecture gapless</dt>
+              <dd>Les pistes compatibles s’enchaînent en continu. Les silences prévus par l’album sont conservés.</dd>
+            </div>
+            <div>
+              <dt>Rampe de gain</dt>
+              <dd>Les démarrages, pauses, reprises et arrêts sont adoucis en sortie PCM native. Rampe de 5 ms par défaut, réglable de 0 à 100 ms.</dd>
+            </div>
+          </dl>
+          <div class="copy-links">
+            <a class="jump" href="docs/fr/dsp/start.html">Découvrir le DSP et les modes de lecture <span aria-hidden="true">→</span></a>
+            <a class="jump" id="ae-audio-formats" href="docs/fr/dsp/formats.html">Formats audio <span aria-hidden="true">→</span></a>
+            <a class="jump" id="ae-native-effects" href="docs/fr/dsp/effects.html">Effets dans Phémios <span aria-hidden="true">→</span></a>
           </div>
-          <footer class="ph-footer"><span>Local. Sourcé. Personnel.</span><span>Exemple fictif · Lecture native dans Phémios</span></footer>
         </div>
-        <div class="ae-charter" aria-label="Proposition de charte graphique"><span><b style="background:#111213"></b>Charbon</span><span><b style="background:#f1f0eb"></b>Ivoire</span><span><b style="background:#d8f36a"></b>Citron / CLI</span><span><b style="background:#49d9ff"></b>Cyan / Serveur</span><span><b style="background:#b69aff"></b>Violet / DSP</span><span><b style="background:#ff7c9f"></b>Corail / Phémios</span><p>Typographie sobre · Mesures en monospace · Mouvements courts · Sources visibles</p></div>
+        <div class="playback-panel" id="ae-playback">
+          <h3>Trois modes de lecture</h3>
+          <dl class="playback-modes">
+            <div>
+              <dt>DSP</dt>
+              <dd>Égaliseur, normalisation et protection true peak. Dans Phémios, convolution FIR et crossfeed casque.</dd>
+            </div>
+            <div>
+              <dt>Sans effets</dt>
+              <dd>Le mode par défaut de la CLI privilégie la fréquence du fichier et s’adapte à la sortie si nécessaire.</dd>
+            </div>
+            <div>
+              <dt>Bit-perfect strict</dt>
+              <dd>Préserve les échantillons d’origine à la fréquence du fichier, sur les FLAC et WAV PCM entiers admis et avec une sortie native compatible.</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="band mcp" id="mcp">
+      <div class="pair wrap">
+        <div class="copy">
+          <p class="marker">MCP · Connexion aux assistants</p>
+          <h2>Demandez à votre discothèque.</h2>
+          <p>Un assistant compatible peut retrouver un album, consulter les favoris ou lancer une action autorisée. Le profil de connexion détermine les données et les actions accessibles.</p>
+          <a class="jump" href="docs/fr/mcp/install.html">Configurer MCP <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="specimen">
+          <p class="marker">Exemple de demande</p>
+          <p>« Montre-moi la discographie de Miles Davis dans ma bibliothèque. »</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="final">
+    <div class="wrap">
+      <h2>À vous de jouer.</h2>
+      <div class="footer-row">
+        <a class="button" href="https://github.com/craft-and-code/aede/releases/latest">Télécharger Aède <span aria-hidden="true">↗</span></a>
+        <nav class="foot-nav" aria-label="Pied de page">
+          <a href="docs/fr/manual/install.html">Guide d’installation</a>
+          <a href="docs/fr/index.html">Documentation</a>
+          <a href="https://github.com/craft-and-code/aede">Code source</a>
+          <a href="docs/fr/manual/privacy.html">Confidentialité</a>
+        </nav>
+      </div>
+      <div class="footer-details">
+        <details id="ae-server">
+          <summary>Serveur Aède et lecteurs compatibles</summary>
+          <p>Partagez votre bibliothèque avec Phémios ou un lecteur Subsonic/OpenSubsonic. Le guide de compatibilité précise les fonctions disponibles pour chaque protocole.</p>
+          <nav class="foot-nav" aria-label="Guides du serveur">
+            <a href="docs/fr/server/start.html">Démarrer le serveur</a>
+            <a href="docs/fr/server/subsonic.html">Subsonic/OpenSubsonic</a>
+            <a href="docs/fr/cli/cast.html">Diffuser vers un lecteur</a>
+          </nav>
+        </details>
+        <details>
+          <summary>Recevoir les nouvelles d’Aède</summary>
+          <p>Recevez les nouvelles d’Aède et l’annonce du futur lancement Kickstarter. Un e-mail par mois maximum. Désinscription sur simple réponse.</p>
+          <form class="signup-form" id="ae-launch-form" action="https://formsubmit.co/c3762e030c798f4e53a21164adab9699" method="POST">
+            <label for="ae-email">Votre adresse e-mail</label>
+            <div class="signup-fields">
+              <input id="ae-email" name="email" type="email" required autocomplete="email" placeholder="vous@exemple.fr">
+              <button class="button" type="submit">M’inscrire</button>
+            </div>
+            <input type="hidden" name="_subject" value="Aède — inscription aux informations du projet">
+            <input type="hidden" name="_template" value="table">
+            <input type="hidden" name="_next" value="https://craft-and-code.github.io/aede/docs/fr/manual/subscribed.html">
+            <input type="hidden" name="inscription" value="Je souhaite recevoir les informations d’Aède et l’annonce du lancement Kickstarter, un e-mail par mois maximum.">
+            <input type="hidden" name="langue" value="fr">
+            <input class="ae-honey" type="text" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true">
+            <p>En cliquant sur « M’inscrire », vous demandez à recevoir ces informations. Votre adresse sert uniquement à cet envoi. <a href="docs/fr/manual/privacy.html">Confidentialité</a></p>
+          </form>
+        </details>
+      </div>
+      <section class="sources" id="credits-visuels">
+        <h3 class="marker">Crédits des pochettes et du collage</h3>
+        <ul>
+          <li><a href="https://commons.wikimedia.org/wiki/File:AAMG_Luis_Cardenas_Animal_Instinct_Album_Cover.jpg"><cite lang="en">Animal Instinct</cite> · Luis Cardenas</a>, Allied Artists Music Group, <a href="https://creativecommons.org/licenses/by-sa/2.0/">CC BY-SA 2.0</a>.</li>
+          <li><a href="https://commons.wikimedia.org/wiki/File:Understory_Live_at_the_Village_Vanguard_Album_Cover.jpg"><cite lang="en">Understory: Live at the Village Vanguard</cite> · Ben Wendel</a>, Oli Bentley / Split, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</li>
+        </ul>
+        <p>Pochettes redimensionnées et converties en WebP.</p>
+        <p>Texture de papier journal créée avec ImageGen.</p>
       </section>
-      <section class="ae-launch ae-reveal" aria-label="Informations et lancement Kickstarter"><div><p class="ae-eyebrow">LA SUITE S’ÉCRIT ENSEMBLE.</p><h2>Être là pour la suite.</h2><p>Recevez les nouvelles d’Aède et l’annonce du futur lancement Kickstarter.<br>Un e-mail par mois maximum. Aucun spam.<br>Désinscription sur simple réponse.</p></div><form id="ae-launch-form" action="https://formsubmit.co/c3762e030c798f4e53a21164adab9699" method="POST"><label for="ae-email">Votre adresse e-mail</label><div><input id="ae-email" name="email" type="email" required autocomplete="email" placeholder="vous@exemple.fr"><button type="submit" class="cursor-interaction">M’inscrire <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div><input type="hidden" name="_subject" value="Aède — inscription aux informations du projet"><input type="hidden" name="_template" value="table"><input type="hidden" name="_next" value="https://craft-and-code.github.io/aede/docs/fr/manual/subscribed.html"><input type="hidden" name="inscription" value="Je souhaite recevoir les informations d’Aède et l’annonce du lancement Kickstarter, un e-mail par mois maximum."><input type="hidden" name="langue" value="fr"><input class="ae-honey" type="text" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true"><p>En cliquant sur « M’inscrire », vous demandez à recevoir ces informations. Votre adresse sert uniquement à cet envoi. <a href="docs/fr/manual/privacy.html">Confidentialité</a></p></form></section>
-    </main>
-    <footer class="ae-footer"><span class="ae-logo"><img class="ae-wordmark" src="assets/wordmark.svg" alt="aède."></span><a href="https://craft-and-code.github.io/FlacCompagnon/" target="_blank" rel="noopener noreferrer">FlacCompagnon</a><a href="docs/fr/index.html">Manuel & documentation</a><a href="docs/fr/manual/ecosystem.html">Architecture partagée</a><a href="docs/rust/aede_core/index.html">Rustdoc</a><a href="https://github.com/craft-and-code/aede">GitHub</a><a href="docs/fr/manual/privacy.html">Confidentialité</a><span>Logiciel libre · MPL-2.0</span></footer>
-  </div>
-</div>
-</body></html>
+    </div>
+  </footer>
+</body>
+</html>

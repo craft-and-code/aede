@@ -15,6 +15,7 @@ import shutil
 import sys
 import unicodedata
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
@@ -24,6 +25,7 @@ REPOSITORY_BRANCH = "main"
 BASE_URL = "https://craft-and-code.github.io/aede/"
 SOCIAL_IMAGE = "assets/og-image-v2.png"
 SOCIAL_IMAGE_EN = "assets/og-image-v2-en.png"
+HOME_SOCIAL_IMAGE = "assets/fanzine/social.png"
 TOPICS = {
     "desktop": ("server", "Desktop server application", "Application serveur desktop"),
     "library": ("manual", "Understanding your library", "Comprendre sa bibliothèque"),
@@ -77,6 +79,16 @@ class Rendered:
     html: str
     headings: list[tuple[int, str, str]]
     title_id: str
+
+
+class ArticleAnchors(HTMLParser):
+    def __init__(self, content: str):
+        super().__init__()
+        self.ids = {"main"}
+        self.feed(content)
+
+    def handle_starttag(self, tag, attrs):
+        self.ids.update(value for name, value in attrs if name == "id" and value)
 
 
 class Markdown:
@@ -423,9 +435,14 @@ def sidebar(pages: list[dict], language: str, output: str, current="") -> str:
     return f'<a class="guide-docs-home" href="{esc(home)}">{"Toute la documentation" if language == "fr" else "All documentation"}</a><label class="guide-search">{placeholder}<input type="search" placeholder="{placeholder}" aria-controls="guide-nav"></label><p class="guide-search-status" role="status"></p><nav id="guide-nav" aria-label="Documentation">{"".join(sections)}<a class="guide-rustdoc" href="{esc(rust)}">RustDoc →</a></nav>'
 
 
-def social_metadata(language, base_url=BASE_URL):
-    alt = "Aède — Votre musique. Toute une galaxie. App serveur, CLI et DSP partagé." if language == "fr" else "Aède — Your music. A whole galaxy. Server App, CLI and shared DSP."
-    url = esc(base_url + (SOCIAL_IMAGE_EN if language == "en" else SOCIAL_IMAGE))
+def social_metadata(language, base_url=BASE_URL, *, home=False):
+    if home:
+        asset = HOME_SOCIAL_IMAGE
+        alt = "Le nom Aède et un disque vinyle sur du papier journal déchiré." if language == "fr" else "The Aède wordmark and a vinyl record on torn newsprint."
+    else:
+        asset = SOCIAL_IMAGE_EN if language == "en" else SOCIAL_IMAGE
+        alt = "Aède — Votre musique. Toute une galaxie. App serveur, CLI et DSP partagé." if language == "fr" else "Aède — Your music. A whole galaxy. Server App, CLI and shared DSP."
+    url = esc(base_url + asset)
     return f'<meta property="og:image" content="{url}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="{esc(alt)}"><meta name="twitter:image" content="{url}"><meta name="twitter:image:alt" content="{esc(alt)}">'
 
 
@@ -437,6 +454,9 @@ def document_shell(page: dict, language: str, content: Rendered, pages: list[dic
     if counterpart_content and len(content.headings) == len(counterpart_content.headings):
         for current, translated in zip(content.headings, counterpart_content.headings):
             if current[0] == translated[0]: fragment_map[current[1]] = translated[1]
+    if counterpart_content:
+        shared_ids = ArticleAnchors(content.html).ids & ArticleAnchors(counterpart_content.html).ids
+        fragment_map.update((identifier, identifier) for identifier in sorted(shared_ids))
     counterpart = f"docs/{other}/{slug}.html" if slug else f"docs/{other}/index.html"
     title, description = page["title"][language], page["description"][language]
     canonical = base_url + output
@@ -660,15 +680,16 @@ def build(root=ROOT, destination=None, base_url=BASE_URL, stats_path=None) -> li
         output = "index.html" if language == "fr" else "en/index.html"
         source = (root / "site/index.en.html").read_text(encoding="utf-8") if language == "en" and (root / "site/index.en.html").exists() else localize_home(home_source, translations, language)
         source = source.replace("<!-- aede-social-image -->", social_metadata(language, base_url))
+        source = source.replace("<!-- aede-home-social-image -->", social_metadata(language, base_url, home=True))
         source = re.sub(r'\b(href|src)="([^"?#]+)"',
                         lambda m: m[1] + '="' + m[2] + ('?v=' + asset_versions[m[2]] if m[2] in asset_versions else '') + '"', source)
         source = source.replace("docs/fr/", f"docs/{language}/")
         if language == "en":
             def switch_language(match):
                 tag = match[0]
-                tag = re.sub(r'href="[^"]*"', 'href="../"', tag)
+                tag = re.sub(r'href="[^"]*"', 'href="../index.html"', tag)
                 tag = re.sub(r'((?:lang|hreflang|data-lang)=)"en"', r'\1"fr"', tag)
-                tag = re.sub(r'aria-label="[^"]*"', 'aria-label="Lire en français"', tag)
+                tag = re.sub(r'aria-label="[^"]*"', 'aria-label="FR — Lire en français"', tag)
                 return re.sub(r'>EN</a>', '>FR</a>', tag)
             source = re.sub(r'<a\b[^>]*class="ae-language"[^>]*>EN</a>', switch_language, source)
             def form_value(match):

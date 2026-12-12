@@ -34,7 +34,7 @@ The embedded artwork indicator counts image data stored in the file. The scan sk
 
 An MP4 movie header with an undefined duration or an unsupported version leaves its duration unknown. Accessible MP4 metadata from older scans is refreshed automatically.
 
-MPEG audio imports the ID3v2.4 mood field as `mood`. An ordinary scan rereads older MPEG entries once to pick up this field. [ID3v2.4 frame specification](https://id3.org/id3v2.4.0-frames)
+MPEG audio imports the ID3v2.4 mood field as `mood`. An ordinary scan rereads older MPEG entries once to pick up this field. [ID3v2.4 frame specification](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-frames.html)
 
 ## APE programmes with CUE sheets
 

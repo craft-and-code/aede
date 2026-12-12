@@ -69,7 +69,7 @@ A collection search also returns a `collection:…` reference and a Phémios `ro
 
 ### Prepare a file-tag review
 
-With an administrator signed in to Phémios, use `phemios_application` with `file_tags` to add exact catalogue references, stage values, inspect original embedded pictures and request `review`. Every batch requires confirmation in Phémios. Secondary administrators enter the primary administrator’s password in that dialog for each batch. The primary administrator confirms without a password. The complete [Phémios commands](https://craft-and-code.github.io/phemios/mcp/en/commands.html) also document moods and the original artwork viewers.
+With an administrator signed in to Phémios, use `phemios_application` with `file_tags` to add exact catalogue references, stage values, inspect original embedded pictures and request `review`. Every batch requires confirmation in Phémios. Secondary administrators enter the primary administrator’s password in that dialog for each batch. The primary administrator confirms without a password.
 
 ## Troubleshooting
 

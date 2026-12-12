@@ -69,7 +69,7 @@ Une recherche de collection fournit également une référence `collection:…` 
 
 ### Préparer une validation de tags
 
-Connectez un compte administrateur à Phémios et utilisez `phemios_application` avec `file_tags` pour ajouter des références exactes du catalogue, préparer des tags, consulter les images originales intégrées et demander `review`. Chaque lot est confirmé dans Phémios. Un administrateur secondaire entre le mot de passe du principal dans cette fenêtre pour chaque lot. Le compte principal confirme sans mot de passe. Consultez aussi les [commandes Phémios](https://craft-and-code.github.io/phemios/mcp/fr/commands.html) pour les ambiances et les visionneuses d’images originales.
+Connectez un compte administrateur à Phémios et utilisez `phemios_application` avec `file_tags` pour ajouter des références exactes du catalogue, préparer des tags, consulter les images originales intégrées et demander `review`. Chaque lot est confirmé dans Phémios. Un administrateur secondaire entre le mot de passe du principal dans cette fenêtre pour chaque lot. Le compte principal confirme sans mot de passe.
 
 ## Dépannage
 
