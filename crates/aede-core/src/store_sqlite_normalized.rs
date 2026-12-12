@@ -157,8 +157,8 @@ fn backup(path: &Path) -> Result<(), StoreError> {
     let parent = path
         .parent()
         .ok_or(StoreError::Invalid("missing catalogue directory"))?;
-    let destination = (0..1000)
-        .map(|number| parent.join(format!("catalog-v1-{number}.sqlite3.bak")))
+    let destination = (0..MIGRATION_BACKUP_LIMIT)
+        .map(|number| parent.join(migration_backup_name(number)))
         .find(|candidate| !candidate.exists())
         .ok_or(StoreError::Invalid(
             "catalogue migration backup limit reached",

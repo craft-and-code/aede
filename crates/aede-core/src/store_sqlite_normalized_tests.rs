@@ -792,7 +792,20 @@ fn missing_catalogue_publication_retains_orphaned_wal_recovery_files() {
         let mut replacement = catalog.clone();
         replacement.tracks[0].title = "Restored title".into();
         let legacy = dir.path().join(CATALOG_FILE);
-        super::super::save_catalog_only(&replacement, &legacy).unwrap();
+        let fingerprint = crate::fingerprint::Fingerprint {
+            data: "retained-legacy-fingerprint".into(),
+            seconds: 42,
+        };
+        let mut document = super::super::to_json(&replacement);
+        let mut files = document.get("file").unwrap().as_arr().unwrap().to_vec();
+        let mut inline = Json::obj();
+        inline.set("data", fingerprint.data.clone().into());
+        inline.set("seconds", fingerprint.seconds.into());
+        files[0].set("fingerprint", inline);
+        document.set("file", Json::Arr(files));
+        let legacy_bytes = document.to_string_compact();
+        std::fs::write(&legacy, &legacy_bytes).unwrap();
+        let conclusions = crate::conclusions::conclusions_path(dir.path());
         let publish = || match operation {
             "save" => save(&path, Some(&replacement), true),
             "migrate" => migrate(dir.path()).map(|_| ()),
@@ -805,9 +818,10 @@ fn missing_catalogue_publication_retains_orphaned_wal_recovery_files() {
         assert!(!path.exists());
         assert_eq!(std::fs::read(&wal).unwrap(), pending);
         assert_eq!(std::fs::read(&shm).unwrap(), shared);
-        assert_eq!(
-            std::fs::read_to_string(&legacy).unwrap(),
-            super::super::to_json(&replacement).to_string_compact()
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), legacy_bytes);
+        assert!(
+            !conclusions.exists(),
+            "{operation} must not materialize inline evidence before refusing publication"
         );
         // Retire only this fixture's synthetic evidence, as an explicit recovery
         // step. A refused attempt must not prevent a later legitimate publication.
@@ -818,9 +832,10 @@ fn missing_catalogue_publication_retains_orphaned_wal_recovery_files() {
             super::super::to_json(&load(&path).unwrap().unwrap()),
             super::super::to_json(&replacement)
         );
-        assert_eq!(
-            std::fs::read_to_string(&legacy).unwrap(),
-            super::super::to_json(&replacement).to_string_compact()
-        );
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), legacy_bytes);
+        if operation == "migrate" {
+            let loaded = super::super::load(&path).unwrap().unwrap();
+            assert_eq!(loaded.files[0].fingerprint.as_ref(), Some(&fingerprint));
+        }
     }
 }

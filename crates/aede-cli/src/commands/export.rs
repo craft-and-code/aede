@@ -146,48 +146,7 @@ pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
             return Err(format!("{raw}: cannot inspect {role} destination: {error}").into());
         }
     };
-    let destination = resolved_path(path)?;
-    let directory = resolved_path(&data_dir(args))?;
-    for name in [
-        store::CATALOG_FILE,
-        store::sqlite::FILE,
-        "catalog.sqlite3-wal",
-        "catalog.sqlite3-shm",
-        "catalog.sqlite3-journal",
-        aede_core::user::USER_FILE,
-        aede_core::sources::SOURCES_FILE,
-        aede_core::conclusions::CONCLUSIONS_FILE,
-        aede_core::accounts::ACCOUNTS_FILE,
-        "parental.json",
-        "integrity.json",
-        ".aede.lock",
-        ".aede-server.lock",
-        ".integrity-work/.aede.lock",
-    ] {
-        let protected = resolved_path(&directory.join(name))?;
-        if reserved_alias(&destination, &protected) {
-            return Err(format!(
-                "{raw}: {subject} cannot replace an active Aède store or writer lock"
-            )
-            .into());
-        }
-    }
-    let photographs = directory.join(aede_core::physical::assets::DIRECTORY);
-    // Managed photographs never use a symlink as their root. Resolve the real
-    // directory's spelling without reserving unrelated symlink destinations.
-    let photographs = if photographs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-        photographs.canonicalize().unwrap_or(photographs)
-    } else {
-        photographs
-    };
-    if destination
-        .ancestors()
-        .any(|ancestor| reserved_alias(ancestor, &photographs))
-    {
-        return Err(
-            format!("{raw}: {subject} cannot write into Aède's managed photographs").into(),
-        );
-    }
+    ReservedOutputPaths::new(&data_dir(args))?.check(path, subject)?;
     if existing {
         if aede_core::tags::is_audio_path(path) {
             return Err(format!("{raw}: {subject} cannot replace an audio file").into());
@@ -203,6 +162,113 @@ pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
         }
     }
     Ok(())
+}
+
+/// Catalogue and private state names shared by all explicit CLI output commands.
+pub(super) struct ReservedOutputPaths {
+    directory: PathBuf,
+    files: Vec<PathBuf>,
+    photographs: PathBuf,
+}
+
+impl ReservedOutputPaths {
+    pub(super) fn new(data: &Path) -> std::io::Result<Self> {
+        let directory = resolved_path(data)?;
+        let mut files = Vec::new();
+        for name in [
+            store::CATALOG_FILE,
+            store::sqlite::FILE,
+            "catalog.sqlite3-wal",
+            "catalog.sqlite3-shm",
+            "catalog.sqlite3-journal",
+            aede_core::user::USER_FILE,
+            aede_core::sources::SOURCES_FILE,
+            aede_core::conclusions::CONCLUSIONS_FILE,
+            aede_core::accounts::ACCOUNTS_FILE,
+            "parental.json",
+            "integrity.json",
+            ".aede.lock",
+            ".aede-server.lock",
+            ".integrity-work/.aede.lock",
+        ] {
+            let path = directory.join(name);
+            let resolved = resolved_path(&path)?;
+            // A malformed store pointing at a directory cannot reserve that
+            // other directory's entire tree for ordinary reports.
+            if resolved != path && !resolved.is_dir() {
+                files.push(resolved);
+            }
+            files.push(path);
+        }
+        let photographs = directory.join(aede_core::physical::assets::DIRECTORY);
+        // Managed photographs never use a symlink as their root.
+        let photographs = if photographs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            photographs.canonicalize().unwrap_or(photographs)
+        } else {
+            photographs
+        };
+        Ok(Self {
+            directory,
+            files,
+            photographs,
+        })
+    }
+
+    /// Skip per-file resolution for copy plans on a separate tree or volume.
+    pub(super) fn overlaps(&self, base: &Path) -> bool {
+        base.ancestors()
+            .any(|ancestor| reserved_alias(ancestor, &self.directory))
+            || [&self.directory, &self.photographs]
+                .into_iter()
+                .chain(&self.files)
+                .any(|path| {
+                    path.ancestors()
+                        .any(|ancestor| reserved_alias(ancestor, base))
+                })
+    }
+
+    pub(super) fn check(&self, path: &Path, subject: &str) -> Res {
+        let destination = resolved_path(path)?;
+        for component in destination.ancestors() {
+            // A future store must stay a filename even when an output has
+            // requested a directory under that name.
+            if self
+                .files
+                .iter()
+                .any(|file| reserved_alias(component, file))
+            {
+                return Err(format!(
+                    "{}: {subject} cannot write to an active Aède store or writer lock",
+                    ui::literal(&path.to_string_lossy())
+                )
+                .into());
+            }
+            if reserved_alias(component, &self.photographs) {
+                return Err(format!(
+                    "{}: {subject} cannot write into Aède's managed photographs",
+                    ui::literal(&path.to_string_lossy())
+                )
+                .into());
+            }
+            if component
+                .parent()
+                .is_some_and(|parent| reserved_alias(parent, &self.directory))
+                && let Some(name) = component.file_name().and_then(|name| name.to_str())
+            {
+                let expected = name.to_ascii_lowercase();
+                if store::sqlite::is_migration_backup_name(&expected)
+                    && reserved_alias(component, &self.directory.join(expected))
+                {
+                    return Err(format!(
+                        "{}: {subject} cannot write to a SQLite catalogue migration backup",
+                        ui::literal(&path.to_string_lossy())
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A case variant of a future state path must not become the store itself.

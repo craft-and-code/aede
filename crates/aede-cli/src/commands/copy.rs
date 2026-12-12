@@ -20,7 +20,7 @@ use aede_core::copy::{self, Extras, Item, ItemKind, Plan, Recipe};
 use aede_core::model::Catalog;
 use aede_core::text;
 
-use super::{Res, canonical, load, user_data};
+use super::{Res, data_dir, export::ReservedOutputPaths, load, user_data};
 use crate::args::Args;
 use crate::ui::{self, Align, Table};
 
@@ -107,8 +107,13 @@ pub fn copy(args: &Args) -> Res {
     } else {
         plan.remap_playlists()?
     };
+    let protected = ReservedOutputPaths::new(&data_dir(args))?;
+    let overlaps_protected = protected.overlaps(&destination);
     for item in &plan.items {
         copy::validate_destination(&destination, &item.relative)?;
+        if overlaps_protected {
+            protected.check(&destination.join(&item.relative), "a copy")?;
+        }
     }
     announce(&plan, &destination, restrict, &recipe);
     if omitted > 0 {
@@ -272,7 +277,7 @@ fn destination(args: &Args) -> Result<PathBuf, Box<dyn std::error::Error>> {
     if !path.is_dir() {
         return Err(format!("\"{raw}\" is not a folder").into());
     }
-    Ok(canonical(&path))
+    Ok(path.canonicalize()?)
 }
 
 /// The tracks to copy: an expression, a saved collection, or the whole library.

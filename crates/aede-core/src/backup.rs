@@ -381,14 +381,8 @@ fn check_unchanged_source(
     inspected: &std::fs::Metadata,
     current: &std::fs::Metadata,
 ) -> Result<(), StoreError> {
-    let changed =
-        inspected.len() != current.len() || inspected.modified()? != current.modified()?;
-    #[cfg(unix)]
-    let changed = {
-        use std::os::unix::fs::MetadataExt;
-        changed || inspected.dev() != current.dev() || inspected.ino() != current.ino()
-    };
-    if changed {
+    inspected.modified()?;
+    if !crate::scan::same_file_snapshot(inspected, current) {
         return Err(std::io::Error::other("backup source changed while reading; retry").into());
     }
     Ok(())
@@ -627,15 +621,17 @@ pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::erro
         })
         .transpose()?;
     let mut count = 0;
+    if let Some(c) = held.catalog.held() {
+        // A live WAL reader or a failed recovery can still prevent replacement.
+        // Keep the current integrity references if the catalogue cannot be restored.
+        crate::store::restore_catalog(c, &crate::store::catalog_path(data))?;
+        count += 1;
+    }
     if let Some(value) = held.integrity.held() {
         let mut references = crate::integrity_store::from_json(value)?;
         // An explicitly restored reference set supersedes derived cache evidence from the old library state.
         references.legacy_captured = true;
         crate::integrity_store::save(&references, data)?;
-        count += 1;
-    }
-    if let Some(c) = held.catalog.held() {
-        crate::store::restore_catalog(c, &crate::store::catalog_path(data))?;
         count += 1;
     }
     if let Some(c) = held.conclusions.held() {

@@ -239,6 +239,21 @@ fn an_active_store_reached_through_a_folder_alias_is_protected() {
     assert_eq!(std::fs::read_to_string(store).unwrap(), "preserve");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_store_linked_to_a_directory_does_not_block_independent_reports_there() {
+    let fixture = Outputs::new();
+    let outside = fixture.directory.join("reports");
+    std::fs::create_dir(&outside).unwrap();
+    let store = fixture.directory.join("user.json");
+    std::os::unix::fs::symlink(&outside, &store).unwrap();
+    let report = outside.join("report.json");
+    emit(&fixture.args(&report), "[]").unwrap();
+    assert_eq!(std::fs::read(&report).unwrap(), b"[]");
+    assert!(emit(&fixture.args(&store), "[]").is_err());
+    assert!(store.symlink_metadata().unwrap().file_type().is_symlink());
+}
+
 #[test]
 fn replacing_an_export_preserves_a_hard_linked_store_and_allows_music_sidecars() {
     let fixture = Outputs::new();

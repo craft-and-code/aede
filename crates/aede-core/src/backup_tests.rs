@@ -186,6 +186,44 @@ fn backup_read_refuses_a_source_replaced_before_it_is_opened() {
     assert!(result.is_err(), "replaced archives require a fresh read");
 }
 
+#[cfg(unix)]
+#[test]
+fn reading_an_archive_refuses_an_in_place_update_with_the_same_length_and_mtime() {
+    let directory = crate::store_lock::test_support::Directory::new("edited_backup");
+    let path = directory.path().join("backup.json");
+    let mut archive = whole();
+    let original = to_json(&archive).to_string_compact();
+    archive.made_at += 1;
+    let replacement = to_json(&archive).to_string_compact();
+    assert_eq!(original.len(), replacement.len());
+    std::fs::write(&path, &original).unwrap();
+    let before = std::fs::metadata(&path).unwrap();
+    let time = std::fs::FileTimes::new().set_modified(before.modified().unwrap());
+    let result = read_with_open(&path, |path| {
+        for _ in 0..=100 {
+            std::fs::write(path, &replacement)?;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_times(time)?;
+            if !crate::scan::same_file_snapshot(&before, &std::fs::metadata(path)?) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let opened = std::fs::File::open(path)?;
+        let changed = opened.metadata()?;
+        assert_eq!(before.modified()?, changed.modified()?);
+        assert!(!crate::scan::same_file_snapshot(&before, &changed));
+        Ok(opened)
+    });
+    assert!(
+        matches!(result, Err(StoreError::Io(error)) if error.to_string().contains("changed while reading"))
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), replacement);
+    assert_eq!(read(&path).unwrap().made_at, archive.made_at);
+}
+
 #[test]
 fn a_growing_backup_read_stops_at_the_inspected_length_and_refuses_short_reads() {
     let mut grown = std::io::Cursor::new(vec![b' '; 1024]);
@@ -775,6 +813,66 @@ fn restore_refuses_active_integrity_work_before_replacing_any_store() {
     drop(work);
     assert!(restore_to(&whole(), &directory).is_ok());
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn refused_catalogue_replacement_leaves_the_current_integrity_evidence_intact() {
+    use crate::{integrity_store, store};
+
+    let directory = crate::store_lock::test_support::Directory::new("busy_restore");
+    let data = directory.path();
+    store::sqlite::migrate(data).unwrap();
+    let database = store::catalog_path(data);
+    let mut current = catalog();
+    current.scanned_at = 17;
+    store::save_catalog_only(&current, &database).unwrap();
+    integrity_store::save(&Default::default(), data).unwrap();
+    let integrity = integrity_store::path(data);
+    let original_integrity = std::fs::read(&integrity).unwrap();
+    let mut archive = whole();
+    archive.integrity = Part::Held(
+        integrity_store::to_json(&integrity_store::Store {
+            legacy_captured: true,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+
+    let reader = rusqlite::Connection::open(&database).unwrap();
+    reader
+        .execute_batch("PRAGMA journal_mode=WAL; BEGIN;")
+        .unwrap();
+    let read_scan = || {
+        reader
+            .query_row("SELECT scanned_at FROM catalog_header", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(read_scan(), 17);
+    let result = restore_to(&archive, data);
+    assert!(
+        result.is_err(),
+        "an active WAL reader is still holding the catalogue"
+    );
+    assert_eq!(read_scan(), 17);
+    assert_eq!(std::fs::read(&integrity).unwrap(), original_integrity);
+    assert!(!crate::conclusions::conclusions_path(data).exists());
+    drop(reader);
+    assert!(restore_to(&archive, data).is_ok());
+    assert!(
+        integrity_store::Store::capture(data)
+            .unwrap()
+            .unwrap()
+            .legacy_captured
+    );
+    assert_eq!(
+        store::load_catalog_only(&database)
+            .unwrap()
+            .unwrap()
+            .scanned_at,
+        archive.catalog.held().unwrap().scanned_at
+    );
 }
 
 #[test]

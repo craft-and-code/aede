@@ -74,6 +74,68 @@ impl Drop for Fixture {
     }
 }
 
+#[test]
+fn copy_preflights_private_store_collisions_before_publishing_any_files() {
+    use aede_core::{store, user};
+
+    let fixture = Fixture::new("copy_protected_store");
+    let source = fixture.audio("01.flac");
+    let companion = fixture.music.join(user::USER_FILE);
+    std::fs::write(&companion, b"ordinary companion document").unwrap();
+    fixture.scan();
+    let data = user::user_path(&fixture.data);
+    user::save(&user::UserData::default(), &data).unwrap();
+    let owner_store = std::fs::read(&data).unwrap();
+    let graph = store::catalog_path(&fixture.data);
+    let graph_before = std::fs::read(&graph).unwrap();
+    let audio_before = std::fs::read(&source).unwrap();
+    let external = fixture.copy(&["--replace", "--extras", "all", "--raw-names"]);
+    assert!(external.status.success(), "{external:?}");
+    assert_eq!(
+        std::fs::read(fixture.output.join(user::USER_FILE)).unwrap(),
+        b"ordinary companion document"
+    );
+    let mut failures = Vec::new();
+    for preview in [true, false] {
+        let mut words = vec![
+            "copy",
+            fixture.data.to_str().unwrap(),
+            "--replace",
+            "--extras",
+            "all",
+            "--raw-names",
+        ];
+        if preview {
+            words.push("--dry-run");
+        }
+        let output = fixture.run(&words);
+        if output.status.success()
+            || !String::from_utf8_lossy(&output.stderr).contains("active Aède store")
+            || std::fs::read(&data).unwrap() != owner_store
+            || fixture.data.join("01.flac").exists()
+        {
+            failures.push(format!("preview={preview}: {output:?}"));
+        }
+    }
+    assert_eq!(std::fs::read(source).unwrap(), audio_before);
+    assert_eq!(std::fs::read(graph).unwrap(), graph_before);
+    assert!(failures.is_empty(), "{failures:#?}");
+    let separate_file = fixture.run(&[
+        "copy",
+        fixture.data.to_str().unwrap(),
+        "--replace",
+        "--extras",
+        "none",
+        "--raw-names",
+    ]);
+    assert!(separate_file.status.success(), "{separate_file:?}");
+    assert_eq!(
+        std::fs::read(fixture.data.join("01.flac")).unwrap(),
+        audio_before
+    );
+    assert_eq!(std::fs::read(data).unwrap(), owner_store);
+}
+
 #[cfg(unix)]
 #[test]
 fn copy_rename_previews_and_playlist_refusals_display_literal_paths_without_writing() {

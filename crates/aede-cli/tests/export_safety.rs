@@ -15,6 +15,71 @@ impl Drop for OutputDirectory {
 }
 
 #[test]
+fn export_preserves_sqlite_migration_backups_and_future_catalogue_paths() {
+    let directory = OutputDirectory(std::env::temp_dir().join(format!(
+        "aede-catalogue-archive-output-{}",
+        std::process::id()
+    )));
+    let data = directory.0.join("data");
+    let catalogue = store::catalog_path(&data);
+    store::save_catalog_only(&model::Catalog::default(), &catalogue).unwrap();
+    let before = std::fs::read(&catalogue).unwrap();
+    let migration = data.join("catalog-v1-0.sqlite3.bak");
+    std::fs::write(&migration, b"retained migration backup").unwrap();
+
+    let run = |words: &[&str], output: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(words)
+            .arg(output)
+            .arg("--data")
+            .arg(&data)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+    let future = data.join(store::sqlite::FILE);
+    let misplaced = future.join("report.json");
+    let independent = directory.0.join("catalog-v1-0.sqlite3.bak");
+    let exported = run(&["export", "--json", "--output"], &independent);
+    assert!(exported.status.success(), "{exported:?}");
+    assert!(independent.is_file());
+    let mut failures = Vec::new();
+    for (words, destination, protected) in [
+        (
+            &["export", "--json", "--output"][..],
+            migration.as_path(),
+            "migration backup",
+        ),
+        (
+            &["backup", "--yes"][..],
+            migration.as_path(),
+            "migration backup",
+        ),
+        (
+            &["export", "--json", "--output"][..],
+            misplaced.as_path(),
+            "active Aède store",
+        ),
+    ] {
+        std::fs::write(&migration, b"retained migration backup").unwrap();
+        let result = run(words, destination);
+        if result.status.success()
+            || !String::from_utf8_lossy(&result.stderr).contains(protected)
+            || std::fs::read(&migration).unwrap() != b"retained migration backup"
+        {
+            failures.push(format!("{destination:?}: {result:?}"));
+        }
+    }
+
+    assert_eq!(std::fs::read(catalogue).unwrap(), before);
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(
+        !future.exists(),
+        "an export cannot occupy a future catalogue's path"
+    );
+}
+
+#[test]
 fn m0_audit_csv_separator_refusals_preserve_existing_reports_and_literal_text() {
     let directory = OutputDirectory(std::env::temp_dir().join(format!(
         "aede-csv-separator-admission-{}",
