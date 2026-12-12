@@ -28,7 +28,7 @@
 //! nobody said this.
 
 use aede_core::model::{Catalog, Id};
-use aede_core::{fingerprint, store};
+use aede_core::{conclusions, fingerprint};
 use aede_server::FINGERPRINT_PROGRESS_PREFIX;
 
 use super::Res;
@@ -58,7 +58,7 @@ pub fn fingerprint(args: &Args) -> Res {
     if full && missing {
         return Err("--full and --missing are mutually exclusive".into());
     }
-    let mut catalog = super::load(args)?;
+    let catalog = super::load(args)?;
     let scope = super::scope_of(args, &catalog)?;
     let wanted = super::fetch::names_given(args);
     if args.has("list") {
@@ -108,7 +108,8 @@ pub fn fingerprint(args: &Args) -> Res {
         return Err(fingerprint::missing().into());
     };
 
-    let (mut done, mut failed) = (0usize, 0usize);
+    let mut measured = Vec::new();
+    let mut failed = 0usize;
     // Bound progress records so large libraries leave room for the final
     // summary in the worker's diagnostic capture.
     let progress_step = total.div_ceil(1000);
@@ -117,13 +118,12 @@ pub fn fingerprint(args: &Args) -> Res {
             print!("\r  decoding: {}/{}", nth + 1, total);
             let _ = std::io::Write::flush(&mut std::io::stdout());
         }
-        match fingerprint::of(&program, std::path::Path::new(&target.path)) {
-            Ok(print) => {
-                done += 1;
-                if let Some(file) = catalog.files.get_mut(target.id as usize) {
-                    file.fingerprint = Some(print);
-                }
-            }
+        let result = catalog
+            .file(target.id)
+            .ok_or_else(|| "missing catalogued file".to_owned())
+            .and_then(|file| fingerprint::of_catalogued(&program, &catalog, file));
+        match result {
+            Ok(print) => measured.push((target.id, print)),
             Err(why) => {
                 failed += 1;
                 eprintln!(
@@ -141,11 +141,11 @@ pub fn fingerprint(args: &Args) -> Res {
     }
     println!();
 
-    // Written once at the end rather than per file: the catalog is one
-    // document, and rewriting it a thousand times would cost more than the
-    // decoding did.
+    // Keep the graph and its publication marker independent of measurements.
+    let done = measured.len();
     if done > 0 {
-        store::save(&catalog, &store::catalog_path(&super::data_dir(args)))?;
+        let path = conclusions::conclusions_path(&super::data_dir(args));
+        conclusions::save_fingerprints(&catalog, &measured, &path)?;
     }
     if delegated {
         println!("{FINGERPRINT_PROGRESS_PREFIX}{total} {total} {failed}");

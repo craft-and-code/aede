@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::analysis::FileAnalysis;
 use crate::fingerprint::Fingerprint;
 use crate::json::{self, Json};
-use crate::model::{Catalog, IntegrityRecord};
+use crate::model::{AudioFile, Catalog, Id, IntegrityRecord};
 use crate::playback::loudness::{CachedProgramme, CachedTrack, Measurement, ProgrammeFile};
 use crate::store::{self, StoreError};
 
@@ -64,21 +64,31 @@ impl Conclusions {
     /// Current files are authoritative; absent paths are kept for later scans.
     pub fn update_from_catalog(&mut self, catalog: &Catalog) {
         for file in &catalog.files {
-            self.files.remove(&file.path);
-            if file.integrity.is_some() || file.fingerprint.is_some() {
-                self.files.insert(
-                    file.path.clone(),
-                    FileConclusion {
-                        size: file.size,
-                        mtime: file.mtime,
-                        mtime_subseconds: catalog.file_mtime_subseconds.get(&file.path).copied(),
-                        integrity: file.integrity.clone(),
-                        fingerprint: file.fingerprint.clone(),
-                    },
-                );
-            }
+            self.update_file(catalog, file, file.fingerprint.as_ref());
         }
         self.analyses = catalog.analyses.clone();
+    }
+
+    fn update_file(
+        &mut self,
+        catalog: &Catalog,
+        file: &AudioFile,
+        fingerprint: Option<&Fingerprint>,
+    ) {
+        if file.integrity.is_some() || fingerprint.is_some() {
+            self.files.insert(
+                file.path.clone(),
+                FileConclusion {
+                    size: file.size,
+                    mtime: file.mtime,
+                    mtime_subseconds: catalog.file_mtime_subseconds.get(&file.path).copied(),
+                    integrity: file.integrity.clone(),
+                    fingerprint: fingerprint.cloned(),
+                },
+            );
+        } else {
+            self.files.remove(&file.path);
+        }
     }
 
     /// Imports legacy fields only when no independent store exists yet.
@@ -493,6 +503,23 @@ pub fn save_analyses(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
         save(&held, path)?;
     }
     Ok(())
+}
+
+/// Publish only the files for which a new fingerprint was established.
+/// The caller holds the data-directory writer lock.
+pub fn save_fingerprints(
+    catalog: &Catalog,
+    measured: &[(Id, Fingerprint)],
+    path: &Path,
+) -> Result<(), StoreError> {
+    let mut held = load(path)?.unwrap_or_else(|| Conclusions::from_catalog(catalog));
+    for (id, fingerprint) in measured {
+        let file = catalog
+            .file(*id)
+            .ok_or(StoreError::Invalid("missing fingerprinted file"))?;
+        held.update_file(catalog, file, Some(fingerprint));
+    }
+    save(&held, path)
 }
 
 /// Loads the independent store, or returns `None` when it does not exist.

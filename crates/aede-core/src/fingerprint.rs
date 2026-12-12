@@ -59,9 +59,38 @@ pub fn find() -> Option<std::path::PathBuf> {
 /// Compute a complete fingerprint of one regular local file.
 pub fn of(program: &std::path::Path, path: &std::path::Path) -> Result<Fingerprint, String> {
     let path = local_file(path)?;
+    run_fpcalc(program, &path)
+}
+
+/// Compute an observation only while the source matches its scanned file.
+pub fn of_catalogued(
+    program: &std::path::Path,
+    catalog: &crate::model::Catalog,
+    file: &crate::model::AudioFile,
+) -> Result<Fingerprint, String> {
+    let path = std::path::Path::new(&file.path);
+    let resolved = local_file(path)?;
+    let before = std::fs::metadata(&resolved).map_err(|error| error.to_string())?;
+    let matches_snapshot = |path| {
+        std::fs::metadata(path)
+            .is_ok_and(|current| crate::scan::same_file_snapshot(&before, &current))
+    };
+    if !crate::user::PlaybackSource::from_catalog(catalog, file).matches_metadata(&before)
+        || !matches_snapshot(path)
+    {
+        return Err("file changed since the scan; run aede scan before fingerprinting it".into());
+    }
+    let result = run_fpcalc(program, &resolved);
+    if !matches_snapshot(path) || !matches_snapshot(&resolved) {
+        return Err("file changed during fingerprinting; run aede scan before retrying".into());
+    }
+    result
+}
+
+fn run_fpcalc(program: &std::path::Path, path: &std::path::Path) -> Result<Fingerprint, String> {
     let out = Command::new(program)
         .args(["-length", "0"])
-        .arg(&path)
+        .arg(path)
         .output()
         .map_err(|error| format!("fpcalc could not be run: {error}"))?;
     if !out.status.success() {

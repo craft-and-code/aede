@@ -82,6 +82,95 @@ impl Drop for LegacyLibrary {
     }
 }
 
+#[cfg(unix)]
+fn run_fingerprint(library: &LegacyLibrary, helper: &str) -> std::process::Output {
+    use std::os::unix::fs::PermissionsExt;
+
+    let program = library.root.join("fpcalc");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n[ \"$1\" != \"-version\" ] || exit 0\n{helper}\nprintf 'DURATION=42\\nFINGERPRINT=test-fingerprint\\n'\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_aede"))
+        .args(["fingerprint", "--full", "--data"])
+        .arg(&library.data)
+        .env("PATH", &library.root)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn fingerprint_refuses_audio_replaced_before_or_during_the_helper() {
+    for sqlite in [false, true] {
+        for already_changed in [false, true] {
+            let library = LegacyLibrary::new();
+            if sqlite {
+                library.run(&["migrate-sqlite"]);
+            }
+            let catalog = store::catalog_path(&library.data);
+            let contents = std::fs::read(&catalog).unwrap();
+            let retained = conclusions::conclusions_path(&library.data);
+            let before = std::fs::read(&retained).ok();
+            let audio = library.root.join("music/track.flac");
+            let helper = if already_changed {
+                std::fs::write(&audio, b"changed before the helper").unwrap();
+                "exit 17"
+            } else {
+                "printf 'changed during the helper' > \"$3\""
+            };
+            let result = run_fingerprint(&library, helper);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                stderr.contains("file changed") && stderr.contains("run aede scan"),
+                "sqlite={sqlite}, already_changed={already_changed}: {stderr}"
+            );
+            assert_eq!(std::fs::read(catalog).unwrap(), contents);
+            assert_eq!(std::fs::read(retained).ok(), before);
+            assert_eq!(
+                std::fs::read(&audio).unwrap(),
+                if already_changed {
+                    b"changed before the helper".as_slice()
+                } else {
+                    b"changed during the helper".as_slice()
+                }
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fingerprint_updates_conclusions_without_republishing_the_catalogue() {
+    for sqlite in [false, true] {
+        let library = LegacyLibrary::new();
+        if sqlite {
+            library.run(&["migrate-sqlite"]);
+        }
+        let catalog = store::catalog_path(&library.data);
+        let before = std::fs::read(&catalog).unwrap();
+        let audio = library.root.join("music/track.flac");
+        let original = std::fs::read(&audio).unwrap();
+        let result = run_fingerprint(&library, "");
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            std::fs::read(&catalog).unwrap() == before,
+            "fingerprinting must only publish its own independent store"
+        );
+        let saved = store::load(&catalog).unwrap().unwrap();
+        let file = &saved.files[0];
+        assert_eq!(file.fingerprint.as_ref().unwrap().data, "test-fingerprint");
+        assert_eq!(file.integrity.as_ref().unwrap().checked_at, 1_700_000_500);
+        assert_eq!(saved.analyses.len(), 1);
+        assert_eq!(std::fs::read(audio).unwrap(), original);
+    }
+}
+
 #[test]
 fn importing_and_forgetting_analyses_only_updates_conclusions() {
     for sqlite in [false, true] {

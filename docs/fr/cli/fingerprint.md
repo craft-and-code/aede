@@ -10,6 +10,8 @@ Aède requiert l’outil `fpcalc` de Chromaprint sur la machine qui l’héberge
 
 Aède lance `fpcalc -length 0` sur le fichier entier et conserve l’algorithme Chromaprint par défaut pour AcoustID.
 
+Le fichier doit correspondre au dernier scan et rester stable pendant le calcul. S’il a changé, lancez `aede scan` avant de réessayer. Les empreintes calculées sont enregistrées dans `conclusions.json` sans republier le catalogue.
+
 La liste des empreintes mémorisées ne prend pas non plus de verrou d’écriture et reste disponible pendant une collecte.
 
 ## Syntaxe et arguments

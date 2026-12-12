@@ -10,6 +10,8 @@ Aède requires Chromaprint’s `fpcalc` on the machine running Aède, on PATH or
 
 Aède runs `fpcalc -length 0` to process the complete input and retains the default Chromaprint algorithm for AcoustID.
 
+The source must still match its scan and stay stable during fingerprinting. If it has changed, run `aede scan` before retrying. Successful results update `conclusions.json` without republishing the catalogue.
+
 Listing stored fingerprints also takes no writer lock, so it remains available while a collection is running.
 
 ## Syntax and arguments
