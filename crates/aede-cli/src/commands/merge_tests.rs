@@ -284,7 +284,7 @@ fn artist_filing_reads_and_forgets_only_the_local_owners_statements() {
         ..Default::default()
     };
     user::save(&data, &path).unwrap();
-    let scan_choices = stated(path.parent().unwrap());
+    let scan_choices = stated(path.parent().unwrap()).unwrap();
     let args = Args::parse(["merge", "--forget", "O. Osbourne"].map(str::to_string));
     forget(&args, &mut data, &path).unwrap();
     let retained = user::load(&path).unwrap().unwrap().same_artist;

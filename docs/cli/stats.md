@@ -1,14 +1,14 @@
 # stats — Show the library's size, quality, and completeness
 
-stats describes the whole catalog: tracks, albums, artists, duration, space and quality categories. Lossless, hi-res and lossy summaries describe file characteristics; they do not prove the recording’s audible quality or original source.
+stats reports physical audio files separately from tracks. One disc image can contain several tracks. The album-artist total includes everyone credited as an album artist and any primary album artist inferred from the track tags. Lossless, hi-res and lossy summaries describe file characteristics; they do not prove the recording’s audible quality or original source.
 
 Use this after the first scan to check that the expected folders were read. Pagination applies separately to each subsidiary list (formats, quality, sample rates, decades, countries, roles and rankings), in both human and JSON output. It never changes library totals or completeness ratios. --json returns a structured report for tools, but stats has no --output export option: shell redirection can save its standard output.
 
-In JSON, `top.artists`, `top.writers` and `top.genres` report performers, writers and producers, and genres. Each row gives the `name` and number of `tracks`.
+In JSON, `top.artists`, `top.writers` and `top.genres` report performers, writers and producers, and genres. Each row gives the `name` and number of `tracks`. The writing and production ranking counts tracks credited for writing, composition, lyrics, arrangement or production. Engineering and mixing appear in the role breakdown.
 
 Year completeness counts tracks whose own metadata supplies a usable year, including tracks outside an album.
 
-The data-folder weight includes `catalog.json`, `conclusions.json`, `user.json` and `sources.json`. Aggregate durations and sizes saturate at the largest supported integer if malformed or imported measures would overflow it; ordinary library values are summed exactly. The JSON report writes duration and byte totals as exact unsigned integers.
+The data-folder weight includes the selected JSON or SQLite catalogue, its SQLite journal and shared-memory files when present, `conclusions.json`, `user.json` and `sources.json`. Aggregate durations and sizes saturate at the largest supported integer if malformed or imported measures would overflow it; ordinary library values are summed exactly. The JSON report writes duration and byte totals as exact unsigned integers.
 
 No metadata or music is changed. When a count surprises you, inspect roots and doctor, then scan again. A missing catalog means scanning is needed, not that stats should be pointed at the music with --data.
 

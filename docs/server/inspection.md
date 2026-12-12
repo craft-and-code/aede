@@ -64,6 +64,8 @@ Top-level fields are `scanned_at,files,tracks,albums,compilations,artists,album_
 
 Ordinary bucket rows contain `label,count,bytes`; country buckets count artists and their `bytes:0` means not measured, not that artists' files take no space. Role rows contain `role,artists,credits`; top-artist/writer rows contain `reference,name,tracks`. Durations/bytes are local catalog totals. Source failure returns `sources_unavailable`; worker saturation returns `429 inspection_busy`.
 
+`album_artists` includes co-credits as well as the primary album artist. `top.writers` counts track credits for writers, composers, lyricists, arrangers and producers, including co-producers and executive producers. Engineering and mixing are listed by role.
+
 ### HEAD /api/v1/stats
 
 Validates and calculates the same view but omits the tables/body.

@@ -10,6 +10,10 @@ La date de rapport la plus récente gagne lors d’un recouvrement, y compris qu
 
 Lorsqu’ils sont renseignés, le chemin du fichier, sa taille, sa date de modification et son MD5 doivent avoir des valeurs valides. La casse du MD5 ne change pas l’identification des octets. La détection automatique pendant le scan lit le champ `format` à la racine du rapport, près du début du fichier.
 
+Chaque fichier de rapport est limité à 64 Mio, comme dans FlacCompagnon. Une réassociation par MD5 exige que la taille et la date de modification du fichier actuel correspondent au catalogue, avec la précision disponible. Si le fichier a changé, un scan permet de mettre à jour sa fiche.
+
+L’import et le retrait enregistrent les analyses dans `conclusions.json`. Un rapport vide ou un lot composé uniquement de résultats plus anciens ou obsolètes laisse intacts les fichiers de données existants.
+
 La recherche récursive refuse un dossier, une entrée de dossier ou un type de fichier illisible en indiquant le chemin et l’erreur. Le parcours précède la publication : son échec préserve les fichiers de données existants même si un autre rapport lisible a déjà été trouvé. Rétablir l’accès puis relancer l’import.
 
 Les noms de dossiers et de sources/outils du bilan d’import, de --list et de --pending sont affichés littéralement : les codes de couleur intégrés apparaissent sous forme d’échappements visibles. Les filtres comparent les noms mémorisés d’origine. Cet échappement d’affichage ne réécrit ni les rapports ni les analyses conservées.

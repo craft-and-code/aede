@@ -420,7 +420,8 @@ fn distinct_pre_epoch_modification_times_are_not_reused_as_one_identity() {
 fn cover_art_rank() {
     assert_eq!(cover_rank("cover.jpg"), Some(0));
     assert_eq!(cover_rank("folder.png"), Some(1));
-    assert_eq!(cover_rank("scan-back.jpg"), Some(COVER_NAMES.len()));
+    assert_eq!(cover_rank("cover-back.jpg"), Some(COVER_NAMES.len()));
+    assert_eq!(cover_rank("scan-back.jpg"), Some(2 * COVER_NAMES.len()));
     assert_eq!(cover_rank("notes.txt"), None);
     assert_eq!(cover_rank("no_extension"), None);
 }
@@ -662,6 +663,39 @@ fn cover_choice_is_deterministic_when_preference_ranks_tie() {
     .unwrap();
     let actual = catalog.releases[0].cover_path.as_deref().map(Path::new);
     assert_eq!(actual, Some(expected.as_path()));
+}
+
+#[test]
+fn exact_cover_names_take_priority_over_prefixed_images_on_cached_scans() {
+    let sandbox = Sandbox::new();
+    let audio = sandbox.track("01.flac");
+    let back = sandbox.0.join("cover-back.jpg");
+    std::fs::write(
+        &back,
+        include_bytes!("../tests/fixtures/images/progressive.jpg"),
+    )
+    .unwrap();
+    let root = std::slice::from_ref(&sandbox.0);
+    let (previous, _) = scan(root, None, &Default::default(), |_| {}).unwrap();
+    assert_eq!(
+        previous.releases[0].cover_path.as_deref().map(Path::new),
+        Some(back.as_path())
+    );
+
+    let exact = sandbox.0.join("cover.jpg");
+    std::fs::write(
+        &exact,
+        include_bytes!("../tests/fixtures/images/baseline.jpg"),
+    )
+    .unwrap();
+    assert_eq!(cover_in(&sandbox.0), Some(exact.clone()));
+    let (catalog, report) = scan(root, Some(&previous), &Default::default(), |_| {}).unwrap();
+    assert_eq!(report.reused, 1);
+    assert_eq!(report.changed_paths, [audio.to_str().unwrap()]);
+    assert_eq!(
+        catalog.releases[0].cover_path.as_deref().map(Path::new),
+        Some(exact.as_path())
+    );
 }
 
 #[test]

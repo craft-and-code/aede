@@ -190,6 +190,7 @@ pub fn scan(
         cue_sheets,
         failures: traversal_failures,
         inaccessible,
+        enumerated,
         mut exclusions,
         ..
     } = walker;
@@ -396,6 +397,7 @@ pub fn scan(
                 !present.contains(file.path.as_str())
                     && (Path::new(&file.path)
                         .ancestors()
+                        .take_while(|ancestor| !enumerated.contains(*ancestor))
                         .any(|ancestor| inaccessible.contains(ancestor))
                         || unavailable.contains(&file.path))
                     && !exclusions.contains_file(&file.path)
@@ -788,6 +790,8 @@ struct Walker<'a> {
     /// Native paths used for ancestor lookups. One failed subtree must not
     /// trigger a scan of every recorded failure for every previous file.
     inaccessible: HashSet<PathBuf>,
+    /// Complete listings can establish absence below an unreadable ancestor.
+    enumerated: HashSet<PathBuf>,
     /// Explicit offline policy, including resolved targets for followed aliases.
     /// Kept separately from traversal roots, which callers may deduplicate.
     offline: HashSet<PathBuf>,
@@ -806,6 +810,7 @@ impl<'a> Walker<'a> {
             visited: HashSet::new(),
             failures: Vec::new(),
             inaccessible: HashSet::new(),
+            enumerated: HashSet::new(),
             offline: HashSet::new(),
             exclusions: retained_exclusions::Exclusions::new(&options.excluded),
         }
@@ -908,6 +913,9 @@ impl<'a> Walker<'a> {
                 }
             };
             paths.push((entry.path(), entry.file_type()));
+        }
+        if !self.inaccessible.contains(dir) {
+            self.enumerated.insert(dir.to_path_buf());
         }
         paths.sort_by(|(left, _), (right, _)| left.cmp(right));
         for (path, file_type) in paths {
@@ -1052,13 +1060,15 @@ fn cover_rank(name: &str) -> Option<usize> {
     if !COVER_EXTENSIONS.contains(&ext) {
         return None;
     }
-    for (rank, candidate) in COVER_NAMES.iter().enumerate() {
-        if stem == *candidate || stem.starts_with(candidate) {
-            return Some(rank);
-        }
+    if let Some(rank) = COVER_NAMES.iter().position(|candidate| stem == *candidate) {
+        return Some(rank);
     }
-    // Any image is still a candidate, but of last rank.
-    Some(COVER_NAMES.len())
+    let prefix_rank = COVER_NAMES
+        .iter()
+        .position(|candidate| stem.starts_with(candidate))
+        .unwrap_or(COVER_NAMES.len());
+    // Prefixed names and other images follow all exact cover names.
+    Some(COVER_NAMES.len() + prefix_rank)
 }
 
 #[cfg(test)]

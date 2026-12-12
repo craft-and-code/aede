@@ -135,6 +135,37 @@ fn a_file_carrying_no_picture_answers_nothing() {
 }
 
 #[test]
+fn a_linked_front_cover_does_not_hide_an_embedded_alternative() {
+    use lofty::picture::{MimeType, Picture, PictureInformation, PictureType};
+
+    let original = include_bytes!("../tests/fixtures/track.flac");
+    let linked = Picture::unchecked(b"https://example.invalid/cover.png".to_vec())
+        .mime_type(MimeType::Unknown("-->".to_owned()))
+        .pic_type(PictureType::CoverFront)
+        .build();
+    let back = Picture::unchecked(PNG.to_vec())
+        .mime_type(MimeType::Png)
+        .pic_type(PictureType::CoverBack)
+        .build();
+    let directory = crate::store_lock::test_support::Directory::new("linked-picture");
+    let file = directory.path().join("track.flac");
+    let streaminfo_end = 42;
+    for (pictures, expected) in [(vec![&linked], None), (vec![&linked, &back], Some(PNG))] {
+        let mut bytes = original[..streaminfo_end].to_vec();
+        for picture in pictures {
+            let block = picture.as_flac_bytes(PictureInformation::default(), false);
+            bytes.push(6);
+            bytes.extend_from_slice(&(block.len() as u32).to_be_bytes()[1..]);
+            bytes.extend(block);
+        }
+        bytes.extend_from_slice(&original[streaminfo_end..]);
+        std::fs::write(&file, &bytes).unwrap();
+        assert_eq!(embedded(&file).unwrap().as_deref(), expected);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn the_front_wins_over_the_back() {
     // A folder image that turned out to be the back of the sleeve would be
     // worse than none, because nothing afterwards would look again.

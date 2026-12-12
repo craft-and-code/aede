@@ -14,6 +14,8 @@ aede label <name> [--offline]
 
 One label name.
 
+For a name made entirely of punctuation or symbols, enter the exact spelling shown by `aede labels`. A regular `aede scan` separates names previously grouped together in the catalogue.
+
 ## Options for this command
 
 | Option | Meaning |

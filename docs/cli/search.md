@@ -1,10 +1,14 @@
 # search — Search graph objects and source-only contributors, plus optional notes, comments, or lyrics
 
-search finds catalog artists, albums, tracks, recordings, works and release groups by free text. It also keeps source-only contributors and parent works separate from local identities. Each result provides an Open command, so follow a precise ID when names collide.
+search finds catalog artists, albums, tracks, recordings, works, release groups, labels and genres by free text. It also keeps source-only contributors and parent works separate from local identities. For name matches, the Open column gives a command you can copy to select the result. Bash and Zsh also accept these commands when the selected path contains a tab or newline.
 
 Comments, personal notes and lyrics are opt-in with --comments, --notes and --lyrics. Lyrics search shows matching lines rather than flooding the screen with entire songs. --json includes match origin (found_in) for prose matches. Search only reads stored/source-sidecar information; it does not fetch missing biographies or lyrics.
 
+Personal notes remain searchable while their targets are absent from the catalog. In JSON, a note row carries its saved `reference` and has `id: null` if that reference cannot be resolved.
+
 For tracks inside a disc image, `--comments` uses the comment from the selected audio member.
+
+If the search text consists only of punctuation or symbols, comments, notes and lyrics must contain those exact characters. Ordinary text searches ignore case and accents.
 
 CSV/M3U export only track hits, not every artist/album result. They combine name, optional comment and optional lyric hits, remove duplicate tracks, then apply the requested offset and limit. Artist or album matches do not consume that track window. JSON and human output page each result category separately; JSON retains match origins and honours --output, including an empty array when nothing matches. Use query when you need numeric ranges, OR, exclusions or graph-role criteria rather than a plain text match.
 

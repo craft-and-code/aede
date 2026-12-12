@@ -14,6 +14,8 @@ aede genre <name>
 
 Un nom de genre catalogué.
 
+Pour un nom composé uniquement de signes ou de ponctuation, saisir exactement le nom affiché par `aede genres`. Un `aede scan` ordinaire sépare les noms précédemment regroupés dans le catalogue.
+
 ## Options de cette commande
 
 | Option | Effet |

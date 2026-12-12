@@ -4,6 +4,8 @@ check reads the checksums already carried by supported containers: FLAC frame CR
 
 By default unchanged files with stored verdicts are reused. --full rereads everything in scope, useful after a suspected disk problem. If nothing is waiting, the current report is printed. An optional folder narrows catalogued files; scan new music before checking it.
 
+When a folder was catalogued through a symbolic link, either the link or the physical folder can select its files.
+
 Human cached-verdict, decode and unreadable-file tables show paths and external reasons literally, including text resembling ANSI styling. Aède keeps its own headings/styles; `--no-color` does not remove source characters. Decode JSON retains the exact original path/message values.
 
 Container-check --threads values are validated even for an empty selection or one whose verdicts are all cached. Zero retains automatic worker selection; positive whole numbers request that many workers.

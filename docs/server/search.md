@@ -1,6 +1,6 @@
 # Search and query through HTTP
 
-Search finds names across the graph. Query selects **tracks** with an expression. Both are public read routes; they never fetch missing data. Parameters are URL-encoded and list results use [normal pagination](http.md). Text is limited to 2048 bytes; public queries have at most 64 complexity units (terms, parentheses and negations).
+Search finds names across the graph, including catalogued labels and genres. Query selects **tracks** with an expression. Both are public read routes; they never fetch missing data. Parameters are URL-encoded and list results use [normal pagination](http.md). Text is limited to 2048 bytes; public queries have at most 64 complexity units (terms, parentheses and negations).
 
 ## GET /api/v1/search
 

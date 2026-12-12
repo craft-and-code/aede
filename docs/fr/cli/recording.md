@@ -2,17 +2,17 @@
 
 recording rassemble les placements locaux partageant l’identité MusicBrainz d’enregistrement. Il montre crédits et œuvres avec source/confiance. Cela distingue une performance sur plusieurs éditions de performances différentes portant le même titre.
 
-Employer le MBID exact pour les homonymes. Sans MBID, ouvrir local: suivi du chemin complet, comme l’exemple. Un titre identique ne fusionne pas les performances.
+Utilisez le MBID exact pour les homonymes. Sans MBID, ouvrez l’enregistrement avec `local:` suivi du chemin complet. Un titre commençant par `local:` fonctionne aussi quand l’argument complet ne correspond ni à un identifiant exact ni à une référence locale existante.
 
 Continue propose des commandes copiables vers les entités voisines. Ces pages n’ont ni CSV/JSON/M3U, pagination ou --output dans la CLI actuelle ; query/export fournissent sélections/graphe structurés.
 
 ## Syntaxe et arguments
 
 ```text
-aede recording <title|MusicBrainz ID>
+aede recording <titre|identifiant MusicBrainz|local:/chemin/du/fichier>
 ```
 
-Un titre ou identifiant MusicBrainz du bon type. Remplacer les exemples par ceux affichés.
+Indiquez un titre, un identifiant MusicBrainz ou une référence de source locale. Pour les pistes dans une image disque, utilisez la référence complète affichée par Aède.
 
 ## Options de cette commande
 

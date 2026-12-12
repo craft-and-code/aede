@@ -481,6 +481,20 @@ pub fn save(conclusions: &Conclusions, path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Persists an analysis-only change without replacing the graph or other evidence.
+/// When the independent store is absent, carry forward the loaded legacy conclusions.
+/// The caller holds the data-directory writer lock.
+pub fn save_analyses(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
+    let Some(mut held) = load(path)? else {
+        return save(&Conclusions::from_catalog(catalog), path);
+    };
+    if held.analyses != catalog.analyses {
+        held.analyses.clone_from(&catalog.analyses);
+        save(&held, path)?;
+    }
+    Ok(())
+}
+
 /// Loads the independent store, or returns `None` when it does not exist.
 pub fn load(path: &Path) -> Result<Option<Conclusions>, StoreError> {
     let content = match crate::store::read_text(path) {

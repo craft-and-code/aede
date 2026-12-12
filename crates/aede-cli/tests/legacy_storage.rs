@@ -83,6 +83,53 @@ impl Drop for LegacyLibrary {
 }
 
 #[test]
+fn importing_and_forgetting_analyses_only_updates_conclusions() {
+    for sqlite in [false, true] {
+        let library = LegacyLibrary::new();
+        if sqlite {
+            library.run(&["migrate-sqlite"]);
+        }
+        let catalog_path = store::catalog_path(&library.data);
+        let graph_before = std::fs::read(&catalog_path).unwrap();
+        let conclusions_path = conclusions::conclusions_path(&library.data);
+        let conclusions_before = std::fs::read(&conclusions_path).ok();
+        let report = library.root.join("import.json");
+        std::fs::write(
+            &report,
+            r#"{"format":"flaccompagnon-report","version":1,"report":{"files":[]}}"#,
+        )
+        .unwrap();
+        library.run(&["import", report.to_str().unwrap()]);
+        assert_eq!(std::fs::read(&catalog_path).unwrap(), graph_before);
+        assert_eq!(std::fs::read(&conclusions_path).ok(), conclusions_before);
+
+        std::fs::write(&report, r#"{"format":"flaccompagnon-report","version":1,"report":{"files":[{"path":"/elsewhere/new-measurement.flac","dr_db":10}]}}"#).unwrap();
+        library.run(&["import", report.to_str().unwrap()]);
+        assert_eq!(std::fs::read(&catalog_path).unwrap(), graph_before);
+        let stored = conclusions::load(&conclusions_path).unwrap().unwrap();
+        assert_eq!(stored.analyses.len(), 2);
+        assert!(stored.analyses.iter().any(|analysis| analysis.path
+            == "/elsewhere/new-measurement.flac"
+            && analysis.dr_db == Some(10.0)));
+        assert_eq!(stored.files.len(), 1);
+
+        let removed = library.run(&["import", "--forget", "--pending", "--yes"]);
+        assert!(String::from_utf8_lossy(&removed.stdout).contains("conclusions.json"));
+        assert_eq!(std::fs::read(&catalog_path).unwrap(), graph_before);
+        let retained = conclusions::load(&conclusions_path).unwrap().unwrap();
+        assert!(retained.analyses.is_empty());
+        assert_eq!(retained.files.len(), 1);
+        assert!(
+            store::load(&catalog_path)
+                .unwrap()
+                .unwrap()
+                .analyses
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn read_backup_and_graph_export_preserve_legacy_conclusions_without_migrating_the_source() {
     let library = LegacyLibrary::new();
     let path = store::catalog_path(&library.data);
@@ -193,7 +240,10 @@ fn reset_preserves_legacy_conclusions_before_removing_the_catalog() {
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t')),
         "reset emitted terminal instructions from a stored root: {displayed:?}"
     );
-    assert!(displayed.contains("\\u{1b}]52;c;dGVzdA==\\u{7}\\rname"));
+    assert!(
+        displayed.contains(r"aede scan $'/music/\033]52;c;dGVzdA==\007\rname'"),
+        "reset did not show a reusable scan command: {displayed:?}"
+    );
     assert!(!store::catalog_path(&library.data).exists());
     let retained = conclusions::load(&conclusions::conclusions_path(&library.data))
         .unwrap()

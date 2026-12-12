@@ -64,6 +64,8 @@ Les champs principaux sont `scanned_at,files,tracks,albums,compilations,artists,
 
 Les lignes ordinaires contiennent `label,count,bytes` ; les groupes pays comptent les artistes, et `bytes:0` signifie non mesuré, pas absence de fichiers. Les rôles contiennent `role,artists,credits` ; les artistes/auteurs les plus représentés contiennent `reference,name,tracks`. Durées/octets proviennent du catalogue local. Sources illisibles : `sources_unavailable` ; travailleurs occupés : `429 inspection_busy`.
 
+`album_artists` inclut les artistes crédités ensemble sur une édition ainsi que l’artiste d’album principal. `top.writers` compte les crédits de piste pour l’écriture, la composition, les paroles, l’arrangement et la production, y compris les coproducteurs et les producteurs exécutifs. L’ingénierie du son et le mixage figurent dans le détail des rôles.
+
 ### HEAD /api/v1/stats
 
 Valide et calcule la même vue sans tableaux/corps de réponse.

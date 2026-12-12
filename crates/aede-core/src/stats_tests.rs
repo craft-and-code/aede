@@ -227,6 +227,79 @@ fn basic_counts() {
 }
 
 #[test]
+fn album_artist_count_includes_co_credits_and_catalogue_fallbacks() {
+    let mut shared = track(
+        "/m/shared/01.flac",
+        "Primary",
+        "Shared",
+        "2000",
+        "flac",
+        true,
+        16,
+        44_100,
+    );
+    shared.tags.insert("albumartists", "Primary");
+    shared.tags.insert("albumartists", "Co-artist");
+    let mut fallback = track(
+        "/m/solo/01.flac",
+        "Fallback",
+        "Solo",
+        "2001",
+        "flac",
+        true,
+        16,
+        44_100,
+    );
+    fallback.tags.fields.remove("albumartist");
+    let catalogue = model::build(vec![shared, fallback], vec!["/m".into()], 0, &[]);
+    let catalogue = crate::store::from_json(&crate::store::to_json(&catalogue)).unwrap();
+    assert_eq!(catalogue.releases.len(), 2);
+    assert_eq!(catalogue.artists_in_role("album").len(), 2);
+    assert_eq!(compute(&catalogue).album_artists, 3);
+}
+
+#[test]
+fn writers_ranking_counts_writing_and_production_roles_once_per_track() {
+    let mut recorded = track(
+        "/m/album/01.flac",
+        "Performer",
+        "Album",
+        "2000",
+        "flac",
+        true,
+        16,
+        44_100,
+    );
+    for (role, artist) in [
+        ("composer", "Writer"),
+        ("lyricist", "Writer"),
+        ("arranger", "Arranger"),
+        ("producer", "Producer"),
+        ("executive_producer", "Producer"),
+        ("co_producer", "Co-producer"),
+        ("engineer", "Engineer"),
+        ("mixer", "Mixer"),
+    ] {
+        recorded.tags.insert(role, artist);
+    }
+    let catalogue = model::build(vec![recorded], vec!["/m".into()], 0, &[]);
+    let credits: BTreeMap<_, _> = top_writers(&catalogue, usize::MAX)
+        .into_iter()
+        .map(|(id, count)| (catalogue.artist(id).unwrap().name.as_str(), count))
+        .collect();
+    assert_eq!(
+        credits,
+        BTreeMap::from([
+            ("Arranger", 1),
+            ("Co-producer", 1),
+            ("Producer", 1),
+            ("Writer", 1)
+        ])
+    );
+    assert_eq!(catalogue.artists_in_role("engineer").len(), 1);
+}
+
+#[test]
 fn breakdown_by_codec() {
     let s = compute(&catalog());
     assert_eq!(s.by_codec[0].label, "FLAC");

@@ -34,19 +34,18 @@ use super::{Res, data_dir, load};
 use crate::args::Args;
 use crate::ui::{self, Align, Table};
 
-/// What the owner has said, ready for a scan.
-///
-/// Read straight from `user.json` rather than from a loaded [`UserData`],
-/// because the scan runs before anything else is loaded and needs no more than
-/// this. A file that cannot be read gives an empty list: a merge nobody can
-/// read is a merge that has not been stated, and refusing to scan over it would
-/// make one unreadable line cost the whole library.
-pub fn stated(dir: &std::path::Path) -> Vec<aede_core::model::identity::Chosen> {
+/// Load the owner's artist filing rules for a scan.
+pub(super) fn stated(
+    dir: &std::path::Path,
+) -> Result<Vec<aede_core::model::identity::Chosen>, Box<dyn std::error::Error>> {
     let path = user::user_path(dir);
-    let Ok(Some(data)) = user::load(&path) else {
-        return Vec::new();
-    };
-    chosen(&data)
+    let data = user::load(&path).map_err(|error| {
+        format!(
+            "cannot read {}: {error}",
+            ui::literal(&path.display().to_string())
+        )
+    })?;
+    Ok(data.as_ref().map(chosen).unwrap_or_default())
 }
 
 /// The same list, from data already in hand.

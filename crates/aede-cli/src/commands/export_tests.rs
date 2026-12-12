@@ -132,6 +132,64 @@ fn an_export_cannot_replace_active_stores_or_writer_locks() {
 }
 
 #[test]
+fn exports_and_backups_cannot_write_into_managed_photographs() {
+    let fixture = Outputs::new();
+    let owner = "a".repeat(32);
+    let item = "b".repeat(64);
+    let name = format!("{}.jpg", "c".repeat(64));
+    let path = fixture
+        .directory
+        .join("physical-photos")
+        .join(&owner)
+        .join(&item)
+        .join(&name);
+    let alias = fixture
+        .directory
+        .join("PHYSICAL-PHOTOS")
+        .join(&owner)
+        .join(&item)
+        .join(&name);
+    for missing in [&path, &alias] {
+        let args = fixture.args(missing);
+        assert!(preflight_path(&args, missing, "backup").is_err());
+        assert!(emit(&args, "[]").is_err());
+    }
+    assert!(
+        std::fs::read_dir(&fixture.directory)
+            .unwrap()
+            .next()
+            .is_none()
+    );
+
+    let original = include_bytes!("../../../aede-core/tests/fixtures/images/baseline.jpg");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, original).unwrap();
+    let args = fixture.args(&path);
+    assert!(preflight_path(&args, &path, "backup").is_err());
+    assert!(emit(&args, "[]").is_err());
+    assert_eq!(std::fs::read(&path).unwrap().as_slice(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_file_exports_keep_existing_permissions_and_are_private_by_default() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Outputs::new();
+    let report = fixture.directory.join("report.json");
+    let mode = || std::fs::metadata(&report).unwrap().permissions().mode() & 0o777;
+    emit(&fixture.args(&report), "[]").unwrap();
+    assert_eq!(mode() & 0o077, 0);
+
+    for expected in [0o600, 0o640] {
+        std::fs::set_permissions(&report, std::fs::Permissions::from_mode(expected)).unwrap();
+        emit(&fixture.args(&report), "[1]").unwrap();
+        assert_eq!(mode(), expected);
+        assert_eq!(std::fs::read(&report).unwrap(), b"[1]");
+    }
+}
+
+#[test]
 fn an_export_cannot_replace_existing_audio_even_with_a_different_extension() {
     let fixture = Outputs::new();
     for name in ["music.flac", "renamed.json"] {

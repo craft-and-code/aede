@@ -221,11 +221,22 @@ impl<'a> SearchText<'a> {
         }
     }
 
+    pub(crate) fn into_key(self) -> String {
+        match self {
+            Self::Folded(key) => key,
+            Self::Literal(name) => name.to_owned(),
+        }
+    }
+
     pub(crate) fn name_key<'b>(&self, name: &'b str) -> std::borrow::Cow<'b, str> {
         match self {
             Self::Folded(_) => normalize(name).into(),
             Self::Literal(_) => name.trim().into(),
         }
+    }
+
+    pub(crate) fn occurs_in(&self, value: &str) -> bool {
+        self.name_key(value).contains(self.needle())
     }
 }
 

@@ -4,13 +4,19 @@ Scan reads supported audio files recursively, derives the graph from their tags 
 
 A folder explicitly named under a hidden directory stays watched even when an ancestor folder is already watched and skips hidden entries during ordinary scans.
 
+An explicitly selected child folder can still be scanned when an ancestor cannot be listed. A complete listing of that child determines whether its files have been removed. Entries in unreadable neighbouring folders remain preserved.
+
 The normal scan reuses unchanged files. --full rereads metadata but keeps the watched roots. --replace requires at least one named folder and keeps only those supplied in this invocation, so give all folders you intend to retain. Excluded roots remain excluded. An unplugged watched drive is reported and its previous entries are preserved while other roots are scanned. Newly supplied unavailable folders are refused; deliberately removing a root removes its entries.
 
 The summary reports scanned files, albums, artists and parse issues. A successful scan is an index, not an audio integrity verdict. Imported FlacCompagnon reports beside the scanned folders are attached to matching files; changed files invalidate stale conclusions. Audio and tags are never rewritten.
 
 A catalogue format newer than the running Aède release is refused before scanning, including in `--dry-run`, `--full` and `--replace` mode. Use a release that supports the saved format.
 
-When a title tag is absent, the filename supplies the title. Only a prefix admitted as a track number is removed: `01 - Intro.flac` becomes `Intro`, while `2024 - Retrospective.flac` retains `2024 - Retrospective`. Other initial punctuation remains part of the title. Explicit title tags keep their priority. The normal catalogue rebuild applies this rule even when file metadata is reused.
+Both a scan and its preview read the saved artist filing rules. An unreadable personal document stops the scan with an error naming the document.
+
+When a title tag is absent, the filename supplies the title. A leading track number is recognised when one to three digits stand alone or are followed by whitespace, a hyphen, a dot or an underscore. `01 - Intro.flac` becomes `Intro`. `100gecs.flac` and `2024 - Retrospective.flac` keep their numeric prefixes. Explicit tags keep their priority.
+
+For each track, the scan checks all values of the original date in order before falling back to the date tag. The first value in the preferred field with a usable year wins. Audio members inside disc images use their own tags. The normal catalogue rebuild applies both this date rule and filename inference even when file metadata is reused.
 
 Files read again, including files reintroduced into an existing catalogue, recover retained native integrity verdicts and acoustic fingerprints when their recorded path, size and complete modification timestamp still match. Imported analyses retain their reconciled paths and measurement-date priority.
 
@@ -19,6 +25,10 @@ When previous programme facts are available, fingerprint recovery also checks th
 Adjacent lyrics accept `.lrc` suffixes without regard to ASCII case, retaining the actual walked filename even when audio metadata is reused. If several suffix spellings coexist, the exact lowercase filename takes precedence; otherwise native sorted path order decides.
 
 The scan report and `--dry-run` also list changes to indexed source metadata, including attached lyrics and album cover paths, refreshed audio tags and APE CUE selections, when the audio file stamp stays the same.
+
+Exact cover names such as `cover.jpg`, `folder.png` and `front.jpg` take priority over longer names such as `cover-back.jpg`. A regular scan updates the selected cover using cached audio metadata.
+
+The embedded artwork indicator counts image data stored in the file. The scan skips link-only picture entries and unreadable or empty picture comments. Use `scan --full` to refresh artwork indicators stored by earlier scans.
 
 An MP4 movie header with an undefined duration or an unsupported version leaves its duration unknown. Accessible MP4 metadata from older scans is refreshed automatically.
 

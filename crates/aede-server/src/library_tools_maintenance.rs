@@ -129,8 +129,9 @@ async fn apply(State(state): State<ApiState>, request: Request) -> Result<Json<V
             Kind::Analyses=>{
                 maintenance::forget_analyses(&mut held.catalog,input.filter.source.as_deref(),input.filter.pending,&[]);
                 admission(state,&access)?;
-                store::save(&held.catalog,&store::catalog_path(&state.data_dir)).map_err(|_|storage())?;
-                // Independent conclusions are written first by store::save. Refresh memory before another read can retain the removed analyses.
+                let path = aede_core::conclusions::conclusions_path(&state.data_dir);
+                aede_core::conclusions::save_analyses(&held.catalog, &path).map_err(|_|storage())?;
+                // Refresh memory after saving so another read cannot retain the removed analyses.
                 let mut published=state.catalog.blocking_write();
                 *published=Some(held.catalog.clone());
                 *state.loaded_stamp.blocking_write()=runtime::storage_stamp(&store::catalog_path(&state.data_dir));

@@ -342,6 +342,70 @@ fn virtual_track_diagnostics_use_member_tags_without_container_fallback() {
 }
 
 #[test]
+fn sacd_title_diagnostics_use_the_selected_track_table() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aede-audio/tests/fixtures/sacd/raw-stereo.iso");
+    let image = ScannedFile {
+        path: path.to_str().unwrap().into(),
+        size: std::fs::metadata(&path).unwrap().len(),
+        mtime: 0,
+        tags: crate::tags::read(&path).unwrap(),
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    let sources = crate::sources::Sources::default();
+    let build_cached = |image| {
+        let catalog = model::build(vec![image], Vec::new(), 0, &[]);
+        crate::store::from_json(&crate::store::to_json(&catalog)).unwrap()
+    };
+
+    let catalog = build_cached(image.clone());
+    assert_eq!(catalog.tracks[0].title, "Generated track 1");
+    assert_eq!(catalog.tracks[1].title, "Generated track 2");
+    let issues = diagnose(&catalog, &sources);
+    assert_eq!(count(&issues, IssueKind::DuplicateTrack), 0);
+    assert_eq!(count(&issues, IssueKind::MissingTitle), 0);
+
+    let mut without_disc_title = image.clone();
+    without_disc_title.tags.fields.remove("title");
+    without_disc_title.tags.fields.remove("album");
+    let catalog = build_cached(without_disc_title);
+    assert_eq!(catalog.releases.len(), 1);
+    assert!(
+        catalog
+            .tracks
+            .iter()
+            .all(|track| track.release_id == Some(0))
+    );
+    let issues = diagnose(&catalog, &sources);
+    assert_eq!(count(&issues, IssueKind::MissingTitle), 0);
+    assert_eq!(count(&issues, IssueKind::MissingAlbum), 0);
+
+    let mut missing_title = image.clone();
+    missing_title.tags.sacd.as_mut().unwrap().tracks[1].title = None;
+    let catalog = build_cached(missing_title);
+    assert_eq!(catalog.tracks[1].title, "Track 2");
+    let issues = diagnose(&catalog, &sources);
+    assert_eq!(count(&issues, IssueKind::MissingTitle), 1);
+    assert_eq!(count(&issues, IssueKind::DuplicateTrack), 0);
+
+    let mut same_titles = image;
+    let entries = &mut same_titles.tags.sacd.as_mut().unwrap().tracks;
+    entries[1].title = entries[0].title.clone();
+    let catalog = build_cached(same_titles);
+    let issues = diagnose(&catalog, &sources);
+    assert_eq!(count(&issues, IssueKind::DuplicateTrack), 1);
+    let duplicate = issues
+        .iter()
+        .find(|issue| issue.kind == IssueKind::DuplicateTrack)
+        .unwrap();
+    assert!(duplicate.detail.starts_with("\"generated track 1\""));
+    assert!(duplicate.detail.contains("0 B recoverable"));
+}
+
+#[test]
 fn detects_missing_tags() {
     let c = model::build(
         vec![file("/m/a/01 no tags.flac", &[], Some(1000), "flac")],
@@ -755,6 +819,75 @@ fn a_disc_in_a_folder_of_its_own_is_not_a_disc_that_is_missing() {
 }
 
 #[test]
+fn discs_with_the_same_edition_id_are_present_despite_different_names() {
+    let mut first = disc("/music/First copy/01.flac", "1", "2");
+    let mut second = disc("/music/Second copy/01.flac", "2", "2");
+    for (file, title, artist, edition) in [
+        (
+            &mut first,
+            "Tour recordings",
+            "The Band",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        ),
+        (
+            &mut second,
+            "Tour recordings volume 2",
+            "Different credit",
+            "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        ),
+    ] {
+        file.tags.fields.remove("album");
+        file.tags.fields.remove("artist");
+        file.tags.insert("album", title);
+        file.tags.insert("artist", artist);
+        file.tags.insert("musicbrainz_albumid", edition);
+    }
+    let catalog = model::build(vec![first, second], vec!["/music".into()], 0, &[]);
+    assert_eq!(catalog.releases.len(), 2);
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    assert_eq!(count(&issues, IssueKind::IncompleteAlbum), 0);
+}
+
+#[test]
+fn folder_fallback_requires_the_same_album_title_and_a_known_album_artist() {
+    use crate::sources::Sources;
+
+    for (titles, compilation, expected) in [
+        (["!!!", "???"], false, 2),
+        (["!!!", "!!!"], false, 0),
+        (["Summer Hits", "Summer Hits"], true, 2),
+    ] {
+        let mut first = disc("/music/First copy/01.flac", "1", "2");
+        let mut second = disc("/music/Second copy/01.flac", "2", "2");
+        for (file, title) in [(&mut first, titles[0]), (&mut second, titles[1])] {
+            file.tags.fields.remove("album");
+            file.tags.insert("album", title);
+            if compilation {
+                file.tags.insert("compilation", "1");
+            }
+        }
+        let catalog = model::build(vec![first, second], vec!["/music".into()], 0, &[]);
+        assert_eq!(catalog.releases.len(), 2);
+        let issues = diagnose(&catalog, &Sources::default());
+        let missing: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+            .collect();
+        assert_eq!(missing.len(), expected, "{titles:?}: {missing:?}");
+        if expected > 0 {
+            assert_eq!(
+                missing[0].detail,
+                format!("\"{}\": missing disc 2 of 2", titles[0])
+            );
+            assert_eq!(
+                missing[1].detail,
+                format!("\"{}\": missing disc 1 of 2", titles[1])
+            );
+        }
+    }
+}
+
+#[test]
 fn detects_an_incomplete_album() {
     let track = |n: &'static str| {
         vec![
@@ -1005,6 +1138,44 @@ fn an_imported_verdict_dies_with_the_bytes_it_was_reached_on() {
     c.analyses.push(stale);
     let issues = diagnose(&c, &crate::sources::Sources::default());
     assert_eq!(count(&issues, IssueKind::Md5Mismatch), 0);
+}
+
+#[test]
+fn superseded_md5_results_do_not_override_newer_results_from_the_same_source() {
+    let mut catalog = catalog_of_one();
+    let current = crate::analysis::FileAnalysis {
+        result_at_ns: 20,
+        md5_state: Some("Match".into()),
+        ..analysis_of(&catalog)
+    };
+    catalog.analyses = vec![
+        current.clone(),
+        crate::analysis::FileAnalysis {
+            result_at_ns: 10,
+            md5_state: Some("Mismatch".into()),
+            ..current.clone()
+        },
+        crate::analysis::FileAnalysis {
+            result_at_ns: 30,
+            size_bytes: catalog.files[0].size + 1,
+            md5_state: Some("Mismatch".into()),
+            ..current.clone()
+        },
+        crate::analysis::FileAnalysis {
+            source: "other-tool".into(),
+            md5_state: Some("Mismatch".into()),
+            ..current
+        },
+    ];
+    let stored = catalog.analyses.clone();
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    assert_eq!(count(&issues, IssueKind::Md5Mismatch), 1);
+    let issue = issues
+        .iter()
+        .find(|issue| issue.kind == IssueKind::Md5Mismatch)
+        .unwrap();
+    assert!(issue.detail.starts_with("other-tool "));
+    assert_eq!(catalog.analyses, stored);
 }
 
 #[test]

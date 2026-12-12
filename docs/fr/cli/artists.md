@@ -2,6 +2,10 @@
 
 artists liste les artistes locaux et les comptes/durées de leurs participations. --role filtre les crédits, --query projette une expression de pistes sur les artistes, --country utilise l’origine MusicBrainz récupérée, pas un tag deviné. Récupérer ces données avant ; countries montre les noms disponibles. Tris : name/title, tracks, albums, duration/length, size.
 
+Avec `--query`, la liste inclut les personnes créditées sur les pistes correspondantes ou sur leurs éditions. `--role` limite ces crédits au rôle demandé. Un rôle reconnu sans crédit local donne une liste vide.
+
+Avec `--role`, les colonnes de pistes, d’albums, de durée et de taille portent sur le rôle demandé. Un crédit porté par l’édition inclut ses pistes dans ces totaux.
+
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.
 
 ## Syntaxe et arguments

@@ -14,6 +14,8 @@ aede genre <name>
 
 One catalogued genre name.
 
+For a name made entirely of punctuation or symbols, enter the exact spelling shown by `aede genres`. A regular `aede scan` separates names previously grouped together in the catalogue.
+
 ## Options for this command
 
 | Option | Meaning |

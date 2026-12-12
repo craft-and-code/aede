@@ -1,10 +1,14 @@
 # search — Chercher simplement
 
-search retrouve artistes, albums, pistes, enregistrements, œuvres et groupes de parution par texte libre. Les contributeurs/œuvres seulement sourcés restent distincts des identités locales. Chaque résultat propose Open ; suivre l’identifiant précis devant les homonymes.
+search retrouve les artistes, albums, pistes, enregistrements, œuvres, groupes de parution, labels et genres par texte libre. Les contributeurs et œuvres connus uniquement par les sources externes restent distincts des identités locales. Pour les correspondances par nom, la colonne Open propose une commande à copier pour ouvrir le résultat. Bash et Zsh acceptent aussi ces commandes quand le chemin contient une tabulation ou un saut de ligne.
 
 Commentaires, notes et paroles sont optionnels via --comments, --notes, --lyrics. Les paroles montrent les lignes trouvées plutôt que toute la chanson. --json garde l’origine found_in des textes. Il lit les informations mémorisées/annexes sans télécharger biographies ni paroles manquantes.
 
+Les notes personnelles restent accessibles dans la recherche lorsque leur cible est absente du catalogue. En JSON, chaque résultat de note contient sa `reference` enregistrée et `id: null` si cette référence ne peut pas être résolue.
+
 Pour une piste dans une image disque, `--comments` recherche le commentaire du fichier audio sélectionné dans l’image.
+
+Une recherche composée uniquement de signes ou de ponctuation trouve les commentaires, notes et paroles contenant exactement ces caractères. La recherche de texte ignore la casse et les accents.
 
 CSV/M3U exportent seulement les pistes trouvées, pas les résultats d’artistes/albums. Ils réunissent les correspondances de nom, de commentaire et de paroles demandées, retirent les pistes en double, puis appliquent --offset et --limit. Les artistes et albums ne consomment pas cette fenêtre de pistes. JSON et l’affichage humain paginent chaque catégorie de résultat séparément ; JSON garde les origines et respecte --output, y compris avec un tableau vide lorsqu’aucun résultat ne correspond. query convient aux intervalles, OU, exclusions et rôles relationnels.
 

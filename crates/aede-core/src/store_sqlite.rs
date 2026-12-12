@@ -59,7 +59,7 @@ fn require_no_journal(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn preflight_repair(path: &Path) -> Result<(), StoreError> {
+pub(crate) fn preflight_repair(path: &Path) -> Result<(), StoreError> {
     use std::io::Read;
     if exists(path)? {
         let mut header = [0; 16];

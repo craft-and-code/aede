@@ -5,6 +5,8 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+/// Managed directory for private original photographs inside the data folder.
+pub const DIRECTORY: &str = "physical-photos";
 /// Maximum admitted original bytes, independent of the response thumbnail.
 pub const MAX_PHOTO_BYTES: usize = 6 * 1024 * 1024;
 const MAX_BACKUP_BYTES: usize = 256 * 1024 * 1024;
@@ -49,7 +51,7 @@ fn components(owner: &str, item: &str, photo: &Photo) -> Result<[String; 4], Sto
         return Err(failure("invalid physical photo identity"));
     }
     Ok([
-        "physical-photos".into(),
+        DIRECTORY.into(),
         format!("{:x}", Md5::digest(owner.as_bytes())),
         item.into(),
         format!("{}.{}", photo.id, photo.extension),

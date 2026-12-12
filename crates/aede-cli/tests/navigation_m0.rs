@@ -5,6 +5,149 @@ mod navigation_m0_support;
 use aede_core::json;
 use navigation_m0_support::Library;
 
+#[cfg(unix)]
+#[test]
+fn scoped_checks_reach_catalogued_aliases_from_either_folder_spelling() {
+    use std::{fs, path::PathBuf};
+
+    let library = Library::new("Jazz");
+    let audio = library.dir.join("audio");
+    fs::create_dir(&audio).unwrap();
+    let audio = audio.canonicalize().unwrap();
+    let target = audio.join("z-target");
+    let album = target.join("album");
+    let direct = target.join("another-album");
+    let neighbor = audio.join("neighbor");
+    for folder in [&album, &direct, &neighbor] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(
+            folder.join("01.flac"),
+            include_bytes!("../../aede-core/tests/fixtures/track.flac"),
+        )
+        .unwrap();
+    }
+    let alias = audio.join("a-alias");
+    std::os::unix::fs::symlink(&album, &alias).unwrap();
+    library.success(&[
+        "scan",
+        "--replace",
+        "--follow-symlinks",
+        audio.to_str().unwrap(),
+    ]);
+
+    let aliased_track = alias.join("01.flac");
+    let direct_track = direct.join("01.flac");
+    let track = album.join("01.flac");
+    for (selector, mut expected) in [
+        (&alias, vec![aliased_track.clone()]),
+        (&album, vec![aliased_track.clone()]),
+        (&track, vec![aliased_track.clone()]),
+        (&target, vec![aliased_track, direct_track]),
+    ] {
+        let output = library.success(&[
+            "check",
+            "--decode-test",
+            "--json",
+            selector.to_str().unwrap(),
+        ]);
+        let document = json::parse(&output).unwrap();
+        let mut paths: Vec<_> = document
+            .get("files")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .iter()
+            .map(|row| PathBuf::from(row.field_str("path").unwrap()))
+            .collect();
+        paths.sort();
+        expected.sort();
+        assert_eq!(paths, expected, "selector: {selector:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_keeps_an_explicit_child_when_an_ancestor_cannot_be_listed() {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+    let library = Library::new("Jazz");
+    let audio = library.dir.join("audio");
+    fs::create_dir(&audio).unwrap();
+    let audio = audio.canonicalize().unwrap();
+    let blocked = audio.join("blocked");
+    let child = blocked.join("explicit");
+    fs::create_dir_all(&child).unwrap();
+    let removed = child.join("previous.flac");
+    let fixture = include_bytes!("../../aede-core/tests/fixtures/track.flac");
+    fs::write(&removed, fixture).unwrap();
+    fs::write(blocked.join("elsewhere.flac"), fixture).unwrap();
+    library.success(&["scan", "--replace", audio.to_str().unwrap()]);
+    fs::remove_file(&removed).unwrap();
+    let track = child.join("01.flac");
+    fs::write(&track, fixture).unwrap();
+
+    for parent in [&blocked, &audio] {
+        let original = fs::metadata(&blocked).unwrap().permissions();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o111)).unwrap();
+        let result = library.run(&[
+            "scan",
+            "--replace",
+            "--dry-run",
+            "--json",
+            parent.to_str().unwrap(),
+            child.to_str().unwrap(),
+        ]);
+        fs::set_permissions(&blocked, original).unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        let output = String::from_utf8(result.stdout).unwrap();
+        let document = json::parse(&output).unwrap();
+        let added = document.get("added").unwrap().as_arr().unwrap();
+        assert_eq!(added.len(), 1, "{output}");
+        assert_eq!(added[0].as_str().map(Path::new), Some(track.as_path()));
+        let removed_paths = document.get("removed").unwrap().as_arr().unwrap();
+        assert_eq!(removed_paths.len(), 1, "{output}");
+        assert_eq!(
+            removed_paths[0].as_str().map(Path::new),
+            Some(removed.as_path())
+        );
+        assert_eq!(
+            document.get("counts").unwrap().field_u32("catalogued"),
+            Some(2)
+        );
+    }
+}
+
+#[test]
+fn scan_preview_and_publication_refuse_the_same_unreadable_personal_store() {
+    use std::fs;
+
+    let library = Library::new("Jazz");
+    let audio = library.dir.join("audio");
+    fs::create_dir(&audio).unwrap();
+    let path = aede_core::user::user_path(&library.dir);
+    let invalid = b"{broken";
+    fs::write(&path, invalid).unwrap();
+    let catalog_path = aede_core::store::catalog_path(&library.dir);
+    let stored = fs::read(&catalog_path).unwrap();
+
+    for preview in [true, false] {
+        let mut args = vec!["scan", "--replace", "--json", audio.to_str().unwrap()];
+        if preview {
+            args.push("--dry-run");
+        }
+        let result = library.run(&args);
+        assert!(!result.status.success(), "{args:?}");
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            error.contains("user.json") && error.contains("invalid JSON"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&catalog_path).unwrap(), stored);
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+    }
+}
+
 #[test]
 fn search_links_open_the_exact_track_when_titles_are_shared() {
     use aede_core::model::EntityKind;
@@ -48,6 +191,62 @@ fn search_links_open_the_exact_track_when_titles_are_shared() {
         json::parse(&title_matches).unwrap().as_arr().unwrap().len(),
         2
     );
+}
+
+#[test]
+fn search_finds_catalogued_genres_and_can_open_their_details() {
+    use aede_core::model::EntityKind;
+
+    let library = Library::new("Électro sombre");
+    let genre = library
+        .catalog
+        .genres
+        .iter()
+        .find(|genre| genre.name == "Électro sombre")
+        .unwrap();
+    let output = library.success(&["search", "electro SOMBRE", "--json"]);
+    let result = json::parse(&output).unwrap();
+    let rows = result.as_arr().unwrap();
+    assert_eq!(rows.len(), 1, "{output}");
+    assert_eq!(
+        rows[0].field_str("type").as_deref(),
+        Some(EntityKind::Genre.as_str())
+    );
+    assert_eq!(rows[0].field_u32("id"), Some(genre.id));
+    assert_eq!(
+        rows[0].field_str("name").as_deref(),
+        Some(genre.name.as_str())
+    );
+
+    let search = library.success(&["search", "electro SOMBRE"]);
+    assert!(search.contains("aede genre 'Électro sombre'"), "{search}");
+    let genre = library.success(&["genre", "Électro sombre"]);
+    assert!(genre.contains("Needle Album 1"), "{genre}");
+}
+
+#[test]
+fn search_links_preserve_control_characters_in_track_paths() {
+    use aede_core::{model::EntityKind, store, user::EntityRef};
+
+    let mut library = Library::new("Jazz");
+    let track = &library.catalog.tracks[0];
+    let track_id = track.id;
+    let title = track.title.clone();
+    library.catalog.files[track.file_id as usize].path =
+        "/music/Étage\tA\nLive's \\take\x1b[31m\u{85}.flac".into();
+    store::save(&library.catalog, &store::catalog_path(&library.dir)).unwrap();
+
+    let search = library.success(&["search", &title, "--all"]);
+    let command = r"aede track $'track:/music/Étage\tA\nLive\'s \\take\033[31m\302\205.flac'";
+    assert!(search.contains(command), "{search}");
+    assert!(!search.contains('\x1b'), "{search:?}");
+
+    let reference = EntityRef::of(&library.catalog, EntityKind::Track, track_id).unwrap();
+    let result = library.success(&["track", &reference.to_token(), "--json"]);
+    let result = json::parse(&result).unwrap();
+    let rows = result.as_arr().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].field_u32("id"), Some(track_id));
 }
 
 #[test]
@@ -230,7 +429,7 @@ fn compilation_album_artist_can_be_used_to_filter_and_sort_the_inventory() {
 }
 
 #[test]
-fn artist_role_filters_apply_to_the_matched_tracks_and_their_album_credits() {
+fn artist_queries_include_edition_credits_with_or_without_a_role_filter() {
     use aede_core::model::{Artist, Credit, EntityKind};
 
     let mut library = Library::new("Jazz");
@@ -275,17 +474,18 @@ fn artist_role_filters_apply_to_the_matched_tracks_and_their_album_credits() {
     )
     .unwrap();
     for (role, expected) in [
-        ("producer", &["Actual producer"][..]),
-        ("album", &["Lead", "Other album artist"][..]),
+        (
+            None,
+            &["Actual producer", "Guest", "Lead", "Other album artist"][..],
+        ),
+        (Some("producer"), &["Actual producer"][..]),
+        (Some("album"), &["Lead", "Other album artist"][..]),
     ] {
-        let output = library.success(&[
-            "artists",
-            "--role",
-            role,
-            "--query",
-            "title:=\"Needle 11\"",
-            "--json",
-        ]);
+        let mut args = vec!["artists", "--query", "title:=\"Needle 11\"", "--json"];
+        if let Some(role) = role {
+            args.extend(["--role", role]);
+        }
+        let output = library.success(&args);
         let result = json::parse(&output).unwrap();
         let mut names = result
             .as_arr()
@@ -294,8 +494,65 @@ fn artist_role_filters_apply_to_the_matched_tracks_and_their_album_credits() {
             .map(|row| row.field_str("artist").unwrap())
             .collect::<Vec<_>>();
         names.sort();
-        assert_eq!(names, expected, "{role}: {output}");
+        assert_eq!(names, expected, "{role:?}: {output}");
     }
+}
+
+#[test]
+fn artist_role_totals_use_only_the_tracks_and_editions_linked_by_that_role() {
+    use aede_core::{
+        model::{Credit, EntityKind},
+        store,
+    };
+
+    let mut library = Library::new("Jazz");
+    let guest = library
+        .catalog
+        .artists
+        .iter()
+        .find(|artist| artist.name == "Guest")
+        .unwrap()
+        .id;
+    let release = &library.catalog.releases[0];
+    let release_tracks = release.track_ids.len() as u64;
+    let credit = Credit {
+        artist_id: guest,
+        entity_kind: EntityKind::Release,
+        entity_id: release.id,
+        role: "album".into(),
+        ..library.catalog.credits[0].clone()
+    };
+    library.catalog.credits.push(credit);
+    store::save_catalog_only(&library.catalog, &store::catalog_path(&library.dir)).unwrap();
+
+    for (role, tracks, albums) in [("album", release_tracks, 1), ("performer", 6, 3)] {
+        let output = library.success(&["artists", "--role", role, "--json"]);
+        let result = json::parse(&output).unwrap();
+        let guest_row = result
+            .as_arr()
+            .unwrap()
+            .iter()
+            .find(|row| row.field_str("artist").as_deref() == Some("Guest"))
+            .unwrap();
+        assert_eq!(guest_row.field_u64("tracks"), Some(tracks), "{output}");
+        assert_eq!(guest_row.field_u64("albums"), Some(albums), "{output}");
+        assert_eq!(guest_row.field_u64("size_bytes"), Some(tracks), "{output}");
+    }
+}
+
+#[test]
+fn a_known_role_without_local_credits_produces_an_empty_artist_listing() {
+    let library = Library::new("Jazz");
+    let output = library.success(&["artists", "--role", "remixer", "--json"]);
+    assert!(json::parse(&output).unwrap().as_arr().unwrap().is_empty());
+
+    let output = library.success(&["artists", "--role", "remixer", "--csv"]);
+    assert!(output.starts_with("artist,sort_name,tracks,albums,"));
+    assert_eq!(output.lines().count(), 1);
+
+    let unknown = library.run(&["artists", "--role", "invalid-audit-role", "--json"]);
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("no role is called"));
 }
 
 #[test]
@@ -403,6 +660,44 @@ fn search_outputs_write_requested_files_and_refuse_an_export_without_a_format() 
 }
 
 #[test]
+fn search_note_json_uses_the_same_pages_as_the_terminal_when_a_target_is_missing() {
+    use aede_core::model::EntityKind;
+    use aede_core::user::{self, EntityRef, UserData};
+
+    let library = Library::new("Jazz");
+    let missing = EntityRef::new(EntityKind::Track, "/music/00-waiting.flac");
+    let track_id = library.catalog.tracks[0].id;
+    let present = EntityRef::of(&library.catalog, EntityKind::Track, track_id).unwrap();
+    let mut data = UserData::default();
+    for (reference, note) in [(&missing, "marker waiting"), (&present, "marker present")] {
+        data.entry(user::LOCAL_USER, reference, 1).note = Some(note.into());
+    }
+    user::save(&data, &user::user_path(&library.dir)).unwrap();
+
+    let terminal = library.success(&["search", "marker", "--notes", "--limit=1"]);
+    assert!(terminal.contains("00-waiting.flac"), "{terminal}");
+    for (offset, reference, id, note) in [
+        ("--offset=0", missing, json::Json::Null, "marker waiting"),
+        ("--offset=1", present, track_id.into(), "marker present"),
+    ] {
+        let output =
+            library.success(&["search", "marker", "--notes", "--limit=1", offset, "--json"]);
+        let result = json::parse(&output).unwrap();
+        let rows = result.as_arr().unwrap();
+        assert_eq!(rows.len(), 1, "{output}");
+        let row = &rows[0];
+        assert_eq!(row.get("id"), Some(&id));
+        assert_eq!(row.field_str("found_in").as_deref(), Some("note"));
+        assert_eq!(row.field_str("reference"), Some(reference.to_token()));
+        assert_eq!(
+            row.field_str("name"),
+            Some(reference.display_name(&library.catalog))
+        );
+        assert_eq!(row.field_str("context").as_deref(), Some(note));
+    }
+}
+
+#[test]
 fn search_track_exports_page_after_projecting_and_deduplicating_hits() {
     let library = Library::new("Jazz");
     for extra in [vec![], vec!["--comments"]] {
@@ -450,6 +745,69 @@ fn album_exports_keep_every_track_of_the_paged_editions() {
     assert_eq!(
         output.lines().filter(|line| !line.starts_with('#')).count(),
         6
+    );
+}
+
+#[test]
+fn album_exports_order_zero_and_missing_disc_numbers_with_disc_one() {
+    use aede_core::{model, store, tags::RawTags};
+    use std::path::Path;
+
+    let library = Library::new("Jazz");
+    let root = library.dir.join("audio");
+    let files = [
+        ("Opening", "01.flac", Some("1"), "1"),
+        ("Middle", "02.flac", None, "2"),
+        ("Closing", "03.flac", Some("0"), "3"),
+        ("Second disc", "04.flac", Some("2"), "1"),
+    ]
+    .map(|(title, filename, disc, position)| {
+        let mut tags = RawTags::default();
+        tags.insert("artist", "Fixture band");
+        tags.insert("album", "Mixed disc numbers");
+        tags.insert("title", title);
+        tags.insert("tracknumber", position);
+        if let Some(disc) = disc {
+            tags.insert("discnumber", disc);
+        }
+        model::ScannedFile {
+            path: root.join(filename).to_str().unwrap().into(),
+            size: 20,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }
+    });
+    let catalog = model::build(files.into(), vec![root.to_str().unwrap().into()], 1, &[]);
+    let path = store::catalog_path(&library.dir);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let output = library.success(&["album", "Mixed disc numbers", "--json"]);
+    let parsed = json::parse(&output).unwrap();
+    let rows = parsed.as_arr().unwrap();
+    let titles: Vec<_> = rows
+        .iter()
+        .map(|row| row.field_str("title").unwrap())
+        .collect();
+    assert_eq!(titles, ["Opening", "Middle", "Closing", "Second disc"]);
+    let discs: Vec<_> = rows.iter().map(|row| row.field_u32("disc_no")).collect();
+    assert_eq!(discs, [Some(1), None, Some(0), Some(2)]);
+
+    let playlist = library.success(&["album", "Mixed disc numbers", "--m3u"]);
+    let paths: Vec<_> = playlist
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(Path::new)
+        .collect();
+    let expected = ["01.flac", "02.flac", "03.flac", "04.flac"].map(|filename| root.join(filename));
+    assert_eq!(
+        paths,
+        expected
+            .iter()
+            .map(|path| path.as_path())
+            .collect::<Vec<_>>()
     );
 }
 
@@ -728,6 +1086,43 @@ fn facet_exports_preserve_the_sorted_window_including_an_empty_page() {
         assert!(json::parse(&output).unwrap().as_arr().unwrap().is_empty());
         let output = library.success(&[command, "--csv", "--offset=99"]);
         assert_eq!(output.lines().count(), 1);
+    }
+}
+
+#[test]
+fn albums_keep_undated_editions_last_for_either_year_sort_direction() {
+    let mut library = Library::new("Jazz");
+    library.catalog.releases[1].year = None;
+    library.catalog.releases[1].date = None;
+    aede_core::store::save_catalog_only(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+    for (sort, expected) in [
+        (
+            "--sort=year",
+            ["Needle Album 1", "Needle Album 3", "Needle Album 2"],
+        ),
+        (
+            "--sort=year-",
+            ["Needle Album 3", "Needle Album 1", "Needle Album 2"],
+        ),
+    ] {
+        let output = library.success(&["albums", "--json", "--all", sort]);
+        let parsed = json::parse(&output).unwrap();
+        let rows = parsed.as_arr().unwrap();
+        let titles: Vec<_> = rows
+            .iter()
+            .map(|row| row.field_str("album").unwrap())
+            .collect();
+        assert_eq!(titles, expected, "{sort}");
+        assert_eq!(rows[2].get("year"), Some(&json::Json::Null));
+
+        let csv = library.success(&["albums", "--csv", sort, "--offset=1", "--limit=1"]);
+        let row = csv.lines().nth(1).unwrap();
+        assert!(row.contains(expected[1]), "{sort}: {csv}");
+        assert_eq!(csv.lines().count(), 2);
     }
 }
 

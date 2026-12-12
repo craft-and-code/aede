@@ -1,7 +1,7 @@
-//! Replacement writes shared by the independent JSON stores.
+//! Protected replacement writes shared by stores and explicit exports.
 //!
-//! Existing file permissions are preserved. New stores are created with
-//! owner-only read/write permissions on Unix, independently of the umask.
+//! Existing file permissions are preserved. New outputs grant only owner
+//! read/write access on Unix, subject to further restriction by the umask.
 //!
 //! The copy staging primitive reserves a private directory beside the target;
 //! a predictable old `.json.tmp` path is never opened. Publication refuses a
@@ -13,7 +13,8 @@ use std::io;
 use std::io::Write;
 use std::path::Path;
 
-pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Writes complete bytes before replacing an ordinary file and preserves its permissions.
+pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let permissions = match std::fs::symlink_metadata(path) {
         Ok(metadata) => Some(metadata.permissions()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,

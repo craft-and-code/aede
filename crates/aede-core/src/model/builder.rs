@@ -320,7 +320,7 @@ impl Builder {
                 item.tags
                     .sacd
                     .as_ref()
-                    .map(|_| title_from_filename(&item.path))
+                    .map(|_| filename_track(&item.path).1.to_owned())
             })?;
 
         let album_artist = if is_compilation {
@@ -455,7 +455,7 @@ impl Builder {
                     .unwrap_or_else(|| format!("Track {}", entry.number))
             })
             .or_else(|| tags.first("title").map(|s| s.trim().to_string()))
-            .unwrap_or_else(|| title_from_filename(&item.path));
+            .unwrap_or_else(|| filename_track(&item.path).1.to_owned());
 
         let (track_no, _) = tags
             .first("tracknumber")
@@ -493,7 +493,7 @@ impl Builder {
             track_no: entry
                 .map(|e| e.number)
                 .or(track_no)
-                .or_else(|| track_from_filename(&item.path)),
+                .or_else(|| filename_track(&item.path).0),
             duration_ms: entry
                 .map(|e| e.selection.duration_ms())
                 .or(tags.properties.duration_ms),
@@ -772,7 +772,9 @@ impl Builder {
     }
 
     fn intern_label(&mut self, name: &str, mbid: Option<&str>) -> Id {
-        let key = text::normalize(name);
+        let key = text::SearchText::new(name)
+            .map(text::SearchText::into_key)
+            .unwrap_or_default();
         if let Some(&id) = self.labels.get(&key) {
             if self.catalog.labels[id as usize].mbid.is_none() {
                 self.catalog.labels[id as usize].mbid = mbid.map(str::to_owned);
@@ -791,7 +793,9 @@ impl Builder {
     }
 
     fn intern_genre(&mut self, name: &str) -> Id {
-        let key = text::normalize(name);
+        let key = text::SearchText::new(name)
+            .map(text::SearchText::into_key)
+            .unwrap_or_default();
         if let Some(&id) = self.genres.get(&key) {
             return id;
         }
@@ -1019,7 +1023,7 @@ fn finalize(catalog: &mut Catalog) {
             ids.sort_by_key(|&id| {
                 let t = &catalog.tracks[id as usize];
                 (
-                    t.disc_no.unwrap_or(1),
+                    t.disc_no.unwrap_or(1).max(1),
                     t.track_no.unwrap_or(u32::MAX),
                     t.title.clone(),
                 )
@@ -1055,33 +1059,22 @@ fn finalize(catalog: &mut Catalog) {
     rebuild_relations(catalog);
 }
 
-/// Without a `title` tag, fall back to the file name, stripped of its leading
-/// track number and its extension.
-fn title_from_filename(path: &str) -> String {
+/// Infer a number and title together so digits belonging to a word stay in the title.
+fn filename_track(path: &str) -> (Option<u32>, &str) {
     let name = text::file_name(path);
     let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
-    let trimmed = if track_from_filename(path).is_some() {
-        stem.trim_start_matches(|c: char| c.is_ascii_digit())
-            .trim_start_matches([' ', '-', '.', '_'])
-            .trim()
-    } else {
-        stem.trim()
-    };
-    if trimmed.is_empty() {
-        stem.to_string()
-    } else {
-        trimmed.to_string()
+    let digit_count = stem.bytes().take_while(u8::is_ascii_digit).count();
+    let (digits, suffix) = stem.split_at(digit_count);
+    let separator = |ch: char| ch.is_whitespace() || matches!(ch, '-' | '.' | '_');
+    if (1..=3).contains(&digit_count)
+        && (suffix.is_empty() || suffix.starts_with(separator))
+        && let Ok(number) = digits.parse::<u32>()
+        && number > 0
+    {
+        let title = suffix.trim_start_matches(separator).trim_end();
+        return (Some(number), if title.is_empty() { stem } else { title });
     }
-}
-
-/// Track number inferred from a file name that starts with digits.
-fn track_from_filename(path: &str) -> Option<u32> {
-    let name = text::file_name(path);
-    let digits: String = name.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() || digits.len() > 3 {
-        return None;
-    }
-    digits.parse().ok().filter(|&n| n > 0)
+    (None, stem.trim())
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::json::Json;
-use crate::model::Catalog;
+use crate::model::{AudioFile, Catalog};
 use md5::{Digest, Md5};
 
 /// The report format this reader understands.
@@ -195,6 +195,34 @@ impl FileAnalysis {
     pub fn file_name(&self) -> &str {
         crate::text::file_name(&self.path)
     }
+}
+
+/// One retained analysis per selected file and source, with its applicability.
+/// Current reports take precedence. Dates break ties within each group.
+pub fn latest_file_analyses<'a>(
+    records: &'a [FileAnalysis],
+    files: &BTreeMap<&str, &'a AudioFile>,
+) -> impl Iterator<Item = (&'a AudioFile, &'a FileAnalysis, bool)> {
+    let mut latest = BTreeMap::new();
+    for record in records {
+        let Some(&file) = files.get(record.path.as_str()) else {
+            continue;
+        };
+        let rank = (
+            record.still_applies(file.size, file.mtime),
+            record.result_at_ns,
+            record.imported_at,
+        );
+        let held = latest
+            .entry((record.path.as_str(), record.source.as_str()))
+            .or_insert((rank, file, record));
+        if rank >= held.0 {
+            *held = (rank, file, record);
+        }
+    }
+    latest
+        .into_values()
+        .map(|((current, _, _), file, record)| (file, record, current))
 }
 
 /// What a report file turned out to hold.
@@ -507,43 +535,58 @@ fn file_md5_index<'a>(
         if !wanted_sizes.contains(&file.size) {
             continue;
         }
-        let Ok(digest) = file_md5(Path::new(&file.path)) else {
+        let fraction = catalog.file_mtime_subseconds.get(&file.path).copied();
+        let Ok((digest, current)) = file_md5_snapshot(Path::new(&file.path), |opened, metadata| {
+            if metadata.len() != file.size {
+                return Err(std::io::Error::other(
+                    "analysis hash source changed size since the scan",
+                ));
+            }
+            let current = metadata
+                .modified()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .is_ok_and(|modified| {
+                    modified.as_secs() == file.mtime
+                        && fraction.is_none_or(|expected| modified.subsec_nanos() == expected)
+                });
+            Ok((hash_file(opened)?, current))
+        }) else {
             continue;
         };
         let key = (file.size, digest);
         if ambiguous.contains(&key) {
             continue;
         }
-        if index
-            .insert(key.clone(), (file.path.as_str(), file.mtime))
-            .is_some()
-        {
+        // Even a candidate with a stale catalogue timestamp can make another match ambiguous.
+        let candidate = current.then_some((file.path.as_str(), file.mtime));
+        if index.insert(key.clone(), candidate).is_some() {
             index.remove(&key);
             ambiguous.insert(key);
         }
     }
     index
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|file| (key, file)))
+        .collect()
 }
 
-fn file_md5(path: &Path) -> std::io::Result<String> {
-    file_md5_snapshot(path, |file| {
-        let mut digest = Md5::new();
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
-            let count = file.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            digest.update(&buffer[..count]);
+fn hash_file(file: &mut std::fs::File) -> std::io::Result<String> {
+    let mut digest = Md5::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
         }
-        Ok(format!("{:x}", digest.finalize()))
-    })
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
 }
 
-fn file_md5_snapshot(
+fn file_md5_snapshot<T>(
     path: &Path,
-    hash: impl FnOnce(&mut std::fs::File) -> std::io::Result<String>,
-) -> std::io::Result<String> {
+    hash: impl FnOnce(&mut std::fs::File, &std::fs::Metadata) -> std::io::Result<T>,
+) -> std::io::Result<T> {
     // Refuse static special paths before opening them, then bind the digest to
     // both the retained descriptor and the current pathname.
     let before = std::fs::metadata(path)?;
@@ -564,7 +607,7 @@ fn file_md5_snapshot(
     if !opened.is_file() || !crate::scan::same_file_snapshot(&before, &opened) {
         return Err(changed());
     }
-    let digest = hash(&mut file)?;
+    let digest = hash(&mut file, &opened)?;
     if !crate::scan::same_file_snapshot(&opened, &file.metadata()?)
         || !crate::scan::same_file_snapshot(&opened, &std::fs::metadata(path)?)
     {
@@ -691,14 +734,17 @@ pub fn read_report_snapshot(file: &mut std::fs::File) -> Result<(String, u64), I
         )
         .into());
     }
-    let limit = before.len().checked_add(1).ok_or_else(|| {
-        std::io::Error::new(
+    if before.len() > flaccompagnon_core::report::MAX_JSON_BYTES {
+        return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "analysis report is too large",
+            "analysis report exceeds the 64 MiB import limit",
         )
-    })?;
+        .into());
+    }
     let mut text = String::new();
-    (&mut *file).take(limit).read_to_string(&mut text)?;
+    (&mut *file)
+        .take(before.len() + 1)
+        .read_to_string(&mut text)?;
     let after = file.metadata()?;
     if text.len() as u64 != before.len()
         || before.len() != after.len()

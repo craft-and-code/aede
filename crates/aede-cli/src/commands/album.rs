@@ -557,16 +557,17 @@ struct Reading {
 /// interesting fact on the page, and it cannot show up at all if only one of
 /// them is displayed.
 fn verification(catalog: &Catalog, release: &Release) -> Option<String> {
-    let files: Vec<&aede_core::model::AudioFile> = release
+    let files: std::collections::BTreeMap<_, _> = release
         .track_ids
         .iter()
         .filter_map(|&id| catalog.track(id))
-        .filter_map(|t| catalog.file(t.file_id))
+        .filter_map(|track| catalog.file(track.file_id))
+        .map(|file| (file.path.as_str(), file))
         .collect();
     let total = files.len();
 
     let mut checked = Reading::default();
-    for record in files.iter().filter_map(|f| f.integrity.as_ref()) {
+    for record in files.values().filter_map(|file| file.integrity.as_ref()) {
         use aede_core::audit::integrity::Verdict;
         match &record.verdict {
             // "Nothing to check" is not a reading: a WAV carries no checksum,
@@ -580,17 +581,16 @@ fn verification(catalog: &Catalog, release: &Release) -> Option<String> {
     }
 
     let mut by_source: std::collections::BTreeMap<&str, Reading> = Default::default();
-    for file in &files {
-        for record in catalog.analyses_of(file) {
-            let reading = by_source.entry(record.source.as_str()).or_default();
-            reading.seen += 1;
-            if !record.still_applies(file.size, file.mtime) {
-                reading.stale += 1;
-            } else if record.md5_failed() {
-                reading.bad += 1;
-            } else if record.md5_state.is_some() {
-                reading.good += 1;
-            }
+    for (_, record, current) in aede_core::analysis::latest_file_analyses(&catalog.analyses, &files)
+    {
+        let reading = by_source.entry(record.source.as_str()).or_default();
+        reading.seen += 1;
+        if !current {
+            reading.stale += 1;
+        } else if record.md5_failed() {
+            reading.bad += 1;
+        } else if record.md5_state.as_deref() == Some("Match") {
+            reading.good += 1;
         }
     }
 
@@ -629,7 +629,7 @@ fn wording(reading: &Reading, total: usize, good: &str, bad: &str) -> String {
     }
     let mut parts = Vec::new();
     if reading.good > 0 {
-        parts.push(match reading.seen == total {
+        parts.push(match reading.good + reading.bad + reading.stale == total {
             true => format!("{} {good}", reading.good),
             false => format!("{} of {total} {good}", reading.good),
         });

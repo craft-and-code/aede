@@ -1,6 +1,6 @@
 # Recherche et query par HTTP
 
-Search trouve des noms dans le graphe. Query sélectionne des **pistes** avec une expression. Ces lectures publiques ne téléchargent jamais de données manquantes. Les paramètres doivent être encodés ; les résultats suivent la [pagination habituelle](http.md). Le texte est limité à 2048 octets ; une expression publique accepte au plus 64 unités de complexité (termes, parenthèses et négations).
+Search trouve des noms dans le graphe, y compris les labels et genres du catalogue. Query sélectionne des **pistes** avec une expression. Ces lectures publiques ne téléchargent jamais de données manquantes. Les paramètres doivent être encodés ; les résultats suivent la [pagination habituelle](http.md). Le texte est limité à 2048 octets ; une expression publique accepte au plus 64 unités de complexité (termes, parenthèses et négations).
 
 ## GET /api/v1/search
 

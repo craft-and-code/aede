@@ -1,5 +1,7 @@
 use super::*;
-use aede_core::model::Track;
+use aede_core::analysis::FileAnalysis;
+use aede_core::audit::integrity::Verdict;
+use aede_core::model::{AudioFile, IntegrityRecord, Track};
 
 fn track(disc: Option<u32>, number: Option<u32>) -> Track {
     Track {
@@ -68,12 +70,166 @@ fn what_was_verified_is_said_in_a_fraction_only_when_it_needs_one() {
         wording(&reading(12, 0, 0, 0), 12, "MD5 matches", "MD5 failed"),
         "12 analysed"
     );
+    assert_eq!(
+        wording(&reading(12, 3, 0, 0), 12, "MD5 matches", "MD5 failed"),
+        "3 of 12 MD5 matches"
+    );
     // And a count of zero is never printed: "0 MD5 matches, 1 failed" says
     // the same thing twice and buries the half that matters.
     assert_eq!(
         wording(&reading(1, 0, 1, 0), 1, "MD5 matches", "MD5 failed"),
         "1 MD5 failed"
     );
+}
+
+#[test]
+fn album_verification_only_counts_explicit_md5_matches() {
+    let path = "/music/album/song.flac";
+    let mut catalog = Catalog {
+        files: vec![AudioFile {
+            path: path.into(),
+            size: 100,
+            mtime: 10,
+            ..Default::default()
+        }],
+        tracks: vec![Track::default()],
+        analyses: vec![FileAnalysis {
+            path: path.into(),
+            source: "flaccompagnon".into(),
+            size_bytes: 100,
+            modified_unix: 10,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let release = Release {
+        track_ids: vec![0],
+        ..Default::default()
+    };
+    for (state, expected) in [
+        (None, "flaccompagnon: 1 analysed"),
+        (Some("NoSignature"), "flaccompagnon: 1 analysed"),
+        (Some("Present"), "flaccompagnon: 1 analysed"),
+        (Some("Error"), "flaccompagnon: 1 analysed"),
+        (Some("FutureState"), "flaccompagnon: 1 analysed"),
+        (Some("Match"), "flaccompagnon: 1 MD5 matches"),
+        (Some("Mismatch"), "flaccompagnon: 1 MD5 failed"),
+    ] {
+        catalog.analyses[0].md5_state = state.map(str::to_owned);
+        assert_eq!(
+            verification(&catalog, &release).as_deref(),
+            Some(expected),
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn album_verification_counts_physical_files_once_for_shared_tracks() {
+    let path = "/music/album/disc.iso";
+    let catalog = Catalog {
+        files: vec![
+            AudioFile {
+                path: path.into(),
+                size: 200,
+                mtime: 10,
+                integrity: Some(IntegrityRecord {
+                    verdict: Verdict::Intact,
+                    method: "fixture".into(),
+                    checked_at: 20,
+                }),
+                ..Default::default()
+            },
+            AudioFile {
+                id: 1,
+                path: "/music/album/extra.flac".into(),
+                ..Default::default()
+            },
+        ],
+        tracks: vec![
+            Track::default(),
+            Track {
+                id: 1,
+                file_id: 0,
+                ..Default::default()
+            },
+            Track {
+                id: 2,
+                file_id: 1,
+                ..Default::default()
+            },
+        ],
+        analyses: vec![FileAnalysis {
+            path: path.into(),
+            source: "flaccompagnon".into(),
+            size_bytes: 200,
+            modified_unix: 10,
+            dr_db: Some(8.5),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let release = Release {
+        track_ids: vec![0, 1, 2],
+        ..Default::default()
+    };
+    assert_eq!(
+        verification(&catalog, &release).as_deref(),
+        Some("checked: 1 of 2 intact · flaccompagnon: 1 analysed")
+    );
+}
+
+#[test]
+fn album_verification_selects_the_latest_current_analysis_per_file_and_source() {
+    let path = "/music/album/song.flac";
+    let latest = FileAnalysis {
+        path: path.into(),
+        source: "flaccompagnon".into(),
+        size_bytes: 100,
+        modified_unix: 10,
+        result_at_ns: 20,
+        imported_at: 21,
+        md5_state: Some("Match".into()),
+        ..Default::default()
+    };
+    let mut catalog = Catalog {
+        files: vec![AudioFile {
+            path: path.into(),
+            size: 100,
+            mtime: 10,
+            ..Default::default()
+        }],
+        tracks: vec![Track::default()],
+        analyses: vec![
+            latest.clone(),
+            FileAnalysis {
+                result_at_ns: 5,
+                imported_at: 25,
+                md5_state: Some("Mismatch".into()),
+                ..latest.clone()
+            },
+            FileAnalysis {
+                result_at_ns: 30,
+                modified_unix: 9,
+                md5_state: Some("Mismatch".into()),
+                ..latest.clone()
+            },
+            FileAnalysis {
+                source: "other-tool".into(),
+                md5_state: Some("Mismatch".into()),
+                ..latest
+            },
+        ],
+        ..Default::default()
+    };
+    let release = Release {
+        track_ids: vec![0],
+        ..Default::default()
+    };
+    let expected = Some("flaccompagnon: 1 MD5 matches · other-tool: 1 MD5 failed");
+    assert_eq!(verification(&catalog, &release).as_deref(), expected);
+    catalog.analyses.reverse();
+    assert_eq!(verification(&catalog, &release).as_deref(), expected);
 }
 
 #[test]

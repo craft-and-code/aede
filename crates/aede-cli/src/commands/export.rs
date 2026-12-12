@@ -96,7 +96,8 @@ pub fn emit(args: &Args, text: &str) -> Res {
     preflight_output(args)?;
     match args.value("output") {
         Some(path) => {
-            aede_core::playlist::write_atomic(Path::new(path), text)?;
+            aede_core::atomic_file::write(Path::new(path), text.as_bytes())
+                .map_err(|error| format!("{path}: {error}"))?;
             println!(
                 "{} {}",
                 ui::green("→"),
@@ -114,9 +115,9 @@ pub fn emit(args: &Args, text: &str) -> Res {
 
 /// Checks an explicit export destination before a command changes local data.
 ///
-/// Active stores and their writer locks are reserved, including paths reached
-/// through directory aliases. Existing audio, final symbolic links and other
-/// non-regular outputs are refused. This reads no catalog and creates no files.
+/// Active stores, writer locks and managed photographs are reserved, including
+/// paths reached through directory aliases. Existing audio, final symbolic links
+/// and other non-regular outputs are refused. This reads no catalog and creates no files.
 pub fn preflight_output(args: &Args) -> Res {
     let Some(raw) = args.value("output") else {
         return Ok(());
@@ -170,6 +171,22 @@ pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
             )
             .into());
         }
+    }
+    let photographs = directory.join(aede_core::physical::assets::DIRECTORY);
+    // Managed photographs never use a symlink as their root. Resolve the real
+    // directory's spelling without reserving unrelated symlink destinations.
+    let photographs = if photographs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        photographs.canonicalize().unwrap_or(photographs)
+    } else {
+        photographs
+    };
+    if destination
+        .ancestors()
+        .any(|ancestor| reserved_alias(ancestor, &photographs))
+    {
+        return Err(
+            format!("{raw}: {subject} cannot write into Aède's managed photographs").into(),
+        );
     }
     if existing {
         if aede_core::tags::is_audio_path(path) {

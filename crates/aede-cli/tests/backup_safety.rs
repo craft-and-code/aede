@@ -207,6 +207,53 @@ fn restore_refuses_invalid_later_destinations_before_replacing_any_store() {
 }
 
 #[test]
+fn restore_keeps_integrity_evidence_when_sqlite_has_pending_recovery_files() {
+    use aede_core::integrity_store;
+
+    let fixture = Fixture::new("restore_pending_sqlite");
+    let held = integrity_store::Store::default();
+    integrity_store::save(&held, &fixture.data).unwrap();
+    let integrity = integrity_store::path(&fixture.data);
+    let original = std::fs::read(&integrity).unwrap();
+
+    let archive = fixture.directory.join("archive.json");
+    fixture.bundle(&archive);
+    let mut backup = backup::read(&archive).unwrap();
+    let incoming = integrity_store::Store {
+        legacy_captured: true,
+        ..held
+    };
+    backup.integrity = Part::Held(integrity_store::to_json(&incoming).unwrap());
+    backup::write(&backup, &archive).unwrap();
+
+    let database = fixture.data.join(store::sqlite::FILE);
+    let unreadable = b"not an SQLite database";
+    std::fs::write(&database, unreadable).unwrap();
+    let journal = fixture.data.join(format!("{}-wal", store::sqlite::FILE));
+    std::fs::write(&journal, b"retained recovery evidence").unwrap();
+
+    let response = fixture.run("restore", &archive);
+    assert!(!response.status.success(), "{response:?}");
+    assert!(String::from_utf8_lossy(&response.stderr).contains("pending journal files"));
+    assert_eq!(std::fs::read(&integrity).unwrap(), original);
+    assert_eq!(std::fs::read(&database).unwrap(), unreadable);
+    assert_eq!(
+        std::fs::read(&journal).unwrap(),
+        b"retained recovery evidence"
+    );
+
+    std::fs::remove_file(journal).unwrap();
+    let response = fixture.run("restore", &archive);
+    assert!(response.status.success(), "{response:?}");
+    assert!(
+        integrity_store::Store::capture(&fixture.data)
+            .unwrap()
+            .unwrap()
+            .legacy_captured
+    );
+}
+
+#[test]
 fn restore_preserves_the_input_archive_when_it_names_a_store_destination() {
     let fixture = Fixture::new("restore_input_alias");
     let bundle = store::catalog_path(&fixture.data);

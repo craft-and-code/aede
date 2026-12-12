@@ -10,6 +10,10 @@ The newer available report date wins for overlapping file results, including wai
 
 A supplied file path, byte size, modification time or whole-file MD5 must have a valid value. Uppercase and lowercase hexadecimal MD5 strings identify the same bytes. Automatic recognition during scan uses the top-level `format` field near the start of the report.
 
+A report is limited to 64 MiB per file, matching FlacCompagnon's reader. A moved-file match by MD5 attaches only after the current file size and modification time agree with the catalog, including timestamp precision when available. Run a scan to update the file's catalogue record if it has changed.
+
+Import and removal publish analysis records in `conclusions.json`. An empty report or a batch containing only older or stale results leaves the stored files intact.
+
 Recursive discovery refuses an unreadable folder, directory entry or file type with its path and error. Discovery completes before publication, so a traversal failure preserves the existing stores even when another readable report has already been found. Restore access and retry the import.
 
 Folder and source/tool names in the import summary, --list and --pending are displayed literally: embedded colour codes appear as visible escapes. Filters compare the original stored names. Display escaping does not rewrite report files or retained analyses.

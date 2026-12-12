@@ -6,6 +6,10 @@
 
 use super::*;
 
+fn file_md5(path: &Path) -> std::io::Result<String> {
+    file_md5_snapshot(path, |file, _| hash_file(file))
+}
+
 #[test]
 fn decoder_identity_is_not_invented_from_a_renamed_legacy_path() {
     let retained = FileAnalysis {
@@ -81,6 +85,22 @@ fn report_file_identity_keeps_integer_precision_before_legacy_decimal_admission(
     assert_eq!(exact.files[0].modified_unix, 9_007_199_254_740_993);
     assert_eq!(report("42.0").unwrap().files[0].size_bytes, 42);
     assert!(report("18446744073709551616").is_err());
+}
+
+#[test]
+fn report_files_use_the_flaccompagnon_read_budget() {
+    let dir = TestDirectory::new("oversized_report");
+    let path = dir.path.join("large.json");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(flaccompagnon_core::report::MAX_JSON_BYTES + 1)
+        .unwrap();
+    drop(file);
+
+    let error = read_report(&path).unwrap_err();
+    assert!(
+        matches!(error, ImportError::Io(ref io) if io.kind() == std::io::ErrorKind::InvalidData)
+    );
+    assert!(error.to_string().contains("64 MiB"), "{error}");
 }
 
 #[test]
@@ -422,6 +442,7 @@ fn waiting_reports_keep_the_newest_result_when_their_paths_converge() {
     let path = dir.file("renamed.flac", bytes);
     let digest = file_md5(Path::new(&path)).unwrap();
     let size = bytes.len() as u64;
+    let mtime = crate::clock::mtime_seconds(&std::fs::metadata(&path).unwrap());
     for (first_date, last_date, expected_date) in [
         (200, 100, 200),
         (100, 200, 200),
@@ -457,13 +478,13 @@ fn waiting_reports_keep_the_newest_result_when_their_paths_converge() {
             }
             let mut catalog = Catalog::default();
             assert_eq!(merge_into(&mut catalog, records, 99).waiting, 2);
-            catalog.files = catalog_holding(&path, size, 20).files;
+            catalog.files = catalog_holding(&path, size, mtime).files;
             assert!(reconcile(&mut catalog) > 0);
             assert_eq!(catalog.analyses.len(), 1);
             let attached = &catalog.analyses[0];
             assert_eq!(attached.path, path);
             assert_eq!(attached.result_at_ns, expected_date);
-            assert_eq!(attached.modified_unix, 20);
+            assert_eq!(attached.modified_unix, mtime);
             assert_eq!(attached.source_data, expected.source_data);
             assert_eq!(attached.imported_at, 99);
             assert_eq!(catalog.pending_analyses(), 0);
@@ -800,7 +821,8 @@ fn a_renamed_file_is_found_by_its_bytes_even_when_its_date_changes() {
     let path = dir.file("new-name.flac", b"hello");
     let digest = "5d41402abc4b2a76b9719d911017c592";
     assert_eq!(file_md5(Path::new(&path)).unwrap(), digest);
-    let mut catalog = catalog_holding(&path, 5, 20);
+    let mtime = crate::clock::mtime_seconds(&std::fs::metadata(&path).unwrap());
+    let mut catalog = catalog_holding(&path, 5, mtime);
     let record = FileAnalysis {
         file_md5: Some(digest.to_ascii_uppercase()),
         ..record_for("/old-library/old-name.flac", 5, 10)
@@ -809,7 +831,7 @@ fn a_renamed_file_is_found_by_its_bytes_even_when_its_date_changes() {
     let outcome = merge_into(&mut catalog, vec![record], 99);
     assert_eq!(outcome.moved, 1);
     assert_eq!(catalog.analyses[0].path, path);
-    assert_eq!(catalog.analyses[0].modified_unix, 20);
+    assert_eq!(catalog.analyses[0].modified_unix, mtime);
     assert_eq!(
         catalog.analyses[0].file_md5,
         Some(digest.to_ascii_uppercase())
@@ -818,10 +840,57 @@ fn a_renamed_file_is_found_by_its_bytes_even_when_its_date_changes() {
 }
 
 #[test]
+fn a_digest_match_waits_until_the_catalog_has_the_current_file_stamp() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let dir = TestDirectory::new("stale_digest_catalog_entry");
+    let path = dir.file("renamed.flac", b"hello");
+    let control = std::fs::File::options().write(true).open(&path).unwrap();
+    control
+        .set_modified(UNIX_EPOCH + Duration::new(1_750_000_000, 100_000_000))
+        .unwrap();
+    let before = control.metadata().unwrap();
+    let mut catalog = catalog_holding(&path, before.len(), crate::clock::mtime_seconds(&before));
+    catalog
+        .file_mtime_subseconds
+        .insert(path.clone(), crate::clock::mtime_subseconds(&before));
+    control
+        .set_modified(UNIX_EPOCH + Duration::new(1_750_000_000, 900_000_000))
+        .unwrap();
+    let after = control.metadata().unwrap();
+    // Filesystems with whole-second timestamp precision still exercise the guard.
+    if after.modified().unwrap() == before.modified().unwrap() {
+        control
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_750_000_002))
+            .unwrap();
+    }
+    drop(control);
+
+    let record = FileAnalysis {
+        file_md5: Some(file_md5(Path::new(&path)).unwrap()),
+        ..record_for("/previous-location/track.flac", before.len(), 10)
+    };
+    let outcome = merge_into(&mut catalog, vec![record.clone()], 99);
+    assert_eq!((outcome.moved, outcome.waiting), (0, 1));
+    assert_eq!(catalog.analyses[0].path, record.path);
+    assert_eq!(reconcile(&mut catalog), 0);
+
+    let current = std::fs::metadata(&path).unwrap();
+    catalog.files[0].mtime = crate::clock::mtime_seconds(&current);
+    catalog
+        .file_mtime_subseconds
+        .insert(path.clone(), crate::clock::mtime_subseconds(&current));
+    assert_eq!(reconcile(&mut catalog), 1);
+    assert_eq!(catalog.analyses[0].path, path);
+    assert_eq!(catalog.analyses[0].modified_unix, catalog.files[0].mtime);
+}
+
+#[test]
 fn a_matching_name_and_size_with_different_bytes_is_not_attached() {
     let dir = TestDirectory::new("different_bytes");
     let path = dir.file("track.flac", b"world");
-    let mut catalog = catalog_holding(&path, 5, 10);
+    let mtime = crate::clock::mtime_seconds(&std::fs::metadata(&path).unwrap());
+    let mut catalog = catalog_holding(&path, 5, mtime);
     let record = FileAnalysis {
         file_md5: Some("5d41402abc4b2a76b9719d911017c592".into()),
         ..record_for("/old-library/track.flac", 5, 10)
@@ -837,7 +906,7 @@ fn a_digest_is_rejected_if_its_source_changes_while_reading() {
     let dir = TestDirectory::new("changed_digest_source");
     let path = dir.file("track.flac", b"hello");
     let path = Path::new(&path);
-    let error = file_md5_snapshot(path, |file| {
+    let error = file_md5_snapshot(path, |file, _| {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         assert_eq!(bytes, b"hello");
@@ -854,12 +923,13 @@ fn identical_copies_do_not_claim_a_moved_analysis() {
     let dir = TestDirectory::new("identical_copies");
     let first = dir.file("first.flac", b"hello");
     let second = dir.file("second.flac", b"hello");
-    let mut catalog = catalog_holding(&first, 5, 10);
+    let mtime = |path| crate::clock::mtime_seconds(&std::fs::metadata(path).unwrap());
+    let mut catalog = catalog_holding(&first, 5, mtime(&first));
     catalog.files.push(crate::model::AudioFile {
         id: 1,
+        mtime: mtime(&second),
         path: second,
         size: 5,
-        mtime: 10,
         ..Default::default()
     });
     let record = FileAnalysis {
@@ -870,12 +940,16 @@ fn identical_copies_do_not_claim_a_moved_analysis() {
     let outcome = merge_into(&mut catalog, vec![record], 0);
     assert_eq!(outcome.waiting, 1);
     assert_eq!(outcome.moved, 0);
+    catalog.files[1].mtime += 1;
+    assert_eq!(reconcile(&mut catalog), 0);
+    assert_eq!(catalog.pending_analyses(), 1);
 }
 
 #[test]
 fn a_waiting_digest_attaches_after_the_new_location_is_scanned() {
     let dir = TestDirectory::new("reconcile_digest");
     let path = dir.file("renamed.flac", b"hello");
+    let mtime = crate::clock::mtime_seconds(&std::fs::metadata(&path).unwrap());
     let record = FileAnalysis {
         file_md5: Some("5D41402ABC4B2A76B9719D911017C592".into()),
         ..record_for("/old-library/track.flac", 5, 10)
@@ -886,13 +960,13 @@ fn a_waiting_digest_attaches_after_the_new_location_is_scanned() {
         id: 0,
         path: path.clone(),
         size: 5,
-        mtime: 20,
+        mtime,
         ..Default::default()
     });
 
     assert_eq!(reconcile(&mut catalog), 1);
     assert_eq!(catalog.analyses[0].path, path);
-    assert_eq!(catalog.analyses[0].modified_unix, 20);
+    assert_eq!(catalog.analyses[0].modified_unix, mtime);
 }
 
 #[test]

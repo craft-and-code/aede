@@ -96,7 +96,7 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     Ok(tags)
 }
 
-// Read the three length fields rather than loading image bytes on every scan.
+// Check the length fields and the URI marker without loading the image.
 pub(super) fn picture_has_data(
     reader: &mut (impl Read + Seek),
     offset: u64,
@@ -105,21 +105,28 @@ pub(super) fn picture_has_data(
     let Some(available) = length.checked_sub(32) else {
         return Ok(false);
     };
-    let mut size_at = |position| -> Result<u64, TagError> {
+    fn size_at(reader: &mut (impl Read + Seek), position: u64) -> Result<u64, TagError> {
         let mut bytes = [0; 4];
-        reader.seek(SeekFrom::Start(offset + position))?;
+        reader.seek(SeekFrom::Start(position))?;
         reader.read_exact(&mut bytes)?;
         Ok(u64::from(u32::from_be_bytes(bytes)))
-    };
-    let mime_len = size_at(4)?;
+    }
+    let mime_len = size_at(reader, offset + 4)?;
     let Some(available) = available.checked_sub(mime_len) else {
         return Ok(false);
     };
-    let description_len = size_at(8 + mime_len)?;
+    if mime_len == 3 {
+        let mut mime = [0; 3];
+        reader.read_exact(&mut mime)?;
+        if &mime == b"-->" {
+            return Ok(false);
+        }
+    }
+    let description_len = size_at(reader, offset + 8 + mime_len)?;
     let Some(available) = available.checked_sub(description_len) else {
         return Ok(false);
     };
-    let data_len = size_at(28 + mime_len + description_len)?;
+    let data_len = size_at(reader, offset + 28 + mime_len + description_len)?;
     Ok(data_len != 0 && data_len <= available)
 }
 
@@ -173,7 +180,14 @@ pub(crate) fn parse_vorbis_comment(body: &[u8], tags: &mut RawTags) {
         };
         if let Some((key, value)) = entry.split_once('=') {
             if key.eq_ignore_ascii_case("metadata_block_picture") {
-                tags.has_embedded_art = true;
+                if !tags.has_embedded_art {
+                    tags.has_embedded_art = lofty::picture::Picture::from_flac_bytes(
+                        value.as_bytes(),
+                        true,
+                        lofty::config::ParsingMode::Strict,
+                    )
+                    .is_ok_and(|(picture, _)| crate::artwork::is_embedded_picture(&picture));
+                }
                 continue;
             }
             tags.insert(key, value);

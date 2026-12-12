@@ -10,7 +10,7 @@ La version 3 inclut les vérificateurs salés des mots de passe, jamais les sess
 
 Choisir un nom explicite et conserver une copie hors de l’ordinateur/NAS. Si ce fichier existe, Aède demande avant de l’écraser ; --yes évite cette question. Un dossier entièrement vide produit une erreur plutôt qu’une sauvegarde trompeuse.
 
-Le dossier parent de la destination doit déjà exister. Les magasins et verrous actifs d’Aède, l’audio existant, les liens symboliques finaux et les fichiers spéciaux sont refusés même avec `--yes`. L’archive complète passe par un fichier temporaire isolé avant remplacement atomique ; un autre nom lié au même fichier conserve ses octets d’origine. Sous Unix, une nouvelle sauvegarde ne donne aucun accès aux autres utilisateurs ; les permissions d’une destination existante sont conservées. Cela ne garantit pas la durabilité après une coupure de courant.
+Le dossier parent de la destination doit déjà exister. Aède refuse ses magasins actifs, ses verrous, le dossier des photos de la collection physique, les fichiers audio existants, les liens symboliques finaux et les fichiers spéciaux, même avec `--yes`. L’archive complète passe par un fichier temporaire isolé avant remplacement atomique. Un autre nom lié au même fichier conserve ses octets d’origine. Sous Unix, une nouvelle sauvegarde est réservée à son propriétaire et un remplacement conserve les permissions existantes. Cela ne garantit pas la durabilité après une coupure de courant.
 
 Les réservations des stores et verrous couvrent aussi les variantes de casse ASCII ambiguës avant la création de ces fichiers/dossiers d’état. Voir les [règles de destination](options.md) ; la confirmation ne les contourne pas.
 

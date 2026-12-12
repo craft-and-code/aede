@@ -4,6 +4,8 @@ albums lists local releases/editions. Combine --artist, --year, --genre, --label
 
 Without selection filters, the inventory includes valid editions with no tracks. Sorting and pagination apply to that complete release inventory. `--query` also accepts structured browse and manual collection definitions. Named filters apply to the selected tracks before those tracks are grouped by edition.
 
+Editions without a year come last in both chronological orders, `--sort year` and `--sort year-`.
+
 An edition with no audio properties has an empty `lossless` cell in CSV and `null` in JSON.
 
 Compilations without a named album artist can be found with `--artist "Various Artists"`. Sorting by artist files those editions under the same name.

@@ -257,7 +257,7 @@ fn parse_frames(body: &[u8], major: u8, tag_unsynchronised: bool, tags: &mut Raw
 fn handle_frame(id: &str, payload: &[u8], tags: &mut RawTags) {
     match id {
         "APIC" | "PIC" => {
-            tags.has_embedded_art = true;
+            tags.has_embedded_art |= has_picture_data(id, payload);
         }
         "TXXX" | "TXX" => {
             let raw = text_values(payload);
@@ -338,6 +338,44 @@ fn handle_frame(id: &str, payload: &[u8], tags: &mut RawTags) {
                 }
             }
         }
+    }
+}
+
+fn has_picture_data(id: &str, payload: &[u8]) -> bool {
+    let Some((&encoding, body)) = payload.split_first() else {
+        return false;
+    };
+    let (format, rest) = if id == "PIC" {
+        let Some(parts) = body.split_at_checked(3) else {
+            return false;
+        };
+        parts
+    } else {
+        let Some(end) = body.iter().position(|&byte| byte == 0) else {
+            return false;
+        };
+        (&body[..end], &body[end + 1..])
+    };
+    if format == b"-->" {
+        return false;
+    }
+    // The picture type precedes the description. UTF-16 terminators lie on
+    // two-byte boundaries measured from the beginning of that description.
+    let Some((_, description)) = rest.split_first() else {
+        return false;
+    };
+    match encoding {
+        0 | 3 => description
+            .iter()
+            .position(|&byte| byte == 0)
+            .is_some_and(|end| end + 1 < description.len()),
+        1 | 2 => description
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .position(|unit| *unit == [0, 0])
+            .is_some_and(|end| (end + 1) * 2 < description.len()),
+        _ => false,
     }
 }
 

@@ -8,17 +8,23 @@ Use --severity to focus on one class and --all to inspect the complete report. -
 
 When an imported report finds a FLAC MD5 mismatch, doctor reports it as an error. It also reports any successful FLAC frame checksum check. The mismatch alone leaves the cause undetermined.
 
+When several reports from the same tool remain attached to one file, `doctor` uses the latest report that applies to the current file. Different tools retain their own diagnoses.
+
 Waiting personal relationship annotations are reported only for the CLI's local owner. Another account's annotations do not contribute diagnostic details or counts; reading this report never changes either owner's saved data.
 
 Tag-based duplicate suggestions require a known artist, title and positive readable duration. Every duration in a suggested group is within three seconds of the shortest; different versions cannot be joined merely through intermediate durations. These remain suggestions for review. Missing track/disc reports show the first twelve positions and an ellipsis for longer lists, even when a malformed total tag announces billions of positions.
 
 Duplicate suggestions compare the complete set of credited artists. `ARTISTS` takes precedence over `ARTIST`, and a different order of the same credits does not split a group.
 
+For SACD images, missing-title and duplicate diagnostics use the selected track’s title from the cached track table. A track with no title is reported even when the disc has a title.
+
+The missing-album diagnostic applies to tracks outside a catalogue edition. An untitled SACD that was catalogued under its filename belongs to an edition.
+
 Missing or zero disc positions participate in disc one when checking track gaps and missing discs, including matches across sibling folders. Mixing absent, zero and explicit disc-one tags cannot invent a separate disc or split one track sequence. Positive disc positions and declared totals retain their usual checks; raw tags are not rewritten.
 
 A track without a known number can fill a gap on its disc, and any track can supply the declared total. If tracks are still missing, `doctor` reports the minimum count it can establish.
 
-Missing-disc diagnosis can combine sibling folders with the same album title and artist, but a disc with a contradictory explicit release identifier cannot complete another identified edition. UUID letter case does not distinguish an edition, and a shared release group does not merge different editions. Unidentified halves retain the existing folder-based fallback; diagnosis changes no stored identity or source audio.
+Missing-disc diagnosis can combine folders with the same explicit edition identifier even when their titles or artist credits differ. UUID letter case does not distinguish an edition. Where an identifier is missing, the fallback requires the same title and a known matching album artist. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
 
 For image members, album completeness uses each member's declared track/disc totals and embedded-art presence. A container's numbering or artwork cannot leak into another internal album. CUE selections retain their shared APE source's declared totals. These checks describe retained metadata; artwork extraction and delivery have their own supported profiles.
 

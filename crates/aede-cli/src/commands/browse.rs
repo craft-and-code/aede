@@ -148,10 +148,7 @@ pub fn list_artists(args: &Args) -> Res {
     ];
     let ordering = order(args, ARTIST_ORDERS)?;
 
-    // Who does *this* in my library — the inverse of the artist page, and the
-    // whole reason credits carry a role rather than being a bare artist
-    // column. A role nobody is credited with is an error, with the list of the
-    // ones that exist: guessing the spelling of a role is not the user's job.
+    // Unknown role names are refused with the vocabulary used by the catalogue.
     let role: Option<String> = match args.value("role") {
         Some(typed) => match role_key(&catalog, typed) {
             Some(key) => Some(key),
@@ -165,27 +162,13 @@ pub fn list_artists(args: &Args) -> Res {
         },
         None => None,
     };
-    let in_role: Option<std::collections::BTreeSet<Id>> = match role.as_ref() {
-        Some(role) => {
-            let found: std::collections::BTreeSet<Id> = catalog
-                .artists_in_role(role)
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect();
-            // A real role that this library happens not to hold: an empty
-            // result, not a misunderstanding, and the two read differently.
-            if found.is_empty() {
-                return Err(format!(
-                    "nobody here is credited as {}.\nRoles in use: {}",
-                    role_label(role),
-                    roles_offered(&catalog)
-                )
-                .into());
-            }
-            Some(found)
-        }
-        None => None,
-    };
+    let in_role: Option<BTreeSet<Id>> = role.as_deref().map(|role| {
+        catalog
+            .artists_in_role(role)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    });
 
     // Held rather than printed on the spot: it belongs under the heading, and
     // the heading is written further down. A note that arrives before the
@@ -220,9 +203,7 @@ pub fn list_artists(args: &Args) -> Res {
         }
     };
 
-    // Project the matched tracks onto their credited artists. When a role is
-    // requested, keep the credit and match together, including roles carried
-    // by the matched track's edition.
+    // Project matched tracks onto credits from both the tracks and their editions.
     let matched: Option<std::collections::BTreeSet<Id>> = match args.value("query") {
         None => None,
         Some(expression) => {
@@ -236,14 +217,10 @@ pub fn list_artists(args: &Args) -> Res {
             let tracks: BTreeSet<_> = aede_core::query::run(&parsed, &context)
                 .into_iter()
                 .collect();
-            let releases: BTreeSet<_> = if role.is_some() {
-                tracks
-                    .iter()
-                    .filter_map(|&id| catalog.track(id).and_then(|track| track.release_id))
-                    .collect()
-            } else {
-                BTreeSet::new()
-            };
+            let releases: BTreeSet<_> = tracks
+                .iter()
+                .filter_map(|&id| catalog.track(id).and_then(|track| track.release_id))
+                .collect();
             Some(
                 catalog
                     .credits
@@ -276,8 +253,16 @@ pub fn list_artists(args: &Args) -> Res {
             None => true,
         })
         .map(|a| {
-            let tracks = catalog.tracks_of_artist(a.id);
-            let albums = catalog.releases_of_artist(a.id).len();
+            let (tracks, albums) = match role.as_deref() {
+                Some(role) => (
+                    catalog.tracks_of_artist_in_role(a.id, role),
+                    catalog.releases_of_artist_in_role(a.id, role).len(),
+                ),
+                None => (
+                    catalog.tracks_of_artist(a.id),
+                    catalog.releases_of_artist(a.id).len(),
+                ),
+            };
             let (duration, size) = totals(&catalog, &tracks);
             (a.id, tracks.len(), albums, duration, size)
         })
@@ -469,14 +454,6 @@ pub fn list_albums(args: &Args) -> Res {
     let compilations_only = args.has("compilations");
     let albums_only = args.has("no-compilations");
 
-    // The order chosen for this listing before `--sort` existed: chronological,
-    // which is how a discography reads.
-    rows.sort_by(|a, b| {
-        a.year
-            .unwrap_or(u32::MAX)
-            .cmp(&b.year.unwrap_or(u32::MAX))
-            .then_with(|| a.title.cmp(&b.title))
-    });
     const ALBUM_ORDERS: &[Order] = &[
         Order::Name,
         Order::Artist,
@@ -485,7 +462,15 @@ pub fn list_albums(args: &Args) -> Res {
         Order::Duration,
         Order::Size,
     ];
-    if let Some(ordering) = order(args, ALBUM_ORDERS)? {
+    let ordering = order(args, ALBUM_ORDERS)?;
+    let latest_first = ordering == Some((Order::Year, true));
+    rows.sort_by_key(|&release| {
+        let year = release
+            .year
+            .map(|year| if latest_first { u32::MAX - year } else { year });
+        (year.is_none(), year, release.title.as_str())
+    });
+    if let Some(ordering) = ordering.filter(|&(key, _)| key != Order::Year) {
         put_in_order(&mut rows, ordering, |release| {
             let (duration, size) = totals(&catalog, &release.track_ids);
             let artist = release
@@ -502,7 +487,7 @@ pub fn list_albums(args: &Args) -> Res {
                 0,
                 duration,
                 size,
-                release.year.unwrap_or(0),
+                0,
             )
         });
     }

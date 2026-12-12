@@ -81,8 +81,7 @@ fn native_flac_rejects_missing_streaminfo_and_unterminated_metadata() {
 #[test]
 fn native_flac_picture_flags_require_a_complete_nonempty_payload() {
     let original = include_bytes!("../../tests/fixtures/track.flac");
-    let picture_body = |payload: &[u8], declared: u32| {
-        let mime = b"image/png";
+    let picture_body = |mime: &[u8], payload: &[u8], declared: u32| {
         let description = b"Front";
         let mut body = 3u32.to_be_bytes().to_vec();
         body.extend_from_slice(&(mime.len() as u32).to_be_bytes());
@@ -96,13 +95,17 @@ fn native_flac_picture_flags_require_a_complete_nonempty_payload() {
         body
     };
     let png = include_bytes!("../../tests/fixtures/images/rgba.png");
-    let valid = picture_body(png, png.len() as u32);
-    let empty = picture_body(b"", 0);
-    let incomplete = picture_body(b"", 1);
+    let valid = picture_body(b"image/png", png, png.len() as u32);
+    let empty = picture_body(b"image/png", b"", 0);
+    let incomplete = picture_body(b"image/png", b"", 1);
+    let uri = b"https://example.invalid/cover.png";
+    let linked = picture_body(b"-->", uri, uri.len() as u32);
     for (blocks, expected) in [
         (vec![&[][..]], false),
         (vec![empty.as_slice()], false),
         (vec![incomplete.as_slice()], false),
+        (vec![linked.as_slice()], false),
+        (vec![linked.as_slice(), valid.as_slice()], true),
         (vec![empty.as_slice(), valid.as_slice()], true),
         (vec![valid.as_slice(), incomplete.as_slice()], true),
     ] {
@@ -120,6 +123,37 @@ fn native_flac_picture_flags_require_a_complete_nonempty_payload() {
             assert_eq!(tags.first("title"), Some("So What"));
         }
         assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn vorbis_picture_comments_require_embedded_bytes() {
+    use lofty::picture::{MimeType, Picture, PictureInformation};
+
+    let encode = |mime, bytes: &[u8]| {
+        let picture = Picture::unchecked(bytes.to_vec()).mime_type(mime).build();
+        String::from_utf8(picture.as_flac_bytes(PictureInformation::default(), true)).unwrap()
+    };
+    let png = include_bytes!("../../tests/fixtures/images/rgba.png");
+    let valid = encode(MimeType::Png, png);
+    let linked = encode(
+        MimeType::Unknown("-->".to_owned()),
+        b"https://example.invalid/cover.png",
+    );
+    let empty = encode(MimeType::Png, b"");
+    let key = "METADATA_BLOCK_PICTURE";
+    for (fields, expected) in [
+        (vec![(key, "")], false),
+        (vec![(key, "not base64!")], false),
+        (vec![(key, linked.as_str())], false),
+        (vec![(key, empty.as_str())], false),
+        (vec![(key, linked.as_str()), (key, valid.as_str())], true),
+        (vec![(key, valid.as_str()), (key, "not base64!")], true),
+    ] {
+        let mut tags = RawTags::default();
+        parse_vorbis_comment(&vorbis_block(&fields), &mut tags);
+        assert_eq!(tags.has_embedded_art, expected);
+        assert!(tags.first("metadata_block_picture").is_none());
     }
 }
 

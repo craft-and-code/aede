@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use aede_core::acoustic;
 use aede_core::analysis;
 use aede_core::clock::now_seconds;
-use aede_core::{ffmpeg, scan, store};
+use aede_core::{conclusions, ffmpeg, scan, store};
 use flaccompagnon_core::{self as fc, ScanOptions};
 
 use super::{Res, data_dir, load};
@@ -322,7 +322,7 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
             if let Some(prepared) = prepared_album {
                 prepared.attach(&mut latest);
             }
-            store::save(&latest, &store::catalog_path(&data_dir(args)))?;
+            conclusions::save_analyses(&latest, &conclusions::conclusions_path(&data_dir(args)))?;
             attachment
         };
 

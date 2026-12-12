@@ -8,6 +8,96 @@ use super::*;
 use crate::model::tests::{example_catalog, first_release, track};
 
 #[test]
+fn symbol_only_genre_and_label_names_keep_distinct_members_and_references() {
+    use crate::model::TitleMatch;
+    use crate::user::{EntityRef, UserData};
+
+    let files = [
+        ("Record 1", "!!!"),
+        ("Record 2", "???"),
+        ("Record 3", "Blue Nôte"),
+        ("Record 4", "blue note"),
+    ]
+    .into_iter()
+    .map(|(record, name)| {
+        track(
+            &format!("/music/{record}/01.flac"),
+            &[
+                ("artist", "Fixture band"),
+                ("album", record),
+                ("title", record),
+                ("label", name),
+                ("genre", name),
+            ],
+            1000,
+        )
+    })
+    .collect();
+    let built = build(files, Vec::new(), 0, &[]);
+    let directory = crate::store_lock::test_support::Directory::new("literal_catalog_facets");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let json = crate::store::from_json(&crate::store::to_json(&built)).unwrap();
+    let user = UserData::default();
+
+    for catalog in [&built, &sqlite, &json] {
+        assert_eq!((catalog.genres.len(), catalog.labels.len()), (3, 3));
+        let context = crate::query::Context::new(catalog, &user, "local");
+        for (name, title) in [("!!!", "Record 1"), ("???", "Record 2")] {
+            let track_id = catalog.find_tracks(title).0[0].id;
+            let (genres, genre_match) = catalog.find_genres(&format!(" {name} "));
+            let (labels, label_match) = catalog.find_labels(name);
+            assert_eq!(genre_match, TitleMatch::Exact);
+            assert_eq!(label_match, TitleMatch::Exact);
+            assert_eq!(genres.len(), 1);
+            assert_eq!(labels.len(), 1);
+            assert_eq!(catalog.tracks_of_genre(genres[0].id), vec![track_id]);
+            assert_eq!(catalog.tracks_of_label(labels[0].id), vec![track_id]);
+            for (field, kind, id) in [
+                ("genre", EntityKind::Genre, genres[0].id),
+                ("label", EntityKind::Label, labels[0].id),
+            ] {
+                let reference = EntityRef::of(catalog, kind, id).unwrap();
+                assert_eq!(reference.key, name);
+                assert_eq!(reference.resolve(catalog), Some(id));
+                let query = crate::query::parse(&format!(r#"{field}:="{name}""#)).unwrap();
+                assert_eq!(crate::query::run(&query, &context), vec![track_id]);
+            }
+        }
+        for name in [" ", "!"] {
+            assert!(catalog.find_genres(name).0.is_empty());
+            assert!(catalog.find_labels(name).0.is_empty());
+        }
+        let (genres, genre_match) = catalog.find_genres("BLUE NOTE");
+        let (labels, label_match) = catalog.find_labels("blue");
+        assert_eq!(genre_match, TitleMatch::Exact);
+        assert_eq!(label_match, TitleMatch::Partial);
+        assert_eq!(genres.len(), 1);
+        assert_eq!(labels.len(), 1);
+        assert_eq!(catalog.tracks_of_genre(genres[0].id).len(), 2);
+        assert_eq!(catalog.tracks_of_label(labels[0].id).len(), 2);
+    }
+
+    // Older catalogues stored an empty key for these display names.
+    let mut legacy = built;
+    for genre in &mut legacy.genres {
+        if genre.name == "!!!" {
+            genre.key.clear();
+        }
+    }
+    for label in &mut legacy.labels {
+        if label.name == "!!!" {
+            label.key.clear();
+        }
+    }
+    assert_eq!(legacy.find_genres("!!!").0.len(), 1);
+    assert_eq!(legacy.find_labels("!!!").0.len(), 1);
+    assert!(legacy.find_genres("").0.is_empty());
+    assert!(legacy.find_labels("").0.is_empty());
+}
+
+#[test]
 fn m0_audit_later_release_metadata_fills_missing_fields_without_replacing_known_values() {
     let image_path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data-images/bridge.iso");
@@ -376,27 +466,73 @@ fn a_malformed_original_date_does_not_hide_a_usable_edition_date() {
 }
 
 #[test]
+fn the_first_usable_value_in_a_date_tag_keeps_its_priority() {
+    let catalog = build(
+        vec![
+            track(
+                "/music/archive/01.flac",
+                &[
+                    ("album", "Archive"),
+                    ("originaldate", "unknown"),
+                    ("originaldate", "1969-11-02"),
+                    ("originaldate", "1968"),
+                    ("date", "2001"),
+                ],
+                1000,
+            ),
+            track(
+                "/music/reissue/01.flac",
+                &[
+                    ("album", "Reissue"),
+                    ("originaldate", "unknown"),
+                    ("date", "unknown"),
+                    ("date", "2007-04"),
+                ],
+                1000,
+            ),
+        ],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    for (title, raw, year) in [
+        ("Archive", "1969-11-02", 1969),
+        ("Reissue", "2007-04", 2007),
+    ] {
+        let release = first_release(&catalog, title).unwrap();
+        assert_eq!(release.date.as_deref(), Some(raw));
+        assert_eq!(release.year, Some(year));
+    }
+}
+
+#[test]
 fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue_fallbacks() {
     let entries = [
         (
             "01.flac",
             "Shared member edition",
-            Some("1991-04"),
+            &["1991-04"][..],
             Some("2005-01"),
         ),
         (
             "02.flac",
             "Shared member edition",
-            Some("1990-02"),
+            &["1990-02"][..],
             Some("2004-01"),
         ),
-        ("03.flac", "Date member edition", None, Some("1992-03")),
-        ("04.flac", "Original member edition", Some("1993-07"), None),
-        ("05.flac", "Undated member edition", None, None),
+        ("03.flac", "Date member edition", &[][..], Some("1992-03")),
+        ("04.flac", "Original member edition", &["1993-07"][..], None),
+        ("05.flac", "Undated member edition", &[][..], None),
         (
             "06.flac",
             "Malformed original member date",
-            Some("undated"),
+            &["undated"][..],
+            Some("2003-05"),
+        ),
+        (
+            "07.flac",
+            "Repeated original member dates",
+            &["undated", "1989-07"][..],
             Some("2003-05"),
         ),
     ]
@@ -412,8 +548,8 @@ fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue
             1000,
         )
         .tags;
-        if let Some(original) = original {
-            tags.insert("originaldate", original);
+        for &value in original {
+            tags.insert("originaldate", value);
         }
         if let Some(date) = date {
             tags.insert("date", date);
@@ -542,6 +678,10 @@ fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue
         (
             "Malformed original member date",
             (Some("2003-05"), Some(2003)),
+        ),
+        (
+            "Repeated original member dates",
+            (Some("1989-07"), Some(1989)),
         ),
         ("Ordinary edition", (Some("1987-05"), Some(1987))),
         ("CUE member edition", (Some("2001-02"), Some(2001))),
@@ -1232,10 +1372,45 @@ fn placeholder_album_artists_are_recognised() {
 
 #[test]
 fn title_inferred_from_filename() {
-    assert_eq!(title_from_filename("/m/01 - So What.flac"), "So What");
-    assert_eq!(title_from_filename("/m/So What.flac"), "So What");
-    assert_eq!(track_from_filename("/m/07 - Blue in Green.flac"), Some(7));
-    assert_eq!(track_from_filename("/m/Blue in Green.flac"), None);
+    assert_eq!(filename_track("/m/01 - So What.flac"), (Some(1), "So What"));
+    assert_eq!(filename_track("/m/So What.flac"), (None, "So What"));
+    assert_eq!(
+        filename_track("/m/07 - Blue in Green.flac"),
+        (Some(7), "Blue in Green")
+    );
+    assert_eq!(
+        filename_track("/m/Blue in Green.flac"),
+        (None, "Blue in Green")
+    );
+}
+
+#[test]
+fn numeric_title_prefixes_are_only_track_numbers_when_separated() {
+    let cases = [
+        ("/m/100gecs.flac", "100gecs", None),
+        ("/m/3ème édition.flac", "3ème édition", None),
+        ("/m/01 - Intro.flac", "Intro", Some(1)),
+        ("/m/07_Epilogue.flac", "Epilogue", Some(7)),
+        ("/m/69.flac", "69", Some(69)),
+    ];
+    let catalog = build(
+        cases
+            .iter()
+            .map(|(path, _, _)| track(path, &[], 1000))
+            .collect(),
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    for (path, title, number) in cases {
+        let placement = catalog
+            .tracks
+            .iter()
+            .find(|row| catalog.files[row.file_id as usize].path == path)
+            .unwrap();
+        assert_eq!(placement.title, title, "{path}");
+        assert_eq!(placement.track_no, number, "{path}");
+    }
 }
 
 #[test]
@@ -1681,7 +1856,8 @@ fn m0_audit_filename_titles_only_drop_an_admitted_track_prefix() {
         ("_Prelude.flac", None, "_Prelude", None),
         ("01 - Intro.flac", None, "Intro", Some(1)),
         ("007_Theme.flac", None, "Theme", Some(7)),
-        ("123Finale.flac", None, "Finale", Some(123)),
+        ("123 - Finale.flac", None, "Finale", Some(123)),
+        ("123Finale.flac", None, "123Finale", None),
         ("2024.flac", None, "2024", None),
         ("01.flac", None, "01", Some(1)),
         ("Ordinary.flac", None, "Ordinary", None),

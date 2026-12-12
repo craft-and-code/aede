@@ -50,6 +50,12 @@ pub(crate) fn typed_pictures(path: &Path) -> Result<Vec<(u8, Vec<u8>)>, TagError
         .collect())
 }
 
+/// A picture entry may carry a link in place of its image bytes.
+pub(crate) fn is_embedded_picture(picture: &lofty::picture::Picture) -> bool {
+    !picture.data().is_empty()
+        && picture.mime_type().map(lofty::picture::MimeType::as_str) != Some("-->")
+}
+
 fn read_pictures(path: &Path) -> Result<Vec<lofty::picture::Picture>, TagError> {
     use lofty::file::TaggedFileExt;
 
@@ -71,6 +77,7 @@ fn read_pictures(path: &Path) -> Result<Vec<lofty::picture::Picture>, TagError> 
         .tags()
         .iter()
         .flat_map(|tag| tag.pictures())
+        .filter(|picture| is_embedded_picture(picture))
         .cloned()
         .collect())
 }

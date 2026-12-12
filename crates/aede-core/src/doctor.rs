@@ -5,6 +5,7 @@
 //! anything — automatic correction will come later, and will have to be
 //! reversible.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{self, Catalog, Id};
@@ -38,11 +39,11 @@ impl Severity {
 /// Nature of a problem found in the library, independent of the file it was found on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IssueKind {
-    /// No title in the tags: the one on display was inferred from the file name.
+    /// No title in the track metadata, so a fallback is displayed.
     MissingTitle,
     /// No artist in the tags, so the track hangs off no discography.
     MissingArtist,
-    /// No album in the tags: the track will stay on its own, outside any release.
+    /// The track could not be attached to a catalogue release.
     MissingAlbum,
     /// No usable year, which leaves the track out of any chronological ordering.
     MissingDate,
@@ -322,6 +323,21 @@ pub fn summary(issues: &[Issue]) -> BTreeMap<Severity, usize> {
     out
 }
 
+fn tagged_track_title<'a>(file: &'a model::AudioFile, track: &model::Track) -> Option<&'a str> {
+    let Some(selection) = track.sacd else {
+        return file.first_tag("title");
+    };
+    // The title tag on a SACD image describes the disc, not its selected track.
+    file.sacd
+        .as_ref()?
+        .tracks
+        .get(usize::from(selection.track))
+        .filter(|entry| entry.selection == selection)?
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+}
+
 fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
     for track in &catalog.tracks {
         let Some(file) = catalog.file_of_track(track) else {
@@ -329,10 +345,18 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
         };
         let path = file.path.clone();
 
-        if file.first_tag("title").is_none() {
+        if tagged_track_title(&file, track).is_none() {
+            let detail = if track.sacd.is_some() {
+                format!(
+                    "no title in the SACD track table; shown as \"{}\"",
+                    track.title
+                )
+            } else {
+                format!("title inferred from the file name: \"{}\"", track.title)
+            };
             issues.push(Issue {
                 kind: IssueKind::MissingTitle,
-                detail: format!("title inferred from the file name: \"{}\"", track.title),
+                detail,
                 files: vec![path.clone()],
             });
         }
@@ -347,7 +371,7 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 files: vec![path.clone()],
             });
         }
-        if file.first_tag("album").is_none() {
+        if track.release_id.is_none() {
             issues.push(Issue {
                 kind: IssueKind::MissingAlbum,
                 detail: "track cannot be attached to an album".into(),
@@ -744,15 +768,11 @@ fn check_imported_analyses(catalog: &Catalog, issues: &mut Vec<Issue>) {
 
     let files: BTreeMap<&str, &model::AudioFile> =
         catalog.files.iter().map(|f| (f.path.as_str(), f)).collect();
-    for record in &catalog.analyses {
-        // An analysis of a file the catalog does not hold is not a problem to
-        // report: it is waiting for the folder it speaks of to be scanned.
-        let Some(file) = files.get(record.path.as_str()) else {
-            continue;
-        };
+    for (file, record, current) in crate::analysis::latest_file_analyses(&catalog.analyses, &files)
+    {
         // An analysis of bytes that changed since says nothing about the file
         // that is there now.
-        if !record.still_applies(file.size, file.mtime) {
+        if !current {
             continue;
         }
 
@@ -976,7 +996,7 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
         let Some(duration) = track.duration_ms.filter(|duration| *duration > 0) else {
             continue;
         };
-        let Some(title) = file.first_tag("title").and_then(text::SearchText::new) else {
+        let Some(title) = tagged_track_title(&file, track).and_then(text::SearchText::new) else {
             continue;
         };
         let mut artists: Vec<_> = model::builder::credited(&file.tags, "artists", "artist")
@@ -1051,38 +1071,54 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
     }
 }
 
-/// What names an album across the folders it may be spread over.
-///
-/// Deliberately *not* the release identity, which includes the folder — that is
-/// what tells a CD rip from a vinyl rip of the same record, and it is exactly
-/// the part that has to be dropped here to see the two halves of one set.
-fn album_key(release: &model::Release) -> (String, Option<Id>) {
-    (release.key.clone(), release.album_artist_id)
+/// Fallback for folders that lack explicit edition evidence.
+fn album_key(release: &model::Release) -> Option<(String, Id)> {
+    let artist = release.album_artist_id?;
+    let title = if release.key.is_empty() {
+        text::SearchText::new(&release.title)?.into_key()
+    } else {
+        release.key.clone()
+    };
+    Some((title, artist))
+}
+
+fn edition_key(release: &model::Release) -> Option<Cow<'_, str>> {
+    release
+        .mbid
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .map(crate::musicbrainz::id_key)
 }
 
 #[derive(Default)]
 struct AlbumDiscs {
     all: BTreeSet<u32>,
     unidentified: BTreeSet<u32>,
-    identified: BTreeMap<String, BTreeSet<u32>>,
 }
 
-/// Keep the legacy folder fallback without mixing contradictory edition IDs.
-fn discs_by_album(catalog: &Catalog) -> BTreeMap<(String, Option<Id>), AlbumDiscs> {
-    let mut out: BTreeMap<(String, Option<Id>), AlbumDiscs> = BTreeMap::new();
+#[derive(Default)]
+struct DiscIndex<'a> {
+    albums: BTreeMap<(String, Id), AlbumDiscs>,
+    editions: BTreeMap<Cow<'a, str>, BTreeSet<u32>>,
+}
+
+/// Index the explicit edition and the fallback metadata independently.
+fn discs_by_album(catalog: &Catalog) -> DiscIndex<'_> {
+    let mut out = DiscIndex::default();
     for release in &catalog.releases {
-        let album = out.entry(album_key(release)).or_default();
-        let discs = match release.mbid.as_deref().filter(|id| !id.trim().is_empty()) {
-            Some(id) => album
-                .identified
-                .entry(crate::musicbrainz::id_key(id).into_owned())
-                .or_default(),
-            None => &mut album.unidentified,
-        };
+        let mut album = album_key(release).map(|key| out.albums.entry(key).or_default());
+        let mut edition = edition_key(release).map(|key| out.editions.entry(key).or_default());
         for track in release.track_ids.iter().filter_map(|&id| catalog.track(id)) {
             let disc = track.disc_no.unwrap_or(1).max(1);
-            album.all.insert(disc);
-            discs.insert(disc);
+            if let Some(discs) = edition.as_mut() {
+                discs.insert(disc);
+            }
+            if let Some(album) = album.as_mut() {
+                album.all.insert(disc);
+                if edition.is_none() {
+                    album.unidentified.insert(disc);
+                }
+            }
         }
     }
     out
@@ -1204,15 +1240,18 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .max()
             .unwrap_or(1)
             .max(announced.unwrap_or(0));
-        let sibling = discs_elsewhere.get(&album_key(release));
-        let same_edition = release
-            .mbid
+        let edition = edition_key(release);
+        let same_edition = edition
             .as_deref()
-            .filter(|id| !id.trim().is_empty())
-            .and_then(|id| {
-                sibling?
-                    .identified
-                    .get(crate::musicbrainz::id_key(id).as_ref())
+            .and_then(|id| discs_elsewhere.editions.get(id));
+        let same_album = album_key(release)
+            .and_then(|key| discs_elsewhere.albums.get(&key))
+            .map(|album| {
+                if edition.is_some() {
+                    &album.unidentified
+                } else {
+                    &album.all
+                }
             });
         let missing: Vec<u32> = (1..=ceiling)
             .filter(|n| !present.contains(n))
@@ -1221,10 +1260,8 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             // "Album CD2" rather than under a common parent — makes two
             // releases, each of which would otherwise report the other as
             // missing. Look for it in the library before calling it lost.
-            .filter(|n| !sibling.is_some_and(|album| match same_edition {
-                Some(discs) => discs.contains(n) || album.unidentified.contains(n),
-                None => album.all.contains(n),
-            }))
+            .filter(|n| !same_edition.is_some_and(|discs| discs.contains(n)))
+            .filter(|n| !same_album.is_some_and(|discs| discs.contains(n)))
             .take(13)
             .collect();
         if !missing.is_empty() {

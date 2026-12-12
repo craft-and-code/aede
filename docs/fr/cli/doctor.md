@@ -6,17 +6,23 @@ Lire la raison et la commande proposée. Un doublon ou une suggestion de fusion 
 
 --severity cible un niveau ; --all montre le rapport complet. --json conserve sa structure. doctor utilise le catalogue et les preuves mémorisées ; il n’interroge aucun fournisseur et ne vérifie pas tous les octets audio.
 
+Pour chaque fichier et chaque outil, `doctor` utilise le rapport MD5 le plus récent qui s’applique au fichier actuel. Une divergence MD5 dans ce rapport est signalée comme une erreur, même si le contrôle des trames FLAC a réussi.
+
 Les annotations personnelles de relation en attente sont signalées uniquement pour le propriétaire local du CLI. Celles d’un autre compte ne contribuent ni aux détails ni aux compteurs ; la lecture du rapport ne modifie les données enregistrées d’aucun compte.
 
 Une suggestion de doublon fondée sur les tags exige artiste, titre et durée positive lisible. Toutes les durées d’un groupe restent à trois secondes au plus de la plus courte ; des versions différentes ne sont pas réunies par une chaîne de durées intermédiaires. Cela reste une suggestion à examiner. Les pistes/disques manquants affichent les douze premières positions puis des points de suspension, même si un total erroné annonce des milliards de positions.
 
 Les suggestions de doublons comparent l’ensemble des artistes crédités. Le tag `ARTISTS` est prioritaire sur `ARTIST`. L’ordre des noms ne change pas le groupe.
 
+Pour les images SACD, les diagnostics de titre manquant et de doublon utilisent le titre de la piste dans la table mémorisée. Une piste sans titre est signalée même quand le disque porte un titre.
+
+Le diagnostic d’album manquant concerne les pistes extérieures à une édition du catalogue. Un SACD sans titre indexé sous son nom de fichier appartient à une édition.
+
 Une position de disque absente ou nulle est rattachée au disque 1 pour rechercher les pistes et disques manquants, y compris entre dossiers apparentés. Mélanger des tags absents, à zéro et explicitement à un ne crée pas un disque distinct et ne sépare pas une même suite de pistes. Les positions positives et les totaux annoncés gardent leurs contrôles ; les tags originaux ne sont pas réécrits.
 
 Une piste sans numéro connu peut occuper une position libre sur son disque. Toute piste peut fournir le total déclaré. Quand des pistes manquent malgré ces positions incertaines, `doctor` indique le nombre minimum de pistes manquantes.
 
-Le diagnostic de disque manquant peut rapprocher des dossiers d’un même titre d’album et artiste, mais un disque portant un identifiant explicite d’édition différent ne complète pas une autre édition identifiée. La casse d’un UUID ne distingue pas deux éditions, et un groupe de parutions commun ne fusionne pas leurs éditions. Une moitié non identifiée conserve le rapprochement existant par dossiers ; le diagnostic ne modifie ni les identités enregistrées ni l’audio source.
+Le diagnostic de disque manquant peut rapprocher des dossiers portant le même identifiant d’édition même si leurs titres ou crédits d’artistes diffèrent. La casse de l’UUID est ignorée. Si un identifiant est absent, le rapprochement exige le même titre et le même artiste d’album connu. Les titres composés uniquement de signes sont comparés tels quels. Le diagnostic consulte le catalogue et les métadonnées mémorisées.
 
 Pour les morceaux d’une image, la complétude des albums utilise les totaux de pistes/disques et la présence de pochette intégrée de chaque membre. La numérotation ou la pochette du conteneur ne se transmet pas à un autre album interne. Les sélections CUE conservent les totaux annoncés par leur source APE partagée. Ces contrôles décrivent les métadonnées mémorisées ; extraction et transmission des pochettes suivent leurs propres profils pris en charge.
 

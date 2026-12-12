@@ -6,6 +6,7 @@
 //! and quote names so the printed command can be pasted into a shell safely.
 
 use std::collections::BTreeSet;
+use std::fmt::Write;
 
 use aede_core::model::{Catalog, EntityKind, Id};
 use aede_core::user::EntityRef;
@@ -183,9 +184,34 @@ fn entity_command(command: &str, value: &str) -> String {
     format!("aede {command} {separator}{}", shell_arg(value))
 }
 
-/// One POSIX-shell argument, safe even when a catalog name contains a quote.
+/// One copyable shell argument, with control characters kept off the terminal.
 pub fn shell_arg(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+    if !value.chars().any(char::is_control) {
+        return format!("'{}'", value.replace('\'', "'\\''"));
+    }
+
+    // ANSI-C quoting lets Bash and Zsh restore the exact argument after copying.
+    let mut quoted = String::from("$'");
+    for ch in value.chars() {
+        match ch {
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            '\'' | '\\' => {
+                quoted.push('\\');
+                quoted.push(ch);
+            }
+            ch if ch.is_control() => {
+                let mut utf8 = [0; 4];
+                for byte in ch.encode_utf8(&mut utf8).bytes() {
+                    let _ = write!(quoted, "\\{byte:03o}");
+                }
+            }
+            ch => quoted.push(ch),
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(test)]

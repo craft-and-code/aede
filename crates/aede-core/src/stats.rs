@@ -32,7 +32,7 @@ pub struct Stats {
     pub compilations: usize,
     /// Distinct artists, all roles taken together.
     pub artists: usize,
-    /// Artists carrying at least one album.
+    /// Artists credited as an album artist or retained as the primary album artist.
     pub album_artists: usize,
     /// Distinct record labels credited across the releases.
     pub labels: usize,
@@ -146,7 +146,11 @@ pub fn compute(catalog: &Catalog) -> Stats {
         .releases
         .iter()
         .filter_map(|r| r.album_artist_id)
-        .collect::<std::collections::BTreeSet<_>>()
+        .chain(catalog.credits.iter().filter_map(|credit| {
+            (credit.entity_kind == EntityKind::Release && credit.role == "album")
+                .then_some(credit.artist_id)
+        }))
+        .collect::<BTreeSet<_>>()
         .len();
 
     // --- Per-file breakdowns ----------------------------------------------
@@ -259,20 +263,33 @@ pub fn compute(catalog: &Catalog) -> Stats {
 /// We count tracks, not credits: an artist who is both performer and composer
 /// of a piece must not count it twice.
 pub fn top_artists(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
-    top_by_role(catalog, limit, true)
+    top_by_role(catalog, limit, model::is_performing_role)
 }
 
 /// The most credited writers and producers, by number of distinct tracks.
 pub fn top_writers(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
-    top_by_role(catalog, limit, false)
+    top_by_role(catalog, limit, |role| {
+        matches!(
+            role,
+            "composer"
+                | "writer"
+                | "lyricist"
+                | "arranger"
+                | "producer"
+                | "co_producer"
+                | "executive_producer"
+        )
+    })
 }
 
-fn top_by_role(catalog: &Catalog, limit: usize, performing: bool) -> Vec<(Id, usize)> {
+fn top_by_role(
+    catalog: &Catalog,
+    limit: usize,
+    includes: impl Fn(&str) -> bool,
+) -> Vec<(Id, usize)> {
     let mut sets: BTreeMap<Id, std::collections::BTreeSet<Id>> = BTreeMap::new();
     for credit in &catalog.credits {
-        if credit.entity_kind == EntityKind::Track
-            && model::is_performing_role(&credit.role) == performing
-        {
+        if credit.entity_kind == EntityKind::Track && includes(&credit.role) {
             sets.entry(credit.artist_id)
                 .or_default()
                 .insert(credit.entity_id);

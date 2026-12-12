@@ -140,13 +140,27 @@ impl Catalog {
             .unwrap_or_default()
     }
 
-    /// Recordings whose title or MusicBrainz identifier matches the query.
+    /// Recordings matching an exact MusicBrainz ID, a local source reference, or a title.
     pub fn find_recordings(&self, query: &str) -> Vec<&Recording> {
         // A local recording can share its title with many other takes. Its
         // first placement's path is the stable fallback identity printed by
         // navigation when no MusicBrainz recording ID exists.
         if let Some(path) = query.strip_prefix("local:") {
-            return self
+            // Legacy identifiers and ordinary titles can also begin with `local:`.
+            let identified: Vec<_> = self
+                .recordings
+                .iter()
+                .filter(|recording| {
+                    recording
+                        .mbid
+                        .as_deref()
+                        .is_some_and(|id| crate::musicbrainz::same_id(id, query))
+                })
+                .collect();
+            if !identified.is_empty() {
+                return identified;
+            }
+            let by_path: Vec<_> = self
                 .recordings
                 .iter()
                 .filter(|recording| {
@@ -158,6 +172,9 @@ impl Catalog {
                     })
                 })
                 .collect();
+            if !by_path.is_empty() {
+                return by_path;
+            }
         }
         graph_named(
             &self.recordings,
@@ -219,21 +236,21 @@ impl Catalog {
     /// Keep a usable year from the track's own metadata before its preferred raw date.
     pub(crate) fn track_date(&self, track: &Track) -> Option<(&str, Option<u32>)> {
         let file = self.file(track.file_id)?;
-        let candidates = match self.image_entry(track) {
-            Some(entry) if !entry.is_cue() => [
-                entry.tags.first("originaldate"),
-                entry.tags.first("date"),
-                None,
-            ],
+        let file_dates = |key| file.tags.get(key).map_or(&[][..], Vec::as_slice);
+        let candidates: [&[String]; 3] = match self.image_entry(track) {
+            Some(entry) if !entry.is_cue() => {
+                [entry.tags.all("originaldate"), entry.tags.all("date"), &[]]
+            }
             cue => [
-                cue.and_then(|entry| entry.tags.first("date")),
-                file.first_tag("originaldate"),
-                file.first_tag("date"),
+                cue.map(|entry| entry.tags.all("date")).unwrap_or_default(),
+                file_dates("originaldate"),
+                file_dates("date"),
             ],
         };
         let mut dates = candidates
             .into_iter()
             .flatten()
+            .map(String::as_str)
             .filter(|value| !value.trim().is_empty())
             .map(|value| (value, text::extract_year(value)));
         let first = dates.next()?;
@@ -419,21 +436,7 @@ impl Catalog {
     /// Releases reached through the artist's credits, keeping either the
     /// performing roles or the writing ones.
     fn releases_for(&self, artist_id: Id, performing: bool) -> Vec<Id> {
-        let mut out = BTreeSet::new();
-        for credit in self.credits.iter().filter(|c| c.artist_id == artist_id) {
-            if is_performing_role(&credit.role) != performing {
-                continue;
-            }
-            let release_id = match credit.entity_kind {
-                EntityKind::Release => Some(credit.entity_id),
-                EntityKind::Track => self.track(credit.entity_id).and_then(|t| t.release_id),
-                _ => None,
-            };
-            if let Some(id) = release_id {
-                out.insert(id);
-            }
-        }
-        out.into_iter().collect()
+        self.releases_of_artist_matching(artist_id, |role| is_performing_role(role) == performing)
     }
 
     /// Tracks the artist is audible on, without duplicates.
@@ -477,23 +480,32 @@ impl Catalog {
 
     /// Every release the artist appears on, whatever their role.
     pub fn releases_of_artist(&self, artist_id: Id) -> Vec<Id> {
-        let mut set = BTreeSet::new();
-        for credit in self.credits.iter().filter(|c| c.artist_id == artist_id) {
-            match credit.entity_kind {
-                EntityKind::Release => {
-                    set.insert(credit.entity_id);
-                }
-                EntityKind::Track => {
-                    if let Some(release_id) =
-                        self.track(credit.entity_id).and_then(|t| t.release_id)
-                    {
-                        set.insert(release_id);
-                    }
-                }
-                _ => {}
-            }
-        }
-        set.into_iter().collect()
+        self.releases_of_artist_matching(artist_id, |_| true)
+    }
+
+    /// Releases the artist is credited on in one role, directly or through a track.
+    pub fn releases_of_artist_in_role(&self, artist_id: Id, role: &str) -> Vec<Id> {
+        self.releases_of_artist_matching(artist_id, |credit_role| credit_role == role)
+    }
+
+    fn releases_of_artist_matching(
+        &self,
+        artist_id: Id,
+        includes: impl Fn(&str) -> bool,
+    ) -> Vec<Id> {
+        self.credits
+            .iter()
+            .filter(|credit| credit.artist_id == artist_id && includes(&credit.role))
+            .filter_map(|credit| match credit.entity_kind {
+                EntityKind::Release => Some(credit.entity_id),
+                EntityKind::Track => self
+                    .track(credit.entity_id)
+                    .and_then(|track| track.release_id),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
     }
 
     /// Tracks credited to an artist, without duplicates.
@@ -689,6 +701,15 @@ impl Catalog {
         for l in &self.labels {
             push(EntityKind::Label, l.id, &l.name, &l.key, String::new());
         }
+        for genre in &self.genres {
+            push(
+                EntityKind::Genre,
+                genre.id,
+                &genre.name,
+                &genre.key,
+                String::new(),
+            );
+        }
 
         hits.sort_by(|a, b| {
             a.score
@@ -849,9 +870,19 @@ impl Catalog {
     /// spelled exactly that way without hiding "Black Metal" and "Doom Metal"
     /// when there is no exact one.
     pub fn find_genres(&self, name: &str) -> (Vec<&Genre>, TitleMatch) {
+        let name = name.trim();
+        if name.is_empty() {
+            return (Vec::new(), TitleMatch::Exact);
+        }
         let key = text::normalize(name);
         if key.is_empty() {
-            return (Vec::new(), TitleMatch::Exact);
+            return (
+                self.genres
+                    .iter()
+                    .filter(|g| g.name.trim() == name)
+                    .collect(),
+                TitleMatch::Exact,
+            );
         }
         let exact: Vec<&Genre> = self.genres.iter().filter(|g| g.key == key).collect();
         if !exact.is_empty() {
@@ -868,9 +899,19 @@ impl Catalog {
 
     /// Every label whose name matches, exactly or failing that partially.
     pub fn find_labels(&self, name: &str) -> (Vec<&Label>, TitleMatch) {
+        let name = name.trim();
+        if name.is_empty() {
+            return (Vec::new(), TitleMatch::Exact);
+        }
         let key = text::normalize(name);
         if key.is_empty() {
-            return (Vec::new(), TitleMatch::Exact);
+            return (
+                self.labels
+                    .iter()
+                    .filter(|l| l.name.trim() == name)
+                    .collect(),
+                TitleMatch::Exact,
+            );
         }
         let exact: Vec<&Label> = self.labels.iter().filter(|l| l.key == key).collect();
         if !exact.is_empty() {
@@ -1048,7 +1089,7 @@ impl Catalog {
             .iter()
             .filter_map(|track| {
                 self.comment_of_track(track.id)
-                    .filter(|comment| search.name_key(comment).contains(search.needle()))
+                    .filter(|comment| search.occurs_in(comment))
                     .map(|_| track.id)
             })
             .collect()
@@ -1081,10 +1122,9 @@ impl Catalog {
     /// wants to see is the line they half-remembered, in the shape they
     /// half-remembered it.
     pub fn tracks_with_lyric(&self, text: &str) -> Vec<(Id, String)> {
-        let needle = text::normalize(text);
-        if needle.is_empty() {
+        let Some(search) = text::SearchText::new(text) else {
             return Vec::new();
-        }
+        };
         self.tracks
             .iter()
             .filter_map(|track| {
@@ -1092,7 +1132,7 @@ impl Catalog {
                 let line = lyrics
                     .lines
                     .iter()
-                    .find(|line| text::normalize(&line.text).contains(&needle))?;
+                    .find(|line| search.occurs_in(&line.text))?;
                 Some((track.id, line.text.clone()))
             })
             .collect()

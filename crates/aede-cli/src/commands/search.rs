@@ -298,24 +298,16 @@ pub fn search(args: &Args) -> Res {
     Ok(())
 }
 
-/// What the user wrote, wherever the text appears in it.
-///
-/// Accent- and case-insensitive through `text::normalize`, like every other
-/// search in the program: somebody who wrote "pressage vinyle" must find it by
-/// typing "Vinyle".
+/// What the local user wrote, wherever the text appears in it.
 fn notes_matching(
     args: &Args,
     catalog: &Catalog,
     query: &str,
 ) -> Result<Vec<(aede_core::user::EntityRef, String)>, Box<dyn std::error::Error>> {
     let data = super::user_data(args, catalog)?;
-    let wanted = aede_core::text::normalize(query);
     let mut found: Vec<(aede_core::user::EntityRef, String)> = data
-        .annotations
-        .iter()
-        .filter(|a| a.owner == aede_core::user::LOCAL_USER)
-        .filter_map(|a| a.note.as_ref().map(|note| (a.target.clone(), note.clone())))
-        .filter(|(_, note)| aede_core::text::normalize(note).contains(&wanted))
+        .notes_containing(aede_core::user::LOCAL_USER, query)
+        .map(|(target, note)| (target.clone(), note.to_owned()))
         .collect();
     // Sorted so two runs agree, and so the kinds group together on screen.
     found.sort_by(|a, b| (a.0.kind, &a.0.key).cmp(&(b.0.kind, &b.0.key)));
@@ -456,15 +448,16 @@ fn print_json(
         o.set("found_in", "lyrics".to_string().into());
         rows.push(o);
     }
-    // A note can land on anything the catalog holds, not only a track — the
-    // JSON says what kind it landed on, same as every other row here.
+    // A note can outlive its catalog entry. Keep its slot in the same page
+    // as the terminal view and keep its reference available to clients.
     for (reference, note) in in_notes.iter().skip(window.offset).take(window.limit) {
-        let Some(id) = reference.resolve(catalog) else {
-            continue;
-        };
         let mut o = Json::obj();
         o.set("type", reference.kind.as_str().into());
-        o.set("id", id.into());
+        o.set(
+            "id",
+            reference.resolve(catalog).map_or(Json::Null, Json::from),
+        );
+        o.set("reference", reference.to_token().into());
         o.set("name", reference.display_name(catalog).into());
         o.set("context", note.clone().into());
         o.set("found_in", "note".to_string().into());

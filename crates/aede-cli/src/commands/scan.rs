@@ -99,11 +99,8 @@ fn run_scan(args: &Args, watched: Watched, on_progress: &mut (dyn FnMut(Progress
             .as_ref()
             .map(|c| c.excluded.iter().map(PathBuf::from).collect())
             .unwrap_or_default(),
-        // And from `user.json` for the same reason. A merge is applied as the
-        // artists are interned, so every scan has to be told about it again;
-        // a statement that only held until the next scan would be forgotten
-        // exactly when the shelf was rebuilt around it.
-        same_artist: super::merge::stated(&dir),
+        // The preview and publication both use the owner's saved artist filing rules.
+        same_artist: super::merge::stated(&dir)?,
         unavailable_roots: unavailable_roots
             .iter()
             .map(|(_, identity)| identity.clone())
@@ -298,11 +295,20 @@ fn resolve_roots(
 /// An explicit root reached through a hidden directory must stay watched even
 /// when the parent skips hidden entries on a subsequent scan.
 fn dedupe_roots(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
-    let covers = |parent: &Path, child: &Path| {
+    let mut readable = HashMap::new();
+    let mut covers = |parent: &Path, child: &Path| {
         child.strip_prefix(parent).is_ok_and(|suffix| {
             !suffix.components().any(|part| {
                 matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
-            })
+            }) && child
+                .ancestors()
+                .skip(1)
+                .take_while(|ancestor| ancestor.starts_with(parent))
+                .all(|ancestor| {
+                    *readable
+                        .entry(ancestor.to_path_buf())
+                        .or_insert_with(|| ancestor.read_dir().is_ok())
+                })
         })
     };
     roots.sort();

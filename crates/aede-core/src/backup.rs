@@ -508,6 +508,11 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
     if let Some(value) = held.integrity.held() {
         crate::integrity_store::from_json(value)?;
     }
+    let catalog_path = crate::store::catalog_path(&data);
+    if held.catalog.held().is_some() && crate::store::sqlite::is_catalog(&catalog_path) {
+        // A known SQLite recovery conflict must be refused before replacing integrity evidence.
+        crate::store::sqlite::preflight_repair(&catalog_path)?;
+    }
     if let Some(policies) = held.parental.held() {
         let current_accounts = if held.accounts.held().is_none() {
             crate::accounts::load(&crate::accounts::accounts_path(&data))?
@@ -565,11 +570,7 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
             held.integrity.held().is_some(),
             false,
         ),
-        (
-            crate::store::catalog_path(&data),
-            held.catalog.held().is_some(),
-            false,
-        ),
+        (catalog_path, held.catalog.held().is_some(), false),
         (
             crate::conclusions::conclusions_path(&data),
             held.conclusions.held().is_some(),

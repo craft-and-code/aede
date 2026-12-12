@@ -4,11 +4,17 @@ scan parcourt récursivement les fichiers audio pris en charge, construit le gra
 
 Le scan normal réutilise les fichiers inchangés. --full relit les métadonnées tout en gardant les dossiers suivis. --replace exige au moins un dossier nommé et conserve seulement ceux fournis dans cet appel : donner tous ceux à garder. Les exclusions restent appliquées. Un disque suivi débranché est signalé et ses anciennes entrées sont conservées pendant le scan des autres racines. Un nouveau dossier indisponible est refusé ; retirer volontairement une racine retire ses entrées.
 
+Un sous-dossier nommé explicitement peut être scanné même si son dossier parent ne peut pas être listé. Si la liste du sous-dossier est complète, le scan peut détecter les fichiers qui en ont été retirés. Les entrées des dossiers voisins illisibles sont conservées.
+
 Le résumé indique fichiers, albums, artistes et problèmes de lecture. Un scan réussi produit un index, pas un verdict d’intégrité audio. Les rapports FlacCompagnon présents sont rattachés aux fichiers correspondants ; les fichiers modifiés rendent leurs anciennes conclusions obsolètes. L’audio et ses tags restent intacts.
 
 Un catalogue dans un format plus récent que la version d’Aède utilisée est refusé avant le scan, y compris avec `--dry-run`, `--full` ou `--replace`. Utilisez une version qui prend en charge ce format.
 
-En l’absence de tag titre, le titre provient du nom du fichier. Seul un préfixe reconnu comme numéro de piste est retiré : `01 - Intro.flac` devient `Intro`, tandis que `2024 - Retrospective.flac` conserve `2024 - Retrospective`. Les autres signes de ponctuation initiaux restent dans le titre. Un tag titre explicite reste prioritaire. La reconstruction normale du catalogue applique cette règle même lorsque les métadonnées des fichiers sont réutilisées.
+Le scan et son aperçu lisent les règles de classement des artistes enregistrées. Si le document personnel est illisible, la commande s’arrête en indiquant son chemin.
+
+En l’absence de tag titre, le titre provient du nom du fichier. Un numéro de piste initial est reconnu quand un à trois chiffres sont seuls ou suivis d’une espace, d’un tiret, d’un point ou d’un trait de soulignement. `01 - Intro.flac` devient `Intro`. `100gecs.flac` et `2024 - Retrospective.flac` gardent leur préfixe numérique. Les tags explicites restent prioritaires.
+
+Pour chaque piste, le scan parcourt dans l’ordre toutes les valeurs de la date d’origine avant de consulter le tag de date. La première valeur qui fournit une année exploitable est retenue. Les pistes audio contenues dans une image disque utilisent leurs propres tags. Un scan normal applique ces règles de date et de nommage même lorsque les métadonnées des fichiers sont réutilisées.
 
 Les fichiers relus, y compris après leur réintroduction dans un catalogue existant, retrouvent les verdicts d’intégrité natifs et les empreintes acoustiques conservés si leur chemin, leur taille et leur horodatage complet de modification correspondent encore. Les analyses importées gardent les chemins déjà réassociés et la priorité de leurs dates de mesure.
 
@@ -17,6 +23,10 @@ Lorsque les informations précédentes des programmes sont disponibles, la récu
 Les paroles voisines acceptent le suffixe `.lrc` sans distinction de casse ASCII et conservent le nom réellement parcouru, même lorsque les métadonnées audio sont réutilisées. Si plusieurs variantes du suffixe coexistent, le nom exactement en minuscules est prioritaire ; sinon l’ordre natif trié des chemins décide.
 
 Le rapport de scan et `--dry-run` signalent aussi les changements de métadonnées indexées, notamment les chemins des paroles et pochettes associées, les tags audio actualisés et les sélections CUE APE, lorsque l’horodatage et la taille du fichier audio restent identiques.
+
+Les noms de pochette exacts comme `cover.jpg`, `folder.png` et `front.jpg` sont prioritaires sur les variantes comme `cover-back.jpg`. Un scan ordinaire actualise la pochette en réutilisant les métadonnées audio en cache.
+
+L’indicateur de pochette intégrée compte les images stockées dans le fichier. Le scan ignore les simples liens, ainsi que les champs d’image vides ou illisibles. Utilisez `scan --full` pour actualiser les indicateurs conservés par les scans précédents.
 
 Un en-tête MP4 qui indique une durée indéfinie ou utilise une version non prise en charge laisse la durée inconnue. Le scan actualise automatiquement les métadonnées MP4 accessibles provenant d’anciens scans.
 

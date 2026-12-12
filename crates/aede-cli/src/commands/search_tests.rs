@@ -142,6 +142,70 @@ mod fixtures {
 }
 
 #[test]
+fn prose_search_matches_punctuation_literally_in_comments_notes_and_lyrics() {
+    use aede_core::user::{self, EntityRef, UserData};
+    use fixtures::{CHILD, PARENT, PERSON};
+
+    let scratch = fixtures::Scratch::new();
+    let (mut catalog, _) = fixtures::library([CHILD; 2], [PARENT; 2], [PERSON; 2]);
+    catalog.files[0]
+        .tags
+        .insert("comment".into(), vec!["Éclat !!! en studio".into()]);
+    catalog.files[0]
+        .tags
+        .insert("lyrics".into(), vec!["[00:01]Un éclat !!!".into()]);
+    catalog.files[1]
+        .tags
+        .insert("lyrics".into(), vec!["A line without punctuation".into()]);
+    let mut data = UserData::default();
+    let first = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let second = EntityRef::of(&catalog, EntityKind::Track, 1).unwrap();
+    data.entry(user::LOCAL_USER, &first, 1).note = Some("Un autre éclat !!!".into());
+    data.entry(user::LOCAL_USER, &second, 1).note = Some("Ordinary note".into());
+    data.entry("another-owner", &second, 1).note = Some("Private !!! and ???".into());
+    aede_core::store::save(&catalog, &aede_core::store::catalog_path(&scratch.0)).unwrap();
+    let user_path = user::user_path(&scratch.0);
+    user::save(&data, &user_path).unwrap();
+    let original = std::fs::read(&user_path).unwrap();
+
+    let expected = [
+        ("comment", "Éclat !!! en studio"),
+        ("lyrics", "Un éclat !!!"),
+        ("note", "Un autre éclat !!!"),
+    ];
+    for (case, (query, hits)) in [
+        ("!!!", expected.as_slice()),
+        ("???", &[]),
+        ("ECLAT", &expected),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = scratch.0.join(format!("search-{case}.json"));
+        let args = Args::parse([
+            "search".into(),
+            query.into(),
+            format!("--data={}", scratch.0.display()),
+            "--comments".into(),
+            "--lyrics".into(),
+            "--notes".into(),
+            "--json".into(),
+            format!("--output={}", output.display()),
+        ]);
+        search(&args).unwrap();
+        let value = aede_core::json::parse(&std::fs::read_to_string(output).unwrap()).unwrap();
+        let rows = value.as_arr().unwrap();
+        assert_eq!(rows.len(), hits.len(), "query: {query}");
+        for (row, &(origin, context)) in rows.iter().zip(hits) {
+            assert_eq!(row.field_str("found_in").as_deref(), Some(origin));
+            assert_eq!(row.field_str("context").as_deref(), Some(context));
+            assert_eq!(row.field_str("name").as_deref(), Some("Track 0"));
+        }
+    }
+    assert_eq!(std::fs::read(user_path).unwrap(), original);
+}
+
+#[test]
 fn m1_audit_sourced_parent_search_compares_lookup_group_and_part_uuid_keys() {
     use fixtures::{CHILD, PARENT, PERSON, TITLE};
     let child_upper = CHILD.to_ascii_uppercase();

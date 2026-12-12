@@ -375,7 +375,7 @@ pub struct Label {
     pub id: Id,
     /// Name as written in the tags.
     pub name: String,
-    /// Normalized key, so that spelling variants land on one label.
+    /// Normalized key, or the literal name if normalization erases it.
     pub key: String,
     /// MusicBrainz label identifier when local metadata explicitly carries it.
     /// A fetched search result remains in the attributed source layer until a
@@ -390,7 +390,7 @@ pub struct Genre {
     pub id: Id,
     /// Name as written in the tags.
     pub name: String,
-    /// Normalized key, so that case and accent variants land on one genre.
+    /// Normalized key, or the literal name if normalization erases it.
     pub key: String,
 }
 

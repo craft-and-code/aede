@@ -8,6 +8,10 @@ Un album daté peut afficher les membres de l’artiste à cette époque selon l
 
 Les noms correspondent d’abord exactement après normalisation, puis par sous-chaîne lorsqu’aucun titre exact n’existe. Plusieurs éditions correspondantes sont montrées ensemble ; un identifiant MusicBrainz de parution limite le résultat à cette identité. --limit et --offset paginent les éditions, cinq par défaut, pour l’affichage comme pour les exports. CSV/JSON/M3U incluent toutes les pistes de ces éditions sélectionnées, sans seconde pagination des pistes. --all inclut toutes les éditions correspondantes. Continue ouvre enregistrements, artistes crédités et groupe.
 
+L’ordre des pistes rattache au disque 1 les pistes dont le numéro de disque est absent ou nul. Un scan ordinaire recalcule cet ordre pour les éditions existantes.
+
+Le bilan d’intégrité compte chaque fichier source une seule fois, même si plusieurs pistes proviennent de la même image. Pour chaque outil, le bilan utilise en priorité le rapport applicable le plus récent. Seul l’état importé `Match` indique une concordance MD5. Les analyses sans comparaison MD5 peuvent aussi figurer dans le bilan.
+
 Les titres d’albums destinés au terminal affichent `📄` lorsqu’un PDF Digital Booklet adjacent est disponible, avec la même détection partagée que le serveur. La casse du nom est ignorée ; espaces, tirets et tirets bas sont admis. Les discographies, listes par facette et groupes d’éditions utilisent aussi cet indicateur. Un ajout ou retrait est visible sans rescanner ; cet indice n’ouvre pas le contenu du PDF. `[PDF?]` indique que la détection a dépassé un budget pris en charge. Les sorties JSON/CSV/M3U conservent les titres source sans décoration.
 
 ## Syntaxe et arguments

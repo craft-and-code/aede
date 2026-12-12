@@ -204,8 +204,8 @@ pub fn assert_literal_navigation(terminal: bool) {
             "the real terminal must retain presentation colors: {output:?}"
         );
     }
-    let escaped = fixture.audio.to_str().unwrap().replace('\u{1b}', "\\u{1b}");
-    let expected = format!("aede recording 'local:{escaped}'");
+    let escaped = fixture.audio.to_str().unwrap().replace('\u{1b}', "\\033");
+    let expected = format!("aede recording $'local:{escaped}'");
     let navigation = output.split_once("Continue").unwrap().1;
     assert!(
         navigation.lines().any(|line| {
@@ -227,13 +227,10 @@ pub fn assert_literal_waiting_hint(terminal: bool) {
             "Edition: waiting"
         };
         assert!(output.contains(waiting), "{scope}: {output:?}");
-        let escaped = fixture
-            .folder
-            .to_str()
-            .unwrap()
-            .replace('\u{1b}', "\\u{1b}");
-        let hint =
-            format!("Fetch waiting recording or edition credits: aede fetch --credits '{escaped}'");
+        let escaped = fixture.folder.to_str().unwrap().replace('\u{1b}', "\\033");
+        let hint = format!(
+            "Fetch waiting recording or edition credits: aede fetch --credits $'{escaped}'"
+        );
         let expected = if terminal {
             format!("  \u{1b}[2m{hint}\u{1b}[0m")
         } else {

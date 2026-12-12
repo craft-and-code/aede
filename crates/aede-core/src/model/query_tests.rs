@@ -438,6 +438,35 @@ fn a_local_recording_can_be_opened_by_its_file_when_titles_collide() {
 }
 
 #[test]
+fn a_local_prefix_can_also_be_part_of_a_recording_title_or_legacy_id() {
+    let mut catalog = build(
+        vec![
+            track("/music/studio.flac", &[("title", "local:Studio Take")], 1),
+            track("/music/live.flac", &[("title", "Live Take")], 1),
+            track(
+                "/music/other.flac",
+                &[("title", "local:/music/live.flac")],
+                1,
+            ),
+        ],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let studio = catalog.find_recordings("Studio Take")[0].id;
+    let live = catalog.find_recordings("Live Take")[0].id;
+    assert_eq!(catalog.find_recordings("local:Studio Take")[0].id, studio);
+    let by_path = catalog.find_recordings("local:/music/live.flac");
+    assert_eq!(by_path.len(), 1);
+    assert_eq!(by_path[0].id, live);
+
+    catalog.recordings[live as usize].mbid = Some("local:Studio Take".into());
+    let by_id = catalog.find_recordings("local:Studio Take");
+    assert_eq!(by_id.len(), 1);
+    assert_eq!(by_id[0].id, live);
+}
+
+#[test]
 fn one_album_edition_can_be_opened_by_its_release_identity() {
     let c = build(
         vec![track(

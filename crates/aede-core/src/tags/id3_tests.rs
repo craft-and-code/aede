@@ -43,6 +43,43 @@ fn multiple_values_v24() {
 }
 
 #[test]
+fn picture_frames_require_a_description_boundary_and_embedded_bytes() {
+    let png = include_bytes!("../../tests/fixtures/images/rgba.png");
+    for (id, format, encoding, description) in [
+        ("PIC", b"PNG".as_slice(), 0, b"Front\0".as_slice()),
+        ("APIC", b"image/png\0", 0, b"\0"),
+        ("APIC", b"image/png\0", 1, b"\xff\xfeF\0\0\0"),
+        ("APIC", b"image/png\0", 2, b"\0F\0\0"),
+        ("APIC", b"image/png\0", 3, b"Front\0"),
+    ] {
+        let mut frame = vec![encoding];
+        frame.extend_from_slice(format);
+        frame.push(3);
+        frame.extend_from_slice(description);
+        let mut tags = RawTags::default();
+        handle_frame(id, &frame, &mut tags);
+        assert!(!tags.has_embedded_art, "{id} {encoding}: empty payload");
+        frame.extend_from_slice(png);
+        handle_frame(id, &frame, &mut tags);
+        assert!(tags.has_embedded_art, "{id} {encoding}: embedded payload");
+    }
+    let mut tags = RawTags::default();
+    for (id, frame) in [
+        (
+            "PIC",
+            b"\0-->\x03\0https://example.invalid/cover.png".as_slice(),
+        ),
+        ("APIC", b"\0-->\0\x03\0https://example.invalid/cover.png"),
+        ("APIC", b"\x03image/png"),
+        ("APIC", b"\x03image/png\0\x03unterminated description"),
+        ("APIC", b"\x02image/png\0\x03\0F\0"),
+    ] {
+        handle_frame(id, frame, &mut tags);
+        assert!(!tags.has_embedded_art, "{id}: {frame:?}");
+    }
+}
+
+#[test]
 fn recording_day_and_month_do_not_become_a_year() {
     for reverse in [false, true] {
         let frames = if reverse {

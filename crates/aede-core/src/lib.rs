@@ -17,7 +17,7 @@ pub mod acoustid;
 pub mod analysis;
 pub mod artist_merge;
 pub mod artwork;
-mod atomic_file;
+pub mod atomic_file;
 pub mod audio_features;
 pub mod audit;
 pub mod backup;

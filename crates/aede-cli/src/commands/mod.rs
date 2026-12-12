@@ -108,7 +108,7 @@ pub use stats::show_stats;
 pub use track::show_track;
 pub use work::show_work;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -212,8 +212,8 @@ fn path_key(path: &Path) -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| format!("{path:?}: path cannot be represented as UTF-8").into())
 }
 
-/// Folders or files a run is restricted to, canonicalized. Empty means the
-/// whole catalog.
+/// Catalogue spellings for the folders or files restricting a run.
+/// An empty scope selects the whole catalogue.
 ///
 /// Shared by every command that takes `[folder…]` and acts on the files under
 /// it — `check`, `spectrum`, `playlist`, `extract`, `fingerprint`. They must
@@ -249,20 +249,60 @@ pub fn scope_of(args: &Args, catalog: &Catalog) -> Result<Vec<String>, Box<dyn E
 /// never heard of, are decided once for every command that takes one.
 pub fn scope_from(folders: &[String], catalog: &Catalog) -> Result<Vec<String>, Box<dyn Error>> {
     let mut scope = Vec::new();
+    let mut identities = BTreeMap::<&Path, Option<PathBuf>>::new();
     for raw in folders {
         let path = Path::new(raw);
         if !path.exists() {
             return Err(format!("\"{}\" does not exist", ui::literal(raw)).into());
         }
-        let resolved = path_key(&canonical(path))?;
-        if !catalog
+        let resolved = canonical(path);
+        let key = path_key(&resolved)?;
+        let is_folder = path.is_dir();
+        let direct = catalog
             .files
             .iter()
-            .any(|f| text::is_under(&f.path, &resolved))
-        {
+            .any(|file| text::is_under(&file.path, &key));
+        if direct && !is_folder {
+            scope.push(key);
+            continue;
+        }
+
+        // A followed directory can be stored under its alias. Check shared
+        // ancestors once and keep the catalogue spelling for downstream filters.
+        let candidates: BTreeSet<_> = catalog
+            .files
+            .iter()
+            .filter(|file| !text::is_under(&file.path, &key))
+            .filter_map(|file| {
+                let path = Path::new(&file.path);
+                if is_folder { path.parent() } else { Some(path) }
+            })
+            .collect();
+        let mut aliases = BTreeSet::new();
+        for path in candidates {
+            let alias = path
+                .ancestors()
+                .take(if is_folder { usize::MAX } else { 1 })
+                .filter(|path| path.is_absolute())
+                .filter(|&path| {
+                    identities
+                        .entry(path)
+                        .or_insert_with(|| path.canonicalize().ok())
+                        .as_ref()
+                        .is_some_and(|target| target.starts_with(&resolved))
+                })
+                .last();
+            if let Some(alias) = alias {
+                aliases.insert(path_key(alias)?);
+            }
+        }
+        if !direct && aliases.is_empty() {
             return Err(unknown_folder(raw, catalog).into());
         }
-        scope.push(resolved);
+        if direct {
+            scope.push(key);
+        }
+        scope.extend(aliases);
     }
     Ok(scope)
 }

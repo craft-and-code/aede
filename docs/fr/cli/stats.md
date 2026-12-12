@@ -1,14 +1,14 @@
 # stats — Comprendre les statistiques
 
-stats décrit tout le catalogue : pistes, albums, artistes, durée, espace et catégories de qualité. Les catégories sans perte, haute résolution et avec perte décrivent les fichiers ; elles ne prouvent ni qualité audible ni origine de l’enregistrement.
+stats donne séparément le nombre de fichiers audio et de pistes. Une image disque peut contenir plusieurs pistes. Le total des artistes d’album inclut toutes les personnes créditées à ce titre et les artistes principaux déduits des tags de piste. Les catégories sans perte, haute résolution et avec perte décrivent les fichiers ; elles ne prouvent ni qualité audible ni origine de l’enregistrement.
 
 Après le premier scan, vérifier que les volumes correspondent aux dossiers attendus. La pagination s’applique séparément à chaque liste secondaire (formats, qualité, fréquences, décennies, pays, rôles et classements), en affichage humain comme en JSON. Les totaux et proportions de la bibliothèque restent complets. --json fournit un rapport structuré ; stats ne possède pas d’option d’export --output. La redirection du terminal peut enregistrer sa sortie.
 
-En JSON, `top.artists` classe les interprètes, `top.writers` les auteurs et producteurs, et `top.genres` les genres. Chaque ligne donne le nom (`name`) et le nombre de pistes (`tracks`).
+En JSON, `top.artists` classe les interprètes, `top.writers` les auteurs et producteurs, et `top.genres` les genres. Chaque ligne donne le nom (`name`) et le nombre de pistes (`tracks`). Le classement des auteurs et producteurs compte les pistes créditées pour l’écriture, la composition, les paroles, l’arrangement ou la production. L’ingénierie du son et le mixage figurent dans le détail des rôles.
 
 La complétude des années mesure la part des pistes dont les propres métadonnées fournissent une année exploitable, y compris les pistes hors album.
 
-Le poids du dossier de données inclut `catalog.json`, `conclusions.json`, `user.json` et `sources.json`. Les durées et tailles cumulées plafonnent au plus grand entier pris en charge si des mesures malformées ou importées dépassent cette capacité ; les valeurs usuelles sont additionnées exactement.
+Le poids du dossier de données inclut le catalogue JSON ou SQLite actif, ses fichiers de journal et de mémoire partagée SQLite s’ils sont présents, ainsi que `conclusions.json`, `user.json` et `sources.json`. Les durées et tailles cumulées plafonnent au plus grand entier pris en charge si des mesures malformées ou importées dépassent cette capacité ; les valeurs usuelles sont additionnées exactement.
 
 Aucune métadonnée ni musique n’est modifiée. Si un nombre surprend, consulter roots et doctor, puis refaire un scan. Un catalogue absent demande un scan ; --data ne désigne pas le dossier musical à lire.
 

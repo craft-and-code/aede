@@ -30,6 +30,7 @@ pub fn show_stats(args: &Args) -> Res {
     println!("{}", ui::section("Library"));
     let mut t = Table::plain(2).align(1, Align::Right);
     t.push(vec!["Tracks".into(), s.tracks.to_string()]);
+    t.push(vec!["Audio files".into(), s.files.to_string()]);
     t.push(vec!["Albums".into(), s.releases.to_string()]);
     t.push(vec![
         "  of which compilations".into(),
@@ -183,17 +184,7 @@ fn page<T>(items: &[T], window: Window) -> impl Iterator<Item = &T> {
 /// third time.
 fn where_it_lives(args: &Args, catalog: &Catalog) {
     let dir = super::data_dir(args);
-    let files = [
-        aede_core::store::catalog_path(&dir),
-        aede_core::conclusions::conclusions_path(&dir),
-        aede_core::user::user_path(&dir),
-        aede_core::sources::sources_path(&dir),
-    ];
-    let weight: u64 = files
-        .iter()
-        .filter_map(|path| std::fs::metadata(path).ok())
-        .map(|meta| meta.len())
-        .fold(0, u64::saturating_add);
+    let weight = catalogue_weight(&dir);
 
     println!("{}", ui::section("This catalog"));
     let mut t = Table::plain(2);
@@ -218,6 +209,31 @@ fn where_it_lives(args: &Args, catalog: &Catalog) {
         "  {}",
         ui::dim("aede backup writes all four to one file; AEDE_HOME moves them")
     );
+}
+
+fn catalogue_weight(dir: &std::path::Path) -> u64 {
+    let catalog = aede_core::store::catalog_path(dir);
+    let sqlite = aede_core::store::sqlite::is_catalog(&catalog);
+    let stores = [
+        catalog,
+        aede_core::conclusions::conclusions_path(dir),
+        aede_core::user::user_path(dir),
+        aede_core::sources::sources_path(dir),
+    ];
+    let recovery = ["-wal", "-shm", "-journal"]
+        .into_iter()
+        .filter(|_| sqlite)
+        .map(|suffix| dir.join(format!("{}{suffix}", aede_core::store::sqlite::FILE)));
+    stores
+        .into_iter()
+        .chain(recovery)
+        .filter_map(|path| {
+            std::fs::metadata(path)
+                .ok()
+                .filter(|metadata| metadata.is_file())
+        })
+        .map(|metadata| metadata.len())
+        .fold(0, u64::saturating_add)
 }
 
 /// Artists grouped by where MusicBrainz says they are from, most first.
@@ -329,6 +345,7 @@ fn stats_to_json(
     window: Window,
 ) -> Json {
     let mut root = Json::obj();
+    root.set("files", s.files.into());
     root.set("tracks", s.tracks.into());
     root.set("albums", s.releases.into());
     root.set("compilations", s.compilations.into());
@@ -425,3 +442,7 @@ fn ranking_to_json<'a>(
             .collect(),
     )
 }
+
+#[cfg(test)]
+#[path = "stats_tests.rs"]
+mod tests;

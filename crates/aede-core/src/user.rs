@@ -627,6 +627,25 @@ impl UserData {
             .find(|a| a.owner == owner && &a.target == target)
     }
 
+    /// Notes by this owner containing the query, with literal matching for symbol-only queries.
+    pub fn notes_containing<'a>(
+        &'a self,
+        owner: &'a str,
+        query: &'a str,
+    ) -> impl Iterator<Item = (&'a EntityRef, &'a str)> {
+        let search = text::SearchText::new(query);
+        self.annotations
+            .iter()
+            .filter(move |annotation| annotation.owner == owner)
+            .filter_map(move |annotation| {
+                let note = annotation.note.as_deref()?;
+                search
+                    .as_ref()?
+                    .occurs_in(note)
+                    .then_some((&annotation.target, note))
+            })
+    }
+
     /// The record for one owner and target, opening one if needed.
     ///
     /// `now` stamps a record that did not exist; an existing one keeps its

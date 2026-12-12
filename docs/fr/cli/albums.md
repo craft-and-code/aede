@@ -4,6 +4,8 @@ albums liste les parutions/éditions locales. Combiner --artist, --year, --genre
 
 Sans filtre de sélection, l’inventaire inclut les éditions valides sans piste. Le tri et la pagination portent sur cet inventaire complet. `--query` accepte aussi les définitions structurées de navigation et de collections manuelles. Les filtres nommés s’appliquent aux pistes sélectionnées avant leur regroupement par édition.
 
+Les éditions sans année apparaissent à la fin, en ordre chronologique `--sort year` comme en ordre inverse `--sort year-`.
+
 Pour une édition sans propriétés audio, le champ `lossless` reste vide en CSV et vaut `null` en JSON.
 
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.

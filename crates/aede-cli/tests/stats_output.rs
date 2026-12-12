@@ -769,6 +769,16 @@ fn m0_audit_navigation_and_search_use_selected_programme_metadata() {
         .into_iter()
         .map(|name| (name, std::fs::read(library.0.join(name)).ok()))
         .collect();
+        let report = json::parse(&library.run(&["--json", "--all"])).unwrap();
+        assert_eq!(report.field_u64("files"), Some(2));
+        assert_eq!(report.field_u64("tracks"), Some(3));
+        let terminal = library.run(&["--all"]);
+        assert!(
+            terminal
+                .lines()
+                .any(|line| line.split_whitespace().eq(["Audio", "files", "2"])),
+            "{terminal}"
+        );
         for (arguments, expected) in [
             (
                 vec!["albums", "--all"],

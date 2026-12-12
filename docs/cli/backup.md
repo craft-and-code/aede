@@ -10,7 +10,7 @@ Version 3 includes salted account password verifiers, never sessions. A backup c
 
 Choose an explicit filename and keep a copy off the machine/NAS. If that file already exists, Aède asks before overwriting it; --yes bypasses that prompt. A completely empty data directory returns an error rather than writing a misleading empty backup.
 
-The destination's parent folder must already exist. Active Aède stores and writer locks, existing audio, final symbolic links and special files are refused even with `--yes`. The complete archive is written through an isolated temporary file before atomic replacement; another hard-link name keeps its original bytes. On Unix, new backups have no permissions for other users, while an existing destination's permissions are preserved. This does not guarantee durability after power loss.
+The destination's parent folder must already exist. Aède refuses active stores, writer locks, its managed physical-collection photo directory, existing audio, final symbolic links and special files even with `--yes`. The complete archive is written through an isolated temporary file before atomic replacement. Another hard-link name keeps its original bytes. On Unix, new backups have no permissions for other users and an existing destination's permissions are preserved. This does not guarantee durability after power loss.
 
 Store and lock reservations also cover ambiguous ASCII case variants before those state files/folders exist. See the [destination rules](options.md); confirmation cannot bypass them.
 

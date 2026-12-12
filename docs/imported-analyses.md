@@ -41,6 +41,8 @@ Scoped track/album report downloads use the same per-entry date, including for s
 
 Import and cached-report reuse read the payload and its fallback modification date from the same open file. If another writer atomically replaces the report path, the old payload keeps its old date. A report that changes size or modification date during reading is refused.
 
+Aède uses FlacCompagnon's 64 MiB limit per report file. The CLI saves imported, measured and explicitly removed analyses in `conclusions.json` independently of the catalogue graph. The original reports remain available on disk.
+
 The report envelope must contain a `report` object with a `files` array. An empty array is valid, and unknown measurements remain preserved. A missing version retains legacy version 0 compatibility; a present version must be an unsigned 32-bit integer within the supported range. A present non-null `real_bit_depth` must fit an unsigned 16-bit integer; overflowing values are refused rather than wrapped. A present `aede_result_at_ns` must be a decimal `u64` string. Explicit import refuses malformed reports before publication. Automatic scan discovery skips unreadable reports instead of counting them as valid empty reports. Hash-based moved-file matching ignores non-regular candidates, including named pipes, rather than opening them as audio.
 
 Deleting a JSON **after it has been imported or analyzed** does not remove its measurements from Aède, even after a full scan. They stay in `conclusions.json` until explicitly forgotten with `aede import --forget`, or replaced by a newer result. Changing the audio file's size or modification date makes the old measurement stale; deleting its report does not. A report that Aède never read cannot be recovered after deletion.
@@ -82,7 +84,7 @@ Watched folders are stored canonically. A report produced against a symbolic lin
 
 An analysis attaches when its path matches, or when one catalogued file has the same size and whole-file MD5. For older reports without `file_md5`, one unique name and size can still match if the modification date agrees.
 
-A report stays waiting when no candidate matches, or when several identical copies make the destination ambiguous. Scanning a newly moved folder may resolve a waiting report; reports without a whole-file MD5 cannot recover from a rename if the old name no longer exists.
+A report stays waiting when no candidate matches, or when several identical copies make the destination ambiguous. A match by whole-file MD5 also waits if the destination no longer agrees with its catalogue size or timestamp. Scanning the destination refreshes that identity and can resolve a waiting report. Reports without a whole-file MD5 cannot recover from a rename if the old name no longer exists.
 
 `doctor` will alert you to these archival ghosts, but only with a count:
 

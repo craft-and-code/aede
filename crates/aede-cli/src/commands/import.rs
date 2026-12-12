@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use aede_core::analysis::{self, FileAnalysis};
 use aede_core::clock::now_seconds;
+use aede_core::conclusions;
 use aede_core::model::Catalog;
 use aede_core::store;
 
@@ -58,9 +59,7 @@ pub fn import(args: &Args) -> Res {
         Some(catalog) => catalog,
         None => {
             let mut empty = Catalog::default();
-            if let Some(gathered) =
-                aede_core::conclusions::load(&aede_core::conclusions::conclusions_path(&dir))?
-            {
+            if let Some(gathered) = conclusions::load(&conclusions::conclusions_path(&dir))? {
                 gathered.attach(&mut empty);
             }
             empty
@@ -106,7 +105,9 @@ pub fn import(args: &Args) -> Res {
     }
 
     let outcome = analysis::merge_into(&mut catalog, records, now_seconds());
-    store::save(&catalog, &catalog_file)?;
+    if outcome.attached() + outcome.waiting > outcome.older {
+        conclusions::save_analyses(&catalog, &conclusions::conclusions_path(&dir))?;
+    }
 
     println!("{}", ui::section("Import"));
     let mut table = Table::plain(2).align(1, Align::Right);
@@ -120,7 +121,7 @@ pub fn import(args: &Args) -> Res {
     }
     if outcome.moved > 0 {
         table.push(vec![
-            "Matched by name and size".into(),
+            "Matched after a path change".into(),
             outcome.moved.to_string(),
         ]);
     }
@@ -415,6 +416,7 @@ fn forget(catalog: &mut Catalog, catalog_file: &Path, args: &Args) -> Res {
     let source = args.value("source");
     let pending_only = args.has("pending");
     let folders = scope(args);
+    let conclusions_file = conclusions::conclusions_path(&data_dir(args));
 
     // A folder narrows *which* records are dropped, and only `--pending` gives
     // it a meaning here — without it, `aede import --forget <folder>` reads
@@ -480,7 +482,7 @@ fn forget(catalog: &mut Catalog, catalog_file: &Path, args: &Args) -> Res {
             return Ok(());
         }
         aede_core::maintenance::forget_analyses(catalog, source, pending_only, &folders);
-        store::save(catalog, catalog_file)?;
+        conclusions::save_analyses(catalog, &conclusions_file)?;
     }
     println!("{}", ui::section("Import"));
     println!(
@@ -488,17 +490,17 @@ fn forget(catalog: &mut Catalog, catalog_file: &Path, args: &Args) -> Res {
         ui::plural(removed, "analysis"),
         catalog.analyses.len()
     );
-    // Which catalog, because "311 removed" and a report that still shows them
-    // is a contradiction the user cannot investigate without knowing what was
-    // written. `scan` ends this way for the same reason; a command that
-    // *destroys* something has more need of it, not less. `--data` and
-    // `$AEDE_HOME` both move this file, and the second is easy to forget.
+    // Name both the catalog used for selection and the independent store that owns the results.
     println!(
         "{}",
         ui::dim(&format!(
             "  catalog: {}",
             ui::literal(&catalog_file.display().to_string())
         ))
+    );
+    println!(
+        "  conclusions: {}",
+        ui::literal(&conclusions_file.display().to_string())
     );
     Ok(())
 }
