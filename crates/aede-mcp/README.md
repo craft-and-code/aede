@@ -9,6 +9,8 @@ The two profiles describe authority, not source visibility:
 
 There is no separately maintained private MCP module or dependency on the former sibling project. Private session files and Phémios descriptors remain local runtime data; they are not source packages. Repository visibility is a separate hosting decision.
 
+The Phémios relay includes moods, original artwork and the administrator-only file-tag editor. Approval of a file-tag batch takes place inside Phémios. A secondary administrator enters the primary administrator’s password for each batch.
+
 Build and check from the workspace root:
 
 ```sh

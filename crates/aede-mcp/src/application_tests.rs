@@ -130,12 +130,19 @@ fn catalogue_search_returns_exact_refs_with_bounded_pages() {
 }
 
 #[test]
-fn file_tag_contract_is_draft_only_bounded_and_excludes_primary_credentials() {
+fn file_tags_can_prepare_human_review_without_accepting_credentials() {
     for command in [
         json!({"type":"file_tags","operation":"list","limit":1}),
         json!({"type":"file_tags","operation":"add","references":["track:fixture"]}),
         json!({"type":"file_tags","operation":"stage","edits":[{"reference":"track:fixture","field":"genre","values":["Rock","Metal"]}]}),
         json!({"type":"file_tags","operation":"discard","references":["track:fixture"]}),
+        json!({"type":"file_tags","operation":"import","reference":"release:fixture"}),
+        json!({"type":"file_tags","operation":"play","reference":"video:fixture"}),
+        json!({"type":"file_tags","operation":"fields","reference":"track:fixture","field":"comment","offset":4}),
+        json!({"type":"file_tags","operation":"review"}),
+        json!({"type":"file_tags","operation":"verify"}),
+        json!({"type":"file_tags","operation":"pictures","references":["track:fixture"]}),
+        json!({"type":"file_tags","operation":"picture","reference":"track:fixture","id":"a".repeat(64),"role":3,"offset":4096}),
     ] {
         serde_json::from_value::<Command>(command)
             .unwrap()
@@ -144,6 +151,12 @@ fn file_tag_contract_is_draft_only_bounded_and_excludes_primary_credentials() {
     }
     for command in [
         json!({"type":"file_tags","operation":"write"}),
+        json!({"type":"file_tags","operation":"review","confirmed":true}),
+        json!({"type":"file_tags","operation":"review","approval_password":"fixture"}),
+        json!({"type":"file_tags","operation":"review","reference":"track:fixture"}),
+        json!({"type":"file_tags","operation":"pictures","reference":"track:fixture","references":["track:fixture"]}),
+        json!({"type":"file_tags","operation":"picture","reference":"track:fixture","id":"a".repeat(64)}),
+        json!({"type":"file_tags","operation":"picture","reference":"track:fixture","id":"/tmp/cover.png","role":3}),
         json!({"type":"file_tags","operation":"stage","approval_password":"secret"}),
         json!({"type":"file_tags","operation":"add","references":["file:/elsewhere"]}),
         json!({"type":"file_tags","operation":"stage","edits":[{"reference":"track:fixture","field":"title","values":["x".repeat(4097)]}]}),
@@ -186,6 +199,37 @@ fn video_tag_drafts_keep_their_own_reference_vocabulary() {
                 .unwrap()
                 .validate()
                 .is_err()
+        );
+    }
+}
+
+#[test]
+fn application_moods_and_viewer_validate_operation_specific_inputs() {
+    for command in [
+        json!({"type":"moods","operation":"list","limit":20}),
+        json!({"type":"moods","operation":"open","id":"@aede/audio/slow","offset":50}),
+        json!({"type":"moods","operation":"set_colour","id":"calm","colour":"#45AA50"}),
+        json!({"type":"moods","operation":"set_colour","id":"calm","colour":null}),
+        json!({"type":"open_artwork"}),
+        json!({"type":"image_viewer","operation":"select","image":2}),
+    ] {
+        serde_json::from_value::<Command>(command)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+    for command in [
+        json!({"type":"moods","operation":"open","id":"calm","offset":3}),
+        json!({"type":"moods","operation":"set","tags":["Rock,Jazz"]}),
+        json!({"type":"moods","operation":"set_colour","id":"calm","colour":"red"}),
+        json!({"type":"open_artwork","path":"/tmp/cover.png"}),
+        json!({"type":"image_viewer","operation":"select","image":0}),
+        json!({"type":"image_viewer","operation":"close","image":2}),
+    ] {
+        assert!(
+            serde_json::from_value::<Command>(command.clone())
+                .map_or(true, |c| c.validate().is_err()),
+            "{command}"
         );
     }
 }

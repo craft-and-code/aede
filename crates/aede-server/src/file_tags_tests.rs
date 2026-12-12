@@ -133,6 +133,14 @@ fn reviewed_http_write_backs_up_original_and_refuses_stale_and_unapproved_change
         let written = std::fs::read(&path).unwrap();
         assert_eq!(send(address, "write", &primary, body).0, 400);
         assert_eq!(std::fs::read(&path).unwrap(), written);
+        let next_revision = &result["items"][0]["snapshot"]["revision"];
+        let next = json!({"confirmed":true,"changes":[{"reference":reference,
+            "revision":next_revision,"fields":{"title":["A second review"]}}]});
+        assert_eq!(send(address, "write", &admin, next.clone()).0, 403);
+        assert_eq!(std::fs::read(&path).unwrap(), written);
+        let (status, finished) = send(address, "write", &primary, next);
+        assert_eq!(status, 200, "{finished}");
+        assert_eq!(finished["items"][0]["snapshot"]["fields"]["title"], json!(["A second review"]));
         server.abort();
     });
 }

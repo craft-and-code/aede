@@ -65,6 +65,10 @@ Cela demande une recherche MCP puis l’action souhaitée, sans multiplier les a
 
 Le statut radio utilise son propre temps d’écoute, volume et diagnostic, sans durée finie ; les horloges podcast/vidéo sont en millisecondes. Pause interrompt aussi une radio ou un podcast en cours de connexion. MTV utilise ses commandes d’application dédiées ; le transport générique le refuse plutôt que de commander un album conservé en mémoire.
 
+### Préparer une validation de tags
+
+Connectez un compte administrateur à Phémios et utilisez `phemios_application` avec `file_tags` pour ajouter des références exactes du catalogue, préparer des tags, consulter les images originales intégrées et demander `review`. Chaque lot est confirmé dans Phémios. Un administrateur secondaire entre le mot de passe du principal dans cette fenêtre pour chaque lot. Le compte principal confirme sans mot de passe. Consultez aussi les [commandes Phémios](https://craft-and-code.github.io/phemios/mcp/fr/commands.html) pour les ambiances et les visionneuses d’images originales.
+
 ## Dépannage
 
 | Symptôme | Vérification |

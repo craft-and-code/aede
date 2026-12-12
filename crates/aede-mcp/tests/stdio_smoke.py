@@ -223,7 +223,7 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as listener:
     descriptor.chmod(0o600)
     def receiver():
         try:
-            for _ in range(10):
+            for _ in range(11):
                 connection, _ = listener.accept()
                 with connection:
                     connection.settimeout(5)
@@ -252,10 +252,17 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as listener:
             refused = client.send("tools/call", {"name": "phemios_application", "arguments": {"command": {"type": "filters", "values": values}}})
             assert refused.get("isError"), refused
         assert len(player_calls) == 5, "Invalid filters reached the application"
+        requested = {"type": "file_tags", "operation": "review"}
+        assert client.tool("phemios_application", {"command": requested})["player"] == "phemios"
+        assert player_calls[-1]["command"]["operation"] == "review"
+        for command in [dict(requested, approval_password="fixture"), dict(requested, operation="write")]:
+            refused = client.send("tools/call", {"name": "phemios_application", "arguments": {"command": command}})
+            assert refused.get("isError"), refused
+        assert len(player_calls) == 6, "A forbidden tag operation reached the application"
         compatible_clients(dict(base_env, AEDE_MCP_DATA=str(root), AEDE_MCP_CLI=str(cli), AEDE_MCP_PHEMIOS=str(descriptor)),
             {"aede_command", "aede_job", "aede_stop", "phemios_control", "phemios_application"},
             "phemios_application", {"command": {"type": "capabilities"}})
-        assert len(player_calls) == 10 and all(row["command"]["type"] == "capabilities" for row in player_calls[5:]), player_calls
+        assert len(player_calls) == 11 and all(row["command"]["type"] == "capabilities" for row in player_calls[6:]), player_calls
     finally:
         client.close()
         worker.join(timeout=6)

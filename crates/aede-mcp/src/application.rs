@@ -54,6 +54,28 @@ choices!(MtvOperation {
     Volume,
     Seek
 });
+choices!(MoodOperation {
+    List,
+    ShowEmpty,
+    Open,
+    Tracks,
+    Play,
+    Set,
+    SetColour,
+    Status,
+    Extract,
+    StopExtraction,
+    RetryTracking
+});
+choices!(ViewerOperation {
+    Status,
+    Select,
+    Next,
+    Previous,
+    Play,
+    Pause,
+    Close
+});
 choices!(TelevisionOperation {
     Discover,
     Inspect,
@@ -94,16 +116,42 @@ pub struct Filters {
     pub reverse: Option<bool>,
 }
 
-/// File-tag commands prepare drafts only; disk publication remains a human UI action.
+/// File-tag commands use an administrator's editor; Review opens the local human confirmation.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FileTagOperation {
+    Status,
     List,
+    Fields,
     Add,
+    Import,
+    Play,
+    Select,
+    Remove,
+    Reorder,
+    Number,
     Stage,
     Discard,
+    Restore,
+    Verify,
+    Review,
+    CancelReview,
+    Pictures,
+    Picture,
+    Analyze,
+    Recordings,
+    ChooseRecording,
+    Editions,
+    MoreEditions,
+    Positions,
+    ChooseEdition,
+    ChoosePosition,
+    Propose,
+    Musicbrainz,
+    IncludeExcluded,
 }
+
 /// One explicit text-field draft for an already selected catalogue track.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -127,8 +175,30 @@ pub enum Command {
         operation: FileTagOperation,
         references: Option<Vec<String>>,
         edits: Option<Vec<TagDraft>>,
+        reference: Option<String>,
+        field: Option<String>,
+        id: Option<String>,
+        role: Option<u8>,
+        first: Option<u16>,
+        position: Option<String>,
+        enabled: Option<bool>,
         offset: Option<u32>,
         limit: Option<u8>,
+    },
+    Moods {
+        operation: MoodOperation,
+        id: Option<String>,
+        offset: Option<u32>,
+        limit: Option<u8>,
+        name: Option<String>,
+        tags: Option<Vec<String>>,
+        genres: Option<Vec<String>>,
+        colour: Option<String>,
+    },
+    OpenArtwork {},
+    ImageViewer {
+        operation: ViewerOperation,
+        image: Option<u16>,
     },
     Search {
         query: String,
@@ -245,36 +315,195 @@ impl Command {
                 operation,
                 references,
                 edits,
+                reference: target,
+                field,
+                id,
+                role,
+                first,
+                position,
+                enabled,
                 limit,
                 ..
-            } => match operation {
-                FileTagOperation::List => {
-                    only(&["type", "operation", "offset", "limit"]) && page(*limit)
-                }
-                FileTagOperation::Add | FileTagOperation::Discard => {
-                    only(&["type", "operation", "references"])
-                        && references.as_ref().is_some_and(|rows| {
-                            !rows.is_empty()
-                                && rows.len() <= 256
-                                && rows.iter().all(|v| file_reference(v))
+            } => {
+                let file = target.as_deref().is_some_and(file_reference);
+                let keys = references.as_ref().is_some_and(|rows| {
+                    rows.len() <= 256 && rows.iter().all(|v| file_reference(v))
+                });
+                let field_name = |key: &str| !key.is_empty() && text(key, 128);
+                let musicbrainz_id = id.as_deref().is_some_and(|id| {
+                    id.len() == 36
+                        && id.bytes().enumerate().all(|(index, byte)| {
+                            if [8, 13, 18, 23].contains(&index) {
+                                byte == b'-'
+                            } else {
+                                byte.is_ascii_hexdigit()
+                            }
                         })
-                }
-                FileTagOperation::Stage => {
-                    only(&["type", "operation", "edits"])
-                        && edits.as_ref().is_some_and(|rows| {
-                            !rows.is_empty()
-                                && rows.len() <= 128
-                                && rows.iter().all(|v| {
-                                    file_reference(&v.reference)
-                                        && !v.field.is_empty()
-                                        && text(&v.field, 128)
-                                        && v.values.len() <= 32
-                                        && v.values
-                                            .iter()
-                                            .all(|v| v.len() <= 4096 && !v.contains('\0'))
+                });
+                use FileTagOperation as Op;
+                match operation {
+                    Op::Status
+                    | Op::Verify
+                    | Op::Review
+                    | Op::CancelReview
+                    | Op::MoreEditions
+                    | Op::Propose => only(&["type", "operation"]),
+                    Op::List | Op::Recordings | Op::Editions | Op::Positions => {
+                        only(&["type", "operation", "offset", "limit"]) && page(*limit)
+                    }
+                    Op::Fields => {
+                        only(&["type", "operation", "reference", "field", "offset", "limit"])
+                            && file
+                            && field.as_deref().is_none_or(field_name)
+                            && page(*limit)
+                    }
+                    Op::Add | Op::Discard | Op::Remove => {
+                        only(&["type", "operation", "references"])
+                            && keys
+                            && references.as_ref().is_some_and(|rows| !rows.is_empty())
+                    }
+                    Op::Select | Op::Reorder => only(&["type", "operation", "references"]) && keys,
+                    Op::Number => only(&["type", "operation", "first"]) && *first != Some(0),
+                    Op::Restore => {
+                        only(&["type", "operation", "reference", "field"])
+                            && file
+                            && field.as_deref().is_some_and(field_name)
+                    }
+                    Op::Stage => {
+                        only(&["type", "operation", "edits"])
+                            && edits.as_ref().is_some_and(|rows| {
+                                !rows.is_empty()
+                                    && rows.len() <= 128
+                                    && rows.iter().all(|v| {
+                                        file_reference(&v.reference)
+                                            && field_name(&v.field)
+                                            && v.values.len() <= 32
+                                            && v.values
+                                                .iter()
+                                                .all(|v| v.len() <= 4096 && !v.contains('\0'))
+                                    })
+                            })
+                    }
+                    Op::Analyze | Op::Play => only(&["type", "operation", "reference"]) && file,
+                    Op::Import => {
+                        only(&["type", "operation", "reference"])
+                            && target.as_deref().is_some_and(|target| {
+                                reference(target)
+                                    && matches!(
+                                        target.split_once(':').map(|(kind, _)| kind),
+                                        Some("release" | "artist" | "label")
+                                    )
+                            })
+                    }
+                    Op::ChooseRecording | Op::ChooseEdition | Op::Musicbrainz => {
+                        only(&["type", "operation", "id"]) && musicbrainz_id
+                    }
+                    Op::ChoosePosition => {
+                        only(&["type", "operation", "position"])
+                            && position.as_deref().is_some_and(|value| {
+                                value.split_once(':').is_some_and(|(disc, track)| {
+                                    [disc, track].iter().all(|number| {
+                                        number.len() <= 5
+                                            && number.bytes().all(|b| b.is_ascii_digit())
+                                            && number.parse::<u16>().is_ok_and(|value| value > 0)
+                                    })
                                 })
-                        })
+                            })
+                    }
+                    Op::IncludeExcluded => {
+                        only(&["type", "operation", "enabled"]) && enabled.is_some()
+                    }
+                    Op::Pictures => {
+                        let audio =
+                            |value: &str| file_reference(value) && value.starts_with("track:");
+                        only(&[
+                            "type",
+                            "operation",
+                            "reference",
+                            "references",
+                            "offset",
+                            "limit",
+                        ]) && page(*limit)
+                            && match (target.as_deref(), references.as_ref()) {
+                                (Some(target), None) => audio(target),
+                                (None, Some(rows)) => {
+                                    keys && !rows.is_empty() && rows.iter().all(|v| audio(v))
+                                }
+                                _ => false,
+                            }
+                    }
+                    Op::Picture => {
+                        only(&["type", "operation", "reference", "id", "role", "offset"])
+                            && file
+                            && target
+                                .as_deref()
+                                .is_some_and(|target| target.starts_with("track:"))
+                            && role.is_some()
+                            && id.as_deref().is_some_and(|id| {
+                                id.len() == 64
+                                    && id
+                                        .bytes()
+                                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                            })
+                    }
                 }
+            }
+            Self::Moods {
+                operation,
+                id,
+                offset,
+                limit,
+                name,
+                tags,
+                genres,
+                colour,
+            } => {
+                let mood_id = id
+                    .as_deref()
+                    .is_some_and(|id| !id.trim().is_empty() && text(id, 128));
+                let criteria = |values: &Vec<String>| {
+                    values.len() <= 32
+                        && values
+                            .iter()
+                            .all(|v| !v.trim().is_empty() && !v.contains(',') && text(v, 128))
+                };
+                match operation {
+                    MoodOperation::List | MoodOperation::Tracks => {
+                        only(&["type", "operation", "offset", "limit"]) && page(*limit)
+                    }
+                    MoodOperation::Open => {
+                        only(&["type", "operation", "id", "offset"])
+                            && mood_id
+                            && offset.is_none_or(|value| value.is_multiple_of(50))
+                    }
+                    MoodOperation::Set => {
+                        only(&["type", "operation", "id", "name", "tags", "genres"])
+                            && (id.is_none() || mood_id)
+                            && (name.is_some() || tags.is_some() || genres.is_some())
+                            && name
+                                .as_deref()
+                                .is_none_or(|name| !name.trim().is_empty() && text(name, 100))
+                            && tags.as_ref().is_none_or(criteria)
+                            && genres.as_ref().is_none_or(criteria)
+                    }
+                    MoodOperation::SetColour => {
+                        only(&["type", "operation", "id", "colour"])
+                            && mood_id
+                            && colour.as_deref().is_none_or(|value| {
+                                value.strip_prefix('#').is_some_and(|hex| {
+                                    hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                                })
+                            })
+                    }
+                    _ => only(&["type", "operation"]),
+                }
+            }
+            Self::ImageViewer { operation, image } => match operation {
+                ViewerOperation::Select => {
+                    only(&["type", "operation", "image"])
+                        && image.is_some_and(|index| (1..=200).contains(&index))
+                }
+                _ => only(&["type", "operation"]),
             },
             Self::Search { query, limit, .. } => {
                 !query.trim().is_empty() && text(query, 512) && page(*limit)
