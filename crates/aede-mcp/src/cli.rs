@@ -102,11 +102,11 @@ impl Cli {
             .await
     }
     #[tool(
-        description = "Control Phémios's existing player under its selected local/server account: status, play an exact unqualified release/artist/track reference, pause, resume, next, previous or stop. For play supply reference or a unique literal album query. Requires AEDE_MCP_PHEMIOS and a matching running Phémios account. UI waveform, queue, history and controls follow the normal player. Never falls back to standalone CLI audio. Inspect status before retrying a timed-out request. Use this for playback with the integrated engine.",
+        description = "Control Phémios's existing player under its selected local/server account: status, play an exact unqualified release/artist/track/collection reference, pause, resume, next, previous or stop. For play supply reference or a unique literal album query. A collection may include radio stations. Requires AEDE_MCP_PHEMIOS and a matching running Phémios account. UI waveform, queue, history and controls follow the normal player. Never falls back to standalone CLI audio. Inspect status before retrying a timed-out request. Use this for playback with the integrated engine.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn phemios_control(

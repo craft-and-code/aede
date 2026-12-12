@@ -65,6 +65,8 @@ This is one MCP search call followed by the requested action, avoiding repeated 
 
 Radio status uses the radio's own clock, volume and error, with no finite duration; podcast/video clocks are returned in milliseconds. A Pause command also interrupts a connecting radio or podcast. MTV has its dedicated application commands; generic transport refuses it instead of operating on a retained album.
 
+A collection search also returns a `collection:…` reference and a Phémios `route`. Play that reference with `phemios_control`, append it through `queue`, or use `annotation` with `loved` to update the collection’s favourite state.
+
 ### Prepare a file-tag review
 
 With an administrator signed in to Phémios, use `phemios_application` with `file_tags` to add exact catalogue references, stage values, inspect original embedded pictures and request `review`. Every batch requires confirmation in Phémios. Secondary administrators enter the primary administrator’s password in that dialog for each batch. The primary administrator confirms without a password. The complete [Phémios commands](https://craft-and-code.github.io/phemios/mcp/en/commands.html) also document moods and the original artwork viewers.

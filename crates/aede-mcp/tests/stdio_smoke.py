@@ -223,7 +223,7 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as listener:
     descriptor.chmod(0o600)
     def receiver():
         try:
-            for _ in range(11):
+            for _ in range(12):
                 connection, _ = listener.accept()
                 with connection:
                     connection.settimeout(5)
@@ -259,10 +259,15 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as listener:
             refused = client.send("tools/call", {"name": "phemios_application", "arguments": {"command": command}})
             assert refused.get("isError"), refused
         assert len(player_calls) == 6, "A forbidden tag operation reached the application"
+        collection = "collection:collection-" + "a" * 64
+        assert client.tool("phemios_control", {"action": "play", "reference": collection})["player"] == "phemios"
+        assert player_calls[-1]["reference"] == collection
+        invalid = client.send("tools/call", {"name": "phemios_control", "arguments": {"action": "play", "reference": "collection:Name"}})
+        assert invalid.get("isError") and len(player_calls) == 7, invalid
         compatible_clients(dict(base_env, AEDE_MCP_DATA=str(root), AEDE_MCP_CLI=str(cli), AEDE_MCP_PHEMIOS=str(descriptor)),
             {"aede_command", "aede_job", "aede_stop", "phemios_control", "phemios_application"},
             "phemios_application", {"command": {"type": "capabilities"}})
-        assert len(player_calls) == 11 and all(row["command"]["type"] == "capabilities" for row in player_calls[6:]), player_calls
+        assert len(player_calls) == 12 and all(row["command"]["type"] == "capabilities" for row in player_calls[7:]), player_calls
     finally:
         client.close()
         worker.join(timeout=6)

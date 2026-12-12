@@ -34,7 +34,7 @@ pub(crate) enum Action {
 pub(crate) struct Request {
     /// Use play with an exact local reference; the remaining actions control the current queue.
     action: Action,
-    /// Unqualified Aède release, artist or track reference. Required for play, absent otherwise.
+    /// Unqualified Aède release, artist, track or collection reference. Only used for play.
     reference: Option<String>,
     /// Literal album search instead of a reference; playback refuses zero or multiple matches.
     query: Option<String>,
@@ -78,20 +78,14 @@ impl Player {
     pub(crate) fn call(&self, request: Request) -> Result<Value, String> {
         match (&request.action, &request.reference, &request.query) {
             (Action::Play, Some(reference), None)
-                if reference.len() <= 8192
-                    && !reference.chars().any(char::is_control)
-                    && ["release:", "artist:", "track:"].iter().any(|kind| {
-                        reference
-                            .strip_prefix(kind)
-                            .is_some_and(|key| !key.is_empty() && !key.starts_with("@phemios/"))
-                    }) => {}
+                if aede_mcp::application::playback_reference(reference) => {}
             (Action::Play, None, Some(query))
                 if !query.trim().is_empty()
                     && query.len() <= 512
                     && !query.chars().any(char::is_control) => {}
             (Action::Play, _, _) => {
                 return Err(
-                    "Play requires an exact unqualified local album, artist or track reference"
+                    "Play requires an exact unqualified album, artist, track or collection reference"
                         .into(),
                 );
             }

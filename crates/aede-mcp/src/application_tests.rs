@@ -233,3 +233,38 @@ fn application_moods_and_viewer_validate_operation_specific_inputs() {
         );
     }
 }
+
+#[test]
+fn exact_collection_references_can_play_append_and_toggle_favourites() {
+    let identity = format!("collection-{}", "a".repeat(64));
+    let target = format!("collection:{identity}");
+    assert!(playback_reference(&target));
+    assert!(playback_reference(&format!(
+        "collection:collection-legacy-{}",
+        "b".repeat(32)
+    )));
+    assert!(!playback_reference(&format!(
+        "collection:@phemios/local/{identity}"
+    )));
+    assert!(!playback_reference("collection:My collection"));
+    for command in [
+        json!({"type":"queue","operation":"append","reference":target}),
+        json!({"type":"annotation","reference":target,"loved":false}),
+    ] {
+        serde_json::from_value::<Command>(command)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+    for command in [
+        json!({"type":"annotation","reference":target,"loved":true,"rating":4}),
+        json!({"type":"annotation","reference":"collection:My collection","loved":true}),
+    ] {
+        assert!(
+            serde_json::from_value::<Command>(command)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+}

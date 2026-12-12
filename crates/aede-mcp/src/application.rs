@@ -269,6 +269,44 @@ pub enum Command {
     },
 }
 
+fn is_collection_id(value: &str) -> bool {
+    [("collection-", 64), ("collection-legacy-", 32)]
+        .into_iter()
+        .any(|(prefix, length)| {
+            value.strip_prefix(prefix).is_some_and(|id| {
+                id.len() == length
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+        })
+}
+
+fn is_collection_key(key: &str) -> bool {
+    let identity = key
+        .strip_prefix("@phemios/local/")
+        .or_else(|| key.strip_prefix("@phemios/server/"))
+        .unwrap_or(key);
+    is_collection_id(identity)
+}
+
+/// Validate an exact unqualified target for integrated playback.
+pub fn playback_reference(value: &str) -> bool {
+    value.len() <= 8192
+        && !value.chars().any(char::is_control)
+        && value.split_once(':').is_some_and(|(kind, key)| match kind {
+            "collection" => is_collection_id(key),
+            "release" | "artist" | "track" => {
+                !key.starts_with("@phemios/")
+                    && key
+                        .chars()
+                        .next()
+                        .is_some_and(|first| !first.is_whitespace())
+            }
+            _ => false,
+        })
+}
+
 #[cfg(test)]
 #[path = "application_tests.rs"]
 mod tests;
@@ -287,11 +325,13 @@ impl Command {
         let reference = |value: &str| {
             text(value, 8192)
                 && value.split_once(':').is_some_and(|(kind, key)| {
+                    if kind == "collection" {
+                        return is_collection_key(key);
+                    }
                     [
                         "release",
                         "artist",
                         "track",
-                        "collection",
                         "recording",
                         "work",
                         "label",
@@ -657,22 +697,26 @@ impl Command {
                 tags,
                 ..
             } => {
-                reference(target)
-                    && (loved.is_some()
-                        || rating.is_some()
-                        || *clear_rating == Some(true)
-                        || note.is_some()
-                        || *clear_note == Some(true)
-                        || tags.is_some())
-                    && rating.is_none_or(|value| (1..=5).contains(&value))
-                    && !(rating.is_some() && *clear_rating == Some(true))
-                    && !(note.is_some() && *clear_note == Some(true))
-                    && tags.as_ref().is_none_or(|values| {
-                        values.len() <= 100
-                            && values
-                                .iter()
-                                .all(|value| !value.trim().is_empty() && text(value, 256))
-                    })
+                if target.starts_with("collection:") {
+                    reference(target) && loved.is_some() && only(&["type", "reference", "loved"])
+                } else {
+                    reference(target)
+                        && (loved.is_some()
+                            || rating.is_some()
+                            || *clear_rating == Some(true)
+                            || note.is_some()
+                            || *clear_note == Some(true)
+                            || tags.is_some())
+                        && rating.is_none_or(|value| (1..=5).contains(&value))
+                        && !(rating.is_some() && *clear_rating == Some(true))
+                        && !(note.is_some() && *clear_note == Some(true))
+                        && tags.as_ref().is_none_or(|values| {
+                            values.len() <= 100
+                                && values
+                                    .iter()
+                                    .all(|value| !value.trim().is_empty() && text(value, 256))
+                        })
+                }
             }
             _ => true,
         };
