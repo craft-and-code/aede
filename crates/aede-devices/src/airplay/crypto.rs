@@ -220,15 +220,8 @@ impl SrpProof {
             return Err("invalid AirPlay SRP scrambling parameter".into());
         }
         let k = srp::utils::compute_k::<Sha512>(&G_3072);
-        let canonical = pin.trim_start_matches('0');
-        let identity = SrpClient::<Sha512>::compute_identity_hash(
-            b"Pair-Setup",
-            if canonical.is_empty() {
-                b"0"
-            } else {
-                canonical.as_bytes()
-            },
-        );
+        // The displayed PIN is the HAP password, including any leading zero.
+        let identity = SrpClient::<Sha512>::compute_identity_hash(b"Pair-Setup", pin.as_bytes());
         let x = SrpClient::<Sha512>::compute_x(&identity, salt);
         let secret =
             client.compute_premaster_secret(&BigUint::from_bytes_be(&server), &k, &x, &private, &u);

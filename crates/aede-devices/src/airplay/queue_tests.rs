@@ -44,6 +44,7 @@ fn event(peer: &mut Peer, state: &str) {
 }
 #[test]
 fn modern_receiver_uses_its_control_stream_and_real_events_instead_of_legacy_status() {
+    const PIN: &str = "0123";
     let (listener, endpoint) = listener();
     let (events, _) = test_support::listener();
     let stopped = Arc::new(AtomicBool::new(false));
@@ -51,7 +52,7 @@ fn modern_receiver_uses_its_control_stream_and_real_events_instead_of_legacy_sta
     let stop = stopped.clone();
     let observed = started.clone();
     let worker = std::thread::spawn(move || {
-        let (id, key) = pair(&mut Peer::accept(&listener), PairReply::Valid).unwrap();
+        let (id, key) = pair_with_pin(&mut Peer::accept(&listener), PairReply::Valid, PIN).unwrap();
         let mut peer = Peer::accept(&listener);
         let secret = verify(&mut peer, &id, &key, false);
         let setup = peer.message();
@@ -111,6 +112,16 @@ fn modern_receiver_uses_its_control_stream_and_real_events_instead_of_legacy_sta
                     entry["Content-Location"].as_string(),
                     Some("http://127.0.0.1:54321/private-capability/index.m3u8")
                 );
+                assert_eq!(entry["mediaType"].as_string(), Some("streaming"));
+                assert!(!entry.contains_key("Start-Position"));
+                assert!(!entry.contains_key("Start-Position-Seconds"));
+                for key in ["timeToPausePlayback", "timeToPauseBuffering"] {
+                    let time = entry[key].as_dictionary().unwrap();
+                    assert_eq!(time.len(), 4);
+                    for field in ["flags", "value", "epoch", "timescale"] {
+                        assert_eq!(time[field].as_unsigned_integer(), Some(0));
+                    }
+                }
                 item = Some(entry["uuid"].clone());
             }
             if value.get("property").and_then(plist::Value::as_string)
@@ -146,7 +157,7 @@ fn modern_receiver_uses_its_control_stream_and_real_events_instead_of_legacy_sta
     });
     let credentials = Pairing::begin(std::net::Ipv4Addr::LOCALHOST, &endpoint, stopped.clone())
         .unwrap()
-        .finish("1234")
+        .finish(PIN)
         .unwrap();
     let mut report = LiveReport::default();
     let result = play_hls(

@@ -147,6 +147,14 @@ pub(super) enum PairReply {
     BadSignature,
 }
 pub(super) fn pair(peer: &mut Peer, corrupt: PairReply) -> Option<(Vec<u8>, Vec<u8>)> {
+    pair_with_pin(peer, corrupt, "1234")
+}
+
+pub(super) fn pair_with_pin(
+    peer: &mut Peer,
+    corrupt: PairReply,
+    pin: &str,
+) -> Option<(Vec<u8>, Vec<u8>)> {
     let r = peer.message();
     assert_eq!(r.first, "POST /pair-pin-start HTTP/1.1");
     peer.reply(&r, &[]);
@@ -156,7 +164,11 @@ pub(super) fn pair(peer: &mut Peer, corrupt: PairReply) -> Option<(Vec<u8>, Vec<
     let salt = [9; 16];
     let b = BigUint::from_bytes_be(&[17; 32]);
     let x = BigUint::from_bytes_be(&Sha512::digest(
-        [salt.as_slice(), &Sha512::digest(b"Pair-Setup:1234")].concat(),
+        [
+            salt.as_slice(),
+            &Sha512::digest(format!("Pair-Setup:{pin}")),
+        ]
+        .concat(),
     ));
     let verifier = G_3072.g.modpow(&x, &G_3072.n);
     let server = SrpServer::<Sha512>::new(&G_3072);

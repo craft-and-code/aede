@@ -88,11 +88,20 @@ impl Queue {
     }
     pub(super) fn load(&self, wire: &mut Wire, url: &str) -> Result<(), String> {
         let id = crypto::identifier()?.to_ascii_uppercase();
+        // Live HLS has no file start position. Some video-v2 receivers stay in
+        // their loading state when the same playlist is advertised as a file.
+        let invalid_time = dictionary([
+            ("flags", integer(0)),
+            ("value", integer(0)),
+            ("epoch", integer(0)),
+            ("timescale", integer(0)),
+        ]);
         let item = dictionary([
             ("uuid", text(&id)),
-            ("mediaType", text("file")),
+            ("mediaType", text("streaming")),
             ("Content-Location", text(url)),
-            ("Start-Position-Seconds", plist::Value::Real(0.0)),
+            ("timeToPausePlayback", invalid_time.clone()),
+            ("timeToPauseBuffering", invalid_time),
         ]);
         for command in [
             dictionary([("type", text("insertPlayQueueItem")), ("item", item)]),
