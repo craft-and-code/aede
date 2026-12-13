@@ -115,6 +115,7 @@ pub(super) fn compact(source: &Catalog, maps: &Maps) -> Result<Catalog, String> 
         scanned_at: source.scanned_at,
         roots: source.roots.clone(),
         excluded: source.excluded.clone(),
+        legacy_symbolic_releases: source.legacy_symbolic_releases.clone(),
         ..Catalog::default()
     };
     for old in source.files.iter().filter(|row| maps.files.has(row.id)) {

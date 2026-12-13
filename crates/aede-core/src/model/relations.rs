@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::text;
 
-use super::{Catalog, EntityKind, Id, Relation, is_performing_role};
+use super::{Catalog, EntityKind, Id, Relation, Release, Track, is_performing_role};
 
 /// Version of the rules that derive the `relation` table.
 ///
@@ -25,7 +25,7 @@ use super::{Catalog, EntityKind, Id, Relation, is_performing_role};
 /// `store::FORMAT_VERSION` — refusing to load would be out of proportion, and
 /// would throw away integrity verdicts that cost hours to obtain. Bump this
 /// instead, and every catalog rebuilds its relations on the next load.
-pub const RELATION_RULES: u32 = 7;
+pub const RELATION_RULES: u32 = 8;
 
 /// Recomputes every inferred relation from the entities already in place.
 ///
@@ -254,10 +254,14 @@ fn build_entity_graph(catalog: &mut Catalog) {
 /// unlinked. Recognizing a deluxe edition with bonus tracks needs stronger
 /// evidence than the local tags currently supply.
 fn build_release_relations(catalog: &mut Catalog) {
-    let mut groups: BTreeMap<(Option<Id>, String), Vec<Id>> = BTreeMap::new();
+    let mut groups: BTreeMap<(Option<Id>, &str), Vec<Id>> = BTreeMap::new();
     for release in &catalog.releases {
+        let title = edition_title(release);
+        if title.is_empty() {
+            continue;
+        }
         groups
-            .entry((release.album_artist_id, release.key.clone()))
+            .entry((release.album_artist_id, title))
             .or_default()
             .push(release.id);
     }
@@ -300,22 +304,41 @@ fn build_release_relations(catalog: &mut Catalog) {
     }
 }
 
+fn edition_title(release: &Release) -> &str {
+    if release.key.is_empty() {
+        release.title.trim()
+    } else {
+        &release.key
+    }
+}
+
 /// `true` when two releases hold the same tracks.
 ///
-/// Disc and track positions and normalised titles have to match exactly;
-/// positive, known durations only have to be **close**. Two rips of one disc differ by a few
+/// Disc and track positions and title keys have to match exactly.
+/// Positive, known durations only have to be **close**. Two rips of one disc differ by a few
 /// hundred milliseconds, and a transcode to a lossy format shifts the end of a
 /// track further still — but a
 /// live rendition of the same song differs by minutes. Three seconds is the
 /// tolerance the duplicate-track check uses, for the same reason.
 fn same_track_list(catalog: &Catalog, left: Id, right: Id) -> bool {
     let (left, right) = (track_list(catalog, left), track_list(catalog, right));
-    left.len() == right.len() && left.iter().zip(right.iter()).all(|(a, b)| {
+    !left.is_empty() && left.len() == right.len() && left.iter().zip(&right).all(|(a, b)| {
         a.0 == b.0
             && a.1 == b.1
+            && !a.2.is_empty()
             && a.2 == b.2
             && matches!((a.3, b.3), (Some(a), Some(b)) if a > 0 && b > 0 && a.abs_diff(b) <= 3_000)
     })
+}
+
+fn track_position_and_title(track: &Track) -> (u32, u32, String) {
+    (
+        track.disc_no.unwrap_or(1).max(1),
+        track.track_no.unwrap_or(0),
+        text::SearchText::new(&track.title)
+            .map(text::SearchText::into_key)
+            .unwrap_or_default(),
+    )
 }
 
 /// Disc and track positions, titles and durations of a release, in a comparable
@@ -328,13 +351,9 @@ fn track_list(catalog: &Catalog, release_id: Id) -> Vec<(u32, u32, String, Optio
         .track_ids
         .iter()
         .filter_map(|&id| catalog.track(id))
-        .map(|t| {
-            (
-                t.disc_no.unwrap_or(1),
-                t.track_no.unwrap_or(0),
-                text::normalize(&t.title),
-                t.duration_ms,
-            )
+        .map(|track| {
+            let (disc, number, title) = track_position_and_title(track);
+            (disc, number, title, track.duration_ms)
         })
         .collect();
     out.sort();
@@ -360,6 +379,10 @@ impl Catalog {
         {
             return None;
         }
+        let title = edition_title(cue);
+        if title.is_empty() {
+            return None;
+        }
         let cue_tracks = track_list(self, cue.id);
         let mut groups = BTreeSet::new();
         for edition in &self.releases {
@@ -368,7 +391,7 @@ impl Catalog {
             };
             if edition.album_artist_id != cue.album_artist_id
                 || edition.year != cue.year
-                || edition.key != cue.key
+                || edition_title(edition) != title
                 || edition.is_compilation != cue.is_compilation
             {
                 continue;
@@ -400,15 +423,24 @@ impl Catalog {
     }
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct TrackEncoding {
+    codec: String,
+    sample_rate: Option<u32>,
+    bit_depth: Option<u16>,
+    channels: Option<u16>,
+    lossless: bool,
+    bitrate_kbps: Option<u32>,
+}
+
 /// How each corresponding track is encoded, which is what separates a wasted
 /// copy from a second one kept on purpose. Keeping positions and multiplicity
 /// avoids equating two releases merely because they contain the same set of
 /// encodings, attached to different tracks.
-/// The display label omits channels, so compare that source property separately.
 fn quality_fingerprint(
     catalog: &Catalog,
     release_id: Id,
-) -> Vec<(u32, u32, String, String, Option<u16>)> {
+) -> Vec<((u32, u32, String), TrackEncoding)> {
     let Some(release) = catalog.release(release_id) else {
         return Vec::new();
     };
@@ -418,12 +450,24 @@ fn quality_fingerprint(
         .filter_map(|&id| catalog.track(id))
         .filter_map(|track| catalog.file_of_track(track).map(|file| (track, file)))
         .map(|(track, file)| {
+            let props = &file.properties;
+            // Compression ratios do not distinguish known lossless encodings.
+            let bitrate_kbps =
+                if props.lossless && props.bit_depth.is_some() && props.sample_rate.is_some() {
+                    None
+                } else {
+                    props.bitrate_kbps
+                };
             (
-                track.disc_no.unwrap_or(1),
-                track.track_no.unwrap_or(0),
-                text::normalize(&track.title),
-                file.properties.quality_label(),
-                file.properties.channels,
+                track_position_and_title(track),
+                TrackEncoding {
+                    codec: props.codec.to_ascii_lowercase(),
+                    sample_rate: props.sample_rate,
+                    bit_depth: props.bit_depth,
+                    channels: props.channels,
+                    lossless: props.lossless,
+                    bitrate_kbps,
+                },
             )
         })
         .collect();

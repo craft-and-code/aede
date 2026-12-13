@@ -90,7 +90,7 @@ struct Builder {
     artists: HashMap<String, Id>,
     labels: HashMap<String, Id>,
     genres: HashMap<String, Id>,
-    releases: HashMap<String, Id>,
+    releases: HashMap<(String, Option<Id>, bool, String), Id>,
     release_groups: HashMap<String, Id>,
     recordings: HashMap<String, Id>,
     works: HashMap<String, Id>,
@@ -117,6 +117,7 @@ impl Builder {
             catalog: Catalog {
                 roots,
                 scanned_at,
+                legacy_symbolic_releases: Some(Default::default()),
                 ..Default::default()
             },
             aliases,
@@ -335,16 +336,15 @@ impl Builder {
                 .or_else(|| artist_ids.first().copied())
         };
 
-        let owner = if is_compilation {
-            "__va__".to_string()
+        let normalized = text::normalize(&title);
+        let title_key = if normalized.is_empty() {
+            title.clone()
         } else {
-            album_artist
-                .and_then(|id| self.catalog.artist(id).map(|a| a.key.clone()))
-                .unwrap_or_default()
+            normalized.clone()
         };
         // The folder separates two same-named albums by the same artist, for
         // instance two editions of one record.
-        let key = format!("{}|{}|{}", text::normalize(&title), owner, folder);
+        let key = (title_key, album_artist, is_compilation, folder.to_owned());
 
         if let Some(&id) = self.releases.get(&key) {
             // A field missing from the first track may show up on another one.
@@ -390,7 +390,7 @@ impl Builder {
         let release_group_id = self.release_group_for(&title, release_group_mbid.as_deref());
         self.catalog.releases.push(Release {
             id,
-            key: text::normalize(&title),
+            key: normalized,
             title,
             album_artist_id: album_artist,
             date: None,

@@ -135,6 +135,8 @@ is the one unforgivable failure in this program.
 
 Track relocation remains a conservative heuristic, not a checksum or an external identity assertion. Album references use the canonical release folder; former disc-folder references migrate only when unambiguous. A manual relink cannot overwrite existing personal data and records an owner-scoped snapshot for undo. Undo refuses subsequent edits or conflicting data rather than replacing them; an undone decision also suppresses automatic relocation of that old track reference.
 
+When title normalization erases a release title, the literal spelling distinguishes that release from other albums by the same artist in the same folder. On the first scan of an older catalogue, the displayed release keeps its previous reference. The catalogue retains that association while the album is missing, so its notes and favourites can return with it.
+
 Track identity evidence includes plural `ARTISTS` and `ALBUMARTISTS` alongside their singular variants, matching the graph builder's plural-first interpretation. Different plural values prevent automatic relocation even when the basename and singular fallback tags agree. Older evidence lacking those retained fields stays waiting when the candidate has them; reconciliation while the original path is still present refreshes the evidence for a later move. This adds no store version or automatic source read.
 
 Personal-store reads and imports refuse malformed relocation evidence before a track can be matched. Optional fingerprint and stream properties may still be absent or null in older documents.

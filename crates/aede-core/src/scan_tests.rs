@@ -2,6 +2,124 @@ use super::test_support::Sandbox;
 use super::*;
 
 #[test]
+fn rescanning_symbolic_albums_keeps_the_legacy_reference_with_its_original_title() {
+    use crate::{
+        json::Json,
+        model::EntityKind,
+        store, tag_edit,
+        user::{self, EntityRef, LOCAL_USER, UserData},
+    };
+
+    let sandbox = Sandbox::new();
+    let music = sandbox.0.join("music");
+    let roots = std::slice::from_ref(&music);
+    let make_track = |name: &str, album: &str| {
+        let path = sandbox
+            .track(&format!("music/{name}.flac"))
+            .canonicalize()
+            .unwrap();
+        let current = tag_edit::read(&path).unwrap();
+        let fields = tag_edit::Fields::from([
+            ("artist".into(), vec!["Fixture Artist".into()]),
+            ("album_artist".into(), vec!["Fixture Artist".into()]),
+            ("album".into(), vec![album.into()]),
+            ("title".into(), vec![name.into()]),
+        ]);
+        tag_edit::Prepared::new(&path, &current.revision, &fields)
+            .unwrap()
+            .publish(&sandbox.0.join("backups"), || Ok(()))
+            .unwrap();
+        path
+    };
+    let original = make_track("90", "???");
+    let (built, _) = scan(roots, None, &ScanOptions::default(), |_| {}).unwrap();
+    let mut document = store::to_json(&built);
+    let Json::Obj(ref mut header) = document else {
+        panic!("expected a catalogue document");
+    };
+    header.remove("legacy_symbolic_releases");
+    let previous = store::from_json(&document).unwrap();
+    let legacy = EntityRef::of(&previous, EntityKind::Release, 0).unwrap();
+    assert_eq!(
+        legacy.key,
+        format!("fixture artist||{}", previous.releases[0].folder)
+    );
+
+    let mut personal = UserData::default();
+    let annotation = personal.entry(LOCAL_USER, &legacy, 1);
+    annotation.loved = true;
+    annotation.note = Some("My original pressing".into());
+    make_track("01", "!|!");
+
+    let rescan = |old| {
+        scan(roots, Some(old), &ScanOptions::default(), |_| {})
+            .unwrap()
+            .0
+    };
+    let next = rescan(&previous);
+    assert_eq!(next.releases.len(), 2);
+    let other = EntityRef::of(
+        &next,
+        EntityKind::Release,
+        next.find_releases("!|!").0[0].id,
+    )
+    .unwrap();
+    assert_ne!(other, legacy);
+    let restricted = crate::parental::filtered_catalog(&next, &[], &[legacy.to_token()]).unwrap();
+    assert_eq!(legacy.resolve(&restricted), None);
+    assert_eq!(other.resolve(&restricted), Some(0));
+    let db = sandbox.0.join(store::sqlite::FILE);
+    store::save_catalog_only(&next, &db).unwrap();
+    let reader = store::sqlite::browse::Reader::open(&db).unwrap().unwrap();
+    let loaded = store::load_catalog_only(&db).unwrap().unwrap();
+    for (reference, title) in [(&legacy, "???"), (&other, "!|!")] {
+        let (projection, id) = reader
+            .release_tracks(&reference.key, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(projection.release(id).unwrap().title, title);
+        assert_eq!(projection.tracks.len(), 1);
+        assert_eq!(
+            EntityRef::of(&projection, EntityKind::Release, id).as_ref(),
+            Some(reference)
+        );
+        assert_eq!(
+            loaded
+                .release(reference.resolve(&loaded).unwrap())
+                .unwrap()
+                .title,
+            title
+        );
+    }
+    assert_eq!(user::reconcile(&mut personal, &loaded).attached, 1);
+    assert_eq!(personal.annotations[0].target, legacy);
+    assert!(personal.annotations[0].loved);
+    assert_eq!(
+        personal.annotations[0].note.as_deref(),
+        Some("My original pressing")
+    );
+
+    let hidden = sandbox.0.join("held.flac");
+    std::fs::rename(&original, &hidden).unwrap();
+    let missing = rescan(&loaded);
+    assert_eq!(legacy.resolve(&missing), None);
+    assert_eq!(other.resolve(&missing), Some(0));
+    assert_eq!(user::reconcile(&mut personal, &missing).waiting, 1);
+    let missing = store::from_json(&store::to_json(&missing)).unwrap();
+    std::fs::rename(hidden, original).unwrap();
+    let restored = rescan(&missing);
+    assert_eq!(
+        restored
+            .release(legacy.resolve(&restored).unwrap())
+            .unwrap()
+            .title,
+        "???"
+    );
+    assert_eq!(user::reconcile(&mut personal, &restored).attached, 1);
+    assert_eq!(personal.annotations[0].target, legacy);
+}
+
+#[test]
 fn a_damaged_analysis_report_is_reported_without_hiding_audio_or_unrelated_json() {
     let sandbox = Sandbox::new();
     let audio = sandbox.0.join("song.flac");

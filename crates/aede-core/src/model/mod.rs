@@ -28,7 +28,7 @@
 //! `model::ScannedFile` and `model::rebuild_relations` keep naming the same
 //! things they always did — the split is internal, and no caller had to change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::audit;
 use crate::fingerprint;
@@ -544,6 +544,9 @@ pub struct Catalog {
     pub artists: Vec<Artist>,
     /// Releases, one entry per title, owner and folder.
     pub releases: Vec<Release>,
+    /// Literal release keys still addressed by their old empty title component.
+    /// Absent in older catalogues. Retained across scans even if the album is missing.
+    pub legacy_symbolic_releases: Option<BTreeSet<String>>,
     /// Release groups shared by explicitly identified local editions.
     pub release_groups: Vec<ReleaseGroup>,
     /// Tracks, one entry per file that carried readable tags.

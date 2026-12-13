@@ -98,6 +98,113 @@ fn album_duplicate_suggestions_require_known_positive_durations() {
 }
 
 #[test]
+fn edition_links_use_literal_symbols_and_treat_disc_zero_as_disc_one() {
+    let scenarios = [
+        (["!!!", "???"], ["Song", "Song"], ["1", "1"], false),
+        (["Record", "Record"], ["!", "?"], ["1", "1"], false),
+        (["!!!", "!!!"], ["!", "!"], ["0", "1"], true),
+        (["Record", "Récórd"], ["Song", "song"], ["1", "1"], true),
+        (["Record", "Record"], ["Song", "Song"], ["1", "2"], false),
+    ];
+    let directory = crate::store_lock::test_support::Directory::new("edition_link_titles");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    for (albums, titles, discs, expected) in scenarios {
+        let files = (0..2)
+            .map(|index| {
+                track(
+                    &format!("/music/copy-{index}/01.flac"),
+                    &[
+                        ("album", albums[index]),
+                        ("title", titles[index]),
+                        ("artist", "Band"),
+                        ("tracknumber", "1"),
+                        ("discnumber", discs[index]),
+                    ],
+                    60_000,
+                )
+            })
+            .collect();
+        let built = build(files, vec!["/music".into()], 10, &[]);
+        assert_eq!(built.releases.len(), 2);
+
+        let mut legacy = built.clone();
+        legacy
+            .relations
+            .retain(|relation| relation.kind != DUPLICATE);
+        if !expected {
+            for (source_id, target_id) in [(0, 1), (1, 0)] {
+                legacy.relations.push(Relation {
+                    source_kind: EntityKind::Release,
+                    source_id,
+                    target_kind: EntityKind::Release,
+                    target_id,
+                    kind: DUPLICATE.into(),
+                    weight: 1,
+                    source: "tags".into(),
+                });
+            }
+        }
+        let mut document = crate::store::to_json(&legacy);
+        document.set("relation_rules", 7u32.into());
+        let prior_json = crate::store::from_json(&document).unwrap();
+        crate::store::save_catalog_only(&legacy, &path).unwrap();
+        let sql = rusqlite::Connection::open(&path).unwrap();
+        let payload: String = sql
+            .query_row("SELECT payload FROM catalog_header", [], |row| row.get(0))
+            .unwrap();
+        let mut header = crate::json::parse(&payload).unwrap();
+        header.set("relation_rules", 7u32.into());
+        sql.execute(
+            "UPDATE catalog_header SET payload=?",
+            [header.to_string_compact()],
+        )
+        .unwrap();
+        sql.close().unwrap();
+        let snapshot = std::fs::read(&path).unwrap();
+        let prior_sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), snapshot);
+
+        for (phase, catalog) in [
+            ("build", &built),
+            ("older JSON", &prior_json),
+            ("older SQLite", &prior_sqlite),
+        ] {
+            for (source, target) in [(0, 1), (1, 0)] {
+                assert_eq!(
+                    catalog.related_releases(source, DUPLICATE),
+                    if expected { vec![target] } else { Vec::new() },
+                    "{phase}: {albums:?}, {titles:?}, {discs:?}"
+                );
+                assert!(catalog.related_releases(source, OTHER_EDITION).is_empty());
+                assert_eq!(
+                    catalog.track(source).unwrap().disc_no,
+                    discs[source as usize].parse().ok()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_editions_do_not_supply_evidence_of_a_duplicate() {
+    let mut catalog = Catalog {
+        releases: (0..2)
+            .map(|id| super::super::Release {
+                id,
+                title: "Record".into(),
+                key: "record".into(),
+                folder: format!("/music/copy-{id}"),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    rebuild_relations(&mut catalog);
+    assert!(catalog.related_releases(0, DUPLICATE).is_empty());
+    assert!(catalog.related_releases(0, OTHER_EDITION).is_empty());
+}
+
+#[test]
 fn two_editions_in_two_folders_stay_two_releases() {
     // Same title, same artist, different folder: two pressings of one
     // record must not be merged into a single release.
@@ -234,11 +341,16 @@ fn encoding_quality_is_compared_per_track_instead_of_per_album_set() {
 }
 
 #[test]
-fn channel_variants_are_other_editions_when_built_or_loaded_from_older_rules() {
-    for (left_channels, right_channels) in [(1, 2), (2, 6), (2, 2)] {
-        let files = [("A", left_channels), ("B", right_channels)]
+fn different_channels_or_exact_sample_rates_are_other_editions() {
+    for (left, right) in [
+        ((1, 44_100), (2, 44_100)),
+        ((2, 44_100), (6, 44_100)),
+        ((2, 44_090), (2, 44_110)),
+        ((2, 44_100), (2, 44_100)),
+    ] {
+        let files = [("A", left), ("B", right)]
             .into_iter()
-            .map(|(edition, channels)| {
+            .map(|(edition, (channels, rate))| {
                 let mut file = track(
                     &format!("/music/{edition}/01.flac"),
                     &[
@@ -251,7 +363,7 @@ fn channel_variants_are_other_editions_when_built_or_loaded_from_older_rules() {
                 );
                 file.tags.properties.codec = "flac".into();
                 file.tags.properties.lossless = true;
-                file.tags.properties.sample_rate = Some(44_100);
+                file.tags.properties.sample_rate = Some(rate);
                 file.tags.properties.bit_depth = Some(16);
                 file.tags.properties.channels = Some(channels);
                 file
@@ -261,7 +373,7 @@ fn channel_variants_are_other_editions_when_built_or_loaded_from_older_rules() {
         assert_eq!(
             catalog.files[0].properties.quality_label(),
             catalog.files[1].properties.quality_label(),
-            "a display label does not distinguish channel variants"
+            "a display label can hide a difference in audio properties"
         );
         let mut previous = catalog.clone();
         for relation in &mut previous.relations {
@@ -273,15 +385,15 @@ fn channel_variants_are_other_editions_when_built_or_loaded_from_older_rules() {
         saved.set("relation_rules", 4u32.into());
         let loaded = crate::store::from_json(&saved).unwrap();
         for current in [&catalog, &loaded] {
-            let different_channels = left_channels != right_channels;
+            let different_quality = left != right;
             assert_eq!(
                 current.related_releases(0, DUPLICATE).len(),
-                usize::from(!different_channels),
-                "{left_channels} and {right_channels} channels"
+                usize::from(!different_quality),
+                "{left:?} and {right:?}"
             );
             assert_eq!(
                 current.related_releases(0, OTHER_EDITION).len(),
-                usize::from(different_channels)
+                usize::from(different_quality)
             );
             let issues = crate::doctor::diagnose(current, &crate::sources::Sources::default());
             assert_eq!(
@@ -289,18 +401,19 @@ fn channel_variants_are_other_editions_when_built_or_loaded_from_older_rules() {
                     .iter()
                     .filter(|issue| issue.kind == crate::doctor::IssueKind::DuplicateAlbum)
                     .count(),
-                usize::from(!different_channels)
+                usize::from(!different_quality)
             );
             assert_eq!(
                 issues
                     .iter()
                     .filter(|issue| issue.kind == crate::doctor::IssueKind::OtherEdition)
                     .count(),
-                usize::from(different_channels)
+                usize::from(different_quality)
             );
             assert_eq!(current.files.len(), 2);
-            for (file, channels) in current.files.iter().zip([left_channels, right_channels]) {
+            for (file, (channels, rate)) in current.files.iter().zip([left, right]) {
                 assert_eq!(file.properties.channels, Some(channels));
+                assert_eq!(file.properties.sample_rate, Some(rate));
                 assert_eq!(file.properties.duration_ms, Some(60_000));
                 assert_eq!(
                     file.path,

@@ -439,6 +439,10 @@ pub fn scan(
 
     // --- 4. Building the graph ---------------------------------------------
     let mut catalog = model::build(scanned, roots_str, now_seconds(), &options.same_artist);
+    if let Some(previous) = previous {
+        catalog.legacy_symbolic_releases =
+            Some(crate::user::retained_symbolic_release_refs(previous));
+    }
     catalog.file_mtime_subseconds = fractions;
     catalog.file_metadata_revisions = catalog
         .files

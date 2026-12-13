@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Catalog, EntityKind, Id};
+use crate::model::{Catalog, EntityKind, Id, Release};
 use crate::text;
 
 #[path = "user_waiting.rs"]
@@ -112,6 +112,49 @@ pub(crate) fn split_release_key(key: &str) -> Option<(&str, &str)> {
     ))
 }
 
+fn release_artist_key<'a>(catalog: &'a Catalog, release: &Release) -> &'a str {
+    release
+        .album_artist_id
+        .and_then(|id| catalog.artist(id))
+        .map_or("", |artist| artist.key.as_str())
+}
+
+fn release_key(artist: &str, title: &str, folder: &str) -> String {
+    format!("{artist}{RELEASE_KEY_SEPARATOR}{title}{RELEASE_KEY_SEPARATOR}{folder}")
+}
+
+fn symbolic_release_key(artist: &str, release: &Release) -> String {
+    // Normalized titles never start with either marker. Encoding keeps the
+    // literal title from introducing a separator or control character.
+    const HEX: &[u8] = b"0123456789abcdef";
+    let mut title = String::from(if release.is_compilation { "~" } else { "!" });
+    for byte in release.title.trim().bytes() {
+        title.push(char::from(HEX[usize::from(byte >> 4)]));
+        title.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    release_key(artist, &title, &release.folder)
+}
+
+pub(crate) fn retained_symbolic_release_refs(previous: &Catalog) -> BTreeSet<String> {
+    if let Some(retained) = &previous.legacy_symbolic_releases {
+        return retained.clone();
+    }
+
+    // An old empty-title reference identified the first displayed release
+    // for this artist and folder. Reserve it for that title across rescans.
+    let mut seen = BTreeSet::new();
+    previous
+        .releases
+        .iter()
+        .filter(|release| text::normalize(&release.title).is_empty())
+        .filter_map(|release| {
+            let artist = release_artist_key(previous, release);
+            seen.insert((artist, release.folder.as_str()))
+                .then(|| symbolic_release_key(artist, release))
+        })
+        .collect()
+}
+
 /// A stable way to name an entity, independent of any scan.
 ///
 /// The key is what the thing calls itself rather than where it currently sits:
@@ -165,16 +208,17 @@ impl EntityRef {
             // recognised as itself by a scan is recognised here too.
             EntityKind::Release => {
                 let release = catalog.release(id)?;
-                let artist = release
-                    .album_artist_id
-                    .and_then(|a| catalog.artist(a))
-                    .map(|a| a.key.clone())
-                    .unwrap_or_default();
-                let folder = &release.folder;
-                format!(
-                    "{artist}{RELEASE_KEY_SEPARATOR}{}{RELEASE_KEY_SEPARATOR}{folder}",
-                    text::normalize(&release.title)
-                )
+                let artist = release_artist_key(catalog, release);
+                let title = text::normalize(&release.title);
+                if title.is_empty()
+                    && let Some(retained) = &catalog.legacy_symbolic_releases
+                {
+                    let symbolic = symbolic_release_key(artist, release);
+                    if !retained.contains(&symbolic) {
+                        return Some(EntityRef::new(kind, symbolic));
+                    }
+                }
+                release_key(artist, &title, &release.folder)
             }
             EntityKind::Artist => catalog.artist(id).map(|a| a.key.clone())?,
             EntityKind::Recording => {

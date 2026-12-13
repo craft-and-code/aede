@@ -14,6 +14,8 @@ Names match exactly after normalization first, then by substring when no exact t
 
 Track ordering treats an absent or zero disc number as disc one. A regular scan rebuilds this order for existing editions.
 
+Duplicate and other-edition suggestions use the same disc rule and preserve literal album and track titles made entirely of punctuation or symbols. Empty editions do not provide evidence of duplication. Encoding comparisons use exact sample rates even when the displayed format labels round to the same value.
+
 The integrity summary counts each source file once, including images shared by several tracks. For each tool, the latest report that still applies takes precedence. An imported MD5 result counts as a match only when the report explicitly says `Match`. Analyses without a comparison can still appear in the summary.
 
 Human album titles show `📄` when an adjacent Digital Booklet PDF is available, using the same core discovery as the server. Matching ignores filename case and accepts spaces/underscores/hyphens. It also covers artist discographies, album facets and release-group lists. New/removed booklets are reflected without rescanning; no PDF content is opened by this hint. `[PDF?]` means discovery exceeded a supported budget. JSON/CSV/M3U keep undecorated source titles.

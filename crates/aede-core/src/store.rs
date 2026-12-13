@@ -383,6 +383,12 @@ fn catalog_header(catalog: &Catalog) -> Json {
         "roots",
         Json::Arr(catalog.roots.iter().map(|r| Json::Str(r.clone())).collect()),
     );
+    if let Some(retained) = &catalog.legacy_symbolic_releases {
+        root.set(
+            "legacy_symbolic_releases",
+            Json::Arr(retained.iter().cloned().map(Json::Str).collect()),
+        );
+    }
 
     root
 }
@@ -1035,6 +1041,10 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         // Absent from a file written before exclusions existed, which reads as
         // "nothing excluded" — the behaviour that file was saved with.
         excluded: string_list(value.get("excluded"))?,
+        legacy_symbolic_releases: value
+            .get("legacy_symbolic_releases")
+            .map(|retained| string_list(Some(retained)).map(|keys| keys.into_iter().collect()))
+            .transpose()?,
         ..Default::default()
     };
     // Relations inferred under older rules are stale, not wrong: they are

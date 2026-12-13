@@ -12,6 +12,8 @@ Les noms correspondent d’abord exactement après normalisation, puis par sous-
 
 L’ordre des pistes rattache au disque 1 les pistes dont le numéro de disque est absent ou nul. Un scan ordinaire recalcule cet ordre pour les éditions existantes.
 
+Les suggestions de doublons et d’autres éditions appliquent la même règle et comparent littéralement les titres d’albums ou de pistes formés uniquement de signes. Une édition vide ne suffit pas à établir un doublon. Les comparaisons d’encodage utilisent la fréquence exacte, même lorsque deux libellés de format affichent la même valeur arrondie.
+
 Le bilan d’intégrité compte chaque fichier source une seule fois, même si plusieurs pistes proviennent de la même image. Pour chaque outil, le bilan utilise en priorité le rapport applicable le plus récent. Seul l’état importé `Match` indique une concordance MD5. Les analyses sans comparaison MD5 peuvent aussi figurer dans le bilan.
 
 Les titres d’albums destinés au terminal affichent `📄` lorsqu’un PDF Digital Booklet adjacent est disponible, avec la même détection partagée que le serveur. La casse du nom est ignorée ; espaces, tirets et tirets bas sont admis. Les discographies, listes par facette et groupes d’éditions utilisent aussi cet indicateur. Un ajout ou retrait est visible sans rescanner ; cet indice n’ouvre pas le contenu du PDF. `[PDF?]` indique que la détection a dépassé un budget pris en charge. Les sorties JSON/CSV/M3U conservent les titres source sans décoration.
