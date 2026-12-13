@@ -186,6 +186,8 @@ pub struct CastLiveReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) last_player_state: Option<PlayerState>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) rebuffering_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) playback: Option<Rejection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) stop: Option<Rejection>,

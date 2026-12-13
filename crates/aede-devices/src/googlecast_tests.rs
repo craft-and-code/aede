@@ -20,6 +20,32 @@ fn playback_state(status: &Value) -> Result<bool, String> {
     super::playback_state(status, &mut None)
 }
 
+#[test]
+fn live_report_counts_buffering_transitions_after_playback_only() {
+    let mut progress = LoadProgress {
+        sent: Instant::now(),
+        statuses: 0,
+        last: None,
+        has_played: false,
+        rebuffering_count: 0,
+    };
+    for (state, expected) in [
+        ("BUFFERING", 0),
+        ("BUFFERING", 0),
+        ("PLAYING", 0),
+        ("BUFFERING", 1),
+        ("BUFFERING", 1),
+        ("PLAYING", 1),
+        ("BUFFERING", 2),
+        ("PLAYING", 2),
+    ] {
+        progress.observe(&json!({"playerState": state}));
+        assert_eq!(progress.rebuffering_count, expected);
+    }
+    assert_eq!(progress.statuses, 8);
+    assert_eq!(progress.last, Some(PlayerState::Playing));
+}
+
 #[tokio::test]
 async fn a_pinned_tls_receiver_fetches_exact_original_bytes_without_touching_the_source() {
     use std::sync::Arc;
@@ -544,7 +570,7 @@ async fn live_failure_reports_load_progress_and_distinguishes_the_stop_rejection
     assert_eq!(
         encoded,
         json!({
-            "mediaStatusCount":1, "lastPlayerState":"IDLE/LOADING",
+            "mediaStatusCount":1, "lastPlayerState":"IDLE/LOADING", "rebufferingCount":0,
             "playback":{"kind":"LOAD_FAILED","reason":"GENERIC_LOAD_ERROR","detailedErrorCode":411,
                         "playerErrorCode":4017,"severity":"CRITICAL"},
             "stop":{"kind":"INVALID_REQUEST","reason":"INVALID_MEDIA_SESSION_ID"},"stopUnconfirmed":true

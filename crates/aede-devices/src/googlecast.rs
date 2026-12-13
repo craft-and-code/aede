@@ -74,12 +74,19 @@ struct LoadProgress {
     sent: Instant,
     statuses: u32,
     last: Option<PlayerState>,
+    has_played: bool,
+    rebuffering_count: u32,
 }
 
 impl LoadProgress {
     fn observe(&mut self, status: &Value) {
         self.statuses = self.statuses.saturating_add(1);
-        self.last = Some(PlayerState::from_status(status));
+        let state = PlayerState::from_status(status);
+        if self.has_played && state == PlayerState::Buffering && self.last != Some(state) {
+            self.rebuffering_count = self.rebuffering_count.saturating_add(1);
+        }
+        self.has_played |= state == PlayerState::Playing;
+        self.last = Some(state);
     }
 }
 
@@ -430,6 +437,8 @@ impl Controller {
                     sent: Instant::now(),
                     statuses: 0,
                     last: None,
+                    has_played: false,
+                    rebuffering_count: 0,
                 });
             }
             let startup_deadline = Instant::now() + Duration::from_secs(30);
@@ -800,6 +809,7 @@ pub(super) async fn live(
         report.elapsed_ms = Some(elapsed);
         report.media_status_count = Some(progress.statuses);
         report.last_player_state = progress.last;
+        report.rebuffering_count = Some(progress.rebuffering_count);
         result.map_err(|error| {
             let last = progress
                 .last
