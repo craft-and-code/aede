@@ -6,6 +6,8 @@ Une référence `track:…` ouvre la piste exacte. Les liens de recherche et de 
 
 --lyrics affiche les paroles intégrées ou .lrc sans rien télécharger. --json sépare crédits locaux, crédits sourcés d’enregistrement/œuvre, édition exacte et provenance d’œuvre parente. Les analyses importées sont attribuées, pas présentées comme fraîchement mesurées.
 
+Avec `--lyrics --json`, chaque piste indique aussi la source et les lignes de paroles, avec leurs horodatages en millisecondes lorsqu’ils sont disponibles. Le champ `lyrics` vaut `null` si aucune parole n’est disponible. Les formats CSV et M3U refusent `--lyrics`.
+
 Le JSON est écrit dans le terminal, ou dans le fichier demandé avec `--output`, avec les mêmes champs détaillés. Tous les formats utilisent les mêmes pistes sélectionnées après filtrage et pagination.
 
 Un numéro de disque égal à zéro est traité comme non renseigné sur la fiche piste. Dans la liste des pistes d’un album à plusieurs disques, ces pistes sont affichées sous le disque 1. Le JSON de la fiche piste conserve le zéro d’origine.

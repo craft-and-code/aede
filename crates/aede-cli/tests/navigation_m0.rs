@@ -194,6 +194,70 @@ fn search_links_open_the_exact_track_when_titles_are_shared() {
 }
 
 #[test]
+fn track_exports_honour_explicit_lyrics_or_refuse_the_format() {
+    let mut library = Library::new("Jazz");
+    let sidecar = library.dir.join("words.lrc");
+    let contents = "[00:01.20]First line\n[00:02.30]Second line\n";
+    std::fs::write(&sidecar, contents).unwrap();
+    library.catalog.files[0].lyrics_path = Some(sidecar.to_str().unwrap().into());
+    let data = aede_core::store::catalog_path(&library.dir);
+    aede_core::store::save(&library.catalog, &data).unwrap();
+    let stored = std::fs::read(&data).unwrap();
+
+    let plain = json::parse(&library.success(&["track", "Needle 11", "--json"])).unwrap();
+    assert!(plain.as_arr().unwrap()[0].get("lyrics").is_none());
+    let readable = library.success(&["track", "Needle 11", "--lyrics"]);
+    assert!(readable.contains("First line"), "{readable}");
+    let output = library.dir.join("track.json");
+    library.success(&[
+        "track",
+        "Needle 11",
+        "--lyrics",
+        "--json",
+        "--output",
+        output.to_str().unwrap(),
+    ]);
+    let text = std::fs::read_to_string(&output).unwrap();
+    let parsed = json::parse(&text).unwrap();
+    let lyrics = parsed.as_arr().unwrap()[0].get("lyrics").expect(&text);
+    assert_eq!(
+        lyrics.get("source").and_then(json::Json::as_str),
+        Some("sidecar")
+    );
+    assert_eq!(
+        lyrics.get("synced").and_then(json::Json::as_bool),
+        Some(true)
+    );
+    let lines = lyrics.get("lines").unwrap().as_arr().unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].field_u64("at_ms"), Some(1200));
+    assert_eq!(
+        lines[0].get("text").and_then(json::Json::as_str),
+        Some("First line")
+    );
+    let missing = library.success(&["track", "Needle 12", "--json", "--lyrics"]);
+    assert_eq!(
+        json::parse(&missing).unwrap().as_arr().unwrap()[0].get("lyrics"),
+        Some(&json::Json::Null)
+    );
+    for format in ["--csv", "--m3u"] {
+        let result = library.run(&[
+            "track",
+            "Needle 11",
+            "--lyrics",
+            format,
+            "--output",
+            output.to_str().unwrap(),
+        ]);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--lyrics"));
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), text);
+    }
+    assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), contents);
+    assert_eq!(std::fs::read(data).unwrap(), stored);
+}
+
+#[test]
 fn search_finds_catalogued_genres_and_can_open_their_details() {
     use aede_core::model::EntityKind;
 

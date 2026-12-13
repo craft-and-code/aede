@@ -58,6 +58,10 @@ MP4 sound-description versions above 1 leave technical fields unknown after rese
 
 Direct track and album lookups compare symbol-only titles exactly when normalization would erase the title. A blank argument still selects nothing, and distinct punctuation titles remain separate lookup results.
 
+Scanning also keeps different symbol-only albums by the same artist in one folder separate. Older catalogues reserve the original empty-title reference for the title they displayed. The reservation survives a temporarily missing album and is available to indexed SQLite and restricted catalogue views, keeping annotations on the intended edition.
+
+Edition inference retains literal symbol-only album and track titles, requires a nonempty track list, and compares absent or zero disc positions as disc one. Exact stream rates distinguish encodings that share a rounded display label. Relation rule 8 repairs older graphs during full JSON and SQLite loads without rewriting their bytes. An ordinary scan republishes the corrected edges for indexed SQLite reads.
+
 Symbol-only genres and labels use their trimmed literal spelling for interning and direct lookup. This keeps distinct track and edition memberships and references through JSON and SQLite. A normal scan rebuilds existing facets from retained raw tags.
 
 Plural artist/original-date diagnostics follow the builder's actual fallback rules. Feature splitting operates on original string byte offsets, preserving Unicode names and the earliest matching marker. Indexed label identifiers do not spill into another name. Late release-group evidence keeps internal/public identities consistent; conflicting identifiers are not silently merged.
@@ -71,6 +75,8 @@ Cache reuse requires usable source identity. Unknown/pre-epoch modification prec
 CLI root and exclusion edits use the same bounded identity resolution as scan selection. Surviving links keep their unavailable target identity for exclude/include and root removal. Loops, missing-parent ambiguity and file/.. cannot be flattened into another rule or saved as an effective exclusion. Only an explicitly removed exact stored spelling may bypass an unresolved identity, preserving repair of older rules without deleting a neighboring canonical rule. --no-scan retains the current view until scanning; audio, personal data and retained conclusions stay intact.
 
 CLI scopes include catalogue paths reached through followed aliases, including mixed physical and aliased subfolders. Explicit child roots remain selectable below an ancestor that cannot be listed. A complete listing of the child can establish local removals while unreadable siblings retain their entries. Scan previews and publication both refuse unreadable personal documents before building the graph.
+
+Adding a parent no longer drops an explicitly watched child that is unavailable or has moved behind a directory link skipped by an ordinary traversal. Automatic root and exclusion edits publish the new policy with the rebuilt catalogue, so a failed scan before publication leaves the same edit retryable. The human scan summary distinguishes reports read in this run from all analyses retained in the catalogue. The scan JSON shape stays the same.
 
 CLI conclusion attachment shares Core's programme-duration/member-identity guard. A retained prefix fingerprint rejected by a metadata refresh cannot reappear through `conclusions.json`, in normal or full scans. Same-programme recovery, reintroduced paths and unchanged-byte integrity retain their prior rules; publication removes the obsolete fingerprint before the next cached scan. Real chained Vorbis exercises JSON and SQLite orchestration.
 
@@ -141,6 +147,8 @@ Sample-rate buckets display the full stored hertz precision in kHz. Distinct rat
 Query text comparisons use literal punctuation and symbols when normalization produces an empty key. A nonempty symbol predicate cannot turn into a match-all substring or equate different symbol-only titles. Whitespace-only contains terms select no tracks. The explicit empty quoted `All` condition retains its grammar.
 
 CLI search uses the same literal substring matching for symbol-only queries in comments, lyric lines and local-owner notes. Regular words retain case- and accent-insensitive matching, and note search preserves the saved personal data.
+
+`track --lyrics --json` returns the same local lyric selection as the terminal view with line timings when available. CSV and M3U refuse the option before creating or replacing an output file.
 
 CLI windows/options are validated before empty-result returns or cached fast paths. JSON/CSV/M3U selections apply the requested window exactly once, and empty machine output stays machine-readable. Valueless flags reject inline values (`--yes=false` is not confirmation); incompatible actions/formats and extra positional arguments are refused. `--output` without a usable format cannot silently succeed.
 

@@ -27,6 +27,14 @@ use crate::ui::{self, Table};
 const DEFAULT_LIMIT: usize = 10;
 
 pub fn show_track(args: &Args) -> Res {
+    if let Some(message) = args.output_conflict(&["m3u", "csv", "json"]) {
+        return Err(message.into());
+    }
+    let words = args.has("lyrics");
+    if words && (args.has("csv") || args.has("m3u")) {
+        return Err("--lyrics on track requires the terminal view or --json".into());
+    }
+
     let catalog = load(args)?;
     let held = sources::load(&sources::sources_path(&data_dir(args)))?.unwrap_or_default();
     let artists = aede_core::credit_artists::CreditArtists::new(&catalog, &held);
@@ -83,13 +91,6 @@ pub fn show_track(args: &Args) -> Res {
         .collect();
 
     let ids: Vec<Id> = matches.iter().map(|t| t.id).collect();
-    // Caught before either branch below can silently win: the JSON branch
-    // returns on its own, before ever reaching the shared gate inside
-    // `selection_output`, so `--json --m3u` would otherwise print the JSON
-    // and never mention the playlist that was also asked for.
-    if let Some(message) = args.output_conflict(&["m3u", "csv", "json"]) {
-        return Err(message.into());
-    }
     // Its own JSON shape answers first, for the same reason as `search`: this
     // one carries the credits and the technical detail, which no flat table of
     // a selection can.
@@ -98,13 +99,17 @@ pub fn show_track(args: &Args) -> Res {
             matches
                 .iter()
                 .map(|t| {
-                    as_json(
+                    let mut row = as_json(
                         &catalog,
                         t,
                         &sourced_credits,
                         &edition_credits,
                         &parent_works,
-                    )
+                    );
+                    if words {
+                        row.set("lyrics", lyrics_json(&catalog, t.id));
+                    }
+                    row
                 })
                 .collect(),
         );
@@ -122,7 +127,6 @@ pub fn show_track(args: &Args) -> Res {
             )))
         );
     }
-    let words = args.has("lyrics");
     for track in &matches {
         print_track(&catalog, track);
         let navigation = print_graph_links(&catalog, track, &held, &artists);
@@ -556,6 +560,35 @@ fn print_lyrics(catalog: &Catalog, track: &Track) {
             None => println!("  {}", ui::literal(&line.text)),
         }
     }
+}
+
+fn lyrics_json(catalog: &Catalog, track_id: Id) -> Json {
+    let Some(found) = catalog.lyrics_of_track(track_id) else {
+        return Json::Null;
+    };
+    let mut result = Json::obj();
+    let source = match found.source {
+        lyrics::Source::Tag => "tag",
+        lyrics::Source::Sidecar => "sidecar",
+    };
+    result.set("source", source.into());
+    result.set("synced", found.synced().into());
+    result.set(
+        "lines",
+        Json::Arr(
+            found
+                .lines
+                .into_iter()
+                .map(|line| {
+                    let mut row = Json::obj();
+                    row.set("text", line.text.into());
+                    row.set("at_ms", line.at_ms.into());
+                    row
+                })
+                .collect(),
+        ),
+    );
+    result
 }
 
 /// Disc and track number, spelled out; zero is an unspecified disc.

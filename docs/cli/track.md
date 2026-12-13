@@ -6,6 +6,8 @@ A `track:…` reference opens the exact placement. The links printed by search a
 
 --lyrics displays embedded or .lrc sidecar words; it does not download anything. --json separates local credits, sourced recording/work credits, exact-edition credits and parent-work provenance. Imported analyses are attributed rather than presented as fresh measurements.
 
+With `--lyrics --json`, each track also includes its lyrics source and lines, with millisecond timestamps where available. The `lyrics` field is `null` when no words are found. CSV and M3U refuse `--lyrics`.
+
 JSON goes to standard output, or to the requested `--output` file while retaining the same detailed fields. All output formats use the same selected tracks after filtering and pagination.
 
 A disc number of zero is displayed as unspecified on the track page. Multi-disc album pages list these tracks under disc one. The track JSON retains the original zero.
