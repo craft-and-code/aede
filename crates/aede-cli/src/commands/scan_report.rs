@@ -48,13 +48,12 @@ pub(super) fn print(
         ]);
     }
     if report.reports > 0 {
+        table.push(vec!["Reports read".into(), report.reports.to_string()]);
+    }
+    if report.analyses > 0 {
         table.push(vec![
-            "Analyses imported".into(),
-            format!(
-                "{} from {}",
-                report.analyses,
-                ui::plural(report.reports, "report")
-            ),
+            "Analyses in catalogue".into(),
+            report.analyses.to_string(),
         ]);
     }
     if report.attached > 0 {

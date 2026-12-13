@@ -4,6 +4,8 @@ Without an argument, roots lists watched roots and excluded folders. A root is a
 
 Use roots --remove FOLDER to stop watching it, roots --exclude FOLDER to keep a subfolder out, and roots --exclude FOLDER --remove to undo that exclusion. Changes normally trigger a scan immediately. Add --no-scan to one of these changes to keep the current catalog results visible until a later scan. Removing the final root handles the now-empty catalog without deleting personal annotations.
 
+If the automatic scan stops before publishing the catalogue, for example because the personal store cannot be read, the previous folder rules remain in effect. The same change can be retried after correcting the cause.
+
 The ordinary no-option listing does not add folders. To add a watched folder, use scan FOLDER. Trying to remove a folder that is not watched or undo an exclusion that does not exist returns an error.
 
 Root removal and exclusion changes still identify a temporarily unavailable folder through a surviving symbolic link. They do not recreate the missing target. A link loop, an unknown parent after a missing component or a file used as a directory is refused before saving changes. An old rule with an unresolvable spelling can still be removed by naming that stored spelling exactly; this does not remove another rule by guessing its target.

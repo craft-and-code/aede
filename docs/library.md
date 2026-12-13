@@ -86,7 +86,8 @@ Every `aede scan` concludes with a comprehensive diagnostic breakdown:
 | **Read from disk**            | Files selected for a fresh metadata read, including attempts that later report an error.              |
 | **Reused from previous scan** | Files unchanged in path, size, and modification timestamp; metadata loaded instantly from catalog.    |
 | **Gone since last scan**      | Files previously indexed and confirmed absent from accessible paths; removed from the index.                   |
-| **Analyses imported**         | External [FlacCompagnon reports](imported-analyses.md#what-another-tool-found) detected and ingested. |
+| **Reports read**              | Recognized external [FlacCompagnon reports](imported-analyses.md#what-another-tool-found) read during this scan. |
+| **Analyses in catalogue**     | Total external analyses held after the scan, including those retained from previous scans.             |
 | **Analyses now attached**     | Previously pending external analyses successfully linked to newly scanned files.                      |
 | **Elapsed**                   | Total wall-clock duration for storage walk and metadata ingestion.                                    |
 

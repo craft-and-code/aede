@@ -109,6 +109,202 @@ fn an_explicit_hidden_root_survives_scans_of_its_watched_parent() {
 }
 
 #[test]
+fn adding_a_parent_keeps_an_unavailable_watched_child_in_json_and_sqlite() {
+    for (backend, sqlite) in [("json", false), ("sqlite", true)] {
+        let sandbox = Sandbox::new();
+        let song = sandbox.fixture("music/archive/album/song.flac");
+        let visible = sandbox.fixture("music/new.flac");
+        let album = song.parent().unwrap();
+        let parent = visible.parent().unwrap().to_str().unwrap();
+        let selected = album.to_str().unwrap();
+        let data = sandbox.0.join(backend);
+        if sqlite {
+            let migration = Command::new(env!("CARGO_BIN_EXE_aede"))
+                .arg("--data")
+                .arg(&data)
+                .arg("migrate-sqlite")
+                .output()
+                .unwrap();
+            assert!(migration.status.success(), "{migration:?}");
+        }
+        sandbox.run(&data, &[selected, "--json"]);
+        let catalog_path = aede_core::store::catalog_path(&data);
+        let before = std::fs::read(&catalog_path).unwrap();
+        let source_bytes = std::fs::read(&song).unwrap();
+        let away = sandbox.0.join("offline");
+        std::fs::rename(album, &away).unwrap();
+        let expected_roots = Json::Arr(vec![parent.into(), selected.into()]);
+
+        for flags in [&[parent, "--json", "--dry-run"][..], &[parent, "--json"]] {
+            let result = sandbox.run(&data, flags);
+            assert_eq!(result.get("roots"), Some(&expected_roots), "{backend}");
+            assert_eq!(result.get("removed").unwrap().as_arr().unwrap().len(), 0);
+            assert_eq!(
+                result.get("counts").unwrap().field_u64("preserved"),
+                Some(1)
+            );
+            assert_eq!(
+                result.get("counts").unwrap().field_u64("catalogued"),
+                Some(2)
+            );
+            if flags.contains(&"--dry-run") {
+                assert_eq!(std::fs::read(&catalog_path).unwrap(), before);
+            }
+        }
+
+        std::fs::rename(away, album).unwrap();
+        let recovered = sandbox.run(&data, &["--json"]);
+        assert_eq!(
+            recovered.get("roots"),
+            Some(&Json::Arr(vec![parent.into()]))
+        );
+        assert_eq!(
+            recovered.get("counts").unwrap().field_u64("catalogued"),
+            Some(2)
+        );
+        assert_eq!(std::fs::read(&song).unwrap(), source_bytes);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn adding_a_parent_keeps_watched_children_that_now_require_following_a_link() {
+    for link_ancestor in [false, true] {
+        let sandbox = Sandbox::new();
+        let song = sandbox.fixture("music/archive/album/song.flac");
+        let visible = sandbox.fixture("music/new.flac");
+        let album = song.parent().unwrap();
+        let parent = visible.parent().unwrap().to_str().unwrap();
+        let selected = album.to_str().unwrap();
+        let data = sandbox.0.join("data");
+        sandbox.run(&data, &[selected, "--json"]);
+
+        let replaced = if link_ancestor {
+            album.parent().unwrap()
+        } else {
+            album
+        };
+        let away = sandbox.0.join("elsewhere");
+        std::fs::rename(replaced, &away).unwrap();
+        std::os::unix::fs::symlink(&away, replaced).unwrap();
+
+        let result = sandbox.run(&data, &[parent, "--json"]);
+        assert_eq!(
+            result.get("roots"),
+            Some(&Json::Arr(vec![parent.into(), selected.into()]))
+        );
+        assert_eq!(result.get("removed").unwrap().as_arr().unwrap().len(), 0);
+        assert_eq!(
+            result.get("counts").unwrap().field_u64("catalogued"),
+            Some(2)
+        );
+        assert_eq!(
+            sandbox
+                .run(&data, &["--json"])
+                .get("counts")
+                .unwrap()
+                .field_u64("catalogued"),
+            Some(2)
+        );
+    }
+}
+
+#[test]
+fn rejected_automatic_rescans_leave_watched_policy_unchanged_and_retryable() {
+    let sandbox = Sandbox::new();
+    let song = sandbox.fixture("music/album/song.flac");
+    let album = song.parent().unwrap().to_str().unwrap();
+    let music = song.parent().unwrap().parent().unwrap().to_str().unwrap();
+    let data = sandbox.0.join("data");
+    let catalog_path = aede_core::store::catalog_path(&data);
+    let user_path = aede_core::user::user_path(&data);
+    let roots = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .arg("--data")
+            .arg(&data)
+            .arg("roots")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    for (flags, removes_root) in [(["--exclude", album], false), (["--remove", music], true)] {
+        sandbox.run(&data, &[music, "--json"]);
+        let before = std::fs::read(&catalog_path).unwrap();
+        let source = std::fs::read(&song).unwrap();
+        let malformed = b"{ unreadable";
+        std::fs::write(&user_path, malformed).unwrap();
+        let error = roots(&flags);
+        assert!(!error.status.success());
+        assert!(String::from_utf8_lossy(&error.stderr).contains("user.json"));
+        assert_eq!(std::fs::read(&catalog_path).unwrap(), before);
+        assert_eq!(std::fs::read(&user_path).unwrap(), malformed);
+
+        std::fs::remove_file(&user_path).unwrap();
+        let retry = roots(&flags);
+        assert!(retry.status.success(), "{retry:?}");
+        let catalog = aede_core::store::load(&catalog_path).unwrap().unwrap();
+        assert!(catalog.files.is_empty());
+        if removes_root {
+            assert!(catalog.roots.is_empty());
+        } else {
+            assert_eq!(catalog.roots, [music]);
+            assert_eq!(catalog.excluded, [album]);
+            // Return to the original policy for the root-removal case.
+            assert!(roots(&["--exclude", album, "--remove"]).status.success());
+        }
+        assert_eq!(std::fs::read(&song).unwrap(), source);
+    }
+}
+
+#[test]
+fn human_preview_distinguishes_reports_read_from_analyses_already_held() {
+    let sandbox = Sandbox::new();
+    let song = sandbox.fixture("music/song.flac");
+    let music = song.parent().unwrap();
+    let data = sandbox.0.join("data");
+    let report = |files: Vec<Json>| {
+        let mut contents = Json::obj();
+        contents.set("root", music.to_str().unwrap().into());
+        contents.set("files", Json::Arr(files));
+        let mut report = Json::obj();
+        report.set("format", aede_core::analysis::FLACCOMPAGNON_FORMAT.into());
+        report.set("version", 1u32.into());
+        report.set("report", contents);
+        report.to_string_compact()
+    };
+    let metadata = std::fs::metadata(&song).unwrap();
+    let mut file = Json::obj();
+    file.set("path", song.to_str().unwrap().into());
+    file.set("size_bytes", metadata.len().into());
+    file.set(
+        "modified_unix",
+        aede_core::clock::mtime_seconds(&metadata).into(),
+    );
+    let sidecar = music.join("report.json");
+    std::fs::write(&sidecar, report(vec![file])).unwrap();
+    sandbox.run(&data, &[music.to_str().unwrap(), "--json"]);
+    std::fs::write(&sidecar, report(Vec::new())).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_aede"))
+        .arg("--data")
+        .arg(&data)
+        .args(["scan", "--dry-run", "--no-color"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    for label in ["Reports read", "Analyses in catalogue"] {
+        assert!(
+            text.lines().any(|line| line.trim().starts_with(label)
+                && line.split_whitespace().last() == Some("1")),
+            "{label}: {text}"
+        );
+    }
+    assert!(!text.contains("Analyses imported"), "{text}");
+}
+
+#[test]
 fn a_catalogue_from_a_newer_version_is_preserved_in_preview_and_on_scan() {
     let sandbox = Sandbox::new();
     let song = sandbox.fixture("music/song.flac");

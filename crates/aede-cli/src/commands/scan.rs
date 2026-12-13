@@ -22,18 +22,6 @@ pub fn scan(args: &Args) -> Res {
     run_scan(args, Watched::AndWhateverWasNamed, &mut |_| {})
 }
 
-/// Rescans the watched folders on the user's behalf, after a command changed
-/// what "watched" means.
-///
-/// Same scan a bare `aede scan` runs, with one difference that is the whole
-/// reason this exists rather than a call to [`scan()`]: the folders named on the
-/// command line are **not** taken as roots. `aede roots --remove ~/Music` has
-/// `~/Music` as its positional, and feeding that to the scan would add back the
-/// folder that was just dropped.
-pub fn rescan(args: &Args) -> Res {
-    run_scan(args, Watched::Only, &mut |_| {})
-}
-
 /// Runs the watched-root scan and forwards its real traversal/read progress.
 pub fn rescan_with_progress(args: &Args, progress: &mut (dyn FnMut(Progress) + Send)) -> Res {
     run_scan(args, Watched::Only, progress)
@@ -49,8 +37,7 @@ enum Watched {
 }
 
 fn run_scan(args: &Args, watched: Watched, on_progress: &mut (dyn FnMut(Progress) + Send)) -> Res {
-    let dir = data_dir(args);
-    let catalog_file = store::catalog_path(&dir);
+    let catalog_file = store::catalog_path(&data_dir(args));
 
     // A catalog from an earlier version must not block the scan: we start over
     // and say so.
@@ -70,22 +57,28 @@ fn run_scan(args: &Args, watched: Watched, on_progress: &mut (dyn FnMut(Progress
         }
         Err(e) => return Err(e.into()),
     };
+    scan_from(args, watched, stored.as_ref(), on_progress)
+}
 
+fn scan_from(
+    args: &Args,
+    watched: Watched,
+    previous: Option<&Catalog>,
+    on_progress: &mut (dyn FnMut(Progress) + Send),
+) -> Res {
+    let dir = data_dir(args);
+    let catalog_file = store::catalog_path(&dir);
     let unavailable_roots = unavailable_roots()?
         .into_iter()
         .map(|raw| root_identity::resolve(&raw).map(|identity| (raw, identity)))
         .collect::<Result<Vec<_>, _>>()?;
     let roots = match watched {
-        Watched::AndWhateverWasNamed => resolve_roots(args, stored.as_ref(), &unavailable_roots)?,
-        Watched::Only => stored
-            .as_ref()
+        Watched::AndWhateverWasNamed => resolve_roots(args, previous, &unavailable_roots)?,
+        Watched::Only => previous
             .map(|c| c.roots.iter().map(PathBuf::from).collect())
             .unwrap_or_default(),
     };
-    root_identity::validate_selection(stored.as_ref(), &roots, &unavailable_roots)?;
-    // A full read still needs the previous catalog as evidence for paths the
-    // filesystem cannot currently expose. An unavailable folder is not empty.
-    let previous = stored.as_ref();
+    root_identity::validate_selection(previous, &roots, &unavailable_roots)?;
 
     let options = ScanOptions {
         force_read: args.has("full"),
@@ -95,8 +88,7 @@ fn run_scan(args: &Args, watched: Watched, on_progress: &mut (dyn FnMut(Progress
         // Read from the catalog rather than from this command line: a plain
         // `aede scan` re-reads every root, and an exclusion that had to be
         // retyped would be forgotten exactly when it mattered.
-        excluded: stored
-            .as_ref()
+        excluded: previous
             .map(|c| c.excluded.iter().map(PathBuf::from).collect())
             .unwrap_or_default(),
         // The preview and publication both use the owner's saved artist filing rules.
@@ -154,9 +146,7 @@ fn run_scan(args: &Args, watched: Watched, on_progress: &mut (dyn FnMut(Progress
         let gathered = aede_core::conclusions::load(&conclusions_file)?.or_else(|| {
             // Reading a legacy catalog is pure. A full scan must carry its
             // embedded conclusions until the protected save migrates them.
-            stored
-                .as_ref()
-                .map(aede_core::conclusions::Conclusions::from_catalog)
+            previous.map(aede_core::conclusions::Conclusions::from_catalog)
         });
         if let Some(mut gathered) = gathered {
             // A reread may have rejected a prefix fingerprint after correcting
@@ -292,22 +282,26 @@ fn resolve_roots(
 }
 
 /// Removes duplicates and roots covered by an ordinary parent traversal.
-/// An explicit root reached through a hidden directory must stay watched even
-/// when the parent skips hidden entries on a subsequent scan.
+/// Explicit roots must survive adding a parent that would skip their path or
+/// cannot currently reach them.
 fn dedupe_roots(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut readable = HashMap::new();
+    let mut walkable = HashMap::new();
     let mut covers = |parent: &Path, child: &Path| {
         child.strip_prefix(parent).is_ok_and(|suffix| {
             !suffix.components().any(|part| {
                 matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
             }) && child
                 .ancestors()
-                .skip(1)
                 .take_while(|ancestor| ancestor.starts_with(parent))
                 .all(|ancestor| {
-                    *readable
-                        .entry(ancestor.to_path_buf())
-                        .or_insert_with(|| ancestor.read_dir().is_ok())
+                    let is_explicit_root = ancestor == parent;
+                    *walkable
+                        .entry((ancestor.to_path_buf(), is_explicit_root))
+                        .or_insert_with(|| {
+                            (is_explicit_root
+                                || ancestor.symlink_metadata().is_ok_and(|meta| meta.is_dir()))
+                                && ancestor.read_dir().is_ok()
+                        })
                 })
         })
     };
@@ -324,33 +318,21 @@ fn dedupe_roots(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
     kept
 }
 
-/// Lists the watched folders, or drops one from the list.
-/// Finishes a command that changed what the library *is*, by running the scan
-/// it just made necessary.
-///
-/// Three lines of every such command used to be an instruction: "run `aede
-/// scan` to drop them". An instruction the program could carry out itself is a
-/// chore handed back to the user, and one they can forget — leaving a catalog
-/// that describes a library nobody has any more, with nothing on screen saying
-/// so. The command that creates the need is the command that satisfies it.
-///
-/// `--no-scan` keeps the old behaviour, and it is not decoration: dropping four
-/// folders one after another would otherwise rescan four times, and a library
-/// on a slow drive makes that minutes. The message then says what is pending,
-/// so the state is never silent.
-///
-/// **`reset` deliberately does not come through here.** It destroys what a scan
-/// cannot rebuild, it is the one command that asks for confirmation, and
-/// rebuilding a catalog somebody has just chosen to throw away would answer a
-/// question they did not ask.
-fn take_effect(args: &Args, pending: &str) -> Res {
+/// Publish the edited policy with the scan that applies it, or save just the
+/// policy when the user explicitly defers the scan.
+fn take_effect(args: &Args, catalog: &Catalog, message: &str, pending: &str) -> Res {
     if args.has("no-scan") {
+        store::save(catalog, &store::catalog_path(&data_dir(args)))?;
+        println!("{message}");
         println!("{}", ui::dim(&format!("  {pending}")));
         println!("{}", ui::dim("  run `aede scan` when you want it applied"));
         return Ok(());
     }
     println!("{}", ui::dim("  rescanning so that it takes effect…"));
-    rescan(args)
+    // The positional in `roots --remove` must not become a new watched root.
+    scan_from(args, Watched::Only, Some(catalog), &mut |_| {})?;
+    println!("{message}");
+    Ok(())
 }
 
 pub fn roots(args: &Args) -> Res {
@@ -374,29 +356,32 @@ pub fn roots(args: &Args) -> Res {
             if catalog.excluded.len() == before {
                 return Err(format!("\"{folder}\" is not excluded").into());
             }
-            store::save(&catalog, &catalog_file)?;
-            println!(
-                "{} {} will be read again",
-                ui::green("->"),
-                ui::literal(folder)
+            return take_effect(
+                args,
+                &catalog,
+                &format!(
+                    "{} {} will be read again",
+                    ui::green("->"),
+                    ui::literal(folder)
+                ),
+                "it will be read again at the next scan",
             );
-            return take_effect(args, "it will be read again at the next scan");
         }
         if catalog.excluded.contains(&wanted) {
             return Err(format!("\"{folder}\" is already excluded").into());
         }
         catalog.excluded.push(wanted);
         catalog.excluded.sort();
-        store::save(&catalog, &catalog_file)?;
-        println!(
-            "{} {} will not be read",
-            ui::green("->"),
-            ui::literal(folder)
+        return take_effect(
+            args,
+            &catalog,
+            &format!(
+                "{} {} will not be read",
+                ui::green("->"),
+                ui::literal(folder)
+            ),
+            "its files stay in the catalog until the next scan",
         );
-        // The files already in the catalog do not vanish because the folder
-        // stopped being read: the same promise `--remove` on a root makes, and
-        // the same way of keeping it.
-        return take_effect(args, "its files stay in the catalog until the next scan");
     }
 
     // `--remove` is a flag, and the folder is the argument. It used to take
@@ -413,23 +398,23 @@ pub fn roots(args: &Args) -> Res {
         if catalog.roots.len() == before {
             return Err(format!("\"{target}\" is not a watched folder").into());
         }
-        store::save(&catalog, &catalog_file)?;
-        println!(
-            "{} no longer watching {}",
-            ui::green("->"),
-            ui::literal(target)
-        );
+        take_effect(
+            args,
+            &catalog,
+            &format!(
+                "{} no longer watching {}",
+                ui::green("->"),
+                ui::literal(target)
+            ),
+            "its files stay in the catalog until the next scan",
+        )?;
         if catalog.roots.is_empty() && !args.has("no-scan") {
             println!(
                 "{}",
-                ui::yellow("  no folder is watched any more: the catalog will be emptied")
+                ui::yellow("  no folder is watched any more: the catalog is empty")
             );
         }
-        // Removing a folder from the list does not empty the catalog by
-        // itself: the files stay until a scan rebuilds it from the folders
-        // still watched. Naming this one again on that scan would simply watch
-        // it anew.
-        return take_effect(args, "its files stay in the catalog until the next scan");
+        return Ok(());
     }
 
     println!("{}", ui::section("Watched folders"));

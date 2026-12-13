@@ -5598,7 +5598,13 @@ fn a_report_left_in_the_library_is_picked_up_by_the_scan() {
 
     let (out, _, ok) = sandbox.run(&["scan", root.to_str().unwrap()]);
     assert!(ok, "output: {out}");
-    assert!(out.contains("Analyses imported"), "output: {out}");
+    for label in ["Reports read", "Analyses in catalogue"] {
+        assert!(
+            out.lines().any(|line| line.trim().starts_with(label)
+                && line.split_whitespace().last() == Some("1")),
+            "expected one for {label}, output: {out}"
+        );
+    }
 
     let (out, _, ok) = sandbox.run(&["track", "So What"]);
     assert!(ok);

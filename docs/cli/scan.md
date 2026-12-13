@@ -8,7 +8,11 @@ An explicitly selected child folder can still be scanned when an ancestor cannot
 
 The normal scan reuses unchanged files. --full rereads metadata but keeps the watched roots. --replace requires at least one named folder and keeps only those supplied in this invocation, so give all folders you intend to retain. Excluded roots remain excluded. An unplugged watched drive is reported and its previous entries are preserved while other roots are scanned. Newly supplied unavailable folders are refused; deliberately removing a root removes its entries.
 
+Adding a parent folder keeps an explicitly watched child when the parent scan cannot reach it, including an unavailable child or one behind a directory link that the ordinary walk skips.
+
 The summary reports scanned files, albums, artists and parse issues. A successful scan is an index, not an audio integrity verdict. Imported FlacCompagnon reports beside the scanned folders are attached to matching files; changed files invalidate stale conclusions. Audio and tags are never rewritten.
+
+The terminal summary counts the reports read during the scan separately from the analyses in the resulting catalogue, which include retained results from earlier imports.
 
 A catalogue format newer than the running Aède release is refused before scanning, including in `--dry-run`, `--full` and `--replace` mode. Use a release that supports the saved format.
 
@@ -17,6 +21,8 @@ Both a scan and its preview read the saved artist filing rules. An unreadable pe
 When a title tag is absent, the filename supplies the title. A leading track number is recognised when one to three digits stand alone or are followed by whitespace, a hyphen, a dot or an underscore. `01 - Intro.flac` becomes `Intro`. `100gecs.flac` and `2024 - Retrospective.flac` keep their numeric prefixes. Explicit tags keep their priority.
 
 For each track, the scan checks all values of the original date in order before falling back to the date tag. The first value in the preferred field with a usable year wins. Audio members inside disc images use their own tags. The normal catalogue rebuild applies both this date rule and filename inference even when file metadata is reused.
+
+Albums with different titles made entirely of signs, such as `!!!` and `???`, stay separate even with the same album artist and folder. An ordinary scan splits albums that were previously merged this way and keeps the former reference attached to the title that the old catalogue displayed.
 
 Files read again, including files reintroduced into an existing catalogue, recover retained native integrity verdicts and acoustic fingerprints when their recorded path, size and complete modification timestamp still match. Imported analyses retain their reconciled paths and measurement-date priority.
 

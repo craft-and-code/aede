@@ -4,6 +4,8 @@ Sans argument, roots liste les dossiers suivis et exclus. Une racine est un doss
 
 Utiliser roots --remove DOSSIER pour cesser son suivi, roots --exclude DOSSIER pour exclure un sous-dossier, et roots --exclude DOSSIER --remove pour annuler l’exclusion. La modification déclenche normalement un scan. --no-scan l’enregistre mais laisse le catalogue actuel visible jusqu’au prochain scan. Le retrait de la dernière racine vide le catalogue sans supprimer les annotations personnelles.
 
+Si le scan automatique s’arrête avant l’enregistrement du catalogue, par exemple parce que le document personnel est illisible, les règles de suivi précédentes restent en vigueur. La même modification peut être relancée après correction de la cause.
+
 La liste sans option n’ajoute aucun dossier. Pour en ajouter un, employer scan DOSSIER. Retirer un dossier non suivi ou annuler une exclusion inexistante produit une erreur.
 
 Le retrait d’une racine et les changements d’exclusion identifient encore un dossier temporairement indisponible via un lien symbolique toujours présent, sans recréer sa cible. Une boucle de liens, un parent inconnu après un composant absent ou un fichier employé comme dossier est refusé avant enregistrement. Une ancienne règle dont le chemin ne peut plus être résolu reste supprimable en recopiant exactement le chemin enregistré ; aucune autre règle n’est retirée en devinant la cible.

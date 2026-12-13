@@ -4,9 +4,13 @@ scan parcourt récursivement les fichiers audio pris en charge, construit le gra
 
 Le scan normal réutilise les fichiers inchangés. --full relit les métadonnées tout en gardant les dossiers suivis. --replace exige au moins un dossier nommé et conserve seulement ceux fournis dans cet appel : donner tous ceux à garder. Les exclusions restent appliquées. Un disque suivi débranché est signalé et ses anciennes entrées sont conservées pendant le scan des autres racines. Un nouveau dossier indisponible est refusé ; retirer volontairement une racine retire ses entrées.
 
+Ajouter un dossier parent conserve un sous-dossier explicitement suivi si le scan du parent ne peut pas l’atteindre, par exemple s’il est indisponible ou si le parcours ordinaire ignore un lien symbolique sur son chemin.
+
 Un sous-dossier nommé explicitement peut être scanné même si son dossier parent ne peut pas être listé. Si la liste du sous-dossier est complète, le scan peut détecter les fichiers qui en ont été retirés. Les entrées des dossiers voisins illisibles sont conservées.
 
 Le résumé indique fichiers, albums, artistes et problèmes de lecture. Un scan réussi produit un index, pas un verdict d’intégrité audio. Les rapports FlacCompagnon présents sont rattachés aux fichiers correspondants ; les fichiers modifiés rendent leurs anciennes conclusions obsolètes. L’audio et ses tags restent intacts.
+
+Le résumé du terminal distingue le nombre de rapports lus pendant le scan du nombre d’analyses dans le catalogue obtenu, qui inclut les résultats conservés des imports précédents.
 
 Un catalogue dans un format plus récent que la version d’Aède utilisée est refusé avant le scan, y compris avec `--dry-run`, `--full` ou `--replace`. Utilisez une version qui prend en charge ce format.
 
@@ -15,6 +19,8 @@ Le scan et son aperçu lisent les règles de classement des artistes enregistré
 En l’absence de tag titre, le titre provient du nom du fichier. Un numéro de piste initial est reconnu quand un à trois chiffres sont seuls ou suivis d’une espace, d’un tiret, d’un point ou d’un trait de soulignement. `01 - Intro.flac` devient `Intro`. `100gecs.flac` et `2024 - Retrospective.flac` gardent leur préfixe numérique. Les tags explicites restent prioritaires.
 
 Pour chaque piste, le scan parcourt dans l’ordre toutes les valeurs de la date d’origine avant de consulter le tag de date. La première valeur qui fournit une année exploitable est retenue. Les pistes audio contenues dans une image disque utilisent leurs propres tags. Un scan normal applique ces règles de date et de nommage même lorsque les métadonnées des fichiers sont réutilisées.
+
+Les albums aux titres composés de signes différents, comme `!!!` et `???`, restent distincts même si leur artiste et leur dossier sont identiques. Un scan normal sépare les albums auparavant fusionnés et conserve l’ancienne référence pour le titre qu’affichait le catalogue précédent.
 
 Les fichiers relus, y compris après leur réintroduction dans un catalogue existant, retrouvent les verdicts d’intégrité natifs et les empreintes acoustiques conservés si leur chemin, leur taille et leur horodatage complet de modification correspondent encore. Les analyses importées gardent les chemins déjà réassociés et la priorité de leurs dates de mesure.
 

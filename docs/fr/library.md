@@ -102,7 +102,8 @@ Chaque `aede scan` se termine par un bilan détaillé :
 | **Lus sur disque (`Read from disk`)** | Fichiers demandant une nouvelle lecture des métadonnées, y compris les tentatives signalant ensuite une erreur. |
 | **Réutilisés (`Reused from previous scan`)** | Chemin, taille et date inchangés ; métadonnées reprises directement du catalogue. |
 | **Disparus (`Gone since last scan`)** | Anciens fichiers absents du stockage, retirés proprement du catalogue. |
-| **Analyses importées (`Analyses imported`)** | [Rapports FlacCompagnon](imported-analyses.md#what-another-tool-found) détectés et importés. |
+| **Rapports lus (`Reports read`)** | [Rapports FlacCompagnon](imported-analyses.md#what-another-tool-found) reconnus et lus pendant ce scan. |
+| **Analyses dans le catalogue (`Analyses in catalogue`)** | Total des analyses externes présentes après le scan, y compris celles conservées des scans précédents. |
 | **Analyses rattachées (`Analyses now attached`)** | Analyses en attente liées avec succès aux fichiers nouvellement scannés. |
 | **Durée (`Elapsed`)** | Temps réel du parcours et de l’ingestion des métadonnées. |
 
