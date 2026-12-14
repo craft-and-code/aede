@@ -2017,7 +2017,7 @@ async fn running_server_switches_to_sqlite_and_waits_for_a_matching_catalog_revi
     let fixture = Fixture::new();
     let state = &fixture.0;
     let old_path = store::catalog_path(&state.data_dir);
-    let folder = state.data_dir.join("Édition | Archive");
+    let folder = state.data_dir.join("Édition & Archive");
     std::fs::create_dir(&folder).unwrap();
     let cover = folder.join("cover.png");
     std::fs::write(

@@ -51,6 +51,13 @@ fn a_new_digest_is_observation_only_and_cancellation_never_certifies_a_file() {
 fn a_source_changed_during_an_explicit_audit_cannot_be_certified() {
     let path = std::env::temp_dir().join(format!("aede-audit-change-{}", std::process::id()));
     std::fs::write(&path, vec![1u8; 65537]).unwrap();
+    // Keep the writes in distinct timestamps even on filesystems with coarse clocks.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+        .unwrap();
     let mut calls = 0;
     let result = audit_file(&path, None, || {
         calls += 1;

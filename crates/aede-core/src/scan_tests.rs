@@ -966,8 +966,12 @@ fn an_offline_disc_cannot_preserve_a_cover_removed_from_another_disc() {
     assert_eq!(report.preserved, 1);
     assert_eq!(report.removed, 0);
     assert_eq!(
-        report.changed_paths,
-        [first.to_str().unwrap(), second.to_str().unwrap()]
+        report
+            .changed_paths
+            .iter()
+            .map(Path::new)
+            .collect::<Vec<_>>(),
+        [first.as_path(), second.as_path()]
     );
     assert!(without.releases[0].cover_path.is_none());
 

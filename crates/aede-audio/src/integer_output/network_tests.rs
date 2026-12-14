@@ -41,9 +41,9 @@ fn authenticated_epoch_survives_backpressure_pause_and_native_drain_with_all_32_
         std::thread::sleep(Duration::from_millis(3));
     }
     output.pause(false);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let handoff_deadline = Instant::now() + Duration::from_secs(5);
     while output.pending() {
-        assert!(Instant::now() < deadline);
+        assert!(Instant::now() < handoff_deadline, "packet handoff stalled");
         output.poll_admitted(|| Ok(())).unwrap();
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -51,8 +51,9 @@ fn authenticated_epoch_survives_backpressure_pause_and_native_drain_with_all_32_
     output.finish(&footer(&mut tx)).unwrap();
     assert!(output.received_verified());
     assert!(!output.snapshot().completed);
+    let drain_deadline = Instant::now() + Duration::from_secs(5);
     while !output.poll_admitted(|| Ok(())).unwrap().completed {
-        assert!(Instant::now() < deadline);
+        assert!(Instant::now() < drain_deadline, "native drain stalled");
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(

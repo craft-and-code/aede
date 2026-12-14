@@ -418,12 +418,21 @@ fn network_wav_includes_the_shared_convolution_tail_without_resetting_the_filter
     let bytes = std::fs::read(output.path()).unwrap();
     let sample = |frame: usize, channel: usize| {
         let at = 44 + frame * 6 + channel * 3;
-        i32::from_le_bytes([0, bytes[at], bytes[at + 1], bytes[at + 2]]) as f64 / 2147483648.
+        i32::from_le_bytes([0, bytes[at], bytes[at + 1], bytes[at + 2]]) >> 8
     };
-    assert_eq!(sample(0, 0), 0.125);
-    assert_eq!(sample(100, 0), 0.1875);
-    assert_eq!(sample(2048, 0), 0.0625);
-    assert_eq!(sample(2048, 1), -0.03125);
+    // FFT rounding may move a filtered sample by one PCM24 quantization step.
+    for (frame, channel, expected) in [
+        (0, 0, 1_048_576),
+        (100, 0, 1_572_864),
+        (2048, 0, 524_288),
+        (2048, 1, -262_144),
+    ] {
+        let actual = sample(frame, channel);
+        assert!(
+            actual.abs_diff(expected) <= 1,
+            "frame {frame}, channel {channel}: got {actual}, expected {expected} ± 1"
+        );
+    }
 }
 
 #[test]

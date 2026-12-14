@@ -101,17 +101,10 @@ fn analysis_upload_is_admin_only_and_visible_without_rescanning() {
 #[test]
 fn track_analysis_resolves_only_the_selected_catalogue_file() {
     let mut fixture = Fixture::new();
-    let (reference, path) = {
-        let guard = fixture.0.catalog.blocking_read();
-        let catalogue = guard.as_ref().unwrap();
-        let track = catalogue.track(0).unwrap();
-        (
-            EntityRef::of(catalogue, EntityKind::Track, track.id)
-                .unwrap()
-                .to_token(),
-            catalogue.file(track.file_id).unwrap().path.clone(),
-        )
-    };
+    let runtime = test_runtime();
+    let track = runtime.block_on(crate::playback_test_support::install_wav(&fixture, 800));
+    let reference = track.reference;
+    let path = track.path.to_str().unwrap();
     let (send, receive) = std::sync::mpsc::channel();
     fixture.0.admin.as_mut().unwrap().job = Arc::new(move |request, _| {
         if let JobRequest::Analyze(media) = request {
@@ -119,7 +112,6 @@ fn track_analysis_resolves_only_the_selected_catalogue_file() {
         }
         Ok(JobOutput::default())
     });
-    let runtime = test_runtime();
     let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
     let admin = login(address, "operator");
     let selection = json!({"track":reference}).to_string();
