@@ -475,231 +475,232 @@
 <a href=#475 id=475 data-nosnippet>475</a>        <span class="comment">// Without this a run in a terminal can stop dead waiting for an answer
 <a href=#476 id=476 data-nosnippet>476</a>        // to a question nobody saw, in the middle of nine hundred files.
 <a href=#477 id=477 data-nosnippet>477</a>        </span>.arg(<span class="string">"-nostdin"</span>)
-<a href=#478 id=478 data-nosnippet>478</a>        .args([<span class="string">"-loglevel"</span>, <span class="string">"error"</span>])
-<a href=#479 id=479 data-nosnippet>479</a>        .arg(<span class="string">"-y"</span>)
-<a href=#480 id=480 data-nosnippet>480</a>        .arg(<span class="string">"-i"</span>)
-<a href=#481 id=481 data-nosnippet>481</a>        .arg(source)
-<a href=#482 id=482 data-nosnippet>482</a>        .args([<span class="string">"-map"</span>, <span class="string">"0:a"</span>]);
-<a href=#483 id=483 data-nosnippet>483</a>
-<a href=#484 id=484 data-nosnippet>484</a>    <span class="comment">// Map optional covers without copying ordinary video streams into audio.
-<a href=#485 id=485 data-nosnippet>485</a>    </span><span class="kw">if </span>target.keeps_embedded_art() {
-<a href=#486 id=486 data-nosnippet>486</a>        command.args([
-<a href=#487 id=487 data-nosnippet>487</a>            <span class="string">"-map"</span>,
-<a href=#488 id=488 data-nosnippet>488</a>            <span class="string">"0:v?"</span>,
-<a href=#489 id=489 data-nosnippet>489</a>            <span class="string">"-map"</span>,
-<a href=#490 id=490 data-nosnippet>490</a>            <span class="string">"-0:V?"</span>,
-<a href=#491 id=491 data-nosnippet>491</a>            <span class="string">"-c:v"</span>,
-<a href=#492 id=492 data-nosnippet>492</a>            <span class="string">"copy"</span>,
-<a href=#493 id=493 data-nosnippet>493</a>            <span class="string">"-disposition:v:0"</span>,
-<a href=#494 id=494 data-nosnippet>494</a>            <span class="string">"attached_pic"</span>,
-<a href=#495 id=495 data-nosnippet>495</a>        ]);
-<a href=#496 id=496 data-nosnippet>496</a>    }
-<a href=#497 id=497 data-nosnippet>497</a>    <span class="kw">if </span>high_precision_flac {
-<a href=#498 id=498 data-nosnippet>498</a>        <span class="comment">// FFmpeg otherwise quantizes s32 input to 24 bits. Versions with
-<a href=#499 id=499 data-nosnippet>499</a>        // 32-bit FLAC support require this explicit experimental opt-in;
-<a href=#500 id=500 data-nosnippet>500</a>        // older versions must fail instead of publishing lower precision.
-<a href=#501 id=501 data-nosnippet>501</a>        </span>command.args([
-<a href=#502 id=502 data-nosnippet>502</a>            <span class="string">"-sample_fmt"</span>,
-<a href=#503 id=503 data-nosnippet>503</a>            <span class="string">"s32"</span>,
-<a href=#504 id=504 data-nosnippet>504</a>            <span class="string">"-strict"</span>,
-<a href=#505 id=505 data-nosnippet>505</a>            <span class="string">"experimental"</span>,
-<a href=#506 id=506 data-nosnippet>506</a>            <span class="string">"-bits_per_raw_sample"</span>,
-<a href=#507 id=507 data-nosnippet>507</a>            <span class="string">"32"</span>,
-<a href=#508 id=508 data-nosnippet>508</a>        ]);
-<a href=#509 id=509 data-nosnippet>509</a>    }
-<a href=#510 id=510 data-nosnippet>510</a>    command
-<a href=#511 id=511 data-nosnippet>511</a>        .args([<span class="string">"-map_metadata"</span>, <span class="string">"0"</span>])
-<a href=#512 id=512 data-nosnippet>512</a>        <span class="comment">// Ogg FLAC keeps tags on the audio stream rather than globally. Merge
-<a href=#513 id=513 data-nosnippet>513</a>        // those missing values while retaining the global metadata already copied.
-<a href=#514 id=514 data-nosnippet>514</a>        </span>.args([<span class="string">"-map_metadata"</span>, <span class="string">"0:s:a:0"</span>])
-<a href=#515 id=515 data-nosnippet>515</a>        .args([<span class="string">"-c:a"</span>, codec])
-<a href=#516 id=516 data-nosnippet>516</a>        .args(quality_arguments(target, quality))
-<a href=#517 id=517 data-nosnippet>517</a>        .arg(destination);
-<a href=#518 id=518 data-nosnippet>518</a>
-<a href=#519 id=519 data-nosnippet>519</a>    <span class="kw">let </span><span class="kw-2">mut </span>child = command
-<a href=#520 id=520 data-nosnippet>520</a>        .stdin(std::process::Stdio::null())
-<a href=#521 id=521 data-nosnippet>521</a>        .stdout(std::process::Stdio::null())
-<a href=#522 id=522 data-nosnippet>522</a>        .stderr(std::process::Stdio::piped())
-<a href=#523 id=523 data-nosnippet>523</a>        .spawn()
-<a href=#524 id=524 data-nosnippet>524</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"ffmpeg could not be run: {e}"</span>))<span class="question-mark">?</span>;
-<a href=#525 id=525 data-nosnippet>525</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(stderr) = child.stderr.take() <span class="kw">else </span>{
-<a href=#526 id=526 data-nosnippet>526</a>        <span class="kw">let _ </span>= child.kill();
-<a href=#527 id=527 data-nosnippet>527</a>        <span class="kw">let _ </span>= child.wait();
-<a href=#528 id=528 data-nosnippet>528</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"ffmpeg did not open its error pipe"</span>.into());
-<a href=#529 id=529 data-nosnippet>529</a>    };
-<a href=#530 id=530 data-nosnippet>530</a>    <span class="comment">// Only stderr is piped, so draining before wait cannot block on stdout.
-<a href=#531 id=531 data-nosnippet>531</a>    </span><span class="kw">let </span>diagnostic = <span class="kw">crate</span>::ffmpeg::diagnostic_tail(stderr);
-<a href=#532 id=532 data-nosnippet>532</a>    <span class="kw">if </span>diagnostic.is_err() {
-<a href=#533 id=533 data-nosnippet>533</a>        <span class="kw">let _ </span>= child.kill();
-<a href=#534 id=534 data-nosnippet>534</a>    }
-<a href=#535 id=535 data-nosnippet>535</a>    <span class="kw">let </span>status = child
-<a href=#536 id=536 data-nosnippet>536</a>        .wait()
-<a href=#537 id=537 data-nosnippet>537</a>        .map_err(|error| <span class="macro">format!</span>(<span class="string">"ffmpeg could not be reaped: {error}"</span>))<span class="question-mark">?</span>;
-<a href=#538 id=538 data-nosnippet>538</a>    <span class="kw">let </span>diagnostic = diagnostic.map_err(|error| <span class="macro">format!</span>(<span class="string">"cannot read ffmpeg errors: {error}"</span>))<span class="question-mark">?</span>;
-<a href=#539 id=539 data-nosnippet>539</a>    <span class="kw">if </span>status.success() {
-<a href=#540 id=540 data-nosnippet>540</a>        <span class="kw">if </span><span class="kw">super</span>::output::regular_destination(destination)<span class="question-mark">?</span>.is_none_or(|file| file.len() == <span class="number">0</span>) {
-<a href=#541 id=541 data-nosnippet>541</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"ffmpeg finished without producing a nonempty output"</span>.into());
-<a href=#542 id=542 data-nosnippet>542</a>        }
-<a href=#543 id=543 data-nosnippet>543</a>        <span class="kw">let </span>written = <span class="kw">crate</span>::tags::read(destination)
-<a href=#544 id=544 data-nosnippet>544</a>            .map_err(|error| <span class="macro">format!</span>(<span class="string">"cannot read encoded output: {error}"</span>))<span class="question-mark">?
-<a href=#545 id=545 data-nosnippet>545</a>            </span>.properties;
-<a href=#546 id=546 data-nosnippet>546</a>        target.validate_encoded_format(<span class="kw-2">&amp;</span>written)<span class="question-mark">?</span>;
-<a href=#547 id=547 data-nosnippet>547</a>        <span class="kw">if </span>target.lossless() {
-<a href=#548 id=548 data-nosnippet>548</a>            <span class="kw">let </span>source = <span class="kw">crate</span>::tags::read(source)
-<a href=#549 id=549 data-nosnippet>549</a>                .map_err(|error| <span class="macro">format!</span>(<span class="string">"cannot read source precision: {error}"</span>))<span class="question-mark">?
-<a href=#550 id=550 data-nosnippet>550</a>                </span>.properties;
-<a href=#551 id=551 data-nosnippet>551</a>            verify_lossless_properties(<span class="kw-2">&amp;</span>source, <span class="kw-2">&amp;</span>written)<span class="question-mark">?</span>;
-<a href=#552 id=552 data-nosnippet>552</a>        }
-<a href=#553 id=553 data-nosnippet>553</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
-<a href=#554 id=554 data-nosnippet>554</a>    }
-<a href=#555 id=555 data-nosnippet>555</a>    <span class="comment">// ffmpeg's own words, trimmed to the last few lines: the first ones are
-<a href=#556 id=556 data-nosnippet>556</a>    // usually the banner, and the reason is at the end.
-<a href=#557 id=557 data-nosnippet>557</a>    </span><span class="kw">let </span>said = String::from_utf8_lossy(<span class="kw-2">&amp;</span>diagnostic);
-<a href=#558 id=558 data-nosnippet>558</a>    <span class="kw">let </span>reason: Vec&lt;<span class="kw-2">&amp;</span>str&gt; = said.lines().filter(|l| !l.trim().is_empty()).collect();
-<a href=#559 id=559 data-nosnippet>559</a>    <span class="kw">let </span>tail = reason
-<a href=#560 id=560 data-nosnippet>560</a>        .iter()
-<a href=#561 id=561 data-nosnippet>561</a>        .rev()
-<a href=#562 id=562 data-nosnippet>562</a>        .take(<span class="number">2</span>)
-<a href=#563 id=563 data-nosnippet>563</a>        .rev()
-<a href=#564 id=564 data-nosnippet>564</a>        .copied()
-<a href=#565 id=565 data-nosnippet>565</a>        .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;()
-<a href=#566 id=566 data-nosnippet>566</a>        .join(<span class="string">"; "</span>);
-<a href=#567 id=567 data-nosnippet>567</a>    <span class="prelude-val">Err</span>(<span class="kw">match </span>tail.is_empty() {
-<a href=#568 id=568 data-nosnippet>568</a>        <span class="bool-val">true </span>=&gt; <span class="string">"ffmpeg failed without saying why"</span>.to_string(),
-<a href=#569 id=569 data-nosnippet>569</a>        <span class="bool-val">false </span>=&gt; <span class="macro">format!</span>(<span class="string">"ffmpeg: {tail}"</span>),
-<a href=#570 id=570 data-nosnippet>570</a>    })
-<a href=#571 id=571 data-nosnippet>571</a>}
-<a href=#572 id=572 data-nosnippet>572</a>
-<a href=#573 id=573 data-nosnippet>573</a><span class="doccomment">/// A successful encoder must still retain the source's PCM representation.
-<a href=#574 id=574 data-nosnippet>574</a></span><span class="kw">fn </span>verify_lossless_properties(
-<a href=#575 id=575 data-nosnippet>575</a>    source: <span class="kw-2">&amp;</span><span class="kw">crate</span>::tags::AudioProperties,
-<a href=#576 id=576 data-nosnippet>576</a>    written: <span class="kw-2">&amp;</span><span class="kw">crate</span>::tags::AudioProperties,
-<a href=#577 id=577 data-nosnippet>577</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#578 id=578 data-nosnippet>578</a>    <span class="kw">if </span>!written.lossless
-<a href=#579 id=579 data-nosnippet>579</a>        || source
-<a href=#580 id=580 data-nosnippet>580</a>            .bit_depth
-<a href=#581 id=581 data-nosnippet>581</a>            .is_some_and(|bits| written.bit_depth.is_none_or(|output| output &lt; bits))
-<a href=#582 id=582 data-nosnippet>582</a>        || source
-<a href=#583 id=583 data-nosnippet>583</a>            .sample_rate
-<a href=#584 id=584 data-nosnippet>584</a>            .is_some_and(|rate| written.sample_rate != <span class="prelude-val">Some</span>(rate))
-<a href=#585 id=585 data-nosnippet>585</a>        || source
-<a href=#586 id=586 data-nosnippet>586</a>            .channels
-<a href=#587 id=587 data-nosnippet>587</a>            .is_some_and(|channels| written.channels != <span class="prelude-val">Some</span>(channels))
-<a href=#588 id=588 data-nosnippet>588</a>    {
-<a href=#589 id=589 data-nosnippet>589</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(
-<a href=#590 id=590 data-nosnippet>590</a>            <span class="string">"lossless encoder cannot preserve the source precision, sample rate or channel count"
-<a href=#591 id=591 data-nosnippet>591</a>                </span>.into(),
-<a href=#592 id=592 data-nosnippet>592</a>        );
-<a href=#593 id=593 data-nosnippet>593</a>    }
-<a href=#594 id=594 data-nosnippet>594</a>    <span class="kw">if </span><span class="macro">matches!</span>(source.codec.as_str(), <span class="string">"pcm_float" </span>| <span class="string">"fl32" </span>| <span class="string">"fl64"</span>)
-<a href=#595 id=595 data-nosnippet>595</a>        &amp;&amp; !<span class="macro">matches!</span>(written.codec.as_str(), <span class="string">"pcm_float" </span>| <span class="string">"fl32" </span>| <span class="string">"fl64"</span>)
-<a href=#596 id=596 data-nosnippet>596</a>    {
-<a href=#597 id=597 data-nosnippet>597</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"lossless encoder quantized floating-point PCM to integer samples"</span>.into());
-<a href=#598 id=598 data-nosnippet>598</a>    }
-<a href=#599 id=599 data-nosnippet>599</a>    <span class="prelude-val">Ok</span>(())
-<a href=#600 id=600 data-nosnippet>600</a>}
-<a href=#601 id=601 data-nosnippet>601</a>
-<a href=#602 id=602 data-nosnippet>602</a><span class="doccomment">/// Uses enough PCM precision for the source rather than forcing CD precision.
-<a href=#603 id=603 data-nosnippet>603</a>/// Unsupported/unknown precision is refused instead of silently quantized.
-<a href=#604 id=604 data-nosnippet>604</a></span><span class="kw">fn </span>wav_codec(source: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, String&gt; {
-<a href=#605 id=605 data-nosnippet>605</a>    <span class="kw">let </span>properties = <span class="kw">crate</span>::tags::read(source)
-<a href=#606 id=606 data-nosnippet>606</a>        .map_err(|error| <span class="macro">format!</span>(<span class="string">"cannot determine source PCM precision: {error}"</span>))<span class="question-mark">?
-<a href=#607 id=607 data-nosnippet>607</a>        </span>.properties;
-<a href=#608 id=608 data-nosnippet>608</a>    wav_encoding(<span class="kw-2">&amp;</span>properties).map(|(codec, <span class="kw">_</span>)| codec)
-<a href=#609 id=609 data-nosnippet>609</a>}
-<a href=#610 id=610 data-nosnippet>610</a>
-<a href=#611 id=611 data-nosnippet>611</a><span class="kw">fn </span>wav_encoding(properties: <span class="kw-2">&amp;</span><span class="kw">crate</span>::tags::AudioProperties) -&gt; <span class="prelude-ty">Result</span>&lt;(<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, u8), String&gt; {
-<a href=#612 id=612 data-nosnippet>612</a>    <span class="kw">if </span><span class="macro">matches!</span>(properties.codec.as_str(), <span class="string">"pcm_float" </span>| <span class="string">"fl32" </span>| <span class="string">"fl64"</span>) {
-<a href=#613 id=613 data-nosnippet>613</a>        <span class="kw">return match </span>properties.bit_depth {
-<a href=#614 id=614 data-nosnippet>614</a>            <span class="prelude-val">Some</span>(<span class="number">32</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_f32le"</span>, <span class="number">4</span>)),
-<a href=#615 id=615 data-nosnippet>615</a>            <span class="prelude-val">Some</span>(<span class="number">64</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_f64le"</span>, <span class="number">8</span>)),
-<a href=#616 id=616 data-nosnippet>616</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">Err</span>(<span class="string">"cannot preserve unsupported floating-point WAV precision"</span>.into()),
-<a href=#617 id=617 data-nosnippet>617</a>        };
-<a href=#618 id=618 data-nosnippet>618</a>    }
-<a href=#619 id=619 data-nosnippet>619</a>    <span class="kw">match </span>properties.bit_depth {
-<a href=#620 id=620 data-nosnippet>620</a>        <span class="prelude-val">Some</span>(<span class="number">1</span>..=<span class="number">16</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_s16le"</span>, <span class="number">2</span>)),
-<a href=#621 id=621 data-nosnippet>621</a>        <span class="prelude-val">Some</span>(<span class="number">17</span>..=<span class="number">24</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_s24le"</span>, <span class="number">3</span>)),
-<a href=#622 id=622 data-nosnippet>622</a>        <span class="prelude-val">Some</span>(<span class="number">25</span>..=<span class="number">32</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_s32le"</span>, <span class="number">4</span>)),
-<a href=#623 id=623 data-nosnippet>623</a>        <span class="kw">_ </span>=&gt; <span class="prelude-val">Err</span>(<span class="string">"cannot preserve unknown or unsupported source PCM precision in WAV"</span>.into()),
-<a href=#624 id=624 data-nosnippet>624</a>    }
-<a href=#625 id=625 data-nosnippet>625</a>}
-<a href=#626 id=626 data-nosnippet>626</a>
-<a href=#627 id=627 data-nosnippet>627</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>estimated_wave_size(properties: <span class="kw-2">&amp;</span><span class="kw">crate</span>::tags::AudioProperties) -&gt; <span class="prelude-ty">Option</span>&lt;u64&gt; {
-<a href=#628 id=628 data-nosnippet>628</a>    <span class="kw">let </span>rate = properties.sample_rate.filter(|<span class="kw-2">&amp;</span>rate| rate &gt; <span class="number">0</span>)<span class="question-mark">?</span>;
-<a href=#629 id=629 data-nosnippet>629</a>    <span class="kw">let </span>channels = properties.channels.filter(|<span class="kw-2">&amp;</span>channels| channels &gt; <span class="number">0</span>)<span class="question-mark">?</span>;
-<a href=#630 id=630 data-nosnippet>630</a>    <span class="kw">let </span>(<span class="kw">_</span>, bytes_per_sample) = wav_encoding(properties).ok()<span class="question-mark">?</span>;
-<a href=#631 id=631 data-nosnippet>631</a>    <span class="comment">// The catalogue can round down to whole milliseconds. WAV still needs
-<a href=#632 id=632 data-nosnippet>632</a>    // every output sample slot regardless of how well the source compresses.
-<a href=#633 id=633 data-nosnippet>633</a>    </span><span class="kw">let </span>duration = u128::from(properties.duration_ms<span class="question-mark">?</span>) + <span class="number">1</span>;
-<a href=#634 id=634 data-nosnippet>634</a>    <span class="kw">let </span>frames = (duration * u128::from(rate)).div_ceil(<span class="number">1000</span>);
-<a href=#635 id=635 data-nosnippet>635</a>    <span class="kw">let </span>bytes = frames * u128::from(channels) * u128::from(bytes_per_sample) + <span class="number">44</span>;
-<a href=#636 id=636 data-nosnippet>636</a>    <span class="prelude-val">Some</span>(u64::try_from(bytes).unwrap_or(u64::MAX))
-<a href=#637 id=637 data-nosnippet>637</a>}
-<a href=#638 id=638 data-nosnippet>638</a>
-<a href=#639 id=639 data-nosnippet>639</a><span class="doccomment">/// Maximum allowance for encoder delay, padding or differing duration estimates.
-<a href=#640 id=640 data-nosnippet>640</a></span><span class="kw">const </span>DURATION_TOLERANCE_MS: u64 = <span class="number">2_000</span>;
-<a href=#641 id=641 data-nosnippet>641</a><span class="doccomment">/// Retain a modest allowance for trimming on tracks shorter than a second.
-<a href=#642 id=642 data-nosnippet>642</a></span><span class="kw">const </span>SHORT_TRACK_MIN_TRIM_TOLERANCE_MS: u64 = <span class="number">250</span>;
-<a href=#643 id=643 data-nosnippet>643</a>
-<a href=#644 id=644 data-nosnippet>644</a><span class="doccomment">/// Checks a converted file the only way a converted file can be checked.
-<a href=#645 id=645 data-nosnippet>645</a>///
-<a href=#646 id=646 data-nosnippet>646</a>/// Comparing checksums is meaningless here: the bytes are different by
-<a href=#647 id=647 data-nosnippet>647</a>/// construction, which is the whole point. What can be checked is that the
-<a href=#648 id=648 data-nosnippet>648</a>/// result is a file this program can read, that it holds audio, and that the
-<a href=#649 id=649 data-nosnippet>649</a>/// audio lasts as long as what went in — which is what catches the failure that
-<a href=#650 id=650 data-nosnippet>650</a>/// actually happens, an encode cut short by a full disk or a killed process.
-<a href=#651 id=651 data-nosnippet>651</a>///
-<a href=#652 id=652 data-nosnippet>652</a>/// It reads the output with Aède's own parsers rather than asking ffmpeg again:
-<a href=#653 id=653 data-nosnippet>653</a>/// a verification that trusts the tool being verified is not one.
-<a href=#654 id=654 data-nosnippet>654</a></span><span class="kw">pub fn </span>verify(destination: <span class="kw-2">&amp;</span>Path, expected_ms: <span class="prelude-ty">Option</span>&lt;u64&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#655 id=655 data-nosnippet>655</a>    <span class="kw">let </span>tags = <span class="kw">crate</span>::tags::read(destination)
-<a href=#656 id=656 data-nosnippet>656</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"what was written cannot be read back: {e}"</span>))<span class="question-mark">?</span>;
-<a href=#657 id=657 data-nosnippet>657</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(written) = tags.properties.duration_ms <span class="kw">else </span>{
-<a href=#658 id=658 data-nosnippet>658</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written has no readable duration"</span>.into());
-<a href=#659 id=659 data-nosnippet>659</a>    };
-<a href=#660 id=660 data-nosnippet>660</a>    <span class="kw">if </span>written == <span class="number">0 </span>{
-<a href=#661 id=661 data-nosnippet>661</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(tags.properties.codec.as_str(), <span class="string">"pcm" </span>| <span class="string">"pcm_float" </span>| <span class="string">"flac"</span>) {
-<a href=#662 id=662 data-nosnippet>662</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written holds no audio"</span>.into());
-<a href=#663 id=663 data-nosnippet>663</a>        }
-<a href=#664 id=664 data-nosnippet>664</a>        verify_submillisecond_pcm(destination)<span class="question-mark">?</span>;
-<a href=#665 id=665 data-nosnippet>665</a>    }
-<a href=#666 id=666 data-nosnippet>666</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(expected) = expected_ms.filter(|ms| <span class="kw-2">*</span>ms &gt; <span class="number">0</span>) <span class="kw">else </span>{
-<a href=#667 id=667 data-nosnippet>667</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
-<a href=#668 id=668 data-nosnippet>668</a>    };
-<a href=#669 id=669 data-nosnippet>669</a>    <span class="comment">// Applying the full two-second shortfall to short tracks could accept
-<a href=#670 id=670 data-nosnippet>670</a>    // an output containing only one frame of the original programme.
-<a href=#671 id=671 data-nosnippet>671</a>    </span><span class="kw">let </span>trim_tolerance = expected
-<a href=#672 id=672 data-nosnippet>672</a>        .div_ceil(<span class="number">2</span>)
-<a href=#673 id=673 data-nosnippet>673</a>        .clamp(SHORT_TRACK_MIN_TRIM_TOLERANCE_MS, DURATION_TOLERANCE_MS);
-<a href=#674 id=674 data-nosnippet>674</a>    <span class="kw">if </span>expected.saturating_sub(written) &gt; trim_tolerance
-<a href=#675 id=675 data-nosnippet>675</a>        || written.saturating_sub(expected) &gt; DURATION_TOLERANCE_MS
-<a href=#676 id=676 data-nosnippet>676</a>    {
-<a href=#677 id=677 data-nosnippet>677</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#678 id=678 data-nosnippet>678</a>            <span class="string">"encoded audio lasts {written} ms, outside the tolerance for a source of {expected} ms"
-<a href=#679 id=679 data-nosnippet>679</a>        </span>));
-<a href=#680 id=680 data-nosnippet>680</a>    }
-<a href=#681 id=681 data-nosnippet>681</a>    <span class="prelude-val">Ok</span>(())
-<a href=#682 id=682 data-nosnippet>682</a>}
-<a href=#683 id=683 data-nosnippet>683</a>
-<a href=#684 id=684 data-nosnippet>684</a><span class="comment">// Millisecond metadata rounds valid short PCM down to zero. Decode that bounded
-<a href=#685 id=685 data-nosnippet>685</a>// duration to distinguish real frames from an empty or inconsistent header.
-<a href=#686 id=686 data-nosnippet>686</a></span><span class="kw">fn </span>verify_submillisecond_pcm(destination: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#687 id=687 data-nosnippet>687</a>    <span class="kw">let </span><span class="kw-2">mut </span>decoder = aede_audio::decode::PcmStreamDecoder::open(destination)
-<a href=#688 id=688 data-nosnippet>688</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"what was written cannot be decoded: {e}"</span>))<span class="question-mark">?</span>;
-<a href=#689 id=689 data-nosnippet>689</a>    <span class="kw">let </span>limit = u64::from(decoder.sample_rate).div_ceil(<span class="number">1000</span>);
-<a href=#690 id=690 data-nosnippet>690</a>    <span class="kw">let </span><span class="kw-2">mut </span>frames = <span class="number">0u64</span>;
-<a href=#691 id=691 data-nosnippet>691</a>    <span class="kw">while let </span><span class="prelude-val">Some</span>(block) = decoder.next_chunk().map_err(|e| e.to_string())<span class="question-mark">? </span>{
-<a href=#692 id=692 data-nosnippet>692</a>        frames += (block.len() / decoder.channels) <span class="kw">as </span>u64;
-<a href=#693 id=693 data-nosnippet>693</a>        <span class="kw">if </span>frames &gt;= limit {
-<a href=#694 id=694 data-nosnippet>694</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"written PCM disagrees with its submillisecond duration"</span>.into());
-<a href=#695 id=695 data-nosnippet>695</a>        }
-<a href=#696 id=696 data-nosnippet>696</a>    }
-<a href=#697 id=697 data-nosnippet>697</a>    <span class="kw">if </span>frames == <span class="number">0 </span>{
-<a href=#698 id=698 data-nosnippet>698</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written holds no audio"</span>.into());
-<a href=#699 id=699 data-nosnippet>699</a>    }
-<a href=#700 id=700 data-nosnippet>700</a>    <span class="prelude-val">Ok</span>(())
-<a href=#701 id=701 data-nosnippet>701</a>}
-<a href=#702 id=702 data-nosnippet>702</a>
-<a href=#703 id=703 data-nosnippet>703</a><span class="attr">#[cfg(test)]
-<a href=#704 id=704 data-nosnippet>704</a>#[path = <span class="string">"transcode_tests.rs"</span>]
-<a href=#705 id=705 data-nosnippet>705</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#478 id=478 data-nosnippet>478</a>        <span class="comment">// A decoder error can otherwise leave a partial output with the expected format.
+<a href=#479 id=479 data-nosnippet>479</a>        </span>.args([<span class="string">"-loglevel"</span>, <span class="string">"error"</span>, <span class="string">"-xerror"</span>])
+<a href=#480 id=480 data-nosnippet>480</a>        .arg(<span class="string">"-y"</span>)
+<a href=#481 id=481 data-nosnippet>481</a>        .arg(<span class="string">"-i"</span>)
+<a href=#482 id=482 data-nosnippet>482</a>        .arg(source)
+<a href=#483 id=483 data-nosnippet>483</a>        .args([<span class="string">"-map"</span>, <span class="string">"0:a"</span>]);
+<a href=#484 id=484 data-nosnippet>484</a>
+<a href=#485 id=485 data-nosnippet>485</a>    <span class="comment">// Map optional covers without copying ordinary video streams into audio.
+<a href=#486 id=486 data-nosnippet>486</a>    </span><span class="kw">if </span>target.keeps_embedded_art() {
+<a href=#487 id=487 data-nosnippet>487</a>        command.args([
+<a href=#488 id=488 data-nosnippet>488</a>            <span class="string">"-map"</span>,
+<a href=#489 id=489 data-nosnippet>489</a>            <span class="string">"0:v?"</span>,
+<a href=#490 id=490 data-nosnippet>490</a>            <span class="string">"-map"</span>,
+<a href=#491 id=491 data-nosnippet>491</a>            <span class="string">"-0:V?"</span>,
+<a href=#492 id=492 data-nosnippet>492</a>            <span class="string">"-c:v"</span>,
+<a href=#493 id=493 data-nosnippet>493</a>            <span class="string">"copy"</span>,
+<a href=#494 id=494 data-nosnippet>494</a>            <span class="string">"-disposition:v:0"</span>,
+<a href=#495 id=495 data-nosnippet>495</a>            <span class="string">"attached_pic"</span>,
+<a href=#496 id=496 data-nosnippet>496</a>        ]);
+<a href=#497 id=497 data-nosnippet>497</a>    }
+<a href=#498 id=498 data-nosnippet>498</a>    <span class="kw">if </span>high_precision_flac {
+<a href=#499 id=499 data-nosnippet>499</a>        <span class="comment">// FFmpeg otherwise quantizes s32 input to 24 bits. Versions with
+<a href=#500 id=500 data-nosnippet>500</a>        // 32-bit FLAC support require this explicit experimental opt-in;
+<a href=#501 id=501 data-nosnippet>501</a>        // older versions must fail instead of publishing lower precision.
+<a href=#502 id=502 data-nosnippet>502</a>        </span>command.args([
+<a href=#503 id=503 data-nosnippet>503</a>            <span class="string">"-sample_fmt"</span>,
+<a href=#504 id=504 data-nosnippet>504</a>            <span class="string">"s32"</span>,
+<a href=#505 id=505 data-nosnippet>505</a>            <span class="string">"-strict"</span>,
+<a href=#506 id=506 data-nosnippet>506</a>            <span class="string">"experimental"</span>,
+<a href=#507 id=507 data-nosnippet>507</a>            <span class="string">"-bits_per_raw_sample"</span>,
+<a href=#508 id=508 data-nosnippet>508</a>            <span class="string">"32"</span>,
+<a href=#509 id=509 data-nosnippet>509</a>        ]);
+<a href=#510 id=510 data-nosnippet>510</a>    }
+<a href=#511 id=511 data-nosnippet>511</a>    command
+<a href=#512 id=512 data-nosnippet>512</a>        .args([<span class="string">"-map_metadata"</span>, <span class="string">"0"</span>])
+<a href=#513 id=513 data-nosnippet>513</a>        <span class="comment">// Ogg FLAC keeps tags on the audio stream rather than globally. Merge
+<a href=#514 id=514 data-nosnippet>514</a>        // those missing values while retaining the global metadata already copied.
+<a href=#515 id=515 data-nosnippet>515</a>        </span>.args([<span class="string">"-map_metadata"</span>, <span class="string">"0:s:a:0"</span>])
+<a href=#516 id=516 data-nosnippet>516</a>        .args([<span class="string">"-c:a"</span>, codec])
+<a href=#517 id=517 data-nosnippet>517</a>        .args(quality_arguments(target, quality))
+<a href=#518 id=518 data-nosnippet>518</a>        .arg(destination);
+<a href=#519 id=519 data-nosnippet>519</a>
+<a href=#520 id=520 data-nosnippet>520</a>    <span class="kw">let </span><span class="kw-2">mut </span>child = command
+<a href=#521 id=521 data-nosnippet>521</a>        .stdin(std::process::Stdio::null())
+<a href=#522 id=522 data-nosnippet>522</a>        .stdout(std::process::Stdio::null())
+<a href=#523 id=523 data-nosnippet>523</a>        .stderr(std::process::Stdio::piped())
+<a href=#524 id=524 data-nosnippet>524</a>        .spawn()
+<a href=#525 id=525 data-nosnippet>525</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"ffmpeg could not be run: {e}"</span>))<span class="question-mark">?</span>;
+<a href=#526 id=526 data-nosnippet>526</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(stderr) = child.stderr.take() <span class="kw">else </span>{
+<a href=#527 id=527 data-nosnippet>527</a>        <span class="kw">let _ </span>= child.kill();
+<a href=#528 id=528 data-nosnippet>528</a>        <span class="kw">let _ </span>= child.wait();
+<a href=#529 id=529 data-nosnippet>529</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"ffmpeg did not open its error pipe"</span>.into());
+<a href=#530 id=530 data-nosnippet>530</a>    };
+<a href=#531 id=531 data-nosnippet>531</a>    <span class="comment">// Only stderr is piped, so draining before wait cannot block on stdout.
+<a href=#532 id=532 data-nosnippet>532</a>    </span><span class="kw">let </span>diagnostic = <span class="kw">crate</span>::ffmpeg::diagnostic_tail(stderr);
+<a href=#533 id=533 data-nosnippet>533</a>    <span class="kw">if </span>diagnostic.is_err() {
+<a href=#534 id=534 data-nosnippet>534</a>        <span class="kw">let _ </span>= child.kill();
+<a href=#535 id=535 data-nosnippet>535</a>    }
+<a href=#536 id=536 data-nosnippet>536</a>    <span class="kw">let </span>status = child
+<a href=#537 id=537 data-nosnippet>537</a>        .wait()
+<a href=#538 id=538 data-nosnippet>538</a>        .map_err(|error| <span class="macro">format!</span>(<span class="string">"ffmpeg could not be reaped: {error}"</span>))<span class="question-mark">?</span>;
+<a href=#539 id=539 data-nosnippet>539</a>    <span class="kw">let </span>diagnostic = diagnostic.map_err(|error| <span class="macro">format!</span>(<span class="string">"cannot read ffmpeg errors: {error}"</span>))<span class="question-mark">?</span>;
+<a href=#540 id=540 data-nosnippet>540</a>    <span class="kw">if </span>status.success() {
+<a href=#541 id=541 data-nosnippet>541</a>        <span class="kw">if </span><span class="kw">super</span>::output::regular_destination(destination)<span class="question-mark">?</span>.is_none_or(|file| file.len() == <span class="number">0</span>) {
+<a href=#542 id=542 data-nosnippet>542</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"ffmpeg finished without producing a nonempty output"</span>.into());
+<a href=#543 id=543 data-nosnippet>543</a>        }
+<a href=#544 id=544 data-nosnippet>544</a>        <span class="kw">let </span>written = <span class="kw">crate</span>::tags::read(destination)
+<a href=#545 id=545 data-nosnippet>545</a>            .map_err(|error| <span class="macro">format!</span>(<span class="string">"cannot read encoded output: {error}"</span>))<span class="question-mark">?
+<a href=#546 id=546 data-nosnippet>546</a>            </span>.properties;
+<a href=#547 id=547 data-nosnippet>547</a>        target.validate_encoded_format(<span class="kw-2">&amp;</span>written)<span class="question-mark">?</span>;
+<a href=#548 id=548 data-nosnippet>548</a>        <span class="kw">if </span>target.lossless() {
+<a href=#549 id=549 data-nosnippet>549</a>            <span class="kw">let </span>source = <span class="kw">crate</span>::tags::read(source)
+<a href=#550 id=550 data-nosnippet>550</a>                .map_err(|error| <span class="macro">format!</span>(<span class="string">"cannot read source precision: {error}"</span>))<span class="question-mark">?
+<a href=#551 id=551 data-nosnippet>551</a>                </span>.properties;
+<a href=#552 id=552 data-nosnippet>552</a>            verify_lossless_properties(<span class="kw-2">&amp;</span>source, <span class="kw-2">&amp;</span>written)<span class="question-mark">?</span>;
+<a href=#553 id=553 data-nosnippet>553</a>        }
+<a href=#554 id=554 data-nosnippet>554</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#555 id=555 data-nosnippet>555</a>    }
+<a href=#556 id=556 data-nosnippet>556</a>    <span class="comment">// ffmpeg's own words, trimmed to the last few lines: the first ones are
+<a href=#557 id=557 data-nosnippet>557</a>    // usually the banner, and the reason is at the end.
+<a href=#558 id=558 data-nosnippet>558</a>    </span><span class="kw">let </span>said = String::from_utf8_lossy(<span class="kw-2">&amp;</span>diagnostic);
+<a href=#559 id=559 data-nosnippet>559</a>    <span class="kw">let </span>reason: Vec&lt;<span class="kw-2">&amp;</span>str&gt; = said.lines().filter(|l| !l.trim().is_empty()).collect();
+<a href=#560 id=560 data-nosnippet>560</a>    <span class="kw">let </span>tail = reason
+<a href=#561 id=561 data-nosnippet>561</a>        .iter()
+<a href=#562 id=562 data-nosnippet>562</a>        .rev()
+<a href=#563 id=563 data-nosnippet>563</a>        .take(<span class="number">2</span>)
+<a href=#564 id=564 data-nosnippet>564</a>        .rev()
+<a href=#565 id=565 data-nosnippet>565</a>        .copied()
+<a href=#566 id=566 data-nosnippet>566</a>        .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;()
+<a href=#567 id=567 data-nosnippet>567</a>        .join(<span class="string">"; "</span>);
+<a href=#568 id=568 data-nosnippet>568</a>    <span class="prelude-val">Err</span>(<span class="kw">match </span>tail.is_empty() {
+<a href=#569 id=569 data-nosnippet>569</a>        <span class="bool-val">true </span>=&gt; <span class="string">"ffmpeg failed without saying why"</span>.to_string(),
+<a href=#570 id=570 data-nosnippet>570</a>        <span class="bool-val">false </span>=&gt; <span class="macro">format!</span>(<span class="string">"ffmpeg: {tail}"</span>),
+<a href=#571 id=571 data-nosnippet>571</a>    })
+<a href=#572 id=572 data-nosnippet>572</a>}
+<a href=#573 id=573 data-nosnippet>573</a>
+<a href=#574 id=574 data-nosnippet>574</a><span class="doccomment">/// A successful encoder must still retain the source's PCM representation.
+<a href=#575 id=575 data-nosnippet>575</a></span><span class="kw">fn </span>verify_lossless_properties(
+<a href=#576 id=576 data-nosnippet>576</a>    source: <span class="kw-2">&amp;</span><span class="kw">crate</span>::tags::AudioProperties,
+<a href=#577 id=577 data-nosnippet>577</a>    written: <span class="kw-2">&amp;</span><span class="kw">crate</span>::tags::AudioProperties,
+<a href=#578 id=578 data-nosnippet>578</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#579 id=579 data-nosnippet>579</a>    <span class="kw">if </span>!written.lossless
+<a href=#580 id=580 data-nosnippet>580</a>        || source
+<a href=#581 id=581 data-nosnippet>581</a>            .bit_depth
+<a href=#582 id=582 data-nosnippet>582</a>            .is_some_and(|bits| written.bit_depth.is_none_or(|output| output &lt; bits))
+<a href=#583 id=583 data-nosnippet>583</a>        || source
+<a href=#584 id=584 data-nosnippet>584</a>            .sample_rate
+<a href=#585 id=585 data-nosnippet>585</a>            .is_some_and(|rate| written.sample_rate != <span class="prelude-val">Some</span>(rate))
+<a href=#586 id=586 data-nosnippet>586</a>        || source
+<a href=#587 id=587 data-nosnippet>587</a>            .channels
+<a href=#588 id=588 data-nosnippet>588</a>            .is_some_and(|channels| written.channels != <span class="prelude-val">Some</span>(channels))
+<a href=#589 id=589 data-nosnippet>589</a>    {
+<a href=#590 id=590 data-nosnippet>590</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(
+<a href=#591 id=591 data-nosnippet>591</a>            <span class="string">"lossless encoder cannot preserve the source precision, sample rate or channel count"
+<a href=#592 id=592 data-nosnippet>592</a>                </span>.into(),
+<a href=#593 id=593 data-nosnippet>593</a>        );
+<a href=#594 id=594 data-nosnippet>594</a>    }
+<a href=#595 id=595 data-nosnippet>595</a>    <span class="kw">if </span><span class="macro">matches!</span>(source.codec.as_str(), <span class="string">"pcm_float" </span>| <span class="string">"fl32" </span>| <span class="string">"fl64"</span>)
+<a href=#596 id=596 data-nosnippet>596</a>        &amp;&amp; !<span class="macro">matches!</span>(written.codec.as_str(), <span class="string">"pcm_float" </span>| <span class="string">"fl32" </span>| <span class="string">"fl64"</span>)
+<a href=#597 id=597 data-nosnippet>597</a>    {
+<a href=#598 id=598 data-nosnippet>598</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"lossless encoder quantized floating-point PCM to integer samples"</span>.into());
+<a href=#599 id=599 data-nosnippet>599</a>    }
+<a href=#600 id=600 data-nosnippet>600</a>    <span class="prelude-val">Ok</span>(())
+<a href=#601 id=601 data-nosnippet>601</a>}
+<a href=#602 id=602 data-nosnippet>602</a>
+<a href=#603 id=603 data-nosnippet>603</a><span class="doccomment">/// Uses enough PCM precision for the source rather than forcing CD precision.
+<a href=#604 id=604 data-nosnippet>604</a>/// Unsupported/unknown precision is refused instead of silently quantized.
+<a href=#605 id=605 data-nosnippet>605</a></span><span class="kw">fn </span>wav_codec(source: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, String&gt; {
+<a href=#606 id=606 data-nosnippet>606</a>    <span class="kw">let </span>properties = <span class="kw">crate</span>::tags::read(source)
+<a href=#607 id=607 data-nosnippet>607</a>        .map_err(|error| <span class="macro">format!</span>(<span class="string">"cannot determine source PCM precision: {error}"</span>))<span class="question-mark">?
+<a href=#608 id=608 data-nosnippet>608</a>        </span>.properties;
+<a href=#609 id=609 data-nosnippet>609</a>    wav_encoding(<span class="kw-2">&amp;</span>properties).map(|(codec, <span class="kw">_</span>)| codec)
+<a href=#610 id=610 data-nosnippet>610</a>}
+<a href=#611 id=611 data-nosnippet>611</a>
+<a href=#612 id=612 data-nosnippet>612</a><span class="kw">fn </span>wav_encoding(properties: <span class="kw-2">&amp;</span><span class="kw">crate</span>::tags::AudioProperties) -&gt; <span class="prelude-ty">Result</span>&lt;(<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, u8), String&gt; {
+<a href=#613 id=613 data-nosnippet>613</a>    <span class="kw">if </span><span class="macro">matches!</span>(properties.codec.as_str(), <span class="string">"pcm_float" </span>| <span class="string">"fl32" </span>| <span class="string">"fl64"</span>) {
+<a href=#614 id=614 data-nosnippet>614</a>        <span class="kw">return match </span>properties.bit_depth {
+<a href=#615 id=615 data-nosnippet>615</a>            <span class="prelude-val">Some</span>(<span class="number">32</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_f32le"</span>, <span class="number">4</span>)),
+<a href=#616 id=616 data-nosnippet>616</a>            <span class="prelude-val">Some</span>(<span class="number">64</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_f64le"</span>, <span class="number">8</span>)),
+<a href=#617 id=617 data-nosnippet>617</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">Err</span>(<span class="string">"cannot preserve unsupported floating-point WAV precision"</span>.into()),
+<a href=#618 id=618 data-nosnippet>618</a>        };
+<a href=#619 id=619 data-nosnippet>619</a>    }
+<a href=#620 id=620 data-nosnippet>620</a>    <span class="kw">match </span>properties.bit_depth {
+<a href=#621 id=621 data-nosnippet>621</a>        <span class="prelude-val">Some</span>(<span class="number">1</span>..=<span class="number">16</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_s16le"</span>, <span class="number">2</span>)),
+<a href=#622 id=622 data-nosnippet>622</a>        <span class="prelude-val">Some</span>(<span class="number">17</span>..=<span class="number">24</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_s24le"</span>, <span class="number">3</span>)),
+<a href=#623 id=623 data-nosnippet>623</a>        <span class="prelude-val">Some</span>(<span class="number">25</span>..=<span class="number">32</span>) =&gt; <span class="prelude-val">Ok</span>((<span class="string">"pcm_s32le"</span>, <span class="number">4</span>)),
+<a href=#624 id=624 data-nosnippet>624</a>        <span class="kw">_ </span>=&gt; <span class="prelude-val">Err</span>(<span class="string">"cannot preserve unknown or unsupported source PCM precision in WAV"</span>.into()),
+<a href=#625 id=625 data-nosnippet>625</a>    }
+<a href=#626 id=626 data-nosnippet>626</a>}
+<a href=#627 id=627 data-nosnippet>627</a>
+<a href=#628 id=628 data-nosnippet>628</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>estimated_wave_size(properties: <span class="kw-2">&amp;</span><span class="kw">crate</span>::tags::AudioProperties) -&gt; <span class="prelude-ty">Option</span>&lt;u64&gt; {
+<a href=#629 id=629 data-nosnippet>629</a>    <span class="kw">let </span>rate = properties.sample_rate.filter(|<span class="kw-2">&amp;</span>rate| rate &gt; <span class="number">0</span>)<span class="question-mark">?</span>;
+<a href=#630 id=630 data-nosnippet>630</a>    <span class="kw">let </span>channels = properties.channels.filter(|<span class="kw-2">&amp;</span>channels| channels &gt; <span class="number">0</span>)<span class="question-mark">?</span>;
+<a href=#631 id=631 data-nosnippet>631</a>    <span class="kw">let </span>(<span class="kw">_</span>, bytes_per_sample) = wav_encoding(properties).ok()<span class="question-mark">?</span>;
+<a href=#632 id=632 data-nosnippet>632</a>    <span class="comment">// The catalogue can round down to whole milliseconds. WAV still needs
+<a href=#633 id=633 data-nosnippet>633</a>    // every output sample slot regardless of how well the source compresses.
+<a href=#634 id=634 data-nosnippet>634</a>    </span><span class="kw">let </span>duration = u128::from(properties.duration_ms<span class="question-mark">?</span>) + <span class="number">1</span>;
+<a href=#635 id=635 data-nosnippet>635</a>    <span class="kw">let </span>frames = (duration * u128::from(rate)).div_ceil(<span class="number">1000</span>);
+<a href=#636 id=636 data-nosnippet>636</a>    <span class="kw">let </span>bytes = frames * u128::from(channels) * u128::from(bytes_per_sample) + <span class="number">44</span>;
+<a href=#637 id=637 data-nosnippet>637</a>    <span class="prelude-val">Some</span>(u64::try_from(bytes).unwrap_or(u64::MAX))
+<a href=#638 id=638 data-nosnippet>638</a>}
+<a href=#639 id=639 data-nosnippet>639</a>
+<a href=#640 id=640 data-nosnippet>640</a><span class="doccomment">/// Maximum allowance for encoder delay, padding or differing duration estimates.
+<a href=#641 id=641 data-nosnippet>641</a></span><span class="kw">const </span>DURATION_TOLERANCE_MS: u64 = <span class="number">2_000</span>;
+<a href=#642 id=642 data-nosnippet>642</a><span class="doccomment">/// Retain a modest allowance for trimming on tracks shorter than a second.
+<a href=#643 id=643 data-nosnippet>643</a></span><span class="kw">const </span>SHORT_TRACK_MIN_TRIM_TOLERANCE_MS: u64 = <span class="number">250</span>;
+<a href=#644 id=644 data-nosnippet>644</a>
+<a href=#645 id=645 data-nosnippet>645</a><span class="doccomment">/// Checks a converted file the only way a converted file can be checked.
+<a href=#646 id=646 data-nosnippet>646</a>///
+<a href=#647 id=647 data-nosnippet>647</a>/// Comparing checksums is meaningless here: the bytes are different by
+<a href=#648 id=648 data-nosnippet>648</a>/// construction, which is the whole point. What can be checked is that the
+<a href=#649 id=649 data-nosnippet>649</a>/// result is a file this program can read, that it holds audio, and that the
+<a href=#650 id=650 data-nosnippet>650</a>/// audio lasts as long as what went in — which is what catches the failure that
+<a href=#651 id=651 data-nosnippet>651</a>/// actually happens, an encode cut short by a full disk or a killed process.
+<a href=#652 id=652 data-nosnippet>652</a>///
+<a href=#653 id=653 data-nosnippet>653</a>/// It reads the output with Aède's own parsers rather than asking ffmpeg again:
+<a href=#654 id=654 data-nosnippet>654</a>/// a verification that trusts the tool being verified is not one.
+<a href=#655 id=655 data-nosnippet>655</a></span><span class="kw">pub fn </span>verify(destination: <span class="kw-2">&amp;</span>Path, expected_ms: <span class="prelude-ty">Option</span>&lt;u64&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#656 id=656 data-nosnippet>656</a>    <span class="kw">let </span>tags = <span class="kw">crate</span>::tags::read(destination)
+<a href=#657 id=657 data-nosnippet>657</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"what was written cannot be read back: {e}"</span>))<span class="question-mark">?</span>;
+<a href=#658 id=658 data-nosnippet>658</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(written) = tags.properties.duration_ms <span class="kw">else </span>{
+<a href=#659 id=659 data-nosnippet>659</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written has no readable duration"</span>.into());
+<a href=#660 id=660 data-nosnippet>660</a>    };
+<a href=#661 id=661 data-nosnippet>661</a>    <span class="kw">if </span>written == <span class="number">0 </span>{
+<a href=#662 id=662 data-nosnippet>662</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(tags.properties.codec.as_str(), <span class="string">"pcm" </span>| <span class="string">"pcm_float" </span>| <span class="string">"flac"</span>) {
+<a href=#663 id=663 data-nosnippet>663</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written holds no audio"</span>.into());
+<a href=#664 id=664 data-nosnippet>664</a>        }
+<a href=#665 id=665 data-nosnippet>665</a>        verify_submillisecond_pcm(destination)<span class="question-mark">?</span>;
+<a href=#666 id=666 data-nosnippet>666</a>    }
+<a href=#667 id=667 data-nosnippet>667</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(expected) = expected_ms.filter(|ms| <span class="kw-2">*</span>ms &gt; <span class="number">0</span>) <span class="kw">else </span>{
+<a href=#668 id=668 data-nosnippet>668</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#669 id=669 data-nosnippet>669</a>    };
+<a href=#670 id=670 data-nosnippet>670</a>    <span class="comment">// Applying the full two-second shortfall to short tracks could accept
+<a href=#671 id=671 data-nosnippet>671</a>    // an output containing only one frame of the original programme.
+<a href=#672 id=672 data-nosnippet>672</a>    </span><span class="kw">let </span>trim_tolerance = expected
+<a href=#673 id=673 data-nosnippet>673</a>        .div_ceil(<span class="number">2</span>)
+<a href=#674 id=674 data-nosnippet>674</a>        .clamp(SHORT_TRACK_MIN_TRIM_TOLERANCE_MS, DURATION_TOLERANCE_MS);
+<a href=#675 id=675 data-nosnippet>675</a>    <span class="kw">if </span>expected.saturating_sub(written) &gt; trim_tolerance
+<a href=#676 id=676 data-nosnippet>676</a>        || written.saturating_sub(expected) &gt; DURATION_TOLERANCE_MS
+<a href=#677 id=677 data-nosnippet>677</a>    {
+<a href=#678 id=678 data-nosnippet>678</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#679 id=679 data-nosnippet>679</a>            <span class="string">"encoded audio lasts {written} ms, outside the tolerance for a source of {expected} ms"
+<a href=#680 id=680 data-nosnippet>680</a>        </span>));
+<a href=#681 id=681 data-nosnippet>681</a>    }
+<a href=#682 id=682 data-nosnippet>682</a>    <span class="prelude-val">Ok</span>(())
+<a href=#683 id=683 data-nosnippet>683</a>}
+<a href=#684 id=684 data-nosnippet>684</a>
+<a href=#685 id=685 data-nosnippet>685</a><span class="comment">// Millisecond metadata rounds valid short PCM down to zero. Decode that bounded
+<a href=#686 id=686 data-nosnippet>686</a>// duration to distinguish real frames from an empty or inconsistent header.
+<a href=#687 id=687 data-nosnippet>687</a></span><span class="kw">fn </span>verify_submillisecond_pcm(destination: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#688 id=688 data-nosnippet>688</a>    <span class="kw">let </span><span class="kw-2">mut </span>decoder = aede_audio::decode::PcmStreamDecoder::open(destination)
+<a href=#689 id=689 data-nosnippet>689</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"what was written cannot be decoded: {e}"</span>))<span class="question-mark">?</span>;
+<a href=#690 id=690 data-nosnippet>690</a>    <span class="kw">let </span>limit = u64::from(decoder.sample_rate).div_ceil(<span class="number">1000</span>);
+<a href=#691 id=691 data-nosnippet>691</a>    <span class="kw">let </span><span class="kw-2">mut </span>frames = <span class="number">0u64</span>;
+<a href=#692 id=692 data-nosnippet>692</a>    <span class="kw">while let </span><span class="prelude-val">Some</span>(block) = decoder.next_chunk().map_err(|e| e.to_string())<span class="question-mark">? </span>{
+<a href=#693 id=693 data-nosnippet>693</a>        frames += (block.len() / decoder.channels) <span class="kw">as </span>u64;
+<a href=#694 id=694 data-nosnippet>694</a>        <span class="kw">if </span>frames &gt;= limit {
+<a href=#695 id=695 data-nosnippet>695</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"written PCM disagrees with its submillisecond duration"</span>.into());
+<a href=#696 id=696 data-nosnippet>696</a>        }
+<a href=#697 id=697 data-nosnippet>697</a>    }
+<a href=#698 id=698 data-nosnippet>698</a>    <span class="kw">if </span>frames == <span class="number">0 </span>{
+<a href=#699 id=699 data-nosnippet>699</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written holds no audio"</span>.into());
+<a href=#700 id=700 data-nosnippet>700</a>    }
+<a href=#701 id=701 data-nosnippet>701</a>    <span class="prelude-val">Ok</span>(())
+<a href=#702 id=702 data-nosnippet>702</a>}
+<a href=#703 id=703 data-nosnippet>703</a>
+<a href=#704 id=704 data-nosnippet>704</a><span class="attr">#[cfg(test)]
+<a href=#705 id=705 data-nosnippet>705</a>#[path = <span class="string">"transcode_tests.rs"</span>]
+<a href=#706 id=706 data-nosnippet>706</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
