@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_IMPORT_BYTES"],"enum":["Origin","SearchResult"],"fn":["image","origin","retained_image","retained_origin"],"struct":["Identity","Logo"]};

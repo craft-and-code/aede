@@ -1,0 +1,86 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/aede-audio/src/playback/render_settings.rs`."><title>render_settings.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2" crossorigin href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-84e720fa.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="aede_audio" data-themes="" data-resource-suffix="" data-rustdoc-version="1.89.0 (29483883e 2025-08-04)" data-channel="1.89.0" data-search-js="search-92309212.js" data-settings-js="settings-5514c975.js" ><script src="../../../static.files/storage-4e99c027.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fd3af306.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-32bb7600.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-6580c154.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><rustdoc-search></rustdoc-search><section id="main-content" class="content"><div class="main-heading"><h1><div class="sub-heading">aede_audio/playback/</div>render_settings.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-2"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Portable renderer admission; consumers select devices without duplicating policy.
+<a href=#2 id=2 data-nosnippet>2</a></span><span class="kw">use </span><span class="kw">crate</span>::dsp::ResamplingQuality;
+<a href=#3 id=3 data-nosnippet>3</a><span class="kw">pub const </span>TARGET_LUFS_LIMITS: [f64; <span class="number">2</span>] = [-<span class="number">30.</span>, -<span class="number">9.</span>];
+<a href=#4 id=4 data-nosnippet>4</a><span class="kw">pub const </span>BUFFER_MS_LIMITS: [u32; <span class="number">2</span>] = [<span class="number">100</span>, <span class="number">4000</span>];
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">const </span>MIN_PREFILL_MS: u32 = <span class="number">50</span>;
+<a href=#6 id=6 data-nosnippet>6</a><span class="kw">const </span>LIVE_RENDER_AHEAD_MS: u32 = <span class="number">40</span>;
+<a href=#7 id=7 data-nosnippet>7</a><span class="kw">pub const </span>OUTPUT_RATES: [u32; <span class="number">13</span>] = [
+<a href=#8 id=8 data-nosnippet>8</a>    <span class="number">8000</span>, <span class="number">16000</span>, <span class="number">22050</span>, <span class="number">24000</span>, <span class="number">32000</span>, <span class="number">44100</span>, <span class="number">48000</span>, <span class="number">88200</span>, <span class="number">96000</span>, <span class="number">176400</span>, <span class="number">192000</span>, <span class="number">352800</span>, <span class="number">384000</span>,
+<a href=#9 id=9 data-nosnippet>9</a>];
+<a href=#10 id=10 data-nosnippet>10</a><span class="attr">#[derive(Clone, Copy, Debug, PartialEq)]
+<a href=#11 id=11 data-nosnippet>11</a></span><span class="kw">pub struct </span>RenderSettings {
+<a href=#12 id=12 data-nosnippet>12</a>    <span class="kw">pub </span>target_lufs: f64,
+<a href=#13 id=13 data-nosnippet>13</a>    <span class="doccomment">/// None retains the host's ordinary device/source-clock negotiation.
+<a href=#14 id=14 data-nosnippet>14</a>    </span><span class="kw">pub </span>output_rate: <span class="prelude-ty">Option</span>&lt;u32&gt;,
+<a href=#15 id=15 data-nosnippet>15</a>    <span class="kw">pub </span>quality: ResamplingQuality,
+<a href=#16 id=16 data-nosnippet>16</a>    <span class="doccomment">/// Capacity, not a promise of measured end-to-end latency.
+<a href=#17 id=17 data-nosnippet>17</a>    </span><span class="kw">pub </span>buffer_ms: u32,
+<a href=#18 id=18 data-nosnippet>18</a>}
+<a href=#19 id=19 data-nosnippet>19</a><span class="kw">impl </span>Default <span class="kw">for </span>RenderSettings {
+<a href=#20 id=20 data-nosnippet>20</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#21 id=21 data-nosnippet>21</a>        <span class="self">Self </span>{
+<a href=#22 id=22 data-nosnippet>22</a>            target_lufs: <span class="kw">super</span>::TARGET_LUFS,
+<a href=#23 id=23 data-nosnippet>23</a>            output_rate: <span class="prelude-val">None</span>,
+<a href=#24 id=24 data-nosnippet>24</a>            quality: ResamplingQuality::Standard,
+<a href=#25 id=25 data-nosnippet>25</a>            buffer_ms: <span class="number">500</span>,
+<a href=#26 id=26 data-nosnippet>26</a>        }
+<a href=#27 id=27 data-nosnippet>27</a>    }
+<a href=#28 id=28 data-nosnippet>28</a>}
+<a href=#29 id=29 data-nosnippet>29</a><span class="kw">impl </span>RenderSettings {
+<a href=#30 id=30 data-nosnippet>30</a>    <span class="doccomment">/// These controls need a native backend with an observable device clock and queue.
+<a href=#31 id=31 data-nosnippet>31</a>    </span><span class="kw">pub fn </span>requires_native(<span class="self">self</span>) -&gt; bool {
+<a href=#32 id=32 data-nosnippet>32</a>        <span class="self">self</span>.output_rate.is_some() || <span class="self">self</span>.buffer_ms != <span class="self">Self</span>::default().buffer_ms
+<a href=#33 id=33 data-nosnippet>33</a>    }
+<a href=#34 id=34 data-nosnippet>34</a>
+<a href=#35 id=35 data-nosnippet>35</a>    <span class="doccomment">/// Admit wire values before narrowing floating-point precision.
+<a href=#36 id=36 data-nosnippet>36</a>    </span><span class="kw">pub fn </span>admit_target(value: f64) -&gt; <span class="prelude-ty">Result</span>&lt;f64, String&gt; {
+<a href=#37 id=37 data-nosnippet>37</a>        <span class="kw">if </span>!value.is_finite() || !(TARGET_LUFS_LIMITS[<span class="number">0</span>]..=TARGET_LUFS_LIMITS[<span class="number">1</span>]).contains(<span class="kw-2">&amp;</span>value) {
+<a href=#38 id=38 data-nosnippet>38</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Invalid loudness target."</span>.into());
+<a href=#39 id=39 data-nosnippet>39</a>        }
+<a href=#40 id=40 data-nosnippet>40</a>        <span class="prelude-val">Ok</span>(value)
+<a href=#41 id=41 data-nosnippet>41</a>    }
+<a href=#42 id=42 data-nosnippet>42</a>
+<a href=#43 id=43 data-nosnippet>43</a>    <span class="kw">pub fn </span>validate(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#44 id=44 data-nosnippet>44</a>        <span class="kw">if </span>!<span class="self">self</span>.target_lufs.is_finite()
+<a href=#45 id=45 data-nosnippet>45</a>            || !(TARGET_LUFS_LIMITS[<span class="number">0</span>]..=TARGET_LUFS_LIMITS[<span class="number">1</span>]).contains(<span class="kw-2">&amp;</span><span class="self">self</span>.target_lufs)
+<a href=#46 id=46 data-nosnippet>46</a>            || <span class="self">self</span>.output_rate.is_some_and(|r| !OUTPUT_RATES.contains(<span class="kw-2">&amp;</span>r))
+<a href=#47 id=47 data-nosnippet>47</a>            || !(BUFFER_MS_LIMITS[<span class="number">0</span>]..=BUFFER_MS_LIMITS[<span class="number">1</span>]).contains(<span class="kw-2">&amp;</span><span class="self">self</span>.buffer_ms)
+<a href=#48 id=48 data-nosnippet>48</a>        {
+<a href=#49 id=49 data-nosnippet>49</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Invalid renderer settings."</span>.into());
+<a href=#50 id=50 data-nosnippet>50</a>        }
+<a href=#51 id=51 data-nosnippet>51</a>        <span class="prelude-val">Ok</span>(())
+<a href=#52 id=52 data-nosnippet>52</a>    }
+<a href=#53 id=53 data-nosnippet>53</a>    <span class="doccomment">/// The remote source must permit enough unacknowledged PCM to fill the chosen local buffer.
+<a href=#54 id=54 data-nosnippet>54</a>    </span><span class="kw">pub fn </span>transport_window_ms(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u32 {
+<a href=#55 id=55 data-nosnippet>55</a>        <span class="self">self</span>.buffer_ms.saturating_add(<span class="number">500</span>).max(<span class="number">1000</span>)
+<a href=#56 id=56 data-nosnippet>56</a>    }
+<a href=#57 id=57 data-nosnippet>57</a>    <span class="kw">pub fn </span>buffer_frames(<span class="kw-2">&amp;</span><span class="self">self</span>, rate: u32) -&gt; <span class="prelude-ty">Result</span>&lt;usize, String&gt; {
+<a href=#58 id=58 data-nosnippet>58</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
+<a href=#59 id=59 data-nosnippet>59</a>        <span class="kw">if </span>!(<span class="number">8000</span>..=<span class="number">384000</span>).contains(<span class="kw-2">&amp;</span>rate) {
+<a href=#60 id=60 data-nosnippet>60</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Invalid output clock."</span>.into());
+<a href=#61 id=61 data-nosnippet>61</a>        }
+<a href=#62 id=62 data-nosnippet>62</a>        usize::try_from((u64::from(rate) * u64::from(<span class="self">self</span>.buffer_ms)).div_ceil(<span class="number">1000</span>))
+<a href=#63 id=63 data-nosnippet>63</a>            .map_err(|<span class="kw">_</span>| <span class="string">"Output buffer is too large."</span>.into())
+<a href=#64 id=64 data-nosnippet>64</a>    }
+<a href=#65 id=65 data-nosnippet>65</a>    <span class="doccomment">/// Rebuffer one fifth of capacity, with at least 50 ms ready before restarting output.
+<a href=#66 id=66 data-nosnippet>66</a>    </span><span class="kw">pub fn </span>prefill_frames(<span class="kw-2">&amp;</span><span class="self">self</span>, rate: u32) -&gt; <span class="prelude-ty">Result</span>&lt;usize, String&gt; {
+<a href=#67 id=67 data-nosnippet>67</a>        <span class="kw">let </span>floor = (u64::from(rate) * u64::from(MIN_PREFILL_MS)).div_ceil(<span class="number">1000</span>) <span class="kw">as </span>usize;
+<a href=#68 id=68 data-nosnippet>68</a>        <span class="prelude-val">Ok</span>((<span class="self">self</span>.buffer_frames(rate)<span class="question-mark">? </span>/ <span class="number">5</span>).max(floor))
+<a href=#69 id=69 data-nosnippet>69</a>    }
+<a href=#70 id=70 data-nosnippet>70</a>
+<a href=#71 id=71 data-nosnippet>71</a>    <span class="doccomment">/// Maximum already-filtered PCM when the renderer retains its main reserve before live DSP.
+<a href=#72 id=72 data-nosnippet>72</a>    /// Keep three observed device periods available for callback scheduling and filter updates.
+<a href=#73 id=73 data-nosnippet>73</a>    /// Pass zero until the first callback reports its size. The physical ring remains the upper bound.
+<a href=#74 id=74 data-nosnippet>74</a>    </span><span class="kw">pub fn </span>live_output_frames(rate: u32, capacity_frames: usize, callback_frames: usize) -&gt; usize {
+<a href=#75 id=75 data-nosnippet>75</a>        <span class="kw">let </span>floor = (u64::from(rate) * u64::from(LIVE_RENDER_AHEAD_MS)).div_ceil(<span class="number">1000</span>) <span class="kw">as </span>usize;
+<a href=#76 id=76 data-nosnippet>76</a>        capacity_frames.min(floor.max(callback_frames.saturating_mul(<span class="number">3</span>)))
+<a href=#77 id=77 data-nosnippet>77</a>    }
+<a href=#78 id=78 data-nosnippet>78</a>
+<a href=#79 id=79 data-nosnippet>79</a>    <span class="doccomment">/// Startup and recovery reserve for transports configured in whole milliseconds.
+<a href=#80 id=80 data-nosnippet>80</a>    </span><span class="kw">pub fn </span>prefill_ms(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u32 {
+<a href=#81 id=81 data-nosnippet>81</a>        (<span class="self">self</span>.buffer_ms / <span class="number">5</span>).max(MIN_PREFILL_MS)
+<a href=#82 id=82 data-nosnippet>82</a>    }
+<a href=#83 id=83 data-nosnippet>83</a>}
+<a href=#84 id=84 data-nosnippet>84</a><span class="attr">#[cfg(test)]
+<a href=#85 id=85 data-nosnippet>85</a>#[path = <span class="string">"render_settings_tests.rs"</span>]
+<a href=#86 id=86 data-nosnippet>86</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

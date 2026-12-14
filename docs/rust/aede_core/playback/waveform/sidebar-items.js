@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["decode"],"struct":["Waveform"]};
+window.SIDEBAR_ITEMS = {"fn":["decode","decode_catalogue","decode_selected"],"struct":["Waveform"]};

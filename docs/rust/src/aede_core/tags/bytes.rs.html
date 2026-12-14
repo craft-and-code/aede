@@ -137,26 +137,32 @@
 <a href=#137 id=137 data-nosnippet>137</a>    u64::try_from(milliseconds).ok()
 <a href=#138 id=138 data-nosnippet>138</a>}
 <a href=#139 id=139 data-nosnippet>139</a>
-<a href=#140 id=140 data-nosnippet>140</a><span class="doccomment">/// Converts an 80-bit "extended" float (used by AIFF) into an `f64`.
-<a href=#141 id=141 data-nosnippet>141</a></span><span class="kw">pub fn </span>extended80_to_f64(bytes: <span class="kw-2">&amp;</span>[u8]) -&gt; <span class="prelude-ty">Option</span>&lt;f64&gt; {
-<a href=#142 id=142 data-nosnippet>142</a>    <span class="kw">if </span>bytes.len() &lt; <span class="number">10 </span>{
-<a href=#143 id=143 data-nosnippet>143</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#144 id=144 data-nosnippet>144</a>    }
-<a href=#145 id=145 data-nosnippet>145</a>    <span class="kw">let </span>sign = <span class="kw">if </span>bytes[<span class="number">0</span>] &amp; <span class="number">0x80 </span>!= <span class="number">0 </span>{ -<span class="number">1.0 </span>} <span class="kw">else </span>{ <span class="number">1.0 </span>};
-<a href=#146 id=146 data-nosnippet>146</a>    <span class="kw">let </span>exponent = (((bytes[<span class="number">0</span>] &amp; <span class="number">0x7F</span>) <span class="kw">as </span>i32) &lt;&lt; <span class="number">8</span>) | bytes[<span class="number">1</span>] <span class="kw">as </span>i32;
-<a href=#147 id=147 data-nosnippet>147</a>    <span class="kw">let </span><span class="kw-2">mut </span>mantissa = <span class="number">0u64</span>;
-<a href=#148 id=148 data-nosnippet>148</a>    <span class="kw">for </span><span class="kw-2">&amp;</span>b <span class="kw">in </span><span class="kw-2">&amp;</span>bytes[<span class="number">2</span>..<span class="number">10</span>] {
-<a href=#149 id=149 data-nosnippet>149</a>        mantissa = (mantissa &lt;&lt; <span class="number">8</span>) | b <span class="kw">as </span>u64;
+<a href=#140 id=140 data-nosnippet>140</a><span class="doccomment">/// Average encoded bitrate in kbit/s, if it fits the catalogue field.
+<a href=#141 id=141 data-nosnippet>141</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>bitrate_kbps(bytes: u64, milliseconds: u64) -&gt; <span class="prelude-ty">Option</span>&lt;u32&gt; {
+<a href=#142 id=142 data-nosnippet>142</a>    <span class="kw">let </span>bitrate = (u128::from(bytes) * <span class="number">8</span>).checked_div(u128::from(milliseconds))<span class="question-mark">?</span>;
+<a href=#143 id=143 data-nosnippet>143</a>    u32::try_from(bitrate).ok()
+<a href=#144 id=144 data-nosnippet>144</a>}
+<a href=#145 id=145 data-nosnippet>145</a>
+<a href=#146 id=146 data-nosnippet>146</a><span class="doccomment">/// Converts an 80-bit "extended" float (used by AIFF) into an `f64`.
+<a href=#147 id=147 data-nosnippet>147</a></span><span class="kw">pub fn </span>extended80_to_f64(bytes: <span class="kw-2">&amp;</span>[u8]) -&gt; <span class="prelude-ty">Option</span>&lt;f64&gt; {
+<a href=#148 id=148 data-nosnippet>148</a>    <span class="kw">if </span>bytes.len() &lt; <span class="number">10 </span>{
+<a href=#149 id=149 data-nosnippet>149</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
 <a href=#150 id=150 data-nosnippet>150</a>    }
-<a href=#151 id=151 data-nosnippet>151</a>    <span class="kw">if </span>exponent == <span class="number">0 </span>&amp;&amp; mantissa == <span class="number">0 </span>{
-<a href=#152 id=152 data-nosnippet>152</a>        <span class="kw">return </span><span class="prelude-val">Some</span>(<span class="number">0.0</span>);
-<a href=#153 id=153 data-nosnippet>153</a>    }
-<a href=#154 id=154 data-nosnippet>154</a>    <span class="kw">if </span>exponent == <span class="number">0x7FFF </span>{
-<a href=#155 id=155 data-nosnippet>155</a>        <span class="kw">return </span><span class="prelude-val">None</span>; <span class="comment">// infinity or NaN: unusable value
-<a href=#156 id=156 data-nosnippet>156</a>    </span>}
-<a href=#157 id=157 data-nosnippet>157</a>    <span class="prelude-val">Some</span>(sign * (mantissa <span class="kw">as </span>f64) * <span class="number">2f64</span>.powi(exponent - <span class="number">16383 </span>- <span class="number">63</span>))
-<a href=#158 id=158 data-nosnippet>158</a>}
-<a href=#159 id=159 data-nosnippet>159</a>
-<a href=#160 id=160 data-nosnippet>160</a><span class="attr">#[cfg(test)]
-<a href=#161 id=161 data-nosnippet>161</a>#[path = <span class="string">"bytes_tests.rs"</span>]
-<a href=#162 id=162 data-nosnippet>162</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#151 id=151 data-nosnippet>151</a>    <span class="kw">let </span>sign = <span class="kw">if </span>bytes[<span class="number">0</span>] &amp; <span class="number">0x80 </span>!= <span class="number">0 </span>{ -<span class="number">1.0 </span>} <span class="kw">else </span>{ <span class="number">1.0 </span>};
+<a href=#152 id=152 data-nosnippet>152</a>    <span class="kw">let </span>exponent = (((bytes[<span class="number">0</span>] &amp; <span class="number">0x7F</span>) <span class="kw">as </span>i32) &lt;&lt; <span class="number">8</span>) | bytes[<span class="number">1</span>] <span class="kw">as </span>i32;
+<a href=#153 id=153 data-nosnippet>153</a>    <span class="kw">let </span><span class="kw-2">mut </span>mantissa = <span class="number">0u64</span>;
+<a href=#154 id=154 data-nosnippet>154</a>    <span class="kw">for </span><span class="kw-2">&amp;</span>b <span class="kw">in </span><span class="kw-2">&amp;</span>bytes[<span class="number">2</span>..<span class="number">10</span>] {
+<a href=#155 id=155 data-nosnippet>155</a>        mantissa = (mantissa &lt;&lt; <span class="number">8</span>) | b <span class="kw">as </span>u64;
+<a href=#156 id=156 data-nosnippet>156</a>    }
+<a href=#157 id=157 data-nosnippet>157</a>    <span class="kw">if </span>exponent == <span class="number">0 </span>&amp;&amp; mantissa == <span class="number">0 </span>{
+<a href=#158 id=158 data-nosnippet>158</a>        <span class="kw">return </span><span class="prelude-val">Some</span>(<span class="number">0.0</span>);
+<a href=#159 id=159 data-nosnippet>159</a>    }
+<a href=#160 id=160 data-nosnippet>160</a>    <span class="kw">if </span>exponent == <span class="number">0x7FFF </span>{
+<a href=#161 id=161 data-nosnippet>161</a>        <span class="kw">return </span><span class="prelude-val">None</span>; <span class="comment">// infinity or NaN: unusable value
+<a href=#162 id=162 data-nosnippet>162</a>    </span>}
+<a href=#163 id=163 data-nosnippet>163</a>    <span class="prelude-val">Some</span>(sign * (mantissa <span class="kw">as </span>f64) * <span class="number">2f64</span>.powi(exponent - <span class="number">16383 </span>- <span class="number">63</span>))
+<a href=#164 id=164 data-nosnippet>164</a>}
+<a href=#165 id=165 data-nosnippet>165</a>
+<a href=#166 id=166 data-nosnippet>166</a><span class="attr">#[cfg(test)]
+<a href=#167 id=167 data-nosnippet>167</a>#[path = <span class="string">"bytes_tests.rs"</span>]
+<a href=#168 id=168 data-nosnippet>168</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

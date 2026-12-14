@@ -22,12 +22,12 @@
 <a href=#22 id=22 data-nosnippet>22</a>    <span class="kw">let </span>tags = tags::read(path)<span class="question-mark">?</span>;
 <a href=#23 id=23 data-nosnippet>23</a>    <span class="kw">let </span>size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(<span class="number">0</span>);
 <a href=#24 id=24 data-nosnippet>24</a>
-<a href=#25 id=25 data-nosnippet>25</a>    <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(raw));
+<a href=#25 id=25 data-nosnippet>25</a>    <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(<span class="kw-2">&amp;</span>ui::literal(raw)));
 <a href=#26 id=26 data-nosnippet>26</a>    <span class="kw">let </span>p = <span class="kw-2">&amp;</span>tags.properties;
 <a href=#27 id=27 data-nosnippet>27</a>    <span class="kw">let </span><span class="kw-2">mut </span>t = Table::plain(<span class="number">2</span>);
-<a href=#28 id=28 data-nosnippet>28</a>    t.push(<span class="macro">vec!</span>[<span class="string">"Container"</span>.into(), p.container.clone()]);
-<a href=#29 id=29 data-nosnippet>29</a>    t.push(<span class="macro">vec!</span>[<span class="string">"Codec"</span>.into(), p.codec.clone()]);
-<a href=#30 id=30 data-nosnippet>30</a>    t.push(<span class="macro">vec!</span>[<span class="string">"Quality"</span>.into(), p.quality_label()]);
+<a href=#28 id=28 data-nosnippet>28</a>    t.push(<span class="macro">vec!</span>[<span class="string">"Container"</span>.into(), ui::literal(<span class="kw-2">&amp;</span>p.container)]);
+<a href=#29 id=29 data-nosnippet>29</a>    t.push(<span class="macro">vec!</span>[<span class="string">"Codec"</span>.into(), ui::literal(<span class="kw-2">&amp;</span>p.codec)]);
+<a href=#30 id=30 data-nosnippet>30</a>    t.push(<span class="macro">vec!</span>[<span class="string">"Quality"</span>.into(), ui::literal(<span class="kw-2">&amp;</span>p.quality_label())]);
 <a href=#31 id=31 data-nosnippet>31</a>    t.push(<span class="macro">vec!</span>[
 <a href=#32 id=32 data-nosnippet>32</a>        <span class="string">"Sample rate"</span>.into(),
 <a href=#33 id=33 data-nosnippet>33</a>        p.sample_rate
@@ -75,7 +75,7 @@
 <a href=#75 id=75 data-nosnippet>75</a>    } <span class="kw">else </span>{
 <a href=#76 id=76 data-nosnippet>76</a>        <span class="kw">let </span><span class="kw-2">mut </span>t = Table::new(<span class="kw-2">&amp;</span>[<span class="string">"Field"</span>, <span class="string">"Value"</span>]).limit(<span class="number">1</span>, <span class="number">70</span>);
 <a href=#77 id=77 data-nosnippet>77</a>        <span class="kw">for </span>(key, values) <span class="kw">in </span><span class="kw-2">&amp;</span>tags.fields {
-<a href=#78 id=78 data-nosnippet>78</a>            t.push(<span class="macro">vec!</span>[key.clone(), values.join(<span class="string">" / "</span>)]);
+<a href=#78 id=78 data-nosnippet>78</a>            t.push(<span class="macro">vec!</span>[ui::literal(key), ui::literal(<span class="kw-2">&amp;</span>values.join(<span class="string">" / "</span>))]);
 <a href=#79 id=79 data-nosnippet>79</a>        }
 <a href=#80 id=80 data-nosnippet>80</a>        <span class="macro">print!</span>(<span class="string">"{}"</span>, t.render());
 <a href=#81 id=81 data-nosnippet>81</a>    }

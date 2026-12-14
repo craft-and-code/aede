@@ -2,7 +2,7 @@
 <a href=#2 id=2 data-nosnippet>2</a>//! No network, decoder or mastering-to-emotion inference is involved.
 <a href=#3 id=3 data-nosnippet>3</a></span><span class="attr">#![warn(missing_docs)]
 <a href=#4 id=4 data-nosnippet>4</a></span><span class="kw">mod </span>audio_recipes;
-<a href=#5 id=5 data-nosnippet>5</a><span class="kw">pub use </span>audio_recipes::{AudioRecipe, audio_recipes, is_audio_recipe_id};
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">pub use </span>audio_recipes::{AudioRecipe, audio_recipes, is_audio_recipe_id, starter_measure};
 <a href=#6 id=6 data-nosnippet>6</a><span class="kw">pub mod </span>background;
 <a href=#7 id=7 data-nosnippet>7</a><span class="kw">mod </span>model;
 <a href=#8 id=8 data-nosnippet>8</a><span class="kw">pub use </span>model::AcousticModel;
@@ -65,50 +65,75 @@
 <a href=#65 id=65 data-nosnippet>65</a>            <span class="string">"calm"</span>,
 <a href=#66 id=66 data-nosnippet>66</a>            <span class="string">"Relaxation"</span>,
 <a href=#67 id=67 data-nosnippet>67</a>            <span class="macro">vec!</span>[<span class="string">"calm"</span>, <span class="string">"calme"</span>, <span class="string">"relaxation"</span>, <span class="string">"relax"</span>],
-<a href=#68 id=68 data-nosnippet>68</a>            <span class="macro">vec!</span>[<span class="string">"ambient"</span>, <span class="string">"downtempo"</span>, <span class="string">"new age"</span>],
-<a href=#69 id=69 data-nosnippet>69</a>        ),
-<a href=#70 id=70 data-nosnippet>70</a>        (
-<a href=#71 id=71 data-nosnippet>71</a>            <span class="string">"energy"</span>,
-<a href=#72 id=72 data-nosnippet>72</a>            <span class="string">"Energy"</span>,
-<a href=#73 id=73 data-nosnippet>73</a>            <span class="macro">vec!</span>[<span class="string">"energy"</span>, <span class="string">"energie"</span>, <span class="string">"sport"</span>, <span class="string">"workout"</span>, <span class="string">"intense"</span>],
-<a href=#74 id=74 data-nosnippet>74</a>            <span class="macro">vec!</span>[<span class="string">"metal"</span>, <span class="string">"hard rock"</span>, <span class="string">"punk"</span>],
-<a href=#75 id=75 data-nosnippet>75</a>        ),
-<a href=#76 id=76 data-nosnippet>76</a>        (
-<a href=#77 id=77 data-nosnippet>77</a>            <span class="string">"focus"</span>,
-<a href=#78 id=78 data-nosnippet>78</a>            <span class="string">"Focus"</span>,
-<a href=#79 id=79 data-nosnippet>79</a>            <span class="macro">vec!</span>[<span class="string">"focus"</span>, <span class="string">"concentration"</span>, <span class="string">"study"</span>, <span class="string">"travail"</span>, <span class="string">"instrumental"</span>],
-<a href=#80 id=80 data-nosnippet>80</a>            <span class="macro">vec!</span>[<span class="string">"minimal"</span>],
-<a href=#81 id=81 data-nosnippet>81</a>        ),
-<a href=#82 id=82 data-nosnippet>82</a>        (
-<a href=#83 id=83 data-nosnippet>83</a>            <span class="string">"party"</span>,
-<a href=#84 id=84 data-nosnippet>84</a>            <span class="string">"Party"</span>,
-<a href=#85 id=85 data-nosnippet>85</a>            <span class="macro">vec!</span>[<span class="string">"party"</span>, <span class="string">"fete"</span>, <span class="string">"soiree"</span>, <span class="string">"dance"</span>],
-<a href=#86 id=86 data-nosnippet>86</a>            <span class="macro">vec!</span>[<span class="string">"dance"</span>, <span class="string">"disco"</span>],
-<a href=#87 id=87 data-nosnippet>87</a>        ),
-<a href=#88 id=88 data-nosnippet>88</a>        (
-<a href=#89 id=89 data-nosnippet>89</a>            <span class="string">"melancholy"</span>,
-<a href=#90 id=90 data-nosnippet>90</a>            <span class="string">"Melancholy"</span>,
-<a href=#91 id=91 data-nosnippet>91</a>            <span class="macro">vec!</span>[<span class="string">"melancholy"</span>, <span class="string">"melancolie"</span>, <span class="string">"sad"</span>, <span class="string">"triste"</span>],
-<a href=#92 id=92 data-nosnippet>92</a>            <span class="macro">vec!</span>[],
-<a href=#93 id=93 data-nosnippet>93</a>        ),
-<a href=#94 id=94 data-nosnippet>94</a>    ]
-<a href=#95 id=95 data-nosnippet>95</a>    .into_iter()
-<a href=#96 id=96 data-nosnippet>96</a>    .map(|(id, name, tags, genres)| Rule {
-<a href=#97 id=97 data-nosnippet>97</a>        id: id.into(),
-<a href=#98 id=98 data-nosnippet>98</a>        name: name.into(),
-<a href=#99 id=99 data-nosnippet>99</a>        tags: tags.into_iter().map(String::from).collect(),
-<a href=#100 id=100 data-nosnippet>100</a>        genres: genres.into_iter().map(String::from).collect(),
-<a href=#101 id=101 data-nosnippet>101</a>    })
-<a href=#102 id=102 data-nosnippet>102</a>    .collect()
-<a href=#103 id=103 data-nosnippet>103</a>}
-<a href=#104 id=104 data-nosnippet>104</a><span class="attr">#[cfg(test)]
-<a href=#105 id=105 data-nosnippet>105</a>#[path = <span class="string">"rules_tests.rs"</span>]
-<a href=#106 id=106 data-nosnippet>106</a></span><span class="kw">mod </span>tests;
-<a href=#107 id=107 data-nosnippet>107</a>
-<a href=#108 id=108 data-nosnippet>108</a><span class="attr">#[cfg(test)]
-<a href=#109 id=109 data-nosnippet>109</a>#[path = <span class="string">"features_tests.rs"</span>]
-<a href=#110 id=110 data-nosnippet>110</a></span><span class="kw">mod </span>features_tests;
-<a href=#111 id=111 data-nosnippet>111</a>
-<a href=#112 id=112 data-nosnippet>112</a><span class="attr">#[cfg(test)]
-<a href=#113 id=113 data-nosnippet>113</a>#[path = <span class="string">"model_tests.rs"</span>]
-<a href=#114 id=114 data-nosnippet>114</a></span><span class="kw">mod </span>model_tests;</code></pre></div></section></main></body></html>
+<a href=#68 id=68 data-nosnippet>68</a>            <span class="macro">vec!</span>[
+<a href=#69 id=69 data-nosnippet>69</a>                <span class="string">"ambient"</span>,
+<a href=#70 id=70 data-nosnippet>70</a>                <span class="string">"chill out"</span>,
+<a href=#71 id=71 data-nosnippet>71</a>                <span class="string">"chillout"</span>,
+<a href=#72 id=72 data-nosnippet>72</a>                <span class="string">"downtempo"</span>,
+<a href=#73 id=73 data-nosnippet>73</a>                <span class="string">"new age"</span>,
+<a href=#74 id=74 data-nosnippet>74</a>                <span class="string">"trip hop"</span>,
+<a href=#75 id=75 data-nosnippet>75</a>            ],
+<a href=#76 id=76 data-nosnippet>76</a>        ),
+<a href=#77 id=77 data-nosnippet>77</a>        (
+<a href=#78 id=78 data-nosnippet>78</a>            <span class="string">"energy"</span>,
+<a href=#79 id=79 data-nosnippet>79</a>            <span class="string">"Energy"</span>,
+<a href=#80 id=80 data-nosnippet>80</a>            <span class="macro">vec!</span>[<span class="string">"energy"</span>, <span class="string">"energie"</span>, <span class="string">"sport"</span>, <span class="string">"workout"</span>, <span class="string">"intense"</span>],
+<a href=#81 id=81 data-nosnippet>81</a>            <span class="macro">vec!</span>[
+<a href=#82 id=82 data-nosnippet>82</a>                <span class="string">"metal"</span>,
+<a href=#83 id=83 data-nosnippet>83</a>                <span class="string">"hard rock"</span>,
+<a href=#84 id=84 data-nosnippet>84</a>                <span class="string">"punk"</span>,
+<a href=#85 id=85 data-nosnippet>85</a>                <span class="string">"black metal"</span>,
+<a href=#86 id=86 data-nosnippet>86</a>                <span class="string">"heavy metal"</span>,
+<a href=#87 id=87 data-nosnippet>87</a>                <span class="string">"punk rock"</span>,
+<a href=#88 id=88 data-nosnippet>88</a>                <span class="string">"thrash metal"</span>,
+<a href=#89 id=89 data-nosnippet>89</a>            ],
+<a href=#90 id=90 data-nosnippet>90</a>        ),
+<a href=#91 id=91 data-nosnippet>91</a>        (
+<a href=#92 id=92 data-nosnippet>92</a>            <span class="string">"focus"</span>,
+<a href=#93 id=93 data-nosnippet>93</a>            <span class="string">"Focus"</span>,
+<a href=#94 id=94 data-nosnippet>94</a>            <span class="macro">vec!</span>[<span class="string">"focus"</span>, <span class="string">"concentration"</span>, <span class="string">"study"</span>, <span class="string">"travail"</span>, <span class="string">"instrumental"</span>],
+<a href=#95 id=95 data-nosnippet>95</a>            <span class="macro">vec!</span>[
+<a href=#96 id=96 data-nosnippet>96</a>                <span class="string">"minimal"</span>,
+<a href=#97 id=97 data-nosnippet>97</a>                <span class="string">"minimalism"</span>,
+<a href=#98 id=98 data-nosnippet>98</a>                <span class="string">"instrumental"</span>,
+<a href=#99 id=99 data-nosnippet>99</a>                <span class="string">"game soundtrack"</span>,
+<a href=#100 id=100 data-nosnippet>100</a>                <span class="string">"game soundtracks"</span>,
+<a href=#101 id=101 data-nosnippet>101</a>                <span class="string">"video game music"</span>,
+<a href=#102 id=102 data-nosnippet>102</a>                <span class="string">"video game soundtrack"</span>,
+<a href=#103 id=103 data-nosnippet>103</a>                <span class="string">"video game soundtracks"</span>,
+<a href=#104 id=104 data-nosnippet>104</a>                <span class="string">"video games"</span>,
+<a href=#105 id=105 data-nosnippet>105</a>            ],
+<a href=#106 id=106 data-nosnippet>106</a>        ),
+<a href=#107 id=107 data-nosnippet>107</a>        (
+<a href=#108 id=108 data-nosnippet>108</a>            <span class="string">"party"</span>,
+<a href=#109 id=109 data-nosnippet>109</a>            <span class="string">"Party"</span>,
+<a href=#110 id=110 data-nosnippet>110</a>            <span class="macro">vec!</span>[<span class="string">"party"</span>, <span class="string">"fete"</span>, <span class="string">"soiree"</span>, <span class="string">"dance"</span>],
+<a href=#111 id=111 data-nosnippet>111</a>            <span class="macro">vec!</span>[<span class="string">"dance"</span>, <span class="string">"dance pop"</span>, <span class="string">"disco"</span>, <span class="string">"eurodance"</span>, <span class="string">"funk"</span>, <span class="string">"house"</span>],
+<a href=#112 id=112 data-nosnippet>112</a>        ),
+<a href=#113 id=113 data-nosnippet>113</a>        (
+<a href=#114 id=114 data-nosnippet>114</a>            <span class="string">"melancholy"</span>,
+<a href=#115 id=115 data-nosnippet>115</a>            <span class="string">"Melancholy"</span>,
+<a href=#116 id=116 data-nosnippet>116</a>            <span class="macro">vec!</span>[<span class="string">"melancholy"</span>, <span class="string">"melancolie"</span>, <span class="string">"sad"</span>, <span class="string">"triste"</span>],
+<a href=#117 id=117 data-nosnippet>117</a>            <span class="macro">vec!</span>[],
+<a href=#118 id=118 data-nosnippet>118</a>        ),
+<a href=#119 id=119 data-nosnippet>119</a>    ]
+<a href=#120 id=120 data-nosnippet>120</a>    .into_iter()
+<a href=#121 id=121 data-nosnippet>121</a>    .map(|(id, name, tags, genres)| Rule {
+<a href=#122 id=122 data-nosnippet>122</a>        id: id.into(),
+<a href=#123 id=123 data-nosnippet>123</a>        name: name.into(),
+<a href=#124 id=124 data-nosnippet>124</a>        tags: tags.into_iter().map(String::from).collect(),
+<a href=#125 id=125 data-nosnippet>125</a>        genres: genres.into_iter().map(String::from).collect(),
+<a href=#126 id=126 data-nosnippet>126</a>    })
+<a href=#127 id=127 data-nosnippet>127</a>    .collect()
+<a href=#128 id=128 data-nosnippet>128</a>}
+<a href=#129 id=129 data-nosnippet>129</a><span class="attr">#[cfg(test)]
+<a href=#130 id=130 data-nosnippet>130</a>#[path = <span class="string">"rules_tests.rs"</span>]
+<a href=#131 id=131 data-nosnippet>131</a></span><span class="kw">mod </span>tests;
+<a href=#132 id=132 data-nosnippet>132</a>
+<a href=#133 id=133 data-nosnippet>133</a><span class="attr">#[cfg(test)]
+<a href=#134 id=134 data-nosnippet>134</a>#[path = <span class="string">"features_tests.rs"</span>]
+<a href=#135 id=135 data-nosnippet>135</a></span><span class="kw">mod </span>features_tests;
+<a href=#136 id=136 data-nosnippet>136</a>
+<a href=#137 id=137 data-nosnippet>137</a><span class="attr">#[cfg(test)]
+<a href=#138 id=138 data-nosnippet>138</a>#[path = <span class="string">"model_tests.rs"</span>]
+<a href=#139 id=139 data-nosnippet>139</a></span><span class="kw">mod </span>model_tests;</code></pre></div></section></main></body></html>

@@ -58,6 +58,13 @@
     if (group.querySelector('[aria-current="page"]')) group.open = true;
   }
   const normalise = text => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const searchItems = groups.flatMap(group => {
+    const section = group.querySelector("summary").textContent;
+    return [...group.querySelectorAll("[data-nav-item]")].map(item => ({
+      item,
+      label: normalise(section + " " + item.textContent),
+    }));
+  });
   const applySearch = (initial = false) => {
     const terms = normalise(input.value).trim().split(/\s+/).filter(Boolean);
     const wasFiltering = filtering;
@@ -68,8 +75,8 @@
     }
     filtering = terms.length > 0;
     let count = 0;
-    for (const item of sidebar.querySelectorAll("[data-nav-item]")) {
-      item.hidden = !terms.every(term => normalise(item.textContent).includes(term));
+    for (const {item, label} of searchItems) {
+      item.hidden = !terms.every(term => label.includes(term));
       if (!item.hidden) count++;
     }
     for (const bucket of sidebar.querySelectorAll("[data-nav-bucket]")) bucket.hidden = !bucket.querySelector("[data-nav-item]:not([hidden])");
@@ -104,17 +111,13 @@
   document.addEventListener("keydown", event => { if (event.key === "Escape" && menu?.getAttribute("aria-expanded") === "true") { openMenu(false); menu.focus(); } });
   document.addEventListener("click", event => { if (menu && sidebar && !menu.contains(event.target) && !sidebar.contains(event.target)) openMenu(false); });
   for (const link of document.querySelectorAll("[data-language]")) {
-    // Corresponding translated headings have different fragment names. The
-    // build supplies a map when both sources share the same heading outline.
+    // Use the current fragment on each click, including when opening a tab.
+    const mapping = JSON.parse(link.dataset.fragmentMap);
     link.addEventListener("click", () => {
       try { localStorage.setItem("aede-language", link.dataset.language); } catch { /* Explicit link remains usable. */ }
-      if (location.hash && !link.hash) {
-        let identifier;
-        try { identifier = decodeURIComponent(location.hash.slice(1)); } catch { identifier = location.hash.slice(1); }
-        let mapping = {};
-        try { mapping = JSON.parse(link.dataset.fragmentMap || "{}"); } catch { /* Preserve the original fragment when no mapping exists. */ }
-        link.hash = mapping[identifier] || identifier;
-      }
+      let identifier = location.hash.slice(1);
+      try { identifier = decodeURIComponent(identifier); } catch { /* An invalid fragment has no translated target. */ }
+      link.hash = Object.hasOwn(mapping, identifier) ? mapping[identifier] : "";
     });
   }
   const revealFragment = () => {

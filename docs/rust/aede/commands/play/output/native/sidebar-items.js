@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["QUEUE_MILLISECONDS"],"enum":["Producer"],"fn":["format_rank","matching_output","negotiated_format","report_queue","select_config","select_config_without_effects"],"struct":["ExactMapping","NativeOutput","StartState"]};
+window.SIDEBAR_ITEMS = {"constant":["QUEUE_MILLISECONDS"],"enum":["Producer"],"fn":["channel_configs","format_rank","matching_config","matching_output","negotiated_format","report_queue","select_config","select_config_without_effects"],"struct":["CpalOutput","ExactMapping","StartState"]};

@@ -1,0 +1,121 @@
+@startuml
+!pragma layout smetana
+hide circle
+skinparam linetype ortho
+skinparam backgroundColor #FFFFFF
+skinparam classBackgroundColor #EAF3FF
+skinparam classBorderColor #37618C
+skinparam shadowing false
+title Aède — Catalogue SQLite v2 (personal stores remain JSON)
+entity catalog_header {
+  metadata JSON; revision; counts
+}
+entity file {
+  *ordinal : INTEGER PK
+  --
+  path; clock; precision; channels
+  metadata_json : tags and variable metadata
+}
+entity artist {
+  *ordinal : INTEGER PK
+  --
+  name; sort_name; key; mbid
+}
+entity release {
+  *ordinal : INTEGER PK
+  --
+  *album_artist_id : FK
+  *release_group_id : FK
+  title; key; year; folder
+}
+entity release_group {
+  *ordinal : INTEGER PK
+  --
+  title; key; mbid
+}
+entity track {
+  *ordinal : INTEGER PK
+  --
+  *file_id : FK
+  *release_id : FK
+  *recording_id : FK
+  title; disc_no; track_no
+}
+entity recording {
+  *ordinal : INTEGER PK
+  --
+  title; key; isrc; mbid
+}
+entity work {
+  *ordinal : INTEGER PK
+  --
+  title; key; mbid
+}
+entity label {
+  *ordinal : INTEGER PK
+  --
+  name; key; mbid
+}
+entity genre {
+  *ordinal : INTEGER PK
+  --
+  name; key
+}
+entity catalog_entity {
+  *kind; id : composite PK
+}
+entity credit {
+  *ordinal : INTEGER PK
+  --
+  *artist_id : FK
+  *entity_kind; entity_id : FK
+  role; source; metadata_json
+}
+entity relation {
+  *ordinal : INTEGER PK
+  --
+  *source_kind; source_id : FK
+  *target_kind; target_id : FK
+  kind; weight; source
+}
+entity genre_link {
+  *ordinal : INTEGER PK
+  --
+  *genre_id : FK
+  *entity_kind; entity_id : FK
+}
+entity "Ordered links" as ordered #FFF2D6 {
+  *owner; position : composite PK
+  --
+  value : FK or alias text
+  .. Tables ..
+  artist_aliases
+  release_label_ids; release_track_ids
+  release_group_release_ids
+  recording_track_ids; recording_work_ids
+  work_recording_ids
+}
+file ||--o{ track
+artist |o--o{ release
+release_group |o--o{ release
+release |o--o{ track
+recording ||--o{ track
+artist ||--o{ credit
+catalog_entity ||--o{ credit
+catalog_entity ||--o{ relation
+catalog_entity ||--o{ genre_link
+genre ||--o{ genre_link
+recording }o--o{ work : ordered references
+release }o--o{ label : ordered references
+ordered .. release
+note bottom of catalog_entity
+Registry of eight graph entity families.
+Deferred foreign keys validate polymorphic links.
+Full graph validation also checks reverse membership.
+end note
+note bottom of ordered
+Order and accepted repetitions are preserved.
+Per-kind codec views reconstruct JSON on demand.
+No stored generic catalogue row payload.
+end note
+@enduml

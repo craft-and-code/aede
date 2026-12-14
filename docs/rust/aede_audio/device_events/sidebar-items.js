@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["PcmClockWarmup"],"fn":["choose_pcm_clock","pcm_configuration","pcm_configuration_adapting_source","pcm_configuration_for_source","pcm_configuration_preserving_source","pcm_eof_silence","pcm_precision_bits","prepare_pcm_clock","prepare_pcm_clock_with_settling","prepare_pcm_clock_with_warmup","recoverable"],"struct":["DuetPilot"]};

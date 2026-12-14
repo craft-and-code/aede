@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Selection"],"fn":["choose","cover_overrides","editions","representatives","representatives_for","selected","selection"]};

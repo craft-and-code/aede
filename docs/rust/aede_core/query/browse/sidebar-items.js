@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["parse"],"struct":["Filter"]};
+window.SIDEBAR_ITEMS = {"fn":["parse"],"struct":["Filter","TrackFilter","TrackHistogram"]};

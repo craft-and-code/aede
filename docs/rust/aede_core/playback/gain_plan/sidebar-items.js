@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["plan_normalization"],"struct":["GainPlan","LoudnessUpdate","ReadyNormalization"]};
+window.SIDEBAR_ITEMS = {"fn":["plan_normalization","with_album_profile"],"struct":["GainPlan","LoudnessUpdate","ReadyNormalization"]};

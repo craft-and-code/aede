@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_BYTES"],"enum":["Error"],"fn":["discover","is_booklet","read"],"struct":["AlbumSource","Booklet","Video","VideoChunk"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["add","artist_mbid","exclude","removable","remove"]};

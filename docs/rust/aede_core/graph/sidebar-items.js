@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["edges","select"],"struct":["GraphEdge","RelationRef"]};
+window.SIDEBAR_ITEMS = {"fn":["credit_artist_reference","edges","select"],"struct":["GraphEdge","RelationRef"]};

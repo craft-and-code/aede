@@ -12,12 +12,12 @@
 <a href=#12 id=12 data-nosnippet>12</a>
 <a href=#13 id=13 data-nosnippet>13</a><span class="doccomment">/// Optional broad tone controls, each limited to ±12 dB.
 <a href=#14 id=14 data-nosnippet>14</a>///
-<a href=#15 id=15 data-nosnippet>15</a>/// Flat controls bypass both filters exactly. Replacing controls starts fresh
-<a href=#16 id=16 data-nosnippet>16</a>/// filter state and should be done between streams, not mid-block.
+<a href=#15 id=15 data-nosnippet>15</a>/// Flat controls bypass both filters exactly. Fixed replacement starts fresh state;
+<a href=#16 id=16 data-nosnippet>16</a>/// Dsp::transition_tone prepares a short frame-linked crossfade for live editing.
 <a href=#17 id=17 data-nosnippet>17</a></span><span class="attr">#[derive(Clone, Copy, Debug, PartialEq)]
 <a href=#18 id=18 data-nosnippet>18</a></span><span class="kw">pub struct </span>ToneControls {
-<a href=#19 id=19 data-nosnippet>19</a>    bass_db: f32,
-<a href=#20 id=20 data-nosnippet>20</a>    treble_db: f32,
+<a href=#19 id=19 data-nosnippet>19</a>    bass_db: f64,
+<a href=#20 id=20 data-nosnippet>20</a>    treble_db: f64,
 <a href=#21 id=21 data-nosnippet>21</a>}
 <a href=#22 id=22 data-nosnippet>22</a>
 <a href=#23 id=23 data-nosnippet>23</a><span class="kw">impl </span>ToneControls {
@@ -26,7 +26,7 @@
 <a href=#26 id=26 data-nosnippet>26</a>        treble_db: <span class="number">0.0</span>,
 <a href=#27 id=27 data-nosnippet>27</a>    };
 <a href=#28 id=28 data-nosnippet>28</a>
-<a href=#29 id=29 data-nosnippet>29</a>    <span class="kw">pub fn </span>new(bass_db: f32, treble_db: f32) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DspError&gt; {
+<a href=#29 id=29 data-nosnippet>29</a>    <span class="kw">pub fn </span>new(bass_db: f64, treble_db: f64) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DspError&gt; {
 <a href=#30 id=30 data-nosnippet>30</a>        <span class="kw">if </span>!bass_db.is_finite()
 <a href=#31 id=31 data-nosnippet>31</a>            || !treble_db.is_finite()
 <a href=#32 id=32 data-nosnippet>32</a>            || !(-<span class="number">12.0</span>..=<span class="number">12.0</span>).contains(<span class="kw-2">&amp;</span>bass_db)
@@ -37,11 +37,11 @@
 <a href=#37 id=37 data-nosnippet>37</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{ bass_db, treble_db })
 <a href=#38 id=38 data-nosnippet>38</a>    }
 <a href=#39 id=39 data-nosnippet>39</a>
-<a href=#40 id=40 data-nosnippet>40</a>    <span class="kw">pub fn </span>bass_db(<span class="self">self</span>) -&gt; f32 {
+<a href=#40 id=40 data-nosnippet>40</a>    <span class="kw">pub fn </span>bass_db(<span class="self">self</span>) -&gt; f64 {
 <a href=#41 id=41 data-nosnippet>41</a>        <span class="self">self</span>.bass_db
 <a href=#42 id=42 data-nosnippet>42</a>    }
 <a href=#43 id=43 data-nosnippet>43</a>
-<a href=#44 id=44 data-nosnippet>44</a>    <span class="kw">pub fn </span>treble_db(<span class="self">self</span>) -&gt; f32 {
+<a href=#44 id=44 data-nosnippet>44</a>    <span class="kw">pub fn </span>treble_db(<span class="self">self</span>) -&gt; f64 {
 <a href=#45 id=45 data-nosnippet>45</a>        <span class="self">self</span>.treble_db
 <a href=#46 id=46 data-nosnippet>46</a>    }
 <a href=#47 id=47 data-nosnippet>47</a>
@@ -54,7 +54,7 @@
 <a href=#54 id=54 data-nosnippet>54</a>    /// A 6 dB bass boost and 3 dB treble boost reserve 9 dB. This is a
 <a href=#55 id=55 data-nosnippet>55</a>    /// steady-state bound; filter transients or bad source peaks can still
 <a href=#56 id=56 data-nosnippet>56</a>    /// cross full scale, so the final output guard remains required.
-<a href=#57 id=57 data-nosnippet>57</a>    </span><span class="kw">pub fn </span>safe_preamp_db(<span class="self">self</span>) -&gt; f32 {
+<a href=#57 id=57 data-nosnippet>57</a>    </span><span class="kw">pub fn </span>safe_preamp_db(<span class="self">self</span>) -&gt; f64 {
 <a href=#58 id=58 data-nosnippet>58</a>        -<span class="self">self</span>.bass_db.max(<span class="number">0.0</span>) - <span class="self">self</span>.treble_db.max(<span class="number">0.0</span>)
 <a href=#59 id=59 data-nosnippet>59</a>    }
 <a href=#60 id=60 data-nosnippet>60</a>}
@@ -98,7 +98,7 @@
 <a href=#98 id=98 data-nosnippet>98</a><span class="kw">fn </span>shelf(
 <a href=#99 id=99 data-nosnippet>99</a>    sample_rate: u32,
 <a href=#100 id=100 data-nosnippet>100</a>    midpoint_hz: f64,
-<a href=#101 id=101 data-nosnippet>101</a>    gain_db: f32,
+<a href=#101 id=101 data-nosnippet>101</a>    gain_db: f64,
 <a href=#102 id=102 data-nosnippet>102</a>    high: bool,
 <a href=#103 id=103 data-nosnippet>103</a>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Coefficients&lt;f64&gt;&gt;, DspError&gt; {
 <a href=#104 id=104 data-nosnippet>104</a>    <span class="kw">if </span>gain_db == <span class="number">0.0 </span>{
@@ -107,9 +107,9 @@
 <a href=#107 id=107 data-nosnippet>107</a>    <span class="kw">let </span>rate = f64::from(sample_rate);
 <a href=#108 id=108 data-nosnippet>108</a>    <span class="kw">let </span>midpoint = midpoint_hz.min(rate * MAX_CORNER_FRACTION);
 <a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">let </span>kind = <span class="kw">if </span>high {
-<a href=#110 id=110 data-nosnippet>110</a>        Type::HighShelf(f64::from(gain_db))
+<a href=#110 id=110 data-nosnippet>110</a>        Type::HighShelf(gain_db)
 <a href=#111 id=111 data-nosnippet>111</a>    } <span class="kw">else </span>{
-<a href=#112 id=112 data-nosnippet>112</a>        Type::LowShelf(f64::from(gain_db))
+<a href=#112 id=112 data-nosnippet>112</a>        Type::LowShelf(gain_db)
 <a href=#113 id=113 data-nosnippet>113</a>    };
 <a href=#114 id=114 data-nosnippet>114</a>    <span class="comment">// Q = 1/sqrt(2) corresponds to the monotonic S=1 shelf in the W3C
 <a href=#115 id=115 data-nosnippet>115</a>    // Audio EQ Cookbook. Coefficients are prepared outside the PCM loop.

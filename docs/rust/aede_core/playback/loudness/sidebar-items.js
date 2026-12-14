@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["from_flaccompagnon","identity","measure_programme","measure_track"],"struct":["CachedProgramme","CachedTrack","Measurement","ProgrammeFile"]};
+window.SIDEBAR_ITEMS = {"fn":["from_flaccompagnon","identity","identity_decoding","identity_selected","identity_with_rate","measure_programme","measure_track","retained_album_measurement"],"struct":["CachedProgramme","CachedTrack","Measurement","ProgrammeFile"]};

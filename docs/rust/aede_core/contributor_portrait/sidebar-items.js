@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["attribution","discover_filename","image","valid_filename"],"struct":["Attribution","Download"]};

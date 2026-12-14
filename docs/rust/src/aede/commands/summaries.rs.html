@@ -67,11 +67,11 @@
 <a href=#67 id=67 data-nosnippet>67</a>        </span><span class="kw">if </span>!wanted.is_empty() || !asked.scope.is_empty() {
 <a href=#68 id=68 data-nosnippet>68</a>            <span class="macro">println!</span>(
 <a href=#69 id=69 data-nosnippet>69</a>                <span class="string">"  {}"</span>,
-<a href=#70 id=70 data-nosnippet>70</a>                ui::dim(<span class="kw-2">&amp;</span><span class="kw">super</span>::fetch::nothing_named(
+<a href=#70 id=70 data-nosnippet>70</a>                ui::dim(<span class="kw-2">&amp;</span>ui::literal(<span class="kw-2">&amp;</span><span class="kw">super</span>::fetch::nothing_named(
 <a href=#71 id=71 data-nosnippet>71</a>                    wanted,
 <a href=#72 id=72 data-nosnippet>72</a>                    asked.scope,
 <a href=#73 id=73 data-nosnippet>73</a>                    <span class="self">self</span>::targets(held, wanted, asked.scope, <span class="bool-val">true</span>, catalog, langs).len()
-<a href=#74 id=74 data-nosnippet>74</a>                ))
+<a href=#74 id=74 data-nosnippet>74</a>                )))
 <a href=#75 id=75 data-nosnippet>75</a>            );
 <a href=#76 id=76 data-nosnippet>76</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(());
 <a href=#77 id=77 data-nosnippet>77</a>        }
@@ -303,73 +303,74 @@
 <a href=#303 id=303 data-nosnippet>303</a>        };
 <a href=#304 id=304 data-nosnippet>304</a>        <span class="kw">let </span>entity = record.entity();
 <a href=#305 id=305 data-nosnippet>305</a>        <span class="kw">if </span>!again
-<a href=#306 id=306 data-nosnippet>306</a>            &amp;&amp; held.get(<span class="kw-2">&amp;</span>entity, wikipedia::SOURCE).is_some_and(|cached| {
-<a href=#307 id=307 data-nosnippet>307</a>                <span class="kw">if </span>cached.source_id.as_deref() != <span class="prelude-val">Some</span>(id.as_str()) {
-<a href=#308 id=308 data-nosnippet>308</a>                    <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#309 id=309 data-nosnippet>309</a>                }
-<a href=#310 id=310 data-nosnippet>310</a>                <span class="kw">if </span>held
-<a href=#311 id=311 data-nosnippet>311</a>                    .review_for(cached)
-<a href=#312 id=312 data-nosnippet>312</a>                    .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
-<a href=#313 id=313 data-nosnippet>313</a>                {
-<a href=#314 id=314 data-nosnippet>314</a>                    <span class="kw">return </span><span class="bool-val">true</span>;
-<a href=#315 id=315 data-nosnippet>315</a>                }
-<a href=#316 id=316 data-nosnippet>316</a>                <span class="kw">let </span>(summary, completed) = <span class="kw">match </span><span class="kw-2">&amp;</span>cached.facts {
-<a href=#317 id=317 data-nosnippet>317</a>                    Facts::Artist(facts) =&gt; (<span class="kw-2">&amp;</span>facts.summary, <span class="kw-2">&amp;</span>facts.summary_languages),
-<a href=#318 id=318 data-nosnippet>318</a>                    Facts::Label(facts) =&gt; (<span class="kw-2">&amp;</span>facts.summary, <span class="kw-2">&amp;</span>facts.summary_languages),
-<a href=#319 id=319 data-nosnippet>319</a>                    <span class="kw">_ </span>=&gt; <span class="kw">return </span><span class="bool-val">false</span>,
-<a href=#320 id=320 data-nosnippet>320</a>                };
-<a href=#321 id=321 data-nosnippet>321</a>                <span class="comment">// A preferred-language legacy extract is already sufficient. An English
-<a href=#322 id=322 data-nosnippet>322</a>                // fallback or empty answer is complete only for its recorded preference.
-<a href=#323 id=323 data-nosnippet>323</a>                </span>completed == langs
-<a href=#324 id=324 data-nosnippet>324</a>                    || summary
-<a href=#325 id=325 data-nosnippet>325</a>                        .as_ref()
-<a href=#326 id=326 data-nosnippet>326</a>                        .is_some_and(|prose| <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>prose.lang) == langs.first())
-<a href=#327 id=327 data-nosnippet>327</a>            })
-<a href=#328 id=328 data-nosnippet>328</a>        {
-<a href=#329 id=329 data-nosnippet>329</a>            <span class="kw">continue</span>;
-<a href=#330 id=330 data-nosnippet>330</a>        }
-<a href=#331 id=331 data-nosnippet>331</a>        targets.push(Target {
-<a href=#332 id=332 data-nosnippet>332</a>            <span class="comment">// The key is the artist's normalised name, which is also the only
-<a href=#333 id=333 data-nosnippet>333</a>            // name this pass has: it never reads the catalog.
-<a href=#334 id=334 data-nosnippet>334</a>            </span>name: entity.key.clone(),
-<a href=#335 id=335 data-nosnippet>335</a>            entity,
-<a href=#336 id=336 data-nosnippet>336</a>            id,
-<a href=#337 id=337 data-nosnippet>337</a>        });
-<a href=#338 id=338 data-nosnippet>338</a>    }
-<a href=#339 id=339 data-nosnippet>339</a>    targets
-<a href=#340 id=340 data-nosnippet>340</a>}
-<a href=#341 id=341 data-nosnippet>341</a>
-<a href=#342 id=342 data-nosnippet>342</a><span class="doccomment">/// The languages to look for an article in, best first.
-<a href=#343 id=343 data-nosnippet>343</a>///
-<a href=#344 id=344 data-nosnippet>344</a>/// Taken from the environment rather than from an option: a French reader
-<a href=#345 id=345 data-nosnippet>345</a>/// wants the French article, and asking them to say so on every run is a way
-<a href=#346 id=346 data-nosnippet>346</a>/// of making sure they get the English one. `fr_FR.UTF-8` and `fr` both mean
-<a href=#347 id=347 data-nosnippet>347</a>/// French; anything unrecognisable is ignored rather than sent out as a
-<a href=#348 id=348 data-nosnippet>348</a>/// hostname that does not exist.
-<a href=#349 id=349 data-nosnippet>349</a>///
-<a href=#350 id=350 data-nosnippet>350</a>/// English is always last, because for a great many artists it is the only
-<a href=#351 id=351 data-nosnippet>351</a>/// article there is — and it is only *last*, so it never displaces a reader's
-<a href=#352 id=352 data-nosnippet>352</a>/// own language when both exist.
-<a href=#353 id=353 data-nosnippet>353</a></span><span class="kw">pub fn </span>preferred_langs(locale: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;) -&gt; Vec&lt;String&gt; {
-<a href=#354 id=354 data-nosnippet>354</a>    <span class="kw">let </span><span class="kw-2">mut </span>langs: Vec&lt;String&gt; = Vec::new();
-<a href=#355 id=355 data-nosnippet>355</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(code) = locale
-<a href=#356 id=356 data-nosnippet>356</a>        .map(|l| l.split([<span class="string">'_'</span>, <span class="string">'.'</span>, <span class="string">'@'</span>]).next().unwrap_or(<span class="string">""</span>).to_lowercase())
-<a href=#357 id=357 data-nosnippet>357</a>        .filter(|c| c.len() == <span class="number">2 </span>&amp;&amp; c.bytes().all(|b| b.is_ascii_lowercase()))
-<a href=#358 id=358 data-nosnippet>358</a>    {
-<a href=#359 id=359 data-nosnippet>359</a>        langs.push(code);
-<a href=#360 id=360 data-nosnippet>360</a>    }
-<a href=#361 id=361 data-nosnippet>361</a>    <span class="kw">for </span>fallback <span class="kw">in </span>wikipedia::FALLBACK_LANGS {
-<a href=#362 id=362 data-nosnippet>362</a>        <span class="kw">if </span>!langs.iter().any(|l| l == fallback) {
-<a href=#363 id=363 data-nosnippet>363</a>            langs.push(fallback.to_string());
-<a href=#364 id=364 data-nosnippet>364</a>        }
-<a href=#365 id=365 data-nosnippet>365</a>    }
-<a href=#366 id=366 data-nosnippet>366</a>    langs
-<a href=#367 id=367 data-nosnippet>367</a>}
-<a href=#368 id=368 data-nosnippet>368</a>
-<a href=#369 id=369 data-nosnippet>369</a><span class="attr">#[cfg(test)]
-<a href=#370 id=370 data-nosnippet>370</a>#[path = <span class="string">"summaries_tests.rs"</span>]
-<a href=#371 id=371 data-nosnippet>371</a></span><span class="kw">mod </span>tests;
-<a href=#372 id=372 data-nosnippet>372</a>
-<a href=#373 id=373 data-nosnippet>373</a><span class="attr">#[cfg(test)]
-<a href=#374 id=374 data-nosnippet>374</a>#[path = <span class="string">"summary_language_tests.rs"</span>]
-<a href=#375 id=375 data-nosnippet>375</a></span><span class="kw">mod </span>language_tests;</code></pre></div></section></main></body></html>
+<a href=#306 id=306 data-nosnippet>306</a>            &amp;&amp; held
+<a href=#307 id=307 data-nosnippet>307</a>                .review_for_identity(<span class="kw-2">&amp;</span>entity, wikipedia::SOURCE, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>id))
+<a href=#308 id=308 data-nosnippet>308</a>                .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
+<a href=#309 id=309 data-nosnippet>309</a>        {
+<a href=#310 id=310 data-nosnippet>310</a>            <span class="kw">continue</span>;
+<a href=#311 id=311 data-nosnippet>311</a>        }
+<a href=#312 id=312 data-nosnippet>312</a>        <span class="kw">if </span>!again
+<a href=#313 id=313 data-nosnippet>313</a>            &amp;&amp; held.get(<span class="kw-2">&amp;</span>entity, wikipedia::SOURCE).is_some_and(|cached| {
+<a href=#314 id=314 data-nosnippet>314</a>                <span class="kw">if </span>cached.source_id.as_deref() != <span class="prelude-val">Some</span>(id.as_str()) {
+<a href=#315 id=315 data-nosnippet>315</a>                    <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#316 id=316 data-nosnippet>316</a>                }
+<a href=#317 id=317 data-nosnippet>317</a>                <span class="kw">let </span>(summary, completed) = <span class="kw">match </span><span class="kw-2">&amp;</span>cached.facts {
+<a href=#318 id=318 data-nosnippet>318</a>                    Facts::Artist(facts) =&gt; (<span class="kw-2">&amp;</span>facts.summary, <span class="kw-2">&amp;</span>facts.summary_languages),
+<a href=#319 id=319 data-nosnippet>319</a>                    Facts::Label(facts) =&gt; (<span class="kw-2">&amp;</span>facts.summary, <span class="kw-2">&amp;</span>facts.summary_languages),
+<a href=#320 id=320 data-nosnippet>320</a>                    <span class="kw">_ </span>=&gt; <span class="kw">return </span><span class="bool-val">false</span>,
+<a href=#321 id=321 data-nosnippet>321</a>                };
+<a href=#322 id=322 data-nosnippet>322</a>                <span class="comment">// A preferred-language legacy extract is already sufficient. An English
+<a href=#323 id=323 data-nosnippet>323</a>                // fallback or empty answer is complete only for its recorded preference.
+<a href=#324 id=324 data-nosnippet>324</a>                </span>completed == langs
+<a href=#325 id=325 data-nosnippet>325</a>                    || summary
+<a href=#326 id=326 data-nosnippet>326</a>                        .as_ref()
+<a href=#327 id=327 data-nosnippet>327</a>                        .is_some_and(|prose| <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>prose.lang) == langs.first())
+<a href=#328 id=328 data-nosnippet>328</a>            })
+<a href=#329 id=329 data-nosnippet>329</a>        {
+<a href=#330 id=330 data-nosnippet>330</a>            <span class="kw">continue</span>;
+<a href=#331 id=331 data-nosnippet>331</a>        }
+<a href=#332 id=332 data-nosnippet>332</a>        targets.push(Target {
+<a href=#333 id=333 data-nosnippet>333</a>            <span class="comment">// The key is the artist's normalised name, which is also the only
+<a href=#334 id=334 data-nosnippet>334</a>            // name this pass has: it never reads the catalog.
+<a href=#335 id=335 data-nosnippet>335</a>            </span>name: entity.key.clone(),
+<a href=#336 id=336 data-nosnippet>336</a>            entity,
+<a href=#337 id=337 data-nosnippet>337</a>            id,
+<a href=#338 id=338 data-nosnippet>338</a>        });
+<a href=#339 id=339 data-nosnippet>339</a>    }
+<a href=#340 id=340 data-nosnippet>340</a>    targets
+<a href=#341 id=341 data-nosnippet>341</a>}
+<a href=#342 id=342 data-nosnippet>342</a>
+<a href=#343 id=343 data-nosnippet>343</a><span class="doccomment">/// The languages to look for an article in, best first.
+<a href=#344 id=344 data-nosnippet>344</a>///
+<a href=#345 id=345 data-nosnippet>345</a>/// Taken from the environment rather than from an option: a French reader
+<a href=#346 id=346 data-nosnippet>346</a>/// wants the French article, and asking them to say so on every run is a way
+<a href=#347 id=347 data-nosnippet>347</a>/// of making sure they get the English one. `fr_FR.UTF-8` and `fr` both mean
+<a href=#348 id=348 data-nosnippet>348</a>/// French; anything unrecognisable is ignored rather than sent out as a
+<a href=#349 id=349 data-nosnippet>349</a>/// hostname that does not exist.
+<a href=#350 id=350 data-nosnippet>350</a>///
+<a href=#351 id=351 data-nosnippet>351</a>/// English is always last, because for a great many artists it is the only
+<a href=#352 id=352 data-nosnippet>352</a>/// article there is — and it is only *last*, so it never displaces a reader's
+<a href=#353 id=353 data-nosnippet>353</a>/// own language when both exist.
+<a href=#354 id=354 data-nosnippet>354</a></span><span class="kw">pub fn </span>preferred_langs(locale: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;) -&gt; Vec&lt;String&gt; {
+<a href=#355 id=355 data-nosnippet>355</a>    <span class="kw">let </span><span class="kw-2">mut </span>langs: Vec&lt;String&gt; = Vec::new();
+<a href=#356 id=356 data-nosnippet>356</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(code) = locale
+<a href=#357 id=357 data-nosnippet>357</a>        .map(|l| l.split([<span class="string">'_'</span>, <span class="string">'.'</span>, <span class="string">'@'</span>]).next().unwrap_or(<span class="string">""</span>).to_lowercase())
+<a href=#358 id=358 data-nosnippet>358</a>        .filter(|c| c.len() == <span class="number">2 </span>&amp;&amp; c.bytes().all(|b| b.is_ascii_lowercase()))
+<a href=#359 id=359 data-nosnippet>359</a>    {
+<a href=#360 id=360 data-nosnippet>360</a>        langs.push(code);
+<a href=#361 id=361 data-nosnippet>361</a>    }
+<a href=#362 id=362 data-nosnippet>362</a>    <span class="kw">for </span>fallback <span class="kw">in </span>wikipedia::FALLBACK_LANGS {
+<a href=#363 id=363 data-nosnippet>363</a>        <span class="kw">if </span>!langs.iter().any(|l| l == fallback) {
+<a href=#364 id=364 data-nosnippet>364</a>            langs.push(fallback.to_string());
+<a href=#365 id=365 data-nosnippet>365</a>        }
+<a href=#366 id=366 data-nosnippet>366</a>    }
+<a href=#367 id=367 data-nosnippet>367</a>    langs
+<a href=#368 id=368 data-nosnippet>368</a>}
+<a href=#369 id=369 data-nosnippet>369</a>
+<a href=#370 id=370 data-nosnippet>370</a><span class="attr">#[cfg(test)]
+<a href=#371 id=371 data-nosnippet>371</a>#[path = <span class="string">"summaries_tests.rs"</span>]
+<a href=#372 id=372 data-nosnippet>372</a></span><span class="kw">mod </span>tests;
+<a href=#373 id=373 data-nosnippet>373</a>
+<a href=#374 id=374 data-nosnippet>374</a><span class="attr">#[cfg(test)]
+<a href=#375 id=375 data-nosnippet>375</a>#[path = <span class="string">"summary_language_tests.rs"</span>]
+<a href=#376 id=376 data-nosnippet>376</a></span><span class="kw">mod </span>language_tests;</code></pre></div></section></main></body></html>

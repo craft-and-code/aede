@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"mod":["decode","format","queue","transport"]};
+window.SIDEBAR_ITEMS = {"mod":["alsa_hw","decode","device_events","device_samples","dop","dsd","exact_output","exact_session","format","integer","integer_output","integer_transport","integrity","integrity_pcm","latency","loudness","native","output_tail","pcm_wave","playback","queue","transport"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Command","Content","FileTagOperation","MoodOperation","MtvOperation","PodcastOperation","Preference","Protocol","QueueOperation","RadioOperation","SearchKind","TelevisionOperation","ViewerOperation"],"fn":["playback_reference"],"struct":["Filters","TagDraft"]};

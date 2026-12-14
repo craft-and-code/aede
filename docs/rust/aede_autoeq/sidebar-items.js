@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DATA_REVISION","MAX_INDEX_BYTES","MAX_QUERY_BYTES","NOTICE","PAGE_SIZE"],"fn":["editor_reply","shared"],"struct":["Catalogue","Downloaded","Index","Record"],"trait":["Fetch"]};

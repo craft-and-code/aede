@@ -119,14 +119,33 @@
 <a href=#119 id=119 data-nosnippet>119</a>
 <a href=#120 id=120 data-nosnippet>120</a><span class="kw">pub fn </span>cast(args: <span class="kw-2">&amp;</span>Args) -&gt; Res {
 <a href=#121 id=121 data-nosnippet>121</a>    <span class="kw">let </span>options = options(args)<span class="question-mark">?</span>;
-<a href=#122 id=122 data-nosnippet>122</a>    <span class="kw">let </span>paths = <span class="kw">super</span>::play::selected_paths(args)<span class="question-mark">?</span>;
-<a href=#123 id=123 data-nosnippet>123</a>    <span class="macro">println!</span>(
-<a href=#124 id=124 data-nosnippet>124</a>        <span class="string">"Casting {} selection occurrence(s); original audio, device decoding"</span>,
-<a href=#125 id=125 data-nosnippet>125</a>        paths.len()
-<a href=#126 id=126 data-nosnippet>126</a>    );
-<a href=#127 id=127 data-nosnippet>127</a>    aede_devices::cast(options, paths).map_err(Into::into)
-<a href=#128 id=128 data-nosnippet>128</a>}
-<a href=#129 id=129 data-nosnippet>129</a>
-<a href=#130 id=130 data-nosnippet>130</a><span class="attr">#[cfg(test)]
-<a href=#131 id=131 data-nosnippet>131</a>#[path = <span class="string">"devices_tests.rs"</span>]
-<a href=#132 id=132 data-nosnippet>132</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#122 id=122 data-nosnippet>122</a>    <span class="kw">if </span>args.has(<span class="string">"dsp-profile"</span>) &amp;&amp; args.value(<span class="string">"dsp-profile"</span>).is_none() {
+<a href=#123 id=123 data-nosnippet>123</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"--dsp-profile needs a file path"</span>.into());
+<a href=#124 id=124 data-nosnippet>124</a>    }
+<a href=#125 id=125 data-nosnippet>125</a>    <span class="kw">if </span>args.value(<span class="string">"original"</span>).is_some() {
+<a href=#126 id=126 data-nosnippet>126</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"--original takes no value"</span>.into());
+<a href=#127 id=127 data-nosnippet>127</a>    }
+<a href=#128 id=128 data-nosnippet>128</a>    <span class="kw">if </span>args.has(<span class="string">"original"</span>) &amp;&amp; args.has(<span class="string">"dsp-profile"</span>) {
+<a href=#129 id=129 data-nosnippet>129</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"--original cannot apply --dsp-profile"</span>.into());
+<a href=#130 id=130 data-nosnippet>130</a>    }
+<a href=#131 id=131 data-nosnippet>131</a>    <span class="kw">let </span>paths = <span class="kw">super</span>::play::selected_paths(args)<span class="question-mark">?</span>;
+<a href=#132 id=132 data-nosnippet>132</a>    <span class="kw">if </span>!args.has(<span class="string">"dsp-profile"</span>) {
+<a href=#133 id=133 data-nosnippet>133</a>        <span class="macro">println!</span>(<span class="string">"Casting {} original audio occurrence(s)"</span>, paths.len());
+<a href=#134 id=134 data-nosnippet>134</a>        aede_devices::cast(options, paths).map_err(Into::into)
+<a href=#135 id=135 data-nosnippet>135</a>    } <span class="kw">else </span>{
+<a href=#136 id=136 data-nosnippet>136</a>        <span class="kw">let </span>profile = args
+<a href=#137 id=137 data-nosnippet>137</a>            .value(<span class="string">"dsp-profile"</span>)
+<a href=#138 id=138 data-nosnippet>138</a>            .map(|path| aede_audio::playback::PlaybackProfile::load(std::path::Path::new(path)))
+<a href=#139 id=139 data-nosnippet>139</a>            .transpose()<span class="question-mark">?
+<a href=#140 id=140 data-nosnippet>140</a>            </span>.unwrap_or_else(aede_audio::playback::PlaybackProfile::neutral);
+<a href=#141 id=141 data-nosnippet>141</a>        <span class="macro">println!</span>(
+<a href=#142 id=142 data-nosnippet>142</a>            <span class="string">"Rendering {} occurrence(s) through float64 DSP to WAV with admitted source precision"</span>,
+<a href=#143 id=143 data-nosnippet>143</a>            paths.len()
+<a href=#144 id=144 data-nosnippet>144</a>        );
+<a href=#145 id=145 data-nosnippet>145</a>        aede_devices::cast_dsp(options, paths, profile).map_err(Into::into)
+<a href=#146 id=146 data-nosnippet>146</a>    }
+<a href=#147 id=147 data-nosnippet>147</a>}
+<a href=#148 id=148 data-nosnippet>148</a>
+<a href=#149 id=149 data-nosnippet>149</a><span class="attr">#[cfg(test)]
+<a href=#150 id=150 data-nosnippet>150</a>#[path = <span class="string">"devices_tests.rs"</span>]
+<a href=#151 id=151 data-nosnippet>151</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

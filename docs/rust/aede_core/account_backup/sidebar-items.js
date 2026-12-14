@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_BYTES"],"fn":["capture","for_owner","from_json","prepare","to_json"],"struct":["Archive"]};

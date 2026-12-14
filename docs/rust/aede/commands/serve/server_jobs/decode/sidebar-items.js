@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Snapshots"]};
+window.SIDEBAR_ITEMS = {"fn":["progress_counts"],"struct":["CreditLines","Snapshots"]};

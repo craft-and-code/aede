@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FREQUENCY_HZ_LIMITS","GAIN_DB_LIMITS","MAX_BANDS","Q_LIMITS"],"enum":["Error","FilterKind","Mode","PointDirection","PointEdit"],"struct":["Band","ChannelResponse","EqualizerProfile","FrequencyResponse","GraphicGains","ParametricEqualizer","PointHandle"]};

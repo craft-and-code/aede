@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["artist_albums","collection_targets","completion_times","observe","project","set","set_collection"],"struct":["Completion","Entry","Store","TrackCoverage"]};

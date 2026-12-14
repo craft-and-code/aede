@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["IssueKind","Severity"],"fn":["diagnose","orphaned_relation_annotations","summary"],"struct":["Issue"]};
+window.SIDEBAR_ITEMS = {"enum":["IssueKind","Severity"],"fn":["acoustic_groups","diagnose","orphaned_relation_annotations","summary"],"struct":["Issue"]};

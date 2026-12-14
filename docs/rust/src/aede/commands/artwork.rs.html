@@ -118,7 +118,7 @@
 <a href=#118 id=118 data-nosnippet>118</a>
 <a href=#119 id=119 data-nosnippet>119</a>    <span class="kw">if </span>args.has(<span class="string">"dry-run"</span>) {
 <a href=#120 id=120 data-nosnippet>120</a>        <span class="kw">for </span>target <span class="kw">in </span><span class="kw-2">&amp;</span>survey.targets {
-<a href=#121 id=121 data-nosnippet>121</a>            <span class="macro">println!</span>(<span class="string">"  {}"</span>, ui::dim(<span class="kw-2">&amp;</span>target.folder));
+<a href=#121 id=121 data-nosnippet>121</a>            <span class="macro">println!</span>(<span class="string">"  {}"</span>, ui::dim(<span class="kw-2">&amp;</span>ui::literal(<span class="kw-2">&amp;</span>target.folder)));
 <a href=#122 id=122 data-nosnippet>122</a>        }
 <a href=#123 id=123 data-nosnippet>123</a>        <span class="macro">println!</span>(<span class="string">"  {}"</span>, ui::dim(<span class="string">"nothing was written: --dry-run"</span>));
 <a href=#124 id=124 data-nosnippet>124</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
@@ -142,174 +142,181 @@
 <a href=#142 id=142 data-nosnippet>142</a>            <span class="kw">continue</span>;
 <a href=#143 id=143 data-nosnippet>143</a>        }
 <a href=#144 id=144 data-nosnippet>144</a>        <span class="kw">match </span>write_others(target) {
-<a href=#145 id=145 data-nosnippet>145</a>            <span class="prelude-val">Ok</span>(paths) =&gt; {
-<a href=#146 id=146 data-nosnippet>146</a>                extras += paths.len();
-<a href=#147 id=147 data-nosnippet>147</a>                <span class="kw">for </span>path <span class="kw">in </span>paths {
-<a href=#148 id=148 data-nosnippet>148</a>                    <span class="macro">println!</span>(<span class="string">"  {} {}"</span>, ui::green(<span class="string">"→"</span>), ui::literal(<span class="kw-2">&amp;</span>path));
-<a href=#149 id=149 data-nosnippet>149</a>                }
-<a href=#150 id=150 data-nosnippet>150</a>            }
-<a href=#151 id=151 data-nosnippet>151</a>            <span class="prelude-val">Err</span>(why) =&gt; {
-<a href=#152 id=152 data-nosnippet>152</a>                failed += <span class="number">1</span>;
-<a href=#153 id=153 data-nosnippet>153</a>                <span class="kw">super</span>::fetch::report_failed(<span class="kw-2">&amp;</span>target.folder, <span class="kw-2">&amp;</span>why);
-<a href=#154 id=154 data-nosnippet>154</a>            }
-<a href=#155 id=155 data-nosnippet>155</a>        }
-<a href=#156 id=156 data-nosnippet>156</a>    }
-<a href=#157 id=157 data-nosnippet>157</a>
-<a href=#158 id=158 data-nosnippet>158</a>    <span class="comment">// `plural` puts the count in the phrase, which keeps the summary out of
-<a href=#159 id=159 data-nosnippet>159</a>    // the agreement trap the skipped lines have to write both ways around.
-<a href=#160 id=160 data-nosnippet>160</a>    </span><span class="kw">match </span>images {
-<a href=#161 id=161 data-nosnippet>161</a>        <span class="bool-val">true </span>=&gt; <span class="macro">println!</span>(
-<a href=#162 id=162 data-nosnippet>162</a>            <span class="string">"{} {} and {} extracted, {failed} failed"</span>,
-<a href=#163 id=163 data-nosnippet>163</a>            ui::green(<span class="string">"→"</span>),
-<a href=#164 id=164 data-nosnippet>164</a>            ui::plural(written, <span class="string">"cover"</span>),
-<a href=#165 id=165 data-nosnippet>165</a>            ui::plural(extras, <span class="string">"other image"</span>)
-<a href=#166 id=166 data-nosnippet>166</a>        ),
-<a href=#167 id=167 data-nosnippet>167</a>        <span class="bool-val">false </span>=&gt; <span class="macro">println!</span>(
-<a href=#168 id=168 data-nosnippet>168</a>            <span class="string">"{} {} extracted, {failed} failed"</span>,
-<a href=#169 id=169 data-nosnippet>169</a>            ui::green(<span class="string">"→"</span>),
-<a href=#170 id=170 data-nosnippet>170</a>            ui::plural(written, <span class="string">"cover"</span>)
-<a href=#171 id=171 data-nosnippet>171</a>        ),
+<a href=#145 id=145 data-nosnippet>145</a>            <span class="prelude-val">Ok</span>(outcomes) =&gt; {
+<a href=#146 id=146 data-nosnippet>146</a>                <span class="kw">for </span>one <span class="kw">in </span>outcomes {
+<a href=#147 id=147 data-nosnippet>147</a>                    <span class="kw">match </span>one.wrote {
+<a href=#148 id=148 data-nosnippet>148</a>                        <span class="prelude-val">Ok</span>(Written::New(path)) =&gt; {
+<a href=#149 id=149 data-nosnippet>149</a>                            extras += <span class="number">1</span>;
+<a href=#150 id=150 data-nosnippet>150</a>                            <span class="macro">println!</span>(
+<a href=#151 id=151 data-nosnippet>151</a>                                <span class="string">"  {} {}"</span>,
+<a href=#152 id=152 data-nosnippet>152</a>                                ui::green(<span class="string">"→"</span>),
+<a href=#153 id=153 data-nosnippet>153</a>                                ui::literal(<span class="kw-2">&amp;</span>path.display().to_string())
+<a href=#154 id=154 data-nosnippet>154</a>                            );
+<a href=#155 id=155 data-nosnippet>155</a>                        }
+<a href=#156 id=156 data-nosnippet>156</a>                        <span class="prelude-val">Ok</span>(Written::Already(<span class="kw">_</span>)) =&gt; {}
+<a href=#157 id=157 data-nosnippet>157</a>                        <span class="prelude-val">Err</span>(why) =&gt; {
+<a href=#158 id=158 data-nosnippet>158</a>                            failed += <span class="number">1</span>;
+<a href=#159 id=159 data-nosnippet>159</a>                            <span class="kw">super</span>::fetch::report_failed(
+<a href=#160 id=160 data-nosnippet>160</a>                                <span class="kw-2">&amp;</span>target.folder,
+<a href=#161 id=161 data-nosnippet>161</a>                                <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"{}: {why}"</span>, one.kind.stem()),
+<a href=#162 id=162 data-nosnippet>162</a>                            );
+<a href=#163 id=163 data-nosnippet>163</a>                        }
+<a href=#164 id=164 data-nosnippet>164</a>                    }
+<a href=#165 id=165 data-nosnippet>165</a>                }
+<a href=#166 id=166 data-nosnippet>166</a>            }
+<a href=#167 id=167 data-nosnippet>167</a>            <span class="prelude-val">Err</span>(why) =&gt; {
+<a href=#168 id=168 data-nosnippet>168</a>                failed += <span class="number">1</span>;
+<a href=#169 id=169 data-nosnippet>169</a>                <span class="kw">super</span>::fetch::report_failed(<span class="kw-2">&amp;</span>target.folder, <span class="kw-2">&amp;</span>why);
+<a href=#170 id=170 data-nosnippet>170</a>            }
+<a href=#171 id=171 data-nosnippet>171</a>        }
 <a href=#172 id=172 data-nosnippet>172</a>    }
-<a href=#173 id=173 data-nosnippet>173</a>    <span class="kw">if </span>written &gt; <span class="number">0 </span>{
-<a href=#174 id=174 data-nosnippet>174</a>        <span class="macro">println!</span>(
-<a href=#175 id=175 data-nosnippet>175</a>            <span class="string">"  {}"</span>,
-<a href=#176 id=176 data-nosnippet>176</a>            ui::dim(<span class="string">"aede scan picks them up — nothing registers a file, the scan finds it"</span>)
-<a href=#177 id=177 data-nosnippet>177</a>        );
-<a href=#178 id=178 data-nosnippet>178</a>    }
-<a href=#179 id=179 data-nosnippet>179</a>    <span class="prelude-val">Ok</span>(())
-<a href=#180 id=180 data-nosnippet>180</a>}
-<a href=#181 id=181 data-nosnippet>181</a>
-<a href=#182 id=182 data-nosnippet>182</a><span class="doccomment">/// Pulls the picture out of one file and writes it beside the music.
-<a href=#183 id=183 data-nosnippet>183</a>///
-<a href=#184 id=184 data-nosnippet>184</a>/// The work itself is [`artwork::extract_into`], which is where the guards live
-<a href=#185 id=185 data-nosnippet>185</a>/// and where real containers are exercised. What is here is the command's
-<a href=#186 id=186 data-nosnippet>186</a>/// wording for the result.
-<a href=#187 id=187 data-nosnippet>187</a></span><span class="kw">fn </span>write_one(target: <span class="kw-2">&amp;</span>Target) -&gt; <span class="prelude-ty">Result</span>&lt;String, String&gt; {
-<a href=#188 id=188 data-nosnippet>188</a>    artwork::extract_into(
-<a href=#189 id=189 data-nosnippet>189</a>        std::path::Path::new(<span class="kw-2">&amp;</span>target.source),
-<a href=#190 id=190 data-nosnippet>190</a>        std::path::Path::new(<span class="kw-2">&amp;</span>target.folder),
-<a href=#191 id=191 data-nosnippet>191</a>    )
-<a href=#192 id=192 data-nosnippet>192</a>    .map(|path| path.display().to_string())
-<a href=#193 id=193 data-nosnippet>193</a>}
-<a href=#194 id=194 data-nosnippet>194</a>
-<a href=#195 id=195 data-nosnippet>195</a><span class="doccomment">/// Writes out the pictures that are not the cover, and names the ones it wrote.
-<a href=#196 id=196 data-nosnippet>196</a>///
-<a href=#197 id=197 data-nosnippet>197</a>/// A picture already on disk is not in the answer and not a failure: running
-<a href=#198 id=198 data-nosnippet>198</a>/// this twice over a library should say nothing the second time, not report
-<a href=#199 id=199 data-nosnippet>199</a>/// every folder as an error for having worked.
-<a href=#200 id=200 data-nosnippet>200</a></span><span class="kw">fn </span>write_others(target: <span class="kw-2">&amp;</span>Target) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, String&gt; {
-<a href=#201 id=201 data-nosnippet>201</a>    <span class="kw">let </span>out = artwork::extract_extras_into(
-<a href=#202 id=202 data-nosnippet>202</a>        std::path::Path::new(<span class="kw-2">&amp;</span>target.source),
-<a href=#203 id=203 data-nosnippet>203</a>        std::path::Path::new(<span class="kw-2">&amp;</span>target.folder),
-<a href=#204 id=204 data-nosnippet>204</a>    )
-<a href=#205 id=205 data-nosnippet>205</a>    .map_err(|why| why.to_string())<span class="question-mark">?</span>;
-<a href=#206 id=206 data-nosnippet>206</a>    <span class="kw">let </span><span class="kw-2">mut </span>wrote = Vec::new();
-<a href=#207 id=207 data-nosnippet>207</a>    <span class="kw">for </span>one <span class="kw">in </span>out {
-<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">match </span>one.wrote {
-<a href=#209 id=209 data-nosnippet>209</a>            <span class="prelude-val">Ok</span>(Written::New(path)) =&gt; wrote.push(path.display().to_string()),
-<a href=#210 id=210 data-nosnippet>210</a>            <span class="prelude-val">Ok</span>(Written::Already(<span class="kw">_</span>)) =&gt; {}
-<a href=#211 id=211 data-nosnippet>211</a>            <span class="prelude-val">Err</span>(why) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(<span class="string">"{}: {why}"</span>, one.kind.stem())),
-<a href=#212 id=212 data-nosnippet>212</a>        }
-<a href=#213 id=213 data-nosnippet>213</a>    }
-<a href=#214 id=214 data-nosnippet>214</a>    <span class="prelude-val">Ok</span>(wrote)
-<a href=#215 id=215 data-nosnippet>215</a>}
-<a href=#216 id=216 data-nosnippet>216</a>
-<a href=#217 id=217 data-nosnippet>217</a><span class="doccomment">/// Sorts every folder of the library into one of the three.
-<a href=#218 id=218 data-nosnippet>218</a>///
-<a href=#219 id=219 data-nosnippet>219</a>/// `images` widens the net: without it a folder that already has a cover is
-<a href=#220 id=220 data-nosnippet>220</a>/// finished, with it that folder may still hold a booklet nobody has seen.
-<a href=#221 id=221 data-nosnippet>221</a>///
-<a href=#222 id=222 data-nosnippet>222</a>/// Unlike `fetch --covers --images`, an `artwork/` folder that is already there
-<a href=#223 id=223 data-nosnippet>223</a>/// does **not** take a folder out of the list. Nothing here costs a request, so
-<a href=#224 id=224 data-nosnippet>224</a>/// opening a folder again is free — and it is how a picture added to the files
-<a href=#225 id=225 data-nosnippet>225</a>/// since the last run gets written out. Nothing is overwritten either way.
-<a href=#226 id=226 data-nosnippet>226</a>///
-<a href=#227 id=227 data-nosnippet>227</a>/// The pictures are read out of **one** file per folder — the first that
-<a href=#228 id=228 data-nosnippet>228</a>/// carries any. A tagger writes the same set into every track of a release, so
-<a href=#229 id=229 data-nosnippet>229</a>/// reading all of them would be a hundred times the work for the same images,
-<a href=#230 id=230 data-nosnippet>230</a>/// and the folders where that assumption is wrong are ones where the extra
-<a href=#231 id=231 data-nosnippet>231</a>/// pictures differ per track, which is not a thing a sleeve does.
-<a href=#232 id=232 data-nosnippet>232</a></span><span class="kw">fn </span>survey(catalog: <span class="kw-2">&amp;</span>Catalog, scope: <span class="kw-2">&amp;</span>[String], images: bool) -&gt; Survey {
-<a href=#233 id=233 data-nosnippet>233</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = Survey {
-<a href=#234 id=234 data-nosnippet>234</a>        targets: Vec::new(),
-<a href=#235 id=235 data-nosnippet>235</a>        has_image: <span class="number">0</span>,
-<a href=#236 id=236 data-nosnippet>236</a>        nothing_inside: <span class="number">0</span>,
-<a href=#237 id=237 data-nosnippet>237</a>    };
-<a href=#238 id=238 data-nosnippet>238</a>    <span class="comment">// Folders in the order the catalog holds their files, so a run reads as a
-<a href=#239 id=239 data-nosnippet>239</a>    // walk through the library rather than in whatever order a map returns.
-<a href=#240 id=240 data-nosnippet>240</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>folders: Vec&lt;(<span class="kw-2">&amp;</span>str, <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;)&gt; = Vec::new();
-<a href=#241 id=241 data-nosnippet>241</a>    <span class="kw">let </span><span class="kw-2">mut </span>positions = std::collections::HashMap::new();
-<a href=#242 id=242 data-nosnippet>242</a>    <span class="kw">for </span>file <span class="kw">in </span><span class="kw-2">&amp;</span>catalog.files {
-<a href=#243 id=243 data-nosnippet>243</a>        <span class="kw">if </span>!<span class="kw">super</span>::in_scope(<span class="kw-2">&amp;</span>file.path, scope) {
-<a href=#244 id=244 data-nosnippet>244</a>            <span class="kw">continue</span>;
-<a href=#245 id=245 data-nosnippet>245</a>        }
-<a href=#246 id=246 data-nosnippet>246</a>        <span class="kw">let </span>folder = text::folder(<span class="kw-2">&amp;</span>file.path);
-<a href=#247 id=247 data-nosnippet>247</a>        <span class="kw">if </span>folder.is_empty() {
-<a href=#248 id=248 data-nosnippet>248</a>            <span class="kw">continue</span>;
-<a href=#249 id=249 data-nosnippet>249</a>        }
-<a href=#250 id=250 data-nosnippet>250</a>        <span class="kw">let </span>index = <span class="kw-2">*</span>positions.entry(folder).or_insert_with(|| {
-<a href=#251 id=251 data-nosnippet>251</a>            folders.push((folder, <span class="prelude-val">None</span>));
-<a href=#252 id=252 data-nosnippet>252</a>            folders.len() - <span class="number">1
-<a href=#253 id=253 data-nosnippet>253</a>        </span>});
-<a href=#254 id=254 data-nosnippet>254</a>        <span class="kw">if </span>file.has_embedded_art &amp;&amp; folders[index].<span class="number">1</span>.is_none() {
-<a href=#255 id=255 data-nosnippet>255</a>            folders[index].<span class="number">1 </span>= <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>file.path);
+<a href=#173 id=173 data-nosnippet>173</a>
+<a href=#174 id=174 data-nosnippet>174</a>    <span class="comment">// `plural` puts the count in the phrase, which keeps the summary out of
+<a href=#175 id=175 data-nosnippet>175</a>    // the agreement trap the skipped lines have to write both ways around.
+<a href=#176 id=176 data-nosnippet>176</a>    </span><span class="kw">match </span>images {
+<a href=#177 id=177 data-nosnippet>177</a>        <span class="bool-val">true </span>=&gt; <span class="macro">println!</span>(
+<a href=#178 id=178 data-nosnippet>178</a>            <span class="string">"{} {} and {} extracted, {failed} failed"</span>,
+<a href=#179 id=179 data-nosnippet>179</a>            ui::green(<span class="string">"→"</span>),
+<a href=#180 id=180 data-nosnippet>180</a>            ui::plural(written, <span class="string">"cover"</span>),
+<a href=#181 id=181 data-nosnippet>181</a>            ui::plural(extras, <span class="string">"other image"</span>)
+<a href=#182 id=182 data-nosnippet>182</a>        ),
+<a href=#183 id=183 data-nosnippet>183</a>        <span class="bool-val">false </span>=&gt; <span class="macro">println!</span>(
+<a href=#184 id=184 data-nosnippet>184</a>            <span class="string">"{} {} extracted, {failed} failed"</span>,
+<a href=#185 id=185 data-nosnippet>185</a>            ui::green(<span class="string">"→"</span>),
+<a href=#186 id=186 data-nosnippet>186</a>            ui::plural(written, <span class="string">"cover"</span>)
+<a href=#187 id=187 data-nosnippet>187</a>        ),
+<a href=#188 id=188 data-nosnippet>188</a>    }
+<a href=#189 id=189 data-nosnippet>189</a>    <span class="kw">if </span>written &gt; <span class="number">0 </span>{
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="macro">println!</span>(
+<a href=#191 id=191 data-nosnippet>191</a>            <span class="string">"  {}"</span>,
+<a href=#192 id=192 data-nosnippet>192</a>            ui::dim(<span class="string">"aede scan picks them up — nothing registers a file, the scan finds it"</span>)
+<a href=#193 id=193 data-nosnippet>193</a>        );
+<a href=#194 id=194 data-nosnippet>194</a>    }
+<a href=#195 id=195 data-nosnippet>195</a>    <span class="prelude-val">Ok</span>(())
+<a href=#196 id=196 data-nosnippet>196</a>}
+<a href=#197 id=197 data-nosnippet>197</a>
+<a href=#198 id=198 data-nosnippet>198</a><span class="doccomment">/// Pulls the picture out of one file and writes it beside the music.
+<a href=#199 id=199 data-nosnippet>199</a>///
+<a href=#200 id=200 data-nosnippet>200</a>/// The work itself is [`artwork::extract_into`], which is where the guards live
+<a href=#201 id=201 data-nosnippet>201</a>/// and where real containers are exercised. What is here is the command's
+<a href=#202 id=202 data-nosnippet>202</a>/// wording for the result.
+<a href=#203 id=203 data-nosnippet>203</a></span><span class="kw">fn </span>write_one(target: <span class="kw-2">&amp;</span>Target) -&gt; <span class="prelude-ty">Result</span>&lt;String, String&gt; {
+<a href=#204 id=204 data-nosnippet>204</a>    artwork::extract_into(
+<a href=#205 id=205 data-nosnippet>205</a>        std::path::Path::new(<span class="kw-2">&amp;</span>target.source),
+<a href=#206 id=206 data-nosnippet>206</a>        std::path::Path::new(<span class="kw-2">&amp;</span>target.folder),
+<a href=#207 id=207 data-nosnippet>207</a>    )
+<a href=#208 id=208 data-nosnippet>208</a>    .map(|path| path.display().to_string())
+<a href=#209 id=209 data-nosnippet>209</a>}
+<a href=#210 id=210 data-nosnippet>210</a>
+<a href=#211 id=211 data-nosnippet>211</a><span class="doccomment">/// Writes out the pictures that are not the cover, retaining every outcome.
+<a href=#212 id=212 data-nosnippet>212</a>///
+<a href=#213 id=213 data-nosnippet>213</a>/// A picture already on disk is not a failure: running this twice over a
+<a href=#214 id=214 data-nosnippet>214</a>/// library should count no new images the second time.
+<a href=#215 id=215 data-nosnippet>215</a>/// A refused picture must not hide successful writes before or after it.
+<a href=#216 id=216 data-nosnippet>216</a></span><span class="kw">fn </span>write_others(target: <span class="kw-2">&amp;</span>Target) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;artwork::Extracted&gt;, String&gt; {
+<a href=#217 id=217 data-nosnippet>217</a>    artwork::extract_extras_into(
+<a href=#218 id=218 data-nosnippet>218</a>        std::path::Path::new(<span class="kw-2">&amp;</span>target.source),
+<a href=#219 id=219 data-nosnippet>219</a>        std::path::Path::new(<span class="kw-2">&amp;</span>target.folder),
+<a href=#220 id=220 data-nosnippet>220</a>    )
+<a href=#221 id=221 data-nosnippet>221</a>    .map_err(|why| why.to_string())
+<a href=#222 id=222 data-nosnippet>222</a>}
+<a href=#223 id=223 data-nosnippet>223</a>
+<a href=#224 id=224 data-nosnippet>224</a><span class="doccomment">/// Sorts every folder of the library into one of the three.
+<a href=#225 id=225 data-nosnippet>225</a>///
+<a href=#226 id=226 data-nosnippet>226</a>/// `images` widens the net: without it a folder that already has a cover is
+<a href=#227 id=227 data-nosnippet>227</a>/// finished, with it that folder may still hold a booklet nobody has seen.
+<a href=#228 id=228 data-nosnippet>228</a>///
+<a href=#229 id=229 data-nosnippet>229</a>/// Unlike `fetch --covers --images`, an `artwork/` folder that is already there
+<a href=#230 id=230 data-nosnippet>230</a>/// does **not** take a folder out of the list. Nothing here costs a request, so
+<a href=#231 id=231 data-nosnippet>231</a>/// opening a folder again is free — and it is how a picture added to the files
+<a href=#232 id=232 data-nosnippet>232</a>/// since the last run gets written out. Nothing is overwritten either way.
+<a href=#233 id=233 data-nosnippet>233</a>///
+<a href=#234 id=234 data-nosnippet>234</a>/// The pictures are read out of **one** file per folder — the first that
+<a href=#235 id=235 data-nosnippet>235</a>/// carries any. A tagger writes the same set into every track of a release, so
+<a href=#236 id=236 data-nosnippet>236</a>/// reading all of them would be a hundred times the work for the same images,
+<a href=#237 id=237 data-nosnippet>237</a>/// and the folders where that assumption is wrong are ones where the extra
+<a href=#238 id=238 data-nosnippet>238</a>/// pictures differ per track, which is not a thing a sleeve does.
+<a href=#239 id=239 data-nosnippet>239</a></span><span class="kw">fn </span>survey(catalog: <span class="kw-2">&amp;</span>Catalog, scope: <span class="kw-2">&amp;</span>[String], images: bool) -&gt; Survey {
+<a href=#240 id=240 data-nosnippet>240</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = Survey {
+<a href=#241 id=241 data-nosnippet>241</a>        targets: Vec::new(),
+<a href=#242 id=242 data-nosnippet>242</a>        has_image: <span class="number">0</span>,
+<a href=#243 id=243 data-nosnippet>243</a>        nothing_inside: <span class="number">0</span>,
+<a href=#244 id=244 data-nosnippet>244</a>    };
+<a href=#245 id=245 data-nosnippet>245</a>    <span class="comment">// Folders in the order the catalog holds their files, so a run reads as a
+<a href=#246 id=246 data-nosnippet>246</a>    // walk through the library rather than in whatever order a map returns.
+<a href=#247 id=247 data-nosnippet>247</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>folders: Vec&lt;(<span class="kw-2">&amp;</span>str, <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;)&gt; = Vec::new();
+<a href=#248 id=248 data-nosnippet>248</a>    <span class="kw">let </span><span class="kw-2">mut </span>positions = std::collections::HashMap::new();
+<a href=#249 id=249 data-nosnippet>249</a>    <span class="kw">for </span>file <span class="kw">in </span><span class="kw-2">&amp;</span>catalog.files {
+<a href=#250 id=250 data-nosnippet>250</a>        <span class="kw">if </span>!<span class="kw">super</span>::in_scope(<span class="kw-2">&amp;</span>file.path, scope) {
+<a href=#251 id=251 data-nosnippet>251</a>            <span class="kw">continue</span>;
+<a href=#252 id=252 data-nosnippet>252</a>        }
+<a href=#253 id=253 data-nosnippet>253</a>        <span class="kw">let </span>folder = text::folder(<span class="kw-2">&amp;</span>file.path);
+<a href=#254 id=254 data-nosnippet>254</a>        <span class="kw">if </span>folder.is_empty() {
+<a href=#255 id=255 data-nosnippet>255</a>            <span class="kw">continue</span>;
 <a href=#256 id=256 data-nosnippet>256</a>        }
-<a href=#257 id=257 data-nosnippet>257</a>    }
-<a href=#258 id=258 data-nosnippet>258</a>
-<a href=#259 id=259 data-nosnippet>259</a>    <span class="kw">for </span>(folder, source) <span class="kw">in </span>folders {
-<a href=#260 id=260 data-nosnippet>260</a>        <span class="comment">// The disk, not the catalog: `cover_path` answers for a release, this
-<a href=#261 id=261 data-nosnippet>261</a>        // question is about a folder, and the two differ for a double album.
-<a href=#262 id=262 data-nosnippet>262</a>        </span><span class="kw">let </span>has_image = scan::cover_in(std::path::Path::new(folder)).is_some();
-<a href=#263 id=263 data-nosnippet>263</a>        <span class="kw">if </span>has_image &amp;&amp; !images {
-<a href=#264 id=264 data-nosnippet>264</a>            out.has_image += <span class="number">1</span>;
-<a href=#265 id=265 data-nosnippet>265</a>            <span class="kw">continue</span>;
-<a href=#266 id=266 data-nosnippet>266</a>        }
-<a href=#267 id=267 data-nosnippet>267</a>        <span class="kw">match </span>source {
-<a href=#268 id=268 data-nosnippet>268</a>            <span class="prelude-val">Some</span>(source) =&gt; out.targets.push(Target {
-<a href=#269 id=269 data-nosnippet>269</a>                folder: folder.to_string(),
-<a href=#270 id=270 data-nosnippet>270</a>                source: source.to_string(),
-<a href=#271 id=271 data-nosnippet>271</a>                cover: !has_image,
-<a href=#272 id=272 data-nosnippet>272</a>            }),
-<a href=#273 id=273 data-nosnippet>273</a>            <span class="prelude-val">None </span>=&gt; out.nothing_inside += <span class="number">1</span>,
-<a href=#274 id=274 data-nosnippet>274</a>        }
-<a href=#275 id=275 data-nosnippet>275</a>    }
-<a href=#276 id=276 data-nosnippet>276</a>    out
-<a href=#277 id=277 data-nosnippet>277</a>}
-<a href=#278 id=278 data-nosnippet>278</a>
-<a href=#279 id=279 data-nosnippet>279</a><span class="doccomment">/// Says what was left alone and why — the lesson `fetch --covers` had to learn
-<a href=#280 id=280 data-nosnippet>280</a>/// twice: a filter the reader cannot see is a trap, and "nothing happened" is
-<a href=#281 id=281 data-nosnippet>281</a>/// exactly when they most need to know which filter caught their album.
-<a href=#282 id=282 data-nosnippet>282</a>///
-<a href=#283 id=283 data-nosnippet>283</a>/// Both forms of every sentence are written out because [`ui::plural`] puts the
-<a href=#284 id=284 data-nosnippet>284</a>/// count *in* the sentence, and a count that opens a sentence takes the verb
-<a href=#285 id=285 data-nosnippet>285</a>/// with it: "1 folder have an image" is what happens otherwise, and it has now
-<a href=#286 id=286 data-nosnippet>286</a>/// happened three times in this program.
-<a href=#287 id=287 data-nosnippet>287</a></span><span class="kw">fn </span>skipped(survey: <span class="kw-2">&amp;</span>Survey, images: bool) {
-<a href=#288 id=288 data-nosnippet>288</a>    <span class="kw">let </span>already = <span class="kw">match </span>images {
-<a href=#289 id=289 data-nosnippet>289</a>        <span class="comment">// With `--images` a folder that has a cover is still worth opening, so
-<a href=#290 id=290 data-nosnippet>290</a>        // it was not skipped and must not be reported as though it had been.
-<a href=#291 id=291 data-nosnippet>291</a>        </span><span class="bool-val">true </span>=&gt; (
-<a href=#292 id=292 data-nosnippet>292</a>            <span class="string">"already has an image in it"</span>,
-<a href=#293 id=293 data-nosnippet>293</a>            <span class="string">"already have an image in them"</span>,
-<a href=#294 id=294 data-nosnippet>294</a>        ),
-<a href=#295 id=295 data-nosnippet>295</a>        <span class="bool-val">false </span>=&gt; (
-<a href=#296 id=296 data-nosnippet>296</a>            <span class="string">"already has an image in it: --images writes out the back and the booklet too"</span>,
-<a href=#297 id=297 data-nosnippet>297</a>            <span class="string">"already have an image in them: --images writes out the back and the booklet too"</span>,
-<a href=#298 id=298 data-nosnippet>298</a>        ),
-<a href=#299 id=299 data-nosnippet>299</a>    };
-<a href=#300 id=300 data-nosnippet>300</a>    <span class="kw">super</span>::print_skipped_counts(
-<a href=#301 id=301 data-nosnippet>301</a>        <span class="kw-2">&amp;</span>[
-<a href=#302 id=302 data-nosnippet>302</a>            (survey.has_image, already.<span class="number">0</span>, already.<span class="number">1</span>),
-<a href=#303 id=303 data-nosnippet>303</a>            (
-<a href=#304 id=304 data-nosnippet>304</a>                survey.nothing_inside,
-<a href=#305 id=305 data-nosnippet>305</a>                <span class="string">"holds no picture inside its files: aede fetch --covers downloads one"</span>,
-<a href=#306 id=306 data-nosnippet>306</a>                <span class="string">"hold no picture inside their files: aede fetch --covers downloads one"</span>,
-<a href=#307 id=307 data-nosnippet>307</a>            ),
-<a href=#308 id=308 data-nosnippet>308</a>        ],
-<a href=#309 id=309 data-nosnippet>309</a>        <span class="string">"folder"</span>,
-<a href=#310 id=310 data-nosnippet>310</a>    );
-<a href=#311 id=311 data-nosnippet>311</a>}
-<a href=#312 id=312 data-nosnippet>312</a>
-<a href=#313 id=313 data-nosnippet>313</a><span class="attr">#[cfg(test)]
-<a href=#314 id=314 data-nosnippet>314</a>#[path = <span class="string">"artwork_tests.rs"</span>]
-<a href=#315 id=315 data-nosnippet>315</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#257 id=257 data-nosnippet>257</a>        <span class="kw">let </span>index = <span class="kw-2">*</span>positions.entry(folder).or_insert_with(|| {
+<a href=#258 id=258 data-nosnippet>258</a>            folders.push((folder, <span class="prelude-val">None</span>));
+<a href=#259 id=259 data-nosnippet>259</a>            folders.len() - <span class="number">1
+<a href=#260 id=260 data-nosnippet>260</a>        </span>});
+<a href=#261 id=261 data-nosnippet>261</a>        <span class="kw">if </span>file.has_embedded_art &amp;&amp; folders[index].<span class="number">1</span>.is_none() {
+<a href=#262 id=262 data-nosnippet>262</a>            folders[index].<span class="number">1 </span>= <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>file.path);
+<a href=#263 id=263 data-nosnippet>263</a>        }
+<a href=#264 id=264 data-nosnippet>264</a>    }
+<a href=#265 id=265 data-nosnippet>265</a>
+<a href=#266 id=266 data-nosnippet>266</a>    <span class="kw">for </span>(folder, source) <span class="kw">in </span>folders {
+<a href=#267 id=267 data-nosnippet>267</a>        <span class="comment">// The disk, not the catalog: `cover_path` answers for a release, this
+<a href=#268 id=268 data-nosnippet>268</a>        // question is about a folder, and the two differ for a double album.
+<a href=#269 id=269 data-nosnippet>269</a>        </span><span class="kw">let </span>has_image = scan::cover_in(std::path::Path::new(folder)).is_some();
+<a href=#270 id=270 data-nosnippet>270</a>        <span class="kw">if </span>has_image &amp;&amp; !images {
+<a href=#271 id=271 data-nosnippet>271</a>            out.has_image += <span class="number">1</span>;
+<a href=#272 id=272 data-nosnippet>272</a>            <span class="kw">continue</span>;
+<a href=#273 id=273 data-nosnippet>273</a>        }
+<a href=#274 id=274 data-nosnippet>274</a>        <span class="kw">match </span>source {
+<a href=#275 id=275 data-nosnippet>275</a>            <span class="prelude-val">Some</span>(source) =&gt; out.targets.push(Target {
+<a href=#276 id=276 data-nosnippet>276</a>                folder: folder.to_string(),
+<a href=#277 id=277 data-nosnippet>277</a>                source: source.to_string(),
+<a href=#278 id=278 data-nosnippet>278</a>                cover: !has_image,
+<a href=#279 id=279 data-nosnippet>279</a>            }),
+<a href=#280 id=280 data-nosnippet>280</a>            <span class="prelude-val">None </span>=&gt; out.nothing_inside += <span class="number">1</span>,
+<a href=#281 id=281 data-nosnippet>281</a>        }
+<a href=#282 id=282 data-nosnippet>282</a>    }
+<a href=#283 id=283 data-nosnippet>283</a>    out
+<a href=#284 id=284 data-nosnippet>284</a>}
+<a href=#285 id=285 data-nosnippet>285</a>
+<a href=#286 id=286 data-nosnippet>286</a><span class="doccomment">/// Says what was left alone and why — the lesson `fetch --covers` had to learn
+<a href=#287 id=287 data-nosnippet>287</a>/// twice: a filter the reader cannot see is a trap, and "nothing happened" is
+<a href=#288 id=288 data-nosnippet>288</a>/// exactly when they most need to know which filter caught their album.
+<a href=#289 id=289 data-nosnippet>289</a>///
+<a href=#290 id=290 data-nosnippet>290</a>/// Both forms of every sentence are written out because [`ui::plural`] puts the
+<a href=#291 id=291 data-nosnippet>291</a>/// count *in* the sentence, and a count that opens a sentence takes the verb
+<a href=#292 id=292 data-nosnippet>292</a>/// with it: "1 folder have an image" is what happens otherwise, and it has now
+<a href=#293 id=293 data-nosnippet>293</a>/// happened three times in this program.
+<a href=#294 id=294 data-nosnippet>294</a></span><span class="kw">fn </span>skipped(survey: <span class="kw-2">&amp;</span>Survey, images: bool) {
+<a href=#295 id=295 data-nosnippet>295</a>    <span class="kw">let </span>already = <span class="kw">match </span>images {
+<a href=#296 id=296 data-nosnippet>296</a>        <span class="comment">// With `--images` a folder that has a cover is still worth opening, so
+<a href=#297 id=297 data-nosnippet>297</a>        // it was not skipped and must not be reported as though it had been.
+<a href=#298 id=298 data-nosnippet>298</a>        </span><span class="bool-val">true </span>=&gt; (
+<a href=#299 id=299 data-nosnippet>299</a>            <span class="string">"already has an image in it"</span>,
+<a href=#300 id=300 data-nosnippet>300</a>            <span class="string">"already have an image in them"</span>,
+<a href=#301 id=301 data-nosnippet>301</a>        ),
+<a href=#302 id=302 data-nosnippet>302</a>        <span class="bool-val">false </span>=&gt; (
+<a href=#303 id=303 data-nosnippet>303</a>            <span class="string">"already has an image in it: --images writes out the back and the booklet too"</span>,
+<a href=#304 id=304 data-nosnippet>304</a>            <span class="string">"already have an image in them: --images writes out the back and the booklet too"</span>,
+<a href=#305 id=305 data-nosnippet>305</a>        ),
+<a href=#306 id=306 data-nosnippet>306</a>    };
+<a href=#307 id=307 data-nosnippet>307</a>    <span class="kw">super</span>::print_skipped_counts(
+<a href=#308 id=308 data-nosnippet>308</a>        <span class="kw-2">&amp;</span>[
+<a href=#309 id=309 data-nosnippet>309</a>            (survey.has_image, already.<span class="number">0</span>, already.<span class="number">1</span>),
+<a href=#310 id=310 data-nosnippet>310</a>            (
+<a href=#311 id=311 data-nosnippet>311</a>                survey.nothing_inside,
+<a href=#312 id=312 data-nosnippet>312</a>                <span class="string">"holds no picture inside its files: aede fetch --covers downloads one"</span>,
+<a href=#313 id=313 data-nosnippet>313</a>                <span class="string">"hold no picture inside their files: aede fetch --covers downloads one"</span>,
+<a href=#314 id=314 data-nosnippet>314</a>            ),
+<a href=#315 id=315 data-nosnippet>315</a>        ],
+<a href=#316 id=316 data-nosnippet>316</a>        <span class="string">"folder"</span>,
+<a href=#317 id=317 data-nosnippet>317</a>    );
+<a href=#318 id=318 data-nosnippet>318</a>}
+<a href=#319 id=319 data-nosnippet>319</a>
+<a href=#320 id=320 data-nosnippet>320</a><span class="attr">#[cfg(test)]
+<a href=#321 id=321 data-nosnippet>321</a>#[path = <span class="string">"artwork_tests.rs"</span>]
+<a href=#322 id=322 data-nosnippet>322</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

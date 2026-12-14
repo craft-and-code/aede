@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_MEASUREMENT_BYTES","MAX_POINTS","METHOD"],"enum":["Error"],"fn":["design"],"struct":["Design","Measurement","Point","Probe","Target"]};

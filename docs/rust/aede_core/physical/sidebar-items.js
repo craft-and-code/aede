@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["barcode","find","give_back","lend","put","related","remove","replace","valid_id","validate"],"mod":["assets"],"struct":["Acquisition","Condition","Expected","Item","Loan","Money","Photo","Record","Wear"]};

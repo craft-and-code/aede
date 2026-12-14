@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <url><loc>https://craft-and-code.github.io/aede/</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/en/</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/integrity.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/devices.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/cast.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/accounts.html</loc></url>
@@ -24,9 +25,11 @@
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/spectrum.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/playlist.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/play.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/presets.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/reset.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/backup.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/restore.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/migrate-sqlite.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/import.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/sources.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/cli/review.html</loc></url>
@@ -87,6 +90,7 @@
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/server/personal.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/server/missing-albums.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/start.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/formats.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/bench-rew.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/normalization.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/measurements.html</loc></url>
@@ -98,9 +102,13 @@
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/continuity.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/spectrum.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/output.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/effects.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/dsp/premium.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/server/source-review.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/manual/privacy.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/fr/server/mcp.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/fr/mcp/install.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/fr/mcp/usage.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/manual/ecosystem.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/manual/project-statistics.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/compatibility/specification.html</loc></url>
@@ -120,6 +128,7 @@
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/server/reference/api.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/server/reference/operating.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/fr/index.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/en/cli/integrity.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/devices.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/cast.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/accounts.html</loc></url>
@@ -142,9 +151,11 @@
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/spectrum.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/playlist.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/play.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/en/cli/presets.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/reset.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/backup.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/restore.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/en/cli/migrate-sqlite.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/import.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/sources.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/cli/review.html</loc></url>
@@ -205,6 +216,7 @@
 <url><loc>https://craft-and-code.github.io/aede/docs/en/server/personal.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/server/missing-albums.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/start.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/formats.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/bench-rew.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/normalization.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/measurements.html</loc></url>
@@ -216,9 +228,13 @@
 <url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/continuity.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/spectrum.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/output.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/effects.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/dsp/premium.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/server/source-review.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/manual/privacy.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/en/server/mcp.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/en/mcp/install.html</loc></url>
+<url><loc>https://craft-and-code.github.io/aede/docs/en/mcp/usage.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/manual/ecosystem.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/manual/project-statistics.html</loc></url>
 <url><loc>https://craft-and-code.github.io/aede/docs/en/compatibility/specification.html</loc></url>

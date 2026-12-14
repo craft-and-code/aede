@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Error"],"struct":["Chunk","Entry","Location","Page","Resolved","Scope"]};

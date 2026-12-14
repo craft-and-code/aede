@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["inspect","key","valid_member"],"struct":["Entry","Materialized","Metadata","Reader","Selection"]};

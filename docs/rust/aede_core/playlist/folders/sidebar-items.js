@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["albums","discographies","render_folders"]};
+window.SIDEBAR_ITEMS = {"enum":["PublicationScope"],"fn":["albums","discographies","publication","render_folders"]};

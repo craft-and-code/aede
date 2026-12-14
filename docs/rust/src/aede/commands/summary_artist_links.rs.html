@@ -84,7 +84,7 @@
 <a href=#84 id=84 data-nosnippet>84</a>        };
 <a href=#85 id=85 data-nosnippet>85</a>        <span class="comment">// A redirect changes its canonical address, not its score or decision.
 <a href=#86 id=86 data-nosnippet>86</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>facts = found.facts;
-<a href=#87 id=87 data-nosnippet>87</a>        facts.lookup_mbid = (id != found.mbid)
+<a href=#87 id=87 data-nosnippet>87</a>        facts.lookup_mbid = (!musicbrainz::same_id(<span class="kw-2">&amp;</span>id, <span class="kw-2">&amp;</span>found.mbid))
 <a href=#88 id=88 data-nosnippet>88</a>            .then_some(id)
 <a href=#89 id=89 data-nosnippet>89</a>            .or_else(|| existing.lookup_mbid.take());
 <a href=#90 id=90 data-nosnippet>90</a>        facts.discography = std::mem::take(<span class="kw-2">&amp;mut </span>existing.discography);

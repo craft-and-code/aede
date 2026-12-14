@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["has_signature"],"struct":["Area","Image","Selection","Track"]};

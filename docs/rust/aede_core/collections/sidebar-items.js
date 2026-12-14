@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_DEFINITION_BYTES","MAX_EDIT_REFERENCES","MAX_TRACKS","PREFIX"],"fn":["edit_definition","replace_smart_rule","require_catalogue_only","validate_radio_uuid","validate_smart_rule"],"struct":["CollectionRadio","ManualCollection"]};

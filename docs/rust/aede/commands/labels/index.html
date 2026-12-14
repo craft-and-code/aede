@@ -11,15 +11,11 @@ its own label — is passed over, silently, for ever.</p>
 <p>This pass asks about the label directly, closing that gap the same way
 <code>fetch</code> itself closes it for artists and albums: by asking MusicBrainz.</p>
 <h2 id="a-lookup-where-one-is-free-a-search-otherwise"><a class="doc-anchor" href="#a-lookup-where-one-is-free-a-search-otherwise">§</a>A lookup where one is free, a search otherwise</h2>
-<p>No tag carries a label’s MusicBrainz identifier — nothing like
-<code>MUSICBRAINZ_ARTISTID</code> exists for a label — so there is never one to read
-out of the files the way an artist or an edition lookup can be. But by the
-time this pass runs, the passive capture above may already have found one
-<em>for this very label</em>, on some other release. <a href="fn.known_mbid.html" title="fn aede::commands::labels::known_mbid"><code>known_mbid</code></a> looks for
-that first: when it finds one, this asks a <strong>lookup</strong>, the same certainty
-an edition lookup gives an album. Only when nothing has named this label’s
-identifier yet does it fall back to a <strong>search</strong> by name, scored and
-refused below the floor like every other guess in this layer.</p>
+<p><code>MUSICBRAINZ_LABELID</code> can name the label directly. Without that tag, the
+passive capture above may already have found one for this label on another
+release. <a href="fn.known_mbid.html" title="fn aede::commands::labels::known_mbid"><code>known_mbid</code></a> checks that the trusted credits agree before asking
+an exact <strong>lookup</strong>. Without one unambiguous identifier it uses a <strong>search</strong>
+by name, scored and refused below the floor like every other guess in this layer.</p>
 <h2 id="what-is-stored"><a class="doc-anchor" href="#what-is-stored">§</a>What is stored</h2>
 <p>The identifier, in <a href="../../../aede_core/sources/struct.SourceRecord.html#structfield.source_id" title="field aede_core::sources::SourceRecord::source_id"><code>aede_core::sources::SourceRecord::source_id</code></a>, and
 the Wikidata link when the label has one.</p>

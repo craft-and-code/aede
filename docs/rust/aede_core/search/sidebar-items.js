@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["CollectionScope"],"fn":["catalogue","collection_expression","musical"],"struct":["Matches","MusicalMatch"]};

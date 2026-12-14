@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["file_revision","measure_readers"],"struct":["MeasuredProgramme","Measurement","ProgrammeCache"],"trait":["ProgrammeReader"]};

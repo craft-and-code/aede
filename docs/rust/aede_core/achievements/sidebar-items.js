@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["refresh"]};
+window.SIDEBAR_ITEMS = {"fn":["project","refresh"]};

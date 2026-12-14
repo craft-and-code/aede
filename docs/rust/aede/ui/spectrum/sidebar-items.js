@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ACCENT_SGR","DISPLAY_BANDS","HEIGHT","MAX_COLUMNS"],"fn":["rows"]};

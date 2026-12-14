@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["THIRD_PARTY_NOTICES"],"enum":["Kind"],"struct":["ApePcm16Decoder","Decoder","Info"]};

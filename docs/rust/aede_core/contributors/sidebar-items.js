@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["matches_name","sourced"],"struct":["SourcedContributor"]};
+window.SIDEBAR_ITEMS = {"fn":["matches_name","sourced","sourced_by_mbid"],"struct":["SourcedContributor"]};

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["By"],"fn":["find","missing","of","read_ffmpeg","read_fpcalc"],"struct":["Fingerprint"]};
+window.SIDEBAR_ITEMS = {"fn":["find","missing","of","of_catalogued","of_checked","read_fpcalc"],"struct":["Fingerprint"]};

@@ -115,140 +115,141 @@
 <a href=#115 id=115 data-nosnippet>115</a>        scanned_at: source.scanned_at,
 <a href=#116 id=116 data-nosnippet>116</a>        roots: source.roots.clone(),
 <a href=#117 id=117 data-nosnippet>117</a>        excluded: source.excluded.clone(),
-<a href=#118 id=118 data-nosnippet>118</a>        ..Catalog::default()
-<a href=#119 id=119 data-nosnippet>119</a>    };
-<a href=#120 id=120 data-nosnippet>120</a>    <span class="kw">for </span>old <span class="kw">in </span>source.files.iter().filter(|row| maps.files.has(row.id)) {
-<a href=#121 id=121 data-nosnippet>121</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#122 id=122 data-nosnippet>122</a>        row.id = maps.files.required(row.id)<span class="question-mark">?</span>;
-<a href=#123 id=123 data-nosnippet>123</a>        result.files.push(row);
-<a href=#124 id=124 data-nosnippet>124</a>    }
-<a href=#125 id=125 data-nosnippet>125</a>    <span class="kw">for </span>old <span class="kw">in </span>source.artists.iter().filter(|row| maps.artists.has(row.id)) {
-<a href=#126 id=126 data-nosnippet>126</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#127 id=127 data-nosnippet>127</a>        row.id = maps.artists.required(row.id)<span class="question-mark">?</span>;
-<a href=#128 id=128 data-nosnippet>128</a>        result.artists.push(row);
-<a href=#129 id=129 data-nosnippet>129</a>    }
-<a href=#130 id=130 data-nosnippet>130</a>    <span class="kw">for </span>old <span class="kw">in </span>source
-<a href=#131 id=131 data-nosnippet>131</a>        .releases
-<a href=#132 id=132 data-nosnippet>132</a>        .iter()
-<a href=#133 id=133 data-nosnippet>133</a>        .filter(|row| maps.releases.has(row.id))
-<a href=#134 id=134 data-nosnippet>134</a>    {
-<a href=#135 id=135 data-nosnippet>135</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#136 id=136 data-nosnippet>136</a>        row.id = maps.releases.required(row.id)<span class="question-mark">?</span>;
-<a href=#137 id=137 data-nosnippet>137</a>        row.album_artist_id = row
-<a href=#138 id=138 data-nosnippet>138</a>            .album_artist_id
-<a href=#139 id=139 data-nosnippet>139</a>            .map(|id| maps.artists.required(id))
-<a href=#140 id=140 data-nosnippet>140</a>            .transpose()<span class="question-mark">?</span>;
-<a href=#141 id=141 data-nosnippet>141</a>        row.label_ids = maps.labels.list(<span class="kw-2">&amp;</span>row.label_ids);
-<a href=#142 id=142 data-nosnippet>142</a>        row.track_ids = maps.tracks.list(<span class="kw-2">&amp;</span>row.track_ids);
-<a href=#143 id=143 data-nosnippet>143</a>        row.release_group_id = row
-<a href=#144 id=144 data-nosnippet>144</a>            .release_group_id
-<a href=#145 id=145 data-nosnippet>145</a>            .and_then(|id| maps.release_groups.get(id));
-<a href=#146 id=146 data-nosnippet>146</a>        result.releases.push(row);
-<a href=#147 id=147 data-nosnippet>147</a>    }
-<a href=#148 id=148 data-nosnippet>148</a>    <span class="kw">for </span>old <span class="kw">in </span>source.tracks.iter().filter(|row| maps.tracks.has(row.id)) {
-<a href=#149 id=149 data-nosnippet>149</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#150 id=150 data-nosnippet>150</a>        row.id = maps.tracks.required(row.id)<span class="question-mark">?</span>;
-<a href=#151 id=151 data-nosnippet>151</a>        row.file_id = maps.files.required(row.file_id)<span class="question-mark">?</span>;
-<a href=#152 id=152 data-nosnippet>152</a>        row.release_id = row
-<a href=#153 id=153 data-nosnippet>153</a>            .release_id
-<a href=#154 id=154 data-nosnippet>154</a>            .map(|id| maps.releases.required(id))
-<a href=#155 id=155 data-nosnippet>155</a>            .transpose()<span class="question-mark">?</span>;
-<a href=#156 id=156 data-nosnippet>156</a>        row.recording_id = maps.recordings.required(row.recording_id)<span class="question-mark">?</span>;
-<a href=#157 id=157 data-nosnippet>157</a>        result.tracks.push(row);
-<a href=#158 id=158 data-nosnippet>158</a>    }
-<a href=#159 id=159 data-nosnippet>159</a>    <span class="kw">for </span>old <span class="kw">in </span>source
-<a href=#160 id=160 data-nosnippet>160</a>        .recordings
-<a href=#161 id=161 data-nosnippet>161</a>        .iter()
-<a href=#162 id=162 data-nosnippet>162</a>        .filter(|row| maps.recordings.has(row.id))
-<a href=#163 id=163 data-nosnippet>163</a>    {
-<a href=#164 id=164 data-nosnippet>164</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#165 id=165 data-nosnippet>165</a>        row.id = maps.recordings.required(row.id)<span class="question-mark">?</span>;
-<a href=#166 id=166 data-nosnippet>166</a>        row.track_ids = maps.tracks.list(<span class="kw-2">&amp;</span>row.track_ids);
-<a href=#167 id=167 data-nosnippet>167</a>        row.work_ids = maps.works.list(<span class="kw-2">&amp;</span>row.work_ids);
-<a href=#168 id=168 data-nosnippet>168</a>        result.recordings.push(row);
-<a href=#169 id=169 data-nosnippet>169</a>    }
-<a href=#170 id=170 data-nosnippet>170</a>    <span class="kw">for </span>old <span class="kw">in </span>source.works.iter().filter(|row| maps.works.has(row.id)) {
-<a href=#171 id=171 data-nosnippet>171</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#172 id=172 data-nosnippet>172</a>        row.id = maps.works.required(row.id)<span class="question-mark">?</span>;
-<a href=#173 id=173 data-nosnippet>173</a>        row.recording_ids = maps.recordings.list(<span class="kw-2">&amp;</span>row.recording_ids);
-<a href=#174 id=174 data-nosnippet>174</a>        result.works.push(row);
-<a href=#175 id=175 data-nosnippet>175</a>    }
-<a href=#176 id=176 data-nosnippet>176</a>    <span class="kw">for </span>old <span class="kw">in </span>source
-<a href=#177 id=177 data-nosnippet>177</a>        .release_groups
-<a href=#178 id=178 data-nosnippet>178</a>        .iter()
-<a href=#179 id=179 data-nosnippet>179</a>        .filter(|row| maps.release_groups.has(row.id))
-<a href=#180 id=180 data-nosnippet>180</a>    {
-<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#182 id=182 data-nosnippet>182</a>        row.id = maps.release_groups.required(row.id)<span class="question-mark">?</span>;
-<a href=#183 id=183 data-nosnippet>183</a>        row.release_ids = maps.releases.list(<span class="kw-2">&amp;</span>row.release_ids);
-<a href=#184 id=184 data-nosnippet>184</a>        result.release_groups.push(row);
-<a href=#185 id=185 data-nosnippet>185</a>    }
-<a href=#186 id=186 data-nosnippet>186</a>    <span class="kw">for </span>old <span class="kw">in </span>source.labels.iter().filter(|row| maps.labels.has(row.id)) {
-<a href=#187 id=187 data-nosnippet>187</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#188 id=188 data-nosnippet>188</a>        row.id = maps.labels.required(row.id)<span class="question-mark">?</span>;
-<a href=#189 id=189 data-nosnippet>189</a>        result.labels.push(row);
-<a href=#190 id=190 data-nosnippet>190</a>    }
-<a href=#191 id=191 data-nosnippet>191</a>    <span class="kw">for </span>old <span class="kw">in </span>source.genres.iter().filter(|row| maps.genres.has(row.id)) {
-<a href=#192 id=192 data-nosnippet>192</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#193 id=193 data-nosnippet>193</a>        row.id = maps.genres.required(row.id)<span class="question-mark">?</span>;
-<a href=#194 id=194 data-nosnippet>194</a>        result.genres.push(row);
-<a href=#195 id=195 data-nosnippet>195</a>    }
-<a href=#196 id=196 data-nosnippet>196</a>    <span class="kw">for </span>old <span class="kw">in </span><span class="kw-2">&amp;</span>source.credits {
-<a href=#197 id=197 data-nosnippet>197</a>        <span class="kw">if let </span>(<span class="prelude-val">Some</span>(artist_id), <span class="prelude-val">Some</span>(entity_id)) = (
-<a href=#198 id=198 data-nosnippet>198</a>            maps.artists.get(old.artist_id),
-<a href=#199 id=199 data-nosnippet>199</a>            maps.get(old.entity_kind, old.entity_id),
-<a href=#200 id=200 data-nosnippet>200</a>        ) {
-<a href=#201 id=201 data-nosnippet>201</a>            <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#202 id=202 data-nosnippet>202</a>            row.artist_id = artist_id;
-<a href=#203 id=203 data-nosnippet>203</a>            row.entity_id = entity_id;
-<a href=#204 id=204 data-nosnippet>204</a>            result.credits.push(row);
-<a href=#205 id=205 data-nosnippet>205</a>        }
-<a href=#206 id=206 data-nosnippet>206</a>    }
-<a href=#207 id=207 data-nosnippet>207</a>    <span class="kw">for </span>old <span class="kw">in </span><span class="kw-2">&amp;</span>source.genre_links {
-<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">if let </span>(<span class="prelude-val">Some</span>(genre_id), <span class="prelude-val">Some</span>(entity_id)) = (
-<a href=#209 id=209 data-nosnippet>209</a>            maps.genres.get(old.genre_id),
-<a href=#210 id=210 data-nosnippet>210</a>            maps.get(old.entity_kind, old.entity_id),
-<a href=#211 id=211 data-nosnippet>211</a>        ) {
-<a href=#212 id=212 data-nosnippet>212</a>            <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#213 id=213 data-nosnippet>213</a>            row.genre_id = genre_id;
-<a href=#214 id=214 data-nosnippet>214</a>            row.entity_id = entity_id;
-<a href=#215 id=215 data-nosnippet>215</a>            result.genre_links.push(row);
-<a href=#216 id=216 data-nosnippet>216</a>        }
-<a href=#217 id=217 data-nosnippet>217</a>    }
-<a href=#218 id=218 data-nosnippet>218</a>    <span class="kw">let </span>paths = result
-<a href=#219 id=219 data-nosnippet>219</a>        .files
-<a href=#220 id=220 data-nosnippet>220</a>        .iter()
-<a href=#221 id=221 data-nosnippet>221</a>        .map(|row| row.path.as_str())
-<a href=#222 id=222 data-nosnippet>222</a>        .collect::&lt;BTreeSet&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#223 id=223 data-nosnippet>223</a>    result.file_mtime_subseconds = source
-<a href=#224 id=224 data-nosnippet>224</a>        .file_mtime_subseconds
-<a href=#225 id=225 data-nosnippet>225</a>        .iter()
-<a href=#226 id=226 data-nosnippet>226</a>        .filter(|(path, <span class="kw">_</span>)| paths.contains(path.as_str()))
-<a href=#227 id=227 data-nosnippet>227</a>        .map(|(path, value)| (path.clone(), <span class="kw-2">*</span>value))
-<a href=#228 id=228 data-nosnippet>228</a>        .collect();
-<a href=#229 id=229 data-nosnippet>229</a>    result.file_added_at = source
-<a href=#230 id=230 data-nosnippet>230</a>        .file_added_at
-<a href=#231 id=231 data-nosnippet>231</a>        .iter()
-<a href=#232 id=232 data-nosnippet>232</a>        .filter(|(path, <span class="kw">_</span>)| paths.contains(path.as_str()))
-<a href=#233 id=233 data-nosnippet>233</a>        .map(|(path, value)| (path.clone(), <span class="kw-2">*</span>value))
-<a href=#234 id=234 data-nosnippet>234</a>        .collect();
-<a href=#235 id=235 data-nosnippet>235</a>    result.analyses = source
-<a href=#236 id=236 data-nosnippet>236</a>        .analyses
-<a href=#237 id=237 data-nosnippet>237</a>        .iter()
-<a href=#238 id=238 data-nosnippet>238</a>        .filter(|row| paths.contains(row.path.as_str()))
-<a href=#239 id=239 data-nosnippet>239</a>        .cloned()
-<a href=#240 id=240 data-nosnippet>240</a>        .collect();
-<a href=#241 id=241 data-nosnippet>241</a>    <span class="kw">crate</span>::model::rebuild_relations(<span class="kw-2">&amp;mut </span>result);
-<a href=#242 id=242 data-nosnippet>242</a>    <span class="kw">for </span>old <span class="kw">in </span>source.relations.iter().filter(|row| row.source != <span class="string">"tags"</span>) {
-<a href=#243 id=243 data-nosnippet>243</a>        <span class="kw">if let </span>(<span class="prelude-val">Some</span>(source_id), <span class="prelude-val">Some</span>(target_id)) = (
-<a href=#244 id=244 data-nosnippet>244</a>            maps.get(old.source_kind, old.source_id),
-<a href=#245 id=245 data-nosnippet>245</a>            maps.get(old.target_kind, old.target_id),
-<a href=#246 id=246 data-nosnippet>246</a>        ) {
-<a href=#247 id=247 data-nosnippet>247</a>            <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
-<a href=#248 id=248 data-nosnippet>248</a>            row.source_id = source_id;
-<a href=#249 id=249 data-nosnippet>249</a>            row.target_id = target_id;
-<a href=#250 id=250 data-nosnippet>250</a>            result.relations.push(row);
-<a href=#251 id=251 data-nosnippet>251</a>        }
-<a href=#252 id=252 data-nosnippet>252</a>    }
-<a href=#253 id=253 data-nosnippet>253</a>    <span class="prelude-val">Ok</span>(result)
-<a href=#254 id=254 data-nosnippet>254</a>}</code></pre></div></section></main></body></html>
+<a href=#118 id=118 data-nosnippet>118</a>        legacy_symbolic_releases: source.legacy_symbolic_releases.clone(),
+<a href=#119 id=119 data-nosnippet>119</a>        ..Catalog::default()
+<a href=#120 id=120 data-nosnippet>120</a>    };
+<a href=#121 id=121 data-nosnippet>121</a>    <span class="kw">for </span>old <span class="kw">in </span>source.files.iter().filter(|row| maps.files.has(row.id)) {
+<a href=#122 id=122 data-nosnippet>122</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#123 id=123 data-nosnippet>123</a>        row.id = maps.files.required(row.id)<span class="question-mark">?</span>;
+<a href=#124 id=124 data-nosnippet>124</a>        result.files.push(row);
+<a href=#125 id=125 data-nosnippet>125</a>    }
+<a href=#126 id=126 data-nosnippet>126</a>    <span class="kw">for </span>old <span class="kw">in </span>source.artists.iter().filter(|row| maps.artists.has(row.id)) {
+<a href=#127 id=127 data-nosnippet>127</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#128 id=128 data-nosnippet>128</a>        row.id = maps.artists.required(row.id)<span class="question-mark">?</span>;
+<a href=#129 id=129 data-nosnippet>129</a>        result.artists.push(row);
+<a href=#130 id=130 data-nosnippet>130</a>    }
+<a href=#131 id=131 data-nosnippet>131</a>    <span class="kw">for </span>old <span class="kw">in </span>source
+<a href=#132 id=132 data-nosnippet>132</a>        .releases
+<a href=#133 id=133 data-nosnippet>133</a>        .iter()
+<a href=#134 id=134 data-nosnippet>134</a>        .filter(|row| maps.releases.has(row.id))
+<a href=#135 id=135 data-nosnippet>135</a>    {
+<a href=#136 id=136 data-nosnippet>136</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#137 id=137 data-nosnippet>137</a>        row.id = maps.releases.required(row.id)<span class="question-mark">?</span>;
+<a href=#138 id=138 data-nosnippet>138</a>        row.album_artist_id = row
+<a href=#139 id=139 data-nosnippet>139</a>            .album_artist_id
+<a href=#140 id=140 data-nosnippet>140</a>            .map(|id| maps.artists.required(id))
+<a href=#141 id=141 data-nosnippet>141</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#142 id=142 data-nosnippet>142</a>        row.label_ids = maps.labels.list(<span class="kw-2">&amp;</span>row.label_ids);
+<a href=#143 id=143 data-nosnippet>143</a>        row.track_ids = maps.tracks.list(<span class="kw-2">&amp;</span>row.track_ids);
+<a href=#144 id=144 data-nosnippet>144</a>        row.release_group_id = row
+<a href=#145 id=145 data-nosnippet>145</a>            .release_group_id
+<a href=#146 id=146 data-nosnippet>146</a>            .and_then(|id| maps.release_groups.get(id));
+<a href=#147 id=147 data-nosnippet>147</a>        result.releases.push(row);
+<a href=#148 id=148 data-nosnippet>148</a>    }
+<a href=#149 id=149 data-nosnippet>149</a>    <span class="kw">for </span>old <span class="kw">in </span>source.tracks.iter().filter(|row| maps.tracks.has(row.id)) {
+<a href=#150 id=150 data-nosnippet>150</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#151 id=151 data-nosnippet>151</a>        row.id = maps.tracks.required(row.id)<span class="question-mark">?</span>;
+<a href=#152 id=152 data-nosnippet>152</a>        row.file_id = maps.files.required(row.file_id)<span class="question-mark">?</span>;
+<a href=#153 id=153 data-nosnippet>153</a>        row.release_id = row
+<a href=#154 id=154 data-nosnippet>154</a>            .release_id
+<a href=#155 id=155 data-nosnippet>155</a>            .map(|id| maps.releases.required(id))
+<a href=#156 id=156 data-nosnippet>156</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#157 id=157 data-nosnippet>157</a>        row.recording_id = maps.recordings.required(row.recording_id)<span class="question-mark">?</span>;
+<a href=#158 id=158 data-nosnippet>158</a>        result.tracks.push(row);
+<a href=#159 id=159 data-nosnippet>159</a>    }
+<a href=#160 id=160 data-nosnippet>160</a>    <span class="kw">for </span>old <span class="kw">in </span>source
+<a href=#161 id=161 data-nosnippet>161</a>        .recordings
+<a href=#162 id=162 data-nosnippet>162</a>        .iter()
+<a href=#163 id=163 data-nosnippet>163</a>        .filter(|row| maps.recordings.has(row.id))
+<a href=#164 id=164 data-nosnippet>164</a>    {
+<a href=#165 id=165 data-nosnippet>165</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#166 id=166 data-nosnippet>166</a>        row.id = maps.recordings.required(row.id)<span class="question-mark">?</span>;
+<a href=#167 id=167 data-nosnippet>167</a>        row.track_ids = maps.tracks.list(<span class="kw-2">&amp;</span>row.track_ids);
+<a href=#168 id=168 data-nosnippet>168</a>        row.work_ids = maps.works.list(<span class="kw-2">&amp;</span>row.work_ids);
+<a href=#169 id=169 data-nosnippet>169</a>        result.recordings.push(row);
+<a href=#170 id=170 data-nosnippet>170</a>    }
+<a href=#171 id=171 data-nosnippet>171</a>    <span class="kw">for </span>old <span class="kw">in </span>source.works.iter().filter(|row| maps.works.has(row.id)) {
+<a href=#172 id=172 data-nosnippet>172</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#173 id=173 data-nosnippet>173</a>        row.id = maps.works.required(row.id)<span class="question-mark">?</span>;
+<a href=#174 id=174 data-nosnippet>174</a>        row.recording_ids = maps.recordings.list(<span class="kw-2">&amp;</span>row.recording_ids);
+<a href=#175 id=175 data-nosnippet>175</a>        result.works.push(row);
+<a href=#176 id=176 data-nosnippet>176</a>    }
+<a href=#177 id=177 data-nosnippet>177</a>    <span class="kw">for </span>old <span class="kw">in </span>source
+<a href=#178 id=178 data-nosnippet>178</a>        .release_groups
+<a href=#179 id=179 data-nosnippet>179</a>        .iter()
+<a href=#180 id=180 data-nosnippet>180</a>        .filter(|row| maps.release_groups.has(row.id))
+<a href=#181 id=181 data-nosnippet>181</a>    {
+<a href=#182 id=182 data-nosnippet>182</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#183 id=183 data-nosnippet>183</a>        row.id = maps.release_groups.required(row.id)<span class="question-mark">?</span>;
+<a href=#184 id=184 data-nosnippet>184</a>        row.release_ids = maps.releases.list(<span class="kw-2">&amp;</span>row.release_ids);
+<a href=#185 id=185 data-nosnippet>185</a>        result.release_groups.push(row);
+<a href=#186 id=186 data-nosnippet>186</a>    }
+<a href=#187 id=187 data-nosnippet>187</a>    <span class="kw">for </span>old <span class="kw">in </span>source.labels.iter().filter(|row| maps.labels.has(row.id)) {
+<a href=#188 id=188 data-nosnippet>188</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#189 id=189 data-nosnippet>189</a>        row.id = maps.labels.required(row.id)<span class="question-mark">?</span>;
+<a href=#190 id=190 data-nosnippet>190</a>        result.labels.push(row);
+<a href=#191 id=191 data-nosnippet>191</a>    }
+<a href=#192 id=192 data-nosnippet>192</a>    <span class="kw">for </span>old <span class="kw">in </span>source.genres.iter().filter(|row| maps.genres.has(row.id)) {
+<a href=#193 id=193 data-nosnippet>193</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#194 id=194 data-nosnippet>194</a>        row.id = maps.genres.required(row.id)<span class="question-mark">?</span>;
+<a href=#195 id=195 data-nosnippet>195</a>        result.genres.push(row);
+<a href=#196 id=196 data-nosnippet>196</a>    }
+<a href=#197 id=197 data-nosnippet>197</a>    <span class="kw">for </span>old <span class="kw">in </span><span class="kw-2">&amp;</span>source.credits {
+<a href=#198 id=198 data-nosnippet>198</a>        <span class="kw">if let </span>(<span class="prelude-val">Some</span>(artist_id), <span class="prelude-val">Some</span>(entity_id)) = (
+<a href=#199 id=199 data-nosnippet>199</a>            maps.artists.get(old.artist_id),
+<a href=#200 id=200 data-nosnippet>200</a>            maps.get(old.entity_kind, old.entity_id),
+<a href=#201 id=201 data-nosnippet>201</a>        ) {
+<a href=#202 id=202 data-nosnippet>202</a>            <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#203 id=203 data-nosnippet>203</a>            row.artist_id = artist_id;
+<a href=#204 id=204 data-nosnippet>204</a>            row.entity_id = entity_id;
+<a href=#205 id=205 data-nosnippet>205</a>            result.credits.push(row);
+<a href=#206 id=206 data-nosnippet>206</a>        }
+<a href=#207 id=207 data-nosnippet>207</a>    }
+<a href=#208 id=208 data-nosnippet>208</a>    <span class="kw">for </span>old <span class="kw">in </span><span class="kw-2">&amp;</span>source.genre_links {
+<a href=#209 id=209 data-nosnippet>209</a>        <span class="kw">if let </span>(<span class="prelude-val">Some</span>(genre_id), <span class="prelude-val">Some</span>(entity_id)) = (
+<a href=#210 id=210 data-nosnippet>210</a>            maps.genres.get(old.genre_id),
+<a href=#211 id=211 data-nosnippet>211</a>            maps.get(old.entity_kind, old.entity_id),
+<a href=#212 id=212 data-nosnippet>212</a>        ) {
+<a href=#213 id=213 data-nosnippet>213</a>            <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#214 id=214 data-nosnippet>214</a>            row.genre_id = genre_id;
+<a href=#215 id=215 data-nosnippet>215</a>            row.entity_id = entity_id;
+<a href=#216 id=216 data-nosnippet>216</a>            result.genre_links.push(row);
+<a href=#217 id=217 data-nosnippet>217</a>        }
+<a href=#218 id=218 data-nosnippet>218</a>    }
+<a href=#219 id=219 data-nosnippet>219</a>    <span class="kw">let </span>paths = result
+<a href=#220 id=220 data-nosnippet>220</a>        .files
+<a href=#221 id=221 data-nosnippet>221</a>        .iter()
+<a href=#222 id=222 data-nosnippet>222</a>        .map(|row| row.path.as_str())
+<a href=#223 id=223 data-nosnippet>223</a>        .collect::&lt;BTreeSet&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#224 id=224 data-nosnippet>224</a>    result.file_mtime_subseconds = source
+<a href=#225 id=225 data-nosnippet>225</a>        .file_mtime_subseconds
+<a href=#226 id=226 data-nosnippet>226</a>        .iter()
+<a href=#227 id=227 data-nosnippet>227</a>        .filter(|(path, <span class="kw">_</span>)| paths.contains(path.as_str()))
+<a href=#228 id=228 data-nosnippet>228</a>        .map(|(path, value)| (path.clone(), <span class="kw-2">*</span>value))
+<a href=#229 id=229 data-nosnippet>229</a>        .collect();
+<a href=#230 id=230 data-nosnippet>230</a>    result.file_added_at = source
+<a href=#231 id=231 data-nosnippet>231</a>        .file_added_at
+<a href=#232 id=232 data-nosnippet>232</a>        .iter()
+<a href=#233 id=233 data-nosnippet>233</a>        .filter(|(path, <span class="kw">_</span>)| paths.contains(path.as_str()))
+<a href=#234 id=234 data-nosnippet>234</a>        .map(|(path, value)| (path.clone(), <span class="kw-2">*</span>value))
+<a href=#235 id=235 data-nosnippet>235</a>        .collect();
+<a href=#236 id=236 data-nosnippet>236</a>    result.analyses = source
+<a href=#237 id=237 data-nosnippet>237</a>        .analyses
+<a href=#238 id=238 data-nosnippet>238</a>        .iter()
+<a href=#239 id=239 data-nosnippet>239</a>        .filter(|row| paths.contains(row.path.as_str()))
+<a href=#240 id=240 data-nosnippet>240</a>        .cloned()
+<a href=#241 id=241 data-nosnippet>241</a>        .collect();
+<a href=#242 id=242 data-nosnippet>242</a>    <span class="kw">crate</span>::model::rebuild_relations(<span class="kw-2">&amp;mut </span>result);
+<a href=#243 id=243 data-nosnippet>243</a>    <span class="kw">for </span>old <span class="kw">in </span>source.relations.iter().filter(|row| row.source != <span class="string">"tags"</span>) {
+<a href=#244 id=244 data-nosnippet>244</a>        <span class="kw">if let </span>(<span class="prelude-val">Some</span>(source_id), <span class="prelude-val">Some</span>(target_id)) = (
+<a href=#245 id=245 data-nosnippet>245</a>            maps.get(old.source_kind, old.source_id),
+<a href=#246 id=246 data-nosnippet>246</a>            maps.get(old.target_kind, old.target_id),
+<a href=#247 id=247 data-nosnippet>247</a>        ) {
+<a href=#248 id=248 data-nosnippet>248</a>            <span class="kw">let </span><span class="kw-2">mut </span>row = old.clone();
+<a href=#249 id=249 data-nosnippet>249</a>            row.source_id = source_id;
+<a href=#250 id=250 data-nosnippet>250</a>            row.target_id = target_id;
+<a href=#251 id=251 data-nosnippet>251</a>            result.relations.push(row);
+<a href=#252 id=252 data-nosnippet>252</a>        }
+<a href=#253 id=253 data-nosnippet>253</a>    }
+<a href=#254 id=254 data-nosnippet>254</a>    <span class="prelude-val">Ok</span>(result)
+<a href=#255 id=255 data-nosnippet>255</a>}</code></pre></div></section></main></body></html>

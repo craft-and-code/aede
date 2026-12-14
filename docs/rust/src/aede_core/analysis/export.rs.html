@@ -55,66 +55,69 @@
 <a href=#55 id=55 data-nosnippet>55</a>        <span class="kw">let </span>file = catalog
 <a href=#56 id=56 data-nosnippet>56</a>            .file(track.file_id)
 <a href=#57 id=57 data-nosnippet>57</a>            .ok_or(ExportError::InvalidSelection)<span class="question-mark">?</span>;
-<a href=#58 id=58 data-nosnippet>58</a>        <span class="kw">if </span>!seen.insert(<span class="kw-2">&amp;</span>file.path) {
-<a href=#59 id=59 data-nosnippet>59</a>            <span class="kw">continue</span>;
+<a href=#58 id=58 data-nosnippet>58</a>        <span class="kw">if </span>track.sacd.is_some() {
+<a href=#59 id=59 data-nosnippet>59</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(ExportError::MissingAnalysis);
 <a href=#60 id=60 data-nosnippet>60</a>        }
-<a href=#61 id=61 data-nosnippet>61</a>        <span class="kw">let </span>records: Vec&lt;<span class="kw">_</span>&gt; = catalog
-<a href=#62 id=62 data-nosnippet>62</a>            .analyses
-<a href=#63 id=63 data-nosnippet>63</a>            .iter()
-<a href=#64 id=64 data-nosnippet>64</a>            .filter(|record| record.source == <span class="string">"flaccompagnon" </span>&amp;&amp; record.path == file.path)
-<a href=#65 id=65 data-nosnippet>65</a>            .collect();
-<a href=#66 id=66 data-nosnippet>66</a>        <span class="kw">if </span>records.is_empty() {
-<a href=#67 id=67 data-nosnippet>67</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(ExportError::MissingAnalysis);
-<a href=#68 id=68 data-nosnippet>68</a>        }
-<a href=#69 id=69 data-nosnippet>69</a>        <span class="kw">let </span>record = records
-<a href=#70 id=70 data-nosnippet>70</a>            .into_iter()
-<a href=#71 id=71 data-nosnippet>71</a>            .filter(|record| record.still_applies(file.size, file.mtime))
-<a href=#72 id=72 data-nosnippet>72</a>            .max_by_key(|record| (record.result_at_ns, record.imported_at))
-<a href=#73 id=73 data-nosnippet>73</a>            .ok_or(ExportError::StaleAnalysis)<span class="question-mark">?</span>;
-<a href=#74 id=74 data-nosnippet>74</a>        <span class="kw">if </span>record.source_version &gt; <span class="kw">super</span>::SUPPORTED_VERSION {
-<a href=#75 id=75 data-nosnippet>75</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(ExportError::UnsupportedVersion);
-<a href=#76 id=76 data-nosnippet>76</a>        }
-<a href=#77 id=77 data-nosnippet>77</a>        <span class="kw">let </span>entry = record
-<a href=#78 id=78 data-nosnippet>78</a>            .source_data
-<a href=#79 id=79 data-nosnippet>79</a>            .as_ref()
-<a href=#80 id=80 data-nosnippet>80</a>            .filter(|entry| {
-<a href=#81 id=81 data-nosnippet>81</a>                <span class="macro">matches!</span>(entry, Json::Obj(<span class="kw">_</span>)) &amp;&amp; entry.get(<span class="string">"path"</span>).and_then(Json::as_str).is_some()
-<a href=#82 id=82 data-nosnippet>82</a>            })
-<a href=#83 id=83 data-nosnippet>83</a>            .ok_or(ExportError::IncompleteAnalysis)<span class="question-mark">?</span>;
-<a href=#84 id=84 data-nosnippet>84</a>        <span class="comment">// Bound expansion while rendering, before an oversized retained entry
-<a href=#85 id=85 data-nosnippet>85</a>        // can allocate an unbounded temporary JSON string.
-<a href=#86 id=86 data-nosnippet>86</a>        </span>total_bytes += entry
-<a href=#87 id=87 data-nosnippet>87</a>            .to_string_pretty_bounded(MAX_REPORT_BYTES - total_bytes)
-<a href=#88 id=88 data-nosnippet>88</a>            .map_err(|<span class="kw">_</span>| ExportError::TooLarge)<span class="question-mark">?
-<a href=#89 id=89 data-nosnippet>89</a>            </span>.len();
-<a href=#90 id=90 data-nosnippet>90</a>        <span class="comment">// The download is a newly built report, not a new measurement. Legacy
-<a href=#91 id=91 data-nosnippet>91</a>        // source entries need the retained date just as native report rewrites do.
-<a href=#92 id=92 data-nosnippet>92</a>        // Clone only after the size check; the final bound also covers metadata.
-<a href=#93 id=93 data-nosnippet>93</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>entry = entry.clone();
-<a href=#94 id=94 data-nosnippet>94</a>        entry.set(
-<a href=#95 id=95 data-nosnippet>95</a>            <span class="kw">super</span>::RESULT_DATE_FIELD,
-<a href=#96 id=96 data-nosnippet>96</a>            record.result_at_ns.to_string().into(),
-<a href=#97 id=97 data-nosnippet>97</a>        );
-<a href=#98 id=98 data-nosnippet>98</a>        version = version.max(record.source_version);
-<a href=#99 id=99 data-nosnippet>99</a>        entries.push(entry);
-<a href=#100 id=100 data-nosnippet>100</a>    }
-<a href=#101 id=101 data-nosnippet>101</a>    <span class="kw">let </span>has_flac = entries.iter().any(|entry| {
-<a href=#102 id=102 data-nosnippet>102</a>        entry
-<a href=#103 id=103 data-nosnippet>103</a>            .get(<span class="string">"flac_md5"</span>)
-<a href=#104 id=104 data-nosnippet>104</a>            .is_some_and(|value| !<span class="macro">matches!</span>(value, Json::Null))
-<a href=#105 id=105 data-nosnippet>105</a>    });
-<a href=#106 id=106 data-nosnippet>106</a>    <span class="kw">let </span><span class="kw-2">mut </span>inner = Json::obj();
-<a href=#107 id=107 data-nosnippet>107</a>    inner.set(<span class="string">"root"</span>, Json::Str(root));
-<a href=#108 id=108 data-nosnippet>108</a>    inner.set(<span class="string">"files"</span>, Json::Arr(entries));
-<a href=#109 id=109 data-nosnippet>109</a>    inner.set(<span class="string">"has_flac"</span>, Json::Bool(has_flac));
-<a href=#110 id=110 data-nosnippet>110</a>    <span class="kw">let </span><span class="kw-2">mut </span>outer = Json::obj();
-<a href=#111 id=111 data-nosnippet>111</a>    outer.set(<span class="string">"format"</span>, Json::Str(<span class="kw">super</span>::FLACCOMPAGNON_FORMAT.into()));
-<a href=#112 id=112 data-nosnippet>112</a>    outer.set(<span class="string">"version"</span>, Json::Num(f64::from(version)));
-<a href=#113 id=113 data-nosnippet>113</a>    outer.set(<span class="string">"report"</span>, inner);
-<a href=#114 id=114 data-nosnippet>114</a>    outer
-<a href=#115 id=115 data-nosnippet>115</a>        .to_string_pretty_bounded(MAX_REPORT_BYTES)
-<a href=#116 id=116 data-nosnippet>116</a>        .map_err(|<span class="kw">_</span>| ExportError::TooLarge)
-<a href=#117 id=117 data-nosnippet>117</a>}
-<a href=#118 id=118 data-nosnippet>118</a><span class="attr">#[cfg(test)]
-<a href=#119 id=119 data-nosnippet>119</a>#[path = <span class="string">"export_tests.rs"</span>]
-<a href=#120 id=120 data-nosnippet>120</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#61 id=61 data-nosnippet>61</a>        <span class="kw">if </span>!seen.insert(<span class="kw-2">&amp;</span>file.path) {
+<a href=#62 id=62 data-nosnippet>62</a>            <span class="kw">continue</span>;
+<a href=#63 id=63 data-nosnippet>63</a>        }
+<a href=#64 id=64 data-nosnippet>64</a>        <span class="kw">let </span>records: Vec&lt;<span class="kw">_</span>&gt; = catalog
+<a href=#65 id=65 data-nosnippet>65</a>            .analyses
+<a href=#66 id=66 data-nosnippet>66</a>            .iter()
+<a href=#67 id=67 data-nosnippet>67</a>            .filter(|record| record.source == <span class="string">"flaccompagnon" </span>&amp;&amp; record.path == file.path)
+<a href=#68 id=68 data-nosnippet>68</a>            .collect();
+<a href=#69 id=69 data-nosnippet>69</a>        <span class="kw">if </span>records.is_empty() {
+<a href=#70 id=70 data-nosnippet>70</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(ExportError::MissingAnalysis);
+<a href=#71 id=71 data-nosnippet>71</a>        }
+<a href=#72 id=72 data-nosnippet>72</a>        <span class="kw">let </span>record = records
+<a href=#73 id=73 data-nosnippet>73</a>            .into_iter()
+<a href=#74 id=74 data-nosnippet>74</a>            .filter(|record| record.still_applies(file.size, file.mtime))
+<a href=#75 id=75 data-nosnippet>75</a>            .max_by_key(|record| (record.result_at_ns, record.imported_at))
+<a href=#76 id=76 data-nosnippet>76</a>            .ok_or(ExportError::StaleAnalysis)<span class="question-mark">?</span>;
+<a href=#77 id=77 data-nosnippet>77</a>        <span class="kw">if </span>record.source_version &gt; <span class="kw">super</span>::SUPPORTED_VERSION {
+<a href=#78 id=78 data-nosnippet>78</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(ExportError::UnsupportedVersion);
+<a href=#79 id=79 data-nosnippet>79</a>        }
+<a href=#80 id=80 data-nosnippet>80</a>        <span class="kw">let </span>entry = record
+<a href=#81 id=81 data-nosnippet>81</a>            .source_data
+<a href=#82 id=82 data-nosnippet>82</a>            .as_ref()
+<a href=#83 id=83 data-nosnippet>83</a>            .filter(|entry| {
+<a href=#84 id=84 data-nosnippet>84</a>                <span class="macro">matches!</span>(entry, Json::Obj(<span class="kw">_</span>)) &amp;&amp; entry.get(<span class="string">"path"</span>).and_then(Json::as_str).is_some()
+<a href=#85 id=85 data-nosnippet>85</a>            })
+<a href=#86 id=86 data-nosnippet>86</a>            .ok_or(ExportError::IncompleteAnalysis)<span class="question-mark">?</span>;
+<a href=#87 id=87 data-nosnippet>87</a>        <span class="comment">// Bound expansion while rendering, before an oversized retained entry
+<a href=#88 id=88 data-nosnippet>88</a>        // can allocate an unbounded temporary JSON string.
+<a href=#89 id=89 data-nosnippet>89</a>        </span>total_bytes += entry
+<a href=#90 id=90 data-nosnippet>90</a>            .to_string_pretty_bounded(MAX_REPORT_BYTES - total_bytes)
+<a href=#91 id=91 data-nosnippet>91</a>            .map_err(|<span class="kw">_</span>| ExportError::TooLarge)<span class="question-mark">?
+<a href=#92 id=92 data-nosnippet>92</a>            </span>.len();
+<a href=#93 id=93 data-nosnippet>93</a>        <span class="comment">// The download is a newly built report, not a new measurement. Legacy
+<a href=#94 id=94 data-nosnippet>94</a>        // source entries need the retained date just as native report rewrites do.
+<a href=#95 id=95 data-nosnippet>95</a>        // Clone only after the size check; the final bound also covers metadata.
+<a href=#96 id=96 data-nosnippet>96</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>entry = entry.clone();
+<a href=#97 id=97 data-nosnippet>97</a>        entry.set(
+<a href=#98 id=98 data-nosnippet>98</a>            <span class="kw">super</span>::RESULT_DATE_FIELD,
+<a href=#99 id=99 data-nosnippet>99</a>            record.result_at_ns.to_string().into(),
+<a href=#100 id=100 data-nosnippet>100</a>        );
+<a href=#101 id=101 data-nosnippet>101</a>        version = version.max(record.source_version);
+<a href=#102 id=102 data-nosnippet>102</a>        entries.push(entry);
+<a href=#103 id=103 data-nosnippet>103</a>    }
+<a href=#104 id=104 data-nosnippet>104</a>    <span class="kw">let </span>has_flac = entries.iter().any(|entry| {
+<a href=#105 id=105 data-nosnippet>105</a>        entry
+<a href=#106 id=106 data-nosnippet>106</a>            .get(<span class="string">"flac_md5"</span>)
+<a href=#107 id=107 data-nosnippet>107</a>            .is_some_and(|value| !<span class="macro">matches!</span>(value, Json::Null))
+<a href=#108 id=108 data-nosnippet>108</a>    });
+<a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">let </span><span class="kw-2">mut </span>inner = Json::obj();
+<a href=#110 id=110 data-nosnippet>110</a>    inner.set(<span class="string">"root"</span>, Json::Str(root));
+<a href=#111 id=111 data-nosnippet>111</a>    inner.set(<span class="string">"files"</span>, Json::Arr(entries));
+<a href=#112 id=112 data-nosnippet>112</a>    inner.set(<span class="string">"has_flac"</span>, Json::Bool(has_flac));
+<a href=#113 id=113 data-nosnippet>113</a>    <span class="kw">let </span><span class="kw-2">mut </span>outer = Json::obj();
+<a href=#114 id=114 data-nosnippet>114</a>    outer.set(<span class="string">"format"</span>, Json::Str(<span class="kw">super</span>::FLACCOMPAGNON_FORMAT.into()));
+<a href=#115 id=115 data-nosnippet>115</a>    outer.set(<span class="string">"version"</span>, Json::Num(f64::from(version)));
+<a href=#116 id=116 data-nosnippet>116</a>    outer.set(<span class="string">"report"</span>, inner);
+<a href=#117 id=117 data-nosnippet>117</a>    outer
+<a href=#118 id=118 data-nosnippet>118</a>        .to_string_pretty_bounded(MAX_REPORT_BYTES)
+<a href=#119 id=119 data-nosnippet>119</a>        .map_err(|<span class="kw">_</span>| ExportError::TooLarge)
+<a href=#120 id=120 data-nosnippet>120</a>}
+<a href=#121 id=121 data-nosnippet>121</a><span class="attr">#[cfg(test)]
+<a href=#122 id=122 data-nosnippet>122</a>#[path = <span class="string">"export_tests.rs"</span>]
+<a href=#123 id=123 data-nosnippet>123</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

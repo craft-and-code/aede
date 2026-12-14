@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Reset","Transport"]};
+window.SIDEBAR_ITEMS = {"struct":["ChannelTransport","Reset"],"type":["Transport"]};

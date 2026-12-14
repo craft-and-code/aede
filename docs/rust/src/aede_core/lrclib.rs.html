@@ -5,140 +5,151 @@
 <a href=#5 id=5 data-nosnippet>5</a>//! client, available with the `fetch` feature. This module can therefore be
 <a href=#6 id=6 data-nosnippet>6</a>//! tested against canned text without network access.
 <a href=#7 id=7 data-nosnippet>7</a>//!
-<a href=#8 id=8 data-nosnippet>8</a>//! # Why this service and not another
+<a href=#8 id=8 data-nosnippet>8</a>//! # Identify yourself
 <a href=#9 id=9 data-nosnippet>9</a>//!
-<a href=#10 id=10 data-nosnippet>10</a>//! Lyrics are the **composition's** copyright, and owning a FLAC grants no
-<a href=#11 id=11 data-nosnippet>11</a>//! rights in it — they are legally a different object from the recording. Of
-<a href=#12 id=12 data-nosnippet>12</a>//! the free sources, LRCLIB is the only one an open-source program can query
-<a href=#13 id=13 data-nosnippet>13</a>//! without breaking an API's own terms: Genius forbids the scraping its lyrics
-<a href=#14 id=14 data-nosnippet>14</a>//! require, and Musixmatch's free tier is non-commercial and truncated. The
-<a href=#15 id=15 data-nosnippet>15</a>//! reasoning in full is in `docs/design/lyrics.md`.
-<a href=#16 id=16 data-nosnippet>16</a>//!
-<a href=#17 id=17 data-nosnippet>17</a>//! It is also the gentlest network path this program has. No key, no account, a
-<a href=#18 id=18 data-nosnippet>18</a>//! JSON document of a few fields, and a failure that costs nothing: no lyrics
-<a href=#19 id=19 data-nosnippet>19</a>//! is not a broken catalog, where a bad MusicBrainz match attaches the wrong
-<a href=#20 id=20 data-nosnippet>20</a>//! record to an album.
-<a href=#21 id=21 data-nosnippet>21</a>//!
-<a href=#22 id=22 data-nosnippet>22</a>//! # Identify yourself
-<a href=#23 id=23 data-nosnippet>23</a>//!
-<a href=#24 id=24 data-nosnippet>24</a>//! LRCLIB drops connections from agents it has come to distrust — Jellyfin's
-<a href=#25 id=25 data-nosnippet>25</a>//! server agent is refused outright, with no status code at all, the connection
-<a href=#26 id=26 data-nosnippet>26</a>//! simply closing. This program sends the same honest `User-Agent` it sends
-<a href=#27 id=27 data-nosnippet>27</a>//! MusicBrainz, and shares its throttle: being slower than a free service
-<a href=#28 id=28 data-nosnippet>28</a>//! requires is never the wrong mistake.
-<a href=#29 id=29 data-nosnippet>29</a>
-<a href=#30 id=30 data-nosnippet>30</a></span><span class="kw">use </span><span class="kw">crate</span>::json::Json;
-<a href=#31 id=31 data-nosnippet>31</a><span class="kw">use </span><span class="kw">crate</span>::url::encode_component;
-<a href=#32 id=32 data-nosnippet>32</a>
-<a href=#33 id=33 data-nosnippet>33</a><span class="doccomment">/// Where the service lives.
-<a href=#34 id=34 data-nosnippet>34</a></span><span class="kw">pub const </span>WEB_SERVICE: <span class="kw-2">&amp;</span>str = <span class="string">"https://lrclib.net/api"</span>;
+<a href=#10 id=10 data-nosnippet>10</a>//! This program sends the same honest `User-Agent` it sends
+<a href=#11 id=11 data-nosnippet>11</a>//! MusicBrainz, and shares its throttle: being slower than a free service
+<a href=#12 id=12 data-nosnippet>12</a>//! requires is never the wrong mistake.
+<a href=#13 id=13 data-nosnippet>13</a>
+<a href=#14 id=14 data-nosnippet>14</a></span><span class="kw">use </span><span class="kw">crate</span>::json::Json;
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span><span class="kw">crate</span>::url::encode_component;
+<a href=#16 id=16 data-nosnippet>16</a>
+<a href=#17 id=17 data-nosnippet>17</a><span class="doccomment">/// Where the service lives.
+<a href=#18 id=18 data-nosnippet>18</a></span><span class="kw">pub const </span>WEB_SERVICE: <span class="kw-2">&amp;</span>str = <span class="string">"https://lrclib.net/api"</span>;
+<a href=#19 id=19 data-nosnippet>19</a>
+<a href=#20 id=20 data-nosnippet>20</a><span class="doccomment">/// What the service had for one track.
+<a href=#21 id=21 data-nosnippet>21</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
+<a href=#22 id=22 data-nosnippet>22</a></span><span class="kw">pub enum </span>Found {
+<a href=#23 id=23 data-nosnippet>23</a>    <span class="doccomment">/// Words, timed or not.
+<a href=#24 id=24 data-nosnippet>24</a>    </span>Words(Words),
+<a href=#25 id=25 data-nosnippet>25</a>    <span class="doccomment">/// The service knows this recording and says it has no words at all.
+<a href=#26 id=26 data-nosnippet>26</a>    ///
+<a href=#27 id=27 data-nosnippet>27</a>    /// **Not the same as not knowing**, and the distinction is the reason this
+<a href=#28 id=28 data-nosnippet>28</a>    /// is a variant rather than an empty [`Words`]: an instrumental is a
+<a href=#29 id=29 data-nosnippet>29</a>    /// finished question, and telling a reader "no lyrics found" about one
+<a href=#30 id=30 data-nosnippet>30</a>    /// would send them looking for a fault that is not there.
+<a href=#31 id=31 data-nosnippet>31</a>    </span>Instrumental,
+<a href=#32 id=32 data-nosnippet>32</a>    <span class="doccomment">/// The service has nothing for this track.
+<a href=#33 id=33 data-nosnippet>33</a>    </span>Nothing,
+<a href=#34 id=34 data-nosnippet>34</a>}
 <a href=#35 id=35 data-nosnippet>35</a>
-<a href=#36 id=36 data-nosnippet>36</a><span class="doccomment">/// What the service had for one track.
+<a href=#36 id=36 data-nosnippet>36</a><span class="doccomment">/// The words themselves.
 <a href=#37 id=37 data-nosnippet>37</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
-<a href=#38 id=38 data-nosnippet>38</a></span><span class="kw">pub enum </span>Found {
-<a href=#39 id=39 data-nosnippet>39</a>    <span class="doccomment">/// Words, timed or not.
-<a href=#40 id=40 data-nosnippet>40</a>    </span>Words(Words),
-<a href=#41 id=41 data-nosnippet>41</a>    <span class="doccomment">/// The service knows this recording and says it has no words at all.
+<a href=#38 id=38 data-nosnippet>38</a></span><span class="kw">pub struct </span>Words {
+<a href=#39 id=39 data-nosnippet>39</a>    <span class="doccomment">/// The text, in the form it will be written to disk.
+<a href=#40 id=40 data-nosnippet>40</a>    </span><span class="kw">pub </span>text: String,
+<a href=#41 id=41 data-nosnippet>41</a>    <span class="doccomment">/// Whether the text carries timings.
 <a href=#42 id=42 data-nosnippet>42</a>    ///
-<a href=#43 id=43 data-nosnippet>43</a>    /// **Not the same as not knowing**, and the distinction is the reason this
-<a href=#44 id=44 data-nosnippet>44</a>    /// is a variant rather than an empty [`Words`]: an instrumental is a
-<a href=#45 id=45 data-nosnippet>45</a>    /// finished question, and telling a reader "no lyrics found" about one
-<a href=#46 id=46 data-nosnippet>46</a>    /// would send them looking for a fault that is not there.
-<a href=#47 id=47 data-nosnippet>47</a>    </span>Instrumental,
-<a href=#48 id=48 data-nosnippet>48</a>    <span class="doccomment">/// The service has nothing for this track.
-<a href=#49 id=49 data-nosnippet>49</a>    </span>Nothing,
-<a href=#50 id=50 data-nosnippet>50</a>}
-<a href=#51 id=51 data-nosnippet>51</a>
-<a href=#52 id=52 data-nosnippet>52</a><span class="doccomment">/// The words themselves.
-<a href=#53 id=53 data-nosnippet>53</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
-<a href=#54 id=54 data-nosnippet>54</a></span><span class="kw">pub struct </span>Words {
-<a href=#55 id=55 data-nosnippet>55</a>    <span class="doccomment">/// The text, in the form it will be written to disk.
-<a href=#56 id=56 data-nosnippet>56</a>    </span><span class="kw">pub </span>text: String,
-<a href=#57 id=57 data-nosnippet>57</a>    <span class="doccomment">/// Whether the text carries timings.
-<a href=#58 id=58 data-nosnippet>58</a>    ///
-<a href=#59 id=59 data-nosnippet>59</a>    /// The service holds both forms and they are two different things to a
-<a href=#60 id=60 data-nosnippet>60</a>    /// reader: one is a page to read, the other is a file a player can follow.
-<a href=#61 id=61 data-nosnippet>61</a>    /// The synced form is preferred where there is one, and this says which was
-<a href=#62 id=62 data-nosnippet>62</a>    /// taken so the run can report it rather than leave it to be discovered.
-<a href=#63 id=63 data-nosnippet>63</a>    </span><span class="kw">pub </span>synced: bool,
-<a href=#64 id=64 data-nosnippet>64</a>}
-<a href=#65 id=65 data-nosnippet>65</a>
-<a href=#66 id=66 data-nosnippet>66</a><span class="doccomment">/// The address that asks about one track.
-<a href=#67 id=67 data-nosnippet>67</a>///
-<a href=#68 id=68 data-nosnippet>68</a>/// **Four criteria, and only two of them are the service's requirement.** A
-<a href=#69 id=69 data-nosnippet>69</a>/// live answer to `artist_name` and `track_name` alone came back `200`, so the
-<a href=#70 id=70 data-nosnippet>70</a>/// album and the length are *this program's* insistence rather than LRCLIB's:
-<a href=#71 id=71 data-nosnippet>71</a>/// a song has a studio take, a live one and three covers, they share a title,
-<a href=#72 id=72 data-nosnippet>72</a>/// and the length is what tells them apart. Both are things this catalog holds
-<a href=#73 id=73 data-nosnippet>73</a>/// exactly — the duration is measured on the stream rather than read from a
-<a href=#74 id=74 data-nosnippet>74</a>/// tag — so asking the narrow question costs nothing and answers about this
-<a href=#75 id=75 data-nosnippet>75</a>/// recording.
-<a href=#76 id=76 data-nosnippet>76</a>///
-<a href=#77 id=77 data-nosnippet>77</a>/// An empty album is **left out of the address** rather than sent empty. The
-<a href=#78 id=78 data-nosnippet>78</a>/// two are different questions: an omitted parameter asks with one criterion
-<a href=#79 id=79 data-nosnippet>79</a>/// fewer, where `album_name=` states that the album is called nothing. Only the
-<a href=#80 id=80 data-nosnippet>80</a>/// first has been seen to work, and inventing the behaviour of the second is
-<a href=#81 id=81 data-nosnippet>81</a>/// exactly what a checked answer is for.
-<a href=#82 id=82 data-nosnippet>82</a></span><span class="kw">pub fn </span>get_url(artist: <span class="kw-2">&amp;</span>str, title: <span class="kw-2">&amp;</span>str, album: <span class="kw-2">&amp;</span>str, duration_secs: u64) -&gt; String {
-<a href=#83 id=83 data-nosnippet>83</a>    <span class="kw">let </span><span class="kw-2">mut </span>url = <span class="macro">format!</span>(
-<a href=#84 id=84 data-nosnippet>84</a>        <span class="string">"{WEB_SERVICE}/get?artist_name={}&amp;track_name={}"</span>,
-<a href=#85 id=85 data-nosnippet>85</a>        encode_component(artist),
-<a href=#86 id=86 data-nosnippet>86</a>        encode_component(title)
-<a href=#87 id=87 data-nosnippet>87</a>    );
-<a href=#88 id=88 data-nosnippet>88</a>    <span class="kw">if </span>!album.trim().is_empty() {
-<a href=#89 id=89 data-nosnippet>89</a>        url.push_str(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"&amp;album_name={}"</span>, encode_component(album)));
-<a href=#90 id=90 data-nosnippet>90</a>    }
-<a href=#91 id=91 data-nosnippet>91</a>    url.push_str(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"&amp;duration={duration_secs}"</span>));
-<a href=#92 id=92 data-nosnippet>92</a>    url
-<a href=#93 id=93 data-nosnippet>93</a>}
-<a href=#94 id=94 data-nosnippet>94</a>
-<a href=#95 id=95 data-nosnippet>95</a><span class="doccomment">/// Reads what the service answered.
-<a href=#96 id=96 data-nosnippet>96</a>///
-<a href=#97 id=97 data-nosnippet>97</a>/// The synced form wins where there is one, because it is the richer of the
-<a href=#98 id=98 data-nosnippet>98</a>/// two: [`crate::lyrics::parse`] reads it into lines that carry their timings,
-<a href=#99 id=99 data-nosnippet>99</a>/// and a reader who only wants the words gets them from the same lines with the
-<a href=#100 id=100 data-nosnippet>100</a>/// timings dropped. Taking the plain form when a timed one exists would throw
-<a href=#101 id=101 data-nosnippet>101</a>/// away something that cannot be recovered.
-<a href=#102 id=102 data-nosnippet>102</a>///
-<a href=#103 id=103 data-nosnippet>103</a>/// A non-instrumental answer whose text is empty or only LRC metadata is
-<a href=#104 id=104 data-nosnippet>104</a>/// [`Found::Nothing`]: a record with no words in it is not an answer about the
-<a href=#105 id=105 data-nosnippet>105</a>/// words. Use [`read_checked`] at the network boundary to distinguish that from
-<a href=#106 id=106 data-nosnippet>106</a>/// a malformed success body.
-<a href=#107 id=107 data-nosnippet>107</a></span><span class="kw">pub fn </span>read(value: <span class="kw-2">&amp;</span>Json) -&gt; Found {
-<a href=#108 id=108 data-nosnippet>108</a>    <span class="comment">// Asked before the text, because it is an answer *about* the absence of
-<a href=#109 id=109 data-nosnippet>109</a>    // text and would otherwise be read as a service that failed to have any.
-<a href=#110 id=110 data-nosnippet>110</a>    </span><span class="kw">if </span>value.field_optional_bool(<span class="string">"instrumental"</span>) == <span class="prelude-val">Some</span>(<span class="bool-val">true</span>) {
-<a href=#111 id=111 data-nosnippet>111</a>        <span class="kw">return </span>Found::Instrumental;
-<a href=#112 id=112 data-nosnippet>112</a>    }
-<a href=#113 id=113 data-nosnippet>113</a>    <span class="kw">for </span>(field, synced) <span class="kw">in </span>[(<span class="string">"syncedLyrics"</span>, <span class="bool-val">true</span>), (<span class="string">"plainLyrics"</span>, <span class="bool-val">false</span>)] {
-<a href=#114 id=114 data-nosnippet>114</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(text) = value
-<a href=#115 id=115 data-nosnippet>115</a>            .field_str(field)
-<a href=#116 id=116 data-nosnippet>116</a>            .filter(|text| !<span class="kw">crate</span>::lyrics::parse(text).is_empty())
-<a href=#117 id=117 data-nosnippet>117</a>        {
-<a href=#118 id=118 data-nosnippet>118</a>            <span class="kw">return </span>Found::Words(Words { text, synced });
-<a href=#119 id=119 data-nosnippet>119</a>        }
-<a href=#120 id=120 data-nosnippet>120</a>    }
-<a href=#121 id=121 data-nosnippet>121</a>    Found::Nothing
-<a href=#122 id=122 data-nosnippet>122</a>}
-<a href=#123 id=123 data-nosnippet>123</a>
-<a href=#124 id=124 data-nosnippet>124</a><span class="doccomment">/// Reads a service response, refusing missing or wrongly typed answer fields.
-<a href=#125 id=125 data-nosnippet>125</a>///
-<a href=#126 id=126 data-nosnippet>126</a>/// A successful LRCLIB body carries a boolean `instrumental` and both lyric
-<a href=#127 id=127 data-nosnippet>127</a>/// fields, each either a string or null. An empty but correctly typed answer
-<a href=#128 id=128 data-nosnippet>128</a>/// is [`Found::Nothing`]; an error object is refused rather than counted as an
-<a href=#129 id=129 data-nosnippet>129</a>/// ordinary miss. HTTP 404 must be handled by the caller before this parser.
-<a href=#130 id=130 data-nosnippet>130</a></span><span class="kw">pub fn </span>read_checked(value: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Result</span>&lt;Found, String&gt; {
-<a href=#131 id=131 data-nosnippet>131</a>    <span class="kw">if </span>value.field_optional_bool(<span class="string">"instrumental"</span>).is_none() {
-<a href=#132 id=132 data-nosnippet>132</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"LRCLIB returned no valid instrumental flag"</span>.to_string());
-<a href=#133 id=133 data-nosnippet>133</a>    }
-<a href=#134 id=134 data-nosnippet>134</a>    <span class="kw">for </span>field <span class="kw">in </span>[<span class="string">"plainLyrics"</span>, <span class="string">"syncedLyrics"</span>] {
-<a href=#135 id=135 data-nosnippet>135</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(value.get(field), <span class="prelude-val">Some</span>(Json::Str(<span class="kw">_</span>) | Json::Null)) {
-<a href=#136 id=136 data-nosnippet>136</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(<span class="string">"LRCLIB returned no valid {field} field"</span>));
-<a href=#137 id=137 data-nosnippet>137</a>        }
-<a href=#138 id=138 data-nosnippet>138</a>    }
-<a href=#139 id=139 data-nosnippet>139</a>    <span class="prelude-val">Ok</span>(read(value))
-<a href=#140 id=140 data-nosnippet>140</a>}
-<a href=#141 id=141 data-nosnippet>141</a>
-<a href=#142 id=142 data-nosnippet>142</a><span class="attr">#[cfg(test)]
-<a href=#143 id=143 data-nosnippet>143</a>#[path = <span class="string">"lrclib_tests.rs"</span>]
-<a href=#144 id=144 data-nosnippet>144</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#43 id=43 data-nosnippet>43</a>    /// The service holds both forms and they are two different things to a
+<a href=#44 id=44 data-nosnippet>44</a>    /// reader: one is a page to read, the other is a file a player can follow.
+<a href=#45 id=45 data-nosnippet>45</a>    /// The synced form is preferred where there is one, and this says which was
+<a href=#46 id=46 data-nosnippet>46</a>    /// taken so the run can report it rather than leave it to be discovered.
+<a href=#47 id=47 data-nosnippet>47</a>    </span><span class="kw">pub </span>synced: bool,
+<a href=#48 id=48 data-nosnippet>48</a>}
+<a href=#49 id=49 data-nosnippet>49</a>
+<a href=#50 id=50 data-nosnippet>50</a><span class="kw">impl </span>Words {
+<a href=#51 id=51 data-nosnippet>51</a>    <span class="doccomment">/// Read actual cues rather than trusting a provider's field name; refuse oversized text.
+<a href=#52 id=52 data-nosnippet>52</a>    </span><span class="kw">pub fn </span>parse(text: String) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt; {
+<a href=#53 id=53 data-nosnippet>53</a>        <span class="kw">if </span>text
+<a href=#54 id=54 data-nosnippet>54</a>            .len()
+<a href=#55 id=55 data-nosnippet>55</a>            .saturating_add(usize::from(!text.ends_with(<span class="string">'\n'</span>)))
+<a href=#56 id=56 data-nosnippet>56</a>            &gt; <span class="kw">crate</span>::lyrics::MAX_INPUT_BYTES
+<a href=#57 id=57 data-nosnippet>57</a>        {
+<a href=#58 id=58 data-nosnippet>58</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#59 id=59 data-nosnippet>59</a>        }
+<a href=#60 id=60 data-nosnippet>60</a>        <span class="kw">let </span>lines = <span class="kw">crate</span>::lyrics::parse_complete(<span class="kw-2">&amp;</span>text, <span class="kw">crate</span>::lyrics::MAX_TEXT_BYTES).ok()<span class="question-mark">?</span>;
+<a href=#61 id=61 data-nosnippet>61</a>        <span class="kw">if </span>lines.is_empty() {
+<a href=#62 id=62 data-nosnippet>62</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#63 id=63 data-nosnippet>63</a>        }
+<a href=#64 id=64 data-nosnippet>64</a>        <span class="prelude-val">Some</span>(<span class="self">Self </span>{
+<a href=#65 id=65 data-nosnippet>65</a>            synced: lines.iter().any(|line| line.at_ms.is_some()),
+<a href=#66 id=66 data-nosnippet>66</a>            text,
+<a href=#67 id=67 data-nosnippet>67</a>        })
+<a href=#68 id=68 data-nosnippet>68</a>    }
+<a href=#69 id=69 data-nosnippet>69</a>}
+<a href=#70 id=70 data-nosnippet>70</a>
+<a href=#71 id=71 data-nosnippet>71</a><span class="doccomment">/// The address that asks about one track.
+<a href=#72 id=72 data-nosnippet>72</a>///
+<a href=#73 id=73 data-nosnippet>73</a>/// **Four criteria, and only two of them are the service's requirement.** A
+<a href=#74 id=74 data-nosnippet>74</a>/// live answer to `artist_name` and `track_name` alone came back `200`, so the
+<a href=#75 id=75 data-nosnippet>75</a>/// album and the length are *this program's* insistence rather than LRCLIB's:
+<a href=#76 id=76 data-nosnippet>76</a>/// a song has a studio take, a live one and three covers, they share a title,
+<a href=#77 id=77 data-nosnippet>77</a>/// and the length is what tells them apart. Both are things this catalog holds
+<a href=#78 id=78 data-nosnippet>78</a>/// exactly — the duration is measured on the stream rather than read from a
+<a href=#79 id=79 data-nosnippet>79</a>/// tag — so asking the narrow question costs nothing and answers about this
+<a href=#80 id=80 data-nosnippet>80</a>/// recording.
+<a href=#81 id=81 data-nosnippet>81</a>///
+<a href=#82 id=82 data-nosnippet>82</a>/// An empty album is **left out of the address** rather than sent empty. The
+<a href=#83 id=83 data-nosnippet>83</a>/// two are different questions: an omitted parameter asks with one criterion
+<a href=#84 id=84 data-nosnippet>84</a>/// fewer, where `album_name=` states that the album is called nothing. Only the
+<a href=#85 id=85 data-nosnippet>85</a>/// first has been seen to work, and inventing the behaviour of the second is
+<a href=#86 id=86 data-nosnippet>86</a>/// exactly what a checked answer is for.
+<a href=#87 id=87 data-nosnippet>87</a></span><span class="kw">pub fn </span>get_url(artist: <span class="kw-2">&amp;</span>str, title: <span class="kw-2">&amp;</span>str, album: <span class="kw-2">&amp;</span>str, duration_secs: u64) -&gt; String {
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="kw">let </span><span class="kw-2">mut </span>url = <span class="macro">format!</span>(
+<a href=#89 id=89 data-nosnippet>89</a>        <span class="string">"{WEB_SERVICE}/get?artist_name={}&amp;track_name={}"</span>,
+<a href=#90 id=90 data-nosnippet>90</a>        encode_component(artist),
+<a href=#91 id=91 data-nosnippet>91</a>        encode_component(title)
+<a href=#92 id=92 data-nosnippet>92</a>    );
+<a href=#93 id=93 data-nosnippet>93</a>    <span class="kw">if </span>!album.trim().is_empty() {
+<a href=#94 id=94 data-nosnippet>94</a>        url.push_str(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"&amp;album_name={}"</span>, encode_component(album)));
+<a href=#95 id=95 data-nosnippet>95</a>    }
+<a href=#96 id=96 data-nosnippet>96</a>    url.push_str(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"&amp;duration={duration_secs}"</span>));
+<a href=#97 id=97 data-nosnippet>97</a>    url
+<a href=#98 id=98 data-nosnippet>98</a>}
+<a href=#99 id=99 data-nosnippet>99</a>
+<a href=#100 id=100 data-nosnippet>100</a><span class="doccomment">/// Reads what the service answered.
+<a href=#101 id=101 data-nosnippet>101</a>///
+<a href=#102 id=102 data-nosnippet>102</a>/// The synced form wins where there is one, because it is the richer of the
+<a href=#103 id=103 data-nosnippet>103</a>/// two: [`crate::lyrics::parse`] reads it into lines that carry their timings,
+<a href=#104 id=104 data-nosnippet>104</a>/// and a reader who only wants the words gets them from the same lines with the
+<a href=#105 id=105 data-nosnippet>105</a>/// timings dropped. Taking the plain form when a timed one exists would throw
+<a href=#106 id=106 data-nosnippet>106</a>/// away something that cannot be recovered.
+<a href=#107 id=107 data-nosnippet>107</a>///
+<a href=#108 id=108 data-nosnippet>108</a>/// A non-instrumental answer whose text is empty or only LRC metadata is
+<a href=#109 id=109 data-nosnippet>109</a>/// [`Found::Nothing`]: a record with no words in it is not an answer about the
+<a href=#110 id=110 data-nosnippet>110</a>/// words. Use [`read_checked`] at the network boundary to distinguish that from
+<a href=#111 id=111 data-nosnippet>111</a>/// a malformed success body.
+<a href=#112 id=112 data-nosnippet>112</a></span><span class="kw">pub fn </span>read(value: <span class="kw-2">&amp;</span>Json) -&gt; Found {
+<a href=#113 id=113 data-nosnippet>113</a>    <span class="comment">// Asked before the text, because it is an answer *about* the absence of
+<a href=#114 id=114 data-nosnippet>114</a>    // text and would otherwise be read as a service that failed to have any.
+<a href=#115 id=115 data-nosnippet>115</a>    </span><span class="kw">if </span>value.field_optional_bool(<span class="string">"instrumental"</span>) == <span class="prelude-val">Some</span>(<span class="bool-val">true</span>) {
+<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">return </span>Found::Instrumental;
+<a href=#117 id=117 data-nosnippet>117</a>    }
+<a href=#118 id=118 data-nosnippet>118</a>    <span class="kw">let </span><span class="kw-2">mut </span>plain = <span class="prelude-val">None</span>;
+<a href=#119 id=119 data-nosnippet>119</a>    <span class="kw">for </span>field <span class="kw">in </span>[<span class="string">"syncedLyrics"</span>, <span class="string">"plainLyrics"</span>] {
+<a href=#120 id=120 data-nosnippet>120</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(words) = value.field_str(field).and_then(Words::parse) {
+<a href=#121 id=121 data-nosnippet>121</a>            <span class="kw">if </span>words.synced {
+<a href=#122 id=122 data-nosnippet>122</a>                <span class="kw">return </span>Found::Words(words);
+<a href=#123 id=123 data-nosnippet>123</a>            }
+<a href=#124 id=124 data-nosnippet>124</a>            <span class="kw">if </span>plain.is_none() {
+<a href=#125 id=125 data-nosnippet>125</a>                plain = <span class="prelude-val">Some</span>(words);
+<a href=#126 id=126 data-nosnippet>126</a>            }
+<a href=#127 id=127 data-nosnippet>127</a>        }
+<a href=#128 id=128 data-nosnippet>128</a>    }
+<a href=#129 id=129 data-nosnippet>129</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(words) = plain {
+<a href=#130 id=130 data-nosnippet>130</a>        <span class="kw">return </span>Found::Words(words);
+<a href=#131 id=131 data-nosnippet>131</a>    }
+<a href=#132 id=132 data-nosnippet>132</a>    Found::Nothing
+<a href=#133 id=133 data-nosnippet>133</a>}
+<a href=#134 id=134 data-nosnippet>134</a>
+<a href=#135 id=135 data-nosnippet>135</a><span class="doccomment">/// Reads a service response, refusing missing or wrongly typed answer fields.
+<a href=#136 id=136 data-nosnippet>136</a>///
+<a href=#137 id=137 data-nosnippet>137</a>/// A successful LRCLIB body carries a boolean `instrumental` and both lyric
+<a href=#138 id=138 data-nosnippet>138</a>/// fields, each either a string or null. An empty but correctly typed answer
+<a href=#139 id=139 data-nosnippet>139</a>/// is [`Found::Nothing`]; an error object is refused rather than counted as an
+<a href=#140 id=140 data-nosnippet>140</a>/// ordinary miss. HTTP 404 must be handled by the caller before this parser.
+<a href=#141 id=141 data-nosnippet>141</a></span><span class="kw">pub fn </span>read_checked(value: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Result</span>&lt;Found, String&gt; {
+<a href=#142 id=142 data-nosnippet>142</a>    <span class="kw">if </span>value.field_optional_bool(<span class="string">"instrumental"</span>).is_none() {
+<a href=#143 id=143 data-nosnippet>143</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"LRCLIB returned no valid instrumental flag"</span>.to_string());
+<a href=#144 id=144 data-nosnippet>144</a>    }
+<a href=#145 id=145 data-nosnippet>145</a>    <span class="kw">for </span>field <span class="kw">in </span>[<span class="string">"plainLyrics"</span>, <span class="string">"syncedLyrics"</span>] {
+<a href=#146 id=146 data-nosnippet>146</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(value.get(field), <span class="prelude-val">Some</span>(Json::Str(<span class="kw">_</span>) | Json::Null)) {
+<a href=#147 id=147 data-nosnippet>147</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(<span class="string">"LRCLIB returned no valid {field} field"</span>));
+<a href=#148 id=148 data-nosnippet>148</a>        }
+<a href=#149 id=149 data-nosnippet>149</a>    }
+<a href=#150 id=150 data-nosnippet>150</a>    <span class="prelude-val">Ok</span>(read(value))
+<a href=#151 id=151 data-nosnippet>151</a>}
+<a href=#152 id=152 data-nosnippet>152</a>
+<a href=#153 id=153 data-nosnippet>153</a><span class="attr">#[cfg(test)]
+<a href=#154 id=154 data-nosnippet>154</a>#[path = <span class="string">"lrclib_tests.rs"</span>]
+<a href=#155 id=155 data-nosnippet>155</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

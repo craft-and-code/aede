@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["open_command","shell_arg"],"struct":["Navigation"]};
+window.SIDEBAR_ITEMS = {"fn":["entity_command","open_command","shell_arg"],"struct":["Navigation"]};

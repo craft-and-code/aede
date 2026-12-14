@@ -1,6 +1,18 @@
 {
   "pages": [
     {
+      "slug": "cli/integrity",
+      "section": "cli",
+      "command": "integrity",
+      "source": {
+        "en": "docs/cli/integrity.md",
+        "fr": "docs/fr/cli/integrity.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
+    },
+    {
       "slug": "cli/devices",
       "section": "cli",
       "command": "devices",
@@ -265,6 +277,18 @@
       "navigation": true
     },
     {
+      "slug": "cli/presets",
+      "section": "cli",
+      "command": "presets",
+      "source": {
+        "en": "docs/cli/presets.md",
+        "fr": "docs/fr/cli/presets.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
+    },
+    {
       "slug": "cli/reset",
       "section": "cli",
       "command": "reset",
@@ -295,6 +319,18 @@
       "source": {
         "en": "docs/cli/restore.md",
         "fr": "docs/fr/cli/restore.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
+    },
+    {
+      "slug": "cli/migrate-sqlite",
+      "section": "cli",
+      "command": "migrate-sqlite",
+      "source": {
+        "en": "docs/cli/migrate-sqlite.md",
+        "fr": "docs/fr/cli/migrate-sqlite.md"
       },
       "explainer": null,
       "noindex": false,
@@ -1021,6 +1057,18 @@
       "navigation": true
     },
     {
+      "slug": "dsp/formats",
+      "section": "dsp",
+      "command": null,
+      "source": {
+        "en": "docs/dsp/formats.md",
+        "fr": "docs/fr/dsp/formats.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
+    },
+    {
       "slug": "dsp/bench-rew",
       "section": "dsp",
       "command": null,
@@ -1153,6 +1201,18 @@
       "navigation": true
     },
     {
+      "slug": "dsp/effects",
+      "section": "dsp",
+      "command": null,
+      "source": {
+        "en": "docs/dsp/effects.md",
+        "fr": "docs/fr/dsp/effects.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
+    },
+    {
       "slug": "dsp/premium",
       "section": "dsp",
       "command": null,
@@ -1199,6 +1259,42 @@
       "explainer": null,
       "noindex": true,
       "navigation": false
+    },
+    {
+      "slug": "server/mcp",
+      "section": "mcp",
+      "command": null,
+      "source": {
+        "en": "docs/server/mcp.md",
+        "fr": "docs/fr/server/mcp.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
+    },
+    {
+      "slug": "mcp/install",
+      "section": "mcp",
+      "command": null,
+      "source": {
+        "en": "docs/mcp/install.md",
+        "fr": "docs/fr/mcp/install.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
+    },
+    {
+      "slug": "mcp/usage",
+      "section": "mcp",
+      "command": null,
+      "source": {
+        "en": "docs/mcp/usage.md",
+        "fr": "docs/fr/mcp/usage.md"
+      },
+      "explainer": null,
+      "noindex": false,
+      "navigation": true
     },
     {
       "slug": "manual/ecosystem",

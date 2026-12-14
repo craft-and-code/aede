@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["issues_to_json","print_unverified","print_waiting_analyses","show_doctor"]};
+window.SIDEBAR_ITEMS = {"fn":["issues_to_json","print_integrity_coverage","print_waiting_analyses","show_doctor"]};

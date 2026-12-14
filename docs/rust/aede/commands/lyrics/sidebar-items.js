@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["BULK"],"fn":["report","run","survey","write_beside"],"struct":["Skipped","Target"]};
+window.SIDEBAR_ITEMS = {"constant":["BULK"],"enum":["Version"],"fn":["attributed","current_source","direct_duration_is_supported","duration","lookup","report","result","run","survey","version_choices","version_lookup","write_beside"],"struct":["DurationHint","Skipped","Target"]};

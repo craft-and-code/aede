@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["analysis_peak","source_peak"]};

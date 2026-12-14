@@ -269,6 +269,8 @@ html{scroll-behavior:smooth;scroll-padding-top:var(--ae-header-height,100px);bac
   @media(max-width:700px){#aede-motion-concepts .ae-integrity-panel{padding:24px 20px}#aede-motion-concepts .ae-md5-steps{grid-template-columns:1fr;gap:24px}#aede-motion-concepts .ae-md5-statuses{grid-template-columns:1fr}#aede-motion-concepts .ae-integrity-panel .ae-depth-heading h3{font-size:27px}#aede-motion-concepts .ae-md5-visual img.ae-md5-desktop{display:none}#aede-motion-concepts .ae-md5-visual img.ae-md5-mobile{display:block;max-width:360px;margin-inline:auto}}
   @media(prefers-reduced-motion:reduce){#aede-motion-concepts .ae-audio-packet{animation:none;display:none}}
   #aede-motion-concepts .ae-depth-heading{margin-bottom:25px}
+  #aede-motion-concepts #ae-audio-formats,#aede-motion-concepts #ae-pcm-features,#aede-motion-concepts #ae-native-effects{margin:56px 0 25px;padding-top:24px;border-top:1px solid var(--ae-line);scroll-margin-top:105px}
+  #aede-motion-concepts .ae-format-grid{margin-top:28px}
   #aede-motion-concepts .ae-depth-heading h3{font-size:30px;letter-spacing:-1px;margin:0}
   #aede-motion-concepts .ae-signal-chain{display:grid;grid-template-columns:1fr auto 1fr auto 1fr auto 1fr;align-items:center;gap:12px;border-top:1px solid var(--ae-line);border-bottom:1px solid var(--ae-line);padding:23px 0;margin:25px 0 35px;font-size:16px;line-height:1.5}
   #aede-motion-concepts .ae-signal-chain small{display:block;color:var(--ae-muted);font-size:14px;line-height:1.6;margin-top:7px}
@@ -326,3 +328,21 @@ html{scroll-behavior:smooth;scroll-padding-top:var(--ae-header-height,100px);bac
 /* All live wordmarks use the documentation reference outlines. */
 #aede-motion-concepts .ae-logo { display:inline-flex; align-items:center; font-weight:600; }
 #aede-motion-concepts .ae-wordmark { display:block; width:auto; height:1em; max-width:none; }
+
+a:where([href^="https://" i], [href^="http://" i]):not(:has(svg, img, picture))::after {
+  content: "";
+  display: inline-block;
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  margin-inline-start: 0.45em;
+  vertical-align: -0.125em;
+  background: currentColor;
+  mask: url("assets/external-link.svg") center / contain no-repeat;
+}
+#aede-motion-concepts :is(.ae-header nav a, .ae-text-link)::after {
+  margin-inline-start: 0;
+}
+#aede-motion-concepts .ae-text-link:where([href^="https://"], [href^="http://"]) {
+  column-gap: 0.45em;
+}

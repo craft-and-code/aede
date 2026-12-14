@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Progress"],"fn":["cover_in","resolve_threads","scan"],"struct":["ScanOptions","ScanReport"]};
+window.SIDEBAR_ITEMS = {"enum":["Progress"],"fn":["cover_in","resolve_threads","same_file_snapshot","same_programme_durations","scan"],"struct":["ScanOptions","ScanReport"]};

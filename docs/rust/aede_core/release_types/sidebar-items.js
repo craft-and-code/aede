@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ReleaseCategory"],"fn":["categories_for_releases"]};

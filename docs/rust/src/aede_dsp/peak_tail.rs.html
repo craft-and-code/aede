@@ -21,7 +21,7 @@
 <a href=#21 id=21 data-nosnippet>21</a>
 <a href=#22 id=22 data-nosnippet>22</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>PeakTail {
 <a href=#23 id=23 data-nosnippet>23</a>    format: PcmFormat,
-<a href=#24 id=24 data-nosnippet>24</a>    samples: Vec&lt;f32&gt;,
+<a href=#24 id=24 data-nosnippet>24</a>    samples: Vec&lt;f64&gt;,
 <a href=#25 id=25 data-nosnippet>25</a>}
 <a href=#26 id=26 data-nosnippet>26</a>
 <a href=#27 id=27 data-nosnippet>27</a><span class="kw">impl </span>PeakTail {
@@ -37,7 +37,7 @@
 <a href=#37 id=37 data-nosnippet>37</a>    }
 <a href=#38 id=38 data-nosnippet>38</a>
 <a href=#39 id=39 data-nosnippet>39</a>    <span class="doccomment">/// Called after the owner validates finite PCM and complete frames.
-<a href=#40 id=40 data-nosnippet>40</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>push(<span class="kw-2">&amp;mut </span><span class="self">self</span>, samples: <span class="kw-2">&amp;</span>[f32]) {
+<a href=#40 id=40 data-nosnippet>40</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>push(<span class="kw-2">&amp;mut </span><span class="self">self</span>, samples: <span class="kw-2">&amp;</span>[f64]) {
 <a href=#41 id=41 data-nosnippet>41</a>        <span class="kw">if </span><span class="self">self</span>.format.sample_rate() &gt;= <span class="number">192_000 </span>{
 <a href=#42 id=42 data-nosnippet>42</a>            <span class="kw">return</span>;
 <a href=#43 id=43 data-nosnippet>43</a>        }
@@ -60,7 +60,7 @@
 <a href=#60 id=60 data-nosnippet>60</a>    ///
 <a href=#61 id=61 data-nosnippet>61</a>    /// Only a temporary peak meter receives zero frames. The original meter and
 <a href=#62 id=62 data-nosnippet>62</a>    /// retained PCM stay unchanged, so future samples and LUFS are unaffected.
-<a href=#63 id=63 data-nosnippet>63</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>peak(<span class="kw-2">&amp;</span><span class="self">self</span>, original: <span class="kw-2">&amp;</span>EbuR128) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;f32&gt;, ebur128::Error&gt; {
+<a href=#63 id=63 data-nosnippet>63</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>peak(<span class="kw-2">&amp;</span><span class="self">self</span>, original: <span class="kw-2">&amp;</span>EbuR128) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;f64&gt;, ebur128::Error&gt; {
 <a href=#64 id=64 data-nosnippet>64</a>        <span class="kw">if </span><span class="self">self</span>.format.sample_rate() &gt;= <span class="number">192_000 </span>{
 <a href=#65 id=65 data-nosnippet>65</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
 <a href=#66 id=66 data-nosnippet>66</a>        }
@@ -72,15 +72,15 @@
 <a href=#72 id=72 data-nosnippet>72</a>        }
 <a href=#73 id=73 data-nosnippet>73</a>        <span class="kw">if </span>!<span class="self">self</span>.samples.is_empty() {
 <a href=#74 id=74 data-nosnippet>74</a>            <span class="kw">let </span><span class="kw-2">mut </span>tail = EbuR128::new(channels, <span class="self">self</span>.format.sample_rate(), Mode::TRUE_PEAK)<span class="question-mark">?</span>;
-<a href=#75 id=75 data-nosnippet>75</a>            tail.add_frames_f32(<span class="kw-2">&amp;</span><span class="self">self</span>.samples)<span class="question-mark">?</span>;
-<a href=#76 id=76 data-nosnippet>76</a>            tail.add_frames_f32(<span class="kw-2">&amp;</span><span class="macro">vec!</span>[<span class="number">0.0</span>; TAIL_FRAMES * channels <span class="kw">as </span>usize])<span class="question-mark">?</span>;
+<a href=#75 id=75 data-nosnippet>75</a>            tail.add_frames_f64(<span class="kw-2">&amp;</span><span class="self">self</span>.samples)<span class="question-mark">?</span>;
+<a href=#76 id=76 data-nosnippet>76</a>            tail.add_frames_f64(<span class="kw-2">&amp;</span><span class="macro">vec!</span>[<span class="number">0.0</span>; TAIL_FRAMES * channels <span class="kw">as </span>usize])<span class="question-mark">?</span>;
 <a href=#77 id=77 data-nosnippet>77</a>            <span class="kw">for </span>channel <span class="kw">in </span><span class="number">0</span>..channels {
 <a href=#78 id=78 data-nosnippet>78</a>                <span class="comment">// Ignore the temporary meter's synthetic zero-to-seed edge.
 <a href=#79 id=79 data-nosnippet>79</a>                // The zero block reports only genuinely pending final output.
 <a href=#80 id=80 data-nosnippet>80</a>                </span>peak = peak.max(tail.prev_true_peak(channel)<span class="question-mark">?</span>);
 <a href=#81 id=81 data-nosnippet>81</a>            }
 <a href=#82 id=82 data-nosnippet>82</a>        }
-<a href=#83 id=83 data-nosnippet>83</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(peak <span class="kw">as </span>f32))
+<a href=#83 id=83 data-nosnippet>83</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(peak))
 <a href=#84 id=84 data-nosnippet>84</a>    }
 <a href=#85 id=85 data-nosnippet>85</a>}
 <a href=#86 id=86 data-nosnippet>86</a>

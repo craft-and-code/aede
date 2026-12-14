@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["CreditStatus"],"fn":["editions","recordings"],"struct":["EditionCreditCoverage","RecordingCreditCoverage"]};
+window.SIDEBAR_ITEMS = {"enum":["CreditStatus"],"fn":["edition","editions","recording","recordings","recordings_on_release","release_recordings","targeted_credits"],"struct":["CreditCounts","CreditTargets","EditionCreditCoverage","RecordingCreditCoverage"]};

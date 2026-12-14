@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Quality","Target"],"fn":["convert","estimated_size","find_ffmpeg","missing_ffmpeg","validate_conversion","verify"]};
+window.SIDEBAR_ITEMS = {"enum":["Quality","Target"],"fn":["convert","convert_with_dsd_rate","estimated_size","find_ffmpeg","missing_ffmpeg","validate_conversion","verify"]};

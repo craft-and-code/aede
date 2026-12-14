@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["candidates","read_better","read_candidate","read_direct","read_plain","read_search"],"struct":["Candidate","Query"]};

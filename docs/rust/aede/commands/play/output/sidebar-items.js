@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["BackendChoice","LocalOutput"],"fn":["list_devices","signal_player"],"mod":["alsa","conversion","native","queue","route","status"],"struct":["DrainProgress","NativeSelection"]};
+window.SIDEBAR_ITEMS = {"enum":["BackendChoice","LocalOutput"],"fn":["list_devices","signal_player"],"mod":["alsa","conversion","native","queue","ramp","route","shared","status"],"struct":["DrainProgress","NativeSelection"]};

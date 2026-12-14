@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["disc_folder","extract_year","file_name","folder","format_duration","format_size","is_under","normalize","parse_track_number","plural","relative_under","sort_name","split_artists","without_restatements"]};
+window.SIDEBAR_ITEMS = {"enum":["SearchText"],"fn":["album_title_sort_key","disc_folder","extract_year","file_name","folder","format_duration","format_size","is_under","normalize","parse_track_number","plural","relative_under","sort_name","split_artists","without_restatements"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DIRECTORY","MAX_PHOTO_BYTES"],"fn":["capture","capture_with_budget","decode","encode","preflight","read","restore","save","validate_archive"],"struct":["Asset"]};

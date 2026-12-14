@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["resolve"]};
+window.SIDEBAR_ITEMS = {"fn":["resolve"],"struct":["Index"]};

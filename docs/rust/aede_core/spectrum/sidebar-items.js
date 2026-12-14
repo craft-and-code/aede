@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["FOLDER"],"enum":["Size"],"fn":["caption","out_of_date","picture_for","render"]};
+window.SIDEBAR_ITEMS = {"constant":["FOLDER"],"enum":["Size"],"fn":["caption","out_of_date","out_of_date_with_settings","picture_for","render","render_cancellable","render_cancellable_with_title","render_with_settings","requires_dsd_decoder"],"mod":["settings"]};

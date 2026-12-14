@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["biography","prepare"],"struct":["AlphabetLandmark","Biography","PageOrder","Reader","Selection","SortKey","Window"]};

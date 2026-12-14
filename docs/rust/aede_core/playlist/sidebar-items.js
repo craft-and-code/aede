@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Style"],"fn":["already_says","entry_lines","file_name","read_text","render","try_render","write_atomic"],"mod":["files","folders","selection"]};
+window.SIDEBAR_ITEMS = {"enum":["Style"],"fn":["already_says","entry_lines","file_name","local_entry_path","read_text","render","try_render","write_atomic"],"mod":["files","folders","selection"]};

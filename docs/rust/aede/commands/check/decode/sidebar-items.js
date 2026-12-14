@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["decode_diagnostic","external","native","run","structured_row","verify","write_json"],"struct":["FileResult","Verification"]};
+window.SIDEBAR_ITEMS = {"fn":["analysis_flac","native","run","structured_row","verify","verify_source","write_json"],"struct":["FileResult","Verification"]};

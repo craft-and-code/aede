@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ENCODING","MAX_MESSAGE"],"fn":["split_packet","start_request"],"struct":["Context","Encoder","ExactReceiver","Receiver"]};
