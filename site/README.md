@@ -67,7 +67,7 @@ The dedicated **MCP — AI assistants** section is registered in `docs/site-mcp.
 
 The homepage links to the catalogue, audio processing and MCP guides. Keep the scope of native floating-point DSP, CLI playback policies and strict bit-perfect output distinct. The detailed compatibility and physical validation notes are in the linked guides.
 
-The collage assets live in `assets/fanzine/`. The footer identifies the album artwork, its source licences and the resized WebP versions. The newsprint texture was created with ImageGen. Barlow Condensed and Geist are served locally with their SIL Open Font License notices. The home social card has its own image and localized descriptions.
+The collage assets live in `assets/fanzine/`. The footer identifies the album artwork and links to the source files and their rights notices. The homepage uses resized WebP copies. The newsprint texture was created with ImageGen. Barlow Condensed and Geist are served locally with their SIL Open Font License notices. The home social card has its own image and localized descriptions.
 
 The bare site URL follows the saved `aede-language` preference or the browser language. The explicit French `index.html` link also works with browser storage disabled. Both homepage versions share section IDs, so switching languages keeps the current section.
 

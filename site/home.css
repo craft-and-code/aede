@@ -251,6 +251,7 @@ h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
   align-items: center;
 }
 .copy > p:not(.marker) { max-inline-size: 43ch; font-size: 1.075rem; }
+.copy > p + p { margin-block-start: .72rem; }
 .copy .jump { margin-block-start: .6rem; }
 .capabilities { padding-inline-start: 1.13rem; margin-block: .95rem .28rem; max-inline-size: 43ch; }
 .capabilities li { padding-inline-start: .3rem; margin-block-start: .32rem; }
@@ -287,6 +288,8 @@ details summary {
   padding-block: .27rem;
 }
 .catalogue-example dt { font-weight: 660; }
+.credit-trail { border-inline-start: 2px solid #211e19; padding-inline-start: .65rem; }
+.credit-trail strong { display: block; margin-block-end: .12rem; }
 .copy-links { display: flex; flex-wrap: wrap; column-gap: 1.4rem; }
 .example-source { display: inline-block; margin-block-start: .85rem; font-size: .77rem; }
 .dsp { background: #211f1a; }
@@ -366,6 +369,7 @@ details summary {
 .sources { margin-block-start: 1.25rem; border-block-start: 1px solid var(--rule); padding-block-start: .35rem; }
 .sources p { color: var(--grey); font-size: .84rem; margin-block: .15rem .55rem; }
 .sources ul { padding-inline-start: 1.15rem; font-size: .83rem; color: var(--grey); }
+.sources li + li { margin-block-start: .4rem; }
 
 @media (max-width: 62rem) {
   h1 { font-size: clamp(3.15rem, 6.6vw, 4.2rem); }

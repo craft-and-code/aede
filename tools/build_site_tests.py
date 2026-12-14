@@ -204,9 +204,16 @@ class HomeTests(unittest.TestCase):
                     anchors = checker.Page(source).ids
                     for anchor in ("ae-audio-formats", "ae-pcm-features", "ae-native-effects", "ae-gui", "ae-launch-form"):
                         self.assertIn(anchor, anchors)
-                    for license_url in ("https://creativecommons.org/licenses/by-sa/2.0/",
-                                        "https://creativecommons.org/licenses/by-sa/4.0/"):
-                        self.assertIn(f'href="{license_url}"', source)
+                    for cover, notice in (
+                        ("abbey-road.webp", "Beatles_-_Abbey_Road.jpg"),
+                        ("horace-silver.webp", "Horace_Silver_and_the_Jazz_Messengers.jpg"),
+                    ):
+                        self.assertIn(f'assets/fanzine/{cover}"', source)
+                        self.assertTrue((destination / "assets/fanzine" / cover).is_file())
+                        self.assertIn(f'href="https://commons.wikimedia.org/wiki/File:{notice}"', source)
+                    self.assertIn('href="https://www.bluenote.com/artist/art-blakey/">Art Blakey</a>', source)
+                    self.assertIn('href="https://www.bluenote.com/spotlight/art-blakey-the-jazz-messengers-moanin/"', source)
+                    self.assertIn("Une même composition" if language == "fr" else "The same composition", source)
                     for guide in ("index", "manual/install", "manual/catalog", "manual/privacy", "dsp/start", "dsp/formats", "dsp/effects",
                                   "mcp/install", "server/start", "server/subsonic", "cli/cast"):
                         path = f"docs/{language}/{guide}.html"
